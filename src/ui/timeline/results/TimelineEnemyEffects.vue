@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import TimelineDamageHit from './TimelineDamageHit.vue';
+import TimelinePointerTooltip from './TimelinePointerTooltip.vue';
 import TimelineStatusIcon from './TimelineStatusIcon.vue';
 import TimelineEnemyEffectMarkers from './TimelineEnemyEffectMarkers.vue';
 import TimelineStatusDuration from './TimelineStatusDuration.vue';
@@ -32,7 +33,11 @@ import type { PositionedDisplayBuffTimelineSegment } from '../../../core/project
 import type { EnemyCombatHudSnapshot as EnemyCombatHudSnapshotModel } from '../../../core/projection/combatHudSnapshot';
 import EnemyCombatHudSnapshot from './EnemyCombatHudSnapshot.vue';
 import { resolveBuffDisplayName } from './buffDisplayName';
-import { resolveBuffEffectSummary, showBuffLayerBadge } from './buffDisplayName';
+import {
+  corrosionTooltipAtOffset,
+  resolveBuffEffectSummary,
+  showBuffLayerBadge,
+} from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import { frameToCondensedTimelinePx } from '../timelineGeometry';
@@ -275,6 +280,13 @@ const buffs = computed(() =>
       top: ICON_TOP + (statusRows.value.lanes.get(buff) ?? 0) * rowPitch.value,
       barWidthPx: Math.max(0, right - start - iconSize.value - 2),
       title,
+      textAtOffset: corrosionTooltipAtOffset(
+        buff,
+        title,
+        start + (hideIcon ? iconSize.value : 0),
+        pointX,
+        { t, te },
+      ),
       tooltip: modifierSummary ? `${title}\n${modifierSummary}` : title,
       detail: {
         title,
@@ -494,44 +506,50 @@ function scrollEffects(event: WheelEvent) {
           :has-override="hit.hasOverride"
           @activate="emit('open-entity-hit', hit)"
         />
-        <div
+        <TimelinePointerTooltip
           v-for="buff in visibleBuffs"
           :key="buff.key"
-          class="attachment-item"
-          :style="{ left: `${buff.left}px`, top: `${buff.top}px` }"
-          :title="buff.tooltip"
+          :text-at-offset="buff.textAtOffset"
+          v-slot="{ events }"
         >
-          <TimelineStatusIcon
-            :size="iconSize"
-            v-if="!buff.hideIcon"
-            :src="buff.icon"
-            fallback="+"
-            :count="showBuffLayerBadge(buff) ? buff.layers : undefined"
-            class="anomaly-icon-box is-clickable"
-            :style="{ transform: `translateX(${buff.iconOffset}px)` }"
-            role="button"
-            tabindex="0"
-            @click.stop="emit('open-buff-detail', buff.detail)"
-            @keydown.enter.stop.prevent="emit('open-buff-detail', buff.detail)"
-            @keydown.space.stop.prevent="emit('open-buff-detail', buff.detail)"
-          ></TimelineStatusIcon>
-          <TimelineAttachmentContinuation
-            v-if="buff.isAttachment && buff.barWidthPx > 0"
-            :width="buff.barWidthPx + 2"
-            :height="iconSize"
-            :color="buff.color"
-            :end-color="buff.endColor"
-          />
-          <TimelineStatusDuration
-            v-else-if="buff.barWidthPx > 0"
-            class="anomaly-duration-bar generic-buff-bar"
-            :style="{
-              width: `${buff.barWidthPx}px`,
-              ...(buff.color === undefined ? {} : { backgroundColor: buff.color }),
-            }"
+          <div
+            v-on="buff.textAtOffset ? events : {}"
+            class="attachment-item"
+            :style="{ left: `${buff.left}px`, top: `${buff.top}px` }"
+            :title="buff.textAtOffset ? undefined : buff.tooltip"
           >
-          </TimelineStatusDuration>
-        </div>
+            <TimelineStatusIcon
+              :size="iconSize"
+              v-if="!buff.hideIcon"
+              :src="buff.icon"
+              fallback="+"
+              :count="showBuffLayerBadge(buff) ? buff.layers : undefined"
+              class="anomaly-icon-box is-clickable"
+              :style="{ transform: `translateX(${buff.iconOffset}px)` }"
+              role="button"
+              tabindex="0"
+              @click.stop="emit('open-buff-detail', buff.detail)"
+              @keydown.enter.stop.prevent="emit('open-buff-detail', buff.detail)"
+              @keydown.space.stop.prevent="emit('open-buff-detail', buff.detail)"
+            ></TimelineStatusIcon>
+            <TimelineAttachmentContinuation
+              v-if="buff.isAttachment && buff.barWidthPx > 0"
+              :width="buff.barWidthPx + 2"
+              :height="iconSize"
+              :color="buff.color"
+              :end-color="buff.endColor"
+            />
+            <TimelineStatusDuration
+              v-else-if="buff.barWidthPx > 0"
+              class="anomaly-duration-bar generic-buff-bar"
+              :style="{
+                width: `${buff.barWidthPx}px`,
+                ...(buff.color === undefined ? {} : { backgroundColor: buff.color }),
+              }"
+            >
+            </TimelineStatusDuration>
+          </div>
+        </TimelinePointerTooltip>
       </div>
     </div>
   </div>

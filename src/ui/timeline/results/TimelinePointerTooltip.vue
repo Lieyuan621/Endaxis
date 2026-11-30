@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-const props = defineProps<{ text?: string }>();
-const tooltipLines = computed(() => props.text?.split('\n') ?? []);
+const props = defineProps<{ text?: string; textAtOffset?: (offset: number) => string }>();
+const offset = ref(0);
+const text = computed(() => props.textAtOffset?.(offset.value) ?? props.text);
+const tooltipLines = computed(() => text.value?.split('\n') ?? []);
 const tooltipDetails = computed(() => tooltipLines.value.slice(1).join('\n'));
 const tooltipVisible = ref(false);
 const pointerX = ref(0);
@@ -20,6 +22,9 @@ const tooltipStyle = computed(() => {
 });
 
 function updateTooltipPointer(event: PointerEvent): void {
+  if (props.textAtOffset)
+    offset.value =
+      event.clientX - (event.currentTarget as HTMLElement).getBoundingClientRect().left;
   pointerX.value = event.clientX;
   pointerY.value = event.clientY;
 }
@@ -39,6 +44,7 @@ function endTooltip(): void {
 
 function showTooltipForFocus(event: FocusEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  offset.value = 0;
   pointerX.value = rect.left + rect.width / 2;
   pointerY.value = rect.top;
   clearTimeout(tooltipTimer);

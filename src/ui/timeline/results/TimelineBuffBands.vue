@@ -10,7 +10,11 @@ import { projectBuffTimelineColors } from './buffTimelineColors';
 import { useI18n } from 'vue-i18n';
 import type { PositionedDisplayBuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
 import { resolveBuffDisplayName } from './buffDisplayName';
-import { resolveBuffEffectSummary, showBuffLayerBadge } from './buffDisplayName';
+import {
+  corrosionTooltipAtOffset,
+  resolveBuffEffectSummary,
+  showBuffLayerBadge,
+} from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
 import { frameToTimelinePx } from '../timelineGeometry';
@@ -204,6 +208,20 @@ const items = computed(() =>
     return {
       ...segment,
       ...presentation,
+      textAtOffset: corrosionTooltipAtOffset(
+        segment,
+        presentation.title,
+        left + (props.hiddenIcons?.has(segment) ? iconSize.value : 0),
+        frame =>
+          frameToTimelinePx(
+            frame,
+            props.prepFrames,
+            props.pxPerFrame,
+            props.prepExpanded,
+            props.prepEndFrame,
+          ),
+        { t, te },
+      ),
       ...colors.value.get(segment)!,
       key: `${segment.targetId}:${segment.buffId}:${segment.instanceId}:${segment.startFrame}:${segment.startSequence ?? ''}`,
       left: left + (props.hiddenIcons?.has(segment) ? iconSize.value : 0),
@@ -237,6 +255,7 @@ const items = computed(() =>
       :top="item.top"
       :width="item.width"
       :title="item.tooltip"
+      :text-at-offset="item.textAtOffset"
       :icon="item.icon"
       fallback="+"
       :hide-icon="item.hideIcon"

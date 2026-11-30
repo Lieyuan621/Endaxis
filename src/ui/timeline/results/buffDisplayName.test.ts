@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   collectBuffDisplayNameKeys,
+  corrosionTooltipAtOffset,
   resolveBuffDisplayName,
   resolveSimpleBuffModifierDisplayName,
   resolveBuffEffectSummary,
 } from './buffDisplayName';
 import { compoundStatusFactories } from '../../../data/buffs/compoundStatusFactories';
+import { mergeOverlappingBuffTimelineSegments } from '../../../core/projection/buffTimelineViz';
 import zh from '../../../i18n/locales/zh-CN/common.json';
 
 const messages: Readonly<Record<string, string>> = {
@@ -377,4 +379,35 @@ it('承伤倍率仅将四种等值法术合并，物理独立显示', () => {
   const different = resolveBuffEffectSummary({ enabled: true, attributeEffects }, translate);
   expect(different).not.toContain('法术');
   expect(different).toContain('受到的heat伤害×0.8');
+});
+
+it('腐蚀保持一条连续段，鼠标越过回执边界才切换减抗值', () => {
+  const segments = mergeOverlappingBuffTimelineSegments(
+    [-2, -4.44].map((value, index) => ({
+      buffId: 'buff_common_natural_cryst_triggered_wrapper',
+      targetId: 'enemy',
+      instanceId: 3,
+      placement: 'upper',
+      enabled: true,
+      enhanceCount: 0,
+      layers: 1,
+      startReason: index === 0 ? 'applied' : 'modifierChanged',
+      startFrame: 40 + index * 30,
+      endFrame: 70 + index * 30,
+      attributeEffects: [
+        'PhysicalResistance',
+        'FireResistance',
+        'PulseResistance',
+        'CrystResistance',
+        'NaturalResistance',
+      ].map(attribute => ({ attribute, slot: 'baseAddition', value })),
+    })),
+  );
+  expect(segments).toHaveLength(1);
+  const text = corrosionTooltipAtOffset(segments[0]!, '腐蚀', 80, frame => frame * 2, {
+    te: () => true,
+    t: () => '全抗性',
+  });
+  expect(text?.(59.9)).toBe('腐蚀\n全抗性-2%');
+  expect(text?.(60)).toBe('腐蚀\n全抗性-4.44%');
 });

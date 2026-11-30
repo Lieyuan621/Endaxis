@@ -15,6 +15,7 @@ withDefaults(
     top: number;
     width: number;
     title: string;
+    textAtOffset?: (offset: number) => string;
     icon?: string;
     fallback?: string;
     durationColor?: string;
@@ -49,7 +50,7 @@ const emit = defineEmits<{
       '--timeline-status-icon-height': `${iconHeight}px`,
     }"
   >
-    <TimelinePointerTooltip :text="title" v-slot="{ events }">
+    <TimelinePointerTooltip :text="title" :text-at-offset="textAtOffset" v-slot="{ events }">
       <span v-on="events" class="timeline-status-segment__body" @click.stop>
         <TimelineStatusIcon
           :width="iconWidth"
