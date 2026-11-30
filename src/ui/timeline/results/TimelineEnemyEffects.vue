@@ -469,34 +469,42 @@ function scrollEffects(event: WheelEvent) {
           :burst-label="labels.burst"
           @open-damage-detail="emit('open-damage-detail', $event)"
         />
-        <div
+        <TimelinePointerTooltip
           v-for="segment in entitySegments"
           :key="`${segment.operatorId}:${segment.abilityEntityId}:${segment.startFrame}:${segment.entities.map(entity => entity.instanceId).join(',')}`"
-          class="attachment-item"
-          :style="{ left: `${pointX(segment.startFrame)}px`, top: `${entityTop(segment.lane)}px` }"
-          :title="t(segment.nameKey)"
+          :text="t(segment.nameKey)"
+          v-slot="{ events }"
         >
-          <TimelineStatusIcon
-            :size="iconSize"
-            class="anomaly-icon-box is-clickable"
-            :count="segment.entities.length > 1 ? segment.entities.length : undefined"
-            :src="resolveImage(segment.icon)"
-            role="button"
-            tabindex="0"
-            @click.stop="emit('open-entity-detail', segment, t(segment.nameKey))"
-            @keydown.enter.stop.prevent="emit('open-entity-detail', segment, t(segment.nameKey))"
-            @keydown.space.stop.prevent="emit('open-entity-detail', segment, t(segment.nameKey))"
-          ></TimelineStatusIcon>
-          <TimelineStatusDuration
-            class="anomaly-duration-bar generic-buff-bar"
+          <div
+            v-on="events"
+            class="attachment-item"
             :style="{
-              backgroundColor: resolveDurationBarColor(durationBarColor, 'enemy', {
-                buffId: segment.abilityEntityId,
-              }),
-              width: `${Math.max(0, pointX(segment.endFrame) - pointX(segment.startFrame) - iconSize - 2)}px`,
+              left: `${pointX(segment.startFrame)}px`,
+              top: `${entityTop(segment.lane)}px`,
             }"
-          ></TimelineStatusDuration>
-        </div>
+          >
+            <TimelineStatusIcon
+              :size="iconSize"
+              class="anomaly-icon-box is-clickable"
+              :count="segment.entities.length > 1 ? segment.entities.length : undefined"
+              :src="resolveImage(segment.icon)"
+              role="button"
+              tabindex="0"
+              @click.stop="emit('open-entity-detail', segment, t(segment.nameKey))"
+              @keydown.enter.stop.prevent="emit('open-entity-detail', segment, t(segment.nameKey))"
+              @keydown.space.stop.prevent="emit('open-entity-detail', segment, t(segment.nameKey))"
+            ></TimelineStatusIcon>
+            <TimelineStatusDuration
+              class="anomaly-duration-bar generic-buff-bar"
+              :style="{
+                backgroundColor: resolveDurationBarColor(durationBarColor, 'enemy', {
+                  buffId: segment.abilityEntityId,
+                }),
+                width: `${Math.max(0, pointX(segment.endFrame) - pointX(segment.startFrame) - iconSize - 2)}px`,
+              }"
+            ></TimelineStatusDuration>
+          </div>
+        </TimelinePointerTooltip>
         <TimelineDamageHit
           v-for="hit in entityDamageHits"
           :key="`${hit.castId}:${hit.hitId}:${hit.frame}`"
@@ -509,14 +517,14 @@ function scrollEffects(event: WheelEvent) {
         <TimelinePointerTooltip
           v-for="buff in visibleBuffs"
           :key="buff.key"
+          :text="buff.tooltip"
           :text-at-offset="buff.textAtOffset"
           v-slot="{ events }"
         >
           <div
-            v-on="buff.textAtOffset ? events : {}"
+            v-on="events"
             class="attachment-item"
             :style="{ left: `${buff.left}px`, top: `${buff.top}px` }"
-            :title="buff.textAtOffset ? undefined : buff.tooltip"
           >
             <TimelineStatusIcon
               :size="iconSize"

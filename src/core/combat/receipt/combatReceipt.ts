@@ -34,7 +34,7 @@ export interface BuffDamageEffect {
 }
 
 export interface BuffConditionSummary {
-  readonly requirements: readonly ('casterControlled' | 'heavyAttack' | 'sameSkillCast')[];
+  readonly requirements: readonly ('casterControlled' | 'heavyAttack' | 'crush' | 'sameSkillCast')[];
   /** 图中还有未解释的判断或操作，不能把摘要当作完整生效规则。 */
   readonly partial: boolean;
 }

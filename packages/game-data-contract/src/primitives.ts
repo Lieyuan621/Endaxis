@@ -153,7 +153,7 @@ export const DAMAGE_TYPES = [
   'lifeDrain',
   /** 自然伤害。 */
   'nature',
-  /** 以太伤害。 */
+  /** 超域伤害。 */
   'ether',
   /** 原生 Fixed：保留基础计算结果，不经过普通伤害乘区和暴击。 */
   'fixed',

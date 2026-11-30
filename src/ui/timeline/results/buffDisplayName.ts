@@ -300,7 +300,17 @@ export function resolveBuffEffectSummary(
     const types = isArts
       ? i18n.t('buffEffects.arts')
       : effect.damageTypes?.map(type => i18n.t(`buffEffects.types.${type}`)).join(' / ');
-    const side = i18n.t(`buffEffects.${effect.side}`, { type: types ?? '' }).trim();
+    const crushOnly =
+      effect.conditional &&
+      !types &&
+      !effect.conditionSummary?.partial &&
+      effect.conditionSummary?.requirements.length === 1 &&
+      effect.conditionSummary.requirements[0] === 'crush';
+    const side = i18n
+      .t(`buffEffects.${effect.side}`, {
+        type: crushOnly ? i18n.t('effects.name.crush') : (types ?? ''),
+      })
+      .trim();
     const zone = i18n.t(`hitDetail.damageZones.${effect.zone}`);
     const plainDamage = effect.zone === 'normal' || effect.zone === 'product';
     const value = effect.attributeEffect
@@ -322,7 +332,7 @@ export function resolveBuffEffectSummary(
       : i18n.t('buffEffects.conditional');
     if (value)
       lines.push(
-        `${side}${effect.attributeEffect || (!plainDamage && effect.multiplier === undefined) ? ' · ' : ' '}${value}${effect.conditional ? `（${conditionText}）` : ''}`,
+        `${side}${effect.attributeEffect || (!plainDamage && effect.multiplier === undefined) ? ' · ' : crushOnly ? '' : ' '}${value}${effect.conditional && !crushOnly ? `（${conditionText}）` : ''}`,
       );
   }
   return lines.length ? lines.join('\n') : undefined;

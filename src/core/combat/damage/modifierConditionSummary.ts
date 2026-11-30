@@ -19,12 +19,13 @@ export function summarizeModifierCondition(sequence: ResolvedActionSequence): Bu
     else if (value.kind === 'eventSkillCastMatchesBuffSource') requirements.add('sameSkillCast');
     else if (
       value.kind === 'eventDamageTagsMatch' &&
-      value.match === 'hasAny' &&
-      value.tags.length === 1 &&
-      value.tags[0] === 'normalAttackLastCombo'
-    )
-      requirements.add('heavyAttack');
-    else partial = true;
+      (value.match === 'hasAny' || value.match === 'hasAll') &&
+      value.tags.length === 1
+    ) {
+      if (value.tags[0] === 'normalAttackLastCombo') requirements.add('heavyAttack');
+      else if (value.tags[0] === 'crush') requirements.add('crush');
+      else partial = true;
+    } else partial = true;
   }
   function visit(entry: ResolvedActionSequence) {
     for (const step of rootActionSteps(entry)) {

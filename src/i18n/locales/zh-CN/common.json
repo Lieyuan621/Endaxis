@@ -1853,7 +1853,7 @@
         "cryo": "寒冷",
         "lifeDrain": "生命汲取",
         "nature": "自然",
-        "ether": "以太"
+        "ether": "超域"
       },
       "damageTagNames": {
         "normalAttack": "普通攻击",
@@ -2992,6 +2992,7 @@
     "arts": "法术",
     "conditional": "仅在附加条件满足时生效",
     "types": {
+      "ether": "超域",
       "physical": "物理",
       "heat": "灼热",
       "electric": "电磁",
@@ -3001,6 +3002,7 @@
     "requirements": {
       "casterControlled": "施法者为主控干员",
       "heavyAttack": "本次命中为重击",
+      "crush": "本次命中为猛击",
       "sameSkillCast": "与施加此效果的技能属于同次施放",
       "additional": "另有条件，请查看条件图"
     }

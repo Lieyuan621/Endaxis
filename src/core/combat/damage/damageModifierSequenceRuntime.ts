@@ -1,4 +1,5 @@
-import { conditionInputExpression } from '../../compiler/compiledGraphData';
+import { compareCombatNumbers } from '../../math/combatNumbers';
+import { conditionInputExpression, valueInputExpression } from '../../compiler/compiledGraphData';
 import { rootActionSteps } from '../../compiler/actionProgramInspection';
 import type { ResolvedActionSequence } from '../../compiler/combatProgram';
 import type {
@@ -20,12 +21,33 @@ export function createDamageModifierCondition(
   runtime: CombatActionSequenceRuntime,
   ports: {
     readonly getBuffAffixSkillCastId?: () => number | null;
+    readonly readBuffNumber?: (key: string) => number | undefined;
     readonly resolveInputTarget?: (entityId: string) => RuntimeTargetRef;
   } = {},
   state?: ActionSequenceState,
 ): DamageModifierConditionRuntime {
   const steps = rootActionSteps(sequence);
-  const guard = steps.length === 1 ? steps[0] : undefined;
+  // 支持先筛选伤害类型，再检查实例黑板的直线条件链。未知分支仍保留条件提示。
+  const gate =
+    steps.length === 2 && steps[0]?.kind === 'checkCondition' && steps[1]?.kind === 'checkCondition'
+      ? conditionInputExpression(steps[1].parameters.condition)
+      : undefined;
+  const left = gate?.kind === 'actionValueCompare' ? valueInputExpression(gate.left) : undefined;
+  const right = gate?.kind === 'actionValueCompare' ? valueInputExpression(gate.right) : undefined;
+  const read = ports.readBuffNumber;
+  const instanceGate =
+    gate?.kind === 'actionValueCompare' &&
+    left?.kind === 'blackboard' &&
+    right?.kind === 'constant' &&
+    read
+      ? () => {
+          const value = read(left.key) ?? left.fallback;
+          return value === undefined
+            ? undefined
+            : compareCombatNumbers(value, right.value, gate.operator);
+        }
+      : undefined;
+  const guard = steps.length === 1 || instanceGate ? steps[0] : undefined;
   const condition =
     guard?.kind === 'conditional' || guard?.kind === 'checkCondition'
       ? conditionInputExpression(guard.parameters.condition)
@@ -41,7 +63,11 @@ export function createDamageModifierCondition(
       : undefined;
   return {
     summary: summarizeModifierCondition(sequence),
-    ...(damageTypes === undefined ? {} : { damageTypes }),
+    get damageTypes() {
+      if (!instanceGate || !damageTypes) return damageTypes;
+      const enabled = instanceGate();
+      return enabled === undefined ? undefined : enabled ? damageTypes : [];
+    },
     ...createModifierConditionRuntime<DamageModifierConditionInput>(
       sequence,
       runtime,

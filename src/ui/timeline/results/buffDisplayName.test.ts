@@ -179,6 +179,23 @@ describe('Buff display name', () => {
         translate,
       ),
     ).toBe('受到的伤害 -30%');
+    expect(
+      resolveBuffEffectSummary(
+        {
+          enabled: true,
+          damageEffects: [
+            {
+              side: 'defender',
+              zone: 'product',
+              addition: 0.2,
+              conditional: true,
+              conditionSummary: { requirements: ['crush'], partial: false },
+            },
+          ],
+        },
+        translate,
+      ),
+    ).toBe('受到的猛击伤害+20%');
     expect(resolveBuffEffectSummary({ enabled: false, damageEffects }, translate)).toBeUndefined();
   });
   it('多属性效果独立列出，禁用候选和无法解释的槽位不冒充生效加成', () => {

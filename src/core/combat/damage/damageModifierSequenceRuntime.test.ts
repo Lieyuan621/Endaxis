@@ -10,6 +10,8 @@ import {
   scalarFixture,
   targetFixture,
 } from '../../../../tools/game-data-compiler/test/sourceFixtures.ts';
+import { minghe } from '../../../data/operators/minghe.generated';
+import { summarizeModifierCondition } from './modifierConditionSummary';
 import lastRite from '../../../data/operators/last-rite.generated';
 import type { ResolvedActionSequence } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
@@ -29,6 +31,15 @@ import {
   type DamageScaleAttributeSnapshot,
 } from './damageScaleAttributes';
 import { PlayerDamageContext, type PlayerDamageAttributeSnapshots } from './playerDamageContext';
+
+it('殷雷的承伤修正明确要求猛击命中', () => {
+  const buff = minghe.buffDefinitions!.buff_chr_0037_minghe_thundertrigger!;
+  const sequence = createActionGraphCompilation(buff.actionGraph!, 1, 'minghe').compileEntry(
+    buff.damageModifiers![0]!.condition!,
+    'damage-condition',
+  );
+  expect(summarizeModifierCondition(sequence)).toEqual({ requirements: ['crush'], partial: false });
+});
 
 it('别礼正式战技条件：潜能、主控、重击缺一不可，连续命中与切面恢复一致', () => {
   const buff = lastRite.buffDefinitions!.buff_chr_0026_lastrite_normal_skill!;
@@ -320,6 +331,71 @@ function fixture(
 }
 
 describe('Buff 同步伤害条件程序', () => {
+  it('导电回执的物理和超域范围随当前实例黑板开关变化', () => {
+    const board = new ActionBlackboard();
+    const runtime = new CombatActionSequenceRuntime(
+      new EventContextConditionExecutor({
+        execute: () => true,
+        evaluate: () => false,
+      }),
+      { blackboard: board },
+    );
+    const graph = createActionGraphCompilation(
+      {
+        nodes: {
+          type: {
+            action: {
+              kind: 'checkCondition',
+              parameters: { condition: { kind: 'conditionNode', nodeId: 'types' } },
+            },
+            next: 'gate',
+          },
+          gate: {
+            action: {
+              kind: 'checkCondition',
+              parameters: { condition: { kind: 'conditionNode', nodeId: 'enabled' } },
+            },
+            next: null,
+          },
+        },
+        dataNodes: {
+          types: {
+            type: 'boolean',
+            expression: { kind: 'eventDamageTypeIn', damageTypes: ['physical', 'ether'] },
+          },
+          enabled: {
+            type: 'boolean',
+            expression: {
+              kind: 'actionValueCompare',
+              left: { kind: 'valueNode', nodeId: 'flag' },
+              right: { kind: 'constant', value: 1 },
+              operator: 'equal',
+            },
+          },
+          flag: {
+            type: 'number',
+            expression: { kind: 'blackboard', key: 'if_contain_physicdamage', fallback: 0 },
+          },
+        },
+      },
+      1,
+      'conduct',
+    ).compileAll();
+    let flag: number | undefined;
+    const condition = createDamageModifierCondition(
+      { graph, entry: 'type', callSite: 'conduct' },
+      runtime,
+      {
+        readBuffNumber: key => (key === 'if_contain_physicdamage' ? flag : undefined),
+      },
+    );
+    expect(condition.damageTypes).toEqual([]);
+    flag = 1;
+    expect(condition.damageTypes).toEqual(['physical', 'ether']);
+    flag = 0;
+    expect(condition.damageTypes).toEqual([]);
+  });
+
   it('伤害类型摘要保留类型名称，但不能把忽略条件结果的分支显示为类型限制', () => {
     const compilation = (alwaysNext: boolean) =>
       createActionGraphCompilation(

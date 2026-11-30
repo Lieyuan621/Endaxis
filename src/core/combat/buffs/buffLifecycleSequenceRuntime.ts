@@ -1070,6 +1070,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
               sequence,
               runtimeFor(buff),
               {
+                readBuffNumber: key => buff.blackboard.getNumber(key),
                 getBuffAffixSkillCastId: () => buff.affixSkillCastId,
                 resolveInputTarget: runtimeTargetFromEntityId,
               },
