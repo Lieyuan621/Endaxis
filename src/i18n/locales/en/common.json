@@ -2984,6 +2984,7 @@
   "buffEffects": {
     "maxHp": "Max HP",
     "allResistance": "All resistance",
+    "corrosionAtTime": "At this point: {summary}",
     "corrosionOverTime": "All resistances decrease over time",
     "resistance": " resistance",
     "attacker": "{type} damage dealt",

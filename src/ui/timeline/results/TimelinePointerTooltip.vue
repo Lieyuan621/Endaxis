@@ -94,6 +94,7 @@ const events = {
 
 :global(.timeline-status-pointer-tooltip__detail) {
   display: block;
+  white-space: pre-line;
   margin-top: 2px;
   color: var(--ea-fg-secondary);
 }

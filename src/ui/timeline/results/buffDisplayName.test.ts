@@ -406,8 +406,11 @@ it('腐蚀保持一条连续段，鼠标越过回执边界才切换减抗值', (
   expect(segments).toHaveLength(1);
   const text = corrosionTooltipAtOffset(segments[0]!, '腐蚀', 80, frame => frame * 2, {
     te: () => true,
-    t: () => '全抗性',
+    t: (key, values) =>
+      zh.buffEffects[key.slice('buffEffects.'.length) as keyof typeof zh.buffEffects]
+        .toString()
+        .replace('{summary}', String(values?.summary ?? '')),
   });
-  expect(text?.(59.9)).toBe('腐蚀\n全抗性-2%');
-  expect(text?.(60)).toBe('腐蚀\n全抗性-4.44%');
+  expect(text?.(59.9)).toBe('腐蚀\n全抗性随时间降低\n当前时刻全抗性-2%');
+  expect(text?.(60)).toBe('腐蚀\n全抗性随时间降低\n当前时刻全抗性-4.44%');
 });

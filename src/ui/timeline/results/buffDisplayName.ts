@@ -148,6 +148,7 @@ export function corrosionTooltipAtOffset(
   i18n: BuffDisplayI18n,
 ): ((offset: number) => string) | undefined {
   if (!isCorrosionTimelineBuff(segment.buffId)) return undefined;
+  const description = `${title}\n${i18n.t('buffEffects.corrosionOverTime')}`;
   // members 保留合并前的回执窗口；在同一像素边界采用新窗口。
   const samples = [...new Set(segment.members.map(member => member.startFrame))]
     .sort((a, b) => a - b)
@@ -159,10 +160,15 @@ export function corrosionTooltipAtOffset(
         ...new Map(active.map(member => [member.instanceId, member])).values(),
       ].flatMap(member => member.attributeEffects ?? []);
       const summary = resolveBuffEffectSummary({ enabled: true, attributeEffects: effects }, i18n);
-      return { offset: pointX(frame) - left, text: summary ? `${title}\n${summary}` : title };
+      return {
+        offset: pointX(frame) - left,
+        text: summary
+          ? `${description}\n${i18n.t('buffEffects.corrosionAtTime', { summary })}`
+          : description,
+      };
     });
   return offset =>
-    (samples.findLast(sample => sample.offset <= offset) ?? samples[0])?.text ?? title;
+    (samples.findLast(sample => sample.offset <= offset) ?? samples[0])?.text ?? description;
 }
 
 export function resolveBuffEffectSummary(

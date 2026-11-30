@@ -2984,6 +2984,7 @@
   "buffEffects": {
     "maxHp": "最大生命值",
     "allResistance": "全抗性",
+    "corrosionAtTime": "当前时刻{summary}",
     "corrosionOverTime": "全抗性随时间降低",
     "resistance": "抗性",
     "attacker": "造成的{type}伤害",
