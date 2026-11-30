@@ -6959,6 +6959,7 @@ export const si: OperatorDefinition = {
     baseAttack: [30, 90, 152, 215, 277, 309],
     baseHealth: [500, 1566, 2689, 3811, 4934, 5495],
   },
+  passiveUi: { kind: 'numeric', appearance: 'siInk', maximum: 1000 },
   skills: [
     siChr_0036_jsspsi_attack1,
     siChr_0036_jsspsi_attack2,

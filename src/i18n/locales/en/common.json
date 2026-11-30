@@ -2082,13 +2082,17 @@
         "zhuangFangyiThunder": "Sunderblades",
         "arcaneSigils": "Gloompurge",
         "liinoMusic": "Vocalist Stance",
+        "siInk": "Ink",
+        "kayWeapons": "Bottomless Arsenal",
         "typhoeaArrows": "Prey Checklist"
       },
       "values": {
+        "siInk": "Recorded damage",
         "tangtangDroplets": "Whirlpools",
         "laevatainCounter": "Melting Flame stacks",
         "zhuangFangyiThunder": "Sunderblades",
         "arcaneSigils": "Gloompurge stage",
+        "kayWeapons": "Weapons",
         "typhoeaArrows": "Hunting Arrows"
       },
       "descriptions": {
@@ -2100,7 +2104,12 @@
         "typhoeaArrows": "Hunting Arrows empower Typhoeus's shots. Every 2 Signs convert to 1 Hunting Arrow."
       },
       "numericState": "{value} / {maximum}",
-      "counterState": "Hunting Arrows {battle}/{maximumArrows}, Signs {points}/{maximumPoints}",
+      "siInactive": "Inactive",
+      "siBelowUnit": "Below 10,000",
+      "siRecorded": "{value} × 10,000",
+      "kayTalent": "Talent stacks",
+      "kayState": "Weapons {value}/3\nTalent stacks {points}/3",
+      "counterState": "Hunting Arrows {battle}/{maximumArrows}\nSigns {points}/{maximumPoints}",
       "mode": "Current stance",
       "modes": {
         "normal": "Vocalist Stance",

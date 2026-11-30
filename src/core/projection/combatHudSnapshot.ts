@@ -1,3 +1,4 @@
+import { numericPassiveUiChanges } from './operatorPassiveUiTimelineViz';
 import type {
   NumericPassiveUiDefinition,
   LiinoPassiveUiDefinition,
@@ -61,6 +62,7 @@ export type CombatHudPassiveUiSnapshot =
       readonly value: number;
       readonly maximum: number;
       readonly active: boolean;
+      readonly points?: number;
     }
   | {
       readonly kind: 'buffProgress';
@@ -310,18 +312,16 @@ function passiveUiSnapshotsAtFrame(
     }
     if (definition.kind === 'numeric') {
       let value = 0;
-      for (const entry of entries) {
-        if (entry.frame > frame) break;
-        if (entry.event !== 'CharacterPassiveUiValueChanged' || entry.targetId !== operatorId)
-          continue;
-        const next = numberData(entry.data, 'value');
-        if (next !== undefined) value = next;
+      let points = 0;
+      for (const state of numericPassiveUiChanges(entries, frame, operatorId, definition)) {
+        value = state.value;
+        points = state.points;
       }
-      value = Math.min(definition.maximum, Math.max(0, Math.round(value)));
       result.set(operatorId, {
         kind: 'numeric',
         appearance: definition.appearance,
         value,
+        ...(definition.secondaryBuffId ? { points } : {}),
         maximum: definition.maximum,
         active: definition.activeAt !== undefined && value >= definition.activeAt,
       });

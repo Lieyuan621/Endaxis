@@ -37,6 +37,7 @@ export type OperatorPassiveUiTimelineSegment =
       readonly value: number;
       readonly maximum: number;
       readonly active: boolean;
+      readonly points?: number;
     }
   | {
       readonly kind: 'buffProgress';
@@ -84,6 +85,35 @@ function normalizedNumericValue(value: number, maximum: number): number {
   return Math.min(maximum, Math.max(0, Math.round(value)));
 }
 
+export function* numericPassiveUiChanges(
+  entries: readonly CombatReceiptEntry[],
+  endFrame: number,
+  operatorId: string,
+  definition: NumericPassiveUiDefinition,
+) {
+  let value = 0;
+  let points = 0;
+  for (const entry of entries) {
+    if (entry.frame > endFrame || entry.targetId !== operatorId) continue;
+    let nextValue = value;
+    let nextPoints = points;
+    if (entry.event === 'CharacterPassiveUiValueChanged') {
+      nextValue = normalizedNumericValue(
+        numberData(entry.data, 'value') ?? value,
+        definition.maximum,
+      );
+    } else if (definition.secondaryBuffId && entry.data?.buffId === definition.secondaryBuffId) {
+      if (entry.event === 'BuffFinished' || entry.event === 'BuffReleased') nextPoints = 0;
+      if (entry.event === 'BuffApplied' || entry.event === 'BuffStackChanged')
+        nextPoints = numberData(entry.data, 'layers') ?? points;
+    }
+    if (value === nextValue && points === nextPoints) continue;
+    value = nextValue;
+    points = nextPoints;
+    yield { frame: entry.frame, value, points };
+  }
+}
+
 function projectNumericSegments(
   entries: readonly CombatReceiptEntry[],
   endFrame: number,
@@ -93,10 +123,11 @@ function projectNumericSegments(
 ): readonly OperatorPassiveUiTimelineSegment[] {
   const segments: OperatorPassiveUiTimelineSegment[] = [];
   let value = 0;
+  let points = 0;
   let startFrame = 0;
 
   const close = (frame: number): void => {
-    if (value === 0 || frame <= startFrame) return;
+    if ((value === 0 && points === 0) || frame <= startFrame) return;
     segments.push({
       kind: 'numeric',
       appearance: source.definition.appearance,
@@ -104,26 +135,22 @@ function projectNumericSegments(
       startFrame,
       endFrame: frame,
       value,
+      ...(source.definition.secondaryBuffId ? { points } : {}),
       maximum: source.definition.maximum,
       active: source.definition.activeAt !== undefined && value >= source.definition.activeAt,
     });
   };
 
-  for (const entry of entries) {
-    if (
-      entry.frame > endFrame ||
-      entry.event !== 'CharacterPassiveUiValueChanged' ||
-      entry.targetId !== source.operatorId
-    ) {
-      continue;
-    }
-    const rawValue = numberData(entry.data, 'value');
-    if (rawValue === undefined) continue;
-    const nextValue = normalizedNumericValue(rawValue, source.definition.maximum);
-    if (nextValue === value) continue;
-    close(entry.frame);
-    value = nextValue;
-    startFrame = entry.frame;
+  for (const state of numericPassiveUiChanges(
+    entries,
+    endFrame,
+    source.operatorId,
+    source.definition,
+  )) {
+    close(state.frame);
+    value = state.value;
+    points = state.points;
+    startFrame = state.frame;
   }
   close(endFrame);
   return segments;

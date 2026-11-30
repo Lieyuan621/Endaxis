@@ -141,3 +141,33 @@ it('艾尔黛拉的影子按实体计数，手动拾取一个或在可拾取首�
   expect(frames('PickupEntered')).toEqual(frames('PickupOpened'));
   expect(count(automatic, 150)).toBe(0);
 });
+
+it('小刻关闭自动拾取时战技仍回收场上的武器', () => {
+  const scenario = scenarioFor('kay', 'comboSkill', 'chr_0040_sweetpie_combo_skill');
+  scenario.battle.automaticPickup = false;
+  const casts = scenario.tracks[0]!.skillCasts;
+  for (const frame of [117, 187]) {
+    casts.push({ ...casts[0]!, id: 'throw-' + frame, placement: { startFrame: frame } });
+  }
+  casts.push({
+    id: 'recall',
+    placement: { startFrame: 261 },
+    source: {
+      kind: 'operatorSkill',
+      skillGroupKey: 'battleSkill',
+      skillKey: 'chr_0040_sweetpie_normal_skill',
+    },
+  });
+  const entries = simulate(scenario, 400);
+  expect(availablePickups(entries, 260).size).toBe(3);
+  expect(availablePickups(entries, 400).size).toBe(0);
+  expect(
+    entries.some(
+      e =>
+        e.frame >= 261 &&
+        e.event === 'BuffApplied' &&
+        e.data?.buffId === 'buff_chr_0040_sweetpie_weapon_count' &&
+        e.data.layers === 3,
+    ),
+  ).toBe(true);
+});

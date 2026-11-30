@@ -32,7 +32,7 @@ const emit = defineEmits<{
   'update:visible': [visible: boolean];
 }>();
 
-const { t } = useI18n({ useScope: 'global' });
+const { t, te } = useI18n({ useScope: 'global' });
 const durationFrames = computed(() =>
   props.segment === null ? 0 : Math.max(0, props.segment.endFrame - props.segment.startFrame),
 );
@@ -44,7 +44,8 @@ const numericValueLabel = computed(() => {
 
 const description = computed(() => {
   if (props.segment === null || props.segment.kind === 'abilityEntityCount') return '';
-  return t(`timeline.passiveUi.descriptions.${props.segment.appearance}`);
+  const key = `timeline.passiveUi.descriptions.${props.segment.appearance}`;
+  return te(key) ? t(key) : '';
 });
 const sourceSequence = computed(() => {
   let sequence = 0;
@@ -112,7 +113,11 @@ function seconds(frames: number): string {
                     ? segment.maximum
                     : undefined
               "
-              :points="segment.kind === 'buffCounters' ? segment.points : undefined"
+              :points="
+                segment.kind === 'buffCounters' || segment.kind === 'numeric'
+                  ? segment.points
+                  : undefined
+              "
               :height="44"
               :max-width="96"
             />
@@ -126,6 +131,12 @@ function seconds(frames: number): string {
           <template v-if="segment.kind === 'abilityEntityCount'">
             <dt>{{ t(segment.nameKey) }}</dt>
             <dd>× {{ segment.entities.length }}</dd>
+          </template>
+          <template v-else-if="segment.kind === 'numeric' && segment.appearance === 'kayWeapons'">
+            <dt>{{ numericValueLabel }}</dt>
+            <dd>{{ segment.value }} / {{ segment.maximum }}</dd>
+            <dt>{{ t('timeline.passiveUi.kayTalent') }}</dt>
+            <dd>{{ segment.points ?? 0 }} / 3</dd>
           </template>
           <template v-else-if="segment.kind === 'numeric'">
             <dt>{{ numericValueLabel }}</dt>

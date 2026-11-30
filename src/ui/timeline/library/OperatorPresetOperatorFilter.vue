@@ -28,6 +28,7 @@ usePopoverInteractionBoundary(
   () => {
     open.value = false;
   },
+  closeAndFocusTrigger,
 );
 const operators = computed(() => {
   const options = new Map<
@@ -69,6 +70,9 @@ const selectedOperator = computed(() =>
 function selectOperator(value: string) {
   if (props.disabled) return;
   model.value = value;
+  closeAndFocusTrigger();
+}
+function closeAndFocusTrigger() {
   open.value = false;
   void nextTick(() => trigger.value?.querySelector('button')?.focus());
 }
@@ -80,7 +84,7 @@ function closePicker(event: KeyboardEvent) {
   if (!open.value) return;
   event.preventDefault();
   event.stopPropagation();
-  selectOperator(model.value);
+  closeAndFocusTrigger();
 }
 function avatarFallback(event: Event) {
   const image = event.target as HTMLImageElement;

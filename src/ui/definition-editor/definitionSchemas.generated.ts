@@ -2360,12 +2360,14 @@ export const definitionSchemas = {
               appearance: {
                 kind: 'enum',
                 options: [
+                  'siInk',
+                  'kayWeapons',
                   'tangtangDroplets',
                   'laevatainCounter',
                   'zhuangFangyiThunder',
                   'arcaneSigils',
                 ],
-                semantics: schema_12d2e6c473ae,
+                semantics: schema_84052e130a16,
                 description: '可选择的角色专属外观。',
               },
               maximum: { kind: 'number', description: '计数显示的上限。' },
@@ -2373,6 +2375,11 @@ export const definitionSchemas = {
                 kind: 'number',
                 optional: true,
                 description: '达到该值时原生节点进入满层/强化状态；没有独立满层态时省略。',
+              },
+              secondaryBuffId: {
+                kind: 'string',
+                optional: true,
+                description: '同时显示的第二组计数，读取指定 Buff 的层数。',
               },
             },
           },

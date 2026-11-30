@@ -68,7 +68,8 @@ function segmentTitle(segment: PositionedOperatorPassiveUiTimelineSegment): stri
             points: segment.points,
             maximumPoints: segment.maximumPoints,
           });
-  return `${props.operatorName} · ${label}：${state}`;
+  const separator = state.includes('\n') ? '\n' : '：';
+  return `${props.operatorName} · ${label}${separator}${state}`;
 }
 
 function segmentName(segment: PositionedOperatorPassiveUiTimelineSegment): string {
@@ -208,7 +209,7 @@ const hitItems = computed(() => {
       :count="
         item.kind === 'abilityEntityCount'
           ? item.entities.length
-          : item.kind === 'numeric'
+          : item.kind === 'numeric' && (item.appearance !== 'siInk' || item.value < item.maximum)
             ? item.value
             : null
       "
@@ -244,7 +245,9 @@ const hitItems = computed(() => {
                 ? item.maximum
                 : undefined
           "
-          :points="item.kind === 'buffCounters' ? item.points : undefined"
+          :points="
+            item.kind === 'buffCounters' || item.kind === 'numeric' ? item.points : undefined
+          "
           :height="ICON_HEIGHT"
           :max-width="item.iconWidth - 2"
         />

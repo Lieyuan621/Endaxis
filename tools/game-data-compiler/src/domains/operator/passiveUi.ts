@@ -6,6 +6,11 @@ import {
 } from './passiveUiPrefab.ts';
 import { OPERATOR_PASSIVE_UI_COMPONENT_BY_PREFAB } from '../../source/operatorPassiveUiPrefabCatalog.generated.ts';
 
+const multiStateSkins = new Map<string, 'siInk' | 'tangtangDroplets'>([
+  ['OverlayInfoNodeSi', 'siInk'],
+  ['OverlayInfoNodeTangTang', 'tangtangDroplets'],
+]);
+
 /**
  * 原生 prefab 中专用 UICharPassive 组件的窄字段投影。几何和动画不混入这里；
  * 组件目录由 prefab 对象快照统一生成。
@@ -16,10 +21,13 @@ export function compileOperatorPassiveUiDefinition(
   sourcePath: string,
 ): OperatorPassiveUiDefinition | undefined {
   if (prefabName === '') return undefined;
-  // 小刻的 HUD 分别显示三个能量部件和三个回收武器部件，后者读取
-  // buff_chr_0040_sweetpie_weapon_recycle_buff。战斗图保留计数通知和 Buff，
-  // 现有单计数外观无法表示这两个独立读数。
-  if (prefabName === 'OverlayInfoNodeSweetPie') return undefined;
+  if (prefabName === 'OverlayInfoNodeSweetPie')
+    return {
+      kind: 'numeric',
+      appearance: 'kayWeapons',
+      maximum: 3,
+      secondaryBuffId: 'buff_chr_0040_sweetpie_weapon_recycle_buff',
+    };
   const evidence = (
     OPERATOR_PASSIVE_UI_COMPONENT_BY_PREFAB as Readonly<
       Record<string, OperatorPassiveUiPrefabComponentEvidence>
@@ -31,7 +39,7 @@ export function compileOperatorPassiveUiDefinition(
   return compileOperatorPassiveUiPrefabComponent(
     evidence,
     sourcePath,
-    prefabName === 'OverlayInfoNodeTangTang' ? 'tangtangDroplets' : undefined,
+    multiStateSkins.get(prefabName),
   );
 }
 

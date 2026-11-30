@@ -26,15 +26,13 @@ export type CompiledAbilityEntityValidatorSource =
 export interface CompiledAbilityEntityDistanceFromOwnerSource {
   readonly kind: 'distanceFromOwner';
   readonly order: 'ascending' | 'descending';
-  /** 原生未显式限量时使用固定硬上限 128。 */
   readonly maxTargets: number;
 }
 
 export interface CompiledAbilityEntityDistanceFromMainCharacterSource {
   readonly kind: 'distanceFromMainCharacter';
   readonly order: 'ascending';
-  /** 未显式限量的原生 PriorityFilter 使用固定硬上限 128。 */
-  readonly maxTargets: 128;
+  readonly maxTargets: number;
 }
 
 export interface CompiledAbilityEntityShuffleSource {
@@ -315,12 +313,15 @@ function compileOwnerDistancePriorityFilter(
     source.buffFilter.tagQuery.queryType === 'hasAny' &&
     source.buffFilter.tagQuery.tagIds.length === 0 &&
     source.buffFilter.stackCountType === 'BuffCount';
+  // 木桩模型没有掉落位置；只保留最高距离优先级时，按候选顺序选一个代表。
+  const limit = source.limitMaxNum ? source.maxNum : 128;
+  const maxTargets = source.onlyReserveMaxPriorityTargets ? Math.min(1, limit) : limit;
   if (
     source.filterType === 'DistanceFromMainCharAsc' &&
     !source.limitMaxNum &&
     commonFilterIsEmpty
   ) {
-    return { kind: 'distanceFromMainCharacter', order: 'ascending', maxTargets: 128 };
+    return { kind: 'distanceFromMainCharacter', order: 'ascending', maxTargets };
   }
   const order =
     source.filterType === 'DistanceFromOwnerAsc'
@@ -333,8 +334,6 @@ function compileOwnerDistancePriorityFilter(
       `${sourcePath}: unsupported PriorityFilter ${JSON.stringify(source.filterType)}`,
     );
   }
-  // 距离筛选的 priorWeight 恒为 0，且模拟中的能力实体等距；
-  // 只保留最高优先级不会剔除并列候选，数量上限仍需执行。
   if (!commonFilterIsEmpty) {
     throw new Error(`${sourcePath}: non-empty PriorityFilter buff filtering is unsupported`);
   }
@@ -344,7 +343,7 @@ function compileOwnerDistancePriorityFilter(
   return {
     kind: 'distanceFromOwner',
     order,
-    maxTargets: source.limitMaxNum ? source.maxNum : 128,
+    maxTargets,
   };
 }
 

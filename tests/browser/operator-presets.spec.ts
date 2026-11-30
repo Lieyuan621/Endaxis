@@ -63,16 +63,15 @@ test('预设默认当前干员，文件往返返回原筛选且应用到空轨�
   await expect(manager.locator('article')).toHaveCount(2);
   await manager.getByRole('button', { name: '关闭此对话框' }).click();
   await expect(manager).toBeHidden();
-  await page
-    .getByRole('button', { name: '点击更换干员 按住Ctrl点击打开干员预设面板', exact: true })
-    .nth(1)
-    .click({ modifiers: ['Control'] });
+  const emptyTrack = page.getByRole('button', { name: /^点击更换干员 / }).nth(1);
+  const modifier = (await emptyTrack.ariaSnapshot()).includes('⌘') ? 'Meta' : 'Control';
+  await emptyTrack.click({ modifiers: [modifier] });
   await expect(filter).toContainText('全部干员');
   await expect(filter).toContainText('2');
   await manager.getByRole('button', { name: '应用预设', exact: true }).first().click();
   await expect(manager).toBeHidden();
   await expect(page.getByRole('button', { name: '干员预设', exact: true })).toHaveCount(2);
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByRole('button', { name: '干员预设', exact: true })).toHaveCount(1);
 });
 

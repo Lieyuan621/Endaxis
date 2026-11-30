@@ -402,11 +402,18 @@ export interface NumericPassiveUiDefinition {
   readonly kind: 'numeric';
   /** 可选择的角色专属外观。 */
   readonly appearance:
-    'tangtangDroplets' | 'laevatainCounter' | 'zhuangFangyiThunder' | 'arcaneSigils';
+    | 'siInk'
+    | 'kayWeapons'
+    | 'tangtangDroplets'
+    | 'laevatainCounter'
+    | 'zhuangFangyiThunder'
+    | 'arcaneSigils';
   /** 计数显示的上限。 */
   readonly maximum: number;
   /** 达到该值时原生节点进入满层/强化状态；没有独立满层态时省略。 */
   readonly activeAt?: number;
+  /** 同时显示的第二组计数，读取指定 Buff 的层数。 */
+  readonly secondaryBuffId?: string;
 }
 
 /** 原生 UICharPassiveLiino：观察两种演唱姿态 Buff。 */

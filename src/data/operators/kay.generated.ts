@@ -1437,7 +1437,7 @@ export const kayChr_0040_sweetpie_normal_skillActionGraph = {
               { queryType: 'hasAny', tags: ['Skill/Character/chr_0040_sweetpie/LeaveWeapon'] },
             ],
             owner: { kind: 'owner' },
-            maxTargets: 128,
+            maxTargets: 1,
           },
         },
         next: 'checkCondition_opt6',
@@ -4421,6 +4421,12 @@ export const kay: OperatorDefinition = {
     ],
     baseAttack: [30, 91, 156, 221, 285, 318],
     baseHealth: [500, 1566, 2689, 3811, 4934, 5495],
+  },
+  passiveUi: {
+    kind: 'numeric',
+    appearance: 'kayWeapons',
+    maximum: 3,
+    secondaryBuffId: 'buff_chr_0040_sweetpie_weapon_recycle_buff',
   },
   skills: [
     kayChr_0040_sweetpie_attack1,

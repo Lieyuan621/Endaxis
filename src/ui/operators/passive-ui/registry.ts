@@ -3,6 +3,8 @@ import type {
   OperatorPassiveUiAppearance,
   NumericPassiveUiDefinition,
 } from '../../../../packages/game-data-contract/src/operators';
+import SiPassiveUi from './SiPassiveUi.vue';
+import KayPassiveUi from './KayPassiveUi.vue';
 import TangtangPassiveUi from './TangtangPassiveUi.vue';
 import LaevatainPassiveUi from './LaevatainPassiveUi.vue';
 import ZhuangFangyiPassiveUi from './ZhuangFangyiPassiveUi.vue';
@@ -12,6 +14,14 @@ import TyphoeaPassiveUi from './TyphoeaPassiveUi.vue';
 
 /** 显式装配专属外观；通用组件只负责按配方选择、缩放和传递状态。 */
 export const passiveUiSkins = {
+  siInk: { component: SiPassiveUi, width: 44, height: 44, label: '笔意', numeric: true },
+  kayWeapons: {
+    component: KayPassiveUi,
+    width: 64,
+    height: 64,
+    label: '无底武器库',
+    numeric: true,
+  },
   tangtangDroplets: {
     component: TangtangPassiveUi,
     width: 48,

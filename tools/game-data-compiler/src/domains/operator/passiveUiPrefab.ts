@@ -50,7 +50,7 @@ function requireBuffId(value: string, sourcePath: string): string {
 export function compileOperatorPassiveUiPrefabComponent(
   evidence: OperatorPassiveUiPrefabComponentEvidence,
   sourcePath: string,
-  multiStatesAppearance?: 'tangtangDroplets',
+  multiStatesAppearance?: 'tangtangDroplets' | 'siInk',
 ): OperatorPassiveUiDefinition | undefined {
   switch (evidence.componentType) {
     case 'UICharPassiveMultiStates': {
