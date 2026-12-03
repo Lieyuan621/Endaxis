@@ -90,6 +90,39 @@ function prepare(value = scenario(), live = false) {
 }
 
 describe('闪避输入、恢复与连续组集成', () => {
+  it('体力透支时录制输入不登记闪避、不加 Buff，并保持正在施放的普攻', () => {
+    const { compiled } = prepare(scenario(), true);
+    const runtime = new CombatRuntimeAssembly({
+      ...compiled,
+      resources: {
+        ...compiled.resources,
+        dashEnergy: { spent: 2, capacity: 2, inOverdraft: true },
+      },
+    });
+    runtime.applyInitialInput({
+      skills: [
+        {
+          operatorId: 'op',
+          action: 'basicAttack',
+          skillId: 'chr_0004_pelica_attack1',
+          castId: 'a1',
+        },
+      ],
+    });
+    const skill = runtime.stateGraph.operators.get('op')!.ability.currentSkillKey;
+    expect(skill).not.toBeNull();
+    runtime.advanceInputFrame({
+      recordedDodge: { dodgeId: 'attempt', pressIndex: 0, hasMovementInput: false },
+    });
+    expect(runtime.stateGraph.operators.get('op')!.ability.currentSkillKey).toBe(skill);
+    expect(runtime.resources.runtimeState.dashEnergy).toEqual({
+      spent: 2,
+      capacity: 2,
+      inOverdraft: true,
+    });
+    expect(runtime.stateGraph.inputs.dodges.executedDashIds.size).toBe(0);
+    expect(runtime.receipt.entries.some(e => e.data?.dodgeId === 'attempt')).toBe(false);
+  });
   it.each([false, true])(
     '禁锢词条启用=%s：闪避仍执行，只有启用时通过角标诊断提示禁止闪避',
     enabled => {

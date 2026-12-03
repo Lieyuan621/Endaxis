@@ -1,4 +1,5 @@
 import { markerSupportsPreparation } from './scenarioMarkers';
+import { parseBattleInputRecording } from '../input-recording/battleInputRecording';
 import { validateActionGraphReferenceDefinition } from '../game-data/validation/actionPrograms';
 import { validateGlobalEffectDefinition } from '../game-data/validateGlobalEffectDefinition';
 /**
@@ -6,6 +7,7 @@ import { validateGlobalEffectDefinition } from '../game-data/validateGlobalEffec
  * 加载、导入和迁移结果都必须先通过这里，业务代码不能直接断言外部对象是存档。
  */
 import {
+  MAX_BATTLE_DURATION_FRAMES,
   PROJECT_FPS,
   PROJECT_KIND,
   PROJECT_SCHEMA_VERSION,
@@ -519,6 +521,31 @@ export function validateProjectDocument(value: unknown): ValidationResult {
       }
       const scenarioId = requireString(scenario, 'id', path, issues);
       requireString(scenario, 'name', path, issues);
+      if (scenario.inputRecording !== undefined) {
+        const source = scenario.inputRecording;
+        const sourcePath = `${path}.inputRecording`;
+        if (!isObject(source)) {
+          issues.push({ path: sourcePath, message: 'expected an object' });
+        } else {
+          const frame = source.startFrame;
+          if (
+            typeof frame !== 'number' ||
+            !Number.isInteger(frame) ||
+            Math.abs(frame) > MAX_BATTLE_DURATION_FRAMES
+          ) {
+            issues.push({
+              path: `${sourcePath}.startFrame`,
+              message: 'invalid recording start frame',
+            });
+          }
+          try {
+            if (!isObject(source.recording)) throw new Error('expected a recording object');
+            parseBattleInputRecording(source.recording);
+          } catch (error) {
+            issues.push({ path: `${sourcePath}.recording`, message: String(error) });
+          }
+        }
+      }
       if (scenarioId !== null) {
         if (scenarioIds.has(scenarioId))
           issues.push({ path: `${path}.id`, message: 'duplicate scenario id' });
@@ -736,7 +763,9 @@ function validateScenarioMarkers(
       ids.add(key);
     }
     const minimum =
-      markerSupportsPreparation(marker.kind) && isObject(scenario.battle) && typeof scenario.battle.prepFrames === 'number'
+      markerSupportsPreparation(marker.kind) &&
+      isObject(scenario.battle) &&
+      typeof scenario.battle.prepFrames === 'number'
         ? -scenario.battle.prepFrames
         : 0;
     if (
@@ -787,7 +816,7 @@ function validateScenarioMarkers(
       case 'operatorHit':
         break;
       case 'pickup':
-        if(typeof marker.group!=='string'||!marker.group.trim()) issue('invalid pickup group');
+        if (typeof marker.group !== 'string' || !marker.group.trim()) issue('invalid pickup group');
         break;
       case 'dodge':
         if (marker.direction !== 'forward' && marker.direction !== 'backward')

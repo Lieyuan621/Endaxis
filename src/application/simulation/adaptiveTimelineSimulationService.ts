@@ -15,7 +15,12 @@ type SimulationBackend = Pick<
 
 type WorkerBackend = Pick<
   WorkerScenarioSimulationService,
-  'simulate' | 'planSkillChain' | 'subscribePerformance' | 'clearCache' | 'dispose'
+  | 'simulate'
+  | 'planSkillChain'
+  | 'inferRecordedActions'
+  | 'subscribePerformance'
+  | 'clearCache'
+  | 'dispose'
 >;
 
 export const INTERACTIVE_SIMULATION_BUDGET_MS = 200;
@@ -65,14 +70,15 @@ export class AdaptiveTimelineSimulationService {
     endFrame: number,
     signal?: AbortSignal,
   ): Promise<ScenarioSimulationRun> {
+    const { inputRecording: _recording, ...inputs } = scenario;
     return (this.interactiveBackend === 'local' ? this.local : this.worker).simulate(
-      scenario,
+      inputs,
       endFrame,
       signal,
     );
   }
 
-  planSkillChain(
+  async planSkillChain(
     scenario: ScenarioDocument,
     castIds: readonly string[],
     endFrame: number,
@@ -80,12 +86,27 @@ export class AdaptiveTimelineSimulationService {
     mode: 'continuation' | 'compact' = 'continuation',
     extension?: RecursiveSkillChain,
   ) {
-    return this.worker.planSkillChain(scenario, castIds, endFrame, signal, mode, extension);
+    const { inputRecording, ...inputs } = scenario;
+    const result = await this.worker.planSkillChain(
+      inputs,
+      castIds,
+      endFrame,
+      signal,
+      mode,
+      extension,
+    );
+    if (inputRecording && result.scenario)
+      return { ...result, scenario: { ...result.scenario, inputRecording } };
+    return result;
   }
 
   subscribePerformance(listener: ScenarioSimulationPerformanceSubscriber): () => void {
     this.subscribers.add(listener);
     return () => this.subscribers.delete(listener);
+  }
+
+  inferRecordedActions(...args: Parameters<WorkerBackend['inferRecordedActions']>) {
+    return this.worker.inferRecordedActions(...args);
   }
 
   clearCache(): void {

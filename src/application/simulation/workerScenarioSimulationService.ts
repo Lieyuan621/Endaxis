@@ -9,7 +9,9 @@ import type {
   SimulationWorkerRequest,
   SimulationWorkerResponse,
   SimulationPlan,
+  RecordingReplayRequest,
 } from './scenarioSimulationWorkerProtocol';
+import type { RecordedPlayerActions } from './replayBattleInputRecording';
 import { fromSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
 import {
   scenarioSimulationGameDataSelectionKey,
@@ -18,7 +20,7 @@ import {
 
 type Pending = {
   request: SimulationWorkerRequest;
-  resolve(value: ScenarioSimulationRun | SimulationPlan): void;
+  resolve(value: ScenarioSimulationRun | SimulationPlan | RecordedPlayerActions): void;
   reject(reason: Error): void;
   cleanup(): void;
 };
@@ -76,7 +78,12 @@ export class WorkerScenarioSimulationService {
       for (const sample of response.samples)
         for (const listener of this.subscribers) listener(sample);
       if (current.request.revision !== this.revision) current.reject(abort());
-      else if (response.ok) current.resolve(fromSimulationWorkerResult(response.result));
+      else if (response.ok)
+        current.resolve(
+          'recordedActions' in response
+            ? response.recordedActions
+            : fromSimulationWorkerResult(response.result),
+        );
       else current.reject(new Error(response.message));
       this.pump();
     };
@@ -103,10 +110,19 @@ export class WorkerScenarioSimulationService {
     extension?: RecursiveSkillChain,
   ): Promise<SimulationPlan> {
     return this.enqueue(scenario, endFrame, signal, {
-      castIds,
-      mode,
-      ...(extension ? { extension } : {}),
+      plan: { castIds, mode, ...(extension ? { extension } : {}) },
     }) as Promise<SimulationPlan>;
+  }
+  inferRecordedActions(
+    scenario: ScenarioDocument,
+    recording: RecordingReplayRequest['recording'],
+    offsetFrames: number,
+    options: RecordingReplayRequest['options'],
+    signal?: AbortSignal,
+  ): Promise<RecordedPlayerActions> {
+    return this.enqueue(scenario, options.endFrame ?? scenario.battle.durationFrames, signal, {
+      replay: { recording, offsetFrames, options },
+    }) as Promise<RecordedPlayerActions>;
   }
   clearCache() {
     this.revision++;
@@ -133,33 +149,36 @@ export class WorkerScenarioSimulationService {
     scenario: ScenarioDocument,
     endFrame: number,
     signal?: AbortSignal,
-    plan?: SimulationWorkerRequest['plan'],
+    operation?:
+      { plan: NonNullable<SimulationWorkerRequest['plan']> } | { replay: RecordingReplayRequest },
   ) {
     if (this.disposed || signal?.aborted) return Promise.reject(abort());
-    return new Promise<ScenarioSimulationRun | SimulationPlan>((resolve, reject) => {
-      this.pending?.cleanup();
-      this.pending?.reject(abort());
-      const task: Pending = {
-        request: {
-          id: ++this.sequence,
-          revision: this.revision,
-          scenario,
-          endFrame,
-          ...(plan ? { plan } : {}),
-        },
-        resolve,
-        reject,
-        cleanup: () => signal?.removeEventListener('abort', cancel),
-      };
-      const cancel = () => {
-        if (this.pending === task) this.pending = undefined;
-        task.cleanup();
-        reject(abort());
-      };
-      signal?.addEventListener('abort', cancel, { once: true });
-      this.pending = task;
-      this.pump();
-    });
+    return new Promise<ScenarioSimulationRun | SimulationPlan | RecordedPlayerActions>(
+      (resolve, reject) => {
+        this.pending?.cleanup();
+        this.pending?.reject(abort());
+        const task: Pending = {
+          request: {
+            id: ++this.sequence,
+            revision: this.revision,
+            scenario,
+            endFrame,
+            ...operation,
+          },
+          resolve,
+          reject,
+          cleanup: () => signal?.removeEventListener('abort', cancel),
+        };
+        const cancel = () => {
+          if (this.pending === task) this.pending = undefined;
+          task.cleanup();
+          reject(abort());
+        };
+        signal?.addEventListener('abort', cancel, { once: true });
+        this.pending = task;
+        this.pump();
+      },
+    );
   }
   private pump() {
     if (this.active || !this.pending || this.disposed) return;

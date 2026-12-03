@@ -409,7 +409,7 @@ describe('AbilitySystemRuntime', () => {
     removed => {
       const first = Object.assign(new FixtureRuntime('attack', [], 'basicAttack'), {
         currentTimelineFrame: 1,
-        activeBasicAttackMapping: 'attack',
+        basicAttackMappings: new Map([[0, { skillId: 'attack' }]]),
       });
       const ability = new AbilitySystemRuntime({
         skills: [first, new FixtureRuntime('heavy', [], 'basicAttack')],
@@ -422,13 +422,13 @@ describe('AbilitySystemRuntime', () => {
         },
       });
       ability.tryStartSkill('attack');
-      const a = ability.overrideBasicAttackMapping('heavy');
-      const b = ability.overrideBasicAttackMapping('heavy');
+      const a = ability.overrideBasicAttackMapping({ skillId: 'heavy' });
+      const b = ability.overrideBasicAttackMapping({ skillId: 'heavy' });
       expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
       a.finish();
       a.finish();
       expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
-      const later = ability.overrideBasicAttackMapping('attack');
+      const later = ability.overrideBasicAttackMapping({ skillId: 'attack' });
       expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
       if (removed === 'earlier') {
         b.finish();
@@ -923,7 +923,7 @@ describe('AbilitySystemRuntime', () => {
       new FixtureRuntime('current', [], 'basicAttack', 'cast:current', 30),
       {
         transitionSkillId: 'native.current',
-        activeBasicAttackMapping: 'native.next',
+        basicAttackMappings: new Map([[0, { skillId: 'native.next' }]]),
         usesRuntimeOperableBoundary: true,
         canInterrupt: false,
         markOperableBoundaryReached(frame = localFrame) {
@@ -981,7 +981,7 @@ describe('AbilitySystemRuntime', () => {
       const current = Object.assign(new FixtureRuntime('current', [], skillType, 'cast', 23), {
         usesRuntimeOperableBoundary: true,
         timelineBlockFollowUpSkillId: followUp,
-        activeBasicAttackMapping: 'enhanced',
+        basicAttackMappings: new Map([[0, { skillId: 'enhanced' }]]),
         markOperableBoundaryReached(value = frame) {
           boundary ??= value;
         },
@@ -1250,11 +1250,37 @@ describe('AbilitySystemRuntime', () => {
     });
     expect(ability.resolvePlayerInputSkill('plungingAttack', 'basicAttack')).toEqual({
       status: 'notApplicable',
-      reason: 'special basic-attack selection state is outside simulation scope',
+      reason: 'grounded plunging attack block includes its own jump',
     });
     expect(ability.resolvePlayerInputSkill('attack1', 'basicAttack')).toEqual({
       status: 'matched',
       actualSkillKey: 'attack1',
+    });
+  });
+
+  it('preserves buffered requests only while the particular mapping registration exists', () => {
+    const skills = ['attack', 'enhanced'].map(id => new FixtureRuntime(id, [], 'basicAttack'));
+    const ability = new AbilitySystemRuntime({
+      skills,
+      playerActionRoutes: {
+        basicAttack: {
+          kind: 'basicAttack',
+          skillKeys: ['attack', 'enhanced'],
+          defaultSkillKey: 'attack',
+        },
+      },
+    });
+    const original = ability.overrideBasicAttackMapping({ skillId: 'enhanced' });
+    const pending = ability.resolveBasicAttackCommand(false);
+    if (pending.status !== 'resolved' || pending.mapping === undefined)
+      throw new Error('missing Buff mapping');
+    const replacement = ability.overrideBasicAttackMapping({ skillId: 'enhanced' });
+    expect(ability.hasAttackMapping(pending.mapping)).toBe(true);
+    original.finish();
+    expect(ability.hasAttackMapping(pending.mapping)).toBe(false);
+    expect(ability.resolveBasicAttackCommand(false)).toMatchObject({
+      skillKey: 'enhanced',
+      mapping: { kind: 'buff', id: replacement.registrationId },
     });
   });
 
@@ -1431,7 +1457,7 @@ describe('AbilitySystemRuntime', () => {
       currentTimelineFrame: 5,
       canInterrupt: false,
       activeAllowedNextSkillIds: [] as string[],
-      activeBasicAttackMapping: null as string | null,
+      basicAttackMappings: new Map<number, { skillId: string }>(),
     });
     const ability = new AbilitySystemRuntime({
       skills: [attack, new FixtureRuntime('next', [], 'basicAttack')],
@@ -1453,14 +1479,14 @@ describe('AbilitySystemRuntime', () => {
       currentSkillKey: 'attack',
     });
     attack.activeAllowedNextSkillIds.push('next');
-    attack.activeBasicAttackMapping = 'next';
+    attack.basicAttackMappings.set(0, { skillId: 'next' });
     expect(ability.resolvePlayerInputSkill('next')).toEqual({
       status: 'matched',
       actualSkillKey: 'next',
     });
     expect(ability.evaluatePlayerInputInterruption('next')).toEqual({ status: 'allowed' });
     attack.activeAllowedNextSkillIds.length = 0;
-    attack.activeBasicAttackMapping = null;
+    attack.basicAttackMappings.clear();
     expect(ability.resolvePlayerInputSkill('next')).toEqual({
       status: 'mismatched',
       actualSkillKey: 'attack',
@@ -1545,7 +1571,9 @@ describe('AbilitySystemRuntime', () => {
     const first = new FixtureRuntime('attack1', events, 'basicAttack');
     Object.defineProperties(first, {
       transitionSkillId: { value: 'native.attack1' },
-      activeBasicAttackMapping: { get: () => (frame <= 10 ? 'native.attack2' : null) },
+      basicAttackMappings: {
+        get: () => new Map(frame <= 10 ? [[0, { skillId: 'native.attack2' }]] : []),
+      },
       activeAllowedNextSkillIds: {
         get: () => (frame >= 7 && frame <= 10 ? ['native.attack2'] : []),
       },

@@ -1591,6 +1591,18 @@
       "skillIds": {
         "name": "Skills"
       },
+      "cacheTimeSeconds": {
+        "name": "Input buffer duration (seconds)",
+        "help": "How long to keep an input while the skill cannot start."
+      },
+      "cacheEndByAction": {
+        "name": "Clear buffered input when the mapping ends",
+        "help": "Discard any pending attack requested through this basic attack mapping when it ends."
+      },
+      "clearOffsetTargetSkillIdOnEnd": {
+        "name": "Clear follow-up target when the mapping ends",
+        "help": "Clear the stored basic attack follow-up skill when this mapping ends."
+      },
       "triggeredAction": {
         "name": "Precise Input Succeeded"
       },

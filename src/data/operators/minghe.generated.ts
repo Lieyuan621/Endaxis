@@ -105,7 +105,11 @@ export const mingheChr_0037_minghe_attack1ActionGraph = {
       overrideBasicAttackMapping_11: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0037_minghe_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0037_minghe_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -244,7 +248,11 @@ export const mingheChr_0037_minghe_attack2ActionGraph = {
       overrideBasicAttackMapping_6: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0037_minghe_attack3'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0037_minghe_attack3'],
+            priority: 'skill',
+            cacheEndByAction: false,
+          },
         },
         next: null,
       },

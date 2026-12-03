@@ -7,18 +7,16 @@ import { EaButton, EaNumberInput } from '@/design-system';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
 import { useI18n } from 'vue-i18n';
-import { PROJECT_FPS } from '../../../core/project/schema';
+import { MAX_BATTLE_DURATION_FRAMES, PROJECT_FPS } from '../../../core/project/schema';
 import { frameToTimelinePx, timelinePxToFrame, timelineTotalWidth } from '../timelineGeometry';
 import {
   projectTimelineOperationMarkers,
-  type TimelineOperationMarkerInput,
   type OperationKeycapMode,
 } from '../timelineOperationMarkers';
 import { projectTimelineRulerTicks } from '../timelineRulerTicks';
 const interactionSession = useInteractionSession();
 
 const MIN_BATTLE_DURATION_FRAMES = PROJECT_FPS * 30;
-const MAX_BATTLE_DURATION_FRAMES = PROJECT_FPS * 600;
 
 const props = defineProps<{
   prepReadOnly?: boolean;
@@ -27,7 +25,8 @@ const props = defineProps<{
   cursorFrame: number;
   pxPerFrame: number;
   snapFrames: number;
-  operations: readonly TimelineOperationMarkerInput[];
+  operations: Parameters<typeof projectTimelineOperationMarkers>[0];
+  flash?: { id: string; sequence: number };
   keycapMode: OperationKeycapMode;
   visibleLeftPx: number;
   visibleWidthPx: number;
@@ -218,10 +217,11 @@ function seek(event: MouseEvent): void {
       >
         <span
           v-for="operation in operationMarkers"
-          :key="operation.id"
+          :key="flash?.id === operation.id ? operation.id + ':' + flash.sequence : operation.id"
           class="key-cap"
           :class="[
             `key-cap--${operation.kind}`,
+            { 'recorded-keycap-pulse': flash?.id === operation.id },
             { 'is-hold': operation.hold, 'is-perfect': operation.perfect },
           ]"
           :style="{
@@ -385,7 +385,7 @@ function seek(event: MouseEvent): void {
   box-shadow:
     0 0 0 1px rgb(255 242 168 / 85%),
     0 0 12px color-mix(in srgb, var(--ea-gold) 85%, transparent);
-  animation: perfect-operation-pulse 1.15s ease-in-out infinite;
+  animation: timeline-keycap-pulse 1.15s ease-in-out infinite;
 }
 
 .key-cap--switch {
@@ -408,12 +408,6 @@ function seek(event: MouseEvent): void {
   background: transparent;
   color: var(--ea-fg, #fff);
   font-size: 9px;
-}
-
-@keyframes perfect-operation-pulse {
-  50% {
-    filter: brightness(1.35);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

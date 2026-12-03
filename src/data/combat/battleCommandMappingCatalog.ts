@@ -9,6 +9,8 @@ export function createNativePlungingAttackMotion() {
     maxJumpHeight: MOVEMENT_SETTING_DEFAULT.maxJumpHeight,
     gravity: MOVEMENT_SETTING_DEFAULT.gravity,
     fallingGravity: MOVEMENT_SETTING_DEFAULT.fallingGravity,
+    apexTimeSeconds: MOVEMENT_SETTING_DEFAULT.apexTimeSeconds,
+    apexGravity: MOVEMENT_SETTING_DEFAULT.apexGravity,
     minPlungingAttackHeight: MOVEMENT_SETTING_DEFAULT.minPlungingAttackHeight,
     downSpeed: MOVEMENT_SETTING_DEFAULT.plungingAttackDownSpeed,
     jumpOffsetFrames: BATTLE_COMMAND_MAPPING_CONFIG.jumpOffsetCacheTime * COMBAT_FRAMES_PER_SECOND,

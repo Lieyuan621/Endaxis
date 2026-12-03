@@ -6,6 +6,28 @@ import { createScenarioSimulationService } from '../createScenarioSimulationServ
 import { projectSkillAvailabilityDiagnostics } from '../../../core/projection/skillAvailabilityDiagnostics';
 
 it.each([
+  ['track:0', 'Status/CantSwitchOutCenter'],
+  ['track:1', 'Status/Ability/Skill/CantSwitchTocCenter'],
+] as const)('录制切人被 %s 的标签严格拒绝，标签结束后新按压才能切入', (id, tag) => {
+  const scenario = createControlSwitchScenario('laevatain');
+  const runtime =
+    createScenarioSimulationService(gameDataRepository).createBuildAttributeRuntime(scenario);
+  runtime.applyInitialInput({});
+  const tags = runtime.stateGraph.operators.get(id)!.buffs!.entityTagCounts;
+  tags.set(tag, 1);
+  runtime.advanceInputFrame({ recordedControlSwitch: { operatorId: 'track:1', pressIndex: 2 } });
+  expect(runtime.stateGraph.inputs.control.get('track:0')).toBe(true);
+  tags.delete(tag);
+  runtime.advanceInputFrame({});
+  expect(runtime.stateGraph.inputs.control.get('track:0')).toBe(true);
+  runtime.advanceInputFrame({ recordedControlSwitch: { operatorId: 'track:1', pressIndex: 3 } });
+  expect(runtime.stateGraph.inputs.control.get('track:1')).toBe(true);
+  expect(runtime.receipt.entries.filter(e => e.event === 'PlayerControlSwitchAccepted')).toEqual([
+    expect.objectContaining({ frame: 3, sourceId: 'track:1', data: { pressIndex: 3 } }),
+  ]);
+});
+
+it.each([
   ['laevatain', 'chr_0016_laevat_ultimate_skill'],
   ['yvonne', 'chr_0017_yvonne_ultimate_skill'],
 ])('终结技按原生配置切换主控，即使关闭自动切人：%s', async (slug, skillKey) => {
@@ -203,6 +225,10 @@ it.each([
   if (mode !== 'unchanged') runtime.advanceInputFrame({ controlledOperatorId: 'track:1' });
   else runtime.advanceInputFrame({ controlledOperatorId: 'track:0' });
   if (mode === 'manual') runtime.advanceInputFrame({ controlledOperatorId: 'track:0' });
+  if (mode === 'manual')
+    expect(runtime.stateGraph.operators.get('track:1')!.center.switchReadyFrame).toBe(
+      keepSkill ? null : runtime.clock.frame + 30,
+    );
   runtime.tryStartPlayerInput('track:0', 'chr_0004_pelica_attack2', 'a2', 'basicAttack');
   const interrupted = runtime.receipt.entries.find(
     entry =>

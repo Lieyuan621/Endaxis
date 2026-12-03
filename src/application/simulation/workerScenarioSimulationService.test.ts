@@ -6,6 +6,8 @@ import type { SimulationWorkerRequest } from './scenarioSimulationWorkerProtocol
 import type { ActionGraphNode } from '../../../packages/game-data-contract/src/actionGraph';
 import type { OperatorDefinition } from '../../core/game-data/operatorDefinition';
 import { createEmptyScenario } from '../../core/project/createProject';
+import recordingFile from '../../core/input-recording/fixtures/battle-input-v1.json';
+import { parseBattleInputRecording } from '../../core/input-recording/battleInputRecording';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { perlica } from '../../data/operators/perlica.generated';
 import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
@@ -44,6 +46,28 @@ function harness() {
     worker.onmessage({ data: { id, ok: true, result: { frame: id }, samples: [] } });
   return { worker, service, reply, captureGameData };
 }
+
+it('录制推演只返回受理的操作，后续普通模拟沿用场景定义', async () => {
+  const { worker, service, reply, captureGameData } = harness();
+  const scenario = createEmptyScenario('replay', '回放');
+  const recording = parseBattleInputRecording(recordingFile);
+  const options = { fromFrame: 3, endFrame: 60 };
+  const inferred = service.inferRecordedActions(scenario, recording, 2, options);
+  expect(worker.postMessage.mock.lastCall![0]).toMatchObject({
+    scenario,
+    endFrame: 60,
+    replay: { recording, offsetFrames: 2, options },
+  });
+  const recordedActions = { skills: [], jumps: [], controlSwitches: [], dodges: [] };
+  worker.onmessage({ data: { id: 1, ok: true, recordedActions, samples: [] } });
+  await expect(inferred).resolves.toEqual(recordedActions);
+  const simulation = service.simulate(scenario, 60);
+  expect(worker.postMessage.mock.lastCall![0]).not.toHaveProperty('replay');
+  expect(captureGameData).toHaveBeenCalledOnce();
+  reply(2);
+  await simulation;
+  service.dispose();
+});
 
 it('图场景通过 Worker 数据包往返后仍执行技能', async () => {
   const nodes: Record<string, ActionGraphNode> = {

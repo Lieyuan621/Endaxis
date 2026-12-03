@@ -864,7 +864,11 @@ export const mifuChr_0031_mifu_attack1ActionGraph = {
       overrideBasicAttackMapping_29: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0031_mifu_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0031_mifu_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -1107,7 +1111,11 @@ export const mifuChr_0031_mifu_attack2ActionGraph = {
       overrideBasicAttackMapping_13: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0031_mifu_attack3'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0031_mifu_attack3'],
+            priority: 'skill',
+            cacheEndByAction: false,
+          },
         },
         next: null,
       },
@@ -2618,7 +2626,11 @@ export const mifuChr_0031_mifu_normalskill_1ActionGraph = {
       overrideBasicAttackMapping_44: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0031_mifu_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0031_mifu_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

@@ -42,8 +42,6 @@ export interface DashInterruptionFact {
   readonly castId?: string;
   readonly nativeSkillType: NativeSkillType;
   readonly timelineFrame: number | undefined;
-  readonly canInterrupt: boolean | undefined;
-  readonly canDash: boolean | undefined;
 }
 
 export interface OperatorCenterStateRuntimeOptions {

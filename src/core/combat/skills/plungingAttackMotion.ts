@@ -6,6 +6,8 @@ export interface PlungingAttackMotionConfig {
   readonly maxJumpHeight: number;
   readonly gravity: number;
   readonly fallingGravity: number;
+  readonly apexTimeSeconds: number;
+  readonly apexGravity: number;
   readonly minPlungingAttackHeight: number;
   readonly startDurationSeconds: number;
   readonly downSpeed: number;
@@ -35,6 +37,22 @@ export function createPlungingAttackMotion(
     ),
     stageSeconds: 0,
   };
+}
+
+/** 平地单独起跳。以实体移动时钟在上升、最高点和下降三段分别积分。 */
+export function freeJumpHeight(config: PlungingAttackMotionConfig, elapsedSeconds: number): number {
+  const t = Math.max(0, elapsedSeconds - config.jumpDelaySeconds);
+  const ascentSeconds = Math.sqrt((2 * config.maxJumpHeight) / config.gravity);
+  if (t <= ascentSeconds) return config.gravity * t * (ascentSeconds - 0.5 * t);
+  const afterAscent = t - ascentSeconds;
+  const apex = Math.min(afterAscent, config.apexTimeSeconds);
+  const fall = afterAscent - apex;
+  return Math.max(
+    0,
+    config.maxJumpHeight -
+      config.apexGravity * apex * (0.5 * apex + fall) -
+      0.5 * config.fallingGravity * fall * fall,
+  );
 }
 
 /** 无时间膨胀、从地面起跳的预览；与运行时共用积分和阶段转换，返回落地前的帧数。 */

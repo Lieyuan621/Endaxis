@@ -21,6 +21,7 @@ import { compressProjectCode } from './timelineExport';
 import { embedProjectCodeInPng } from './pngProjectData';
 import {
   createProjectFileReader,
+  readTimelineFile,
   selectProjectExportScope,
   useProjectFileSession,
 } from './projectFileSession';
@@ -126,11 +127,13 @@ it('reads an exported PNG through the project file reader', async () => {
   );
   let revision = 0;
   const reader = createProjectFileReader(() => revision);
-  await expect(reader.readPng(image)).resolves.toBe(content);
+  const file = new File([image], 'project.png', { type: 'image/png' });
+  const read = () => reader.read(signal => readTimelineFile(file, signal));
+  await expect(read()).resolves.toEqual({ kind: 'project', content });
   revision += 1;
-  await expect(reader.readPng(image)).resolves.toBe(content);
+  await expect(read()).resolves.toEqual({ kind: 'project', content });
   reader.dispose();
-  await expect(reader.readPng(image)).resolves.toBeNull();
+  await expect(read()).resolves.toBeNull();
 });
 
 it('allows refresh after browser autosave completes, but protects edits while it is pending', async () => {
@@ -208,12 +211,12 @@ it('cancels pending file reads and removes leave protection when its scope ends'
   target.dispatchEvent(before);
   expect(before.defaultPrevented).toBe(true);
   let finish!: (text: string) => void;
-  const pending = files.projectFileReader.read({
-    text: () =>
+  const pending = files.projectFileReader.read(
+    () =>
       new Promise<string>(resolve => {
         finish = resolve;
       }),
-  });
+  );
   scope.stop();
   finish('stale');
   await expect(pending).resolves.toBeNull();

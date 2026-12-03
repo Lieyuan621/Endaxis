@@ -5,7 +5,7 @@ import type { PlayerSkillInput, SkillType } from '../../game-data/operatorDefini
 import type { FrameRuntime } from '../runtime/combatSimulation';
 
 type ControlSwitchInput = {
-  kind: 'manual' | 'automatic' | 'skill';
+  kind: 'manual' | 'automatic' | 'skill' | 'recorded';
   castId?: string;
   skillId?: string;
 };
@@ -27,9 +27,11 @@ export interface OperatorControlRuntimeOptions {
   readonly configuration?: OperatorControlConfiguration;
   /** 未提供场景配置的独立运行环境可以直接提供控制查询。 */
   readonly readControl?: (operatorId: string, frame: number) => boolean;
+  /** 身份变化前结算双方的个人切人冷却。 */
+  readonly switching?: (leaving: string, entering: string) => void;
   /** 实际进入或退出主控时清理角色输入状态；先于切人事件执行。 */
   readonly controlChanged?: (operatorId: string, controlled: boolean) => void;
-  /** 只读取切换前的标签事实用于诊断，不阻止身份切换。 */
+  /** 读取切换前的标签。按键受阻时取消请求，作者编排的切换产生诊断。 */
   readonly controlSwitchBlocker?: (
     operatorId: string,
     entering: boolean,
@@ -51,6 +53,14 @@ export class OperatorControlRuntime implements FrameRuntime {
     this.#scheduledSwitches = new Map(
       options.configuration?.scheduledSwitches.map(input => [input.frame, input.operatorId]),
     );
+  }
+
+  nextLivingOperator(order: readonly string[], alive: (id: string) => boolean): string | undefined {
+    const current = order.findIndex(id => this.runtimeState.get(id));
+    for (let step = 1; step <= order.length; step++) {
+      const candidate = order[(current + step) % order.length]!;
+      if (candidate !== order[current] && alive(candidate)) return candidate;
+    }
   }
 
   advanceFrame(): void {
@@ -95,11 +105,24 @@ export class OperatorControlRuntime implements FrameRuntime {
     this.#select(controlledOperatorId);
   }
 
-  #select(controlledOperatorId: string | null, input?: ControlSwitchInput): void {
+  /** 玩家按键仅在请求实际改变身份时记为成功。手排的强制切换仍由 applyInput 处理。 */
+  tryApplyPlayerInput(operatorId: string, pressIndex: number): void {
+    if (!this.runtimeState.has(operatorId)) return;
+    if (!this.#select(operatorId, { kind: 'recorded' })) return;
+    this.options.receipt.record({
+      frame: this.options.clock.frame,
+      time: this.options.clock.time,
+      event: 'PlayerControlSwitchAccepted',
+      sourceId: operatorId,
+      data: { pressIndex },
+    });
+  }
+
+  #select(controlledOperatorId: string | null, input?: ControlSwitchInput): boolean {
     if (controlledOperatorId !== null && !this.runtimeState.has(controlledOperatorId)) {
       throw new Error(`unknown controlled operator '${controlledOperatorId}'`);
     }
-    this.#apply(id => id === controlledOperatorId, input);
+    return this.#apply(id => id === controlledOperatorId, input);
   }
 
   #apply(
@@ -107,7 +130,7 @@ export class OperatorControlRuntime implements FrameRuntime {
     input: ControlSwitchInput = {
       kind: 'manual',
     },
-  ): void {
+  ): boolean {
     const changes: [string, boolean][] = [];
     for (const [id, previous] of this.runtimeState) {
       const current = readControl(id);
@@ -115,6 +138,8 @@ export class OperatorControlRuntime implements FrameRuntime {
     }
     const leaving = changes.find(([, controlled]) => !controlled)?.[0];
     const entering = changes.find(([, controlled]) => controlled)?.[0];
+    if (input.kind === 'recorded' && (leaving === undefined || entering === undefined))
+      return false;
     // 初始选择、清空主控及重复选择不构成两个干员之间的切换。
     if (leaving !== undefined && entering !== undefined) {
       for (const [id, controlled] of changes) {
@@ -122,6 +147,7 @@ export class OperatorControlRuntime implements FrameRuntime {
         if (!controlled && input.kind === 'skill') continue;
         const blocker = this.options.controlSwitchBlocker?.(id, controlled);
         if (blocker === undefined) continue;
+        if (input.kind === 'recorded') return false;
         this.options.receipt.record({
           frame: this.options.clock.frame,
           time: this.options.clock.time,
@@ -136,6 +162,7 @@ export class OperatorControlRuntime implements FrameRuntime {
           },
         });
       }
+      this.options.switching?.(leaving, entering);
     }
     // 先完整更新身份，再发通知，避免监听器读到半次切人。
     for (const [id, current] of changes) this.runtimeState.set(id, current);
@@ -146,5 +173,6 @@ export class OperatorControlRuntime implements FrameRuntime {
         targetId: id,
       });
     }
+    return changes.length > 0;
   }
 }

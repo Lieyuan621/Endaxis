@@ -24,6 +24,7 @@ export const DODGE_UNKNOWN_REASONS = [
 
 /** 输入执行、作者声明、原生技能启动是三种不同事实。所有回执统一使用 dodgeId。 */
 interface DodgeReceiptDetails {
+  PlayerDodgeAccepted: { direction: 'forward' | 'backward'; pressIndex: number };
   DashInputExecuted: {
     direction: 'forward' | 'backward';
     timingKnown: boolean;
@@ -69,7 +70,10 @@ export interface DodgeInputRuntimeOptions {
   readonly inputBoundary?: number;
   readonly clock: Pick<CombatClock, 'frame'>;
   readonly inputs: readonly ScheduledDodgeInput[];
-  readonly executeDash: (input: Extract<ScheduledDodgeInput, { readonly kind: 'dash' }>) => void;
+  readonly executeDash: (
+    input: Extract<ScheduledDodgeInput, { readonly kind: 'dash' }>,
+    recordedPressIndex?: number,
+  ) => boolean;
   readonly declarePerfectDodgeSuccess: (
     input: Extract<ScheduledDodgeInput, { readonly kind: 'perfectDodgeSuccess' }>,
   ) => void;
@@ -111,12 +115,24 @@ export class DodgeInputRuntime {
   }
 
   applyInput(state: DodgeInputRuntimeState, input: ScheduledDodgeInput): void {
-    const submitted = input.kind === 'dash' ? state.executedDashIds : state.declaredSuccessIds;
-    if (submitted.has(input.dodgeId))
-      throw new Error(`duplicate ${input.kind} input '${input.dodgeId}'`);
-    submitted.add(input.dodgeId);
-    if (input.kind === 'dash') this.#executeDash(input);
-    else this.#declarePerfectDodgeSuccess(input);
+    if (input.kind === 'dash') {
+      this.applyDash(state, input);
+      return;
+    }
+    if (state.declaredSuccessIds.has(input.dodgeId))
+      throw new Error(`duplicate perfectDodgeSuccess input '${input.dodgeId}'`);
+    state.declaredSuccessIds.add(input.dodgeId);
+    this.#declarePerfectDodgeSuccess(input);
+  }
+
+  applyDash(
+    state: DodgeInputRuntimeState,
+    input: Extract<ScheduledDodgeInput, { readonly kind: 'dash' }>,
+    recordedPressIndex?: number,
+  ): void {
+    if (state.executedDashIds.has(input.dodgeId))
+      throw new Error(`duplicate dash input '${input.dodgeId}'`);
+    if (this.#executeDash(input, recordedPressIndex)) state.executedDashIds.add(input.dodgeId);
   }
 }
 

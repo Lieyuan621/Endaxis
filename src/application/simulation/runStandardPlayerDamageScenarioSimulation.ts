@@ -7,6 +7,7 @@ import type { ActionExecutionTrace } from '../../core/combat/actions/actionExecu
 import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
 import type { ResolvedCombatStepForKind } from '../../core/compiler/combatProgram';
 import { skillSettingResources } from '../../data/combat/skillSettings';
+import { GAMEPLAY_MISC_SETTING } from '../../data/combat/movementSettingCatalog.generated';
 
 /**
  * 一条现成的模拟入口：编译场景 → 跑标准战斗环境 → 返回结果。
@@ -44,10 +45,12 @@ import { compileScenarioRuntimeAssembly } from '../../core/compiler/compileScena
 import { resolveControlTimeline } from '../../core/project/resolveControlTimeline';
 import type { ScenarioDocument } from '../../core/project/schema';
 import {
+  battleCommandMappingConfig,
   createNativeDashTimingProgram,
   createNativePlungingAttackMotion,
 } from '../../data/combat/battleCommandMappingCatalog';
 import { gameplayTagRegistry } from '../../data/combat/gameplayTagCatalog';
+import { skillInputTiming } from '../../data/combat/skillSettings';
 import { GAMEPLAY_TAG_PREDEFINE } from '../../data/combat/gameplayTagPredefine.generated';
 import { timeDilationRuntimeConfig } from '../../data/combat/timeDilationConfig';
 import {
@@ -201,6 +204,14 @@ export function prepareStandardPlayerDamageScenarioRuntime(
       comboSkillPendingInterval: skillSettingResources.comboSkillPendingInterval,
       skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
       dashTiming: createNativeDashTimingProgram(),
+      controlSwitchCooldownSeconds: GAMEPLAY_MISC_SETTING.switchCenterCooldownSeconds,
+      skillButtonTiming: skillInputTiming,
+      normalSkillCacheSeconds: battleCommandMappingConfig.defaultCacheTimes[3],
+      attackCacheSeconds: {
+        normal: battleCommandMappingConfig.defaultCacheTimes[0],
+        dash: battleCommandMappingConfig.attackCacheTimeInDash,
+        perfectDodge: battleCommandMappingConfig.attackCacheTimeInPerfectDodge,
+      },
       plungingAttackMotion: createNativePlungingAttackMotion(),
       timeDilation: {
         config: timeDilationRuntimeConfig,

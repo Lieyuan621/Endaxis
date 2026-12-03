@@ -7,6 +7,8 @@ import {
 } from '../src/source/skillSettingDumpSource.ts';
 
 const dump = `MonoBehaviour Base
+\tfloat skillPressingUltimateTime = 0.25
+\tfloat skillPressingCancelTime = 0.75
 \tfloat comboSkillPendingInterval = 6
 \tfloat atbRecoverInterval = 0.5
 \tfloat atbGainEfficiency = 1
@@ -110,6 +112,18 @@ describe('SkillSetting TypeTree source', () => {
       data: source.data,
       enhanceFormulas: source.enhanceFormulas,
     });
+  });
+
+  it('reads the two skill-button thresholds in seconds and rejects missing or nested settings', () => {
+    expect(parseSkillSettingDumpSource(dump, 'skill').inputTiming).toEqual({
+      skillPressingUltimateTime: 0.25,
+      skillPressingCancelTime: 0.75,
+    });
+    for (const key of ['skillPressingUltimateTime', 'skillPressingCancelTime']) {
+      expect(() =>
+        parseSkillSettingDumpSource(dump.replace(`\tfloat ${key}`, `\t\tfloat ${key}`), 'skill'),
+      ).toThrow(key);
+    }
   });
 
   it('rejects truncated columns, missing formulas and non-contiguous rows', () => {

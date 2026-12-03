@@ -14,7 +14,7 @@ export interface TimelineOperationMarkerInput {
 
 export interface TimelineOperationMarkerLayout {
   readonly id: string;
-  readonly kind: TimelineOperationMarkerKind;
+  readonly kind: TimelineOperationMarkerKind | 'recorded';
   readonly label: string;
   readonly left: number;
   /** 旧版 Hold 按键帽由文字自然撑开，不把技能持续时间画成提示条。 */
@@ -58,7 +58,18 @@ export function timelineOperationKeycapLabel(
 
 /** 复刻旧版按键帽的重叠分层；输入只使用 Next 的现实帧投影，不读写场景。 */
 export function projectTimelineOperationMarkers(
-  inputs: readonly TimelineOperationMarkerInput[],
+  inputs: readonly (
+    | TimelineOperationMarkerInput
+    | {
+        id: string;
+        kind: 'recorded';
+        frame: number;
+        label: string;
+        hold: boolean;
+        textWidth: number;
+        durationFrames: number;
+      }
+  )[],
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
@@ -74,16 +85,19 @@ export function projectTimelineOperationMarkers(
         prepExpanded,
         prepEndFrame,
       );
-      const hold = input.kind === 'ultimate';
-      const width = hold
-        ? null
-        : keycapMode === 'gamepad'
-          ? input.kind === 'combo'
-            ? 24
-            : 40
-          : input.kind === 'switch'
-            ? 28
-            : 20;
+      const hold = input.kind === 'recorded' ? input.hold : input.kind === 'ultimate';
+      const width =
+        input.kind === 'recorded'
+          ? Math.max(input.textWidth, input.durationFrames * pxPerFrame)
+          : hold
+            ? null
+            : keycapMode === 'gamepad'
+              ? input.kind === 'combo'
+                ? 24
+                : 40
+              : input.kind === 'switch'
+                ? 28
+                : 20;
       // 旧版只用技能持续区间做按键提示的分层避让；按键帽本身仍是自适应文字宽度。
       const projectedDurationWidth =
         frameToTimelinePx(
@@ -93,15 +107,21 @@ export function projectTimelineOperationMarkers(
           prepExpanded,
           prepEndFrame,
         ) - left;
-      const collisionWidth = hold
-        ? Math.max(keycapMode === 'gamepad' ? 78 : 42, projectedDurationWidth)
-        : input.kind === 'switch'
-          ? (width ?? 28)
-          : Math.max(24, width ?? 20);
+      const collisionWidth =
+        input.kind === 'recorded'
+          ? width!
+          : hold
+            ? Math.max(keycapMode === 'gamepad' ? 78 : 42, projectedDurationWidth)
+            : input.kind === 'switch'
+              ? (width ?? 28)
+              : Math.max(24, width ?? 20);
       return {
         id: input.id,
         kind: input.kind,
-        label: timelineOperationKeycapLabel(input.kind, input.trackIndex, keycapMode),
+        label:
+          input.kind === 'recorded'
+            ? input.label
+            : timelineOperationKeycapLabel(input.kind, input.trackIndex, keycapMode),
         left,
         width,
         right: left + collisionWidth,
@@ -134,7 +154,7 @@ export function projectTimelineOperationMarkers(
     for (const marker of cluster) {
       marker.top = marker.rowIndex * step;
       marker.height = height;
-      marker.fontSize = fontSize;
+      marker.fontSize = marker.kind === 'recorded' ? 9 : fontSize;
       result.push(marker);
     }
     cluster = [];

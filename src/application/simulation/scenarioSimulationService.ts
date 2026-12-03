@@ -347,8 +347,9 @@ export class ScenarioSimulationService {
   createInputCombatSession(
     scenario: ScenarioDocument,
     initialFrame = 0,
+    endFrame = scenario.battle.durationFrames,
   ): StandardPlayerDamageCombatSession {
-    return this.#createCombatSession(scenario, scenario.battle.durationFrames, initialFrame);
+    return this.#createCombatSession(scenario, endFrame, initialFrame);
   }
 
   /** 完成正常开场初始化后供构筑面板读取；不推进时间或执行时间轴输入。 */

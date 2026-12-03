@@ -107,7 +107,7 @@ function renderRuntimeSkillSettings(
     enhanceFormulas,
     resources: source.resources,
   };
-  return `// Generated from the current native SkillSetting during the same rebuild. Do not edit manually.\nimport type { SkillSettingsDocument } from '../../core/combat/infliction/skillSettings';\nimport type { SkillSettingResources } from '../../../packages/game-data-contract/src/skillSettingResources';\n\nexport const generatedSkillSettings = ${JSON.stringify(document, null, 2)} as const satisfies SkillSettingsDocument & { readonly resources: SkillSettingResources };\n`;
+  return `// Generated from the current native SkillSetting during the same rebuild. Do not edit manually.\nimport type { SkillSettingsDocument } from '../../core/combat/infliction/skillSettings';\nimport type { SkillSettingResources } from '../../../packages/game-data-contract/src/skillSettingResources';\n\nexport const generatedSkillSettings = ${JSON.stringify(document, null, 2)} as const satisfies SkillSettingsDocument & { readonly resources: SkillSettingResources };\n\nexport const skillInputTiming = ${JSON.stringify(source.inputTiming, null, 2)} as const;\n`;
 }
 
 function parseArguments(values: readonly string[]) {

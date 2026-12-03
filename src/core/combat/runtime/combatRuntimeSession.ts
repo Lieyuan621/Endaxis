@@ -83,6 +83,11 @@ export class CombatRuntimeSession {
     return structuredClone(this.#current.stateGraph);
   }
 
+  freeJumpStartFrame(operatorId: string): number | undefined {
+    this.#assertIdle('read');
+    return this.#current.stateGraph.operators.get(operatorId)?.ability.freeJump?.startFrame;
+  }
+
   advanceFrame(): void {
     this.advanceFrames(1);
   }

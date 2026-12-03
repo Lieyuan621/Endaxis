@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { VideoPlay } from '@element-plus/icons-vue';
 import { publicAssetUrl } from '../../../utils/publicAssetUrl';
 /**
  * 时间轴的七列工作台外壳，复刻既有面板几何和活动栏交互。
@@ -43,6 +44,7 @@ const props = defineProps<{
     contractUnavailable: string;
     resourceMonitor: string;
     inspector: string;
+    recordingReplay: string;
     performance: string;
     battleLog: string;
     collapsePanel: string;
@@ -124,7 +126,9 @@ function restoreLayout(): void {
   }
   if (value.bottomHeight !== undefined) bottomHeight.value = Math.max(0, value.bottomHeight);
   if (value.bottomTool !== undefined) bottomTool.value = value.bottomTool;
-  if (value.rightTool !== undefined) rightTool.value = value.rightTool;
+  if (value.rightTool !== undefined) {
+    rightTool.value = value.rightTool;
+  }
 }
 
 function persistLayout(): void {
@@ -178,10 +182,13 @@ function selectRight(tool: typeof rightTool.value): void {
     rightCollapsed.value = true;
     return;
   }
+  showRight(tool);
+}
+function showRight(tool: WorkbenchRightTool): void {
   rightTool.value = tool;
   rightCollapsed.value = false;
 }
-
+defineExpose({ showRight });
 function beginResize(target: NonNullable<typeof resizing.value>, event: PointerEvent): void {
   if (event.button !== 0) return;
   const lease = interactionSession.tryStart('workbench-resize', () => stopResize?.());
@@ -416,6 +423,18 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           :icon="publicAssetUrl('/icons/btn_manual.webp')"
         />
         <EaActivityRailButton
+          :icon-size="19"
+          class="activity-button activity-button--recording-replay"
+          side="right"
+          :active="!rightCollapsed && rightTool === 'recordingReplay'"
+          :label="props.labels.recordingReplay"
+          @click="selectRight('recordingReplay')"
+        >
+          <template #icon>
+            <VideoPlay class="ea-activity-rail-button__icon" aria-hidden="true" />
+          </template>
+        </EaActivityRailButton>
+        <EaActivityRailButton
           class="activity-button activity-button--performance"
           side="right"
           :active="!rightCollapsed && rightTool === 'performance'"
@@ -507,6 +526,11 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
 .activity-group--bottom {
   margin-top: auto;
   padding-top: var(--ea-space-3);
+}
+
+.activity-button--recording-replay,
+.activity-button--performance {
+  color: var(--ea-fg);
 }
 
 .activity-performance-icon {

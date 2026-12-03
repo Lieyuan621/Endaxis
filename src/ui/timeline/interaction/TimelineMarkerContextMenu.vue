@@ -93,6 +93,7 @@ onBeforeUnmount(() => {
       @pointerdown.stop
       @contextmenu.prevent
     >
+      <slot v-if="!existingLabel && !inheritanceBoundary" name="recording-replay" />
       <header v-if="existingLabel && !inheritanceBoundary" class="menu-header">
         {{ existingLabel }}
       </header>
@@ -251,10 +252,5 @@ onBeforeUnmount(() => {
 }
 .marker-context-menu {
   min-width: 212px;
-}
-.menu-group + .menu-group {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ea-border-soft);
 }
 </style>

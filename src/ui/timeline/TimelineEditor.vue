@@ -138,6 +138,14 @@ import TimelineCursorGuide, {
   type TimelineCursorGaugeRow,
 } from './components/TimelineCursorGuide.vue';
 import TimelineDodgeIcon from './interaction/TimelineDodgeIcon.vue';
+import TimelineBoundaryLine from './components/TimelineBoundaryLine.vue';
+import TimelineRecordingReplayPanel from './components/TimelineRecordingReplayPanel.vue';
+import TimelineRecordingReplayMenuGroup from './interaction/TimelineRecordingReplayMenuGroup.vue';
+import { useTimelineRecordingReplay } from './useTimelineRecordingReplay';
+import type { BattleInputRecording } from '../../core/input-recording/battleInputRecording';
+import type { RecordedButtonPress } from '../../core/input-recording/recordedButtonPresses';
+import { skillInputTiming } from '../../data/combat/skillSettings';
+import { recordedPressFrame, useRecordedControlName, type PlaybackRow } from './recordedKeycaps';
 import TimelineHeaderToolbar from './components/TimelineHeaderToolbar.vue';
 import TimelineRuler from './components/TimelineRuler.vue';
 import type { TimelineShareTrack } from './components/TimelineShareCard.vue';
@@ -198,7 +206,7 @@ import {
 } from './results/timelineTrackEffectLayout';
 import TimelineTrackGauge from './results/TimelineTrackGauge.vue';
 import { formatSkillBlockWarnings, indexSkillResourceWarnings } from './skillBlockWarnings';
-import { formatTimeWithFrames } from './timeFormatting';
+import { formatTimelineFrame } from './timeFormatting';
 import { resolveTimelineLayout } from './timelineLayoutPolicy';
 import { useScenarioSimulation } from './useScenarioSimulation';
 
@@ -425,6 +433,7 @@ import { embedProjectCodeInPng } from './pngProjectData';
 import { createProjectDocumentIdAllocator } from './projectDocumentIdAllocator';
 import {
   downloadProjectJson,
+  readTimelineFile,
   selectProjectExportScope,
   useProjectFileSession,
 } from './projectFileSession';
@@ -1247,33 +1256,26 @@ async function receiveProjectCode(code: string): Promise<void> {
   }
 }
 
-async function openProjectFile(file: File): Promise<void> {
+async function openProjectFile(file: File, recordingOnly = false): Promise<void> {
   try {
-    const content =
-      /\.png$/i.test(file.name) || file.type === 'image/png'
-        ? await projectFileReader.readPng(file)
-        : await projectFileReader.read(file);
-    if (content !== null) {
-      // 文件入口按显式 kind 分发；普通项目与个人预设继续使用原文件格式。
-      let kind: unknown;
+    const imported = await projectFileReader.read(signal => readTimelineFile(file, signal));
+    if (imported === null) return;
+    if (imported.kind === 'recording') {
+      await importBattleInputRecording(imported.recording, imported.buttonPresses);
+    } else if (recordingOnly) {
+      ElMessage.error(t('battleInput.expectedRecording'));
+    } else if (imported.kind === 'presets') {
+      let presets: OperatorBuildPreset[];
       try {
-        kind = (JSON.parse(content) as { kind?: unknown })?.kind;
+        presets = readOperatorPresetFile(imported.content);
       } catch {
-        /* 旧项目由项目加载器解释 */
+        ElMessage.error(t('operatorPresets.importError'));
+        return;
       }
-      if (kind === 'EndaxisPresets') {
-        let presets: OperatorBuildPreset[];
-        try {
-          presets = readOperatorPresetFile(content);
-        } catch {
-          ElMessage.error(t('operatorPresets.importError'));
-          return;
-        }
-        await openAfterGameDataLoad(['operators', 'weapons', 'gears'], () => {
-          incomingPresets.value = presets;
-        });
-      } else await openProjectContent(content);
-    }
+      await openAfterGameDataLoad(['operators', 'weapons', 'gears'], () => {
+        incomingPresets.value = presets;
+      });
+    } else await openProjectContent(imported.content);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '打开项目失败');
   }
@@ -3171,19 +3173,21 @@ const rulerOperations = computed<TimelineOperationMarkerInput[]>(() => {
   }
   return operations;
 });
-const mobileOperationHints = computed(() =>
-  rulerOperations.value.map(operation => ({
-    id: operation.id,
-    frame: operation.frame,
-    label: timelineOperationKeycapLabel(
-      operation.kind,
-      operation.trackIndex,
-      keycapMode.value,
-      true,
-    ),
-    kind: operation.kind,
-    perfect: operation.perfect === true,
-  })),
+const mobileOperationHints = computed(
+  () =>
+    recordedHints.value ??
+    rulerOperations.value.map(operation => ({
+      id: operation.id,
+      frame: operation.frame,
+      label: timelineOperationKeycapLabel(
+        operation.kind,
+        operation.trackIndex,
+        keycapMode.value,
+        true,
+      ),
+      kind: operation.kind,
+      perfect: operation.perfect === true,
+    })),
 );
 const ultimateTimeDilationCastIds = computed(
   () =>
@@ -3308,6 +3312,7 @@ function timelineFrameSpanPx(startFrame: number, durationFrames: number): number
 }
 const timelineSurfaceStyle = computed<Record<string, string>>(() => ({
   width: `${TIMELINE_TRACK_HEADER_WIDTH + timelineWidth.value}px`,
+  '--timeline-ruler-height': `${TIMELINE_RULER_HEIGHT}px`,
   '--timeline-grid-step': `${PROJECT_FPS * pxPerFrame.value}px`,
   '--timeline-grid-origin': `${
     TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(0, displayedTimelinePrepFrames.value)
@@ -4527,11 +4532,6 @@ function hitDetailContributionSourceLabel(
   });
 }
 
-function formatGuideFrame(frame: number): string {
-  const seconds = Math.floor(frame / PROJECT_FPS);
-  return `${seconds}s${frame % PROJECT_FPS}f`;
-}
-
 const cursorGuideMetrics = computed(() => {
   const frame = cursorGuide.value?.sampleFrame ?? 0;
   let sp: string | null = null;
@@ -4580,7 +4580,7 @@ const cursorGuideMetrics = computed(() => {
       });
     }
   }
-  return { time: formatGuideFrame(frame), sp, poise, enemyHealth, gauges };
+  return { time: formatTimelineFrame(frame), sp, poise, enemyHealth, gauges };
 });
 
 const CURSOR_EFFECT_ICON_LIMIT = 10;
@@ -5707,19 +5707,8 @@ function skillLibraryCardName(entry: TimelineSkillLibraryEntryViewModel): string
 }
 
 const trackPlacementTarget = computed(() => {
-  const marker = markerContextTarget.value;
-  const cast = contextMenuTarget.value;
-  const target = marker
-    ? marker.existing
-      ? null
-      : marker
-    : cast && selectedItems.value.length === 1 && !isHistoricalSkillInput(cast.skillCastId)
-      ? {
-          trackIndex: cast.trackIndex,
-          frame: pointerMarkerFrame(cast.x, 0, -scenario.value.battle.prepFrames),
-        }
-      : null;
-  return target && !isHistoricalInputFrame(target.frame) ? target : null;
+  const target = markerContextTarget.value;
+  return target && !target.existing && !isHistoricalInputFrame(target.frame) ? target : null;
 });
 function closeTrackPlacementMenu() {
   markerContextTarget.value = null;
@@ -6220,7 +6209,7 @@ async function placeGroup(
   if (shouldAutoGroup && placedIds.length > 1) {
     placedScenario = groupPlacedSkillSequence(placedScenario, placedIds);
   }
-  commitScenario('placeSkillGroup', () => placedScenario);
+  if (!commitScenario('placeSkillGroup', () => placedScenario)) return;
   const lastPlacedId = placedIds.at(-1);
   if (lastPlacedId === undefined) clearTimelineSelection();
   else applyActionSelection(selectTimelineAction(actionSelection.value, lastPlacedId, false));
@@ -6450,7 +6439,7 @@ function openInheritanceInfo(event: MouseEvent): void {
     'simulationStart',
     scenario.value.inheritance.frame,
     selectedTrack.value,
-    `${t('inheritance.boundary')} · ${formatGuideFrame(scenario.value.inheritance.frame)}`,
+    `${t('inheritance.boundary')} · ${formatTimelineFrame(scenario.value.inheritance.frame)}`,
   );
 }
 
@@ -6512,6 +6501,162 @@ function addScenario(): void {
       t('timeline.scenario.defaultName', { index: current.scenarios.length + 1 }),
     ),
   );
+}
+
+const documentBoundaryLines = computed(() => {
+  const lines = [];
+  for (const {
+    ref: { kind, id },
+    key,
+    frame,
+    multiple,
+  } of timelineItems.value.values()) {
+    if (kind !== 'simulationStart' && kind !== 'simulationEnd' && kind !== 'cycleBoundary')
+      continue;
+    if (frame === undefined || (kind === 'simulationStart' && scenario.value.inheritance)) continue;
+    lines.push({ kind, id, key, frame, multiple, label: t(`timeline.markerLabels.${kind}`) });
+  }
+  return lines;
+});
+const workbench = ref<InstanceType<typeof TimelineWorkbenchShell>>();
+const mobileWorkbench = ref<InstanceType<typeof MobileTimelineWorkbench>>();
+const {
+  source: recordingReplay,
+  offset: recordingOffset,
+  setStartFrame: setRecordingStartFrame,
+  busy: recordingBusy,
+  presses: recordingPresses,
+  importRecording,
+  rerun: rerunRecording,
+  removeRecording,
+} = useTimelineRecordingReplay({
+  project: projectSession,
+  scenario,
+  service: simulationService,
+  castFrames: () => resolvedSkillCastStartFrames.value,
+  authoring: {
+    repository: editorGameDataRepository,
+    allocateCastId: () => ids.allocate('skillCast'),
+    allocateMarkerId: kind => ids.allocate(kind),
+  },
+  changed: () => ElMessage.warning(t('battleInput.scenarioChanged')),
+  failed: message => ElMessage.error(message),
+  finished: count => ElMessage.success(t('battleInput.completed', { count })),
+});
+
+const controlNameForRecording = useRecordedControlName();
+const playbackRows = computed<PlaybackRow[]>(() => {
+  const recording = recordingReplay.value?.recording;
+  if (!recording) {
+    const mode = keycapMode.value;
+    return rulerOperations.value
+      .map(operation => ({
+        id: operation.id,
+        frame: operation.frame,
+        label: timelineOperationKeycapLabel(operation.kind, operation.trackIndex, mode),
+        device: t(`battleInput.deviceNames.${mode}`),
+        durationSeconds:
+          (operation.kind === 'ultimate'
+            ? Math.floor(skillInputTiming.skillPressingUltimateTime * PROJECT_FPS) + 1
+            : 1) / PROJECT_FPS,
+      }))
+      .sort((a, b) => a.frame - b.frame);
+  }
+  return (recordingPresses.value ?? []).map(press => {
+    const pad = press.deviceKind === 'gamepad' && /^pad(\d+)$/.exec(press.device);
+    const device = pad
+      ? t('battleInput.padName', { slot: pad[1] })
+      : recording.devices.filter(d => d.kind === press.deviceKind).length > 1
+        ? press.device
+        : t(`battleInput.deviceNames.${press.deviceKind}`);
+    return {
+      id: press.id,
+      frame: recordedPressFrame(press.startUs, recordingOffset.value),
+      label: controlNameForRecording(press),
+      code: press.code,
+      device,
+      durationSeconds: (press.endUs - press.startUs) / 1e6,
+      detail: t('battleInput.keycapTiming', {
+        device,
+        control: press.code,
+        start: (press.startUs / 1e6).toFixed(3),
+        end: (press.endUs / 1e6).toFixed(3),
+      }),
+    };
+  });
+});
+const recordedHints = computed(() => {
+  if (!recordingReplay.value) return;
+  const context = document.createElement('canvas').getContext('2d')!;
+  context.font = '700 9px Consolas, Monaco, monospace';
+  const widths = new Map<string, number>();
+  return playbackRows.value.map(press => {
+    const hold = press.durationSeconds > 0.25;
+    const name = press.label;
+    const label = hold ? `${name} (Hold)` : name;
+    let textWidth = widths.get(label);
+    if (textWidth === undefined) {
+      textWidth = Math.ceil(context.measureText(label).width) + 10;
+      widths.set(label, textWidth);
+    }
+    return {
+      id: press.id,
+      kind: 'recorded' as const,
+      frame: press.frame,
+      durationFrames: press.durationSeconds * PROJECT_FPS,
+      label,
+      hold,
+      textWidth,
+      perfect: false,
+    };
+  });
+});
+const pressFlash = ref<{ id: string; sequence: number }>();
+let flashSequence = 0;
+let flashTimer: ReturnType<typeof setTimeout>;
+function flashRecordedPress(id: string) {
+  clearTimeout(flashTimer);
+  pressFlash.value = { id, sequence: ++flashSequence };
+  flashTimer = setTimeout(() => {
+    pressFlash.value = undefined;
+  }, 3450);
+}
+watch(
+  () => recordingReplay.value?.recording,
+  () => {
+    pressFlash.value = undefined;
+  },
+);
+onScopeDispose(() => clearTimeout(flashTimer));
+const recordingPanelProps = computed(() => ({
+  imported: !!recordingReplay.value,
+  rows: playbackRows.value,
+  offsetFrames: recordingOffset.value,
+  busy: recordingBusy.value,
+}));
+
+async function importBattleInputRecording(
+  recording: BattleInputRecording,
+  buttonPresses: readonly RecordedButtonPress[],
+): Promise<void> {
+  if (await importRecording(recording, buttonPresses)) {
+    await nextTick();
+    workbench.value?.showRight('recordingReplay');
+    mobileWorkbench.value?.openRecordingReplay();
+  }
+}
+
+const replayContextFrame = computed(() => {
+  if (!recordingReplay.value || recordingBusy.value) return;
+  const target = markerContextTarget.value;
+  if (target && !target.existing && target.frame >= 0) return target.frame;
+});
+function replayFromContext(): void {
+  const frame = replayContextFrame.value;
+  closeTrackPlacementMenu();
+  if (frame === undefined) return;
+  workbench.value?.showRight('recordingReplay');
+  void rerunRecording(frame);
 }
 
 function duplicateScenario(): void {
@@ -7489,7 +7634,7 @@ function toggleMobilePrep(): void {
   );
 }
 
-function openMobileHitDetail(
+function openSkillHitDetail(
   trackIndex: TrackIndex,
   castId: string,
   hitId: string,
@@ -7554,6 +7699,8 @@ function setMobileGuideFrame(frame: number | null): void {
   />
   <MobileTimelineWorkbench
     v-if="mobileLayout"
+    ref="mobileWorkbench"
+    :has-recording="!!recordingReplay"
     :scenario-name="scenario.name"
     :scenarios="projectScenarios"
     :active-scenario-id="activeProjectScenarioId"
@@ -7574,6 +7721,7 @@ function setMobileGuideFrame(frame: number | null): void {
     :freeze-bands="timeDilationBands"
     :stagger-bands="poiseBrokenSegments"
     :operation-hints="mobileOperationHints"
+    :flash="pressFlash"
     :keycap-mode="keycapMode"
     :locale="locale === 'en' ? 'en' : 'zh-CN'"
     :appearance="appearance"
@@ -7608,12 +7756,28 @@ function setMobileGuideFrame(frame: number | null): void {
     @set-prep-frames="setMobilePrepFrames"
     @set-duration-frames="setMobileDurationFrames"
     @toggle-prep="toggleMobilePrep"
-    @hit-detail="openMobileHitDetail"
+    @hit-detail="openSkillHitDetail"
     @guide-frame="setMobileGuideFrame"
+    @replay-from="rerunRecording"
     @set-locale="selectTimelineLocale"
     @set-appearance="setAppearance"
     @set-keycap-mode="keycapMode = $event"
   >
+    <template #recording-replay="{ locate }">
+      <TimelineRecordingReplayPanel
+        v-bind="recordingPanelProps"
+        @offset="setRecordingStartFrame"
+        @infer="rerunRecording"
+        @remove="removeRecording"
+        @import-file="file => openProjectFile(file, true)"
+        @locate="
+          (frame, id) => {
+            locate(frame);
+            flashRecordedPress(id);
+          }
+        "
+      />
+    </template>
     <template #enemy>
       <EnemySettingsPanel
         :multi-enemy-enabled="multiEnemyEnabled"
@@ -7674,6 +7838,7 @@ function setMobileGuideFrame(frame: number | null): void {
   </MobileTimelineWorkbench>
   <TimelineWorkbenchShell
     v-else
+    ref="workbench"
     :collapsed-monitor-section-count="collapsedMonitorSectionCount"
     @left-collapsed-change="leftPanelCollapsed = $event"
     :labels="{
@@ -7683,6 +7848,7 @@ function setMobileGuideFrame(frame: number | null): void {
       contractUnavailable: t('timeline.activityBar.contractUnavailable'),
       resourceMonitor: t('timeline.activityBar.resourceMonitor'),
       inspector: t('timeline.activityBar.inspector'),
+      recordingReplay: t('battleInput.replay'),
       performance: t('timeline.performance.title'),
       battleLog: t('timeline.activityBar.battleLog'),
       collapsePanel: t('common.close'),
@@ -7987,7 +8153,8 @@ function setMobileGuideFrame(frame: number | null): void {
             :cursor-frame="cursorFrame"
             :px-per-frame="pxPerFrame"
             :snap-frames="snapFrames"
-            :operations="rulerOperations"
+            :operations="recordedHints ?? rulerOperations"
+            :flash="pressFlash"
             :keycap-mode="keycapMode"
             :visible-left-px="effectViewportBucketPx"
             :visible-width-px="timelineViewportWidth"
@@ -8137,100 +8304,30 @@ function setMobileGuideFrame(frame: number | null): void {
               left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(scenario.battle.simulationRange.endFrame)}px`,
             }"
           ></div>
-          <div
-            v-if="
-              !scenario.inheritance && scenario.battle.simulationRange?.startFrame !== undefined
-            "
-            class="timeline-marker simulation-range-marker simulation-range-marker--start"
-            :class="{ selected: selectedMarker?.kind === 'simulationStart' }"
-            data-timeline-single-item
-            :style="{
-              left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(scenario.battle.simulationRange.startFrame)}px`,
-            }"
-            @pointerdown="
-              beginItemMove(
-                $event,
-                timelineItemKey({ kind: 'simulationStart', id: 'simulationStart' }),
-              )
-            "
+          <TimelineBoundaryLine
+            v-for="line in documentBoundaryLines"
+            :key="line.key"
+            :kind="line.kind"
+            :label="line.label"
+            :frame="line.frame"
+            :left-px="TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(line.frame)"
+            :viewport-end-px="timelineScrollLeft + timelineViewportWidth"
+            :selected="isItemSelected(line.kind, line.id)"
+            :data-timeline-single-item="line.multiple ? undefined : ''"
+            :data-timeline-item-key="line.multiple ? line.key : undefined"
+            @click.stop="handleItemSelection($event, line.kind, line.id)"
+            @pointerdown="beginItemMove($event, line.key)"
             @contextmenu="
               openExistingMarkerContextMenu(
                 $event,
-                'simulationStart',
-                'simulationStart',
-                scenario.battle.simulationRange.startFrame,
+                line.kind,
+                line.id,
+                line.frame,
                 selectedTrack,
-                t(
-                  configurationReadOnly
-                    ? 'inheritance.boundary'
-                    : 'timeline.markerLabels.simulationStart',
-                ),
+                line.label,
               )
             "
-          >
-            <span>{{ formatGuideFrame(scenario.battle.simulationRange.startFrame) }}</span>
-            <b>{{
-              t(
-                configurationReadOnly
-                  ? 'inheritance.boundary'
-                  : 'timeline.markerLabels.simulationStart',
-              )
-            }}</b>
-          </div>
-          <div
-            v-if="scenario.battle.simulationRange?.endFrame !== undefined"
-            class="timeline-marker simulation-range-marker simulation-range-marker--end"
-            :class="{ selected: selectedMarker?.kind === 'simulationEnd' }"
-            data-timeline-single-item
-            :style="{
-              left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(scenario.battle.simulationRange.endFrame)}px`,
-            }"
-            @pointerdown="
-              beginItemMove($event, timelineItemKey({ kind: 'simulationEnd', id: 'simulationEnd' }))
-            "
-            @contextmenu="
-              openExistingMarkerContextMenu(
-                $event,
-                'simulationEnd',
-                'simulationEnd',
-                scenario.battle.simulationRange.endFrame,
-                selectedTrack,
-                t('timeline.markerLabels.simulationEnd'),
-              )
-            "
-          >
-            <span>{{ formatGuideFrame(scenario.battle.simulationRange.endFrame) }}</span>
-            <b>{{ t('timeline.markerLabels.simulationEnd') }}</b>
-          </div>
-          <div
-            v-for="boundary in markersOfKind(scenario, 'cycleBoundary')"
-            :key="boundary.id"
-            class="timeline-marker cycle-boundary-marker"
-            :class="{
-              selected: isItemSelected('cycleBoundary', boundary.id),
-            }"
-            :style="{
-              left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(boundary.frame)}px`,
-            }"
-            :data-timeline-item-key="timelineItemKey({ kind: 'cycleBoundary', id: boundary.id })"
-            @click.stop="handleItemSelection($event, 'cycleBoundary', boundary.id)"
-            @pointerdown="
-              beginItemMove($event, timelineItemKey({ kind: 'cycleBoundary', id: boundary.id }))
-            "
-            @contextmenu="
-              openExistingMarkerContextMenu(
-                $event,
-                'cycleBoundary',
-                boundary.id,
-                boundary.frame,
-                selectedTrack,
-                t('timeline.markerLabels.cycleBoundary'),
-              )
-            "
-          >
-            <span>{{ formatGuideFrame(boundary.frame) }}</span>
-            <b>{{ t('timeline.markerLabels.cycleBoundary') }}</b>
-          </div>
+          />
           <div
             v-for="marker in markersOfKind(scenario, 'comboCooldownControl')"
             :key="timelineItemKey(marker)"
@@ -8259,7 +8356,7 @@ function setMobileGuideFrame(frame: number | null): void {
               )
             "
           >
-            <span>{{ formatGuideFrame(marker.frame) }}</span>
+            <span>{{ formatTimelineFrame(marker.frame) }}</span>
             <b>{{ t(`timeline.markerLabels.${interactionMarkerLabel(marker)}Short`) }}</b>
           </div>
 
@@ -8383,9 +8480,7 @@ function setMobileGuideFrame(frame: number | null): void {
                       width: `${timelineFrameSpanPx(band.startFrame, band.endFrame - band.startFrame)}px`,
                     }"
                   >
-                    <span>{{
-                      formatTimeWithFrames((band.endFrame - band.startFrame) / PROJECT_FPS)
-                    }}</span
+                    <span>{{ formatTimelineFrame(band.endFrame - band.startFrame) }}</span
                     ><i></i>
                   </div>
                 </template>
@@ -8564,7 +8659,7 @@ function setMobileGuideFrame(frame: number | null): void {
                       ? getOperatorAvatarPath(track.operatorAssetSlug ?? track.operatorSlug)
                       : undefined
                   "
-                  :time-label="formatGuideFrame(marker.frame)"
+                  :time-label="formatTimelineFrame(marker.frame)"
                   @pointerdown="
                     beginItemMove($event, timelineItemKey({ kind: 'controlSwitch', id: marker.id }))
                   "
@@ -8596,7 +8691,7 @@ function setMobileGuideFrame(frame: number | null): void {
                       ? getOperatorAvatarPath(track.operatorAssetSlug ?? track.operatorSlug)
                       : undefined
                   "
-                  :time-label="formatGuideFrame(marker.frame)"
+                  :time-label="formatTimelineFrame(marker.frame)"
                   :title="
                     [
                       t(
@@ -8808,12 +8903,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   @select="handleActionSelection($event, cast.id)"
                   @hit-click="
                     (hitId, executionFrame) =>
-                      (hitDetailTarget = {
-                        trackIndex: track.trackIndex,
-                        castId: cast.id,
-                        hitId,
-                        ...(executionFrame === undefined ? {} : { executionFrame }),
-                      })
+                      openSkillHitDetail(track.trackIndex, cast.id, hitId, executionFrame)
                   "
                   @connection-pointer-down="
                     (event, port) => beginConnectionDrag(event, cast.id, port)
@@ -9148,8 +9238,22 @@ function setMobileGuideFrame(frame: number | null): void {
       <div v-else class="empty-panel">{{ t('timeline.activityBar.contractUnavailable') }}</div>
     </template>
     <template #right="{ tool }">
+      <TimelineRecordingReplayPanel
+        v-if="tool === 'recordingReplay'"
+        v-bind="recordingPanelProps"
+        @offset="setRecordingStartFrame"
+        @infer="rerunRecording"
+        @remove="removeRecording"
+        @import-file="file => openProjectFile(file, true)"
+        @locate="
+          (frame, id) => {
+            locateBattleLogEntry(frame, null);
+            flashRecordedPress(id);
+          }
+        "
+      />
       <TimelineInteractionInspector
-        v-if="tool === 'inspector' && selectedInteractionMarker !== null"
+        v-else-if="tool === 'inspector' && selectedInteractionMarker !== null"
         :marker="selectedInteractionMarker"
         :read-only="isHistoricalInputFrame(selectedInteractionMarker.frame)"
         :maximum-frame="scenario.battle.durationFrames"
@@ -9413,11 +9517,7 @@ function setMobileGuideFrame(frame: number | null): void {
     @toggle-lock="toggleContextCastField('locked')"
     @toggle-disabled="toggleContextCastField('disabled')"
     @set-color="setContextCastColor"
-  >
-    <template #track-placement>
-      <TimelineTrackMarkerPlacement v-if="trackPlacementMenu" v-bind="trackPlacementMenu" />
-    </template>
-  </TimelineActionContextMenu>
+  />
   <TimelineMarkerContextMenu
     :can-paste="timelineClipboard !== null"
     @cut="cutContextSelection"
@@ -9489,6 +9589,12 @@ function setMobileGuideFrame(frame: number | null): void {
     "
     @delete="removeMarkerFromContext"
   >
+    <template #recording-replay>
+      <TimelineRecordingReplayMenuGroup
+        v-if="replayContextFrame !== undefined"
+        @infer="replayFromContext"
+      />
+    </template>
     <template #track-placement>
       <TimelineTrackMarkerPlacement v-if="trackPlacementMenu" v-bind="trackPlacementMenu" />
     </template>
@@ -9971,6 +10077,22 @@ function setMobileGuideFrame(frame: number | null): void {
 </template>
 
 <style>
+.recorded-keycap-pulse {
+  --keycap-peak-brightness: 1.75;
+  z-index: 5 !important;
+  animation: timeline-keycap-pulse 1.15s ease-in-out 3;
+}
+@keyframes timeline-keycap-pulse {
+  50% {
+    filter: brightness(var(--keycap-peak-brightness, 1.35));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recorded-keycap-pulse {
+    animation: none;
+    outline: 2px solid var(--ea-gold);
+  }
+}
 .timeline-hit--marked {
   outline: 1px solid var(--ea-gold);
   outline-offset: -1px;
@@ -10414,7 +10536,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-.timeline-marker {
+.timeline-marker:where(:not(.boundary-line)) {
   position: absolute;
   z-index: 8;
   box-sizing: border-box;
@@ -10436,7 +10558,7 @@ button:disabled {
 .simulation-range-dim {
   position: absolute;
   z-index: 7;
-  top: 60px;
+  top: var(--timeline-ruler-height);
   bottom: 0;
   background: rgb(0 0 0 / 35%);
   pointer-events: none;
@@ -10444,125 +10566,6 @@ button:disabled {
 
 .simulation-range-dim--end {
   right: 0;
-}
-
-.simulation-range-marker {
-  top: 60px;
-  bottom: 0;
-  width: 1px;
-  background: #22cc44;
-  box-shadow: 0 0 6px #22cc44;
-  transition:
-    background-color 0.1s,
-    box-shadow 0.1s;
-}
-
-.simulation-range-marker--end {
-  background: #cc2222;
-  box-shadow: 0 0 6px #cc2222;
-}
-
-.simulation-range-marker::after {
-  content: '';
-  position: absolute;
-  inset: 0 -6px;
-}
-
-.simulation-range-marker:hover {
-  width: 2px;
-  background: #33ee55;
-  box-shadow: 0 0 8px #33ee55;
-}
-
-.simulation-range-marker--end:hover {
-  background: #ee3333;
-  box-shadow: 0 0 8px #ee3333;
-}
-
-.simulation-range-marker.selected {
-  z-index: 30;
-  width: 2px;
-  background: #fff;
-  box-shadow:
-    0 0 8px #fff,
-    0 0 12px rgb(255 255 255 / 50%);
-}
-
-.simulation-range-marker > span,
-.simulation-range-marker > b {
-  position: absolute;
-  left: 0;
-  padding: 2px 4px;
-  background: #22cc44;
-  color: #fff;
-  font-size: 10px;
-  font-family: monospace;
-  font-weight: 700;
-  line-height: 1;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.simulation-range-marker--end > span,
-.simulation-range-marker--end > b {
-  background: #cc2222;
-  color: #fff;
-}
-
-.simulation-range-marker > span {
-  top: 0;
-  border-radius: 0 4px 4px 0;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
-}
-
-.simulation-range-marker > b {
-  top: 16px;
-  background: transparent;
-  color: #22cc44;
-  text-shadow: 0 0 2px rgb(34 204 68 / 50%);
-}
-
-.simulation-range-marker--end > b {
-  background: transparent;
-  color: #cc2222;
-  text-shadow: 0 0 2px rgb(204 34 34 / 50%);
-}
-
-.simulation-range-marker.selected > span {
-  background: #fff;
-  color: #000;
-}
-
-.simulation-range-marker.selected > b {
-  color: #fff;
-  text-shadow: 0 0 2px rgb(255 255 255 / 80%);
-}
-
-.cycle-boundary-marker {
-  top: 60px;
-  bottom: 0;
-  width: 1px;
-  background: #d3adff;
-  box-shadow: 0 0 6px #d3adff;
-  cursor: grab;
-  transition:
-    background-color 0.1s,
-    box-shadow 0.1s;
-}
-
-.cycle-boundary-marker:hover {
-  width: 2px;
-  background: #e0c4ff;
-  box-shadow: 0 0 8px #e0c4ff;
-}
-
-.cycle-boundary-marker.selected {
-  z-index: 30;
-  width: 2px;
-  background: #fff;
-  box-shadow:
-    0 0 8px #fff,
-    0 0 12px rgb(255 255 255 / 50%);
 }
 
 .team-event-marker {
@@ -10580,49 +10583,10 @@ button:disabled {
   --combo-control-color: #20d9d2;
 }
 
-.cycle-boundary-marker::after,
 .team-event-marker::after {
   content: '';
   position: absolute;
   inset: 0 -5px;
-}
-
-.cycle-boundary-marker > span,
-.cycle-boundary-marker > b {
-  position: absolute;
-  left: 0;
-  padding: 2px 4px;
-  font-size: 10px;
-  font-family: monospace;
-  font-weight: 700;
-  line-height: 1;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.cycle-boundary-marker > span {
-  top: 0;
-  border-radius: 0 4px 4px 0;
-  background: #d3adff;
-  color: #222;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
-}
-
-.cycle-boundary-marker > b {
-  top: 16px;
-  background: transparent;
-  color: #d3adff;
-  text-shadow: 0 0 2px rgb(211 173 255 / 50%);
-}
-
-.cycle-boundary-marker.selected > span {
-  background: #fff;
-  color: #000;
-}
-
-.cycle-boundary-marker.selected > b {
-  color: #fff;
-  text-shadow: 0 0 2px rgb(255 255 255 / 80%);
 }
 
 .team-event-marker > span,
@@ -10751,9 +10715,7 @@ button:disabled {
   box-shadow: 0 0 7px currentColor;
 }
 
-.timeline-marker.selected:not(.simulation-range-marker):not(.cycle-boundary-marker):not(
-    .track-switch-marker
-  ):not(.team-event-marker) {
+.timeline-marker.selected:not(.boundary-line):not(.track-switch-marker):not(.team-event-marker) {
   outline: 2px solid var(--ea-gold);
   outline-offset: 2px;
 }

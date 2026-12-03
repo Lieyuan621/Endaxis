@@ -1818,11 +1818,11 @@ describe('SkillRuntime', () => {
       }),
     );
     fixture.runtime.tryStart();
-    expect(fixture.runtime.activeBasicAttackMapping).toBeNull();
+    expect(fixture.runtime.basicAttackMappings.size).toBe(0);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual([]);
     fixture.simulation.advanceFrames(2);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual(['next', 'next']);
-    expect(fixture.runtime.activeBasicAttackMapping).toBe('next');
+    expect(fixture.runtime.basicAttackMappings.values().next().value?.skillId).toBe('next');
     const restored = new SkillRuntime(
       fixture.compiledProgram,
       {
@@ -1841,21 +1841,21 @@ describe('SkillRuntime', () => {
         resolveAttachedBuff: () => undefined,
       },
     );
-    expect(restored.activeBasicAttackMapping).toBe('next');
+    expect(restored.basicAttackMappings.values().next().value?.skillId).toBe('next');
     restored.advanceFrame();
     restored.advanceFrame();
-    expect(restored.activeBasicAttackMapping).toBe('later');
+    expect(restored.basicAttackMappings.values().next().value?.skillId).toBe('later');
     expect(restored.activeAllowedNextSkillIds).toEqual(['next']);
     restored.interrupt('default');
-    expect(restored.activeBasicAttackMapping).toBeNull();
+    expect(restored.basicAttackMappings.size).toBe(0);
     expect(restored.activeAllowedNextSkillIds).toEqual([]);
     fixture.simulation.advanceFrames(2);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual(['next']);
-    expect(fixture.runtime.activeBasicAttackMapping).toBe('later');
+    expect(fixture.runtime.basicAttackMappings.values().next().value?.skillId).toBe('later');
     fixture.runtime.interrupt('castNextSkill');
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual([]);
     fixture.runtime.tryStart();
-    expect(fixture.runtime.activeBasicAttackMapping).toBeNull();
+    expect(fixture.runtime.basicAttackMappings.size).toBe(0);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual([]);
     fixture.simulation.advanceFrames(2);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual(['next', 'next']);

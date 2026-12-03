@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { parseMovementSettingCatalogDumpSource } from '../src/source/movementSettingCatalogSource.ts';
 
 const jump =
-  '\tfloat _jumpDelay = 0\n\tfloat _maxJumpHeight = 2.1\n\tfloat _gravity = 40\n\tfloat _fallingGravity = 38\n';
-const misc = '\tfloat minPlungingAttackHeight = 0.6\n\tfloat plungingAttackDownSpeed = 60\n';
+  '\tfloat _jumpDelay = 0\n\tfloat _maxJumpHeight = 2.1\n\tfloat _gravity = 40\n\tfloat _fallingGravity = 38\n' +
+  '\tfloat _apexTime = 0.1\n\tfloat _apexGravity = 0\n';
+const misc =
+  '\tfloat minPlungingAttackHeight = 0.6\n\tfloat plungingAttackDownSpeed = 60\n\tfloat switchCenterCD = 1\n';
 
 describe('MovementSetting catalog source', () => {
   it('读取连续 Dash 的内外窗口', () => {
@@ -15,8 +17,11 @@ describe('MovementSetting catalog source', () => {
     expect(source).toMatchObject({
       dashInputCooldownSeconds: 0.8,
       dashSecondDashIntervalSeconds: 0.3,
+      apexTimeSeconds: 0.1,
+      apexGravity: 0,
       minPlungingAttackHeight: 0.6,
       plungingAttackDownSpeed: 60,
+      switchCenterCooldownSeconds: 1,
     });
   });
 

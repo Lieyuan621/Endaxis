@@ -886,7 +886,11 @@ export const arcaneChr_0032_lizhiyan_attack1ActionGraph = {
       overrideBasicAttackMapping_17: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0032_lizhiyan_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0032_lizhiyan_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -1025,7 +1029,11 @@ export const arcaneChr_0032_lizhiyan_attack2ActionGraph = {
       overrideBasicAttackMapping_29: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0032_lizhiyan_attack3'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0032_lizhiyan_attack3'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -1170,7 +1178,11 @@ export const arcaneChr_0032_lizhiyan_attack3ActionGraph = {
       overrideBasicAttackMapping_23: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0032_lizhiyan_attack4'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0032_lizhiyan_attack4'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -1350,7 +1362,11 @@ export const arcaneChr_0032_lizhiyan_attack4ActionGraph = {
       overrideBasicAttackMapping_21: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0032_lizhiyan_attack5'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0032_lizhiyan_attack5'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

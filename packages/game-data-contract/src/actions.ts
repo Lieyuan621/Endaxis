@@ -1467,7 +1467,13 @@ export interface CombatStepParameters {
   overrideBasicAttackMapping: {
     /** 原生映射优先级；省略为 Buff，技能动作使用 Skill。 */
     priority?: 'skill';
-    /** 按原生配置顺序登记的普攻技能；全部映射随本动作一起结束。 */
+    /** 新请求的缓存时长（秒）；省略时取原生命令的缓存配置。 */
+    cacheTimeSeconds?: ActionValueOperand;
+    /** 撤销映射时清除由该映射创建的待执行请求；默认开启。 */
+    cacheEndByAction?: boolean;
+    /** 撤销映射时清除普攻接续目标；默认关闭。 */
+    clearOffsetTargetSkillIdOnEnd?: boolean;
+    /** 按原生配置顺序登记、共用上述策略的普攻技能。 */
     skillIds: readonly string[];
   };
   /** 动作有效期间覆盖当前干员可连续执行的 Dash 次数；负数表示无限。 */

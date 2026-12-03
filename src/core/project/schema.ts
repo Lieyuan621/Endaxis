@@ -1,4 +1,5 @@
 import type { ScenarioMarkerDocument } from './scenarioMarkers';
+import type { BattleInputRecording } from '../input-recording/battleInputRecording';
 import type { StageEnemyIdentity } from '../../../packages/game-data-contract/src/enemies';
 export type { StageEnemyIdentity } from '../../../packages/game-data-contract/src/enemies';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
@@ -27,6 +28,7 @@ import type {
 export const PROJECT_KIND = 'EndaxisProject' as const;
 export const PROJECT_SCHEMA_VERSION = 4 as const;
 export const PROJECT_FPS = 30 as const;
+export const MAX_BATTLE_DURATION_FRAMES = PROJECT_FPS * 600;
 
 /** 存档 JSON 相关结构定义 */
 export type JsonPrimitive = boolean | number | string | null;
@@ -368,6 +370,8 @@ export interface ScenarioDocument {
   id: string;
   name: string;
   inheritance?: ScenarioInheritanceDocument;
+  /** 供重新推演的原始录制及其在时间轴上的起始帧。 */
+  inputRecording?: { startFrame: number; recording: BattleInputRecording };
   tracks: TrackListDocument;
   connections: ConnectionDocument[];
   level: LevelDocument;

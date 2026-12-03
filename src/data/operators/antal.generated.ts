@@ -1660,7 +1660,11 @@ export const antalChr_0023_antal_ultimate_skillActionGraph = {
       overrideBasicAttackMapping_7: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0023_antal_attack1'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0023_antal_attack1'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

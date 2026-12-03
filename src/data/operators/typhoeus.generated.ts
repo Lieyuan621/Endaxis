@@ -6834,7 +6834,12 @@ export const typhoeusChr_0034_typhoea_floating_attack4ActionGraph = {
       overrideBasicAttackMapping_749: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0034_typhoea_floating_attack5'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0034_typhoea_floating_attack5'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.4 },
+            clearOffsetTargetSkillIdOnEnd: true,
+          },
         },
         next: null,
       },

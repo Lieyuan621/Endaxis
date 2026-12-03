@@ -23,6 +23,8 @@ export interface ComboCacheActionSource {
     readonly commandType: string;
     readonly skillId: string;
     readonly cacheEndByAction: boolean;
+    readonly overrideCacheTime: boolean;
+    readonly clearOffsetTargetSkillIdOnEnd: boolean;
     readonly cacheTime: ScalarSource;
   }[];
 }
@@ -94,7 +96,7 @@ export interface AddEntityControlTagsActionSource {
   readonly tag: StringScalarSource;
 }
 
-/** 时间轴直接指定现实施法时刻，不模拟客户端输入缓存；仍保留原生技能路由和窗口证据。 */
+/** 读取命令映射及其输入缓存、撤销策略。 */
 export function parseComboCacheActionSource(
   value: unknown,
   path: string,
@@ -130,14 +132,16 @@ export function parseComboCacheActionSource(
         ]),
         rowPath,
       );
-      requireBoolean(row.clearOffsetTargetSkillIdOnEnd, `${rowPath}.clearOffsetTargetSkillIdOnEnd`);
-      requireBoolean(row.overrideCacheTime, `${rowPath}.overrideCacheTime`);
       return {
         commandType: parseBattleCommandType(row.cmdType, `${rowPath}.cmdType`),
         // 原生 ComboCache 映射允许用空串表示该命令没有直接技能路由；
-        // Endaxis 不执行客户端输入缓存，但来源层仍须保留这个占位事实。
         skillId: requireString(row.skillId, `${rowPath}.skillId`),
         cacheEndByAction: requireBoolean(row.cacheEndByAction, `${rowPath}.cacheEndByAction`),
+        clearOffsetTargetSkillIdOnEnd: requireBoolean(
+          row.clearOffsetTargetSkillIdOnEnd,
+          `${rowPath}.clearOffsetTargetSkillIdOnEnd`,
+        ),
+        overrideCacheTime: requireBoolean(row.overrideCacheTime, `${rowPath}.overrideCacheTime`),
         cacheTime: parseScalarSource(row.cacheTime, `${rowPath}.cacheTime`, inheritedBlackboard),
       };
     }),

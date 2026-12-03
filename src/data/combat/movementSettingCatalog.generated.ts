@@ -7,6 +7,12 @@ export const MOVEMENT_SETTING_DEFAULT = {
   maxJumpHeight: 2.1,
   gravity: 40,
   fallingGravity: 38,
+  apexTimeSeconds: 0.1,
+  apexGravity: 0,
   minPlungingAttackHeight: 0.6,
   plungingAttackDownSpeed: 60,
+} as const;
+
+export const GAMEPLAY_MISC_SETTING = {
+  switchCenterCooldownSeconds: 1,
 } as const;

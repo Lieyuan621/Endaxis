@@ -2561,7 +2561,11 @@ export const aleshChr_0024_deepfin_ultimate_skillActionGraph = {
       overrideBasicAttackMapping_33: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0024_deepfin_attack1'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0024_deepfin_attack1'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

@@ -37,6 +37,7 @@ describe('SkillSlotOperationExecutor', () => {
   it.each(['buff', 'skill'] as const)('%s 普攻映射只撤销自己的句柄，重复结束无副作用', priority => {
     const finish = vi.fn();
     const register = vi.fn().mockReturnValueOnce(3).mockReturnValueOnce(4);
+    const clearOffsetTargetSkillId = vi.fn();
     const context = {
       blackboard: new ActionBlackboard(),
       actionRegistrationState: { registrationIds: [] as number[] },
@@ -47,6 +48,7 @@ describe('SkillSlotOperationExecutor', () => {
     const delegate = { execute: vi.fn(() => false), evaluate: vi.fn(() => false) };
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
+      clearOffsetTargetSkillId,
       ...(priority === 'buff'
         ? { overrideBasicAttackMapping: register, finishBasicAttackMapping: finish }
         : {}),
@@ -56,14 +58,21 @@ describe('SkillSlotOperationExecutor', () => {
       kind: 'overrideBasicAttackMapping',
       parameters: {
         skillIds: ['native.heavy', 'native.heavy.next'],
+        cacheTimeSeconds: { kind: 'constant', value: 0 },
+        cacheEndByAction: false,
+        clearOffsetTargetSkillIdOnEnd: true,
         ...(priority === 'skill' ? { priority } : {}),
       },
     };
     executor.execute(step, context);
-    expect(register.mock.calls).toEqual([['native.heavy'], ['native.heavy.next']]);
+    expect(register.mock.calls).toEqual([
+      [{ skillId: 'native.heavy', cacheTimeSeconds: 0, cacheEndByAction: false }],
+      [{ skillId: 'native.heavy.next', cacheTimeSeconds: 0, cacheEndByAction: false }],
+    ]);
     executor.end(step, context);
     executor.end(step, context);
     expect(finish.mock.calls).toEqual([[3], [4]]);
+    expect(clearOffsetTargetSkillId).toHaveBeenCalledOnce();
     expect(delegate.execute).not.toHaveBeenCalled();
   });
   it('changes future slot resolution without delegating the operation', () => {

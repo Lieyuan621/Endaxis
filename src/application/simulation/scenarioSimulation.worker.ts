@@ -9,6 +9,7 @@ import type {
   ScenarioSimulationService,
 } from './scenarioSimulationService';
 import { restoreScenarioSimulationGameData } from './scenarioSimulationGameData';
+import { replayBattleInputRecording } from './replayBattleInputRecording';
 
 let service: ScenarioSimulationService | undefined;
 // 主线程保证单个在途请求；此处只执行正式模拟与投影，不维护另一套模型。
@@ -35,17 +36,34 @@ self.onmessage = async (event: MessageEvent<SimulationWorkerRequest>) => {
   }
   const unsubscribe = currentService.subscribePerformance(sample => samples.push(sample));
   try {
-    const result = request.plan
-      ? await currentService.planSkillChain(
-          request.scenario,
-          request.plan.castIds,
-          request.endFrame,
-          undefined,
-          request.plan.mode,
-          request.plan.extension,
-        )
-      : await currentService.simulate(request.scenario, request.endFrame);
-    response = { id: request.id, ok: true, result: toSimulationWorkerResult(result), samples };
+    if (request.replay) {
+      const { recording, offsetFrames, options } = request.replay;
+      const { skills, controlSwitches, dodges, jumps } = replayBattleInputRecording(
+        currentService,
+        request.scenario,
+        recording,
+        offsetFrames,
+        options,
+      );
+      response = {
+        id: request.id,
+        ok: true,
+        recordedActions: { skills, controlSwitches, dodges, jumps },
+        samples,
+      };
+    } else {
+      const result = request.plan
+        ? await currentService.planSkillChain(
+            request.scenario,
+            request.plan.castIds,
+            request.endFrame,
+            undefined,
+            request.plan.mode,
+            request.plan.extension,
+          )
+        : await currentService.simulate(request.scenario, request.endFrame);
+      response = { id: request.id, ok: true, result: toSimulationWorkerResult(result), samples };
+    }
   } catch (error) {
     response = {
       id: request.id,

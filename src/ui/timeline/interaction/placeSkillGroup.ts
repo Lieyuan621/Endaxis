@@ -3,6 +3,7 @@
  * 本层只生成定义默认值和身份，不执行模拟；调用方必须提供可进入撤销历史的稳定 ID 分配器。
  */
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
+import type { ScenarioMarkerDocument } from '../../../core/project/scenarioMarkers';
 
 import type {
   ScenarioDocument,
@@ -19,6 +20,7 @@ import type { RecursiveSkillChain } from '../../../application/simulation/recurs
 
 /** 放置命令生成稳定文档身份所需的端口。 */
 export type TimelineDocumentIdKind =
+  | Exclude<ScenarioMarkerDocument['kind'], 'enemyTargetSwitch'>
   | 'enemyTarget'
   | 'enemy'
   | 'enemyPresence'
@@ -27,14 +29,7 @@ export type TimelineDocumentIdKind =
   | 'scheduledSequence'
   | 'hit'
   | 'customBar'
-  | 'connection'
-  | 'cycleBoundary'
-  | 'controlSwitch'
-  | 'pickup'
-  | 'operatorHit'
-  | 'comboCooldownControl'
-  | 'dodge'
-  | 'consumableUse';
+  | 'connection';
 
 export interface TimelineDocumentIdAllocator {
   allocate(kind: TimelineDocumentIdKind): string;

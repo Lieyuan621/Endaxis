@@ -59,11 +59,13 @@ export function compactSkillSelectionByWidths(
     starts.set(id, frame);
     frame += widths.get(id) ?? 0;
   }
-  const result = structuredClone(scenario);
-  for (const track of result.tracks)
-    for (const cast of track?.skillCasts ?? []) {
+  const tracks = scenario.tracks.map(track => {
+    if (!track?.skillCasts.includes(first)) return track;
+    const skillCasts = track.skillCasts.map(cast => {
       const startFrame = starts.get(cast.id);
-      if (startFrame !== undefined) cast.placement = { startFrame };
-    }
-  return result;
+      return startFrame === undefined ? cast : { ...cast, placement: { startFrame } };
+    });
+    return { ...track, skillCasts };
+  }) as ScenarioDocument['tracks'];
+  return { ...scenario, tracks };
 }

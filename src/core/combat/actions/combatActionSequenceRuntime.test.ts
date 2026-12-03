@@ -693,7 +693,10 @@ describe('CombatActionSequenceRuntime', () => {
 
   it('普攻映射动作恢复后保留覆盖顺序，结束时只删除当前分支自己的登记', () => {
     const bind = (ability: AbilitySystemRuntime) => {
-      const register = vi.fn((id: string) => ability.overrideBasicAttackMapping(id).registrationId);
+      const register = vi.fn(
+        (mapping: Parameters<AbilitySystemRuntime['overrideBasicAttackMapping']>[0]) =>
+          ability.overrideBasicAttackMapping(mapping).registrationId,
+      );
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
         new SkillSlotOperationExecutor({
@@ -707,7 +710,7 @@ describe('CombatActionSequenceRuntime', () => {
       return { runtime, context, register };
     };
     const original = new AbilitySystemRuntime({ skills: [] });
-    original.overrideBasicAttackMapping('earlier');
+    original.overrideBasicAttackMapping({ skillId: 'earlier' });
     const first = bind(original);
     const definition = chainEntry('basic-attack-restore', [
       {
@@ -723,15 +726,15 @@ describe('CombatActionSequenceRuntime', () => {
     const resumed = second.runtime.createSequence(definition, second.context, saved.action);
     expect(second.register).not.toHaveBeenCalled();
     expect(saved.ability.nextBasicAttackMappingId).toBe(3);
-    restored.overrideBasicAttackMapping('later');
+    restored.overrideBasicAttackMapping({ skillId: 'later' });
     resumed.end({});
     resumed.end({});
-    expect([...saved.ability.buffBasicAttackMappings.values()]).toEqual(['earlier', 'later']);
-    expect([...original.runtimeState.buffBasicAttackMappings.values()]).toEqual([
-      'earlier',
-      'current',
-      'current.next',
-    ]);
+    expect(
+      [...saved.ability.buffBasicAttackMappings.values()].map(mapping => mapping.skillId),
+    ).toEqual(['earlier', 'later']);
+    expect(
+      [...original.runtimeState.buffBasicAttackMappings.values()].map(mapping => mapping.skillId),
+    ).toEqual(['earlier', 'current', 'current.next']);
     expect(second.context).not.toHaveProperty('actionRegistrationState');
   });
 

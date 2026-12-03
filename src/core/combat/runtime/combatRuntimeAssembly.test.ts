@@ -248,6 +248,12 @@ function createAssembly(
     | {
         enemyInstances?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['enemyInstances'];
         programs: readonly TestSkillProgram[];
+        playerActionRoutes?: ConstructorParameters<
+          typeof CombatRuntimeAssembly
+        >[0]['operators'][number]['playerActionRoutes'];
+        attackCacheSeconds?: ConstructorParameters<
+          typeof CombatRuntimeAssembly
+        >[0]['attackCacheSeconds'];
         skillCasts?: ConstructorParameters<
           typeof CombatRuntimeAssembly
         >[0]['operators'][number]['skillCasts'];
@@ -309,6 +315,7 @@ function createAssembly(
   skillAvailabilityTags?: GameplayTagPredefine,
 ): CombatRuntimeAssembly {
   const testPrograms = 'programs' in input ? input.programs : input;
+  const routes = ('programs' in input ? input.playerActionRoutes : undefined) ?? playerActionRoutes;
   const programs = testPrograms.flatMap(program => (program.castId === undefined ? [program] : []));
   const skillCasts = [
     ...('programs' in input ? (input.skillCasts ?? []) : []),
@@ -348,6 +355,9 @@ function createAssembly(
       : { skillAvailabilityTags: resolvedSkillAvailabilityTags }),
     ...('programs' in input && input.resolveDashControllerState !== undefined
       ? { resolveDashControllerState: input.resolveDashControllerState }
+      : {}),
+    ...('programs' in input && input.attackCacheSeconds !== undefined
+      ? { attackCacheSeconds: input.attackCacheSeconds }
       : {}),
     ...('programs' in input && input.combatSkillPrograms !== undefined
       ? { combatSkillPrograms: input.combatSkillPrograms }
@@ -390,7 +400,7 @@ function createAssembly(
           : {}),
         ...(buffDefinitions === undefined ? {} : { buffDefinitions }),
         ...(skillSlotGroups === undefined ? {} : { skillSlotGroups }),
-        ...(playerActionRoutes === undefined ? {} : { playerActionRoutes }),
+        ...(routes === undefined ? {} : { playerActionRoutes: routes }),
         ...(initialEntityBlackboard === undefined ? {} : { initialEntityBlackboard }),
         ...(passivePrograms === undefined ? {} : { passivePrograms }),
         ...(panel === undefined ? {} : { panel }),
@@ -1757,6 +1767,75 @@ describe('CombatRuntimeAssembly', () => {
     expect(savedGraph.instances.projectiles.instances.size).toBe(1);
   });
 
+  it.each([
+    { cacheEndByAction: true, cacheTimeSeconds: 0.4, starts: false },
+    { cacheEndByAction: false, cacheTimeSeconds: 0.4, starts: true },
+    { cacheEndByAction: false, cacheTimeSeconds: 0.05, starts: false },
+  ])(
+    'uses the originating mapping lifetime and cache time $cacheTimeSeconds (cacheEndByAction=$cacheEndByAction)',
+    ({ cacheEndByAction, cacheTimeSeconds, starts }) => {
+      const assembly = createAssembly(
+        {
+          ...nativeEventRuntimeOptions(),
+          attackCacheSeconds: { normal: 0.01, dash: 0.2, perfectDodge: 0.3 },
+          playerActionRoutes: {
+            basicAttack: { kind: 'basicAttack', skillKeys: ['a1', 'a2'], defaultSkillKey: 'a1' },
+          },
+          programs: [
+            skill({
+              skillId: 'a1',
+              skillType: 'basicAttack',
+              exclusiveFrame: 50,
+              naturalDurationFrames: 6,
+              costs: [],
+              timelineActions: [
+                {
+                  startFrame: 0,
+                  endFrame: 2,
+                  sequence: chainEntry('map-attack', [
+                    {
+                      kind: 'overrideBasicAttackMapping',
+                      parameters: {
+                        priority: 'skill',
+                        skillIds: ['a2'],
+                        cacheEndByAction,
+                        cacheTimeSeconds: { kind: 'constant', value: cacheTimeSeconds },
+                      },
+                    },
+                  ]),
+                },
+              ],
+            }),
+            skill({ skillId: 'a2', skillType: 'basicAttack', costs: [] }),
+          ],
+        },
+        () => true,
+      );
+      expect(assembly.tryStartSkill('operator', 'a1')).toBe(true);
+      const buffered = assembly.resolvePlayerAttack('operator')!;
+      expect(buffered).toMatchObject({ skillKey: 'a2', cacheTimeSeconds });
+      expect(buffered.mapping?.kind).toBe('skill');
+      expect(
+        assembly.tryStartPlayerAttack('operator', buffered.skillKey, 0, buffered.mapping),
+      ).toBe('waiting');
+      assembly.advanceInputFrame({
+        attackButtonChanges: [{ kind: 'press', pressIndex: 0 }, { kind: 'release' }],
+      });
+      expect(assembly.stateGraph.inputs.recordedAttack?.pending?.remainingSeconds).toBe(
+        cacheTimeSeconds,
+      );
+      for (let frame = 0; frame < 6; frame++) assembly.advanceInputFrame({});
+      expect(assembly.receipt.entries.filter(entry => entry.event === 'SkillStarted')).toHaveLength(
+        starts ? 2 : 1,
+      );
+      expect(
+        assembly.receipt.entries
+          .filter(e => e.event === 'PlayerSkillStarted')
+          .map(e => e.data?.skillId),
+      ).toEqual(starts ? ['a2'] : []);
+    },
+  );
+
   it.each(['common', 'type'] as const)(
     'diagnoses current %s tags without rejecting an authored skill',
     kind => {
@@ -1771,7 +1850,7 @@ describe('CombatRuntimeAssembly', () => {
       container.addEntityTags(tags);
       const assembly = createAssembly(
         [skill({ costs: [], nativeSkillType: 'attack' })],
-        undefined,
+        () => true,
         undefined,
         emptyEnemyBuffRuntime,
         () => asBuffRuntime(container),
@@ -1788,6 +1867,8 @@ describe('CombatRuntimeAssembly', () => {
         undefined,
         table,
       );
+      expect(assembly.tryStartPlayerAttack('operator', 'skill', 0)).toBe('unavailable');
+      expect(assembly.receipt.entries.some(entry => entry.event === 'SkillStarted')).toBe(false);
       expect(assembly.tryStartPlayerInput('operator', 'skill', undefined, 'battleSkill')).toBe(
         true,
       );
@@ -2068,6 +2149,45 @@ describe('CombatRuntimeAssembly', () => {
     expect(
       assembly.receipt.entries.some(entry => entry.event === 'SkillInputResolvedToDifferentSkill'),
     ).toBe(false);
+  });
+
+  it('录制连携只尝试队首候选，受锁或费用不足时保留窗口', () => {
+    const available = skill({ skillId: 'available', skillType: 'comboSkill', costs: [] });
+    const expensive = skill({
+      skillId: 'expensive',
+      skillType: 'comboSkill',
+      costs: [{ resource: 'sp', value: 200 }],
+    });
+    const assembly = createAssembly([available, expensive]);
+    assembly.comboWindows.queueLock(0.1);
+    assembly.comboWindows.open('operator', 'available');
+    assembly.advanceInputFrame({
+      skillButtonEvents: [{ kind: 'combo', pressIndex: 1, timeUs: 0 }],
+    });
+    expect(assembly.comboWindows.first?.nextSkillKey).toBe('available');
+    for (let frame = 0; frame < 3; frame++) assembly.advanceInputFrame({});
+    expect(assembly.comboWindows.isLocked).toBe(false);
+    assembly.comboWindows.open('operator', 'expensive');
+    assembly.advanceInputFrame({
+      skillButtonEvents: [{ kind: 'combo', pressIndex: 2, timeUs: 0 }],
+    });
+    expect(assembly.comboWindows.first?.nextSkillKey).toBe('expensive');
+    expect(assembly.comboWindows.pending).toHaveLength(2);
+    expect(assembly.receipt.entries.filter(entry => entry.event === 'PlayerSkillStarted')).toEqual(
+      [],
+    );
+    expect(assembly.receipt.entries.some(entry => entry.event === 'SkillCostApplied')).toBe(false);
+    assembly.comboWindows.open('operator', 'available');
+    assembly.advanceInputFrame({
+      skillButtonEvents: [{ kind: 'combo', pressIndex: 3, timeUs: 0 }],
+    });
+    expect(
+      assembly.receipt.entries
+        .filter(entry => entry.event === 'PlayerSkillStarted')
+        .map(entry => entry.data),
+    ).toEqual([
+      { castId: expect.any(String), skillId: 'available', action: 'comboSkill', pressIndex: 3 },
+    ]);
   });
 
   it('resolves a native combo candidate through the current combo skill slot', () => {

@@ -7190,7 +7190,10 @@ const yvonneBuff12ActionGraph = {
       overrideBasicAttackMapping_1: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0017_yvonne_attack5'] },
+          parameters: {
+            skillIds: ['chr_0017_yvonne_attack5'],
+            cacheTimeSeconds: { kind: 'constant', value: 0.5 },
+          },
         },
         next: null,
       },
@@ -7557,7 +7560,11 @@ const yvonneBuff16ActionGraph = {
       overrideBasicAttackMapping_1: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0017_yvonne_ult_attack_end'] },
+          parameters: {
+            skillIds: ['chr_0017_yvonne_ult_attack_end'],
+            cacheTimeSeconds: { kind: 'constant', value: 0.5 },
+            clearOffsetTargetSkillIdOnEnd: true,
+          },
         },
         next: null,
       },

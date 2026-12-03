@@ -1,4 +1,64 @@
 {
+  "battleInput": {
+    "expectedRecording": "Choose an input recording file.",
+    "import": "Import input recording",
+    "importedTitle": "Input replay (imported)",
+    "remove": "Delete input recording",
+    "replay": "Input replay",
+    "offset": "Start frame",
+    "inferFromHere": "Recalculate from here",
+    "noPresses": "No inputs to display.",
+    "time": "Timeline",
+    "minimumHold": "Minimum hold",
+    "hold": "Held",
+    "completed": "Generated {count} actions from the recording.",
+    "scenarioChanged": "The scenario changed during replay. Recalculate to use the current scenario.",
+    "physical": "Controls",
+    "padName": "Gamepad {slot}",
+    "deviceNames": {
+      "keyboard": "Keyboard",
+      "mouse": "Mouse",
+      "gamepad": "Gamepad"
+    },
+    "controls": {
+      "keyboard": {
+        "ShiftLeft": "Left Shift",
+        "ShiftRight": "Right Shift",
+        "ControlLeft": "Left Ctrl",
+        "ControlRight": "Right Ctrl",
+        "AltLeft": "Left Alt",
+        "AltRight": "Right Alt",
+        "Space": "Space",
+        "Escape": "Esc",
+        "ArrowUp": "↑",
+        "ArrowDown": "↓",
+        "ArrowLeft": "←",
+        "ArrowRight": "→"
+      },
+      "mouse": {
+        "Button0": "Left mouse button",
+        "Button1": "Middle mouse button",
+        "Button2": "Right mouse button",
+        "Button3": "Mouse side 1",
+        "Button4": "Mouse side 2",
+        "WheelX": "Horizontal wheel",
+        "WheelY": "Vertical wheel"
+      },
+      "gamepad": {
+        "LeftShoulder": "LB",
+        "RightShoulder": "RB",
+        "LeftTrigger": "LT",
+        "RightTrigger": "RT",
+        "LeftStick": "LS",
+        "RightStick": "RS",
+        "DpadUp": "D-pad ↑",
+        "DpadDown": "D-pad ↓",
+        "DpadLeft": "D-pad ←",
+        "DpadRight": "D-pad →"
+      }
+    },
+    "keycapTiming": "{device} · {control} · {start}–{end} s"
+  },
   "objectOrigins": {
     "previousState": "Previous state",
     "buffState": "Buff · {layers} stacks",
@@ -724,7 +784,7 @@
       "shortcutsTooltip": "View all keyboard shortcuts",
       "languageTooltip": "Language",
       "languageLabel": "Language",
-      "loadTooltip": "Import a project or preset JSON, or a PNG containing project data",
+      "loadTooltip": "Import a project, operator preset, or input recording JSON, or a PNG containing project data",
       "receiveTooltip": "Paste data code to import project",
       "resetTooltip": "Choose reset scope"
     },
@@ -973,6 +1033,7 @@
       "cooldownShort": "CD",
       "ready": "Reset all combo cooldowns",
       "readyShort": "Ready",
+      "jump": "Jump",
       "cycleBoundary": "Cycle boundary",
       "simulationStart": "Simulation start",
       "simulationEnd": "Simulation end",
@@ -3290,6 +3351,6 @@
     "project": "Project / scenarios",
     "content": "Export content",
     "loading": "Loading presets…",
-    "unsupported": "Use a project or preset JSON file, or a PNG containing project data."
+    "unsupported": "Choose a project, operator preset, or input recording JSON, or a PNG containing project data."
   }
 }

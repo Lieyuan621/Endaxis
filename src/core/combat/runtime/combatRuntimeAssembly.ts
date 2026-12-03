@@ -27,6 +27,7 @@ import type {
   OperatorPlayerActionRoutes,
   OperatorRole,
   OperatorWeaponType,
+  NativeSkillType,
   PlayerSkillInput,
 } from '../../game-data/operatorDefinition';
 import {
@@ -50,6 +51,7 @@ import type { CombatObjectRef } from '../receipt/combatReceipt';
 import type { CombatReceiptView } from '../receipt/combatReceiptHistory';
 import { hasUnmodeledIncomingAttackTrigger } from '../skills/comboConditionCheckability';
 import type {
+  BasicAttackMappingRegistration,
   ComboSkillConditionState,
   OperatorInitializationState,
   OperatorUpgradeEventState,
@@ -118,6 +120,7 @@ import {
 } from '../abilities/abilityEventHostLifecycle';
 import {
   AbilitySystemRuntime,
+  type ResolvedPlayerAttack,
   type AbilitySystemRuntimeOptions,
 } from '../abilities/abilitySystemRuntime';
 import {
@@ -255,6 +258,12 @@ import {
   type TimeDilationRuntimeConfig,
 } from '../time/timeDilationRuntime';
 import type { CombatFrameInput } from './combatFrameInput';
+import { advanceRecordedAttack } from '../skills/recordedAttackInput';
+import {
+  advanceRecordedSkillButtons,
+  advancePendingSlotSkill,
+  type SkillButtonTiming,
+} from '../skills/recordedSkillButtons';
 import { bindCombatFramePipeline } from './combatFramePipeline';
 import { CombatInputRuntime, type SkillInputGroup } from './combatInputRuntime';
 import { CombatSharedRuntime } from './combatSharedRuntime';
@@ -539,6 +548,10 @@ export interface CombatRuntimeAssemblyOptions
 
 /** 应用装配层提供的运行时端口与模拟选项；新增字段在此显式确定归属。 */
 export interface CombatRuntimeInputRules {
+  readonly attackCacheSeconds?: { normal: number; dash: number; perfectDodge: number };
+  readonly controlSwitchCooldownSeconds?: number;
+  readonly skillButtonTiming?: SkillButtonTiming;
+  readonly normalSkillCacheSeconds?: number;
   readonly plungingAttackMotion?: Omit<PlungingAttackMotionConfig, 'startDurationSeconds'> & {
     readonly jumpOffsetFrames: number;
   };
@@ -562,6 +575,16 @@ export function getCombatRuntimeInputRules(
 ): CombatRuntimeInputRules {
   return {
     comboSkillPendingInterval: options.comboSkillPendingInterval,
+    ...(options.attackCacheSeconds === undefined
+      ? {}
+      : { attackCacheSeconds: options.attackCacheSeconds }),
+    ...(options.controlSwitchCooldownSeconds === undefined
+      ? {}
+      : { controlSwitchCooldownSeconds: options.controlSwitchCooldownSeconds }),
+    ...(options.skillButtonTiming && { skillButtonTiming: options.skillButtonTiming }),
+    ...(options.normalSkillCacheSeconds === undefined
+      ? {}
+      : { normalSkillCacheSeconds: options.normalSkillCacheSeconds }),
     ...(options.comboSkillOrder === undefined ? {} : { comboSkillOrder: options.comboSkillOrder }),
     ...(options.dashTiming === undefined ? {} : { dashTiming: options.dashTiming }),
     ...(options.plungingAttackMotion === undefined
@@ -1121,6 +1144,7 @@ export class CombatRuntimeAssembly {
         state: controlState,
         configuration: options.operatorControl,
         readControl: externalControlQuery,
+        switching: (from, to) => this.#updateControlSwitchCooldown(from, to),
         controlChanged: (id, controlled) => this.#onOperatorControlChanged(id, controlled),
         controlSwitchBlocker: (id, entering) => this.#operatorControlSwitchBlocker(id, entering),
         emit: options.emitAbilityEvent,
@@ -1619,6 +1643,7 @@ export class CombatRuntimeAssembly {
       state: controlState,
       configuration: options.operatorControl,
       readControl: externalControlQuery,
+      switching: (from, to) => this.#updateControlSwitchCooldown(from, to),
       controlChanged: (id, controlled) => this.#onOperatorControlChanged(id, controlled),
       controlSwitchBlocker: (id, entering) => this.#operatorControlSwitchBlocker(id, entering),
       emit: options.emitAbilityEvent,
@@ -2237,6 +2262,178 @@ export class CombatRuntimeAssembly {
     );
   }
 
+  /** 按键的 Attack 请求记录当时的实际映射，不依赖轴上存在对应技能块。 */
+  resolvePlayerAttack(operatorId: string): ResolvedPlayerAttack | undefined {
+    if (this.#operatorControl.runtimeState.get(operatorId) !== true) return undefined;
+    const ability = this.#requireAbilitySystem(operatorId);
+    const candidate = ability.resolveBasicAttackCommand(this.#canSelectFinisher(operatorId));
+    if (candidate.status !== 'resolved') return undefined;
+    const { status: _status, ...request } = candidate;
+    return request;
+  }
+
+  /** 消费一个按键请求；暂时不允许接续时，由输入调度器掌管缓存期限。 */
+  tryStartPlayerAttack(
+    operatorId: string,
+    skillId: string,
+    pressIndex: number,
+    mapping?: BasicAttackMappingRegistration,
+  ): 'started' | 'waiting' | 'unavailable' {
+    const readiness = this.#inspectPlayerAttack(operatorId, skillId, mapping);
+    if (readiness !== 'ready') return readiness;
+    return this.#startRecordedSkill(operatorId, skillId, 'basicAttack', pressIndex)
+      ? 'started'
+      : 'unavailable';
+  }
+
+  #startRecordedSkill(
+    operatorId: string,
+    skillId: string,
+    action: PlayerSkillInput,
+    pressIndex: number,
+  ): boolean {
+    const ability = this.#requireAbilitySystem(operatorId);
+    const program = this.#skillPrograms.get(`${operatorId}\u0000${skillId}\u0000`);
+    if (
+      program?.switchToCenterBeforeCast &&
+      this.#operatorControl.runtimeState.get(operatorId) !== true &&
+      action !== 'basicAttack'
+    ) {
+      if (this.#operatorControlSwitchBlocker(operatorId, true)) return false;
+      this.#operatorControl.beforeSkillInput(
+        operatorId,
+        action,
+        program.skillType,
+        undefined,
+        true,
+        skillId,
+      );
+    }
+    const source = `recorded/${this.clock.frame}/${pressIndex}/${operatorId}/${action}`;
+    let castId = source;
+    for (let suffix = 1; this.#castOperationBindings.has(castId); suffix++)
+      castId = `${source}/${suffix}`;
+    const jumpFrame =
+      action === 'basicAttack' && skillId === ability.availableAirAttack
+        ? ability.runtimeState.freeJump?.startFrame
+        : undefined;
+    const started =
+      jumpFrame !== undefined
+        ? ability.tryStartPlungingAttack(skillId, castId)
+        : this.#withPreparedSkillStart(
+            operatorId,
+            skillId,
+            () => {
+              this.#preparePlayerCastTarget(operatorId, skillId, castId, program);
+              return ability.tryStartSkill(skillId, castId, false);
+            },
+            castId,
+            undefined,
+            false,
+            action === 'comboSkill' ? 'strict' : false,
+          );
+    if (started) {
+      this.receipt.record({
+        frame: this.clock.frame,
+        time: this.clock.time,
+        event: 'PlayerSkillStarted',
+        sourceId: operatorId,
+        data: {
+          castId,
+          skillId,
+          action,
+          pressIndex,
+          ...(jumpFrame !== undefined && { jumpFrame }),
+        },
+      });
+    }
+    return started;
+  }
+
+  #inspectPlayerAttack(
+    operatorId: string,
+    skillId: string,
+    mapping?: BasicAttackMappingRegistration,
+  ): 'ready' | 'waiting' | 'unavailable' {
+    if (
+      this.#operatorControl.runtimeState.get(operatorId) !== true ||
+      !this.#skillPrograms.has(`${operatorId}\u0000${skillId}\u0000`)
+    )
+      return 'unavailable';
+    const ability = this.#requireAbilitySystem(operatorId);
+    if (
+      mapping !== undefined &&
+      mapping.cacheEndByAction !== false &&
+      !ability.hasAttackMapping(mapping)
+    )
+      return 'unavailable';
+    if (ability.inAirMovement && ability.availableAirAttack !== skillId) return 'unavailable';
+    if (
+      !ability.inAirMovement &&
+      this.#operators.get(operatorId)?.plungingAttack?.endSkillId === skillId
+    )
+      return 'unavailable';
+    const nativeSkillType = ability.nativeSkillTypeForSkill(skillId);
+    if (nativeSkillType === 'breakingAttack' && !this.#canSelectFinisher(operatorId))
+      return 'unavailable';
+    return this.#inspectRecordedSkill(operatorId, skillId);
+  }
+
+  #inspectRecordedSkill(operatorId: string, skillId: string): 'ready' | 'waiting' | 'unavailable' {
+    if (
+      this.#queryEntityLifeState({ kind: 'operator', operatorId }) !== 'alive' ||
+      this.ultimatePresentation.inUltimateCasting
+    )
+      return 'unavailable';
+    const program = this.#skillPrograms.get(`${operatorId}\u0000${skillId}\u0000`);
+    if (program === undefined) return 'unavailable';
+    const ability = this.#requireAbilitySystem(operatorId);
+    const nativeSkillType = ability.nativeSkillTypeForSkill(skillId);
+    const tagRules = this.#options.skillAvailabilityTags;
+    if (tagRules !== undefined) {
+      const caster = this.#resolveBuffTarget('caster', operatorId);
+      if (
+        tagRules.getCommonSkillCastBlocker(caster) !== undefined ||
+        this.#skillTypeCastBlocker(operatorId, skillId) !== undefined
+      )
+        return 'unavailable';
+    }
+    const window = this.#attackDashWindow(operatorId, nativeSkillType);
+    if (window?.canConsumeAttack === false || window?.canLeaveForAttack === false) return 'waiting';
+    const interruption = ability.evaluatePlayerInputInterruption(skillId);
+    if (interruption.status === 'unknown') return 'unavailable';
+    if (
+      interruption.status === 'blocked' ||
+      (!ability.canStartSkill(skillId, undefined, false) && ability.currentSkillId !== skillId)
+    )
+      return 'waiting';
+    if (
+      !this.#canPayRecordedSkill(operatorId, skillId) ||
+      this.#skillCooldowns.get(`${operatorId}\u0000${skillId}`)?.cooldown.ready === false
+    )
+      return 'waiting';
+    return 'ready';
+  }
+
+  #attackDashWindow(operatorId: string, skillType: NativeSkillType) {
+    const center = this.#operatorCenters.get(operatorId);
+    const state = this.#operatorCenterStates.get(operatorId);
+    return skillType === 'attack' && center !== undefined && state !== undefined
+      ? center.inspect(state)
+      : undefined;
+  }
+
+  #skillTypeCastBlocker(operatorId: string, skillId: string) {
+    const ability = this.#requireAbilitySystem(operatorId);
+    const normal = ability.currentNormalSkillId;
+    return this.#options.skillAvailabilityTags?.getSkillTypeCastBlocker(
+      this.#resolveBuffTarget('caster', operatorId),
+      ability.nativeSkillTypeForSkill(skillId),
+      normal === undefined ? undefined : skillId === normal,
+      ability.normalSkillSubTypeForSkill(skillId),
+    );
+  }
+
   /** 玩家时间轴输入记录原生槽位解析差异，但始终执行块中显式声明的技能。 */
   tryStartPlayerInput(
     operatorId: string,
@@ -2273,29 +2470,24 @@ export class CombatRuntimeAssembly {
       program?.switchToCenterBeforeCast,
       expectedSkillId,
     );
-    const center = this.#operatorCenters.get(operatorId);
-    const centerState = this.#operatorCenterStates.get(operatorId);
-    if (
-      ability.nativeSkillTypeForSkill(expectedSkillId) === 'attack' &&
-      center !== undefined &&
-      centerState !== undefined
-    ) {
-      const window = center.inspect(centerState);
-      if (window.canConsumeAttack === false || window.canLeaveForAttack === false) {
-        this.receipt.record({
-          frame: this.clock.frame,
-          time: this.clock.time,
-          event: 'SkillInputBlockedByDashWindow',
-          sourceId: operatorId,
-          data: {
-            skillId: expectedSkillId,
-            ...(castId === undefined ? {} : { castId }),
-            dodgeId: centerState.dashId,
-            attackInputBlocked: window.canConsumeAttack === false,
-            attackTransitionBlocked: window.canLeaveForAttack === false,
-          },
-        });
-      }
+    const window = this.#attackDashWindow(
+      operatorId,
+      ability.nativeSkillTypeForSkill(expectedSkillId),
+    );
+    if (window?.canConsumeAttack === false || window?.canLeaveForAttack === false) {
+      this.receipt.record({
+        frame: this.clock.frame,
+        time: this.clock.time,
+        event: 'SkillInputBlockedByDashWindow',
+        sourceId: operatorId,
+        data: {
+          skillId: expectedSkillId,
+          ...(castId === undefined ? {} : { castId }),
+          dodgeId: this.#operatorCenterStates.get(operatorId)!.dashId,
+          attackInputBlocked: window.canConsumeAttack === false,
+          attackTransitionBlocked: window.canLeaveForAttack === false,
+        },
+      });
     }
     const tagRules = this.#options.skillAvailabilityTags;
     if (tagRules !== undefined) {
@@ -2369,16 +2561,7 @@ export class CombatRuntimeAssembly {
       const target = this.#resolveBuffTarget('caster', operatorId);
       // 公共门禁已经诊断；原生 CheckTag 在此短路，不再叠加类型专用原因。
       if (tagRules.getCommonSkillCastBlocker(target) === undefined) {
-        const nativeSkillType = ability.nativeSkillTypeForSkill(interruptionSkillId);
-        const currentNormalSkillId = ability.currentNormalSkillId;
-        const blocker = tagRules.getSkillTypeCastBlocker(
-          target,
-          nativeSkillType,
-          currentNormalSkillId === undefined
-            ? undefined
-            : interruptionSkillId === currentNormalSkillId,
-          ability.normalSkillSubTypeForSkill(interruptionSkillId),
-        );
+        const blocker = this.#skillTypeCastBlocker(operatorId, interruptionSkillId);
         if (blocker !== undefined) {
           this.receipt.record({
             frame: this.clock.frame,
@@ -2388,7 +2571,7 @@ export class CombatRuntimeAssembly {
             data: {
               skillId: expectedSkillId,
               assessedSkillId: interruptionSkillId,
-              nativeSkillType,
+              nativeSkillType: ability.nativeSkillTypeForSkill(interruptionSkillId),
               blocker,
               blockingTags: tagRules.getSkillCastBlockerTags(target, blocker).join('|'),
               ...(castId === undefined ? {} : { castId }),
@@ -2469,21 +2652,7 @@ export class CombatRuntimeAssembly {
         const program = this.#skillPrograms.get(
           `${operatorId}\u0000${expectedSkillId}\u0000${castId ?? ''}`,
         );
-        // 玩家默认施放遵循技能的选目标策略；实体和延迟请求仍使用各自传入的目标。
-        ability.prepareCastInput(
-          expectedSkillId,
-          castId,
-          {
-            skipApplyCost: false,
-            inputTarget:
-              program?.defaultTarget === 'enemy'
-                ? this.#defaultAttackTarget()
-                : program?.defaultTarget === 'owner'
-                  ? { kind: 'operator', operatorId }
-                  : undefined,
-          },
-          false,
-        );
+        this.#preparePlayerCastTarget(operatorId, expectedSkillId, castId, program);
         return ability.tryStartTimelineSkill(expectedSkillId, castId);
       },
       castId,
@@ -2492,6 +2661,28 @@ export class CombatRuntimeAssembly {
       consumeComboWindow,
       this.#castParameters.get(`${operatorId}\u0000${castId ?? expectedSkillId}`)
         ?.initialBlackboard,
+    );
+  }
+
+  #preparePlayerCastTarget(
+    operatorId: string,
+    skillId: string,
+    castId: string | undefined,
+    program: CompiledSkillProgram | undefined,
+  ): void {
+    this.#requireAbilitySystem(operatorId).prepareCastInput(
+      skillId,
+      castId,
+      {
+        skipApplyCost: false,
+        inputTarget:
+          program?.defaultTarget === 'enemy'
+            ? this.#defaultAttackTarget()
+            : program?.defaultTarget === 'owner'
+              ? { kind: 'operator', operatorId }
+              : undefined,
+      },
+      false,
     );
   }
 
@@ -2569,16 +2760,16 @@ export class CombatRuntimeAssembly {
     this.#requireAbilitySystem(operatorId).registerCastInstance(runtime);
   }
 
-  #withPreparedSkillStart<T>(
+  #withPreparedSkillStart(
     operatorId: string,
     skillId: string,
-    start: () => T,
+    start: () => boolean,
     castId?: string,
     inheritedSkillCastInfo?: CombatSkillCastInfo,
     resolveSkillSlot = true,
-    consumeComboWindow = true,
+    consumeComboWindow: boolean | 'strict' = true,
     initialBlackboard: Readonly<Record<string, number>> = {},
-  ): T {
+  ): boolean {
     const ability = this.#requireAbilitySystem(operatorId);
     const definitionSkillId = ability.resolveSkillId(skillId, undefined, resolveSkillSlot);
     this.#ensureCastInstance(operatorId, definitionSkillId, castId);
@@ -2601,7 +2792,8 @@ export class CombatRuntimeAssembly {
     );
     if (Object.values(initialValues).some(value => !Number.isFinite(value)))
       throw new Error('skill initial blackboard values must be finite');
-    const prepareAndStart = (result?: ComboWindowConsumeResult): T => {
+    const prepareAndStart = (result?: ComboWindowConsumeResult): boolean => {
+      if (consumeComboWindow === 'strict' && !result?.consumed) return false;
       if (Object.keys(initialValues).length)
         ability.prepareSkillStartBlackboard(skillId, castId, initialValues, resolveSkillSlot);
       if (program?.skillType === 'comboSkill' && result !== undefined) {
@@ -2710,7 +2902,7 @@ export class CombatRuntimeAssembly {
         ability.skillSlotKeyForSkill(resolvedSkillId),
         skillCastId,
         castId,
-        true,
+        consumeComboWindow !== 'strict',
       );
     return prepareAndStart();
   }
@@ -3166,9 +3358,49 @@ export class CombatRuntimeAssembly {
   #liveFrameInputs(input: CombatFrameInput): CombatFrameInputs {
     this.#requireLiveInputs();
     return {
-      controlInputs: () => this.#operatorControl.applyInput(input.controlledOperatorId),
+      controlInputs: () => {
+        if (input.controlledOperatorId !== undefined) {
+          this.#operatorControl.applyInput(input.controlledOperatorId);
+          return;
+        }
+        const request = input.recordedControlSwitch;
+        if (!request) return;
+        const alive = (id: string) =>
+          this.#queryEntityLifeState({ kind: 'operator', operatorId: id }) === 'alive';
+        const target =
+          'rotation' in request
+            ? this.#operatorControl.nextLivingOperator(request.rotation, alive)
+            : request.operatorId;
+        if (!target) return;
+        const readyFrame = this.#operatorCenterStates.get(target)?.switchReadyFrame;
+        if (
+          (readyFrame == null || this.clock.frame >= readyFrame) &&
+          !this.ultimatePresentation.inUltimateCasting &&
+          alive(target)
+        )
+          this.#operatorControl.tryApplyPlayerInput(target, request.pressIndex);
+      },
       skillInputs: () => {
         for (const use of input.consumableUses ?? []) this.#applyConsumableUse(use);
+        const press = input.recordedDodge;
+        if (press && !input.dodges?.some(dodge => dodge.kind === 'dash')) {
+          const operatorId = this.#currentControlledOperator();
+          if (operatorId !== undefined) {
+            const direction =
+              press.hasMovementInput || !this.#defaultEnemyTarget() ? 'forward' : 'backward';
+            this.#dodgeInputRuntime.applyDash(
+              this.#dodgeInputState,
+              {
+                kind: 'dash',
+                frame: this.clock.frame,
+                operatorId,
+                direction,
+                dodgeId: press.dodgeId,
+              },
+              press.pressIndex,
+            );
+          }
+        }
         // 同帧先执行全部 Dash，再处理成功声明，与固定排程一致。
         for (const kind of ['dash', 'perfectDodgeSuccess'] as const)
           for (const dodge of input.dodges ?? [])
@@ -3177,7 +3409,18 @@ export class CombatRuntimeAssembly {
                 ...dodge,
                 frame: this.clock.frame,
               });
+        if (input.recordedJump) this.#applyRecordedJump(input.recordedJump.pressIndex);
         const execution = this.#createInputExecution();
+        const state = this.stateGraph.inputs;
+        const needsSkillButtons =
+          input.skillButtonEvents?.length || state.heldSlotButtons?.size || state.pendingSlotSkill;
+        const authored: CombatSkillInput[] | undefined =
+          needsSkillButtons || input.replayPrefix ? [] : undefined;
+        const submit = (skill: ScheduledSkillInput, frame: number) => {
+          const accepted = execution.submit(skill, frame);
+          if (accepted || !input.replayPrefix) authored?.push(skill);
+          return accepted;
+        };
         if (typeof input.skills === 'function') {
           let active = true;
           const requireCurrentPhase = (frame = this.clock.frame) => {
@@ -3203,7 +3446,7 @@ export class CombatRuntimeAssembly {
                   }
                   this.#bindSkillCastProgram(skillProgram);
                 }
-                return execution.submit(skill, frame);
+                return submit(skill, frame);
               },
               groupBlocked: event => {
                 requireCurrentPhase(event.frame);
@@ -3221,11 +3464,13 @@ export class CombatRuntimeAssembly {
           } finally {
             active = false;
           }
-          return;
+        } else {
+          for (const skill of input.skills ?? []) {
+            submit({ ...skill, frame: this.clock.frame }, this.clock.frame);
+          }
         }
-        for (const skill of input.skills ?? []) {
-          execution.submit({ ...skill, frame: this.clock.frame }, this.clock.frame);
-        }
+        if (authored) this.#advanceRecordedSkills(input, authored);
+        this.#advanceRecordedAttack(input, authored);
       },
       externalEvents: () => {
         for (const event of input.externalEvents ?? [])
@@ -3246,19 +3491,268 @@ export class CombatRuntimeAssembly {
         ? ({ status: 'matched', actualSkillKey: pendingCombo.nextSkillKey } as const)
         : ({ status: 'mismatched', actualSkillKey: pendingCombo.nextSkillKey } as const);
     }
-    const target = this.#defaultAttackTarget();
     return this.#requireAbilitySystem(input.operatorId).resolvePlayerInputSkill(
       input.skillId,
       input.action,
-      target !== undefined &&
-        this.#selectorBuffTarget(target)?.matchesEntityTags(
-          ['Status/CanBeBreakingAttacked'],
-          'hasAny',
-        ) === true &&
-        !this.#operatorBuffs
-          .get(input.operatorId)
-          ?.matchesEntityTags(['Status/DisableBreakingAttack'], 'hasAny'),
+      this.#canSelectFinisher(input.operatorId),
     );
+  }
+
+  #canSelectFinisher(operatorId: string): boolean {
+    const target = this.#defaultAttackTarget();
+    return (
+      target !== undefined &&
+      this.#selectorBuffTarget(target)?.matchesEntityTags(
+        ['Status/CanBeBreakingAttacked'],
+        'hasAny',
+      ) === true &&
+      !this.#operatorBuffs
+        .get(operatorId)
+        ?.matchesEntityTags(['Status/DisableBreakingAttack'], 'hasAny')
+    );
+  }
+
+  #advanceRecordedSkills(input: CombatFrameInput, authored: readonly CombatSkillInput[]): void {
+    const state = this.stateGraph.inputs;
+    const isAuthored = (operatorId: string, skillId: string, action: PlayerSkillInput) =>
+      authored.some(
+        s =>
+          (s.operatorId === operatorId && (s.action === action || s.skillId === skillId)) ||
+          (action === 'comboSkill' && s.action === 'comboSkill'),
+      );
+    const cast = (
+      operatorId: string,
+      skillId: string,
+      action: PlayerSkillInput,
+      pressIndex: number,
+    ) => {
+      if (isAuthored(operatorId, skillId, action)) return 'unavailable';
+      const readiness = this.#inspectRecordedSkill(operatorId, skillId);
+      if (readiness !== 'ready') return readiness;
+      if (
+        input.replayPrefix !== undefined ||
+        !this.#startRecordedSkill(operatorId, skillId, action, pressIndex)
+      )
+        return 'unavailable';
+      return 'started';
+    };
+    const castSlot = (id: string, action: 'battleSkill' | 'ultimate', pressIndex: number) => {
+      const ability = this.#requireAbilitySystem(id);
+      const skillId = ability.resolvePlayerSkillSlot(action);
+      if (skillId === undefined || !this.#canSelectSlotSkill(id, skillId)) return;
+      const controlled = this.#operatorControl.runtimeState.get(id) === true;
+      if (controlled) {
+        delete state.pendingSlotSkill;
+        if (state.recordedAttack) state.recordedAttack.pending = null;
+      }
+      const result = cast(id, skillId, action, pressIndex);
+      if (controlled && result === 'waiting') {
+        const remainingSeconds =
+          action === 'ultimate' ? 0.01 : this.#options.normalSkillCacheSeconds;
+        if (remainingSeconds === undefined)
+          throw new Error('recorded normal skill requires command cache settings');
+        state.pendingSlotSkill = {
+          operatorId: id,
+          skillId,
+          action,
+          pressIndex,
+          remainingSeconds,
+        };
+      }
+    };
+    const pending = state.pendingSlotSkill;
+    if (input.skillButtonEvents?.length || state.heldSlotButtons?.size) {
+      const held = (state.heldSlotButtons ??= new Map());
+      advanceRecordedSkillButtons(
+        held,
+        input.skillButtonEvents ?? [],
+        (this.clock.frame * 1e6) / COMBAT_FRAMES_PER_SECOND,
+        {
+          timing: this.#options.skillButtonTiming,
+          isPaused: () => this.ultimatePresentation.inUltimateCasting,
+          mode: id => {
+            if (
+              this.ultimatePresentation.inUltimateCasting ||
+              this.#queryEntityLifeState({ kind: 'operator', operatorId: id }) !== 'alive'
+            )
+              return undefined;
+            const ultimate = this.#requireAbilitySystem(id).resolvePlayerSkillSlot('ultimate');
+            return ultimate !== undefined && this.#canSelectSlotSkill(id, ultimate)
+              ? 'ultimate'
+              : 'normal';
+          },
+          castSlot: (id, action, pressIndex) => {
+            if (action === 'ultimate') {
+              const ultimate = this.#requireAbilitySystem(id).resolvePlayerSkillSlot(action);
+              if (ultimate === undefined || !this.#canSelectSlotSkill(id, ultimate))
+                action = 'battleSkill';
+            }
+            castSlot(id, action, pressIndex);
+          },
+          castUltimate: (id, pressIndex) => castSlot(id, 'ultimate', pressIndex),
+          castCombo: pressIndex => {
+            const first = this.comboWindows.first;
+            if (!first || this.comboWindows.isLocked) return;
+            const { operatorId } = first;
+            const skillId = first.nativeCondition
+              ? this.#requireAbilitySystem(operatorId).currentSkillKeyForSlot(
+                  first.nativeCondition.skillSlotKey,
+                )
+              : first.nextSkillKey;
+            cast(operatorId, skillId, 'comboSkill', pressIndex);
+          },
+        },
+      );
+      if (!held.size) delete state.heldSlotButtons;
+    }
+    if (pending && pending === state.pendingSlotSkill) {
+      if (
+        !advancePendingSlotSkill(pending, {
+          deltaSeconds: this.#recordedInputDeltaSeconds(pending.operatorId),
+          selected:
+            this.#operatorControl.runtimeState.get(pending.operatorId) === true &&
+            this.#requireAbilitySystem(pending.operatorId).resolvePlayerSkillSlot(
+              pending.action,
+            ) === pending.skillId,
+          attackPressed: input.attackButtonChanges?.some(c => c.kind === 'press') === true,
+          retry: () =>
+            cast(pending.operatorId, pending.skillId, pending.action, pending.pressIndex),
+        })
+      )
+        delete state.pendingSlotSkill;
+    }
+    if (input.replayPrefix) {
+      for (const skill of authored) {
+        if (skill.action !== 'battleSkill' && skill.action !== 'ultimate') continue;
+        state.heldSlotButtons?.delete(skill.operatorId);
+        if (
+          state.pendingSlotSkill?.operatorId === skill.operatorId &&
+          state.pendingSlotSkill.action === skill.action
+        )
+          delete state.pendingSlotSkill;
+      }
+    }
+    if (state.heldSlotButtons?.size === 0) delete state.heldSlotButtons;
+  }
+
+  #canSelectSlotSkill(operatorId: string, skillId: string): boolean {
+    return (
+      !this.ultimatePresentation.inUltimateCasting &&
+      this.#queryEntityLifeState({ kind: 'operator', operatorId }) === 'alive' &&
+      this.#options.skillAvailabilityTags?.getCommonSkillCastBlocker(
+        this.#resolveBuffTarget('caster', operatorId),
+      ) === undefined &&
+      this.#skillTypeCastBlocker(operatorId, skillId) === undefined &&
+      this.#skillCooldowns.get(`${operatorId}\u0000${skillId}`)?.cooldown.ready !== false &&
+      this.#canPayRecordedSkill(operatorId, skillId)
+    );
+  }
+
+  #canPayRecordedSkill(operatorId: string, skillId: string): boolean {
+    const program = this.#skillPrograms.get(`${operatorId}\u0000${skillId}\u0000`);
+    if (program === undefined) return false;
+    const costs = this.#resolveSkillCosts(this.#operators.get(operatorId)!, program, program.costs);
+    return this.resources.canPay(
+      operatorId,
+      this.clock.frame < 0 ? costs.filter(c => c.resource !== 'sp') : costs,
+    );
+  }
+
+  #recordedInputDeltaSeconds(operatorId: string | undefined): number {
+    return operatorId === undefined || this.timeDilation === null
+      ? COMBAT_FRAME_INTERVAL
+      : this.timeDilation.getAbilityTickDeltas(operatorId, COMBAT_FRAME_INTERVAL)
+          .globalAndSelfScaledDeltaSeconds;
+  }
+
+  #currentControlledOperator(): string | undefined {
+    for (const [operatorId, controlled] of this.#operatorControl.runtimeState) {
+      if (controlled) return operatorId;
+    }
+    return undefined;
+  }
+
+  #advanceRecordedAttack(input: CombatFrameInput, authored?: readonly CombatSkillInput[]): void {
+    const changes = input.attackButtonChanges;
+    const inputs = this.stateGraph.inputs;
+    if (
+      !changes?.length &&
+      inputs.recordedAttack?.heldPressIndex == null &&
+      !inputs.recordedAttack?.pending
+    )
+      return;
+    const state = (inputs.recordedAttack ??= { heldPressIndex: null, pending: null });
+    const operatorId = this.#currentControlledOperator();
+    const configuration = this.#options.attackCacheSeconds;
+    if (configuration === undefined)
+      throw new Error('recorded attack requires command cache settings');
+    advanceRecordedAttack(state, changes ?? [], {
+      operatorId,
+      deltaSeconds: this.#recordedInputDeltaSeconds(operatorId),
+      resolve: id => (inputs.pendingSlotSkill ? undefined : this.resolvePlayerAttack(id)),
+      cacheSeconds: (id, mappingCacheTimeSeconds) => {
+        const center = this.#operatorCenterStates.get(id);
+        if (center?.state === 'dash') return configuration.dash;
+        if (center?.perfectDodgeActive && this.#requireAbilitySystem(id).currentSkillId !== null)
+          return configuration.perfectDodge;
+        return mappingCacheTimeSeconds ?? configuration.normal;
+      },
+      start: request => {
+        if (input.consumedAttackPresses?.includes(request.pressIndex)) return 'handled';
+        if (
+          !input.replayPrefix ||
+          (input.replayPrefix === 'airAttackProbe' &&
+            this.#requireAbilitySystem(request.operatorId).availableAirAttack === request.skillKey)
+        ) {
+          return this.tryStartPlayerAttack(
+            request.operatorId,
+            request.skillKey,
+            request.pressIndex,
+            request.mapping,
+          );
+        }
+        if (
+          authored?.some(
+            skill =>
+              skill.operatorId === request.operatorId &&
+              (skill.action === 'basicAttack' || skill.skillId === request.skillKey),
+          )
+        )
+          return 'handled';
+        // 重推起点之前由已有行为执行。尚未起手的预输入可以延续到重推区间。
+        const readiness = this.#inspectPlayerAttack(
+          request.operatorId,
+          request.skillKey,
+          request.mapping,
+        );
+        return readiness === 'ready' ? 'handled' : readiness;
+      },
+    });
+    if (state.heldPressIndex === null && state.pending === null) delete inputs.recordedAttack;
+  }
+
+  #applyRecordedJump(pressIndex: number): void {
+    const operatorId = this.#currentControlledOperator();
+    if (
+      !operatorId ||
+      this.ultimatePresentation.inUltimateCasting ||
+      this.#queryEntityLifeState({ kind: 'operator', operatorId }) !== 'alive'
+    )
+      return;
+    const query = this.#options.skillAvailabilityTags?.getQuery('CantJump');
+    if (
+      query &&
+      this.#resolveBuffTarget('caster', operatorId).matchesEntityTags(query.tags, query.queryType)
+    )
+      return;
+    if (!this.#requireAbilitySystem(operatorId).tryStartJump(this.clock.frame)) return;
+    this.receipt.record({
+      frame: this.clock.frame,
+      time: this.clock.time,
+      event: 'PlayerJumpAccepted',
+      sourceId: operatorId,
+      data: { pressIndex },
+    });
   }
 
   #applyConsumableUse(input: ConsumableUseInput): void {
@@ -3605,6 +4099,30 @@ export class CombatRuntimeAssembly {
     }
   }
 
+  #resolveSkillCosts(
+    operator: CombatOperatorProgram,
+    program: CompiledSkillProgram,
+    costs: CompiledSkillExecutionProgram['costs'],
+  ) {
+    const attribute =
+      program.nativeSkillType === 'comboSkill'
+        ? 'ComboSkillAtbCostAddition'
+        : program.nativeSkillType === 'normalSkill'
+          ? 'AtbCostAddition'
+          : undefined;
+    const addition =
+      attribute === undefined ? 0 : (operator.buffRuntime?.getAttributeValue?.(attribute) ?? 0);
+    const resolved = costs.map(cost =>
+      cost.resource === 'sp'
+        ? { ...cost, value: Math.max(0, Math.fround(cost.value + addition)) }
+        : cost,
+    );
+    // 原生即使没有基础 ATB 费用，也会为 NormalSkill/ComboSkill 读取附加费用。
+    if (addition !== 0 && !costs.some(cost => cost.resource === 'sp'))
+      resolved.push({ resource: 'sp', value: Math.max(0, Math.fround(addition)) });
+    return resolved;
+  }
+
   /** 普通新技能与恢复技能只在状态来源上不同，运行端口和操作责任链必须完全一致。 */
   #createSkillDependencies(options: {
     readonly operator: CombatOperatorProgram;
@@ -3624,25 +4142,8 @@ export class CombatRuntimeAssembly {
     return {
       clock: this.clock,
       resources: this.resources,
-      resolveCosts: (costs: CompiledSkillExecutionProgram['costs']) => {
-        const attribute =
-          program.nativeSkillType === 'comboSkill'
-            ? 'ComboSkillAtbCostAddition'
-            : program.nativeSkillType === 'normalSkill'
-              ? 'AtbCostAddition'
-              : undefined;
-        const addition =
-          attribute === undefined ? 0 : (operator.buffRuntime?.getAttributeValue?.(attribute) ?? 0);
-        const resolved = costs.map(cost =>
-          cost.resource === 'sp'
-            ? { ...cost, value: Math.max(0, Math.fround(cost.value + addition)) }
-            : cost,
-        );
-        // 原生即使没有基础 ATB 费用，也会为 NormalSkill/ComboSkill 读取附加费用。
-        if (addition !== 0 && !costs.some(cost => cost.resource === 'sp'))
-          resolved.push({ resource: 'sp', value: Math.max(0, Math.fround(addition)) });
-        return resolved;
-      },
+      resolveCosts: (costs: CompiledSkillExecutionProgram['costs']) =>
+        this.#resolveSkillCosts(operator, program, costs),
       receipt: this.receipt,
       operations: this.#createOperationChain({
         operator,
@@ -3707,7 +4208,7 @@ export class CombatRuntimeAssembly {
                 downSpeed: plunge.downSpeed ?? movement.downSpeed,
               },
               jumpOffsetFrames: movement.jumpOffsetFrames,
-              startSkill: (skillId: string, castId: string) =>
+              startSkill: (skillId: string, castId: string | undefined) =>
                 this.#startTimelineSkill(operatorId, skillId, castId),
               inputInterrupted: (castId: string) => {
                 this.receipt.record({
@@ -3750,7 +4251,7 @@ export class CombatRuntimeAssembly {
         this.#withPreparedSkillStart(
           operatorId,
           request.skillId,
-          () => undefined,
+          () => true,
           request.castId,
           request.inheritedSkillCastInfo,
           request.resolveSkillSlot !== false,
@@ -4644,10 +5145,13 @@ export class CombatRuntimeAssembly {
         this.#requireAbilitySystem(operatorId).activatePlayerActionMode(modeId).registrationId,
       finishPlayerActionMode: id =>
         this.#requireAbilitySystem(operatorId).finishPlayerActionModeActivation(id),
-      overrideBasicAttackMapping: skillId =>
-        this.#requireAbilitySystem(operatorId).overrideBasicAttackMapping(skillId).registrationId,
+      overrideBasicAttackMapping: mapping =>
+        this.#requireAbilitySystem(operatorId).overrideBasicAttackMapping(mapping).registrationId,
       finishBasicAttackMapping: id =>
         this.#requireAbilitySystem(operatorId).finishBasicAttackMapping(id),
+      clearOffsetTargetSkillId: () => {
+        this.#requireAbilitySystem(operatorId).runtimeState.comboOffsetTargetSkillKey = null;
+      },
       setMultiDashLimit: limit => {
         this.#requireAbilitySystem(operatorId).runtimeState.overrideMultiDashLimit = limit;
       },
@@ -5932,11 +6436,18 @@ export class CombatRuntimeAssembly {
   /** 帧端口只保存干员身份；中心算法在步进中取得当前分支的数据。 */
   #centerFrameRuntimes(): readonly FrameRuntime[] {
     return [...this.#operatorCenters].map(([operatorId, center]) => ({
-      advanceFrame: () =>
+      advanceFrame: () => {
+        const ability = this.#requireAbilitySystem(operatorId);
+        if (ability.runtimeState.freeJump) {
+          ability.advanceFreeJump(
+            COMBAT_FRAME_INTERVAL * (this.timeDilation?.getEntityScale(operatorId) ?? 1),
+          );
+        }
         center.advanceFrame(
           this.#operatorCenterStates.get(operatorId)!,
           this.timeDilation?.getEntityScale(operatorId) ?? 1,
-        ),
+        );
+      },
     }));
   }
 
@@ -6012,20 +6523,34 @@ export class CombatRuntimeAssembly {
     );
   }
 
+  #keepSkillOnSwitchIn(operatorId: string): boolean {
+    if (this.#requireAbilitySystem(operatorId).currentSkillId === null) return false;
+    const query = this.#options.skillAvailabilityTags?.getQuery('DontInterruptSkillBySwitchIn');
+    return (
+      query !== undefined &&
+      this.#resolveBuffTarget('caster', operatorId).matchesEntityTags(query.tags, query.queryType)
+    );
+  }
+
+  #updateControlSwitchCooldown(leaving: string, entering: string): void {
+    const duration = this.#options.controlSwitchCooldownSeconds;
+    if (duration === undefined) return;
+    const previous = this.#operatorCenterStates.get(leaving);
+    const next = this.#operatorCenterStates.get(entering);
+    if (next) next.switchReadyFrame = null;
+    if (previous && !this.#keepSkillOnSwitchIn(entering)) {
+      previous.switchReadyFrame = this.clock.frame + Math.ceil(duration * COMBAT_FRAMES_PER_SECOND);
+    }
+  }
+
   /** 进入主控默认进入 Free；原生保留技能标签命中时才进入保留当前技能的 Skill 状态。 */
   #onOperatorControlChanged(operatorId: string, controlled: boolean): void {
+    const attack = this.stateGraph?.inputs.recordedAttack;
+    if (attack?.pending?.operatorId === operatorId) attack.pending = null;
     const ability = this.#requireAbilitySystem(operatorId);
     ability.resetComboOnControlChange();
-    if (controlled) {
-      const query = this.#options.skillAvailabilityTags?.getQuery('DontInterruptSkillBySwitchIn');
-      const keepSkill =
-        query !== undefined &&
-        this.#resolveBuffTarget('caster', operatorId).matchesEntityTags(
-          query.tags,
-          query.queryType,
-        );
-      if (!keepSkill) ability.interruptCurrentSkill('enterFreeState');
-    }
+    if (controlled && !this.#keepSkillOnSwitchIn(operatorId))
+      ability.interruptCurrentSkill('enterFreeState');
     const state = this.#operatorCenterStates.get(operatorId);
     if (!controlled && state !== undefined) this.#operatorCenters.get(operatorId)?.leaveDash(state);
   }
@@ -6038,7 +6563,7 @@ export class CombatRuntimeAssembly {
       clock: this.clock,
       inputs: options.dodgeInputs ?? [],
       inputBoundary,
-      executeDash: input => {
+      executeDash: (input, recordedPressIndex) => {
         const center = this.#operatorCenters.get(input.operatorId);
         if (center === undefined)
           throw new Error(`operator '${input.operatorId}' has no CenterState runtime`);
@@ -6059,40 +6584,46 @@ export class CombatRuntimeAssembly {
           dashControllerState?.movementGaitAllowsDash === false ||
           (ability.runtimeState.skillMovementGaitLimit !== null &&
             ability.runtimeState.skillMovementGaitLimit.max !== 'Sprint');
-        // 只维护内部账本以便切面和原生返还动作一致；体力不参与排轴闪避许可或 UI 诊断。
-        this.resources.consumeDashEnergy();
+        const reasons = {
+          operatorNotControlled: !operatorWasControlled,
+          perfectDodgeDashBlocked: centerBefore.perfectDodgeDashAvailable === false,
+          repeatDashTooEarly: multiDashBefore.repeatDashTooEarly === true,
+          multiDashLimitReached: multiDashBefore.multiDashLimitReached === true,
+          ultimateCannotDash: ability.currentUltimateBlocksDash,
+          inImmobilized: dashTagBlockers?.includes('InImmobilized') === true,
+          inDisableDash: dashTagBlockers?.includes('InDisableDash') === true,
+          hasSuperArmor: dashTagBlockers?.includes('SuperArmor') === true,
+          playerActionDisabled: dashControllerState?.playerActionEnabled === false,
+          movementGaitTooLow,
+          isInAir: dashControllerState?.isInAir === true || ability.verticalHeight > 0,
+        };
+        const blocked = Object.values(reasons).some(Boolean);
+        if (
+          recordedPressIndex !== undefined &&
+          (blocked ||
+            this.ultimatePresentation.inUltimateCasting ||
+            this.#queryEntityLifeState({ kind: 'operator', operatorId: input.operatorId }) !==
+              'alive')
+        )
+          return false;
+        const payment = this.resources.consumeDashEnergy();
+        if (recordedPressIndex !== undefined && !payment.accepted) return false;
         const interrupted = center.enterDash(state, {
           dashId: input.dodgeId,
           operatorId: input.operatorId,
           direction: input.direction,
         });
         this.#playerMultiDash.recordDash(this.#playerMultiDashState);
-        const ultimateCannotDash =
-          interrupted?.nativeSkillType === 'ultimateSkill' && interrupted.canDash !== true;
-        if (
-          !operatorWasControlled ||
-          centerBefore.perfectDodgeDashAvailable === false ||
-          multiDashBefore.canStartMultiDash === false ||
-          ultimateCannotDash ||
-          (dashTagBlockers?.length ?? 0) > 0 ||
-          dashControllerState?.playerActionEnabled === false ||
-          movementGaitTooLow ||
-          dashControllerState?.isInAir === true
-        ) {
+        if (recordedPressIndex !== undefined) {
+          recordDodgeReceipt(this.receipt, this.clock, input.operatorId, input.dodgeId, {
+            event: 'PlayerDodgeAccepted',
+            data: { direction: input.direction, pressIndex: recordedPressIndex },
+          });
+        } else if (blocked) {
           recordDodgeReceipt(this.receipt, this.clock, input.operatorId, input.dodgeId, {
             event: 'DodgeInputForced',
             data: {
-              operatorNotControlled: !operatorWasControlled,
-              perfectDodgeDashBlocked: centerBefore.perfectDodgeDashAvailable === false,
-              repeatDashTooEarly: multiDashBefore.repeatDashTooEarly === true,
-              multiDashLimitReached: multiDashBefore.multiDashLimitReached === true,
-              ultimateCannotDash,
-              inImmobilized: dashTagBlockers?.includes('InImmobilized') === true,
-              inDisableDash: dashTagBlockers?.includes('InDisableDash') === true,
-              hasSuperArmor: dashTagBlockers?.includes('SuperArmor') === true,
-              playerActionDisabled: dashControllerState?.playerActionEnabled === false,
-              movementGaitTooLow,
-              isInAir: dashControllerState?.isInAir === true,
+              ...reasons,
               ...(interrupted === null
                 ? {}
                 : {
@@ -6117,6 +6648,7 @@ export class CombatRuntimeAssembly {
             },
           });
         }
+        return true;
       },
       declarePerfectDodgeSuccess: input => {
         const center = this.#operatorCenters.get(input.operatorId);
@@ -6343,7 +6875,7 @@ export class CombatRuntimeAssembly {
     if (target.kind === 'enemy') return 0;
     if (target.kind !== 'operator') return undefined;
     const runtime = this.#abilitySystems.get(target.operatorId);
-    return runtime ? (runtime.runtimeState.plungingAttack?.motion.height ?? 0) : undefined;
+    return runtime?.verticalHeight;
   }
 
   #bindTyphoeaArcheryOperations(

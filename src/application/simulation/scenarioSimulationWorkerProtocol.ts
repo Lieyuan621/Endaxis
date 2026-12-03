@@ -4,6 +4,8 @@ import type {
   ScenarioSimulationPerformanceSample,
 } from './scenarioSimulationService';
 import type { ScenarioDocument } from '../../core/project/schema';
+import type { BattleInputRecording } from '../../core/input-recording/battleInputRecording';
+import type { BattleInputReplayOptions, RecordedPlayerActions } from './replayBattleInputRecording';
 
 import type { RecursiveSkillChain } from './recursiveSkillChain';
 import { restoreCombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
@@ -17,6 +19,11 @@ type TransferableSimulationPlan =
       readonly run: TransferableScenarioSimulationRun;
     });
 export type SimulationWorkerResult = TransferableScenarioSimulationRun | TransferableSimulationPlan;
+export interface RecordingReplayRequest {
+  readonly recording: BattleInputRecording;
+  readonly offsetFrames: number;
+  readonly options: BattleInputReplayOptions;
+}
 export interface SimulationWorkerRequest {
   readonly id: number;
   readonly revision: number;
@@ -24,6 +31,7 @@ export interface SimulationWorkerRequest {
   readonly gameData?: ScenarioSimulationGameData;
   readonly scenario: ScenarioDocument;
   readonly endFrame: number;
+  readonly replay?: RecordingReplayRequest;
   readonly plan?: {
     readonly castIds: readonly string[];
     readonly mode: 'continuation' | 'compact';
@@ -35,6 +43,7 @@ export type SimulationWorkerResponse = {
   readonly samples: readonly ScenarioSimulationPerformanceSample[];
 } & (
   | { readonly ok: true; readonly result: SimulationWorkerResult }
+  | { readonly ok: true; readonly recordedActions: RecordedPlayerActions }
   | { readonly ok: false; readonly message: string }
 );
 

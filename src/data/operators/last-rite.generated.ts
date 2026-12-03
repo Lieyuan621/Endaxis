@@ -2146,7 +2146,11 @@ export const lastRiteChr_0026_lastrite_ultimate_skillActionGraph = {
       overrideBasicAttackMapping_45: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0026_lastrite_combo_skill'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0026_lastrite_combo_skill'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

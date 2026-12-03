@@ -20,7 +20,10 @@ describe('DodgeInputRuntime', () => {
         dash(-12, 'prep'),
         { kind: 'perfectDodgeSuccess', frame: -12, dodgeId: 'prep', operatorId: 'op' },
       ],
-      executeDash: input => events.push('dash:' + input.dodgeId),
+      executeDash: input => {
+        events.push('dash:' + input.dodgeId);
+        return true;
+      },
       declarePerfectDodgeSuccess: input => events.push('success:' + input.dodgeId),
     });
     runtime.applyCurrentFrame(state);
@@ -30,7 +33,7 @@ describe('DodgeInputRuntime', () => {
 
   it('恢复后不重放过去输入，算法可以推进不同分支的数据', () => {
     const clock = { frame: 10 };
-    const executeDash = vi.fn();
+    const executeDash = vi.fn(() => true);
     const state = createDodgeInputState();
     const options = {
       clock,
@@ -54,7 +57,7 @@ describe('DodgeInputRuntime', () => {
 
   it('逐帧输入及恢复后都不能重复消费同一声明', () => {
     const state = createDodgeInputState();
-    const executeDash = vi.fn();
+    const executeDash = vi.fn(() => true);
     const declarePerfectDodgeSuccess = vi.fn();
     const options = { clock: { frame: 1 }, inputs: [], executeDash, declarePerfectDodgeSuccess };
     const runtime = new DodgeInputRuntime(options);

@@ -12,6 +12,7 @@
 | 查看尚未实现的功能与设计边界         | [待办](TODO.md)                                                                 |
 | 修改方案、撤销、拖动或定义编辑       | [编辑器](architecture/editor.md)                                                |
 | 修改技能、事件、闪避、时钟或随机行为 | [战斗模拟](architecture/combat.md)                                              |
+| 修改录制导入、回放与重新推演         | [战斗按键回放](architecture/battle-input-replay.md)                             |
 | 核对暴击、概率事件、种子与随机模式   | [概率事件与随机模式](architecture/randomness.md)                                |
 | 修改保存、恢复和分支试算             | [战斗切面](architecture/checkpoints.md)                                         |
 | 修改状态条、来源图或伤害分析         | [结果与来源](architecture/results.md)                                           |

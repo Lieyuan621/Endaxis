@@ -1608,6 +1608,18 @@
       "skillIds": {
         "name": "技能列表"
       },
+      "cacheTimeSeconds": {
+        "name": "预输入缓存时间（秒）",
+        "help": "技能暂时无法施放时，保留这次输入的最长时间。"
+      },
+      "cacheEndByAction": {
+        "name": "映射结束时清除预输入",
+        "help": "撤销普攻映射时，丢弃通过该映射缓存的请求。"
+      },
+      "clearOffsetTargetSkillIdOnEnd": {
+        "name": "映射结束时清除接续目标",
+        "help": "撤销普攻映射时，清除已记录的普攻接续技能。"
+      },
       "triggeredAction": {
         "name": "精准输入成功"
       },

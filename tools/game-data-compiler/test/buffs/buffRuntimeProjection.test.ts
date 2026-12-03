@@ -399,7 +399,11 @@ describe('公共 Buff 运行时投影', () => {
     expect(lifecycleSteps(definition, 'enable')).toEqual([
       {
         kind: 'overrideBasicAttackMapping',
-        parameters: { skillIds: ['chr_0017_yvonne_ult_attack_end'] },
+        parameters: {
+          skillIds: ['chr_0017_yvonne_ult_attack_end'],
+          cacheTimeSeconds: { kind: 'constant', value: 0.5 },
+          clearOffsetTargetSkillIdOnEnd: true,
+        },
       },
     ]);
     // 同一原生动作中的多项映射必须仍是一节点，不能按项拆分生命周期。
@@ -417,7 +421,13 @@ describe('公共 Buff 运行时投影', () => {
                   ...action,
                   mappings: [
                     ...action.mappings,
-                    { ...action.mappings[0]!, skillId: 'fixture.attack' },
+                    {
+                      ...action.mappings[0]!,
+                      skillId: 'fixture.attack',
+                      overrideCacheTime: false,
+                      clearOffsetTargetSkillIdOnEnd: false,
+                      cacheEndByAction: false,
+                    },
                   ],
                 },
               },
@@ -435,7 +445,15 @@ describe('公共 Buff 运行时投影', () => {
     expect(batch.steps).toEqual([
       {
         kind: 'overrideBasicAttackMapping',
-        parameters: { skillIds: ['chr_0017_yvonne_ult_attack_end', 'fixture.attack'] },
+        parameters: {
+          skillIds: ['chr_0017_yvonne_ult_attack_end'],
+          cacheTimeSeconds: { kind: 'constant', value: 0.5 },
+          clearOffsetTargetSkillIdOnEnd: true,
+        },
+      },
+      {
+        kind: 'overrideBasicAttackMapping',
+        parameters: { skillIds: ['fixture.attack'], cacheEndByAction: false },
       },
     ]);
     const node = {

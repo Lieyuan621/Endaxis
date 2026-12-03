@@ -153,7 +153,11 @@ export const ardeliaChr_0025_ardelia_attack1ActionGraph = {
       overrideBasicAttackMapping_2: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0025_ardelia_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0025_ardelia_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.1 },
+          },
         },
         next: null,
       },

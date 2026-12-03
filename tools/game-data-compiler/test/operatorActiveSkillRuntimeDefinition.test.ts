@@ -82,7 +82,12 @@ describe('Operator 主动技能正式运行定义', () => {
         expect.arrayContaining([
           expect.objectContaining({
             kind: 'overrideBasicAttackMapping',
-            parameters: { priority: 'skill', skillIds: ['native.attack2'] },
+            parameters: {
+              priority: 'skill',
+              skillIds: ['native.attack2'],
+              cacheTimeSeconds: { kind: 'constant', value: 0.2 },
+              ...(cacheEndByAction ? {} : { cacheEndByAction: false }),
+            },
           }),
           expect.objectContaining({
             kind: 'reachSkillOperableBoundary',

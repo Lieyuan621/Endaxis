@@ -36,6 +36,7 @@ import {
 import type { AbilityResponseEvent, AbilitySkillPayload } from '../events/combatAbilityEvent';
 import {
   createSkillExecutionState,
+  type RegisteredBasicAttackMapping,
   type RuntimeSkillState,
   type SkillCooldownSnapshot,
   type SkillRuntimeState,
@@ -242,7 +243,7 @@ export interface CombatOperationContext {
   readonly reachSkillOperableBoundary?: (skillIds: readonly string[]) => void;
   readonly registerAllowedNextSkills?: (skillIds: readonly string[]) => number;
   readonly finishAllowedNextSkills?: (registrationId: number) => void;
-  readonly registerSkillBasicAttackMapping?: (skillId: string) => number;
+  readonly registerSkillBasicAttackMapping?: (mapping: RegisteredBasicAttackMapping) => number;
   readonly finishSkillBasicAttackMapping?: (registrationId: number) => void;
   /** 原生 MarkCanDash 只标记当前技能的本次施放。 */
   readonly markCurrentSkillCanDash?: () => void;
@@ -491,9 +492,9 @@ export class SkillRuntime {
       finishAllowedNextSkills: id => {
         this.#execution.allowedNextSkillPacks.delete(id);
       },
-      registerSkillBasicAttackMapping: skillId => {
+      registerSkillBasicAttackMapping: mapping => {
         const id = this.#execution.nextInputRegistrationId++;
-        this.#execution.basicAttackMappings.set(id, skillId);
+        this.#execution.basicAttackMappings.set(id, mapping);
         return id;
       },
       finishSkillBasicAttackMapping: id => {
@@ -700,8 +701,8 @@ export class SkillRuntime {
     return [...this.#execution.allowedNextSkillPacks.values()].flat();
   }
 
-  get activeBasicAttackMapping(): string | null {
-    return this.#execution.basicAttackMappings.values().next().value ?? null;
+  get basicAttackMappings(): ReadonlyMap<number, RegisteredBasicAttackMapping> {
+    return this.#execution.basicAttackMappings;
   }
 
   get currentTimelineFrame(): number {

@@ -35,6 +35,11 @@ import {
   type LogicalAbilityEntityDirectoryState,
   type ProjectileLifecycleState,
 } from './instanceState';
+import type {
+  HeldSlotButton,
+  RecordedAttackState,
+  RecordedSlotSkillRequest,
+} from './recordedInputState';
 
 /** 单个干员已接入的全部可变数据。 */
 export interface CombatOperatorState {
@@ -57,6 +62,9 @@ export interface CombatStateGraph {
   readonly shared: CombatSharedState;
   readonly inputs: {
     initialInputPending: boolean;
+    recordedAttack?: RecordedAttackState;
+    heldSlotButtons?: Map<string, HeldSlotButton>;
+    pendingSlotSkill?: RecordedSlotSkillRequest;
     readonly castParameters: Map<string, SkillSimulationInputs>;
     readonly control: Map<string, boolean>;
     readonly skills: CombatInputRuntimeState;

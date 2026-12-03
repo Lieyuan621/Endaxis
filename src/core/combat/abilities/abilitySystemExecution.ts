@@ -1,5 +1,9 @@
 /** 能力系统的延迟施放和模式切换算法；技能查找与生命周期通知由执行阶段的宿主负责。 */
-import type { AbilitySystemState, BeforeSkillCastPreparation } from '../state/abilityState';
+import type {
+  AbilitySystemState,
+  BeforeSkillCastPreparation,
+  RegisteredBasicAttackMapping,
+} from '../state/abilityState';
 import type { CombatSkillCastInfo, PostSkillCastRequest } from '../state/foundationState';
 
 /** 执行时才绑定当前分支的槽位、冷却账本与回执，不保存这些函数。 */
@@ -91,10 +95,10 @@ export function finishAbilitySkillSlotReplacement(
 /** 同为原生 Buff 优先级，按登记顺序稳定排列，最早仍有效的映射优先。 */
 export function registerAbilityBasicAttackMapping(
   state: AbilitySystemState,
-  skillId: string,
+  mapping: RegisteredBasicAttackMapping,
 ): number {
   const id = state.nextBasicAttackMappingId++;
-  state.buffBasicAttackMappings.set(id, skillId);
+  state.buffBasicAttackMappings.set(id, mapping);
   return id;
 }
 

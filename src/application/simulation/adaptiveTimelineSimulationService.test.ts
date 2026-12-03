@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest';
 import type { ScenarioSimulationPerformanceSample } from './scenarioSimulationService';
 import { AdaptiveTimelineSimulationService } from './adaptiveTimelineSimulationService';
 import { createEmptyScenario } from '../../core/project/createProject';
+import recordingFile from '../../core/input-recording/fixtures/battle-input-v1.json';
+import { parseBattleInputRecording } from '../../core/input-recording/battleInputRecording';
 
 function sample(totalMs: number): ScenarioSimulationPerformanceSample {
   return {
@@ -32,6 +34,25 @@ function backend(label: string) {
     },
   };
 }
+
+it('普通模拟和技能排列只接收已排好的动作，返回的可编辑方案保留原录制', async () => {
+  const worker = backend('worker');
+  const local = backend('local');
+  const service = new AdaptiveTimelineSimulationService(worker as never, () => local as never);
+  const scenario = createEmptyScenario('recording', '录制方案');
+  const inputRecording = { startFrame: 3, recording: parseBattleInputRecording(recordingFile) };
+  const withRecording = { ...scenario, inputRecording };
+  await service.simulate(withRecording, 60);
+  expect(worker.simulate).toHaveBeenCalledWith(scenario, 60, undefined);
+  worker.publish(sample(1));
+  service.beginInteractiveSession();
+  await service.simulate(withRecording, 60);
+  expect(local.simulate).toHaveBeenCalledWith(scenario, 60, undefined);
+  worker.planSkillChain.mockResolvedValue({ status: 'planned', scenario });
+  const plan = await service.planSkillChain(withRecording, [], 60);
+  expect(worker.planSkillChain.mock.calls[0]![0]).toEqual(scenario);
+  expect(plan.scenario?.inputRecording).toBe(inputRecording);
+});
 
 it('uses the local simulator for an entire drag when the latest worker run is fast', async () => {
   const worker = backend('worker');
@@ -98,4 +119,3 @@ it('keeps slow and unmeasured scenarios in the worker', async () => {
   );
   service.dispose();
 });
-

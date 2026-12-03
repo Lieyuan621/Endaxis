@@ -1728,7 +1728,11 @@ export const estellaChr_0021_whiten_ultimate_skillActionGraph = {
       overrideBasicAttackMapping_12: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0021_whiten_attack1'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0021_whiten_attack1'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

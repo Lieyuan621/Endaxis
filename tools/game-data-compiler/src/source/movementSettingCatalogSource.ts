@@ -7,8 +7,11 @@ export interface MovementSettingCatalogSource {
   readonly maxJumpHeight: number;
   readonly gravity: number;
   readonly fallingGravity: number;
+  readonly apexTimeSeconds: number;
+  readonly apexGravity: number;
   readonly minPlungingAttackHeight: number;
   readonly plungingAttackDownSpeed: number;
+  readonly switchCenterCooldownSeconds: number;
   readonly sha256: string;
 }
 
@@ -37,13 +40,16 @@ export function parseMovementSettingCatalogDumpSource(
     maxJumpHeight: scalar('_maxJumpHeight'),
     gravity: scalar('_gravity'),
     fallingGravity: scalar('_fallingGravity'),
+    apexTimeSeconds: scalar('_apexTime'),
+    apexGravity: scalar('_apexGravity'),
     minPlungingAttackHeight: scalar('minPlungingAttackHeight', miscText),
     plungingAttackDownSpeed: scalar('plungingAttackDownSpeed', miscText),
+    switchCenterCooldownSeconds: scalar('switchCenterCD', miscText),
     sha256: createHash('sha256').update(text).update(miscText).digest('hex'),
   };
 }
 
 export function renderMovementSettingCatalogModule(source: MovementSettingCatalogSource): string {
-  const { sha256, ...config } = source;
-  return `/** 由当前版本 MovementSetting_Default 与 GameplayMiscSetting 生成；不要手工编辑。\n */\nexport const MOVEMENT_SETTING_DEFAULT = ${JSON.stringify(config, null, 2)} as const;\n`;
+  const { sha256, switchCenterCooldownSeconds, ...config } = source;
+  return `/** 由当前版本 MovementSetting_Default 与 GameplayMiscSetting 生成；不要手工编辑。\n */\nexport const MOVEMENT_SETTING_DEFAULT = ${JSON.stringify(config, null, 2)} as const;\n\nexport const GAMEPLAY_MISC_SETTING = ${JSON.stringify({ switchCenterCooldownSeconds }, null, 2)} as const;\n`;
 }

@@ -67,6 +67,8 @@ export type CenterStateKind = 'free' | 'attack' | 'skill' | 'dash';
  */
 export interface OperatorCenterState {
   state: CenterStateKind;
+  /** 切出后可以重新选为主控的最早帧，按原生未缩放时间计算。 */
+  switchReadyFrame: number | null;
   dashId: string | null;
   direction: 'forward' | 'backward';
   /** 当前 Dash 的原生攻击窗口数值是否已有可靠证据。 */
@@ -84,6 +86,7 @@ export interface OperatorCenterState {
 export function createOperatorCenterState(): OperatorCenterState {
   return {
     state: 'free',
+    switchReadyFrame: null,
     dashId: null,
     direction: 'forward',
     dashTimingKnown: false,
@@ -143,8 +146,22 @@ export interface AbilitySkillSlotState {
   currentSkillKey: string;
 }
 
+/** Attack 命令登记时冻结技能、预输入时长与撤销策略。 */
+export interface RegisteredBasicAttackMapping {
+  readonly skillId: string;
+  readonly cacheTimeSeconds?: number;
+  readonly cacheEndByAction?: boolean;
+}
+
+/** 普攻预输入所用的映射登记。重试时按该身份检查映射是否已撤销。 */
+export type BasicAttackMappingRegistration = (
+  | { readonly kind: 'buff' | 'offset' | 'mode'; readonly id: number }
+  | { readonly kind: 'skill'; readonly ownerSkillKey: string; readonly id: number }
+) & { readonly cacheEndByAction?: boolean };
+
 /** ComboController 唯一的连段偏移包；只保存可恢复数据，映射效果由 AbilitySystem 即时解释。 */
 export interface ComboOffsetModifierState {
+  readonly registrationId: number;
   readonly trigger: 'dash' | 'skill' | 'jump';
   readonly triggerSkillKey: string | null;
   readonly targetSkillKey: string;
@@ -163,8 +180,9 @@ export interface PlungingAttackMotionState {
 }
 
 export interface AbilitySystemState {
+  freeJump?: { readonly startFrame: number; elapsedSeconds: number; height: number };
   plungingAttack: {
-    readonly castId: string;
+    readonly castId: string | undefined;
     readonly endSkillId: string;
     readonly inputFrame: number;
     lastFrame: number;
@@ -198,8 +216,9 @@ export interface AbilitySystemState {
   /** 原生 enabledModes 保留空层；重建映射时仍按层首次登记顺序遍历。 */
   readonly playerActionModeLayerOrder: string[];
   readonly registeredOperableBoundaryCastIds: Set<string>;
-  readonly buffBasicAttackMappings: Map<number, string>;
+  readonly buffBasicAttackMappings: Map<number, RegisteredBasicAttackMapping>;
   nextBasicAttackMappingId: number;
+  modeMappingRevision: number;
   /** 当前动作寿命内的连续 Dash 次数覆盖；null 使用原生默认值 2。 */
   overrideMultiDashLimit: number | null;
   /** 原生 MoveGaitAction 共用 Skill 槽；最后一次写入保留到宿主计数归零。 */
@@ -230,6 +249,7 @@ export function createAbilitySystemState(): AbilitySystemState {
     registeredOperableBoundaryCastIds: new Set(),
     buffBasicAttackMappings: new Map(),
     nextBasicAttackMappingId: 0,
+    modeMappingRevision: 0,
     overrideMultiDashLimit: null,
     movementGaitActionCount: 0,
     skillMovementGaitLimit: null,
@@ -268,7 +288,7 @@ export type RuntimeSkillState = 'ready' | 'casting' | 'ended';
 export interface SkillExecutionState {
   nextInputRegistrationId: number;
   readonly allowedNextSkillPacks: Map<number, readonly string[]>;
-  readonly basicAttackMappings: Map<number, string>;
+  readonly basicAttackMappings: Map<number, RegisteredBasicAttackMapping>;
   hasOutputDamageBattle: boolean;
   readonly targetContext: RuntimeTargetContextState;
   preparedCastStart: SkillCastStartPreparation | undefined;

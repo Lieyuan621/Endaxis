@@ -87,8 +87,6 @@ describe('OperatorCenterStateRuntime', () => {
         skillId: 'attack1',
         nativeSkillType: 'attack',
         timelineFrame: 8,
-        canInterrupt: false,
-        canDash: true,
       }),
       addDashBuffs: id => {
         events.push(`add:${id}`);

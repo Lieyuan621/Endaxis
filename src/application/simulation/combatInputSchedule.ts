@@ -36,7 +36,7 @@ interface ScheduleRestoration {
   readonly [scheduleRestoration]: Pick<SavedSchedule, 'skills'>;
 }
 
-interface ContinuationPlan {
+export interface ContinuationPlan {
   readonly castIds: readonly string[];
   readonly mode: 'continuation' | 'compact';
 }
@@ -433,24 +433,31 @@ export class CombatInputSchedule {
     }
   }
 
-  advanceToFrame(endFrame: number): void {
+  advanceToFrame(endFrame: number, replayPrefix?: CombatFrameInput['replayPrefix']): void {
     const runtime = this.session.runtime;
     this.#assertCurrent();
     if (!Number.isSafeInteger(endFrame) || endFrame < runtime.frame) {
       throw new RangeError('candidate end frame must be at or after the current frame');
     }
+    const frameInput = (input?: ScheduledCombatFrameInput) => {
+      const submitted = this.#frameInput(input);
+      return !replayPrefix
+        ? submitted
+        : {
+            ...submitted,
+            replayPrefix,
+          };
+    };
     if (runtime.initialInputPending) {
       const input = this.#inputs[this.#nextIndex];
-      runtime.applyInitialInput(
-        this.#frameInput(input?.frame === runtime.frame ? input : undefined),
-      );
+      runtime.applyInitialInput(frameInput(input?.frame === runtime.frame ? input : undefined));
       if (input?.frame === runtime.frame) this.#nextIndex += 1;
     }
-    if (this.#skills !== undefined) {
+    if (this.#skills !== undefined || replayPrefix) {
       while (runtime.frame < endFrame) {
         const input = this.#inputs[this.#nextIndex];
         const due = input?.frame === runtime.frame + 1;
-        runtime.advanceInputFrame(this.#frameInput(due ? input : undefined));
+        runtime.advanceInputFrame(frameInput(due ? input : undefined));
         if (due) this.#nextIndex += 1;
       }
     }
@@ -458,7 +465,7 @@ export class CombatInputSchedule {
       const input = this.#inputs[this.#nextIndex]!;
       if (input.frame > endFrame) break;
       this.session.advanceToFrame(input.frame - 1);
-      runtime.advanceInputFrame(input);
+      runtime.advanceInputFrame(this.#frameInput(input));
       this.#nextIndex += 1;
     }
     this.session.advanceToFrame(endFrame);

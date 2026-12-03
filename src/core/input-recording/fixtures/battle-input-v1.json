@@ -1,0 +1,130 @@
+{
+  "kind": "battleInputRecording",
+  "version": 1,
+  "durationUs": 300000,
+  "devices": [
+    {
+      "id": "mouse",
+      "kind": "mouse"
+    },
+    {
+      "id": "keyboard",
+      "kind": "keyboard"
+    },
+    {
+      "id": "pad1",
+      "kind": "gamepad"
+    }
+  ],
+  "bindings": [
+    {
+      "action": "attack",
+      "controls": [
+        {
+          "device": "mouse",
+          "code": "Button0"
+        }
+      ]
+    },
+    {
+      "action": "attack",
+      "controls": [
+        {
+          "device": "pad1",
+          "code": "X"
+        }
+      ],
+      "unless": [
+        {
+          "device": "pad1",
+          "code": "LeftShoulder"
+        }
+      ]
+    },
+    {
+      "action": "slotSkill1",
+      "controls": [
+        {
+          "device": "pad1",
+          "code": "LeftShoulder"
+        },
+        {
+          "device": "pad1",
+          "code": "X"
+        }
+      ]
+    },
+    {
+      "action": "slotSkill1",
+      "controls": [
+        {
+          "device": "keyboard",
+          "code": "Digit1"
+        }
+      ]
+    }
+  ],
+  "initial": [],
+  "samples": [
+    {
+      "timeUs": 0,
+      "changes": [
+        {
+          "device": "mouse",
+          "code": "Button0",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "timeUs": 50000,
+      "changes": [
+        {
+          "device": "mouse",
+          "code": "Button0",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "timeUs": 100000,
+      "changes": [
+        {
+          "device": "pad1",
+          "code": "X",
+          "value": 1
+        },
+        {
+          "device": "pad1",
+          "code": "LeftShoulder",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "timeUs": 150000,
+      "changes": [
+        {
+          "device": "pad1",
+          "code": "X",
+          "value": 0
+        },
+        {
+          "device": "pad1",
+          "code": "LeftShoulder",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "timeUs": 200000,
+      "changes": [
+        {
+          "device": "pad1",
+          "code": "X",
+          "value": 1
+        }
+      ]
+    }
+  ]
+}

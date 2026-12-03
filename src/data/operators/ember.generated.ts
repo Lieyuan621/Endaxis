@@ -501,7 +501,11 @@ export const emberChr_0009_azrila_attack1ActionGraph = {
       overrideBasicAttackMapping_11: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0009_azrila_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0009_azrila_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -631,7 +635,11 @@ export const emberChr_0009_azrila_attack2ActionGraph = {
       overrideBasicAttackMapping_12: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0009_azrila_attack3'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0009_azrila_attack3'],
+            priority: 'skill',
+            cacheEndByAction: false,
+          },
         },
         next: null,
       },

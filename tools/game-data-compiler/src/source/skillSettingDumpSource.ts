@@ -8,16 +8,7 @@ export function parseSkillSettingResourceSource(
   text: string,
   sourcePath: string,
 ): SkillSettingResourceSource {
-  const read = (name: keyof SkillSettingResourceSource) => {
-    const matches = [...text.matchAll(new RegExp(`^\\tfloat ${name} = ([^\\r\\n]+)\\r?$`, 'gm'))];
-    if (matches.length !== 1)
-      throw new Error(`${sourcePath}.${name}: expected exactly one root float`);
-    const raw = matches[0]![1]!.trim();
-    if (raw.length === 0) throw new Error(`${sourcePath}.${name}: empty resource value`);
-    const value = finiteNumber(raw, `${sourcePath}.${name}`);
-    if (value < 0) throw new Error(`${sourcePath}.${name}: expected non-negative value`);
-    return value;
-  };
+  const read = (name: keyof SkillSettingResourceSource) => rootFloat(text, sourcePath, name);
   return {
     comboSkillPendingInterval: read('comboSkillPendingInterval'),
     atbRecoverInterval: read('atbRecoverInterval'),
@@ -29,6 +20,10 @@ export function parseSkillSettingResourceSource(
 
 export interface SkillSettingDumpSource {
   readonly resources: SkillSettingResources;
+  readonly inputTiming: {
+    readonly skillPressingUltimateTime: number;
+    readonly skillPressingCancelTime: number;
+  };
   readonly data: readonly {
     readonly key: string;
     readonly values: readonly number[];
@@ -135,6 +130,10 @@ export function parseSkillSettingDumpSource(
     data,
     enhanceFormulas,
     resources: parseSkillSettingResourceSource(text, sourcePath),
+    inputTiming: {
+      skillPressingUltimateTime: rootFloat(text, sourcePath, 'skillPressingUltimateTime'),
+      skillPressingCancelTime: rootFloat(text, sourcePath, 'skillPressingCancelTime'),
+    },
     sha256: createHash('sha256').update(text).digest('hex'),
   };
 }
@@ -155,6 +154,17 @@ export function renderSkillSettingDocument(
     null,
     2,
   )}\n`;
+}
+
+function rootFloat(text: string, sourcePath: string, name: string): number {
+  const matches = [...text.matchAll(new RegExp(`^\\tfloat ${name} = ([^\\r\\n]+)\\r?$`, 'gm'))];
+  if (matches.length !== 1)
+    throw new Error(`${sourcePath}.${name}: expected exactly one root float`);
+  const raw = matches[0]![1]!.trim();
+  if (raw.length === 0) throw new Error(`${sourcePath}.${name}: empty float`);
+  const value = finiteNumber(raw, `${sourcePath}.${name}`);
+  if (value < 0) throw new Error(`${sourcePath}.${name}: expected non-negative value`);
+  return value;
 }
 
 function declaredSize(

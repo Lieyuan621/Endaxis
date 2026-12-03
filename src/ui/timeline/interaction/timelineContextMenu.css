@@ -133,6 +133,12 @@
   font-weight: 600;
 }
 
+.timeline-context-menu .menu-group + .menu-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ea-border-soft);
+}
+
 .timeline-context-submenu {
   border: 1px solid var(--ea-floating-border);
   border-radius: var(--ea-control-radius);

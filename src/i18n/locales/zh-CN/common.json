@@ -1,4 +1,64 @@
 {
+  "battleInput": {
+    "expectedRecording": "请选择按键录制文件。",
+    "import": "导入按键录制",
+    "importedTitle": "按键回放（导入）",
+    "replay": "按键回放",
+    "remove": "删除按键录制",
+    "offset": "起始帧",
+    "inferFromHere": "从此处重新推演",
+    "noPresses": "没有可显示的按键。",
+    "time": "时间轴",
+    "minimumHold": "最短按住",
+    "hold": "按住",
+    "completed": "已从录制推演出 {count} 个动作。",
+    "scenarioChanged": "推演期间方案已变更，请重新推演。",
+    "physical": "按键输入",
+    "padName": "手柄 {slot}",
+    "deviceNames": {
+      "keyboard": "键盘",
+      "mouse": "鼠标",
+      "gamepad": "手柄"
+    },
+    "controls": {
+      "keyboard": {
+        "ShiftLeft": "左 Shift",
+        "ShiftRight": "右 Shift",
+        "ControlLeft": "左 Ctrl",
+        "ControlRight": "右 Ctrl",
+        "AltLeft": "左 Alt",
+        "AltRight": "右 Alt",
+        "Space": "空格",
+        "Escape": "Esc",
+        "ArrowUp": "↑",
+        "ArrowDown": "↓",
+        "ArrowLeft": "←",
+        "ArrowRight": "→"
+      },
+      "mouse": {
+        "Button0": "鼠标左键",
+        "Button1": "鼠标中键",
+        "Button2": "鼠标右键",
+        "Button3": "鼠标侧键 1",
+        "Button4": "鼠标侧键 2",
+        "WheelX": "横向滚轮",
+        "WheelY": "纵向滚轮"
+      },
+      "gamepad": {
+        "LeftShoulder": "LB",
+        "RightShoulder": "RB",
+        "LeftTrigger": "LT",
+        "RightTrigger": "RT",
+        "LeftStick": "LS",
+        "RightStick": "RS",
+        "DpadUp": "十字键 ↑",
+        "DpadDown": "十字键 ↓",
+        "DpadLeft": "十字键 ←",
+        "DpadRight": "十字键 →"
+      }
+    },
+    "keycapTiming": "{device} · {control} · {start}–{end} 秒"
+  },
   "objectOrigins": {
     "previousState": "前一状态",
     "buffState": "Buff · {layers} 层",
@@ -724,7 +784,7 @@
       "shortcutsTooltip": "查看全部快捷键",
       "languageTooltip": "切换语言",
       "languageLabel": "语言",
-      "loadTooltip": "导入项目或干员预设 JSON，也可读取带项目数据的 PNG",
+      "loadTooltip": "导入项目、干员预设或按键录制 JSON，也可读取带项目数据的 PNG",
       "receiveTooltip": "粘贴数据码导入项目",
       "resetTooltip": "选择重置范围"
     },
@@ -973,6 +1033,7 @@
       "cooldownShort": "冷却",
       "ready": "所有连携冷却立即回转",
       "readyShort": "回转",
+      "jump": "跳跃",
       "cycleBoundary": "循环分界线",
       "simulationStart": "模拟起始线",
       "simulationEnd": "模拟终止线",
@@ -3290,6 +3351,6 @@
     "project": "项目／方案",
     "content": "导出内容",
     "loading": "正在读取预设…",
-    "unsupported": "仅支持项目或预设 JSON 文件，以及带项目数据的 PNG 图片。"
+    "unsupported": "请选择项目、干员预设或按键录制 JSON，或带项目数据的 PNG 图片。"
   }
 }

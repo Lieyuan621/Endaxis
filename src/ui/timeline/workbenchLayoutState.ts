@@ -1,5 +1,5 @@
 export type WorkbenchBottomTool = 'global' | 'contract' | 'enemy';
-export type WorkbenchRightTool = 'inspector' | 'performance' | 'battleLog';
+export type WorkbenchRightTool = 'inspector' | 'performance' | 'battleLog' | 'recordingReplay';
 
 export interface WorkbenchLayoutState {
   readonly leftCollapsed: boolean;
@@ -58,7 +58,12 @@ export function parseWorkbenchLayoutState(value: unknown): Partial<WorkbenchLayo
     result.bottomTool = bottomTool;
   }
   const rightTool = source.rightPanelTool;
-  if (rightTool === 'inspector' || rightTool === 'performance' || rightTool === 'battleLog') {
+  if (
+    rightTool === 'inspector' ||
+    rightTool === 'performance' ||
+    rightTool === 'battleLog' ||
+    rightTool === 'recordingReplay'
+  ) {
     result.rightTool = rightTool;
   }
   return result;

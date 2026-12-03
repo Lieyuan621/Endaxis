@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { VideoPlay } from '@element-plus/icons-vue';
 import { roundHitDamage } from '../results/hitDamageDisplay';
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -24,6 +25,7 @@ import TimelineCursorGuide, {
   type TimelineCursorGaugeRow,
 } from '../components/TimelineCursorGuide.vue';
 import TimelineAppearanceIcon from '../components/TimelineAppearanceIcon.vue';
+import { formatTimelineFrame } from '../timeFormatting';
 
 export interface MobileCast {
   id: string;
@@ -84,10 +86,12 @@ export interface MobileLibraryEntry {
 }
 
 export interface MobileOperationHint {
+  textWidth?: number;
+  durationFrames?: number;
   id: string;
   frame: number;
   label: string;
-  kind: 'skill' | 'combo' | 'ultimate' | 'switch';
+  kind: 'skill' | 'combo' | 'ultimate' | 'switch' | 'recorded';
   perfect: boolean;
 }
 
@@ -95,6 +99,7 @@ const props = defineProps<{
   scenarioName: string;
   scenarios: readonly { id: string; name: string }[];
   activeScenarioId: string;
+  hasRecording?: boolean;
   tracks: readonly MobileTrack[];
   library: readonly MobileLibraryEntry[];
   selectedTrack: TrackIndex;
@@ -112,6 +117,7 @@ const props = defineProps<{
   freezeBands: readonly { startFrame: number; endFrame: number; sourceCastId?: string }[];
   staggerBands: readonly { startFrame: number; endFrame: number }[];
   operationHints: readonly MobileOperationHint[];
+  flash?: { id: string; sequence: number };
   keycapMode: 'keyboard' | 'gamepad';
   locale: 'zh-CN' | 'en';
   appearance: 'light' | 'dark';
@@ -156,6 +162,7 @@ const emit = defineEmits<{
   togglePrep: [];
   hitDetail: [index: TrackIndex, castId: string, hitId: string, executionFrame?: number];
   guideFrame: [frame: number | null];
+  replayFrom: [frame: number];
   setLocale: [locale: 'zh-CN' | 'en'];
   setAppearance: [appearance: 'light' | 'dark'];
   setKeycapMode: [mode: 'keyboard' | 'gamepad'];
@@ -172,6 +179,30 @@ const skillDamageOpen = ref(true);
 const effectDamageOpen = ref(true);
 const enemyOpen = ref(false);
 const moreOpen = ref(false);
+const recordingOpen = ref(false);
+function openRecordingReplay() {
+  moreOpen.value = false;
+  recordingOpen.value = true;
+}
+function replayFromGuide() {
+  const frame = guideFrame.value;
+  if (!props.hasRecording || frame === null || frame < 0) return;
+  openRecordingReplay();
+  emit('replayFrom', frame);
+}
+function locateRecordingPress(frame: number) {
+  recordingOpen.value = false;
+  view.value = 'timeline';
+  guideFrame.value = Math.max(startFrame.value, Math.min(displayEndFrame.value, frame));
+  emit('guideFrame', guideFrame.value);
+  const target = guideFrame.value;
+  void nextTick(() => {
+    const viewport = mobileScroll.value;
+    if (viewport) viewport.scrollTop = Math.max(0, frameY(target) - viewport.clientHeight / 3);
+  });
+}
+defineExpose({ openRecordingReplay });
+
 const DISPLAY_PREFS_KEY = 'endaxis:mobile-timeline-prefs:v1';
 function readDisplayPrefs(): {
   freeze: boolean;
@@ -364,20 +395,31 @@ const operationLayout = computed(() => {
     .sort((left, right) => left.frame - right.frame)
     .map(hint => {
       const top = frameY(hint.frame);
-      let lane = laneBottoms.findIndex(bottom => top - 7 >= bottom + 2);
+      const recorded = hint.kind === 'recorded';
+      const height = recorded
+        ? Math.max(hint.textWidth ?? 14, frameY(hint.frame + (hint.durationFrames ?? 0)) - top)
+        : 14;
+      const start = recorded ? top : top - 7;
+      let lane = laneBottoms.findIndex(bottom => start >= bottom + 2);
       if (lane < 0) {
         lane = laneBottoms.length;
         laneBottoms.push(-Infinity);
       }
-      laneBottoms[lane] = top + 7;
-      return { ...hint, top, lane };
+      laneBottoms[lane] = start + height;
+      return { ...hint, top, lane, height };
     });
   const laneCount = Math.min(4, Math.max(1, laneBottoms.length));
   const capGap = 2;
   const width = Math.min(46, Math.max(24, 2 + laneCount * 10 + (laneCount - 1) * capGap));
   const capWidth = Math.max(8, Math.floor((width - 2 - (laneCount - 1) * capGap) / laneCount));
   return {
-    items: placed.filter(hint => hint.lane < laneCount),
+    items: placed.flatMap(hint =>
+      hint.lane < laneCount
+        ? [hint]
+        : props.flash?.id === hint.id
+          ? [{ ...hint, lane: laneCount - 1 }]
+          : [],
+    ),
     vars: {
       '--opw': `${width}px`,
       '--capw': `${capWidth}px`,
@@ -603,7 +645,7 @@ onMounted(() => {
       return true;
     }
     if (visibleDialog) return true;
-    const drawers = [moreOpen, enemyOpen, inspectorOpen, loadoutOpen, libraryOpen];
+    const drawers = [recordingOpen, moreOpen, enemyOpen, inspectorOpen, loadoutOpen, libraryOpen];
     const openDrawer = drawers.find(drawer => drawer.value);
     if (openDrawer) {
       openDrawer.value = false;
@@ -744,12 +786,6 @@ function commitRename(): void {
 function formatFrame(frame: number): string {
   const seconds = frame / 30;
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}s`;
-}
-
-function formatAxisFrame(frame: number): string {
-  const wholeFrames = Math.round(frame);
-  const seconds = Math.floor(wholeFrames / 30);
-  return `${seconds}s${((wholeFrames % 30) + 30) % 30}f`;
 }
 
 const DEFAULT_ICON = `${import.meta.env.BASE_URL}icons/default_icon.webp`;
@@ -898,13 +934,32 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ><span>{{ t('timeline.mobile.import') }}</span></EaButton
                   ><EaButton
                     size="sm"
-                    class="mobile-project-action mobile-project-action--export"
+                    class="mobile-project-action mobile-project-action--wide"
                     @click="
                       moreOpen = false;
                       emit('exportProject');
                     "
                     ><EaExportIcon :size="14" /><span>{{ t('common.export') }}</span></EaButton
                   >
+                  <EaButton
+                    size="sm"
+                    class="mobile-project-action mobile-project-action--wide"
+                    @click="openRecordingReplay"
+                  >
+                    <VideoPlay width="14" height="14" aria-hidden="true" /><span>{{
+                      t('battleInput.replay')
+                    }}</span>
+                  </EaButton>
+                  <EaButton
+                    v-if="hasRecording && guideFrame !== null && guideFrame >= 0"
+                    size="sm"
+                    class="mobile-project-action mobile-project-action--wide"
+                    @click="replayFromGuide"
+                  >
+                    <VideoPlay width="14" height="14" aria-hidden="true" /><span>{{
+                      t('battleInput.inferFromHere')
+                    }}</span>
+                  </EaButton>
                 </div>
               </section>
               <section class="mobile-more-section">
@@ -1304,10 +1359,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
           <div v-if="showOperationHints" class="mobile-operation-layer">
             <span
               v-for="hint in operationLayout.items"
-              :key="hint.id"
+              :key="flash?.id === hint.id ? hint.id + ':' + flash.sequence : hint.id"
               class="mobile-operation-keycap"
-              :class="`is-${hint.kind}`"
-              :style="{ top: `${hint.top}px`, '--lane': hint.lane }"
+              :class="[`is-${hint.kind}`, { 'recorded-keycap-pulse': flash?.id === hint.id }]"
+              :style="{ top: `${hint.top}px`, height: `${hint.height}px`, '--lane': hint.lane }"
               :title="hint.label"
               >{{ hint.label }}<i v-if="hint.perfect"
             /></span>
@@ -1321,7 +1376,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
               :style="{ top: `${tick.top}px` }"
             >
               <span class="mobile-time-mark" /><span class="mobile-time-label">{{
-                formatAxisFrame(tick.frame)
+                formatTimelineFrame(tick.frame)
               }}</span>
             </div>
           </div>
@@ -1888,6 +1943,22 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
       </div>
     </EaDrawer>
 
+    <EaDrawer
+      v-model="recordingOpen"
+      size="80%"
+      :aria-label="t('battleInput.replay')"
+      destroy-on-close
+    >
+      <div class="mobile-replay-drawer">
+        <EaCloseButton
+          class="mobile-replay-close"
+          :label="t('common.close')"
+          @click="recordingOpen = false"
+        />
+        <slot name="recording-replay" :locate="locateRecordingPress" />
+      </div>
+    </EaDrawer>
+
     <EaDrawer v-model="enemyOpen" size="85%"
       ><div class="mobile-drawer">
         <header>
@@ -2108,7 +2179,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .mobile-project-actions--danger {
   grid-template-columns: minmax(0, 1fr);
 }
-.mobile-project-action--export {
+.mobile-project-action--wide {
   grid-column: 1 / -1;
 }
 .mobile-project-action.ea-button {
@@ -2367,6 +2438,12 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   white-space: nowrap;
   overflow: hidden;
   box-shadow: 0 1px 1px var(--ea-shadow);
+}
+.mobile-operation-keycap.is-recorded {
+  transform: none;
+  writing-mode: vertical-rl;
+  text-orientation: sideways;
+  font-size: 9px;
 }
 .mobile-operation-keycap.is-skill,
 .mobile-operation-keycap.is-combo,
@@ -2759,6 +2836,17 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   line-height: 1;
   white-space: nowrap;
   text-shadow: var(--ea-action-fg-shadow);
+}
+.mobile-replay-drawer {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+.mobile-replay-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 1;
 }
 .mobile-drawer {
   display: flex;

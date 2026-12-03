@@ -83,3 +83,8 @@ export const generatedSkillSettings = {
     atbConsumedDefaultUspGainOther: 0.065,
   },
 } as const satisfies SkillSettingsDocument & { readonly resources: SkillSettingResources };
+
+export const skillInputTiming = {
+  skillPressingUltimateTime: 0.25,
+  skillPressingCancelTime: 0.75,
+} as const;

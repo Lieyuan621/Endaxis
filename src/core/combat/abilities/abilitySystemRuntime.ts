@@ -6,7 +6,11 @@ import type {
 import type { AbilitySkillPayload } from '../events/combatAbilityEvent';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
 import type { RuntimeSkillTransition } from '../skills/skillRuntime';
-import type { BeforeSkillCastPreparation } from '../state/abilityState';
+import type {
+  BasicAttackMappingRegistration,
+  BeforeSkillCastPreparation,
+  RegisteredBasicAttackMapping,
+} from '../state/abilityState';
 import type { PostSkillCastRequest } from '../state/foundationState';
 /**
  * 单个参战实体的 Buff、技能、延迟施放和 Action 帧阶段编排。
@@ -23,6 +27,7 @@ import type { FrameRuntime } from '../runtime/combatSimulation';
 import { SkillOperableBoundaryRuntime } from '../skills/skillOperableBoundaryRuntime';
 import {
   advancePlungingAttackMotion,
+  freeJumpHeight,
   createPlungingAttackMotion,
   type PlungingAttackMotionConfig,
 } from '../skills/plungingAttackMotion';
@@ -41,6 +46,17 @@ import {
   takeBeforeSkillCastPreparation,
   takePostSkillCastRequest,
 } from './abilitySystemExecution';
+
+export interface ResolvedPlayerAttack {
+  readonly skillKey: string;
+  /** 创建请求的登记及其撤销策略；基础映射没有运行时登记。 */
+  readonly mapping?: BasicAttackMappingRegistration;
+  readonly cacheTimeSeconds?: number;
+}
+
+type AttackCommandResolution =
+  | ({ readonly status: 'resolved' } & ResolvedPlayerAttack)
+  | { readonly status: 'unknown'; readonly reason: string };
 
 /** AbilitySystem 编排技能所需的最小生命周期端口。 */
 export interface AbilitySkillRuntime extends FrameRuntime {
@@ -78,7 +94,7 @@ export interface AbilitySkillRuntime extends FrameRuntime {
   readonly canInterrupt?: boolean;
   /** 实际执行且尚未结束的输入动作；undefined 仅供未接入动作宿主的运行时。 */
   readonly activeAllowedNextSkillIds?: readonly string[];
-  readonly activeBasicAttackMapping?: string | null;
+  readonly basicAttackMappings?: ReadonlyMap<number, RegisteredBasicAttackMapping>;
   /** 当前技能是否允许 Dash；包含 MarkCanDash 对本次施放打开的独立窗口。 */
   readonly canDash?: boolean;
   readonly skillCastInfo?: CombatSkillCastInfo;
@@ -163,7 +179,7 @@ export interface AbilitySystemRuntimeOptions {
     readonly endSkillId: string;
     readonly motion: PlungingAttackMotionConfig;
     readonly jumpOffsetFrames: number;
-    readonly startSkill: (skillId: string, castId: string) => boolean;
+    readonly startSkill: (skillId: string, castId: string | undefined) => boolean;
     readonly inputInterrupted: (castId: string) => void;
   };
   /** 真正进入施放时发布；待发布的数据保存在能力系统状态中。 */
@@ -590,6 +606,10 @@ export class AbilitySystemRuntime implements FrameRuntime {
       : undefined;
   }
 
+  get currentUltimateBlocksDash(): boolean {
+    return this.currentNativeSkillType === 'ultimateSkill' && this.#currentSkill?.canDash !== true;
+  }
+
   /** 查询可变原生类型，不按技能库分组或玩家操作重新推断。 */
   nativeSkillTypeForSkill(skillId: string): NativeSkillType {
     const type = this.runtimeState.nativeSkillTypeBySkillId.get(skillId);
@@ -644,8 +664,6 @@ export class AbilitySystemRuntime implements FrameRuntime {
     readonly castId: string | undefined;
     readonly nativeSkillType: NativeSkillType;
     readonly timelineFrame: number | undefined;
-    readonly canInterrupt: boolean | undefined;
-    readonly canDash: boolean | undefined;
   } | null {
     this.#cancelPlungingAttack();
     const current = this.#currentSkill?.state === 'casting' ? this.#currentSkill : null;
@@ -655,8 +673,6 @@ export class AbilitySystemRuntime implements FrameRuntime {
       castId: current.castId,
       nativeSkillType: this.runtimeState.nativeSkillTypeBySkillId.get(current.skillId)!,
       timelineFrame: current.currentTimelineFrame,
-      canInterrupt: current.canInterrupt,
-      canDash: current.canDash,
     };
     if (result.nativeSkillType === 'attack' || this.runtimeState.comboOffsetModifier !== null)
       this.#createComboOffset('dash', null);
@@ -667,7 +683,11 @@ export class AbilitySystemRuntime implements FrameRuntime {
 
   /** CharacterData 原生战技路由的当前身份；缺少路由时不按 UI 分组猜测。 */
   get currentNormalSkillId(): string | undefined {
-    const route = this.#playerActionRoutes?.battleSkill;
+    return this.resolvePlayerSkillSlot('battleSkill');
+  }
+
+  resolvePlayerSkillSlot(input: Exclude<PlayerSkillInput, 'basicAttack'>): string | undefined {
+    const route = this.#playerActionRoutes?.[input];
     return route?.kind === 'skillSlot'
       ? this.currentSkillKeyForSlot(route.skillSlotKey)
       : undefined;
@@ -731,7 +751,10 @@ export class AbilitySystemRuntime implements FrameRuntime {
         if (route === undefined) return [];
         if (action !== undefined && input !== action) return [];
         if (route.kind === 'basicAttack') {
-          return route.skillKeys.includes(expectedSkillKey) ? [input as PlayerSkillInput] : [];
+          // 显式 Attack 可能被映射到其他槽位的技能，例如别礼终结技期间映射到连携。
+          return action === 'basicAttack' || route.skillKeys.includes(expectedSkillKey)
+            ? [input as PlayerSkillInput]
+            : [];
         }
         const group = this.runtimeState.skillSlotGroups.get(route.skillSlotKey);
         return group?.allowedSkillKeys.has(expectedSkillKey) === true
@@ -763,39 +786,17 @@ export class AbilitySystemRuntime implements FrameRuntime {
       const expectedSkillType = this.#skills.find(
         skill => skill.skillId === expectedSkillKey,
       )?.skillType;
-      if (expectedSkillType === 'plungingAttack') {
-        // 下落攻击的腾空选择不在单敌人模型内；处决则必须走目标资格检查。
+      if (expectedSkillType === 'plungingAttack' && !this.inAirMovement) {
         return {
           status: 'notApplicable',
-          reason: 'special basic-attack selection state is outside simulation scope',
+          reason: 'grounded plunging attack block includes its own jump',
         };
       }
-      if (finisherAvailable) {
-        // 原生 GetNextAttackId 在 ComboController 之前选择当前 BreakingAttack 列表首项。
-        // 读取完整目录，不能要求该技能已经放到轴上，也不依赖展示技能组。
-        const actualSkillKey = [...this.runtimeState.nativeSkillTypeBySkillId].find(
-          ([key, type]) => type === 'breakingAttack' && route.skillKeys.includes(key),
-        )?.[0];
-        if (actualSkillKey !== undefined) {
-          return actualSkillKey === expectedSkillKey
-            ? { status: 'matched', actualSkillKey }
-            : { status: 'mismatched', actualSkillKey };
-        }
-      }
-      const buffMapped = this.#resolveBuffBasicAttackMapping(expectedSkillKey);
-      if (buffMapped !== null) return buffMapped;
-      const mapped = this.#resolveCurrentBasicAttackMapping(expectedSkillKey);
-      if (mapped !== null) return mapped;
-      const offsetMapped = this.#resolveComboOffsetBasicAttackMapping(expectedSkillKey);
-      if (offsetMapped !== null) return offsetMapped;
-      const modeMapped = this.#resolveActiveModeBasicAttackMapping(expectedSkillKey);
-      if (modeMapped !== null) return modeMapped;
-      if (route.defaultSkillKey === undefined) {
-        return { status: 'unknown', reason: 'native basic-attack command mapping is not imported' };
-      }
-      return route.defaultSkillKey === expectedSkillKey
-        ? { status: 'matched', actualSkillKey: route.defaultSkillKey }
-        : { status: 'mismatched', actualSkillKey: route.defaultSkillKey };
+      const candidate = this.resolveBasicAttackCommand(finisherAvailable);
+      if (candidate.status === 'unknown') return candidate;
+      return candidate.skillKey === expectedSkillKey
+        ? { status: 'matched', actualSkillKey: candidate.skillKey }
+        : { status: 'mismatched', actualSkillKey: candidate.skillKey };
     }
 
     return {
@@ -805,11 +806,11 @@ export class AbilitySystemRuntime implements FrameRuntime {
   }
 
   /** Buff 映射高于 Skill/Mode；按注册身份撤销，不恢复已失效的快照。 */
-  overrideBasicAttackMapping(skillId: string): {
+  overrideBasicAttackMapping(mapping: RegisteredBasicAttackMapping): {
     readonly registrationId: number;
     finish(): void;
   } {
-    const token = registerAbilityBasicAttackMapping(this.runtimeState, skillId);
+    const token = registerAbilityBasicAttackMapping(this.runtimeState, mapping);
     return {
       registrationId: token,
       finish: () => this.finishBasicAttackMapping(token),
@@ -821,79 +822,102 @@ export class AbilitySystemRuntime implements FrameRuntime {
     finishAbilityBasicAttackMapping(this.runtimeState, registrationId);
   }
 
-  #resolveBuffBasicAttackMapping(expectedSkillKey: string) {
-    // 原生 PriorityQueue 同优先级稳定插入并取首项；Buff 映射均为同一优先级。
-    const first = this.runtimeState.buffBasicAttackMappings.values().next();
-    if (first.done) return null;
-    const skillId = first.value;
-    const keys = this.#skillKeysByTransitionSkillId.get(skillId);
-    if (keys === undefined || keys.size !== 1) {
-      return {
-        status: 'unknown' as const,
-        reason: `Buff command mapping target '${skillId}' is not unique`,
-      };
+  /** 按当前战场状态选择 Attack 命令的具体技能；手排块核对与实际按键输入共用。 */
+  resolveBasicAttackCommand(finisherAvailable: boolean): AttackCommandResolution {
+    const route = this.#playerActionRoutes?.basicAttack;
+    if (route?.kind !== 'basicAttack')
+      return { status: 'unknown', reason: 'operator has no imported basic-attack route' };
+    if (this.inAirMovement) {
+      const skillKey = this.availableAirAttack;
+      return skillKey === undefined
+        ? {
+            status: 'unknown',
+            reason: 'no attack available at the current airborne height or phase',
+          }
+        : { status: 'resolved', skillKey };
     }
-    const actualSkillKey = [...keys][0]!;
-    return actualSkillKey === expectedSkillKey
-      ? { status: 'matched' as const, actualSkillKey }
-      : { status: 'mismatched' as const, actualSkillKey };
-  }
 
-  #resolveCurrentBasicAttackMapping(
-    expectedSkillKey: string,
-  ):
-    | { readonly status: 'matched'; readonly actualSkillKey: string }
-    | { readonly status: 'mismatched'; readonly actualSkillKey: string }
-    | { readonly status: 'unknown'; readonly reason: string }
-    | null {
-    const current = this.#currentSkill?.state === 'casting' ? this.#currentSkill : null;
-    if (current === null || current.currentTimelineFrame === undefined) return null;
-    const target = current.activeBasicAttackMapping;
-    if (target === undefined || target === null) return null;
-    const keys = this.#skillKeysByTransitionSkillId.get(target);
-    if (keys === undefined || keys.size !== 1)
-      return { status: 'unknown', reason: `command mapping target '${target}' is not unique` };
-    const actualSkillKey = [...keys][0]!;
-    return actualSkillKey === expectedSkillKey
-      ? { status: 'matched', actualSkillKey }
-      : { status: 'mismatched', actualSkillKey };
-  }
-
-  #resolveActiveModeBasicAttackMapping(
-    expectedSkillKey: string,
-  ):
-    | { readonly status: 'matched'; readonly actualSkillKey: string }
-    | { readonly status: 'mismatched'; readonly actualSkillKey: string }
-    | { readonly status: 'unknown'; readonly reason: string }
-    | null {
-    const mappings = this.runtimeState.playerActionModeLayerOrder.flatMap(layer => {
+    if (finisherAvailable) {
+      const finisher = [...this.runtimeState.nativeSkillTypeBySkillId].find(
+        ([key, type]) => type === 'breakingAttack' && route.skillKeys.includes(key),
+      );
+      if (finisher !== undefined) return { status: 'resolved', skillKey: finisher[0] };
+    }
+    // 同优先级取首项，优先级顺序为 Buff、当前技能、接续偏移、模式和基础映射。
+    const buff = this.runtimeState.buffBasicAttackMappings.entries().next();
+    if (!buff.done)
+      return this.#resolveNativeAttackMapping(
+        buff.value[1],
+        { kind: 'buff', id: buff.value[0] },
+        `Buff command mapping target '${buff.value[1].skillId}' is not unique`,
+      );
+    const current = this.#currentSkill;
+    const skillMapping =
+      current?.state === 'casting' && current.currentTimelineFrame !== undefined
+        ? current.basicAttackMappings?.entries().next().value
+        : undefined;
+    if (current !== null && skillMapping !== undefined) {
+      const [id, definition] = skillMapping;
+      return this.#resolveNativeAttackMapping(
+        definition,
+        { kind: 'skill', ownerSkillKey: abilitySkillKey(current), id },
+        `command mapping target '${definition.skillId}' is not unique`,
+      );
+    }
+    const offset = this.runtimeState.comboOffsetModifier;
+    if (offset !== null)
+      return {
+        status: 'resolved',
+        skillKey: offset.targetSkillKey,
+        mapping: { kind: 'offset', id: offset.registrationId },
+      };
+    for (const layer of this.runtimeState.playerActionModeLayerOrder) {
       const modeId = this.runtimeState.activePlayerActionModeByLayer.get(layer);
-      if (modeId === undefined) return [];
+      if (modeId === undefined) continue;
       const mapping = this.#playerActionModes.get(modeId)?.commandMappings?.basicAttack;
-      return mapping === undefined ? [] : [mapping];
-    });
-    if (mappings.length === 0) return null;
-    // _ApplyModeChange 清理并按模式层顺序重建 Priority.Mode 映射，同级取首项。
-    const mapping = mappings[0]!;
-    const keys = this.#skillKeysByTransitionSkillId.get(mapping.skillId);
-    if (keys === undefined || keys.size !== 1) {
-      return {
-        status: 'unknown',
-        reason: `active mode maps basic attack to unconverted native skill '${mapping.skillId}'`,
-      };
+      if (mapping !== undefined)
+        return this.#resolveNativeAttackMapping(
+          mapping,
+          { kind: 'mode', id: this.runtimeState.modeMappingRevision },
+          `active mode maps basic attack to unconverted native skill '${mapping.skillId}'`,
+        );
     }
-    const actualSkillKey = [...keys][0]!;
-    return actualSkillKey === expectedSkillKey
-      ? { status: 'matched', actualSkillKey }
-      : { status: 'mismatched', actualSkillKey };
+    return route.defaultSkillKey === undefined
+      ? { status: 'unknown', reason: 'native basic-attack command mapping is not imported' }
+      : { status: 'resolved', skillKey: route.defaultSkillKey };
   }
 
-  #resolveComboOffsetBasicAttackMapping(expectedSkillKey: string) {
-    const actualSkillKey = this.runtimeState.comboOffsetModifier?.targetSkillKey;
-    if (actualSkillKey === undefined) return null;
-    return actualSkillKey === expectedSkillKey
-      ? { status: 'matched' as const, actualSkillKey }
-      : { status: 'mismatched' as const, actualSkillKey };
+  #resolveNativeAttackMapping(
+    definition: RegisteredBasicAttackMapping,
+    mapping: BasicAttackMappingRegistration,
+    missingReason: string,
+  ): AttackCommandResolution {
+    const keys = this.#skillKeysByTransitionSkillId.get(definition.skillId);
+    if (keys?.size !== 1) return { status: 'unknown', reason: missingReason };
+    return {
+      status: 'resolved',
+      skillKey: [...keys][0]!,
+      mapping:
+        definition.cacheEndByAction === false ? { ...mapping, cacheEndByAction: false } : mapping,
+      ...(definition.cacheTimeSeconds === undefined
+        ? {}
+        : { cacheTimeSeconds: definition.cacheTimeSeconds }),
+    };
+  }
+
+  hasAttackMapping(mapping: BasicAttackMappingRegistration): boolean {
+    switch (mapping.kind) {
+      case 'buff':
+        return this.runtimeState.buffBasicAttackMappings.has(mapping.id);
+      case 'skill':
+        return (
+          this.#skillsById.get(mapping.ownerSkillKey)?.basicAttackMappings?.has(mapping.id) === true
+        );
+      case 'offset':
+        return this.runtimeState.comboOffsetModifier?.registrationId === mapping.id;
+      case 'mode':
+        return this.runtimeState.modeMappingRevision === mapping.id;
+    }
   }
 
   /** SwitchModeAction 在一个 modeLayer 上替换活动模式，并返回按动作寿命恢复的句柄。 */
@@ -903,7 +927,7 @@ export class AbilitySystemRuntime implements FrameRuntime {
     const previousModeId = this.runtimeState.activePlayerActionModeByLayer.get(mode.modeLayer);
     const id = activateAbilityPlayerActionMode(this.runtimeState, mode.modeLayer, modeId);
     // 原生 _ApplyModeChange 对角色调用 ClearOffsetModifier(true)，模式变化后不沿用旧普攻序列。
-    if (previousModeId !== modeId) this.#clearComboOffset(true);
+    if (previousModeId !== modeId) this.#rebuildModeMappings();
     return this.bindPlayerActionModeActivation(id);
   }
 
@@ -932,7 +956,12 @@ export class AbilitySystemRuntime implements FrameRuntime {
       activation !== undefined &&
       this.runtimeState.activePlayerActionModeByLayer.get(activation.layer) !== previousModeId
     )
-      this.#clearComboOffset(true);
+      this.#rebuildModeMappings();
+  }
+
+  #rebuildModeMappings(): void {
+    this.runtimeState.modeMappingRevision++;
+    this.#clearComboOffset(true);
   }
 
   evaluatePlayerInputInterruption(
@@ -1079,8 +1108,8 @@ export class AbilitySystemRuntime implements FrameRuntime {
     skill.attachBuffToCast(skillCastId, buff);
   }
 
-  tryStartSkill(skillId: string, castId?: string): boolean {
-    return this.#tryStartSkill(skillId, castId, true, false);
+  tryStartSkill(skillId: string, castId?: string, resolveSkillSlot = true): boolean {
+    return this.#tryStartSkill(skillId, castId, resolveSkillSlot, false);
   }
 
   /** 时间轴玩家输入执行显式技能，不允许槽位解析静默替换其身份。 */
@@ -1434,6 +1463,7 @@ export class AbilitySystemRuntime implements FrameRuntime {
     if (targetSkillKey === null || duration === undefined) return false;
     this.#clearComboOffset(false);
     this.runtimeState.comboOffsetModifier = {
+      registrationId: this.runtimeState.nextBasicAttackMappingId++,
       trigger,
       triggerSkillKey,
       targetSkillKey,
@@ -1574,7 +1604,7 @@ export class AbilitySystemRuntime implements FrameRuntime {
       return;
     }
     if (plunge.cancelled) return;
-    this.#plungingAttack!.inputInterrupted(plunge.castId);
+    if (plunge.castId !== undefined) this.#plungingAttack!.inputInterrupted(plunge.castId);
     // BreakPlunge -> FallOrGrounded；MovePipelineFall.OnEnter 清零纵向速度，
     // 高度保留。真正落地后才通知 Jump 缓存，不再执行落地攻击。
     plunge.cancelled = true;
@@ -1583,12 +1613,69 @@ export class AbilitySystemRuntime implements FrameRuntime {
     plunge.motion.stageSeconds = 0;
   }
 
-  /** 一次复合输入；跳跃和下落起手均不推进普攻段数。 */
-  tryStartPlungingAttack(skillId: string, castId: string): boolean {
+  get verticalHeight(): number {
+    return (
+      this.runtimeState.freeJump?.height ?? this.runtimeState.plungingAttack?.motion.height ?? 0
+    );
+  }
+
+  get inAirMovement(): boolean {
+    const plunge = this.runtimeState.plungingAttack;
+    return (
+      this.runtimeState.freeJump !== undefined ||
+      (plunge !== null && plunge.motion.stage !== 'landed')
+    );
+  }
+
+  get availableAirAttack(): string | undefined {
+    const jump = this.runtimeState.freeJump;
+    const config = this.#plungingAttack;
+    return jump && config && jump.height + 0.00001 >= config.motion.minPlungingAttackHeight
+      ? config.endSkillId
+      : undefined;
+  }
+
+  tryStartJump(frame: number): boolean {
+    const config = this.#plungingAttack;
+    if (!config || this.inAirMovement) return false;
+    const previous = this.#currentSkill;
+    if (previous?.state === 'casting' && !previous.canInterrupt) return false;
+    if (
+      this.#canPreserveComboOnSkill?.() &&
+      (previous?.nativeSkillType === 'attack' || this.runtimeState.comboOffsetModifier !== null)
+    )
+      this.#createComboOffset('jump', null);
+    previous?.interrupt('default');
+    this.#currentSkill = null;
+    this.runtimeState.freeJump = { startFrame: frame, elapsedSeconds: 0, height: 0 };
+    return true;
+  }
+
+  /** 地面技能块含起跳；已有独立跳跃时，在当前高度接入下落起手。 */
+  tryStartPlungingAttack(skillId: string, castId?: string): boolean {
     const config = this.#plungingAttack;
     if (config === undefined)
       throw new Error('plunging attack input requires native movement configuration');
     const frame = this.#resolveActualFrame!();
+    const jump = this.runtimeState.freeJump;
+    if (jump !== undefined) {
+      if (this.availableAirAttack !== skillId) return false;
+      const previous = this.runtimeState.plungingAttack;
+      this.runtimeState.plungingAttack = {
+        castId,
+        endSkillId: skillId,
+        inputFrame: frame,
+        lastFrame: frame,
+        cancelled: false,
+        motion: { stage: 'start', height: jump.height, velocity: 0, stageSeconds: 0 },
+      };
+      if (!config.startSkill(config.startSkillId, castId)) {
+        this.runtimeState.plungingAttack = previous;
+        return false;
+      }
+      delete this.runtimeState.freeJump;
+      return true;
+    }
     const activeMotion = this.runtimeState.plungingAttack?.motion;
     const airborne = activeMotion !== undefined && activeMotion.stage !== 'landed';
     // 起跳尚未完成时保留其进度；已经在空中时，新输入只请求下落起手。
@@ -1623,6 +1710,20 @@ export class AbilitySystemRuntime implements FrameRuntime {
       motion,
     };
     return true;
+  }
+
+  /** 按输入时刻采样高度，先完成上一步的移动，再判断本帧普攻能否下落。 */
+  advanceFreeJump(deltaSeconds: number): void {
+    const jump = this.runtimeState.freeJump;
+    const config = this.#plungingAttack;
+    if (jump === undefined || config === undefined) return;
+    jump.elapsedSeconds += deltaSeconds;
+    jump.height = freeJumpHeight(config.motion, jump.elapsedSeconds);
+    if (jump.elapsedSeconds > config.motion.jumpDelaySeconds && jump.height === 0) {
+      delete this.runtimeState.freeJump;
+      const offset = this.runtimeState.comboOffsetModifier;
+      if (offset?.trigger === 'jump') offset.reduceDuration = true;
+    }
   }
 
   #advancePlungingAttack(deltaSeconds: number): void {

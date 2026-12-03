@@ -2020,7 +2020,11 @@ export const fluoriteChr_0022_bounda_ultimate_skillActionGraph = {
       overrideBasicAttackMapping_9: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0022_bounda_attack1'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0022_bounda_attack1'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

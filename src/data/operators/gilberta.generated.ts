@@ -152,7 +152,11 @@ export const gilbertaChr_0013_aglina_attack1ActionGraph = {
       overrideBasicAttackMapping_3: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0013_aglina_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0013_aglina_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -279,7 +283,11 @@ export const gilbertaChr_0013_aglina_attack2ActionGraph = {
       overrideBasicAttackMapping_3: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0013_aglina_attack3'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0013_aglina_attack3'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },
@@ -453,7 +461,11 @@ export const gilbertaChr_0013_aglina_attack3ActionGraph = {
       overrideBasicAttackMapping_4: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0013_aglina_attack4'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0013_aglina_attack4'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

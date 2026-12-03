@@ -6384,9 +6384,27 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
         options: ['skill'],
       },
       {
+        valueSchema: schema_0a8515965e74,
+        path: ['parameters', 'cacheTimeSeconds'],
+        description: '新请求的缓存时长（秒）；省略时取原生命令的缓存配置。',
+        control: 'operand',
+      },
+      {
+        valueSchema: schema_f3dcc58b8fca,
+        path: ['parameters', 'cacheEndByAction'],
+        description: '撤销映射时清除由该映射创建的待执行请求；默认开启。',
+        control: 'boolean',
+      },
+      {
+        valueSchema: schema_f3dcc58b8fca,
+        path: ['parameters', 'clearOffsetTargetSkillIdOnEnd'],
+        description: '撤销映射时清除普攻接续目标；默认关闭。',
+        control: 'boolean',
+      },
+      {
         valueSchema: schema_df5b11796372,
         path: ['parameters', 'skillIds'],
-        description: '按原生配置顺序登记的普攻技能；全部映射随本动作一起结束。',
+        description: '按原生配置顺序登记、共用上述策略的普攻技能。',
         control: 'json',
       },
     ],

@@ -6,6 +6,8 @@ import type { CombatOperationContext } from './skillRuntime';
 import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import type { CombatOperationExecutor } from './skillRuntime';
 import type { NativeSkillType } from '../../game-data/operatorDefinition';
+import type { RegisteredBasicAttackMapping } from '../state/abilityState';
+import type { ActionRegistrationState } from '../state/actionState';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 export interface SkillSlotOperationExecutorOptions {
@@ -24,8 +26,9 @@ export interface SkillSlotOperationExecutorOptions {
   readonly finishSkillSlotReplacement?: (skillSlotKey: string, registrationId: number) => void;
   readonly activatePlayerActionMode?: (modeId: string) => number;
   readonly finishPlayerActionMode?: (registrationId: number) => void;
-  readonly overrideBasicAttackMapping?: (skillId: string) => number;
+  readonly overrideBasicAttackMapping?: (mapping: RegisteredBasicAttackMapping) => number;
   readonly finishBasicAttackMapping?: (registrationId: number) => void;
+  readonly clearOffsetTargetSkillId?: () => void;
   readonly setMultiDashLimit?: (limit: number | null) => void;
   readonly registerMovementGait?: (
     ownerId: string,
@@ -60,11 +63,26 @@ export class SkillSlotOperationExecutor implements CombatOperationExecutor {
           ? context?.finishSkillBasicAttackMapping
           : this.options.finishBasicAttackMapping;
       const state = context?.actionRegistrationState;
-      if (register === undefined || finish === undefined || state === undefined)
+      if (
+        context === undefined ||
+        register === undefined ||
+        finish === undefined ||
+        state === undefined
+      )
         throw new Error('basic-attack mapping requires action state and lifecycle ports');
-      for (const id of state.registrationIds) finish(id);
-      state.registrationIds = [];
-      for (const skillId of step.parameters.skillIds) state.registrationIds.push(register(skillId));
+      this.#finishAttackMappings(state, finish, step.parameters.clearOffsetTargetSkillIdOnEnd);
+      const time = step.parameters.cacheTimeSeconds;
+      const cacheTimeSeconds =
+        time === undefined ? undefined : resolveActionValueOperand(time, context.blackboard);
+      for (const skillId of step.parameters.skillIds) {
+        state.registrationIds.push(
+          register({
+            skillId,
+            ...(cacheTimeSeconds === undefined ? {} : { cacheTimeSeconds }),
+            ...(step.parameters.cacheEndByAction === false ? { cacheEndByAction: false } : {}),
+          }),
+        );
+      }
       return true;
     }
     if (step.kind === 'changePlayerActionMode') {
@@ -157,8 +175,7 @@ export class SkillSlotOperationExecutor implements CombatOperationExecutor {
           : this.options.finishBasicAttackMapping;
       if (state === undefined || finish === undefined)
         throw new Error('basic-attack mapping requires action state and lifecycle ports');
-      for (const id of state.registrationIds) finish(id);
-      state.registrationIds = [];
+      this.#finishAttackMappings(state, finish, step.parameters.clearOffsetTargetSkillIdOnEnd);
       return;
     }
     if (step.kind === 'changeSkillSlot') {
@@ -197,5 +214,20 @@ export class SkillSlotOperationExecutor implements CombatOperationExecutor {
     return context === undefined
       ? this.options.delegate.evaluate(condition)
       : this.options.delegate.evaluate(condition, context);
+  }
+
+  #finishAttackMappings(
+    state: ActionRegistrationState,
+    finish: (registrationId: number) => void,
+    clearOffsetTarget: boolean | undefined,
+  ): void {
+    if (state.registrationIds.length === 0) return;
+    for (const id of state.registrationIds) finish(id);
+    state.registrationIds = [];
+    if (clearOffsetTarget) {
+      if (!this.options.clearOffsetTargetSkillId)
+        throw new Error('missing attack offset target cleanup');
+      this.options.clearOffsetTargetSkillId();
+    }
   }
 }

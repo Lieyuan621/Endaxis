@@ -182,7 +182,11 @@ export const siChr_0036_jsspsi_attack1ActionGraph = {
       overrideBasicAttackMapping_19: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0036_jsspsi_attack2'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0036_jsspsi_attack2'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.4 },
+          },
         },
         next: null,
       },
@@ -806,7 +810,11 @@ export const siChr_0036_jsspsi_attack5ActionGraph = {
       overrideBasicAttackMapping_21: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0036_jsspsi_attack1'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0036_jsspsi_attack1'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.1 },
+          },
         },
         next: null,
       },

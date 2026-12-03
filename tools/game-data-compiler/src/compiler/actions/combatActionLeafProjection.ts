@@ -1863,15 +1863,18 @@ export function compileActionNode(
     if (mappings.some(mapping => mapping.skillId.length === 0)) {
       throw new Error(`${node.sourcePath}: unsupported empty command mapping target`);
     }
-    return [
-      {
-        kind: 'overrideBasicAttackMapping',
-        parameters: {
-          skillIds: mappings.map(mapping => mapping.skillId),
-          ...(skillMapping ? { priority: 'skill' as const } : {}),
-        },
+    return mappings.map(mapping => ({
+      kind: 'overrideBasicAttackMapping',
+      parameters: {
+        skillIds: [mapping.skillId],
+        ...(skillMapping ? { priority: 'skill' as const } : {}),
+        ...(mapping.overrideCacheTime
+          ? { cacheTimeSeconds: actionValueOperand(mapping.cacheTime) }
+          : {}),
+        ...(mapping.cacheEndByAction ? {} : { cacheEndByAction: false }),
+        ...(mapping.clearOffsetTargetSkillIdOnEnd ? { clearOffsetTargetSkillIdOnEnd: true } : {}),
       },
-    ];
+    }));
   }
   if (node.body.value.family === 'comboPending') {
     const action = node.body.value.action;

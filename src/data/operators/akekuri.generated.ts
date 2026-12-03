@@ -1658,7 +1658,11 @@ export const akekuriChr_0019_karin_ultimate_skillActionGraph = {
       overrideBasicAttackMapping_20: {
         action: {
           kind: 'overrideBasicAttackMapping',
-          parameters: { skillIds: ['chr_0019_karin_attack1'], priority: 'skill' },
+          parameters: {
+            skillIds: ['chr_0019_karin_attack1'],
+            priority: 'skill',
+            cacheTimeSeconds: { kind: 'constant', value: 0.3 },
+          },
         },
         next: null,
       },

@@ -2287,6 +2287,16 @@ function validateCombatStep(
       }
       break;
     case 'overrideBasicAttackMapping':
+      if (parameters.cacheTimeSeconds !== undefined)
+        validateActionValueOperand(
+          parameters.cacheTimeSeconds,
+          `${path}.parameters.cacheTimeSeconds`,
+          out,
+        );
+      for (const field of ['cacheEndByAction', 'clearOffsetTargetSkillIdOnEnd']) {
+        if (parameters[field] !== undefined && typeof parameters[field] !== 'boolean')
+          push(out, `${path}.parameters.${field}`, 'expected a boolean');
+      }
       if (parameters.priority !== undefined)
         requireEnum(parameters, 'priority', new Set(['skill']), `${path}.parameters`, out);
       if (

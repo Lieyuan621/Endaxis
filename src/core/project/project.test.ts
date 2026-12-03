@@ -10,6 +10,28 @@ import {
 } from './serialization';
 import { PROJECT_SCHEMA_VERSION, type TrackDocument } from './schema';
 import { validateProjectDocument } from './validation';
+import recordingFile from '../input-recording/fixtures/battle-input-v1.json';
+import { parseBattleInputRecording } from '../input-recording/battleInputRecording';
+
+it('方案可携带原始录制和起始帧，普通方案的存档字段保持原样', () => {
+  const project = createEmptyProject({ createdWith: 'test' });
+  const scenario = project.scenarios[0]!;
+  const original = JSON.parse(serializeProjectDocument(project));
+  expect(original.scenarios[0]).not.toHaveProperty('inputRecording');
+  scenario.inputRecording = { startFrame: -5, recording: parseBattleInputRecording(recordingFile) };
+  const saved = JSON.parse(serializeProjectDocument(project));
+  expect(saved).toEqual({
+    ...original,
+    scenarios: [{ ...original.scenarios[0], inputRecording: scenario.inputRecording }],
+  });
+  expect(parseProjectDocument(saved)).toMatchObject({ ok: true, value: { scenarios: [scenario] } });
+  saved.scenarios[0].inputRecording.startFrame = 0.5;
+  expect(parseProjectDocument(saved).ok).toBe(false);
+  saved.scenarios[0].inputRecording = { startFrame: 0, recording: JSON.stringify(recordingFile) };
+  expect(parseProjectDocument(saved).ok).toBe(false);
+  saved.scenarios[0].inputRecording.recording = { ...recordingFile, samples: null };
+  expect(parseProjectDocument(saved).ok).toBe(false);
+});
 
 it.each([undefined, false, true])(
   '自动死亡 %s 的多敌人配置可保存加载，重复身份和无效帧被拒绝',
