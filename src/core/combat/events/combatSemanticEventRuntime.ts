@@ -41,8 +41,6 @@ export interface CombatSemanticEventContext {
   readonly actionContext?: AbilityEventRuntimeActionContext;
 }
 
-export type CombatSemanticEventHandler = (context: CombatSemanticEventContext) => void;
-
 /**
  * 与原生 AbilitySystem.TriggerEvent 已确认的派发阶段一致。
  * 阶段顺序属于战斗规则，不能由各功能模块自行决定。

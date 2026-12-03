@@ -494,6 +494,13 @@ import {
   downloadBlob,
   imageFilename,
 } from './timelineExport';
+import { buildHudPlan } from './hud/hudPlan';
+import {
+  createHudPackage,
+  HudPackageIdentityError,
+  HudPackageSizeError,
+  hudPackageFilename,
+} from './hud/hudPackage';
 import {
   frameToTimelinePx,
   resolveTimelineCursorGuidePosition,
@@ -1527,6 +1534,127 @@ function exportProject(options: { filename: string; scope: ExportScenarioScope }
   }
 }
 
+const exportingHud = ref(false);
+async function exportHud({ filename }: { filename: string }): Promise<void> {
+  if (exportingHud.value) return;
+  exportingHud.value = true;
+  const source = scenario.value;
+  const revision = projectRevision.value;
+  const unchanged = () => scenario.value === source && projectRevision.value === revision;
+  try {
+    const complete = await ensureCurrentSimulation();
+    const published = publishedSimulation.value;
+    if (!unchanged()) {
+      ElMessage.warning(t('timeline.export.hudChanged'));
+      return;
+    }
+    if (!complete || published?.scenario !== source) {
+      throw new Error(simulationError.value ?? t('timeline.export.hudSimulationFailed'));
+    }
+    const documents = new Map(
+      source.tracks.flatMap(track => track?.skillCasts.map(cast => [cast.id, cast] as const) ?? []),
+    );
+    const panels = new Map(published.run.operatorPanels.map(panel => [panel.operatorId, panel]));
+    const plan = buildHudPlan(source, viewModel.value.tracks, published.run, {
+      track: track => ({
+        name: operatorName(track.operatorSlug),
+        avatar: track.operatorAssetSlug
+          ? getOperatorAvatarPath(track.operatorAssetSlug)
+          : undefined,
+      }),
+      action: (cast, track) => {
+        const operator =
+          track.operatorSlug === null
+            ? undefined
+            : editorGameDataRepository.getOperator(track.operatorSlug);
+        const element = operator?.element ?? 'physical';
+        if (cast.source.kind === 'custom') {
+          const name = cast.source.name;
+          return { name, actionLabel: name, element: cast.source.element ?? element };
+        }
+
+        const document = documents.get(cast.id);
+        const resolved =
+          operator && document && !cast.resolutionIssue
+            ? resolveEffectiveSkillDefinition(document, operator)
+            : null;
+        const attributes =
+          track.operatorInstanceId === null
+            ? undefined
+            : panels.get(track.operatorInstanceId)?.attributes;
+        const form =
+          operator && attributes ? resolveOperatorPresentationFormKey(operator, attributes) : null;
+        const skillKey = resolved?.definition.key ?? cast.source.skillKey;
+        const groupKey = resolved?.group.key ?? cast.source.skillGroupKey;
+        const entry = track.skillLibrary.find(
+          candidate =>
+            candidate.skillGroupKey === groupKey &&
+            candidate.variantKey === resolved?.variantKey &&
+            candidate.groupPlacementSkillKeys.includes(skillKey),
+        );
+        const fallback =
+          cast.operationType === null ? skillKey : skillTypeLabel(cast.operationType);
+        const actionLabel = entry
+          ? timelineSkillBlockLabel(entry, skillKey, skillSegmentLabels(), fallback)
+          : fallback;
+        const slug = track.operatorAssetSlug ?? track.operatorSlug;
+        return {
+          name:
+            slug === null
+              ? actionLabel
+              : getOperatorCombatSkillName(
+                  slug,
+                  groupKey,
+                  locale.value,
+                  actionLabel,
+                  resolved?.variantKey ?? form,
+                ),
+          actionLabel,
+          element,
+          icon:
+            operator && resolved
+              ? resolveOperatorSkillIcon(
+                  {
+                    skill: resolved.definition,
+                    group: resolved.group,
+                    origin: resolved.variantKey === undefined ? 'base' : 'variant',
+                  },
+                  form,
+                  operator,
+                )
+              : undefined,
+        };
+      },
+      text: t,
+      buffName: buff => buffDisplayName(buff) ?? resolveBuffDisplayName(buff.buffId, { t, te }),
+      switchName: t('timeline.markerLabels.controlSwitch'),
+    });
+    const { blob, missingImages } = await createHudPackage(plan, document.baseURI);
+    if (!unchanged()) {
+      ElMessage.warning(t('timeline.export.hudChanged'));
+      return;
+    }
+    downloadBlob(blob, hudPackageFilename(filename));
+    if (missingImages) ElMessage.warning(t('timeline.export.hudExportedWithMissingImages'));
+    else ElMessage.success(t('timeline.export.hudExported'));
+  } catch (error) {
+    ElMessage.error(
+      t('timeline.export.failed', {
+        msg:
+          error instanceof HudPackageSizeError
+            ? t('timeline.export.hudSizeLimit')
+            : error instanceof HudPackageIdentityError
+              ? t('timeline.export.hudInvalidIdentity')
+              : error instanceof Error
+                ? error.message
+                : String(error),
+      }),
+    );
+  } finally {
+    exportingHud.value = false;
+  }
+}
+
 async function copyProjectCode(options: { scope: ExportScenarioScope }): Promise<void> {
   try {
     await navigator.clipboard.writeText(await createProjectShareCode(options.scope));
@@ -2142,8 +2270,12 @@ const mobileLibrary = computed<MobileLibraryEntry[]>(() =>
 const selectedConsumableUse = computed(() => {
   const id = selectedConsumableUseId.value;
   if (id === null) return null;
-  const use = scenario.value.markers.find(marker => marker.kind === 'consumableUse' && marker.id === id);
-  return use?.kind === 'consumableUse' ? { trackIndex: resolveScenarioMarkerTrack(scenario.value.tracks, use.owner), use } : null;
+  const use = scenario.value.markers.find(
+    marker => marker.kind === 'consumableUse' && marker.id === id,
+  );
+  return use?.kind === 'consumableUse'
+    ? { trackIndex: resolveScenarioMarkerTrack(scenario.value.tracks, use.owner), use }
+    : null;
 });
 const selectedLibraryEntry = computed(() => {
   const selection = selectedLibrarySkill.value;
@@ -2702,7 +2834,10 @@ function saveSkillGraphDefinition(
   );
   if (changed && definition !== target.definition) refreshSimulationAfterDefinitionChange();
 }
-type MarkerOfKind<K extends ScenarioMarkerDocument['kind']> = Extract<ScenarioMarkerDocument, { kind: K }>;
+type MarkerOfKind<K extends ScenarioMarkerDocument['kind']> = Extract<
+  ScenarioMarkerDocument,
+  { kind: K }
+>;
 const markersByTrack = computed(() => {
   const groups = scenario.value.tracks.map(() => ({
     controlSwitch: [] as MarkerOfKind<'controlSwitch'>[],
@@ -2714,9 +2849,15 @@ const markersByTrack = computed(() => {
     if (!hasOperatorOwner(marker)) continue;
     const group = groups[resolveScenarioMarkerTrack(scenario.value.tracks, marker.owner)]!;
     switch (marker.kind) {
-      case 'controlSwitch': group.controlSwitch.push(marker); break;
-      case 'dodge': group.dodge.push(marker); break;
-      case 'consumableUse': group.consumableUse.push(marker); break;
+      case 'controlSwitch':
+        group.controlSwitch.push(marker);
+        break;
+      case 'dodge':
+        group.dodge.push(marker);
+        break;
+      case 'consumableUse':
+        group.consumableUse.push(marker);
+        break;
       default:
         if (marker.owner.scope === 'operator') group.interactions.push(marker);
     }
@@ -2725,11 +2866,20 @@ const markersByTrack = computed(() => {
 });
 const selectedStoredMarker = computed(() => {
   const selected = selectedMarker.value;
-  return selected && scenario.value.markers.find(marker => marker.kind === selected.kind && marker.id === selected.id);
+  return (
+    selected &&
+    scenario.value.markers.find(
+      marker => marker.kind === selected.kind && marker.id === selected.id,
+    )
+  );
 });
 const selectedInteractionMarker = computed(() => {
   const marker = selectedStoredMarker.value;
-  return marker?.kind === 'pickup' || marker?.kind === 'operatorHit' || marker?.kind === 'comboCooldownControl' ? marker : null;
+  return marker?.kind === 'pickup' ||
+    marker?.kind === 'operatorHit' ||
+    marker?.kind === 'comboCooldownControl'
+    ? marker
+    : null;
 });
 function interactionMarkerTitle(marker: NonNullable<typeof selectedInteractionMarker.value>) {
   if (marker.kind === 'pickup' && marker.owner.scope === 'operator') {
@@ -2761,7 +2911,10 @@ const selectedDocumentMarker = computed(() => {
   const marker = selectedStoredMarker.value;
   if (marker?.kind === 'cycleBoundary') return marker;
   if (marker?.kind === 'controlSwitch' || marker?.kind === 'dodge')
-    return { ...marker, trackIndex: resolveScenarioMarkerTrack(scenario.value.tracks, marker.owner) };
+    return {
+      ...marker,
+      trackIndex: resolveScenarioMarkerTrack(scenario.value.tracks, marker.owner),
+    };
   if (selection?.kind !== 'simulationStart' && selection?.kind !== 'simulationEnd') return null;
   const frame =
     selection.kind === 'simulationStart'
@@ -5314,9 +5467,15 @@ function addConsumableFromDialog(consumableId: string): void {
   const target = consumableDialogTarget.value;
   if (target === null) return;
   const id = ids.allocate('consumableUse');
-  commitScenario('placeConsumableUse', current => appendScenarioMarker(current, {
-    kind: 'consumableUse', id, frame: target.frame, consumableId, owner: operatorOwner(current, target.trackIndex),
-  }));
+  commitScenario('placeConsumableUse', current =>
+    appendScenarioMarker(current, {
+      kind: 'consumableUse',
+      id,
+      frame: target.frame,
+      consumableId,
+      owner: operatorOwner(current, target.trackIndex),
+    }),
+  );
   consumableDialogTarget.value = null;
   selectedTrack.value = target.trackIndex;
   selectedConsumableUseId.value = id;
@@ -5596,10 +5755,7 @@ const pickupWarnings = computed(() => {
   const warnings = new Set<string>();
   if (scenario.value.battle.automaticPickup !== false) return warnings;
   for (const marker of markersOfKind(scenario.value, 'pickup')) {
-    if (
-      marker.owner.scope !== 'operator' ||
-      marker.frame > (simulationRun.value?.frame ?? -1)
-    )
+    if (marker.owner.scope !== 'operator' || marker.frame > (simulationRun.value?.frame ?? -1))
       continue;
     const { group } = marker;
     const owner =
@@ -9725,8 +9881,10 @@ function setMobileGuideFrame(frame: number | null): void {
     :scenarios="projectScenarios"
     :max-duration="Math.max(10, Math.round(scenario.battle.durationFrames / PROJECT_FPS))"
     :allow-image-export="!mobileLayout"
+    :exporting-hud="exportingHud"
     @update:visible="showExportDialog = $event"
     @export-json="exportProject"
+    @export-hud="exportHud"
     @copy-code="copyProjectCode"
     @export-small-image="openSmallImageExport"
     @export-image="exportTimelineLongImage"

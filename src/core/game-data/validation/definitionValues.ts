@@ -4,7 +4,6 @@ import { GAMEPLAY_TAG_QUERY_TYPES } from '../../../../packages/game-data-contrac
 import { assertGameplayTag } from '../definitionGuards.ts';
 import {
   COMBAT_TARGETS,
-  TIMED_MARKER_TARGETS,
   DAMAGE_TAGS,
   DAMAGE_ELEMENTS,
   DAMAGE_TYPES,
@@ -27,8 +26,6 @@ export const DAMAGE_TYPES_SET = new Set<string>(DAMAGE_TYPES);
 export const INFLICTION_ELEMENTS_SET = new Set<string>(INFLICTION_ELEMENTS);
 
 export const COMBAT_TARGETS_SET = new Set<string>(COMBAT_TARGETS);
-
-export const TIMED_MARKER_TARGETS_SET = new Set<string>(TIMED_MARKER_TARGETS);
 
 export const OPERATOR_ATTRIBUTES_SET = new Set<string>(OPERATOR_ATTRIBUTES);
 

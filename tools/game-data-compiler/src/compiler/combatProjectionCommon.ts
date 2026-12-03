@@ -580,19 +580,6 @@ export function isUniqueEnemyHitBoxInstantSearch(
   );
 }
 
-export function isOwnerSpawnedAbilityEntityInstantSearch(
-  target: BuffApplicationActionSource['target'],
-): boolean {
-  return (
-    target.targetSource === 'InstantSearch' &&
-    target.finderType === 'OwnerSpawnedEntityFinder' &&
-    target.finderSpawnedObjectType === 'AbilityEntity' &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.validatorTagQueries.length === 0
-  );
-}
-
 /** 固定小队模型中严格折叠无筛选的即时全队搜索。 */
 export function isPartyInstantSearch(target: BuffApplicationActionSource['target']): boolean {
   return (

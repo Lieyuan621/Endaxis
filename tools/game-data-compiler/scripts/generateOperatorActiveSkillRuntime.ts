@@ -60,7 +60,6 @@ import type {
 import { parseGlobalBuffTemplateCatalogSource } from '../src/source/globalBuffTemplate.ts';
 import { createGlobalBuffProjectionExtensions } from '../src/compiler/buffs/globalBuffProjection.ts';
 import { createSkillSettingProjectionExtensions } from '../src/compiler/skills/skillSettingProjection.ts';
-import { readGeneratedTimeDilationPriorities } from '../src/compiler/catalogs/generatedTimeDilationCatalog.ts';
 
 export interface OperatorActiveSkillRuntimeArguments {
   /** 整名或整批规划共用当轮来源；单技能入口省略时创建独立实例。 */
@@ -853,10 +852,6 @@ function loadBuffClosureSources(
     globalBuffCatalog,
   );
   return result;
-}
-
-export function readTimeDilationPriorities(file: string): Map<number, number> {
-  return readGeneratedTimeDilationPriorities(file);
 }
 
 function requireOwnedDirectory(directory: string, slug: string, expectedName: string): void {

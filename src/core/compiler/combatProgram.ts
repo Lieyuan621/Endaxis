@@ -29,7 +29,6 @@ import type {
   DamageType,
   ElementalReaction,
   MultiplyAttributeCalculationAttribute,
-  OperatorAttribute,
   SkillBuffAbilityEventResponse,
   SkillBuffDefinition,
   SkillBuffIgniteEventResponse,
@@ -39,21 +38,6 @@ import type {
   StatusModifierDefinition,
   UpgradeEvent,
 } from '../game-data/operatorDefinition';
-
-/** 等级数值已经展开、可供运行时直接应用的状态修正。 */
-export type ResolvedStatusModifier =
-  | { kind: 'attackPercent'; value: number }
-  | {
-      kind: 'susceptibility';
-      damageTypes: readonly DamageType[];
-      value: number;
-      attributeScaling?: { attribute: OperatorAttribute; coefficient: number };
-      cap?: number;
-    }
-  | { kind: 'slowed' }
-  | { kind: 'blockResourceGain'; resource: CombatResource }
-  | { kind: 'resourceCostMultiplier'; resource: CombatResource; value: number }
-  | { kind: 'skillCooldownMultiplier'; skillKey: string; value: number };
 
 /** 每种步骤经编译后允许进入运行时的参数映射。 */
 export type ResolvedSkillBuffLifecycleSequences = {
@@ -592,7 +576,11 @@ export interface CompiledOperatorPassiveProgram {
   readonly initialBlackboard: Readonly<Record<string, number>>;
   readonly enableSequence: ResolvedActionSequence;
   readonly abilityEventResponses?: readonly (Omit<
-    NonNullable<(OperatorPassiveSkillDefinition | AbilityEntityPassiveSkillDefinition)['abilityEventResponses']>[number],
+    NonNullable<
+      (
+        OperatorPassiveSkillDefinition | AbilityEntityPassiveSkillDefinition
+      )['abilityEventResponses']
+    >[number],
     'sequence'
   > & { readonly sequence: ResolvedActionSequence })[];
 }

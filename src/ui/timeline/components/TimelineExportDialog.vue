@@ -7,6 +7,7 @@ import {
   EaTabs,
   EaCheckbox,
   EaDialog,
+  EaExportIcon,
   EaFormField,
   EaInput,
   EaNumberInput,
@@ -29,6 +30,7 @@ const props = defineProps<{
   scenarios: readonly { id: string; name: string }[];
   maxDuration: number;
   allowImageExport?: boolean;
+  exportingHud?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -36,6 +38,7 @@ const emit = defineEmits<{
   requestPresets: [];
   exportPresets: [presets: OperatorBuildPreset[]];
   exportJson: [options: { filename: string; scope: ExportScenarioScope }];
+  exportHud: [options: { filename: string }];
   copyCode: [options: { scope: ExportScenarioScope }];
   exportSmallImage: [options: { filename: string; duration: number }];
   exportImage: [options: { filename: string; duration: number }];
@@ -258,6 +261,30 @@ function imageOptions() {
             </span>
           </EaButton>
         </div>
+      </section>
+
+      <section class="project-transfer-section">
+        <header class="project-transfer-section__header">
+          <div>
+            <h3>{{ t('timeline.export.hudSectionTitle') }}</h3>
+            <p>{{ currentScenarioSummary }}</p>
+          </div>
+        </header>
+        <EaButton
+          class="export-action-card"
+          size="lg"
+          type="button"
+          :loading="exportingHud"
+          @click="emit('exportHud', { filename })"
+        >
+          <span v-if="!exportingHud" class="export-action-card__icon" aria-hidden="true">
+            <EaExportIcon :size="22" />
+          </span>
+          <span class="export-action-card__body">
+            <strong>{{ t('timeline.export.exportHud') }}</strong>
+            <small>{{ t('timeline.export.exportHudDescription') }}</small>
+          </span>
+        </EaButton>
       </section>
 
       <section

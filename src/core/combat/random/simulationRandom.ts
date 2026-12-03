@@ -23,21 +23,6 @@ export interface RangeSampleSource {
   nextRangeSample(request?: RandomSampleRequest): number;
 }
 
-/** 原生浮点 Range：相同端点仍消耗样本，每步运算使用单精度。 */
-export function sampleFloatRange(
-  source: RangeSampleSource,
-  minimum: number,
-  maximum: number,
-  castId?: string,
-): number {
-  const sample = source.nextRangeSample(castId === undefined ? undefined : { castId });
-  if (!Number.isFinite(sample) || sample < 0 || sample > 1)
-    throw new RangeError('Float range requires a sample in [0, 1]');
-  const lower = Math.fround(minimum);
-  const width = Math.fround(Math.fround(maximum) - lower);
-  return Math.fround(Math.fround(width * Math.fround(sample)) + lower);
-}
-
 export interface SimulationRandomSettings {
   readonly mode: SimulationRandomMode;
   /** 32 位无符号整数。相同场景、种子和执行顺序得到相同结果。 */
