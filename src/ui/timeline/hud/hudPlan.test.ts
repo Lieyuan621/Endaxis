@@ -221,43 +221,6 @@ describe('HUD 计划投影', () => {
         data: { castId: 'actual', skillId: 'battle' },
       },
       {
-        sequence: 10,
-        frame: 24,
-        time: 0.8,
-        event: 'ElementalInflictionApplied',
-        targetId: 'enemy',
-        data: {
-          castId: 'actual',
-          outcomeKind: 'attachmentOnly',
-          currentElement: 'heat',
-          currentLayers: 1,
-        },
-      },
-      {
-        sequence: 11,
-        frame: 24,
-        time: 0.8,
-        event: 'ElementalInflictionApplied',
-        targetId: 'enemy',
-        data: {
-          castId: 'actual',
-          outcomeKind: 'attachmentOnly',
-          currentElement: 'heat',
-          currentLayers: 2,
-        },
-      },
-      {
-        sequence: 12,
-        frame: 25,
-        time: 25 / 30,
-        event: 'ElementalAttachmentConverted',
-        targetId: 'enemy',
-        data: {
-          consumedBuffId: 'buff_common_energy_shard_attached_fire',
-          outputInstanceId: 99,
-        },
-      },
-      {
         sequence: 13,
         frame: 25,
         time: 25 / 30,
@@ -274,19 +237,6 @@ describe('HUD 计划投影', () => {
           displayCount: 2,
           maxStackCount: 1,
           enabled: true,
-        },
-      },
-      {
-        sequence: 14,
-        frame: 26,
-        time: 26 / 30,
-        event: 'ElementalInflictionApplied',
-        targetId: 'op-3',
-        data: {
-          castId: 'actual',
-          outcomeKind: 'attachmentOnly',
-          currentElement: 'nature',
-          currentLayers: 1,
         },
       },
       {
@@ -342,16 +292,14 @@ describe('HUD 计划投影', () => {
       {
         track: () => ({ name: ' 佩丽卡 ', avatar: '/operators/perlica/avatar.webp' }),
         action: item => ({ name: item.id, actionLabel: ' 战技 ', element: 'electric' }),
-        text: key =>
-          ({
-            'effects.name.heat_infliction': '灼热附着',
-            'effects.name.solidification': '冻结',
-          })[key] ?? key,
         buffName: buff => (buff.buffId === 'frozen-status' ? '冻结' : buff.buffId),
         switchName: '切人',
       },
     );
 
+    expect(plan.actions.find(action => action.id === 'cast:actual')).not.toHaveProperty(
+      'statusEffects',
+    );
     expect(plan).toMatchObject({
       kind: 'EndaxisHudPlan',
       schemaVersion: 1,
@@ -369,15 +317,6 @@ describe('HUD 计划投影', () => {
           actionLabel: '战技',
           element: 'electric',
           spCost: 35.5,
-          statusEffects: [
-            { result: '灼热附着', icon: '/icons/icon_energy_fusion_fire.webp' },
-            {
-              result: '冻结',
-              from: '灼热附着',
-              icon: '/icons/icon_battle_frozen.webp',
-              fromIcon: '/icons/icon_energy_fusion_fire.webp',
-            },
-          ],
         },
         { id: 'cast:recast', startMs: 600, endMs: 633 },
         { id: 'cast:recast-tail', startMs: 633, endMs: 1000 },

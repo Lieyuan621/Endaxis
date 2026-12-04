@@ -52,10 +52,7 @@ export async function createHudPackage(plan: HudPlanDraft, documentUrl: string) 
   const sources = new Set(
     [
       ...plan.tracks.map(track => track.avatar),
-      ...plan.actions.flatMap(action => [
-        action.icon,
-        ...(action.statusEffects ?? []).flatMap(effect => [effect.icon, effect.fromIcon]),
-      ]),
+      ...plan.actions.map(action => action.icon),
       ...(plan.resources.enemyBuffs ?? []).map(buff => buff.icon),
     ].filter((source): source is string => Boolean(source)),
   );
@@ -92,11 +89,6 @@ export async function createHudPackage(plan: HudPlanDraft, documentUrl: string) 
       actions: plan.actions.map(action => ({
         ...action,
         icon: references.get(action.icon ?? ''),
-        statusEffects: action.statusEffects?.map(effect => ({
-          ...effect,
-          icon: references.get(effect.icon ?? ''),
-          fromIcon: references.get(effect.fromIcon ?? ''),
-        })),
       })),
       resources: {
         ...plan.resources,

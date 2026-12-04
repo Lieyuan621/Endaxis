@@ -1,5 +1,4 @@
 import type { ScenarioSimulationRun } from '@/application/simulation/scenarioSimulationService';
-import { levelEnemies } from '@/core/project/level';
 import { PROJECT_FPS, type ScenarioDocument } from '@/core/project/schema';
 import { markersOfKind } from '@/core/project/scenarioMarkers';
 import { resolveSkillCastStartFrames } from '@/core/project/skillCastPlacement';
@@ -18,13 +17,7 @@ import type {
 } from '../timelineEditorViewModel';
 import { projectSkillCastInputFacts } from '../interaction/skillCastGroupInteraction';
 import { physicalStatusIconPath } from '../results/physicalStatusDisplay';
-import {
-  hudEffectIcon,
-  hudEffectTextKey,
-  projectHudEnemyBuffPhases,
-  projectHudSpCosts,
-  projectHudStatusEffects,
-} from './hudCueProjection';
+import { projectHudEnemyBuffPhases, projectHudSpCosts } from './hudCueProjection';
 
 type HudTrack = { id: string; slot: number; name: string; avatar?: string };
 type HudAction = {
@@ -39,9 +32,7 @@ type HudAction = {
   spCost?: number;
   actionLabel?: string;
   element?: string;
-  statusEffects?: HudActionEffect[];
 };
-type HudActionEffect = { result: string; from?: string; icon?: string; fromIcon?: string };
 type HudEnemyBuff = {
   id: string;
   buffId: string;
@@ -81,7 +72,6 @@ interface HudPresentation {
     cast: TimelineSkillCastViewModel,
     track: TimelineTrackViewModel,
   ) => Pick<HudAction, 'name' | 'icon' | 'actionLabel' | 'element'>;
-  text?: (key: string) => string;
   buffName?: (buff: DisplayBuffTimelineSegment) => string;
   switchName: string;
 }
@@ -113,14 +103,6 @@ export function buildHudPlan(
   const actualDuration = (id: string) => (inputs.switchedToBuff.has(id) ? 1 : durations.get(id));
   const interruptions = projectSkillCastInterruptionFrames(run.receiptEntries);
   const costs = projectHudSpCosts(run.receiptEntries);
-  const effects = projectHudStatusEffects(
-    run.receiptEntries,
-    new Set(levelEnemies(scenario.level).map(enemy => enemy.id)),
-  );
-  const effectName = (effect: string) => {
-    const key = hudEffectTextKey(effect);
-    return hudText(key ? (presentation.text?.(key) ?? effect) : effect, 'Effect');
-  };
 
   // 模拟在同帧先切人，并且只采用最后一条手动标记。
   const switches = new Map(
@@ -199,11 +181,6 @@ export function buildHudPlan(
         spCost: costs.get(cast.id),
         actionLabel: actionLabel === undefined ? undefined : hudText(actionLabel, type),
         element: element === undefined ? undefined : hudText(element, 'physical'),
-        statusEffects: effects.get(cast.id)?.map(({ result, from }) => ({
-          result: effectName(result),
-          icon: hudEffectIcon(result),
-          ...(from === undefined ? {} : { from: effectName(from), fromIcon: hudEffectIcon(from) }),
-        })),
       });
     }
   }

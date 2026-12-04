@@ -49,14 +49,6 @@ it('打包已引用的本地图标，重复引用只读取一次，缺图可使�
         startMs: 0,
         endMs: 500,
         icon: 'https://endaxis.example/avatar.webp#thumbnail',
-        statusEffects: [
-          {
-            result: '冻结',
-            from: '灼热附着',
-            icon: '/avatar.webp',
-            fromIcon: '/missing.webp',
-          },
-        ],
       },
       {
         id: 'missing',
@@ -108,9 +100,6 @@ it('打包已引用的本地图标，重复引用只读取一次，缺图可使�
   expect(Object.keys(files).sort()).toEqual(['assets/1.webp', 'plan.json']);
   expect(files['assets/1.webp']).toEqual(webp);
   expect(manifest.tracks[0].avatar).toBe('assets/1.webp');
-  expect(manifest.actions[0].statusEffects).toEqual([
-    { result: '冻结', from: '灼热附着', icon: 'assets/1.webp' },
-  ]);
   expect(manifest.resources.enemyBuffs[0].icon).toBe('assets/1.webp');
   expect(manifest.actions.map((action: { icon?: string }) => action.icon)).toEqual([
     'assets/1.webp',

@@ -1627,7 +1627,6 @@ async function exportHud({ filename }: { filename: string }): Promise<void> {
               : undefined,
         };
       },
-      text: t,
       buffName: buff => buffDisplayName(buff) ?? resolveBuffDisplayName(buff.buffId, { t, te }),
       switchName: t('timeline.markerLabels.controlSwitch'),
     });
