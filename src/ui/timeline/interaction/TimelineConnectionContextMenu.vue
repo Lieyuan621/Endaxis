@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 技能块连线的右键菜单。端口和删除命令交给编辑器提交。 */
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaChevronIcon, EaDeleteIcon } from '../../../design-system/index';
 import { useKeyboardShortcutScope } from '../../keyboard/keyboardShortcutRouter';
@@ -21,6 +22,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n({ useScope: 'global' });
+const { scenarioReadOnly } = useTimelineEditorAccess();
+const menuVisible = computed(() => props.visible && !scenarioReadOnly.value);
 const menu = ref<HTMLElement | null>(null);
 const left = ref(0);
 const top = ref(0);
@@ -37,7 +40,7 @@ const portOptions = [
 ] as const;
 
 async function positionMenu(): Promise<void> {
-  if (!props.visible) return;
+  if (!menuVisible.value) return;
   await nextTick();
   const rect = menu.value?.getBoundingClientRect();
   if (rect === undefined) return;
@@ -46,13 +49,13 @@ async function positionMenu(): Promise<void> {
 }
 
 function closeFromOutside(event: PointerEvent): void {
-  if (props.visible && !menu.value?.contains(event.target as Node)) emit('close');
+  if (menuVisible.value && !menu.value?.contains(event.target as Node)) emit('close');
 }
 
 useKeyboardShortcutScope({
   id: 'timeline-connection-context-menu',
   priority: 300,
-  active: () => props.visible,
+  active: () => menuVisible.value,
   blockLowerScopes: true,
   handle: event => {
     if (event.key === 'Escape') {
@@ -67,7 +70,7 @@ useKeyboardShortcutScope({
   },
 });
 
-watch(() => [props.visible, props.x, props.y], positionMenu, { immediate: true });
+watch(() => [menuVisible.value, props.x, props.y], positionMenu, { immediate: true });
 onMounted(() => window.addEventListener('pointerdown', closeFromOutside));
 onBeforeUnmount(() => window.removeEventListener('pointerdown', closeFromOutside));
 </script>
@@ -75,7 +78,7 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', closeFromOutside
 <template>
   <TimelineContextMenuPortal>
     <div
-      v-if="visible"
+      v-if="menuVisible"
       ref="menu"
       class="timeline-context-menu"
       :style="{ left: `${left}px`, top: `${top}px` }"

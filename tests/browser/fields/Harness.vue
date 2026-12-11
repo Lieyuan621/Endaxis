@@ -1,8 +1,4 @@
 <script setup lang="ts">
-import StringGraphHarness from './StringGraphHarness.vue';
-import SpawnResourceHarness from './SpawnResourceHarness.vue';
-import BranchSequenceHarness from './BranchSequenceHarness.vue';
-import TimeScaleCurveHarness from './TimeScaleCurveHarness.vue';
 import { computed, provide, ref, shallowRef } from 'vue';
 import {
   referenceCatalog,
@@ -17,12 +13,6 @@ import DefinitionValueCreator from '../../../src/ui/definition-editor/Definition
 import NodeInspectorFields from '../../../src/ui/action-graph/NodeInspectorFields.vue';
 import type { DefinitionFieldSchema } from '../../../src/ui/definition-editor/fieldSchema';
 import type { NodeFieldSchema } from '../../../src/ui/action-graph/nodeSchema';
-import StringCollectionHarness from './StringCollectionHarness.vue';
-import NativeIdHarness from './NativeIdHarness.vue';
-import GlobalBuffHarness from './GlobalBuffHarness.vue';
-import GraphOperandHarness from './GraphOperandHarness.vue';
-import ConditionListHarness from './ConditionListHarness.vue';
-import StructuredValueHarness from './StructuredValueHarness.vue';
 
 const stringOperand = shallowRef<unknown>('stale-id');
 // This host deliberately models state/history only, not the application's command history.
@@ -207,38 +197,5 @@ function applyNode(value: unknown) {
       />
       <output data-testid="string-operand-value">{{ JSON.stringify(stringOperand) }}</output>
     </section>
-    <ConditionListHarness />
-    <StringCollectionHarness />
-    <NativeIdHarness />
-    <GraphOperandHarness field="instantAttributeModifiers" />
-    <GraphOperandHarness field="instantDamageScaleModifiers" />
-    <GraphOperandHarness field="keywordEnhancements" />
-    <GraphOperandHarness field="buffs" />
-    <GraphOperandHarness field="items" />
-    <StringGraphHarness />
-    <GlobalBuffHarness />
-    <SpawnResourceHarness />
-    <BranchSequenceHarness kind="switch" />
-    <BranchSequenceHarness kind="listenForCombatEvents" />
-    <StructuredValueHarness />
-    <TimeScaleCurveHarness />
   </main>
 </template>
-<style>
-body {
-  margin: 20px;
-}
-main {
-  max-width: 700px;
-}
-section {
-  margin: 16px 0;
-}
-output {
-  display: block;
-  white-space: pre-wrap;
-}
-button {
-  margin: 4px;
-}
-</style>

@@ -638,7 +638,6 @@ function clearFilter(kind: FilterKind, value?: string): void {
                 placement="top-start"
                 effect="dark"
                 :show-after="160"
-                :enterable="false"
                 popper-class="equipment-selection-preview-popper"
               >
                 <template #content>

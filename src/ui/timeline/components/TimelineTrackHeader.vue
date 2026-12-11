@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 /**
  * 时间轴单轨固定头部，只展示定义身份和稳定配装槽位。
  * 选择、排序和编辑动作由父层 command 处理，本组件不修改项目对象。
@@ -14,8 +15,9 @@ import { useInteractionSession } from '../../interaction/interactionSessionConte
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
 import { EaButton, EaChevronIcon, EaNumberInput, EaPopover } from '@/design-system';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 const props = defineProps<{
-  readOnly?: boolean;
   track: TimelineTrackViewModel;
   name: string;
   formName?: string | null;
@@ -85,7 +87,7 @@ function selectHeader(): void {
 
 function selectName(): void {
   emit('select');
-  if (!props.readOnly && props.track.operatorSlug === null) emit('operator');
+  if (!scenarioReadOnly.value && props.track.operatorSlug === null) emit('operator');
 }
 
 function updateInitialUltimateEnergy(value: unknown): void {
@@ -103,7 +105,7 @@ function leaveReorderTarget(event: DragEvent): void {
 }
 
 function startReorder(event: DragEvent): void {
-  if (props.readOnly) {
+  if (scenarioReadOnly.value) {
     event.preventDefault();
     return;
   }
@@ -143,7 +145,7 @@ function startReorder(event: DragEvent): void {
         icon-only
         type="button"
         class="reorder-button"
-        :disabled="readOnly || !canMoveUp"
+        :disabled="scenarioReadOnly || !canMoveUp"
         :title="$t('common.moveUp')"
         :aria-label="$t('common.moveUp')"
         @click.stop="$emit('moveUp')"
@@ -152,7 +154,7 @@ function startReorder(event: DragEvent): void {
       </EaButton>
       <span
         class="drag-handle"
-        :draggable="!readOnly"
+        :draggable="!scenarioReadOnly"
         aria-hidden="true"
         @dragstart.stop="startReorder"
         @dragend.stop="$emit('reorderDragEnd')"
@@ -172,7 +174,7 @@ function startReorder(event: DragEvent): void {
         icon-only
         type="button"
         class="reorder-button"
-        :disabled="readOnly || !canMoveDown"
+        :disabled="scenarioReadOnly || !canMoveDown"
         :title="$t('common.moveDown')"
         :aria-label="$t('common.moveDown')"
         @click.stop="$emit('moveDown')"
@@ -186,7 +188,7 @@ function startReorder(event: DragEvent): void {
         v-model:visible="initialGaugeEditorOpen"
         placement="bottom-start"
         trigger="click"
-        :disabled="readOnly"
+        :disabled="scenarioReadOnly"
         :show-arrow="false"
         :popper-style="{ padding: '6px 8px' }"
         popper-class="ea-compact-number-popover ea-compact-number-popover--energy"
@@ -197,7 +199,7 @@ function startReorder(event: DragEvent): void {
             size="sm"
             type="button"
             class="initial-gauge-button"
-            :disabled="readOnly"
+            :disabled="scenarioReadOnly"
             :title="`${$t('timelineGrid.track.initialGaugeShort')}: ${track.initialUltimateEnergy}/${track.maxUltimateEnergy ?? '?'}`"
             :aria-label="`${$t('timelineGrid.track.initialGaugeShort')}: ${track.initialUltimateEnergy}/${track.maxUltimateEnergy ?? '?'}`"
             :aria-expanded="initialGaugeEditorOpen"
@@ -241,7 +243,7 @@ function startReorder(event: DragEvent): void {
           v-if="track.operatorSlug"
           type="button"
           class="avatar-shell avatar-trigger"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           :title="labels.operator"
           :aria-label="labels.operator"
           @click.stop="$emit('operator', $event)"
@@ -264,7 +266,7 @@ function startReorder(event: DragEvent): void {
           v-else
           type="button"
           class="avatar-shell avatar-trigger"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           :title="labels.operator"
           :aria-label="labels.operator"
           @click.stop="$emit('operator', $event)"
@@ -291,7 +293,6 @@ function startReorder(event: DragEvent): void {
           icon-only
           type="button"
           class="loadout-adjust-button"
-          :disabled="readOnly"
           :title="$t('actionLibrary.section.operatorStatusAdjust')"
           :aria-label="$t('actionLibrary.section.operatorStatusAdjust')"
           @click.stop="$emit('adjust')"
@@ -311,7 +312,7 @@ function startReorder(event: DragEvent): void {
           icon-only
           type="button"
           class="operator-presets-button"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           :title="$t('operatorPresets.title')"
           :aria-label="$t('operatorPresets.title')"
           @click.stop="$emit('presets')"
@@ -344,7 +345,7 @@ function startReorder(event: DragEvent): void {
         <button
           type="button"
           class="weapon-slot"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           :class="{ empty: weaponIcon === null }"
           :title="labels.weapon"
           :aria-label="labels.weapon"
@@ -358,7 +359,7 @@ function startReorder(event: DragEvent): void {
           :key="slot"
           type="button"
           class="gear-slot"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           :class="{ empty: gearIcons[slot] === null }"
           :title="labels[slot]"
           :aria-label="labels[slot]"
@@ -435,10 +436,9 @@ function startReorder(event: DragEvent): void {
   border-radius: 4px;
   background: transparent;
   color: inherit;
-  cursor: grab;
 }
 
-.drag-handle:active {
+.drag-handle[draggable='true']:active {
   cursor: grabbing;
 }
 
@@ -447,6 +447,7 @@ function startReorder(event: DragEvent): void {
   user-select: none;
 }
 .drag-handle[draggable='true'] {
+  cursor: grab;
   -webkit-user-drag: element;
 }
 .drag-handle svg {

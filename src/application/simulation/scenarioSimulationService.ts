@@ -8,7 +8,6 @@ import {
   compileFixedCombatInputSchedule,
 } from './compileFixedCombatInputSchedule';
 import { IncrementalScenarioSimulation } from './incrementalScenarioSimulation';
-import { InheritedScenarioSimulation } from './inheritedScenarioSimulation';
 import { planRecursiveSkillChain, type RecursiveSkillChain } from './recursiveSkillChain';
 /**
  * 给页面提供"跑一次模拟"的入口。
@@ -158,7 +157,6 @@ export class ScenarioSimulationService {
   readonly #options: ScenarioSimulationServiceOptions & {
     readonly elementalInflictionDocument: CombatBuffDefinitionsDocument;
   };
-  readonly #inheritedSimulation = new InheritedScenarioSimulation();
   readonly #incrementalSimulation: IncrementalScenarioSimulation;
   readonly #performanceNow: () => number;
   readonly #performanceSubscribers = new Set<ScenarioSimulationPerformanceSubscriber>();
@@ -304,18 +302,6 @@ export class ScenarioSimulationService {
     continuationPlanCastIds?: readonly string[],
     continuationPlanMode: 'continuation' | 'compact' = 'continuation',
   ): StandardPlayerDamageScenarioResult {
-    if (scenario.inheritance !== undefined) {
-      this.#incrementalSimulation.clear();
-      return this.#inheritedSimulation.run(
-        this,
-        scenario,
-        endFrame,
-        continuationPlanCastIds === undefined
-          ? undefined
-          : { castIds: continuationPlanCastIds, mode: continuationPlanMode },
-      );
-    }
-    this.#inheritedSimulation.clear();
     if (
       this.#options.reuseCheckpoint &&
       continuationPlanCastIds === undefined &&
@@ -527,10 +513,9 @@ export class ScenarioSimulationService {
     }
   }
 
-  /** 释放继承方案复用的前缀检查点；不涉及完整结果。 */
+  /** 释放增量模拟复用的检查点。 */
   clearCache(): void {
     this.#incrementalSimulation.clear();
-    this.#inheritedSimulation.clear();
   }
 
   #publishPerformance(sample: ScenarioSimulationPerformanceSample): void {

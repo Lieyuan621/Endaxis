@@ -107,9 +107,6 @@ describe('mixed timeline objects', () => {
     scenario.editor.prepExpanded = true;
     const expandedItems = collectTimelineItems(scenario);
     for (const input of inputs) expect(expandedItems.get(input)!.minimumFrame).toBe(-30);
-    scenario.inheritance = { sourceScenarioId: 'original', frame: -10 };
-    scenario.editor.prepExpanded = false;
-    expect(collectTimelineItems(scenario).get(key('skill', 'head'))!.minimumFrame).toBe(0);
   });
   it('expands selection from a chain to a track and all tracks without global markers', () => {
     const scenario = fixture();
@@ -145,8 +142,8 @@ describe('mixed timeline objects', () => {
     expect(selectedTimelineSkills(selection.items, items).primaryId).toBeNull();
   });
   it('clamps the entire selection once, moves each chain anchor once, preserves dodge delay, and undoes atomically', () => {
-    const s = fixture(),
-      items = collectTimelineItems(s);
+    const s = fixture();
+    const items = collectTimelineItems(s);
     const keys = new Set([
       key('skill', 'head'),
       key('skill', 'tail'),
@@ -172,16 +169,11 @@ describe('mixed timeline objects', () => {
     session.undo();
     expect(session.snapshot.scenario).toBe(s);
   });
-  it('blocks the whole chain for locked members and preserves the inheritance boundary for every input', () => {
+  it('blocks the whole chain for locked members', () => {
     const s = fixture();
-    s.inheritance = { sourceScenarioId: 'original', frame: 15 };
-    let items = collectTimelineItems(s);
     const keys = new Set([key('skill', 'tail'), key('controlSwitch', 'same-id')]);
-    const next = moveTimelineItems(s, planTimelineItemMove(items, keys)!, -100).scenario;
-    expect(controlSwitchInputs(next)[0]!.frame).toBe(15);
-    expect(next.tracks[0]!.skillCasts[0]!.placement).toEqual({ startFrame: 25 });
     s.tracks[0]!.skillCasts[1]!.presentation = { locked: true };
-    items = collectTimelineItems(s);
+    const items = collectTimelineItems(s);
     expect(planTimelineItemMove(items, keys)).toBeNull();
     expect(planTimelineItemMove(items, new Set([key('skill', 'head')]))).toBeNull();
   });

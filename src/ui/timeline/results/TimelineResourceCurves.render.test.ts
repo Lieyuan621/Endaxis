@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createSSRApp, h } from 'vue';
+import { computed, createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { provideTimelineEditorAccess } from '../timelineEditorAccess';
 import TimelineResourceCurves from './TimelineResourceCurves.vue';
 
 describe('失衡资源曲线的节点显示', () => {
@@ -71,4 +72,38 @@ describe('失衡资源曲线的节点显示', () => {
     expect(html).toContain('cx="189"');
     expect(html).toContain('cx="198"');
   });
+});
+
+it.each([false, true])('方案只读时仍显示三项技力设置并禁用输入（只读 %s）', async readOnly => {
+  const html = await renderToString(
+    createSSRApp({
+      setup() {
+        const access = computed(() => readOnly);
+        provideTimelineEditorAccess({ projectReadOnly: access, scenarioReadOnly: access });
+        return () =>
+          h(TimelineResourceCurves, {
+            spCurve: {
+              resource: 'sp',
+              maxValue: 300,
+              points: [{ frame: 0, time: 0, sequence: null, value: 120 }],
+            },
+            visibleKinds: ['sp'],
+            prepExpanded: true,
+            maxSp: 300,
+            initialSp: 120,
+            spRecoveryPerSecond: 8,
+            timelineWidth: 300,
+            durationFrames: 120,
+            cursorFrame: 0,
+            prepFrames: 0,
+            pxPerFrame: 1,
+            trackHeaderWidth: 180,
+            scrollLeft: 0,
+          });
+      },
+    }),
+  );
+  const inputs = html.match(/<input\b[^>]*>/g) ?? [];
+  expect(inputs).toHaveLength(3);
+  expect(inputs.every(input => input.includes(' disabled') === readOnly)).toBe(true);
 });

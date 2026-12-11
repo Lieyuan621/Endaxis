@@ -85,7 +85,7 @@ function sameDefinition(left: unknown, right: unknown): boolean {
 
 /**
  * 一次保存完整技能覆盖。expectedDefinition 是打开编辑器时的定义，可防止覆盖之后的修改；
- * 提交前再次按目标技能身份和正式契约校验，撤销与继承约束由场景会话统一负责。
+ * 提交前再次按目标技能身份和正式契约校验，撤销由场景会话统一负责。
  */
 export function replaceSkillCastDefinition(
   repository: Pick<GameDataRepository, 'getOperator'>,
@@ -144,7 +144,7 @@ export function replaceSkillCastDefinition(
   };
 }
 
-/** 修改一个已放置技能的局部覆盖；提交、撤销和继承边界由 ScenarioEditingSession 管理。 */
+/** 修改一个已放置技能的局部覆盖；提交和撤销由 ScenarioEditingSession 管理。 */
 export function editSkillCastGraph(
   repository: Pick<GameDataRepository, 'getOperator'>,
   castId: string,

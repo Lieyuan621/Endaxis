@@ -5,6 +5,7 @@
  * 只负责技能块连线的投影和交互事件，文档修改由编辑器统一提交。
  * 位置直接复用技能块的显示布局，包含截断、最小宽度和拖动预览。
  */
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
@@ -67,6 +68,7 @@ const emit = defineEmits<{
   contextmenu: [event: MouseEvent, connectionId: string];
   retarget: [event: PointerEvent, connectionId: string];
 }>();
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n({ useScope: 'global' });
 const { appearance } = useAppearance();
 
@@ -216,7 +218,7 @@ const previewPath = computed(() => {
         'is-dragging': draggingConnection,
       }"
       @click.stop="emit('select', connection.id)"
-      @contextmenu.prevent.stop="emit('contextmenu', $event, connection.id)"
+      @contextmenu.prevent.stop="!scenarioReadOnly && emit('contextmenu', $event, connection.id)"
     >
       <defs>
         <linearGradient
@@ -232,7 +234,7 @@ const previewPath = computed(() => {
         </linearGradient>
       </defs>
       <path class="connection-hit-area" :d="connection.path" :stroke="connection.endColor">
-        <title>{{ t('connection.deleteHint') }}</title>
+        <title v-if="!scenarioReadOnly">{{ t('connection.deleteHint') }}</title>
       </path>
       <TimelineConnectorStroke
         :path="connection.path"
@@ -254,7 +256,7 @@ const previewPath = computed(() => {
         particle
       />
       <circle
-        v-if="selectedConnectionId === connection.id && !draggingConnection"
+        v-if="!scenarioReadOnly && selectedConnectionId === connection.id && !draggingConnection"
         class="target-handle"
         :cx="connection.endPoint.x"
         :cy="connection.endPoint.y"

@@ -33,7 +33,6 @@ export function resolveScenarioBuildAttributes(
 ): ScenarioBuildAttributes {
   const build: ScenarioDocument = {
     ...scenario,
-    inheritance: undefined,
     level: mapLevelEnemies(scenario.level, instance => ({
       ...instance,
       enemy: { ...instance.enemy, lifecycle: { spawnFrame: 0, presenceChanges: [] } },

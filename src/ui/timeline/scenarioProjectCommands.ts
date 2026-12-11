@@ -1,41 +1,9 @@
 import { createEmptyScenario } from '../../core/project/createProject';
-import { getSkillCastPlacementChains } from '../../core/project/skillCastPlacement';
-import { markerHistory } from '../../core/project/scenarioMarkers';
 import type { EndaxisProjectDocument, ScenarioDocument } from '../../core/project/schema';
 
 export const MAX_PROJECT_SCENARIOS = 14;
 
 export type TimelineResetMode = 'currentKeepLoadout' | 'current' | 'all';
-
-/** 保留继承关系时只清除边界之后的安排；历史和运行配置仍属于这个方案。 */
-function resetInheritedFuture(current: ScenarioDocument, boundary: number): ScenarioDocument {
-  const historicalCastIds = new Set(
-    current.tracks.flatMap(track =>
-      track === null
-        ? []
-        : getSkillCastPlacementChains(track.skillCasts)
-            .filter(chain => chain.anchor.placement.startFrame! < boundary)
-            .flatMap(chain => chain.casts.map(cast => cast.id)),
-    ),
-  );
-  return {
-    ...current,
-    tracks: current.tracks.map(track =>
-      track === null
-        ? null
-        : {
-            ...track,
-            skillCasts: track.skillCasts.filter(cast => historicalCastIds.has(cast.id)),
-          },
-    ) as ScenarioDocument['tracks'],
-    connections: current.connections.filter(
-      connection =>
-        historicalCastIds.has(connection.from.skillCastId) &&
-        historicalCastIds.has(connection.to.skillCastId),
-    ),
-    markers: markerHistory(current, boundary),
-  };
-}
 
 /** Reset timeline data as one undoable project command; project templates remain in the library. */
 export function resetProjectScenarios(
@@ -45,14 +13,11 @@ export function resetProjectScenarios(
 ): EndaxisProjectDocument {
   const current = project.scenarios.find(scenario => scenario.id === project.activeScenarioId);
   if (current === undefined) return project;
-  const reset =
-    mode === 'currentKeepLoadout' && current.inheritance !== undefined
-      ? resetInheritedFuture(current, current.inheritance.frame)
-      : createEmptyScenario(
-          current.id,
-          mode === 'all' ? (resetAllScenarioName ?? current.name) : current.name,
-        );
-  if (mode === 'currentKeepLoadout' && current.inheritance === undefined) {
+  const reset = createEmptyScenario(
+    current.id,
+    mode === 'all' ? (resetAllScenarioName ?? current.name) : current.name,
+  );
+  if (mode === 'currentKeepLoadout') {
     reset.tracks = current.tracks.map(track =>
       track === null
         ? null
@@ -77,7 +42,7 @@ function scenarioIdPrefix(project: EndaxisProjectDocument): string {
   return match?.[1] ?? 'project';
 }
 
-export function allocateScenarioId(project: EndaxisProjectDocument): string {
+function allocateScenarioId(project: EndaxisProjectDocument): string {
   const used = new Set(project.scenarios.map(scenario => scenario.id));
   const prefix = `${scenarioIdPrefix(project)}:scenario:`;
   for (let index = 1; ; index += 1) {
@@ -109,15 +74,6 @@ export function renameActiveScenario(
   return replaceActiveScenario(project, scenario =>
     scenario.name === name ? scenario : { ...scenario, name },
   );
-}
-
-export function switchProjectScenario(
-  project: EndaxisProjectDocument,
-  scenarioId: string,
-): EndaxisProjectDocument {
-  if (scenarioId === project.activeScenarioId) return project;
-  if (!project.scenarios.some(scenario => scenario.id === scenarioId)) return project;
-  return { ...project, activeScenarioId: scenarioId };
 }
 
 export function addProjectScenario(

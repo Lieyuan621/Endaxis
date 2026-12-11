@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaTooltip, EaMinusIcon, EaPlusIcon } from '@/design-system';
 /**
  * Next 时间轴的干员养成编辑弹窗。
@@ -61,6 +62,8 @@ import {
   resolveOperatorPresentationFormKey,
   resolveOperatorSkillIcon,
 } from './operatorFormPresentation';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 // 优先向上展开，触及视口顶部后整体下移；整屏仍放不下时才滚动。
 const skillTooltipHeight: Modifier<'skillTooltipHeight', Record<string, never>> = {
@@ -363,10 +366,7 @@ function maxOut(): void {
             <div class="name-row">
               <span class="name">{{
                 operator.definition.displayName ??
-                getOperatorGameName(
-                  operator.definition.assetSlug ?? operator.operatorSlug,
-                  locale,
-                )
+                getOperatorGameName(operator.definition.assetSlug ?? operator.operatorSlug, locale)
               }}</span>
               <span
                 class="stars"
@@ -408,6 +408,7 @@ function maxOut(): void {
                     type="button"
                     class="diamond"
                     :style="operator.potential >= level ? { background: potentialColor } : {}"
+                    :disabled="scenarioReadOnly"
                     @click="togglePotential(level)"
                     :pressed="operator.potential >= level"
                   />
@@ -430,6 +431,7 @@ function maxOut(): void {
               class="level-btn"
               :accent="rarityColor"
               :selected="operator.level === level"
+              :disabled="scenarioReadOnly"
               @click="handleLevelChange(level)"
             >
               Lv{{ level }}
@@ -439,7 +441,7 @@ function maxOut(): void {
             size="sm"
             type="button"
             class="build-progression-bar__action"
-            :disabled="!canPromote"
+            :disabled="scenarioReadOnly || !canPromote"
             :style="operator.promoted ? { borderColor: rarityColor, color: rarityColor } : {}"
             @click="togglePromotion"
           >
@@ -479,7 +481,7 @@ function maxOut(): void {
                 <EaButton
                   size="sm"
                   type="button"
-                  :disabled="(operator.skillLevels[source] ?? 1) <= 1"
+                  :disabled="scenarioReadOnly || (operator.skillLevels[source] ?? 1) <= 1"
                   icon-only
                   :title="t('common.decrease')"
                   :aria-label="t('common.decrease')"
@@ -493,7 +495,7 @@ function maxOut(): void {
                 <EaButton
                   size="sm"
                   type="button"
-                  :disabled="(operator.skillLevels[source] ?? 1) >= skillMax"
+                  :disabled="scenarioReadOnly || (operator.skillLevels[source] ?? 1) >= skillMax"
                   icon-only
                   :title="t('common.increase')"
                   :aria-label="t('common.increase')"
@@ -540,7 +542,7 @@ function maxOut(): void {
                         'is-multi-attr': trustAttributeKeys.length > 1,
                       }"
                       :style="operator.trustLevel >= level ? { borderColor: elementColor } : {}"
-                      :disabled="level > maxTrust"
+                      :disabled="scenarioReadOnly || level > maxTrust"
                       @click="setTrustLevel(level)"
                       :pressed="operator.trustLevel >= level"
                     >
@@ -598,6 +600,7 @@ function maxOut(): void {
                           ? { borderColor: elementColor }
                           : {}
                       "
+                      :disabled="scenarioReadOnly"
                       @click="setTalentState(groupIndex, level)"
                       :pressed="(operator.talentStates[String(groupIndex)] ?? 0) >= level"
                     >
@@ -627,7 +630,7 @@ function maxOut(): void {
           variant="primary"
           size="sm"
           type="button"
-          :disabled="operator === null"
+          :disabled="scenarioReadOnly || operator === null"
           @click="maxOut"
         >
           {{ t('common.max') }}

@@ -12,7 +12,6 @@ import {
   deleteActiveScenario,
   duplicateActiveScenario,
   renameActiveScenario,
-  switchProjectScenario,
 } from './scenarioProjectCommands';
 
 function project(): EndaxisProjectDocument {
@@ -27,7 +26,8 @@ describe('scenario project commands', () => {
     const original = project();
     const renamed = renameActiveScenario(original, '  主方案  ');
     const added = addProjectScenario(renamed, '副方案');
-    const switched = switchProjectScenario(added, renamed.activeScenarioId);
+    const session = new ProjectEditorSession(added);
+    expect(session.selectScenario(renamed.activeScenarioId)).toBe(true);
 
     expect(original.scenarios[0]?.name).toBe('Scenario 1');
     expect(renamed.scenarios[0]?.name).toBe('主方案');
@@ -35,7 +35,7 @@ describe('scenario project commands', () => {
     expect(added.scenarios[1]?.name).toBe('副方案');
     expect(added.scenarios[1]?.battle.resourceRules.spRecoveryPerSecond).toBe(8);
     expect(added.scenarios[1]?.editor.prepExpanded).toBe(false);
-    expect(switched.activeScenarioId).toBe(renamed.activeScenarioId);
+    expect(session.snapshot.activeScenarioId).toBe(renamed.activeScenarioId);
   });
 
   it('复制方案只更换方案身份，内部身份不变且副本可以独立编辑', () => {
@@ -147,12 +147,11 @@ describe('scenario project commands', () => {
     expect(session.snapshot.project).toBe(result);
   });
 
-  it('deleting an inheritance source leaves its independent copy unchanged', () => {
+  it('deleting a scenario leaves the remaining scenario unchanged', () => {
     const original = project();
     const source = original.scenarios[0]!;
     source.markers.push({ kind: 'cycleBoundary' as const, id: 'cycle:1', frame: 30 });
-    const child = createEmptyScenario('test:scenario:2', '继承方案');
-    child.inheritance = { sourceScenarioId: source.id, frame: 30 };
+    const child = createEmptyScenario('test:scenario:2', '另一个方案');
     const withChild = { ...original, scenarios: [source, child] };
 
     expect(deleteActiveScenario(withChild).scenarios).toEqual([child]);

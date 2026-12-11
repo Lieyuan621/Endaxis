@@ -37,9 +37,7 @@ export type EditableBattleResourceRule = keyof Pick<
 >;
 
 export function canCollapseTimelinePrep(scenario: ScenarioDocument): boolean {
-  return (
-    scenario.battle.prepFrames + (scenario.inheritance?.frame ?? 0) >= MIN_COLLAPSIBLE_PREP_FRAMES
-  );
+  return scenario.battle.prepFrames >= MIN_COLLAPSIBLE_PREP_FRAMES;
 }
 
 /** 战前准备不平移技能或标记；短到放不下折叠栏时同时恢复展开视图。 */
@@ -55,8 +53,7 @@ export function setBattlePrepFrames(
       ? scenario.battle
       : { ...scenario.battle, prepFrames };
   const editor =
-    prepFrames + (scenario.inheritance?.frame ?? 0) < MIN_COLLAPSIBLE_PREP_FRAMES &&
-    !scenario.editor.prepExpanded
+    prepFrames < MIN_COLLAPSIBLE_PREP_FRAMES && !scenario.editor.prepExpanded
       ? { ...scenario.editor, prepExpanded: true }
       : scenario.editor;
   if (battle === scenario.battle && editor === scenario.editor) return scenario;
@@ -131,7 +128,7 @@ export function updateBattleResourceRule(
   return { ...scenario, battle: { ...scenario.battle, resourceRules: next } };
 }
 
-/** 全局配置整体进入撤销与继承锁定的公共方案命令。 */
+/** 全局配置使用可撤销的方案命令。 */
 export function setGlobalConfig(
   scenario: ScenarioDocument,
   config: GlobalConfigDocument,

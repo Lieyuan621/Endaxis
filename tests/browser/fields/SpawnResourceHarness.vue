@@ -75,6 +75,7 @@ function record() {
 }
 record();
 const editor = useWorkspaceGraphEditor({
+  editable: () => !readonly.value && session.history.editable,
   session: () => {
     void revision.value;
     return session;

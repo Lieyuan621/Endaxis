@@ -3,7 +3,6 @@ import type { ScenarioSimulationPerformanceSample } from '../../../application/s
 export const SIMULATION_PERFORMANCE_HISTORY_LIMIT = 60;
 
 export interface SimulationPerformanceSummary {
-  readonly sampleCount: number;
   readonly latestMs: number | null;
   readonly p95Ms: number | null;
   readonly maximumMs: number | null;
@@ -25,7 +24,6 @@ export function summarizeSimulationPerformance(
 ): SimulationPerformanceSummary {
   if (samples.length === 0) {
     return Object.freeze({
-      sampleCount: 0,
       latestMs: null,
       p95Ms: null,
       maximumMs: null,
@@ -35,7 +33,6 @@ export function summarizeSimulationPerformance(
   const durations = samples.map(sample => sample.totalMs).sort((a, b) => a - b);
   const p95Index = Math.max(0, Math.ceil(durations.length * 0.95) - 1);
   return Object.freeze({
-    sampleCount: samples.length,
     latestMs: samples[samples.length - 1]!.totalMs,
     p95Ms: durations[p95Index]!,
     maximumMs: durations[durations.length - 1]!,

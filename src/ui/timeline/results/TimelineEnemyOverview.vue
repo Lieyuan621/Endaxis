@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import {
   useKeyboardShortcutScope,
   isKeyboardShortcutIsolationTarget,
@@ -25,6 +26,8 @@ import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatRece
 import type { EnemyHealthCurve } from '../../../core/projection/enemyHealthCurves';
 import EnemyHealthMiniCurve from './EnemyHealthMiniCurve.vue';
 import { ArrowRight, MoreFilled } from '@element-plus/icons-vue';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const HEALTH_CURVE_HEIGHT = 16;
 
@@ -56,10 +59,8 @@ const props = defineProps<{
   timelineWidth: number;
   durationFrames: number;
   prepFrames: number;
-  prepEndFrame: number;
   prepExpanded: boolean;
   pxPerFrame: number;
-  readOnly: boolean;
   canPaste?: boolean;
   statusLanes: (id: string) => number;
 }>();
@@ -103,7 +104,7 @@ function closeOutside(event: PointerEvent) {
 }
 function addEnemy() {
   menu.value = undefined;
-  if (!props.readOnly) emit('add');
+  if (!scenarioReadOnly.value) emit('add');
 }
 function openMenuDetail() {
   const id = menu.value?.enemyId;
@@ -117,7 +118,7 @@ function finishDrag() {
   dropTarget.value = undefined;
 }
 function beginDrag(event: DragEvent, id: string) {
-  if (props.readOnly) {
+  if (scenarioReadOnly.value) {
     event.preventDefault();
     return;
   }
@@ -128,7 +129,7 @@ function beginDrag(event: DragEvent, id: string) {
   }
 }
 function previewDrop(event: DragEvent, id: string, axis: 'x' | 'y' = 'y') {
-  if (!draggedRow.value || props.readOnly) return;
+  if (!draggedRow.value || scenarioReadOnly.value) return;
   event.preventDefault();
   if (id === draggedRow.value) {
     dropTarget.value = undefined;
@@ -152,7 +153,7 @@ function leaveRow(event: DragEvent) {
     dropTarget.value = undefined;
 }
 function dropRow() {
-  if (!props.readOnly && draggedRow.value && dropTarget.value) {
+  if (!scenarioReadOnly.value && draggedRow.value && dropTarget.value) {
     const remaining = props.enemies.filter(enemy => enemy.id !== draggedRow.value);
     const index = remaining.findIndex(enemy => enemy.id === dropTarget.value!.id);
     if (index >= 0)
@@ -216,11 +217,11 @@ function copyEnemy(id = menu.value?.enemyId ?? props.selectedId) {
 function removeMenuEnemy() {
   const id = menu.value?.enemyId;
   menu.value = undefined;
-  if (id && !props.readOnly && props.enemies.length > 1) emit('remove', id);
+  if (id && !scenarioReadOnly.value && props.enemies.length > 1) emit('remove', id);
 }
 function pasteEnemy() {
   menu.value = undefined;
-  if (!props.readOnly && props.canPaste) emit('paste', pasteBeforeId.value);
+  if (!scenarioReadOnly.value && props.canPaste) emit('paste', pasteBeforeId.value);
 }
 function ownFocus(event: PointerEvent) {
   if (!isKeyboardShortcutIsolationTarget(event.target)) root.value?.focus({ preventScroll: true });
@@ -416,7 +417,6 @@ const rows = computed(() =>
       :width="headerWidth + timelineWidth"
       :duration-frames="durationFrames"
       :prep-frames="prepFrames"
-      :prep-end-frame="prepEndFrame"
       :prep-expanded="prepExpanded"
       :px-per-frame="pxPerFrame"
       :track-header-width="headerWidth"
@@ -430,7 +430,7 @@ const rows = computed(() =>
         size="sm"
         icon-only
         class="enemy-overview__add"
-        :disabled="readOnly"
+        :disabled="scenarioReadOnly"
         :title="t('timeline.enemies.add')"
         :aria-label="t('timeline.enemies.add')"
         @click.stop="addEnemy"
@@ -465,7 +465,7 @@ const rows = computed(() =>
           class="menu-item"
           variant="ghost"
           size="sm"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           @click="addEnemy"
         >
           <span class="menu-icon" aria-hidden="true"><EaPlusIcon /></span>
@@ -480,7 +480,7 @@ const rows = computed(() =>
           class="menu-item"
           variant="ghost"
           size="sm"
-          :disabled="readOnly || !canPaste"
+          :disabled="scenarioReadOnly || !canPaste"
           @click="pasteEnemy"
           ><TimelineMenuActionIcon action="paste" />
           <span>{{ t('common.paste') }}</span>
@@ -491,7 +491,7 @@ const rows = computed(() =>
           class="menu-item delete-item"
           variant="ghost"
           size="sm"
-          :disabled="readOnly || enemies.length <= 1"
+          :disabled="scenarioReadOnly || enemies.length <= 1"
           @click="removeMenuEnemy"
           ><TimelineMenuActionIcon action="delete" />
           <span>{{ t('common.delete') }}</span></EaButton
@@ -527,7 +527,7 @@ const rows = computed(() =>
             type="button"
             class="enemy-overview__avatar"
             :class="{ 'is-selected': selectedId === row.id }"
-            :draggable="!readOnly"
+            :draggable="!scenarioReadOnly"
             :title="`${index + 1}. ${row.name}`"
             :aria-label="`${index + 1}. ${row.name}`"
             :aria-pressed="selectedId === row.id"
@@ -573,7 +573,6 @@ const rows = computed(() =>
           :end-frame="endFrame"
           :automatic-death="automaticDeath"
           :actual-death-frame="row.death"
-          :read-only="readOnly"
           :name="row.name"
           :custom-name="row.customName"
           :icon="row.icon"

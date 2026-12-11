@@ -19,7 +19,6 @@ describe('timeline operation marker projection', () => {
       0,
       1,
       true,
-      0,
       'gamepad',
     );
     expect(markers[0]).toMatchObject({ label: 'LB+X', width: 40 });

@@ -314,15 +314,6 @@ export interface BattleDocument {
   comboSkillPriority?: { enabled: boolean; operatorOrder: string[] };
 }
 
-/**
- * 场景自带完整历史输入；来源仅用于导航，不参与恢复或有效性检查。
- */
-export interface ScenarioInheritanceDocument {
-  sourceScenarioId: string;
-  /** 最早可编辑的输入帧，历史为严格小于此帧的输入。 */
-  frame: number;
-}
-
 /** 方案对一条全局效果资产的引用；定义只由项目资产库或内置仓库持有。 */
 export interface GlobalEffectReferenceDocument {
   effectId: string;
@@ -364,12 +355,11 @@ export interface ScenarioEditorDocument {
   };
 }
 
-/** 一个可独立编辑、模拟或从其他场景边界继承的完整场景。 */
+/** 一个可独立编辑和模拟的完整场景。 */
 export interface ScenarioDocument {
   markers: ScenarioMarkerDocument[];
   id: string;
   name: string;
-  inheritance?: ScenarioInheritanceDocument;
   /** 供重新推演的原始录制及其在时间轴上的起始帧。 */
   inputRecording?: { startFrame: number; recording: BattleInputRecording };
   tracks: TrackListDocument;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { resolveImage } from '../../imageResources';
 /** Current-definition gear instance editor. Template editing remains a separate project-library action. */
 import { EaButton, EaDialog, EaDialogActions } from '../../../design-system/index';
@@ -14,6 +15,8 @@ import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import { getGameQualityName } from '../../gameText';
 import { qualityColors } from '../../gameColors';
 import ArmoryLevelSlot from './ArmoryLevelSlot.vue';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const props = defineProps<{
   visible: boolean;
@@ -143,7 +146,13 @@ function maxOut(): void {
 
       <template v-if="isArtificable" #footer>
         <EaDialogActions>
-          <EaButton variant="primary" size="sm" type="button" @click="maxOut">
+          <EaButton
+            variant="primary"
+            size="sm"
+            type="button"
+            :disabled="scenarioReadOnly"
+            @click="maxOut"
+          >
             {{ t('common.max') }}
           </EaButton>
         </EaDialogActions>

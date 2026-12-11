@@ -160,8 +160,6 @@
     "title": "选择重置范围",
     "currentKeepLoadout": "重置当前方案并保留配装",
     "currentKeepLoadoutDescription": "清空当前方案的时间轴与战斗设置，保留干员、武器和装备。",
-    "currentKeepInheritance": "重置当前方案并保留继承关系",
-    "currentKeepInheritanceDescription": "清空继承边界之后的技能和标记，保留继承的历史、战斗设置和配装。",
     "current": "重置当前方案",
     "currentDescription": "清空当前方案的全部内容，其他方案不受影响。",
     "all": "重置全部方案",
@@ -2532,10 +2530,7 @@
     "addSimulationEndline": "添加模拟终止线",
     "removeSimulationEndline": "移除模拟终止线",
     "addSwitchEvent": "在此处切人...",
-    "cycleBoundary": "循环分界线",
-    "createInheritedScenario": "继承资源并生成新方案",
-    "inheritedScenarioCreated": "已继承资源并生成新方案",
-    "inheritedScenarioFailed": "生成继承方案失败"
+    "cycleBoundary": "循环分界线"
   },
   "connection": {
     "connect": "连线",
@@ -2869,6 +2864,7 @@
       "unknown": "未知敌人",
       "clickToChange": "点击更换敌人",
       "dialogTitle": "选择敌人",
+      "viewStats": "查看属性",
       "editStats": "自定义属性",
       "editStatsTitle": "自定义敌人属性",
       "searchPlaceholder": "搜索敌人...",

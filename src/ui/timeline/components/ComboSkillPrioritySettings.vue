@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaButton } from '@/design-system';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import OperatorAvatar from '../../components/OperatorAvatar.vue';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 const props = defineProps<{
   enabled: boolean;
-  readOnly?: boolean;
   operators: readonly { id: string | null; name: string; avatar: string | null }[];
 }>();
 const emit = defineEmits<{
@@ -30,11 +32,11 @@ function cancel(): void {
   draft.value = null;
   draggedId.value = null;
 }
-watch(() => [props.operators, props.enabled, props.readOnly], cancel);
+watch(() => [props.operators, props.enabled, scenarioReadOnly.value], cancel);
 onBeforeUnmount(cancel);
 
 function begin(event: PointerEvent, id: string | null): void {
-  if (event.button !== 0 || !event.isPrimary || props.readOnly || id === null) return;
+  if (event.button !== 0 || !event.isPrimary || scenarioReadOnly.value || id === null) return;
   event.preventDefault();
   capture = (event.currentTarget as HTMLElement).parentElement;
   if (!capture) return;
@@ -80,7 +82,7 @@ function finish(event: PointerEvent): void {
 }
 
 function keyboardMove(event: KeyboardEvent, index: number): void {
-  if (props.readOnly || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  if (scenarioReadOnly.value || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
   const next = index + (event.key === 'ArrowLeft' ? -1 : 1);
   if (!items.value[next]?.id) return;
   event.preventDefault();
@@ -98,7 +100,7 @@ function keyboardMove(event: KeyboardEvent, index: number): void {
     <EaButton
       class="header-more-check-row header-more-tool-row"
       :aria-pressed="enabled"
-      :disabled="readOnly"
+      :disabled="scenarioReadOnly"
       @click="emit('toggle')"
     >
       <svg
@@ -146,7 +148,7 @@ function keyboardMove(event: KeyboardEvent, index: number): void {
         class="combo-priority__operator"
         :class="{ dragging: draggedId === operator.id && operator.id !== null }"
         :data-priority-index="index"
-        :disabled="readOnly || operator.id === null"
+        :disabled="scenarioReadOnly || operator.id === null"
         :title="operator.name"
         :aria-label="operator.name"
         @pointerdown="begin($event, operator.id)"

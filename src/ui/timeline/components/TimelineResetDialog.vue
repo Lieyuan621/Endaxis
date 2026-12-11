@@ -13,7 +13,6 @@ const props = withDefaults(
   defineProps<{
     modelValue: boolean;
     lockScroll?: boolean;
-    inherited?: boolean;
   }>(),
   { lockScroll: true },
 );
@@ -41,12 +40,8 @@ const options = computed(() => [
   {
     mode: 'currentKeepLoadout' as const,
     icon: 'loadout',
-    title: t(props.inherited ? 'reset.currentKeepInheritance' : 'reset.currentKeepLoadout'),
-    description: t(
-      props.inherited
-        ? 'reset.currentKeepInheritanceDescription'
-        : 'reset.currentKeepLoadoutDescription',
-    ),
+    title: t('reset.currentKeepLoadout'),
+    description: t('reset.currentKeepLoadoutDescription'),
   },
   {
     mode: 'current' as const,

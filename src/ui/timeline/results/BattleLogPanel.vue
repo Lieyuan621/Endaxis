@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
@@ -362,21 +363,15 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
 <template>
   <section class="simlog-panel">
     <slot name="status" />
-    <header class="simlog-panel-header">
-      <div class="header-main-row">
-        <div class="header-title">
-          <span class="header-icon-bar" />
-          <strong>{{ $t('timeline.activityBar.battleLog') }}</strong>
-        </div>
-        <div class="header-actions">
-          <span v-if="dirty" class="simlog-dirty">{{ $t('battleLog.dirtyHint') }}</span>
-          <EaButton size="sm" type="button" @click="refresh">
-            {{ $t('battleLog.refresh') }}
-          </EaButton>
-        </div>
-      </div>
-      <div class="header-divider" />
-    </header>
+    <TimelinePanelHeader class="inset-header">
+      {{ $t('timeline.activityBar.battleLog') }}
+      <template #actions
+        ><span v-if="dirty" class="simlog-dirty">{{ $t('battleLog.dirtyHint') }}</span>
+        <EaButton size="sm" type="button" @click="refresh">
+          {{ $t('battleLog.refresh') }}
+        </EaButton></template
+      >
+    </TimelinePanelHeader>
 
     <div class="simlog-filters simlog-block">
       <div class="simlog-filter-top">
@@ -618,35 +613,8 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
   background: var(--ea-workbench-panel, #252525);
   color: var(--ea-fg, #f0f0f0);
 }
-.simlog-panel-header {
-  flex: none;
-  padding: 15px 15px 0;
-}
-.header-main-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.header-title,
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.header-title strong {
-  font-size: 18px;
-}
-.header-icon-bar {
-  width: 4px;
-  height: 18px;
-  background: var(--ea-gold);
-}
-.header-divider {
-  height: 2px;
-  margin-top: 3px;
-  background: linear-gradient(90deg, var(--ea-gold), transparent);
-  opacity: 0.3;
+.inset-header {
+  margin: var(--ea-space-4) var(--ea-space-4) 0;
 }
 .simlog-dirty {
   padding: 1px 6px;

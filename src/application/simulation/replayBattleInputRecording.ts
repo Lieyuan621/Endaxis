@@ -64,17 +64,28 @@ export function replayBattleInputRecording(
   offsetFrames = 0,
   options: BattleInputReplayOptions = {},
 ) {
-  const requested = options.fromFrame ?? 0;
-  if (!Number.isSafeInteger(requested) || requested < 0)
+  if (!Number.isSafeInteger(offsetFrames) || Math.abs(offsetFrames) > MAX_BATTLE_DURATION_FRAMES)
+    throw new RangeError('录制偏移超出时间轴范围');
+  const endFrame = options.endFrame ?? scenario.battle.durationFrames;
+  assertScenarioSimulationEndFrame(scenario, endFrame);
+  const fromFrame = options.fromFrame ?? 0;
+  if (
+    !Number.isSafeInteger(fromFrame) ||
+    fromFrame < 0 ||
+    fromFrame > scenario.battle.durationFrames + 1
+  )
     throw new RangeError('重推起点超出时间轴范围');
-  const fromFrame = Math.max(requested, scenario.inheritance?.frame ?? 0);
-  const request = { ...options, fromFrame };
   const samples = projectBattleInputFrames(recording, COMBAT_FRAMES_PER_SECOND);
   const jumpFrames = new Set(
     samples.filter(sample => sample.jumpPressed).map(sample => sample.frame + offsetFrames),
   );
   const run = (document: ScenarioDocument, pass: ReplayPass) =>
-    runRecording(service, document, { recording, samples, offsetFrames }, request, pass);
+    runRecording(
+      service,
+      document,
+      { recording, samples, offsetFrames, fromFrame, endFrame },
+      pass,
+    );
   const plungeAnchors = new Map<string, number>();
   const probeCastIds = new Set<string>();
   if (fromFrame > 0) {
@@ -142,28 +153,18 @@ function runRecording(
     recording,
     samples,
     offsetFrames,
+    fromFrame,
+    endFrame,
   }: {
     recording: BattleInputRecording;
     samples: readonly BattleInputFrame[];
     offsetFrames: number;
+    fromFrame: number;
+    endFrame: number;
   },
-  options: BattleInputReplayOptions,
   { consumed = [], pairedJumps, probe }: ReplayPass,
 ) {
-  if (!Number.isSafeInteger(offsetFrames) || Math.abs(offsetFrames) > MAX_BATTLE_DURATION_FRAMES)
-    throw new RangeError('录制偏移超出时间轴范围');
-  const endFrame = options.endFrame ?? scenario.battle.durationFrames;
-  assertScenarioSimulationEndFrame(scenario, endFrame);
-  const fromFrame = options.fromFrame ?? 0;
-  if (
-    !Number.isSafeInteger(fromFrame) ||
-    fromFrame < 0 ||
-    fromFrame > scenario.battle.durationFrames + 1
-  )
-    throw new RangeError('重推起点超出时间轴范围');
-  // 继承方案已包含冻结的历史输入；本次从头执行这些输入，恢复分界帧的战斗状态。
-  const { inheritance, ...sessionScenario } = scenario;
-  const plan = service.compileInputSchedule(sessionScenario);
+  const plan = service.compileInputSchedule(scenario);
   const frames = new Map<number, ScheduledCombatFrameInput>(
     plan.inputs.map(input => [input.frame, input]),
   );
@@ -240,7 +241,6 @@ function runRecording(
     }
     if (sample.sampleIndex === null) continue;
     if (
-      frame >= Math.max(0, inheritance?.frame ?? 0) &&
       sample.jumpPressed &&
       (!probeFrames || probeFrames.has(frame)) &&
       !pairedJumps?.has(frame) &&
@@ -327,7 +327,7 @@ function runRecording(
   }
   const inputs = [...frames.values()].sort((a, b) => a.frame - b.frame);
   const firstFrame = Math.min(resolveScenarioInitialFrame(scenario), inputs[0]?.frame ?? 0);
-  const session = service.createInputCombatSession(sessionScenario, firstFrame, endFrame);
+  const session = service.createInputCombatSession(scenario, firstFrame, endFrame);
   const schedule = new CombatInputSchedule(session, inputs, plan.groups, plan.customSkillPrograms);
   if (fromFrame > firstFrame)
     schedule.advanceToFrame(Math.min(endFrame, fromFrame - 1), probe ? 'airAttackProbe' : true);

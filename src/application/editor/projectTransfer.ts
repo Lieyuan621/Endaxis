@@ -58,30 +58,12 @@ export function appendProjectScenarios(
 ): EndaxisProjectDocument {
   const incoming = structuredClone(selectProjectExportScope(source, { scenarioIds }));
   const used = new Set(target.scenarios.map(scenario => scenario.id));
-  const ids = new Map<string, string>();
-  // 来源未选中的继承父方案也分配隔离身份，避免误指向目标项目里碰巧同 ID 的方案。
-  const remap = (id: string) => {
-    let mapped = ids.get(id);
-    if (mapped !== undefined) return mapped;
-    mapped = allocateId();
-    if (used.has(mapped)) throw new Error('Duplicate imported scenario ID');
-    used.add(mapped);
-    ids.set(id, mapped);
-    return mapped;
-  };
-  for (const scenario of incoming.scenarios) remap(scenario.id);
-  const scenarios = incoming.scenarios.map(scenario => ({
-    ...scenario,
-    id: remap(scenario.id),
-    ...(scenario.inheritance
-      ? {
-          inheritance: {
-            ...scenario.inheritance,
-            sourceScenarioId: remap(scenario.inheritance.sourceScenarioId),
-          },
-        }
-      : {}),
-  }));
+  const scenarios = incoming.scenarios.map(scenario => {
+    const id = allocateId();
+    if (used.has(id)) throw new Error('Duplicate imported scenario ID');
+    used.add(id);
+    return { ...scenario, id };
+  });
   return {
     ...target,
     scenarios: [...target.scenarios, ...scenarios],

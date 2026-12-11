@@ -10,25 +10,6 @@ import {
 } from './timelineGeometry';
 
 describe('timeline geometry', () => {
-  it.each([600, -60])(
-    'collapses inherited history ending at frame %i without changing frame identity',
-    boundary => {
-      for (const expanded of [true, false]) {
-        for (const frame of [-150, -75, boundary, boundary + 30, 900]) {
-          const px = frameToTimelinePx(frame, 150, 2, expanded, boundary);
-          expect(timelinePxToExactFrame(px, 150, 2, expanded, boundary)).toBeCloseTo(frame);
-        }
-      }
-      expect(frameToTimelinePx(boundary, 150, 2, false, boundary)).toBe(18);
-      expect(frameToTimelinePx(boundary + 30, 150, 2, false, boundary)).toBe(78);
-      const start = frameToTimelinePx(boundary - 30, 150, 2, false, boundary);
-      const end = frameToTimelinePx(boundary + 30, 150, 2, false, boundary);
-      expect(start).toBe(-42);
-      expect(end - start).toBe(120);
-      expect(timelineTotalWidth(150, 900, 2, false, boundary)).toBe(18 + (900 - boundary) * 2);
-    },
-  );
-
   it('moves hidden history outside the visible interval without squeezing its contents', () => {
     expect(frameToTimelinePx(-150, 150, 2, false)).toBe(18 - 300);
     expect(frameToTimelinePx(-75, 150, 2, false)).toBe(18 - 150);
@@ -44,13 +25,6 @@ describe('timeline geometry', () => {
     expect(frameToCondensedTimelinePx(-75, 150, 2, false)).toBe(9);
     expect(frameToCondensedTimelinePx(0, 150, 2, false)).toBe(COLLAPSED_PREP_WIDTH_PX);
     expect(frameToCondensedTimelinePx(30, 150, 2, false)).toBe(COLLAPSED_PREP_WIDTH_PX + 60);
-  });
-
-  it('condenses inherited history up to its configured boundary', () => {
-    expect(frameToCondensedTimelinePx(-150, 150, 2, false, 600)).toBe(0);
-    expect(frameToCondensedTimelinePx(225, 150, 2, false, 600)).toBe(9);
-    expect(frameToCondensedTimelinePx(600, 150, 2, false, 600)).toBe(18);
-    expect(frameToCondensedTimelinePx(630, 150, 2, false, 600)).toBe(78);
   });
 
   it('keeps fractional frames available until callers perform snapping', () => {

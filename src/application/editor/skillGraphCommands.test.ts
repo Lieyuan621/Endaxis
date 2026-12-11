@@ -227,14 +227,6 @@ it('非法回边和删除被引用节点均不能进入历史', () => {
   }
 });
 
-it('复用场景继承边界，禁止通过编辑图改变冻结的历史输入', () => {
-  const { scenario, command } = fixture();
-  const session = createScenarioEditorSession(scenario, 50, { inputBeforeFrame: 30 });
-  expect(() => session.commit('edit-history', command)).toThrow();
-  expect(session.snapshot.scenario).toBe(scenario);
-  expect(session.canUndo).toBe(false);
-});
-
 it('无改动不创建覆盖，不增加撤销记录', () => {
   const { scenario, repository } = fixture();
   const session = createScenarioEditorSession(scenario);
@@ -375,9 +367,9 @@ it('完整保存拒绝错误技能身份、非法参数、过期快照，失败�
   expect(session.canUndo).toBe(false);
 });
 
-it('完整保存复用冻结输入约束，同内容定义不创建无意义覆盖', () => {
+it('完整保存同内容定义不创建覆盖', () => {
   const { scenario, repository, definition } = fixture();
-  const session = createScenarioEditorSession(scenario, 50, { inputBeforeFrame: 30 });
+  const session = createScenarioEditorSession(scenario);
   expect(
     session.commit(
       'noop',
@@ -391,20 +383,6 @@ it('完整保存复用冻结输入约束，同内容定义不创建无意义覆�
       ),
     ),
   ).toBe(false);
-  expect(() =>
-    session.commit(
-      'edit-history',
-      replaceSkillCastDefinition(
-        repository,
-        'first',
-        {
-          ...definition,
-          timelineBlockFrames: 40,
-        },
-        definition,
-      ),
-    ),
-  ).toThrow();
   expect(session.snapshot.scenario).toBe(scenario);
   expect(session.canUndo).toBe(false);
 });

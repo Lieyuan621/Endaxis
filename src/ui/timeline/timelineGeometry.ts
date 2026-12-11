@@ -11,12 +11,10 @@ export function frameToTimelinePx(
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
 ): number {
-  const length = prepFrames + prepEndFrame;
-  if (prepExpanded || length <= 0) return (frame + prepFrames) * pxPerFrame;
+  if (prepExpanded || prepFrames <= 0) return (frame + prepFrames) * pxPerFrame;
   // 折叠是裁掉历史视野，不是压缩历史时间；跨边界的持续效果仍保持原比例。
-  return COLLAPSED_PREP_WIDTH_PX + (frame - prepEndFrame) * pxPerFrame;
+  return COLLAPSED_PREP_WIDTH_PX + frame * pxPerFrame;
 }
 
 /**
@@ -30,14 +28,12 @@ export function frameToCondensedTimelinePx(
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
 ): number {
-  const prepLength = prepFrames + prepEndFrame;
-  if (prepExpanded || prepLength <= 0) return (frame + prepFrames) * pxPerFrame;
-  if (frame <= prepEndFrame) {
-    return ((frame + prepFrames) / prepLength) * COLLAPSED_PREP_WIDTH_PX;
+  if (prepExpanded || prepFrames <= 0) return (frame + prepFrames) * pxPerFrame;
+  if (frame <= 0) {
+    return ((frame + prepFrames) / prepFrames) * COLLAPSED_PREP_WIDTH_PX;
   }
-  return COLLAPSED_PREP_WIDTH_PX + (frame - prepEndFrame) * pxPerFrame;
+  return COLLAPSED_PREP_WIDTH_PX + frame * pxPerFrame;
 }
 
 export function timelinePxToExactFrame(
@@ -45,12 +41,10 @@ export function timelinePxToExactFrame(
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
 ): number {
   if (!(pxPerFrame > 0)) throw new RangeError('pxPerFrame must be positive');
-  const length = prepFrames + prepEndFrame;
-  if (prepExpanded || length <= 0) return px / pxPerFrame - prepFrames;
-  return prepEndFrame + (px - COLLAPSED_PREP_WIDTH_PX) / pxPerFrame;
+  if (prepExpanded || prepFrames <= 0) return px / pxPerFrame - prepFrames;
+  return (px - COLLAPSED_PREP_WIDTH_PX) / pxPerFrame;
 }
 
 export function timelinePxToFrame(
@@ -58,9 +52,8 @@ export function timelinePxToFrame(
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
 ): number {
-  return Math.round(timelinePxToExactFrame(px, prepFrames, pxPerFrame, prepExpanded, prepEndFrame));
+  return Math.round(timelinePxToExactFrame(px, prepFrames, pxPerFrame, prepExpanded));
 }
 
 export function timelineTotalWidth(
@@ -68,9 +61,8 @@ export function timelineTotalWidth(
   durationFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
 ): number {
-  return frameToTimelinePx(durationFrames, prepFrames, pxPerFrame, prepExpanded, prepEndFrame);
+  return frameToTimelinePx(durationFrames, prepFrames, pxPerFrame, prepExpanded);
 }
 
 export interface TimelineCursorGuidePosition {
@@ -91,22 +83,12 @@ export function resolveTimelineCursorGuidePosition(
   durationFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
 ): TimelineCursorGuidePosition {
-  const width = timelineTotalWidth(
-    prepFrames,
-    durationFrames,
-    pxPerFrame,
-    prepExpanded,
-    prepEndFrame,
-  );
+  const width = timelineTotalWidth(prepFrames, durationFrames, pxPerFrame, prepExpanded);
   const leftPx = Math.max(0, Math.min(width, pointerPx));
   const sampleFrame = Math.max(
     -prepFrames,
-    Math.min(
-      durationFrames,
-      timelinePxToFrame(leftPx, prepFrames, pxPerFrame, prepExpanded, prepEndFrame),
-    ),
+    Math.min(durationFrames, timelinePxToFrame(leftPx, prepFrames, pxPerFrame, prepExpanded)),
   );
   return { leftPx, sampleFrame };
 }

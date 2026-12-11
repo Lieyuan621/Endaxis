@@ -31,7 +31,6 @@ const props = defineProps<{
   hiddenIcons?: ReadonlySet<PositionedDisplayBuffTimelineSegment>;
   prepFrames: number;
   pxPerFrame: number;
-  prepEndFrame?: number;
 
   prepExpanded: boolean;
   placement?: 'upper' | 'lower';
@@ -175,14 +174,12 @@ const visibleSegments = computed(() => {
       props.prepFrames,
       props.pxPerFrame,
       props.prepExpanded,
-      props.prepEndFrame,
     );
     const right = frameToTimelinePx(
       segment.durationEndFrame ?? segment.endFrame,
       props.prepFrames,
       props.pxPerFrame,
       props.prepExpanded,
-      props.prepEndFrame,
     );
     return right >= visibleLeftPx && left <= visibleRightPx;
   });
@@ -196,14 +193,12 @@ const items = computed(() =>
       props.prepFrames,
       props.pxPerFrame,
       props.prepExpanded,
-      props.prepEndFrame,
     );
     const right = frameToTimelinePx(
       segment.durationEndFrame ?? segment.endFrame,
       props.prepFrames,
       props.pxPerFrame,
       props.prepExpanded,
-      props.prepEndFrame,
     );
     return {
       ...segment,
@@ -212,14 +207,7 @@ const items = computed(() =>
         segment,
         presentation.title,
         left + (props.hiddenIcons?.has(segment) ? iconSize.value : 0),
-        frame =>
-          frameToTimelinePx(
-            frame,
-            props.prepFrames,
-            props.pxPerFrame,
-            props.prepExpanded,
-            props.prepEndFrame,
-          ),
+        frame => frameToTimelinePx(frame, props.prepFrames, props.pxPerFrame, props.prepExpanded),
         { t, te },
       ),
       ...colors.value.get(segment)!,

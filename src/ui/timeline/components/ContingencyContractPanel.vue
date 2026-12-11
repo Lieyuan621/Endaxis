@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { publicAssetUrl } from '../../../utils/publicAssetUrl';
 import { resolveImage } from '../../imageResources';
 import { EaTooltip } from '@/design-system';
@@ -20,10 +21,11 @@ import {
   type ContingencyContractTagPresentation,
 } from '../../../data/contingencyContract/contingencyContractCatalog';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 const props = defineProps<{
   selectedTagIds: readonly number[];
   locale: string;
-  readOnly?: boolean;
   season: number;
   selections: readonly MechanicSelectionDocument[];
 }>();
@@ -73,7 +75,7 @@ const selectedTags = computed(() =>
   contingencyContractTags.filter(tag => selected.value.has(tag.tagId)).map(effectiveTag),
 );
 function updateVariable(tagId: number, key: string, value: number | undefined): void {
-  if (props.readOnly || value === undefined || !Number.isFinite(value)) return;
+  if (scenarioReadOnly.value || value === undefined || !Number.isFinite(value)) return;
   emit('setInitialVariable', tagId, key, value);
 }
 const selectedScore = computed(() => selectedTags.value.reduce((sum, tag) => sum + tag.score, 0));
@@ -338,7 +340,7 @@ function description(tag: ContingencyContractTagPresentation): string {
                       }"
                       @click="toggle(cell.tag)"
                       @contextmenu.prevent
-                      :disabled="readOnly"
+                      :disabled="scenarioReadOnly"
                       :pressed="selected.has(cell.tag.tagId)"
                     >
                       <svg
@@ -383,7 +385,7 @@ function description(tag: ContingencyContractTagPresentation): string {
                     controls-position="right"
                     :aria-label="field.key"
                     :model-value="effectiveTag(cell.tag).blackboard[field.key]"
-                    :disabled="readOnly"
+                    :disabled="scenarioReadOnly"
                     :min="field.min"
                     :max="field.max"
                     :step="field.integer ? 1 : 0.01"
@@ -396,7 +398,7 @@ function description(tag: ContingencyContractTagPresentation): string {
                 <EaButton
                   class="cc-menu-item"
                   size="sm"
-                  :disabled="readOnly || !hasOverrides(cell.tag.tagId)"
+                  :disabled="scenarioReadOnly || !hasOverrides(cell.tag.tagId)"
                   @click="emit('clearInitialVariables', cell.tag.tagId)"
                   >{{ t('contingencyContract.clearInitialVariables') }}</EaButton
                 >
@@ -416,14 +418,13 @@ function description(tag: ContingencyContractTagPresentation): string {
           <ContractShareControls
             :season="season"
             :selected-tag-ids="selectedTagIds"
-            :read-only="readOnly"
             @import="(ids, resetIds) => emit('setSelectedTagIds', ids, resetIds)"
           />
           <EaButton
             size="sm"
             type="button"
             class="cc-clear-btn"
-            :disabled="readOnly || selectedTags.length === 0"
+            :disabled="scenarioReadOnly || selectedTags.length === 0"
             @click="
               emit(
                 'setSelectedTagIds',
@@ -456,7 +457,7 @@ function description(tag: ContingencyContractTagPresentation): string {
               :title="t('contingencyContract.remove')"
               :aria-label="t('contingencyContract.remove')"
               @click="remove(tag.tagId)"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
             >
               <EaDeleteIcon />
             </EaButton>

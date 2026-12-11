@@ -176,7 +176,7 @@ describe('录制操作与手排共用战斗', () => {
       replayBattleInputRecording(service, scenario, recording('mouse', 0, 500000), -4).skills[0],
     ).toMatchObject({ frame: 0, pressIndex: 0 });
   });
-  it('继承方案从保留的历史技能中恢复普攻连段，导入不会重复生成历史动作', () => {
+  it('从指定帧重推时延续已有普攻连段，不重复生成此前的动作', () => {
     const scenario = scene([perlica]);
     const input = commands([
       { timeUs: 0, press: ['Button0'] },
@@ -192,10 +192,9 @@ describe('录制操作与手排共用战斗', () => {
       gameDataRepository,
       () => 'history',
     );
-    history.inheritance = { frame: 10, sourceScenarioId: 'parent' };
     const prepared = prepareRecordedInputInference(history, input, {
       offsetFrames: 0,
-      fromFrame: 0,
+      fromFrame: 10,
     });
     const rebuilt = replayBattleInputRecording(
       service,
@@ -211,7 +210,6 @@ describe('录制操作与手排共用战斗', () => {
       allocateMarkerId: () => 'marker',
     });
     expect(written.tracks[0]!.skillCasts.map(c => c.id)).toEqual(['history', 'new']);
-    expect(written.inheritance).toEqual(history.inheritance);
   });
   it('短按指定非主控队员，松手时实际扣费且不切换主控；无法支付时不生成技能', () => {
     const scenario = scene();

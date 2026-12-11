@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { roundHitDamage } from './hitDamageDisplay';
 import { ElIcon } from 'element-plus';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
@@ -37,6 +38,8 @@ import type { OperatorPanelContributionReceipt } from '../../../core/compiler/re
 import type { OperatorAttribute } from '../../../core/game-data/operatorDefinition';
 import type { HitWeaknessBreak } from '../../../core/project/schema';
 import type { EnemyWeaknessBreakOption } from '../../../../packages/game-data-contract/src/enemies';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const damageIndex = ref(0);
 const props = defineProps<{
@@ -1516,6 +1519,7 @@ function onClose(): void {
           <EaThreeStateCheckbox
             v-if="criticalKey !== undefined"
             :model-value="criticalSelection"
+            :disabled="scenarioReadOnly"
             :aria-description="criticalLabel"
             @update:model-value="setCriticalSelection"
           >
@@ -1524,6 +1528,7 @@ function onClose(): void {
           <EaCheckbox
             v-if="weaknessKey !== undefined"
             :model-value="!!weaknessMark"
+            :disabled="scenarioReadOnly"
             @change="setWeaknessSelection"
           >
             {{ labels.breakWeakness }}

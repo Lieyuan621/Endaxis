@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import TimelineInspectorHeader from './TimelineInspectorHeader.vue';
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 /** 连携冷却控制标记的实例级 Inspector。 */
 import { interactionMarkerLabel } from './interactionMarkerLabel';
 import { useI18n } from 'vue-i18n';
@@ -9,7 +10,6 @@ import type { InteractionMarker } from '../../../core/project/scenarioMarkers';
 const props = defineProps<{
   marker: InteractionMarker;
   maximumFrame: number;
-  readOnly?: boolean;
   targetLabel: string;
   title: string;
 }>();
@@ -19,6 +19,7 @@ const emit = defineEmits<{
   remove: [];
 }>();
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n({ useScope: 'global' });
 
 function commitFrame(value: number | undefined): void {
@@ -31,7 +32,7 @@ function commitFrame(value: number | undefined): void {
 
 <template>
   <section class="marker-inspector">
-    <TimelineInspectorHeader class="marker-header">{{ title }}</TimelineInspectorHeader>
+    <TimelinePanelHeader class="marker-header">{{ title }}</TimelinePanelHeader>
 
     <div class="scrollable-content">
       <section class="section-container">
@@ -50,6 +51,7 @@ function commitFrame(value: number | undefined): void {
           <label class="form-group">
             <span>{{ t('timeline.inspector.labels.startFrame') }}</span>
             <EaNumberInput
+              :disabled="scenarioReadOnly"
               size="sm"
               controls-position="right"
               :min="0"
@@ -57,7 +59,6 @@ function commitFrame(value: number | undefined): void {
               :step="1"
               :model-value="marker.frame"
               @change="commitFrame"
-              :disabled="readOnly"
             />
           </label>
           <div class="form-group">
@@ -72,12 +73,12 @@ function commitFrame(value: number | undefined): void {
 
       <section class="section-container danger-section">
         <EaButton
+          :disabled="scenarioReadOnly"
           variant="danger"
           size="sm"
           type="button"
           class="delete-button"
           @click="$emit('remove')"
-          :disabled="readOnly"
         >
           {{ t('timeline.markerContext.deleteMarker') }}
         </EaButton>
@@ -88,7 +89,7 @@ function commitFrame(value: number | undefined): void {
 
 <style scoped>
 .marker-header {
-  margin: var(--ea-space-3) var(--ea-space-3) 0;
+  margin: var(--ea-space-4) var(--ea-space-4) 0;
 }
 
 .marker-inspector {

@@ -16,6 +16,7 @@ export interface WorkspaceGraphHost {
   path: () => readonly (string | number)[];
   owner: () => ActionGraphResourceOwner | undefined;
   skill: () => SkillDefinition | undefined;
+  editable: () => boolean;
   busy: () => boolean;
   changed: () => void;
   undo: () => void;
@@ -34,7 +35,7 @@ export function useWorkspaceGraphEditor(host: WorkspaceGraphHost) {
       label: host.label,
       view: host.view,
       owner: () => host.owner()!,
-      readonly: () => !host.session().history.editable,
+      readonly: () => !host.editable(),
       presentation: () => presentation.value,
       identity: host.identity,
       change: (change, layout) => {
@@ -47,7 +48,7 @@ export function useWorkspaceGraphEditor(host: WorkspaceGraphHost) {
     useSkillGraphEditor({
       view: host.view,
       definition: () => host.skill()!,
-      editable: () => host.session().history.editable,
+      editable: host.editable,
       busy: host.busy,
       label: host.label,
       identity: host.identity,

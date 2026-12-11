@@ -2,7 +2,7 @@ import { operatorOwner } from './scenarioMarkers';
 import { firstScenarioEnemy, levelEnemies } from './level';
 import { skillFixture } from '../../test/skillFixture';
 import { describe, expect, it } from 'vitest';
-import { createEmptyProject, createEmptyScenario } from './createProject';
+import { createEmptyProject } from './createProject';
 import {
   inspectProjectInput,
   parseProjectDocument,
@@ -330,55 +330,6 @@ describe('current project document', () => {
           {
             path: '$.scenarios[0].mechanics.selections[0].parameters.invalid',
             message: 'expected a boolean, finite number, or string',
-          },
-        ]),
-      );
-    }
-  });
-
-  it('persists inheritance time and optional-to-resolve source without a runtime snapshot', () => {
-    const project = createEmptyProject({
-      createdWith: 'test',
-    });
-    const source = project.scenarios[0]!;
-    source.markers.push({ kind: 'cycleBoundary' as const, id: 'boundary:1', frame: 900 });
-    const inherited = createEmptyScenario('scenario:2', 'Inherited');
-    inherited.inheritance = {
-      sourceScenarioId: source.id,
-      frame: 900,
-    };
-    project.scenarios.push(inherited);
-
-    const parsed = parseProjectDocument(serializeProjectDocument(project));
-
-    expect(parsed).toEqual({ ok: true, value: project });
-  });
-
-  it('allows dangling and cyclic navigation sources but rejects invalid inheritance frames', () => {
-    const project = createEmptyProject({
-      createdWith: 'test',
-    });
-    const first = project.scenarios[0]!;
-    first.markers.push({ kind: 'cycleBoundary' as const, id: 'boundary:1', frame: 300 });
-    const second = createEmptyScenario('scenario:2', 'Second');
-    second.markers.push({ kind: 'cycleBoundary' as const, id: 'boundary:2', frame: 600 });
-    first.inheritance = { sourceScenarioId: second.id, frame: 600 };
-    second.inheritance = { sourceScenarioId: first.id, frame: 900 };
-    project.scenarios.push(second);
-
-    expect(validateProjectDocument(project).ok).toBe(true);
-    second.inheritance.sourceScenarioId = 'missing';
-    expect(validateProjectDocument(project).ok).toBe(true);
-    second.inheritance.frame = 0.5;
-    const result = validateProjectDocument(project);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.issues).toEqual(
-        expect.arrayContaining([
-          {
-            path: '$.scenarios[1].inheritance.frame',
-            message: expect.any(String),
           },
         ]),
       );

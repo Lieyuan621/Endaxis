@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 /**
  * 时间轴的实际战斗时间标尺与准备区边界。
  */
@@ -14,12 +15,13 @@ import {
   type OperationKeycapMode,
 } from '../timelineOperationMarkers';
 import { projectTimelineRulerTicks } from '../timelineRulerTicks';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const interactionSession = useInteractionSession();
 
 const MIN_BATTLE_DURATION_FRAMES = PROJECT_FPS * 30;
 
 const props = defineProps<{
-  prepReadOnly?: boolean;
   prepFrames: number;
   durationFrames: number;
   cursorFrame: number;
@@ -30,14 +32,12 @@ const props = defineProps<{
   keycapMode: OperationKeycapMode;
   visibleLeftPx: number;
   visibleWidthPx: number;
-  prepEndFrame?: number;
 
   prepExpanded: boolean;
 }>();
 
 const emit = defineEmits<{
   seek: [frame: number];
-  resizeHistory: [event: PointerEvent];
   setPrepFrames: [frames: number];
   setDurationFrames: [frames: number];
 }>();
@@ -61,17 +61,10 @@ const totalWidth = computed(() =>
     activeDurationFrames.value,
     props.pxPerFrame,
     props.prepExpanded,
-    props.prepEndFrame,
   ),
 );
 const prepWidth = computed(() =>
-  frameToTimelinePx(
-    props.prepEndFrame ?? 0,
-    activePrepFrames.value,
-    props.pxPerFrame,
-    props.prepExpanded,
-    props.prepEndFrame,
-  ),
+  frameToTimelinePx(0, activePrepFrames.value, props.pxPerFrame, props.prepExpanded),
 );
 const ticks = computed(() =>
   projectTimelineRulerTicks({
@@ -83,7 +76,6 @@ const ticks = computed(() =>
     // 父组件每 256px 更新一次可见窗口，缓冲区覆盖窗口边缘的刻度。
     bufferPx: 400,
     prepExpanded: props.prepExpanded,
-    prepEndFrame: props.prepEndFrame,
   }),
 );
 const operationMarkers = computed(() =>
@@ -92,7 +84,6 @@ const operationMarkers = computed(() =>
     activePrepFrames.value,
     props.pxPerFrame,
     props.prepExpanded,
-    props.prepEndFrame,
     props.keycapMode,
   ),
 );
@@ -103,11 +94,7 @@ function snapFrame(frame: number): number {
 }
 
 function beginResize(kind: 'prep' | 'duration', event: PointerEvent): void {
-  if (kind === 'prep' && props.prepReadOnly) {
-    emit('resizeHistory', event);
-    return;
-  }
-  if (event.button !== 0) return;
+  if (scenarioReadOnly.value || event.button !== 0) return;
   if (kind === 'prep' && !props.prepExpanded) return;
   event.preventDefault();
   event.stopPropagation();
@@ -130,7 +117,6 @@ function beginResize(kind: 'prep' | 'duration', event: PointerEvent): void {
               activePrepFrames.value,
               props.pxPerFrame,
               props.prepExpanded,
-              props.prepEndFrame,
             ),
           ),
         ),
@@ -190,13 +176,7 @@ onScopeDispose(() => stopResize?.());
 function seek(event: MouseEvent): void {
   const element = event.currentTarget as HTMLElement;
   const px = event.clientX - element.getBoundingClientRect().left;
-  const actualFrame = timelinePxToFrame(
-    px,
-    props.prepFrames,
-    props.pxPerFrame,
-    props.prepExpanded,
-    props.prepEndFrame,
-  );
+  const actualFrame = timelinePxToFrame(px, props.prepFrames, props.pxPerFrame, props.prepExpanded);
   emit(
     'seek',
     Math.max(-props.prepFrames, Math.min(props.durationFrames, Math.round(actualFrame))),
@@ -205,14 +185,13 @@ function seek(event: MouseEvent): void {
 </script>
 
 <template>
-  <div class="ruler-viewport">
+  <div class="ruler-viewport" :class="{ 'is-read-only': scenarioReadOnly }">
     <div class="ruler-content" :style="{ width: `${totalWidth}px` }" @click="seek">
       <div class="prep-zone" :style="{ width: `${prepWidth}px` }"></div>
       <div
         class="operation-layer"
         :style="{
-          clipPath:
-            !prepExpanded && prepFrames + (prepEndFrame ?? 0) > 0 ? 'inset(0 0 0 18px)' : undefined,
+          clipPath: !prepExpanded && prepFrames > 0 ? 'inset(0 0 0 18px)' : undefined,
         }"
       >
         <span
@@ -246,11 +225,11 @@ function seek(event: MouseEvent): void {
         <span v-if="tick.label" class="tick-label">{{ tick.label }}</span>
       </span>
       <span
-        v-if="prepFrames + (prepEndFrame ?? 0) > 0 && (!prepExpanded || prepWidth >= 28)"
+        v-if="prepFrames > 0 && (!prepExpanded || prepWidth >= 28)"
         class="axis-boundary axis-boundary--prep"
         :class="{ 'is-prep-collapsed': !prepExpanded }"
         :style="{ left: `${prepWidth}px` }"
-        :title="t(prepReadOnly ? 'inheritance.boundary' : 'timelineGrid.prep.setDurationTitle')"
+        :title="t('timelineGrid.prep.setDurationTitle')"
         @pointerdown="beginResize('prep', $event)"
         @click.stop
       ></span>
@@ -267,6 +246,7 @@ function seek(event: MouseEvent): void {
           type="button"
           :title="t('timelineGrid.battle.setDurationTitle')"
           @pointerdown.stop
+          :disabled="scenarioReadOnly"
           @click.stop="openDurationEditor"
         >
           <svg
@@ -310,6 +290,10 @@ function seek(event: MouseEvent): void {
 </template>
 
 <style scoped>
+.is-read-only .axis-boundary {
+  cursor: default;
+}
+
 .ruler-viewport {
   width: 100%;
   height: 60px;
@@ -531,7 +515,10 @@ function seek(event: MouseEvent): void {
   transition: color 0.12s ease;
 }
 
-.axis-boundary--end button:hover {
+.axis-boundary--end button:disabled {
+  cursor: default;
+}
+.axis-boundary--end button:hover:not(:disabled) {
   color: var(--ea-gold);
 }
 

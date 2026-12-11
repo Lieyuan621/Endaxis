@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import TimelineInspectorHeader from './TimelineInspectorHeader.vue';
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 /** 循环线、切入标记与模拟区间端点的实例级 Inspector。 */
 import { useI18n } from 'vue-i18n';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
@@ -23,10 +24,6 @@ const props = defineProps<{
   frame: number;
   minimumFrame: number;
   maximumFrame: number;
-  readOnly?: boolean;
-  /** 历史 Dash 已冻结时，仍可编辑尚未发生的成功声明。 */
-  successReadOnly?: boolean;
-  minimumSuccessDelayFrames?: number;
   trackIndex?: TrackIndex;
   direction?: 'forward' | 'backward';
   dodgeMode?: 'dodge' | 'perfectDodge';
@@ -56,6 +53,7 @@ const emit = defineEmits<{
   remove: [];
 }>();
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n({ useScope: 'global' });
 
 function commitFrame(value: number | undefined): void {
@@ -85,8 +83,7 @@ function commitDodgeMode(value: EaSelectValue | EaSelectValue[]): void {
 
 function commitSuccessDelay(value: number | undefined): void {
   const frames = Number(value);
-  if (Number.isInteger(frames) && frames >= (props.minimumSuccessDelayFrames ?? 0))
-    emit('setSuccessDelayFrames', frames);
+  if (Number.isInteger(frames) && frames >= 0) emit('setSuccessDelayFrames', frames);
 }
 
 function effectDetail(entry: CombatReceiptEntry): string {
@@ -111,11 +108,11 @@ function effectDetail(entry: CombatReceiptEntry): string {
 
 <template>
   <section class="marker-inspector">
-    <TimelineInspectorHeader class="marker-header">{{
+    <TimelinePanelHeader class="marker-header">{{
       t(
         `timeline.markerLabels.${kind === 'dodge' && dodgeMode === 'perfectDodge' ? 'perfectDodge' : kind}`,
       )
-    }}</TimelineInspectorHeader>
+    }}</TimelinePanelHeader>
 
     <div class="scrollable-content">
       <section class="section-container">
@@ -130,6 +127,7 @@ function effectDetail(entry: CombatReceiptEntry): string {
           <label class="form-group">
             <span>{{ t('timeline.inspector.labels.startFrame') }}</span>
             <EaNumberInput
+              :disabled="scenarioReadOnly"
               size="sm"
               controls-position="right"
               :min="minimumFrame"
@@ -137,7 +135,6 @@ function effectDetail(entry: CombatReceiptEntry): string {
               :step="1"
               :model-value="frame"
               @change="commitFrame"
-              :disabled="readOnly"
             />
           </label>
           <div
@@ -153,18 +150,19 @@ function effectDetail(entry: CombatReceiptEntry): string {
           >
             <span>{{ t('timeline.documentMarkerInspector.targetTrack') }}</span>
             <EaSelect
+              :disabled="scenarioReadOnly"
               size="sm"
               :model-value="trackIndex"
               :options="
                 trackOptions.map(option => ({ label: option.label, value: option.trackIndex }))
               "
               @change="commitTrackIndex"
-              :disabled="readOnly"
             />
           </label>
           <label v-if="kind === 'dodge'" class="form-group">
             <span>{{ t('timeline.documentMarkerInspector.direction') }}</span>
             <EaSelect
+              :disabled="scenarioReadOnly"
               size="sm"
               :model-value="direction"
               :options="[
@@ -172,12 +170,12 @@ function effectDetail(entry: CombatReceiptEntry): string {
                 { label: t('timeline.documentMarkerInspector.backward'), value: 'backward' },
               ]"
               @change="commitDirection"
-              :disabled="readOnly"
             />
           </label>
           <label v-if="kind === 'dodge'" class="form-group">
             <span>{{ t('timeline.documentMarkerInspector.dodgeResult') }}</span>
             <EaSelect
+              :disabled="scenarioReadOnly"
               size="sm"
               :model-value="dodgeMode"
               :options="[
@@ -185,7 +183,6 @@ function effectDetail(entry: CombatReceiptEntry): string {
                 { label: t('timeline.markerLabels.perfectDodge'), value: 'perfectDodge' },
               ]"
               @change="commitDodgeMode"
-              :disabled="successReadOnly ?? readOnly"
             />
           </label>
           <label
@@ -194,13 +191,13 @@ function effectDetail(entry: CombatReceiptEntry): string {
           >
             <span>{{ t('timeline.documentMarkerInspector.successDelayFrames') }}</span>
             <EaNumberInput
+              :disabled="scenarioReadOnly"
               size="sm"
               controls-position="right"
-              :min="minimumSuccessDelayFrames ?? 0"
+              :min="0"
               :step="1"
               :model-value="successDelayFrames ?? 0"
               @change="commitSuccessDelay"
-              :disabled="successReadOnly ?? readOnly"
             />
           </label>
         </div>
@@ -251,12 +248,12 @@ function effectDetail(entry: CombatReceiptEntry): string {
 
       <section class="section-container danger-section">
         <EaButton
+          :disabled="scenarioReadOnly"
           variant="danger"
           size="sm"
           type="button"
           class="delete-button"
           @click="$emit('remove')"
-          :disabled="readOnly"
         >
           {{ t('timeline.markerContext.deleteMarker') }}
         </EaButton>
@@ -267,7 +264,7 @@ function effectDetail(entry: CombatReceiptEntry): string {
 
 <style scoped>
 .marker-header {
-  margin: var(--ea-space-3) var(--ea-space-3) 0;
+  margin: var(--ea-space-4) var(--ea-space-4) 0;
 }
 
 .marker-inspector {

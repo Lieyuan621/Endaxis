@@ -30,6 +30,7 @@ jobs:
       - run: npm run type-check:browser
       - run: npm run build
       - run: npm run test:browser
+      - run: npm run test:browser:fields
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

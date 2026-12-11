@@ -1,23 +1,23 @@
 import { defineConfig } from '@playwright/test';
+import { browserTestBudgetMs } from './tests/browser/durationReporter';
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:4187';
 
 export default defineConfig({
   testDir: './tests/browser',
   // Component fixtures are served by their dedicated Vite config, not the app preview.
-  testIgnore: '**/field-components.spec.ts',
+  testIgnore: ['**/field-components.spec.ts', '**/timeline-access.spec.ts'],
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  timeout: 60_000,
-  expect: { timeout: 15_000 },
-  reporter: [['list'], ['html', { open: 'never' }]],
+  timeout: browserTestBudgetMs,
+  expect: { timeout: 3_000 },
+  reporter: [['list'], ['html', { open: 'never' }], ['./tests/browser/durationReporter.ts']],
   use: {
     baseURL,
     viewport: { width: 1440, height: 1000 },
     locale: 'zh-CN',
-    trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
   projects: [

@@ -1,4 +1,6 @@
 <script setup>
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+const { scenarioReadOnly } = useTimelineEditorAccess();
 /**
  * Next 时间轴照录旧版视觉规格的技能库卡片展示层。
  * 调用方负责名称、颜色和技能段语义，本组件只维持统一 DOM、尺寸与交互事件。
@@ -26,7 +28,7 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
       role="button"
       tabindex="0"
       :aria-pressed="selected"
-      draggable="true"
+      :draggable="!scenarioReadOnly"
       @dragstart="$emit('dragstart', $event)"
       @click="$emit('select')"
       @keydown.enter.prevent="$emit('select')"
@@ -53,7 +55,7 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
         :key="segment.id"
         class="attack-segment-chip"
         :class="{ 'is-selected': segment.selected, 'is-last': index === segments.length - 1 }"
-        :draggable="!segment.disabled"
+        :draggable="!scenarioReadOnly && !segment.disabled"
         role="button"
         :tabindex="segment.disabled ? -1 : 0"
         :aria-pressed="Boolean(segment.selected)"
@@ -83,8 +85,9 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
   -webkit-user-select: none;
   user-select: none;
 }
-.skill-card,
+.skill-card[draggable='true'],
 .attack-segment-chip[draggable='true'] {
+  cursor: grab;
   -webkit-user-drag: element;
 }
 .skill-card * {
@@ -98,7 +101,7 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 0;
-  cursor: grab;
+  cursor: pointer;
   overflow: hidden;
   box-sizing: border-box;
   transition:
@@ -134,7 +137,7 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
   font-family: 'Roboto Mono', 'Consolas', monospace;
   font-size: 11px;
   line-height: 1;
-  cursor: grab;
+  cursor: pointer;
   box-sizing: border-box;
   min-width: 0;
   transition:

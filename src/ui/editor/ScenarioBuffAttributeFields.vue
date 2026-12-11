@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { resolveImage } from '../imageResources';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaNumberInput } from '@/design-system';
 import type { CombatBuffDefinitionAttributeModifier } from '../../../packages/game-data-contract/src/buffs';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const props = defineProps<{
   modifiers: readonly CombatBuffDefinitionAttributeModifier[];
-  readOnly?: boolean;
   summary?: boolean;
 }>();
 const emit = defineEmits<{
@@ -91,7 +93,7 @@ function formatValue(modifier: CombatBuffDefinitionAttributeModifier) {
   return `${value > 0 && !choice?.reduction ? '+' : ''}${value}${choice?.percentage ? '%' : ''}`;
 }
 function addModifier(choice: ModifierChoice) {
-  if (props.readOnly) return;
+  if (scenarioReadOnly.value) return;
   emit('change', [
     ...props.modifiers,
     { attribute: choice.attribute, slot: choice.slot, value: choice.reduction ? 1 : 0 },
@@ -101,7 +103,7 @@ function updateModifierValue(
   modifier: CombatBuffDefinitionAttributeModifier,
   value: number | undefined,
 ) {
-  if (props.readOnly || value === undefined || !Number.isFinite(value)) return;
+  if (scenarioReadOnly.value || value === undefined || !Number.isFinite(value)) return;
   const choice = choiceFor(modifier);
   if (!choice || typeof modifier.value !== 'number') return;
   if (choice.reduction && value >= 100) return;
@@ -114,7 +116,7 @@ function updateModifierValue(
   );
 }
 function removeModifier(modifier: CombatBuffDefinitionAttributeModifier) {
-  if (!props.readOnly)
+  if (!scenarioReadOnly.value)
     emit(
       'change',
       props.modifiers.filter(item => item !== modifier),
@@ -145,7 +147,7 @@ function removeModifier(modifier: CombatBuffDefinitionAttributeModifier) {
         <div class="stat-block-head">
           <img v-if="group.icon" :src="group.icon" alt="" />
           <span>{{ t(group.nameKey) }}</span>
-          <EaButton size="sm" :disabled="readOnly" @click="addModifier(group)">{{
+          <EaButton size="sm" :disabled="scenarioReadOnly" @click="addModifier(group)">{{
             t('globalConfig.addEntry')
           }}</EaButton>
         </div>
@@ -157,7 +159,7 @@ function removeModifier(modifier: CombatBuffDefinitionAttributeModifier) {
               size="sm"
               controls-position="right"
               :aria-label="`${t(group.nameKey)} ${index + 1}`"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
               :max="group.reduction ? 99.999 : undefined"
               :step="group.percentage ? 0.1 : 1"
               :model-value="displayValue(modifier)"
@@ -168,7 +170,7 @@ function removeModifier(modifier: CombatBuffDefinitionAttributeModifier) {
             <EaButton
               variant="danger"
               size="sm"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
               @click="removeModifier(modifier)"
               >{{ t('common.delete') }}</EaButton
             >
@@ -181,7 +183,7 @@ function removeModifier(modifier: CombatBuffDefinitionAttributeModifier) {
         <EaButton
           variant="danger"
           size="sm"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           @click="removeModifier(modifier)"
           >{{ t('common.delete') }}</EaButton
         >

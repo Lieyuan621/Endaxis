@@ -9,14 +9,12 @@ export interface HideUiPlacementInterval {
 export function filterHideUiPlacementReceipts(
   entries: readonly CombatReceiptEntry[],
   compatibleCastIds: ReadonlySet<string>,
-  inheritedFrame = -Infinity,
 ): readonly CombatReceiptEntry[] {
   return entries.filter(
     entry =>
       entry.event === 'UltimatePresentationChanged' &&
       (typeof entry.data?.sourceCastId !== 'string' ||
-        compatibleCastIds.has(entry.data.sourceCastId) ||
-        entry.frame < inheritedFrame),
+        compatibleCastIds.has(entry.data.sourceCastId)),
   );
 }
 

@@ -26,7 +26,7 @@ export function useProjectFileSession(
   let pendingBrowserSaves = 0;
   const projectFileReader = createProjectFileReader(() => projectSession.snapshot.revision);
   const unsubscribe = projectSession.subscribe(snapshot => {
-    if (options.persistToBrowser) {
+    if (options.persistToBrowser && !projectSession.readOnly) {
       pendingBrowserSaves += 1;
       void saveBrowserProject(snapshot.project).then(
         () => {
@@ -42,7 +42,7 @@ export function useProjectFileSession(
     }
   });
   function exportProjectFile(filename?: string, scope: ExportScenarioScope = 'all') {
-    const project = selectProjectExportScope(projectSession.snapshot.project, scope);
+    const project = selectProjectExportScope(projectSession.viewedProject, scope);
     const content = serializeProjectDocument(project, true);
     const activeScenario = project.scenarios.find(value => value.id === project.activeScenarioId);
     const fileBase = (activeScenario?.name ?? project.activeScenarioId)

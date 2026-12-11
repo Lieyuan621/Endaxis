@@ -60,6 +60,7 @@ import {
 const props = defineProps<{
   assets: readonly WorkspaceAssetSource[];
   initialAsset: string;
+  readOnly?: boolean;
   initialReference?: ReferenceNavigationTarget;
   sharedSources?: readonly CommonDefinitionSource[];
   saveAsset: (request: WorkspaceAssetSave) => void | Promise<void>;
@@ -84,15 +85,17 @@ const draft = computed(() => {
   void revision.value;
   return active.value.session.current;
 });
-const custom = computed(() => active.value.session.history.editable);
-const canCustomize = computed(() => !custom.value && supportsCustomAsset(draft.value.edit));
+const editable = computed(() => !props.readOnly && active.value.session.history.editable);
+const canCustomize = computed(
+  () => !props.readOnly && !editable.value && supportsCustomAsset(draft.value.edit),
+);
 const canUndo = computed(() => {
   void revision.value;
-  return active.value.session.history.canUndo;
+  return editable.value && active.value.session.history.canUndo;
 });
 const canRedo = computed(() => {
   void revision.value;
-  return active.value.session.history.canRedo;
+  return editable.value && active.value.session.history.canRedo;
 });
 const selection = resourceEditorSelection(() => activeView.value);
 const { field } = selection;
@@ -409,6 +412,7 @@ const graphSkill = computed(() =>
     : undefined,
 );
 const graphEditor = useWorkspaceGraphEditor({
+  editable: () => editable.value,
   session: () => {
     void revision.value;
     return active.value.session;
@@ -451,7 +455,7 @@ const graphPanelProps = computed(() => ({
   editor: graphEditor,
   referenceChoices: referenceChoices.value,
   skill: !!graphSkill.value,
-  readonly: !custom.value,
+  readonly: !editable.value,
   resourceKey: `${activeKey.value}:${active.value.asset}`,
   label: selected.value.name,
   identity: selected.value.definitionResource.identity,
@@ -594,6 +598,7 @@ async function customize() {
   activate(key);
 }
 function editOperatorResources(command: OperatorResourceCommand) {
+  if (!editable.value) return;
   try {
     active.value.session.editOperatorResources(command);
     revision.value++;
@@ -609,6 +614,7 @@ function editOperatorResources(command: OperatorResourceCommand) {
   }
 }
 function change(path: readonly (string | number)[], value: unknown) {
+  if (!editable.value) return;
   try {
     active.value.session.change(path, value);
     revision.value++;
@@ -618,6 +624,7 @@ function change(path: readonly (string | number)[], value: unknown) {
   }
 }
 function rename(name: string) {
+  if (!editable.value) return;
   try {
     active.value.session.rename(name);
     revision.value++;
@@ -626,7 +633,7 @@ function rename(name: string) {
   }
 }
 function undo(direction: number) {
-  if (!custom.value || saving.value || !canLeaveGraphFields()) return;
+  if (!editable.value || saving.value || !canLeaveGraphFields()) return;
   if (graphOpen.value && !resourceDiscovery.value.error) graphEditor.cancelConnection();
   if (direction < 0) active.value.session.history.undo();
   else active.value.session.history.redo();
@@ -645,7 +652,7 @@ function onWorkspaceKeydown(event: KeyboardEvent) {
   undo(key === 'y' || event.shiftKey ? 1 : -1);
 }
 async function save() {
-  if (!custom.value || saving.value) return;
+  if (!editable.value || saving.value) return;
   if (!canLeaveGraphFields()) return;
   saving.value = true;
   try {
@@ -729,7 +736,7 @@ browserVisible.value = true;
           <EaButton v-if="canCustomize" size="sm" @click="customize"
             ><WorkspaceIcon name="copy" />{{ tr('integration.customize') }}</EaButton
           >
-          <EaButton v-if="custom" size="sm" :disabled="saving" @click="save"
+          <EaButton v-if="editable" size="sm" :disabled="saving" @click="save"
             ><WorkspaceIcon name="check" />{{ tr('integration.save') }}</EaButton
           >
           <EaCloseButton :label="tr('close')" :disabled="saving" @click="requestClose" />
@@ -832,8 +839,8 @@ browserVisible.value = true;
             </EaButton>
           </div>
           <span class="ap-mode"
-            ><WorkspaceIcon :name="custom ? 'unlock' : 'lock'" :size="12" />{{
-              tr(custom ? 'draft' : 'readonly')
+            ><WorkspaceIcon :name="editable ? 'unlock' : 'lock'" :size="12" />{{
+              tr(editable ? 'draft' : 'readonly')
             }}</span
           >
           <WorkspaceGraphPanels
@@ -901,7 +908,7 @@ browserVisible.value = true;
               v-else
               :edit="draft.edit"
               :name="draft.name"
-              :custom="custom"
+              :custom="editable"
               :resource="selected"
               :resources="resources"
               :page="activeView.page"
@@ -955,7 +962,7 @@ browserVisible.value = true;
                     field === 'baseAttackAtLevelNodes'
                   "
                   :values="draft.edit.definition.baseAttackAtLevelNodes"
-                  :readonly="!custom || saving"
+                  :readonly="!editable || saving"
                   @change="change(fieldPath, $event)"
                 />
                 <DefinitionField
@@ -965,7 +972,7 @@ browserVisible.value = true;
                   :path="fieldPath"
                   :value="selectedValue[field]"
                   :schema="inspectorSchema"
-                  :editable="custom && !saving"
+                  :editable="editable && !saving"
                   :reference-choices="referenceChoices"
                   root
                   @change="change"
@@ -977,12 +984,12 @@ browserVisible.value = true;
                   >{{ tr('integration.assetName')
                   }}<EaInput
                     :model-value="draft.name"
-                    :disabled="!custom || saving"
+                    :disabled="!editable || saving"
                     @change="rename"
                 /></label>
                 <p class="ap-explanation">{{ tr('workspace.selectionHint') }}</p>
               </template>
-              <div v-if="!custom" class="ap-readonly-note">
+              <div v-if="!editable" class="ap-readonly-note">
                 <WorkspaceIcon name="lock" :size="14" />
                 <p>{{ tr(canCustomize ? 'readonlyHelp' : 'integration.readonlyAsset') }}</p>
                 <EaButton v-if="canCustomize" size="sm" @click="customize">{{

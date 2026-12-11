@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useI18n } from 'vue-i18n';
@@ -14,10 +15,11 @@ import {
   replaceContractSeasonSelection,
 } from '../../../data/contingencyContract/shareCode';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 const props = defineProps<{
   season: number;
   selectedTagIds: readonly number[];
-  readOnly?: boolean;
 }>();
 const emit = defineEmits<{
   import: [tagIds: readonly number[], resetParameterTagIds: readonly number[]];
@@ -65,7 +67,7 @@ async function copy(): Promise<void> {
   }
 }
 function importCode(): void {
-  if (props.readOnly || !decoded.value?.ok) return;
+  if (scenarioReadOnly.value || !decoded.value?.ok) return;
   emit(
     'import',
     replaceContractSeasonSelection(props.selectedTagIds, ids.value, decoded.value.tagIds),
@@ -114,15 +116,18 @@ function importCode(): void {
           <div class="cc-share-row">
             <EaInput
               v-model="input"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
               :placeholder="t('contingencyContract.share.placeholder')"
               :aria-label="t('contingencyContract.share.placeholder')"
               @update:model-value="feedback = ''"
               @keyup.enter="importCode"
             />
-            <EaButton variant="primary" :disabled="readOnly || !decoded?.ok" @click="importCode">{{
-              t('contingencyContract.share.import')
-            }}</EaButton>
+            <EaButton
+              variant="primary"
+              :disabled="scenarioReadOnly || !decoded?.ok"
+              @click="importCode"
+              >{{ t('contingencyContract.share.import') }}</EaButton
+            >
           </div>
           <p v-if="input && decoded && !decoded.ok" class="cc-share-error" role="alert">
             {{ t(`contingencyContract.share.errors.${decoded.error}`) }}

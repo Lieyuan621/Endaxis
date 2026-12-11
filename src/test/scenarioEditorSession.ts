@@ -2,7 +2,6 @@ import {
   ActiveScenarioEditorSession,
   ProjectEditorSession,
 } from '../application/editor/projectEditorSession';
-import type { ScenarioEditPolicy } from '../application/editor/scenarioEditConstraints';
 import { createEmptyProject } from '../core/project/createProject';
 import type { ScenarioDocument } from '../core/project/schema';
 
@@ -10,14 +9,11 @@ import type { ScenarioDocument } from '../core/project/schema';
 export function createScenarioEditorSession(
   scenario: ScenarioDocument,
   historyLimit = 50,
-  editPolicy: ScenarioEditPolicy = {},
 ): ActiveScenarioEditorSession {
   const project = {
     ...createEmptyProject({ createdWith: 'test' }),
     scenarios: [scenario],
     activeScenarioId: scenario.id,
   };
-  return new ActiveScenarioEditorSession(
-    new ProjectEditorSession(project, historyLimit, () => editPolicy),
-  );
+  return new ActiveScenarioEditorSession(new ProjectEditorSession(project, { historyLimit }));
 }

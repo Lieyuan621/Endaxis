@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaButton, EaCloseIcon } from '../../../design-system/index';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const props = defineProps<{
   state: 'base' | 'active' | 'empty' | 'locked';
@@ -19,7 +22,7 @@ const emit = defineEmits<{
     :class="`armory-level-slot--${props.state}`"
     :aria-label="label"
     :pressed="state === 'active' ? true : state === 'empty' ? false : undefined"
-    :disabled="state === 'base' || state === 'locked'"
+    :disabled="scenarioReadOnly || state === 'base' || state === 'locked'"
     @click="emit('click')"
   >
     <svg

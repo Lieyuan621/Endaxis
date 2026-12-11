@@ -50,13 +50,15 @@ import {
   type Component,
 } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useTimelineReadOnly } from './useTimelineReadOnly';
+import { provideTimelineEditorAccess } from './timelineEditorAccess';
 import { primaryModifier } from '../keyboard/primaryModifier';
 import {
   ActiveScenarioEditorSession,
   ProjectEditorSession,
+  isScenarioReadOnly,
 } from '../../application/editor/projectEditorSession';
 import { ScenarioEditConstraintError } from '../../application/editor/scenarioEditConstraints';
-import { createInheritedScenario } from '../../application/editor/scenarioInheritance';
 import { replaceSkillCastDefinition } from '../../application/editor/skillGraphCommands';
 import {
   AdaptiveTimelineSimulationService,
@@ -68,7 +70,6 @@ import { WorkerScenarioSimulationService } from '../../application/simulation/wo
 import { ActionExecutionTrace } from '../../core/combat/actions/actionExecutionTrace';
 import type { OperatorPanelContributionReceipt } from '../../core/compiler/resolveOperatorPanel';
 import type { SkillGraphPresentation } from '../../core/project/graphPresentation';
-import { getSkillCastPlacementAnchor } from '../../core/project/skillCastPlacement';
 import { projectPublishedEnemyCurves } from './results/publishedEnemyCurves';
 import {
   projectControlSwitchMarkers,
@@ -158,7 +159,7 @@ import {
 } from './contingencyContractBuffPresentation';
 import TimelineActionBlock from './interaction/TimelineActionBlock.vue';
 import TimelineActionContextMenu from './interaction/TimelineActionContextMenu.vue';
-import TimelineInspectorHeader from './interaction/TimelineInspectorHeader.vue';
+import TimelinePanelHeader from './components/TimelinePanelHeader.vue';
 import TimelineActionInspector from './interaction/TimelineActionInspector.vue';
 import TimelineConnectionContextMenu from './interaction/TimelineConnectionContextMenu.vue';
 import TimelineConnectionLayer from './interaction/TimelineConnectionLayer.vue';
@@ -483,13 +484,11 @@ import { usePublishedSimulationDisplay } from './results/usePublishedSimulationD
 import { useSimulationReceiptSelection } from './results/useSimulationReceiptSelection';
 import {
   addProjectScenario,
-  allocateScenarioId,
   deleteActiveScenario,
   duplicateActiveScenario,
   MAX_PROJECT_SCENARIOS,
   renameActiveScenario,
   resetProjectScenarios,
-  switchProjectScenario,
   type TimelineResetMode,
 } from './scenarioProjectCommands';
 import {
@@ -749,8 +748,7 @@ const {
 } = useTimelineZoom({
   viewport: () => timelineScroll.value,
   prepFrames: () => scenario.value.battle.prepFrames,
-  prepEndFrame: () => scenario.value.inheritance?.frame ?? 0,
-  prepExpanded: () => scenario.value.editor.prepExpanded,
+  prepExpanded: () => prepExpanded.value,
   trackHeaderWidth: TIMELINE_TRACK_HEADER_WIDTH,
   verticalPanEnabled: () => buffLayoutMode.value !== 'compact',
 });
@@ -896,6 +894,11 @@ const selectedItems = computed(() =>
     const item = timelineItems.value.get(key);
     return item ? [item] : [];
   }),
+);
+const canCopySelection = computed(
+  () =>
+    selectedItems.value.length > 0 &&
+    selectedItems.value.every(item => item.ref.kind === 'skill' || item.copy),
 );
 const onlySkillsSelected = computed(
   () =>
@@ -1068,6 +1071,8 @@ const markerContextTarget = ref<{
 const props = defineProps<{
   initialScenario?: ScenarioDocument;
   initialProject?: unknown;
+  readOnly?: boolean;
+  readOnlyScenarioIds?: readonly string[];
   gameDataRepository: ProjectGameDataRepository;
   browserPersistenceEnabled?: boolean;
   browserRestoreError?: string;
@@ -1077,6 +1082,8 @@ const emit = defineEmits<{
   projectChange: [project: EndaxisProjectDocument];
   initialReady: [];
 }>();
+const { access, registerConsoleCommand } = useTimelineReadOnly(props);
+const projectReadOnly = computed(() => access.readOnly);
 const gameDataRepository = props.gameDataRepository;
 const consumables = gameDataRepository.getConsumables();
 const suppliedProject =
@@ -1087,7 +1094,9 @@ if (suppliedProject !== undefined && !suppliedProject.ok)
   throw new Error('临时预览轴未通过项目校验');
 function expandShortPrepInProject(project: EndaxisProjectDocument): EndaxisProjectDocument {
   const scenarios = project.scenarios.map(scenario =>
-    canCollapseTimelinePrep(scenario) ? scenario : setTimelinePrepExpanded(scenario, true),
+    isScenarioReadOnly(access, scenario.id) || canCollapseTimelinePrep(scenario)
+      ? scenario
+      : setTimelinePrepExpanded(scenario, true),
   );
   return scenarios.every((scenario, index) => scenario === project.scenarios[index])
     ? project
@@ -1106,7 +1115,8 @@ if (props.initialScenario !== undefined) {
   initialProject.scenarios = [initialScenario];
 }
 initialProject = expandShortPrepInProject(initialProject);
-const projectSession = new ProjectEditorSession(initialProject);
+const projectSession = new ProjectEditorSession(initialProject, { access });
+registerConsoleCommand(() => projectSession.snapshot.activeScenarioId);
 projectDefinitionLibrary.value = getProjectDefinitionLibrary(initialProject);
 const scenarioSession = new ActiveScenarioEditorSession(projectSession);
 const projectRevision = ref(0);
@@ -1116,9 +1126,13 @@ const projectScenarios = computed(() => {
 });
 const activeProjectScenarioId = computed(() => {
   projectRevision.value;
-  return projectSession.snapshot.project.activeScenarioId;
+  return projectSession.snapshot.activeScenarioId;
 });
-const configurationReadOnly = computed(() => scenario.value.inheritance !== undefined);
+const scenarioReadOnly = computed(() =>
+  projectSession.isScenarioReadOnly(activeProjectScenarioId.value),
+);
+provideTimelineEditorAccess({ projectReadOnly, scenarioReadOnly });
+
 const damageAnalysis = computed(() =>
   projectPublishedTimelineDamageAnalysis(
     publishedSimulation.value,
@@ -1181,10 +1195,15 @@ onMounted(() => {
   }
 });
 const scenario = shallowRef(scenarioSession.snapshot.scenario);
-const hasPrepHistory = computed(
-  () => scenario.value.battle.prepFrames + (scenario.value.inheritance?.frame ?? 0) > 0,
-);
+const hasPrepHistory = computed(() => scenario.value.battle.prepFrames > 0);
 const canCollapsePrep = computed(() => canCollapseTimelinePrep(scenario.value));
+const previewPrepExpanded = ref(new Map<string, boolean>());
+const prepExpanded = computed(() =>
+  scenarioReadOnly.value
+    ? (previewPrepExpanded.value.get(scenario.value.id) ??
+      (!canCollapsePrep.value || scenario.value.editor.prepExpanded))
+    : scenario.value.editor.prepExpanded,
+);
 /** 折叠准备区只保留展开入口；此时不能把新的时间轴输入写进不可见历史。 */
 const minimumEditableInputFrame = computed(() => minimumEditableTimelineInputFrame(scenario.value));
 const timelinePrepPreviewFrames = ref<number | null>(null);
@@ -1192,21 +1211,25 @@ const displayedTimelinePrepFrames = computed(
   () => timelinePrepPreviewFrames.value ?? scenario.value.battle.prepFrames,
 );
 let stopTimelinePrepResize: (() => void) | null = null;
-const canUndo = ref(scenarioSession.canUndo);
-const canRedo = ref(scenarioSession.canRedo);
+const canUndo = computed(() => {
+  void projectRevision.value;
+  return scenarioSession.canUndo;
+});
+const canRedo = computed(() => {
+  void projectRevision.value;
+  return scenarioSession.canRedo;
+});
 const unsubscribeScenarioSession = scenarioSession.subscribe(snapshot => {
   // 复制方案可以保留内部ID；切换、撤销和重做都按方案身份清理，不能靠技能ID变化碰巧清空。
   if (snapshot.scenario.id !== scenario.value.id) resetTransientScenarioUi();
   scenario.value = snapshot.scenario;
-  canUndo.value = scenarioSession.canUndo;
-  canRedo.value = scenarioSession.canRedo;
   timelineSelection.value = reconcileTimelineItems(
     timelineSelection.value,
     collectTimelineItems(snapshot.scenario),
   );
 });
 const unsubscribeProjectSession = projectSession.subscribe(snapshot => {
-  emit('projectChange', snapshot.project);
+  if (!projectReadOnly.value) emit('projectChange', snapshot.project);
   projectRevision.value = snapshot.revision;
   const library = getProjectDefinitionLibrary(snapshot.project);
   if (library === projectDefinitionLibrary.value) return;
@@ -1236,10 +1259,12 @@ function commitScenario(
 }
 
 function requestOpenProject(): void {
+  if (projectReadOnly.value) return;
   projectFileInput.value?.click();
 }
 
 function requestReceiveProject(): void {
+  if (projectReadOnly.value) return;
   showReceiveDialog.value = true;
 }
 
@@ -1257,9 +1282,10 @@ async function receiveProjectCode(code: string): Promise<void> {
 }
 
 async function openProjectFile(file: File, recordingOnly = false): Promise<void> {
+  if (projectReadOnly.value) return;
   try {
     const imported = await projectFileReader.read(signal => readTimelineFile(file, signal));
-    if (imported === null) return;
+    if (imported === null || projectReadOnly.value) return;
     if (imported.kind === 'recording') {
       await importBattleInputRecording(imported.recording, imported.buttonPresses);
     } else if (recordingOnly) {
@@ -1295,13 +1321,15 @@ function isExternalFileDrag(event: DragEvent): boolean {
 function handleExternalProjectDragOver(event: DragEvent): void {
   if (!isExternalFileDrag(event)) return;
   event.preventDefault();
-  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy';
+  if (event.dataTransfer !== null)
+    event.dataTransfer.dropEffect = projectReadOnly.value ? 'none' : 'copy';
 }
 
 function handleExternalProjectDrop(event: DragEvent): void {
   if (!isExternalFileDrag(event)) return;
   event.preventDefault();
   event.stopPropagation();
+  if (projectReadOnly.value) return;
   const file = event.dataTransfer?.files[0];
   if (file === undefined) return;
   if (!/\.(json|png)$/i.test(file.name) && !['application/json', 'image/png'].includes(file.type)) {
@@ -1360,6 +1388,7 @@ function finishProjectImport(selection: ProjectImportSelection | null) {
 onScopeDispose(() => finishProjectImport(null));
 
 async function openProjectContent(content: string): Promise<boolean> {
+  if (projectReadOnly.value) return false;
   let legacy = false;
   try {
     let parsedInput: unknown = content;
@@ -1421,10 +1450,11 @@ async function openProjectContent(content: string): Promise<boolean> {
           pendingProjectImport.value = { project: result.project, resolve };
         }),
     );
-    if (selection === null) return false;
+    if (selection === null || projectReadOnly.value) return false;
     if (projectSession.snapshot.revision !== revision)
       throw new Error(t('projectTransfer.changed'));
-    await acceptOpenedProject(result.project, convertedProject !== undefined, selection);
+    if (!(await acceptOpenedProject(result.project, convertedProject !== undefined, selection)))
+      return false;
     if (
       legacyConversionReport !== null &&
       (legacyConversionReport.issues.length > 0 || legacyConversionReport.fatalIssues.length > 0)
@@ -1491,7 +1521,7 @@ async function acceptOpenedProject(
   project: EndaxisProjectDocument,
   convertedLegacyProject = false,
   selection: ProjectImportSelection = { mode: 'replace', scenarioIds: [] },
-): Promise<void> {
+): Promise<boolean> {
   const preparedProject = expandShortPrepInProject(project);
   if (selection.mode === 'append') {
     const merged = appendProjectScenarios(
@@ -1502,12 +1532,11 @@ async function acceptOpenedProject(
     );
     const checked = openProject(merged, { gameDataRepository });
     if (!checked.ok) throw new Error(projectOpenFailureMessage(checked));
-    resetSimulationPublication();
-    projectSession.commit('importScenarios', () => merged);
-  } else {
-    resetSimulationPublication();
-    projectSession.replaceProject(preparedProject);
+    if (!projectSession.commit('importScenarios', () => merged)) return false;
+  } else if (!projectSession.replaceProject(preparedProject)) {
+    return false;
   }
+  resetSimulationPublication();
   selectedTrack.value = 0;
   clearTimelineSelection();
   timelineClipboard.value = null;
@@ -1521,6 +1550,7 @@ async function acceptOpenedProject(
         ? '旧版本轴已自动转换并打开，请导出为新版项目。原文件未修改。'
         : `已打开项目：${scenarioSession.snapshot.scenario.name}`,
   );
+  return true;
 }
 
 function exportProject(options: { filename: string; scope: ExportScenarioScope }): void {
@@ -1670,7 +1700,7 @@ async function copyProjectCode(options: { scope: ExportScenarioScope }): Promise
 
 async function createProjectShareCode(scope: ExportScenarioScope): Promise<string> {
   const json = serializeProjectDocument(
-    selectProjectExportScope(projectSession.snapshot.project, scope),
+    selectProjectExportScope(projectSession.viewedProject, scope),
   );
   return compressProjectCode(json);
 }
@@ -1700,7 +1730,7 @@ async function exportTimelineLongImage(options: {
     await nextTick();
     const timelineMain = document.querySelector<HTMLElement>('.timeline-main');
     if (timelineMain === null) throw new Error('timeline workspace missing');
-    const prepWidth = timelineFramePx(scenario.value.inheritance?.frame ?? 0);
+    const prepWidth = timelineFramePx(0);
     const filename = imageFilename(options.filename);
     const blob = await captureTimelineLongImage(timelineMain, {
       durationSeconds: options.duration,
@@ -1883,21 +1913,24 @@ function openTrackOperator(trackIndex: TrackIndex, event?: MouseEvent): void {
 }
 
 async function openOperatorDialog(trackIndex?: TrackIndex): Promise<void> {
+  if (scenarioReadOnly.value) return;
   await openAfterGameDataLoad('operators', () => openOperatorDialogNow(trackIndex));
 }
 
 function openLoadoutBuildDialog(trackIndex: TrackIndex): void {
-  if (configurationReadOnly.value || scenario.value.tracks[trackIndex]?.operator == null) return;
+  if (scenario.value.tracks[trackIndex]?.operator == null) return;
   selectTrack(trackIndex);
   activeLoadoutBuildTab.value = 'operator';
   showLoadoutBuildDialog.value = true;
 }
 
 async function openWeaponDialog(trackIndex?: TrackIndex): Promise<void> {
+  if (scenarioReadOnly.value) return;
   await openAfterGameDataLoad('weapons', () => openWeaponDialogNow(trackIndex));
 }
 
 async function openGearDialog(trackIndex?: TrackIndex, slot?: TrackGearSlot): Promise<void> {
+  if (scenarioReadOnly.value) return;
   await openAfterGameDataLoad('gears', () => openGearDialogNow(trackIndex, slot));
 }
 const monitoredEnemyId = ref(firstScenarioEnemy(scenario.value).id);
@@ -2799,8 +2832,9 @@ function saveWorkspaceAsset(request: WorkspaceAssetSave): void {
 }
 
 function openSkillGraphEditor(): void {
+  if (scenarioReadOnly.value) return;
   const selected = selectedCastModel.value;
-  if (selected?.currentDefinition == null || isHistoricalSkillInput(selected.cast.id)) return;
+  if (selected?.currentDefinition == null) return;
   skillGraphEditorTarget.value = {
     custom: selected.cast.customDefinition !== undefined,
     operatorSlug: selected.operator?.slug,
@@ -3058,6 +3092,7 @@ const {
   discard: discardItemMove,
   consumeClick: consumeItemClick,
 } = useTimelineItemMove({
+  readOnly: scenarioReadOnly,
   scenario,
   items: timelineItems,
   selection: itemSelection,
@@ -3075,8 +3110,7 @@ const {
       x - left - TIMELINE_TRACK_HEADER_WIDTH,
       scenario.value.battle.prepFrames,
       pxPerFrame.value,
-      scenario.value.editor.prepExpanded,
-      scenario.value.inheritance?.frame ?? 0,
+      prepExpanded.value,
     );
   },
   commit: commitScenario,
@@ -3204,11 +3238,7 @@ const publishedTimeDilationBands = computed(() => {
   );
 });
 const hideUiPlacementReceipts = computed(() =>
-  filterHideUiPlacementReceipts(
-    publishedReceiptEntries.value,
-    compatibleSkillCastReceiptIds.value,
-    scenario.value.inheritance?.frame ?? -Infinity,
-  ),
+  filterHideUiPlacementReceipts(publishedReceiptEntries.value, compatibleSkillCastReceiptIds.value),
 );
 function hideUiPlacementIntervals(excluded: ReadonlySet<string> = new Set()) {
   return projectHideUiPlacementIntervals(hideUiPlacementReceipts.value, excluded);
@@ -3284,22 +3314,13 @@ const timelineWidth = computed(() =>
     displayedTimelinePrepFrames.value,
     scenario.value.battle.durationFrames,
     pxPerFrame.value,
-    scenario.value.editor.prepExpanded,
-    scenario.value.inheritance?.frame ?? 0,
+    prepExpanded.value,
   ),
 );
 function timelineFramePx(frame: number, prepFrames = scenario.value.battle.prepFrames): number {
-  return frameToTimelinePx(
-    frame,
-    prepFrames,
-    pxPerFrame.value,
-    scenario.value.editor.prepExpanded,
-    scenario.value.inheritance?.frame ?? 0,
-  );
+  return frameToTimelinePx(frame, prepFrames, pxPerFrame.value, prepExpanded.value);
 }
-const displayedPrepWidthPx = computed(() =>
-  timelineFramePx(scenario.value.inheritance?.frame ?? 0, displayedTimelinePrepFrames.value),
-);
+const displayedPrepWidthPx = computed(() => timelineFramePx(0, displayedTimelinePrepFrames.value));
 const prepToggleLeftPx = computed(
   () =>
     TIMELINE_TRACK_HEADER_WIDTH +
@@ -3475,7 +3496,7 @@ function castAlignmentSpan(castId: string) {
           visibleSkillEndFrames.value.get(cast.id) ??
           castActualStartFrame(cast.id, cast.startFrame) +
             castActualDurationFrame(cast.id, cast.durationFrames),
-        locked: cast.locked || isHistoricalSkillInput(cast.id),
+        locked: cast.locked,
       })),
       skillCastGroupsByTrack.value[track.trackIndex]!.map(group =>
         group.casts.map(cast => cast.id),
@@ -3494,7 +3515,6 @@ function alignSelectedCastToTarget(event: PointerEvent, targetCastId: string): b
   event.stopPropagation();
   const block = event.currentTarget as HTMLElement;
   const mode = alignmentMode(event, block);
-  if (isHistoricalSkillInput(sourceCastId)) return true;
   const source = castAlignmentSpan(sourceCastId);
   const target = castAlignmentSpan(targetCastId);
   if (source === undefined || target === undefined || source.locked) return true;
@@ -3603,8 +3623,7 @@ function timelinePixelFrame(pointerPx: number): number {
     pointerPx,
     scenario.value.battle.prepFrames,
     pxPerFrame.value,
-    scenario.value.editor.prepExpanded,
-    scenario.value.inheritance?.frame ?? 0,
+    prepExpanded.value,
   );
 }
 function timelinePointerActualFrame(pointerPx: number): number {
@@ -5198,7 +5217,7 @@ function beginConnectionDrag(
   skillCastId: string,
   port: TimelineConnectionPort,
 ): void {
-  if (!connectionToolEnabled.value || event.button !== 0) return;
+  if (scenarioReadOnly.value || !connectionToolEnabled.value || event.button !== 0) return;
   const pointer = pointerInTimelineSurface(event);
   if (pointer === null) return;
   const lease = interactionSession.tryStart('connection-drag', cancelConnectionDrag);
@@ -5223,6 +5242,7 @@ function isConnectionTargetValid(targetSkillCastId: string): boolean {
 }
 
 function toggleConnectionTool(): boolean {
+  if (scenarioReadOnly.value) return false;
   connectionToolEnabled.value = !connectionToolEnabled.value;
   if (!connectionToolEnabled.value) cancelConnectionDrag();
   return true;
@@ -5242,6 +5262,7 @@ function selectTimelineConnection(connectionId: string): void {
 }
 
 function openConnectionContextMenu(event: MouseEvent, connectionId: string): void {
+  if (scenarioReadOnly.value) return;
   selectedConnectionId.value = connectionId;
   clearTimelineSelection();
   connectionContextTarget.value = { id: connectionId, x: event.clientX, y: event.clientY };
@@ -5255,6 +5276,7 @@ function updateConnectionContextPort(side: 'from' | 'to', port: TimelineConnecti
 }
 
 function beginConnectionRetarget(event: PointerEvent, connectionId: string): void {
+  if (scenarioReadOnly.value) return;
   if (event.button !== 0) return;
   const connection = scenario.value.connections.find(candidate => candidate.id === connectionId);
   if (connection === undefined) return;
@@ -5277,6 +5299,7 @@ function beginConnectionRetarget(event: PointerEvent, connectionId: string): voi
 }
 
 function beginSelectedCastConnection(): void {
+  if (scenarioReadOnly.value) return;
   const selected = selectedCastModel.value;
   if (selected === null) return;
   if (connectionDrag.value !== null) {
@@ -5393,7 +5416,7 @@ function handleActionSelection(event: MouseEvent, id: string): void {
   handleItemSelection(event, 'skill', id);
 }
 function beginCastMove(event: PointerEvent, _trackIndex: TrackIndex, id: string): void {
-  if (alignSelectedCastToTarget(event, id)) return;
+  if (scenarioReadOnly.value || alignSelectedCastToTarget(event, id)) return;
   beginItemMove(event, timelineItemKey({ kind: 'skill', id }));
 }
 function skillSegments(entry: TimelineSkillLibraryEntryViewModel) {
@@ -5543,15 +5566,15 @@ function pointerMarkerFrame(clientX: number, grabOffsetPx = 0, minimumFrame = 0)
     trackHeaderWidthPx: TIMELINE_TRACK_HEADER_WIDTH,
     pxPerFrame: pxPerFrame.value,
     prepFrames: scenario.value.battle.prepFrames,
-    prepEndFrame: scenario.value.inheritance?.frame ?? 0,
     snapFrames: snapFrames.value,
     maximumFrame: scenario.value.battle.durationFrames,
     minimumFrame: Math.max(minimumFrame, minimumEditableInputFrame.value),
-    prepExpanded: scenario.value.editor.prepExpanded,
+    prepExpanded: prepExpanded.value,
   });
 }
 
 function openMarkerContextMenu(event: MouseEvent, trackIndex: TrackIndex): void {
+  if (scenarioReadOnly.value) return;
   if (libraryPlacement.value !== null) {
     event.preventDefault();
     event.stopPropagation();
@@ -5579,6 +5602,10 @@ function openExistingConsumableContextMenu(
   event.preventDefault();
   event.stopPropagation();
   selectItem('consumableUse', useId, false, true);
+  if (scenarioReadOnly.value && !canCopySelection.value) {
+    markerContextTarget.value = null;
+    return;
+  }
   markerContextTarget.value = {
     x: event.clientX,
     y: event.clientY,
@@ -5608,6 +5635,10 @@ function openExistingMarkerContextMenu(
   event.stopPropagation();
   selectItem(kind, id, false, true);
   contextMenuTarget.value = null;
+  if (scenarioReadOnly.value && !canCopySelection.value) {
+    markerContextTarget.value = null;
+    return;
+  }
   markerContextTarget.value = {
     x: event.clientX,
     y: event.clientY,
@@ -5615,55 +5646,6 @@ function openExistingMarkerContextMenu(
     trackIndex,
     existing: { kind, id, label },
   };
-}
-
-const creatingInheritedScenario = ref(false);
-async function inheritFromContext(): Promise<void> {
-  const target = markerContextTarget.value;
-  if (target?.existing?.kind !== 'cycleBoundary' || creatingInheritedScenario.value) return;
-  const boundary = markersOfKind(scenario.value, 'cycleBoundary').find(
-    item => item.id === target.existing?.id,
-  );
-  if (boundary === undefined) return;
-  const project = projectSession.snapshot.project;
-  if (project.scenarios.length >= MAX_PROJECT_SCENARIOS) return;
-  const source = scenario.value;
-  const revision = projectRevision.value;
-  const frame = boundary.frame;
-  markerContextTarget.value = null;
-  creatingInheritedScenario.value = true;
-  const loading = ElLoading.service({ text: t('inheritance.createHere'), lock: true });
-  try {
-    const result = await simulationService.simulate(source, source.battle.durationFrames);
-    if (projectRevision.value !== revision) {
-      ElMessage.warning(t('inheritance.changed'));
-      return;
-    }
-    const frames = new Map<string, number>();
-    for (const entry of result.receiptEntries) {
-      if (entry.event === 'SkillInputProcessed' && typeof entry.data?.castId === 'string')
-        frames.set(entry.data.castId, entry.frame);
-    }
-    const inherited = createInheritedScenario(source, {
-      id: allocateScenarioId(project),
-      name: t('inheritance.name', { name: source.name }),
-      frame,
-      resolveSkillFrame: (document, id) => (document === source ? frames.get(id) : undefined),
-    });
-    projectSession.commit('inheritScenario', current => ({
-      ...current,
-      activeScenarioId: inherited.id,
-      scenarios: [...current.scenarios, inherited],
-    }));
-    ElMessage.success(t('inheritance.created'));
-  } catch (error) {
-    ElMessage.error(
-      `${t('inheritance.failed')}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  } finally {
-    creatingInheritedScenario.value = false;
-    loading.close();
-  }
 }
 
 function addMarkerFromContext(
@@ -5706,7 +5688,7 @@ function skillLibraryCardName(entry: TimelineSkillLibraryEntryViewModel): string
 
 const trackPlacementTarget = computed(() => {
   const target = markerContextTarget.value;
-  return target && !target.existing && !isHistoricalInputFrame(target.frame) ? target : null;
+  return target && !target.existing ? target : null;
 });
 function closeTrackPlacementMenu() {
   markerContextTarget.value = null;
@@ -5826,13 +5808,9 @@ const trackPlacementMenu = computed(() => {
 function setDodgeMarkerMode(id: string, mode: 'dodge' | 'perfectDodge'): void {
   const marker = dodgeInputs(scenario.value).find(item => item.id === id);
   if (marker === undefined || marker.mode.kind === mode) return;
-  const successDelayFrames = Math.max(
-    0,
-    (scenario.value.inheritance?.frame ?? marker.frame) - marker.frame,
-  );
   commitScenario('updateDodgeMarker', current =>
     updateDodgeMarker(current, id, {
-      mode: mode === 'perfectDodge' ? { kind: mode, successDelayFrames } : { kind: mode },
+      mode: mode === 'perfectDodge' ? { kind: mode, successDelayFrames: 0 } : { kind: mode },
     }),
   );
 }
@@ -5876,17 +5854,15 @@ function setTimelinePrepFrames(frames: number): void {
 }
 
 function setPrepExpanded(expanded: boolean): void {
+  if (scenarioReadOnly.value) {
+    previewPrepExpanded.value.set(scenario.value.id, expanded);
+    return;
+  }
   commitScenario('setTimelinePrepExpanded', current => setTimelinePrepExpanded(current, expanded));
-  if (scenario.value.inheritance) void nextTick(locateInheritanceBoundary);
 }
 
 function beginTimelinePrepResize(event: PointerEvent): void {
-  if (scenario.value.inheritance) {
-    beginInheritedHistoryResize(event);
-    return;
-  }
-  if (configurationReadOnly.value) return;
-  if (!scenario.value.editor.prepExpanded) return;
+  if (scenarioReadOnly.value || !prepExpanded.value) return;
   if (event.button !== 0) return;
   const surface = timelineSurface.value;
   if (surface === null) return;
@@ -5936,44 +5912,6 @@ function beginTimelinePrepResize(event: PointerEvent): void {
 
 onScopeDispose(() => stopTimelinePrepResize?.());
 
-/** 拖动继承分界只调整可见历史宽度，继承帧与已冻结输入保持不变。 */
-function beginInheritedHistoryResize(event: PointerEvent): void {
-  const viewport = timelineScroll.value;
-  if (viewport === null || event.button !== 0 || !scenario.value.editor.prepExpanded) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const lease = interactionSession.tryStart('timeline-prep-resize', () =>
-    stopTimelinePrepResize?.(),
-  );
-  if (lease === null) return;
-  const originX = event.clientX;
-  const originScroll = viewport.scrollLeft;
-  const move = (next: PointerEvent) => {
-    if (next.pointerId !== event.pointerId) return;
-    viewport.scrollLeft = Math.max(0, originScroll + originX - next.clientX);
-    updateTimelineViewportMetrics();
-  };
-  const cleanup = () => {
-    lease.release();
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', finish);
-    window.removeEventListener('pointercancel', cancel);
-    stopTimelinePrepResize = null;
-  };
-  const finish = (next: PointerEvent) => {
-    if (next.pointerId === event.pointerId) cleanup();
-  };
-  const cancel = () => {
-    viewport.scrollLeft = originScroll;
-    updateTimelineViewportMetrics();
-    cleanup();
-  };
-  stopTimelinePrepResize = cancel;
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', finish);
-  window.addEventListener('pointercancel', cancel);
-}
-
 function setTimelineDurationFrames(frames: number): void {
   const boundedFrames = Math.max(PROJECT_FPS * 30, Math.min(PROJECT_FPS * 600, frames));
   commitScenario('setBattleDurationFrames', current =>
@@ -6018,21 +5956,6 @@ function removeSelectedDocumentMarker(): void {
   if (marker !== null) removeSelectedMarker(marker.kind, marker.id);
 }
 
-function isHistoricalInputFrame(frame: number): boolean {
-  const boundary = scenario.value.inheritance?.frame;
-  return boundary !== undefined && frame < boundary;
-}
-
-function isHistoricalSkillInput(id: string): boolean {
-  for (const track of scenario.value.tracks) {
-    if (track?.skillCasts.some(cast => cast.id === id))
-      return isHistoricalInputFrame(
-        getSkillCastPlacementAnchor(track.skillCasts, id).placement.startFrame!,
-      );
-  }
-  return false;
-}
-
 function updateCursorGuide(event: MouseEvent): void {
   const surface = timelineSurface.value;
   if (surface === null) {
@@ -6060,8 +5983,7 @@ function updateCursorGuide(event: MouseEvent): void {
     scenario.value.battle.prepFrames,
     scenario.value.battle.durationFrames,
     pxPerFrame.value,
-    scenario.value.editor.prepExpanded,
-    scenario.value.inheritance?.frame ?? 0,
+    prepExpanded.value,
   );
   cursorGuide.value = {
     ...guide,
@@ -6074,6 +5996,7 @@ function hideCursorGuide(): void {
 }
 
 function beginLibraryPlacement(entry: TimelineSkillLibraryEntryViewModel, skillKey?: string): void {
+  if (scenarioReadOnly.value) return;
   if (libraryPlacementLease === null) {
     libraryPlacementLease = interactionSession.tryStart(
       'library-placement',
@@ -6128,11 +6051,9 @@ function placePendingLibrarySkill(event: PointerEvent, trackIndex: TrackIndex): 
     dragOffsetPx: getDefaultLibraryDragOffsets().dragOffsetX,
     pxPerFrame: pxPerFrame.value,
     prepFrames: scenario.value.battle.prepFrames,
-    prepEndFrame: scenario.value.inheritance?.frame ?? 0,
-    prepExpanded: scenario.value.editor.prepExpanded,
+    prepExpanded: prepExpanded.value,
     snapFrames: snapFrames.value,
     maximumFrame: scenario.value.battle.durationFrames,
-    minimumFrame: minimumEditableInputFrame.value,
   });
   cursorFrame.value = frame;
   cancelLibraryPlacement();
@@ -6246,6 +6167,7 @@ function selectTrackByShortcut(trackIndex: TrackIndex): boolean {
 }
 
 function placeSkillByShortcut(slot: 1 | 2 | 3 | 4 | 5 | 6): boolean {
+  if (scenarioReadOnly.value) return false;
   if (leftPanelCollapsed.value) return false;
   if (selectedTrackModel.value.operatorSlug === null) {
     ElMessage.warning(t('timeline.shortcut.placeNeedsOperator'));
@@ -6322,6 +6244,10 @@ function beginSkillDrag(
 }
 
 function beginTrackOrderDrag(event: DragEvent, trackIndex: TrackIndex): void {
+  if (scenarioReadOnly.value) {
+    event.preventDefault();
+    return;
+  }
   const lease = interactionSession.tryStart('track-order', finishTrackOrderDrag);
   if (lease === null) {
     event.preventDefault();
@@ -6366,10 +6292,7 @@ function resetScenario(mode: TimelineResetMode): void {
       mode,
       mode === 'all' ? t('timeline.scenario.defaultName', { index: 1 }) : undefined,
     );
-  const changed =
-    mode === 'currentKeepLoadout' && scenario.value.inheritance !== undefined
-      ? projectSession.commit('resetScenarios', command)
-      : projectSession.commitScenarioReplacement('resetScenarios', command);
+  const changed = projectSession.commitScenarioReplacement('resetScenarios', command);
   if (!changed) return;
   resetTransientScenarioUi();
   cursorFrame.value = 0;
@@ -6390,6 +6313,8 @@ function resetTransientScenarioUi(): void {
   alignmentGuide.value = null;
   contextMenuTarget.value = null;
   markerContextTarget.value = null;
+  connectionContextTarget.value = null;
+  connectionToolEnabled.value = false;
   cancelLibraryPlacement();
   hitDetailTarget.value = null;
   enemyDamageDetailSequence.value = null;
@@ -6410,42 +6335,25 @@ function resetTransientScenarioUi(): void {
   resetDialogVisible.value = false;
 }
 
+watch(scenarioReadOnly, locked => {
+  if (!locked) return;
+  cancelItemMove();
+  interactionSession.cancel();
+  connectionToolEnabled.value = false;
+  connectionContextTarget.value = null;
+  markerContextTarget.value = null;
+  groupInsertPrompt.value = null;
+  operatorDialogTrack.value = null;
+  weaponDialogTrack.value = null;
+  gearDialogTarget.value = null;
+});
+
 function renameScenario(name: string): void {
   projectSession.commit('renameScenario', project => renameActiveScenario(project, name));
 }
 
 function selectScenario(scenarioId: string): void {
-  projectSession.commit('switchScenario', project => switchProjectScenario(project, scenarioId));
-}
-
-function locateInheritanceBoundary(): void {
-  const boundary = scenario.value.inheritance?.frame;
-  const viewport = timelineScroll.value;
-  if (boundary === undefined || viewport === null) return;
-  // 继承边界替代准备区分界，位于轨道头右侧；历史仍保留，向左滚动即可查看。
-  viewport.scrollLeft = scenario.value.editor.prepExpanded
-    ? Math.max(0, timelineFramePx(boundary - 10 * PROJECT_FPS))
-    : 0;
-  updateTimelineViewportMetrics();
-}
-
-function openInheritanceInfo(event: MouseEvent): void {
-  if (!scenario.value.inheritance) return;
-  openExistingMarkerContextMenu(
-    event,
-    'simulationStart',
-    'simulationStart',
-    scenario.value.inheritance.frame,
-    selectedTrack.value,
-    `${t('inheritance.boundary')} · ${formatTimelineFrame(scenario.value.inheritance.frame)}`,
-  );
-}
-
-function openInheritedSource(): void {
-  const source = scenario.value.inheritance?.sourceScenarioId;
-  markerContextTarget.value = null;
-  if (source !== undefined && projectScenarios.value.some(item => item.id === source))
-    selectScenario(source);
+  projectSession.selectScenario(scenarioId);
 }
 
 // 视图属于当前编辑会话，不进入方案文档、撤销历史或浏览器存档。
@@ -6455,9 +6363,9 @@ const scenarioViewports = new Map<
 >();
 let restoringScenarioViewport = false;
 watch(
-  [() => scenario.value.id, () => scenario.value.inheritance?.frame, timelineScroll],
-  async ([id, boundary, viewport], previous, onCleanup) => {
-    const [previousId, previousBoundary, previousViewport] = previous;
+  [() => scenario.value.id, timelineScroll],
+  async ([id, viewport], previous, onCleanup) => {
+    const [previousId, previousViewport] = previous;
     // pre 阶段读取旧 DOM，避免新方案较短而导致浏览器先裁掉旧滚动位置。
     if (previousId && previousViewport && !restoringScenarioViewport) {
       scenarioViewports.set(previousId, {
@@ -6467,7 +6375,6 @@ watch(
       });
     }
     const saved = scenarioViewports.get(id);
-    const boundaryChanged = id === previousId && boundary !== previousBoundary;
     restoringScenarioViewport = true;
     let cancelled = false;
     onCleanup(() => {
@@ -6479,7 +6386,6 @@ watch(
     if (viewport) {
       viewport.scrollLeft = saved?.scrollLeft ?? 0;
       viewport.scrollTop = saved?.scrollTop ?? 0;
-      if (!saved || boundaryChanged) locateInheritanceBoundary();
       updateTimelineViewportMetrics();
     }
     restoringScenarioViewport = false;
@@ -6511,7 +6417,7 @@ const documentBoundaryLines = computed(() => {
   } of timelineItems.value.values()) {
     if (kind !== 'simulationStart' && kind !== 'simulationEnd' && kind !== 'cycleBoundary')
       continue;
-    if (frame === undefined || (kind === 'simulationStart' && scenario.value.inheritance)) continue;
+    if (frame === undefined) continue;
     lines.push({ kind, id, key, frame, multiple, label: t(`timeline.markerLabels.${kind}`) });
   }
   return lines;
@@ -6645,7 +6551,7 @@ async function importBattleInputRecording(
 }
 
 const replayContextFrame = computed(() => {
-  if (!recordingReplay.value || recordingBusy.value) return;
+  if (scenarioReadOnly.value || !recordingReplay.value || recordingBusy.value) return;
   const target = markerContextTarget.value;
   if (target && !target.existing && target.frame >= 0) return target.frame;
 });
@@ -6719,7 +6625,6 @@ function offerJoinContinuousGroup(
     scenario.value,
     skillCastId,
     resolvedSkillCastStartFrames.value,
-    isHistoricalSkillInput,
   );
   if (insertBeforeCastId === undefined) return;
   applyActionSelection(selectTimelineAction(actionSelection.value, skillCastId, false));
@@ -6860,6 +6765,7 @@ async function compactSelectedSkills(): Promise<void> {
 }
 
 function pasteClipboardAtTimelinePosition(frame?: number): boolean {
+  if (scenarioReadOnly.value) return false;
   const clipboard = timelineClipboard.value;
   if (clipboard === null) return false;
   const minimumFrame = minimumEditableInputFrame.value;
@@ -6898,6 +6804,7 @@ function pasteClipboardAtTimelinePosition(frame?: number): boolean {
 }
 
 function cutSelectedActions(): boolean {
+  if (scenarioReadOnly.value) return false;
   const items = selectedItems.value;
   if (!items.length) return false;
   if (items.some(item => item.blocked)) {
@@ -6950,6 +6857,7 @@ function deleteSelectedActions(): boolean {
   return deleted;
 }
 function nudgeSelectedActions(direction: -1 | 1): boolean {
+  if (scenarioReadOnly.value) return false;
   if (!selectedItems.value.length) return false;
   const plan = planTimelineItemMove(timelineItems.value, itemSelection.value.selectedIds);
   if (!plan) {
@@ -7025,6 +6933,7 @@ function pasteSelectedActionsByShortcut(): boolean {
 }
 
 function deleteSelectionByShortcut(): boolean {
+  if (scenarioReadOnly.value) return false;
   const deleted =
     selectedConnectionId.value === null
       ? deleteSelectedActions()
@@ -7075,7 +6984,7 @@ function toggleSnapPrecisionByShortcut(): boolean {
 }
 
 function toggleConnectionToolByShortcut(): boolean {
-  toggleConnectionTool();
+  if (!toggleConnectionTool()) return false;
   ElMessage.info({
     message: t('timeline.shortcut.connectionTool', {
       state: t(connectionToolEnabled.value ? 'common.on' : 'common.off'),
@@ -7168,7 +7077,6 @@ function setTrackInitialUltimateEnergy(trackIndex: TrackIndex, value: number): v
 }
 
 function cycleInitialUltimateEnergyPreset(): void {
-  if (configurationReadOnly.value) return;
   const modes = ['empty', 'full', 'custom'] as const;
   const currentIndex = modes.indexOf(initialUltimateEnergyPresetMode.value);
   const mode = modes[(currentIndex + 1) % modes.length]!;
@@ -7178,7 +7086,6 @@ function cycleInitialUltimateEnergyPreset(): void {
 }
 
 function setUnifiedTrackInitialUltimateEnergy(value: number): void {
-  if (configurationReadOnly.value) return;
   commitScenario('setUnifiedInitialUltimateEnergy', current =>
     setUnifiedInitialUltimateEnergy(current, value, maximumUltimateEnergyByTrack.value),
   );
@@ -7258,7 +7165,6 @@ function setSelectedContingencyContractTagIds(
 }
 
 function clearContractInitialVariables(tagId: number): void {
-  if (configurationReadOnly.value) return;
   const keys = new Set(contractInitialVariables(tagId).map(field => field.key));
   commitScenario('clearContractInitialVariables', current => ({
     ...current,
@@ -7279,7 +7185,6 @@ function clearContractInitialVariables(tagId: number): void {
 }
 
 function setContractInitialVariable(tagId: number, key: string, value: number): void {
-  if (configurationReadOnly.value) return;
   const field = contractInitialVariables(tagId).find(field => field.key === key);
   if (!field) return;
   commitScenario('setContractInitialVariable', current => ({
@@ -7444,7 +7349,6 @@ function removeEnemyTarget(id: string): void {
   }));
 }
 function applyStageEnemies(entries: StageEnemySelection[]): void {
-  if (configurationReadOnly.value) return;
   selectStageEnemies(entries, () => ids.allocate('enemy'));
   monitoredEnemyId.value = firstScenarioEnemy(scenario.value).id;
   enemyDetailOpen.value = false;
@@ -7608,7 +7512,6 @@ function placeMobileSkill(
   trackIndex: TrackIndex,
   frame: number,
 ): void {
-  if (configurationReadOnly.value) return;
   const entry = viewModel.value.tracks[trackIndex]?.skillLibrary.find(
     candidate => candidate.entryKey === entryKey,
   );
@@ -7617,19 +7520,15 @@ function placeMobileSkill(
 }
 
 function setMobilePrepFrames(frames: number): void {
-  if (configurationReadOnly.value) return;
   commitScenario('setBattlePrepFrames', current => setBattlePrepFrames(current, frames));
 }
 
 function setMobileDurationFrames(frames: number): void {
-  if (configurationReadOnly.value) return;
   commitScenario('setBattleDurationFrames', current => setBattleDurationFrames(current, frames));
 }
 
 function toggleMobilePrep(): void {
-  commitScenario('setTimelinePrepExpanded', current =>
-    setTimelinePrepExpanded(current, !current.editor.prepExpanded),
-  );
+  setPrepExpanded(!prepExpanded.value);
 }
 
 function openSkillHitDetail(
@@ -7685,7 +7584,6 @@ function setMobileGuideFrame(frame: number | null): void {
   <TimelineResetDialog
     v-if="resetDialogVisible"
     v-model="resetDialogVisible"
-    :inherited="scenario.inheritance !== undefined"
     @confirm="resetScenario"
   />
   <input
@@ -7709,9 +7607,8 @@ function setMobileGuideFrame(frame: number | null): void {
     :prep-frames="scenario.battle.prepFrames"
     :can-collapse-prep="canCollapsePrep"
     :duration-frames="scenario.battle.durationFrames"
-    :prep-expanded="scenario.editor.prepExpanded"
+    :prep-expanded="prepExpanded"
     :minimum-editable-frame="minimumEditableInputFrame"
-    :read-only="configurationReadOnly"
     :can-undo="canUndo"
     :can-redo="canRedo"
     :enemy-name="monitoredEnemyName"
@@ -7782,7 +7679,6 @@ function setMobileGuideFrame(frame: number | null): void {
         :selected-enemy-index="monitoredEnemyIndex"
         :selected-enemy-name="monitoredEnemyName"
         @select-stage="applyStageEnemies"
-        :read-only="configurationReadOnly"
         :enemy="monitoredEnemy"
         :build-attributes="buildAttributes.enemies.get(monitoredEnemyId)"
         :definition="selectedEnemyDefinition"
@@ -7854,27 +7750,18 @@ function setMobileGuideFrame(frame: number | null): void {
   >
     <template #left>
       <section class="skill-sidebar">
-        <div class="library-header">
-          <div class="library-header__main">
-            <h3 class="operator-heading">
-              <span class="operator-heading__mark"></span>
-              <span class="operator-heading__main">{{
-                operatorName(selectedTrackModel.operatorSlug)
-              }}</span>
-              <span
-                v-if="selectedOperatorFormName"
-                class="operator-form-badge"
-                :title="selectedOperatorFormName"
-                >{{ selectedOperatorFormName }}</span
-              >
-            </h3>
-          </div>
-          <div class="library-header__divider"></div>
-        </div>
+        <TimelinePanelHeader>
+          {{ operatorName(selectedTrackModel.operatorSlug) }}
+          <template v-if="selectedOperatorFormName" #badge>
+            <span class="operator-form-badge" :title="selectedOperatorFormName">{{
+              selectedOperatorFormName
+            }}</span>
+          </template>
+        </TimelinePanelHeader>
         <div class="skill-section">
           <div class="library-section-title">
             <strong>{{ t('actionLibrary.section.operatorSkillLibrary') }}</strong>
-            <span>{{ t('actionLibrary.hints.clickOrDrag') }}</span>
+            <span v-if="!scenarioReadOnly">{{ t('actionLibrary.hints.clickOrDrag') }}</span>
           </div>
           <div class="skill-list">
             <SkillLibraryCard
@@ -7911,7 +7798,6 @@ function setMobileGuideFrame(frame: number | null): void {
         :selected-enemy-index="monitoredEnemyIndex"
         :selected-enemy-name="monitoredEnemyName"
         @select-stage="applyStageEnemies"
-        :read-only="configurationReadOnly"
         v-if="tool === 'enemy'"
         :enemy="monitoredEnemy"
         :build-attributes="buildAttributes.enemies.get(monitoredEnemyId)"
@@ -7963,7 +7849,6 @@ function setMobileGuideFrame(frame: number | null): void {
         @save="saveEnemyValues"
       />
       <GlobalResourcePanel
-        :read-only="configurationReadOnly"
         v-else-if="tool === 'global'"
         mode="modifiers"
         :config="scenario.globalConfig"
@@ -7993,7 +7878,6 @@ function setMobileGuideFrame(frame: number | null): void {
 
     <template #header>
       <TimelineHeaderToolbar
-        :configuration-read-only="configurationReadOnly"
         :scenario-name="scenario.name"
         :scenarios="projectScenarios"
         :active-scenario-id="activeProjectScenarioId"
@@ -8105,11 +7989,11 @@ function setMobileGuideFrame(frame: number | null): void {
         <div
           ref="timelineSurface"
           class="timeline-surface"
+          :data-read-only="scenarioReadOnly || undefined"
           :class="{
             'is-library-placing': libraryPlacement !== null,
-            'is-history-collapsed': !scenario.editor.prepExpanded && hasPrepHistory,
-            'is-compact-prep':
-              scenario.editor.prepExpanded && hasPrepHistory && displayedPrepWidthPx < 28,
+            'is-history-collapsed': !prepExpanded && hasPrepHistory,
+            'is-compact-prep': prepExpanded && hasPrepHistory && displayedPrepWidthPx < 28,
           }"
           :style="timelineSurfaceStyle"
           @mousemove="updateCursorGuide"
@@ -8118,8 +8002,7 @@ function setMobileGuideFrame(frame: number | null): void {
         >
           <div class="corner-placeholder">
             <TimelineCornerToolbar
-              :configuration-read-only="configurationReadOnly"
-              :prep-frames="scenario.battle.prepFrames + (scenario.inheritance?.frame ?? 0)"
+              :prep-frames="scenario.battle.prepFrames"
               :snap-label="snapFrames === PRECISE_TIMELINE_SNAP_FRAMES ? '1f' : '0.1s'"
               :zoom-percent="timelineZoomPercent"
               :initial-gauge-mode="initialUltimateEnergyPresetMode"
@@ -8128,7 +8011,7 @@ function setMobileGuideFrame(frame: number | null): void {
                 initialGauge: t('timelineGrid.toolbar.initialGauge'),
                 snapPrecision: t('timelineGrid.toolbar.snapPrecision'),
                 zoom: 'SCALE',
-                prep: t(configurationReadOnly ? 'inheritance.boundary' : 'timelineGrid.prep.title'),
+                prep: t('timelineGrid.prep.title'),
                 prepDuration: t('timelineGrid.prep.setDurationTitle'),
               }"
               @toggle-snap-precision="toggleSnapPrecision"
@@ -8137,16 +8020,13 @@ function setMobileGuideFrame(frame: number | null): void {
               @update-zoom-percent="updateTimelineZoomPercent"
               @set-zoom-percent="setTimelineZoomPercent"
               @set-prep-frames="setTimelinePrepFrames"
-              @prep-info="openInheritanceInfo"
             />
           </div>
           <TimelineRuler
-            :prep-read-only="configurationReadOnly"
             class="timeline-ruler"
             :style="{ width: `${timelineWidth}px` }"
             :prep-frames="displayedTimelinePrepFrames"
-            :prep-expanded="scenario.editor.prepExpanded"
-            :prep-end-frame="scenario.inheritance?.frame ?? 0"
+            :prep-expanded="prepExpanded"
             :duration-frames="scenario.battle.durationFrames"
             :cursor-frame="cursorFrame"
             :px-per-frame="pxPerFrame"
@@ -8157,35 +8037,26 @@ function setMobileGuideFrame(frame: number | null): void {
             :visible-left-px="effectViewportBucketPx"
             :visible-width-px="timelineViewportWidth"
             @seek="seekTimeline"
-            @resize-history="beginInheritedHistoryResize"
             @set-prep-frames="setTimelinePrepFrames"
             @set-duration-frames="setTimelineDurationFrames"
           />
           <div
-            v-if="hasPrepHistory && (!scenario.editor.prepExpanded || displayedPrepWidthPx >= 28)"
+            v-if="hasPrepHistory && (!prepExpanded || displayedPrepWidthPx >= 28)"
             class="timeline-battle-start-boundary"
-            :class="{ 'is-prep-collapsed': !scenario.editor.prepExpanded }"
+            :data-read-only="scenarioReadOnly || undefined"
+            :class="{ 'is-prep-collapsed': !prepExpanded }"
             :style="{
-              left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(scenario.inheritance?.frame ?? 0, displayedTimelinePrepFrames)}px`,
+              left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(0, displayedTimelinePrepFrames)}px`,
             }"
-            :title="
-              t(
-                configurationReadOnly
-                  ? 'inheritance.boundary'
-                  : 'timelineGrid.prep.setDurationTitle',
-              )
-            "
+            :title="scenarioReadOnly ? undefined : t('timelineGrid.prep.setDurationTitle')"
             @pointerdown="beginTimelinePrepResize"
-            @contextmenu="openInheritanceInfo"
           ></div>
           <div
-            v-if="canCollapsePrep && !scenario.editor.prepExpanded"
+            v-if="canCollapsePrep && !prepExpanded"
             class="prep-collapsed-entry"
             :style="{ left: `${TIMELINE_TRACK_HEADER_WIDTH}px` }"
           >
-            <span>{{
-              t(configurationReadOnly ? 'inheritance.boundary' : 'timelineGrid.prep.title')
-            }}</span>
+            <span>{{ t('timelineGrid.prep.title') }}</span>
             <EaButton
               variant="ghost"
               size="sm"
@@ -8209,13 +8080,7 @@ function setMobileGuideFrame(frame: number | null): void {
               size="sm"
               icon-only
               type="button"
-              :title="
-                t(
-                  configurationReadOnly
-                    ? 'inheritance.collapseHistory'
-                    : 'timelineGrid.prep.collapseTitle',
-                )
-              "
+              :title="t('timelineGrid.prep.collapseTitle')"
               @click.stop="setPrepExpanded(false)"
             >
               <EaChevronIcon direction="left" :size="16" :stroke-width="3" />
@@ -8225,7 +8090,7 @@ function setMobileGuideFrame(frame: number | null): void {
             v-if="timelineViewLayers.effectLinks || connectionDrag !== null"
             :scenario="scenario"
             :tracks="viewModel.tracks"
-            :prep-expanded="scenario.editor.prepExpanded"
+            :prep-expanded="prepExpanded"
             :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
             :cast-layouts="skillCastBlockLayout"
             :skill-accent-color="skillAccentColor"
@@ -8280,15 +8145,12 @@ function setMobileGuideFrame(frame: number | null): void {
             :bands="timeDilationBands"
             :source-cast-ids="highlightedTimeDilationSourceIds"
             :prep-frames="scenario.battle.prepFrames"
-            :prep-expanded="scenario.editor.prepExpanded"
-            :prep-end-frame="scenario.inheritance?.frame ?? 0"
+            :prep-expanded="prepExpanded"
             :px-per-frame="pxPerFrame"
             :horizontal-offset="TIMELINE_TRACK_HEADER_WIDTH"
           />
           <div
-            v-if="
-              !scenario.inheritance && scenario.battle.simulationRange?.startFrame !== undefined
-            "
+            v-if="scenario.battle.simulationRange?.startFrame !== undefined"
             class="simulation-range-dim simulation-range-dim--start"
             :style="{
               left: `${TIMELINE_TRACK_HEADER_WIDTH}px`,
@@ -8369,7 +8231,6 @@ function setMobileGuideFrame(frame: number | null): void {
               }"
             >
               <TimelineTrackHeader
-                :read-only="configurationReadOnly"
                 class="track-identity"
                 :track="track"
                 :name="operatorName(track.operatorSlug)"
@@ -8487,8 +8348,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :curve="gaugeCurveFor(track.trackIndex)"
                   :color="gaugeColorFor(track.trackIndex)"
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :duration-frames="scenario.battle.durationFrames"
                   :px-per-frame="pxPerFrame"
                 />
@@ -8504,8 +8364,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :operator-buff-name-keys="operatorBuffDisplayNameKeys"
                   :icon="buffIcon"
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :px-per-frame="pxPerFrame"
                   placement="upper"
                   :action-top="
@@ -8532,8 +8391,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :visible-left-px="renderAllTimelineEffects ? undefined : visibleEffectLeftPx"
                   :visible-right-px="renderAllTimelineEffects ? undefined : visibleEffectRightPx"
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :px-per-frame="pxPerFrame"
                   :action-top="
                     trackEffectLayout(track.trackIndex, track.operatorInstanceId).actionTop
@@ -8561,8 +8419,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :operator-buff-name-keys="operatorBuffDisplayNameKeys"
                   :icon="buffIcon"
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :px-per-frame="pxPerFrame"
                   placement="lower"
                   :action-top="
@@ -8576,8 +8433,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   "
                   :segments="comboWindowSegmentsFor(track.operatorInstanceId)"
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :px-per-frame="pxPerFrame"
                   :action-top="
                     trackEffectLayout(track.trackIndex, track.operatorInstanceId).actionTop
@@ -8590,14 +8446,14 @@ function setMobileGuideFrame(frame: number | null): void {
                   v-if="hasPrepHistory"
                   class="prep-zone"
                   :style="{
-                    width: `${timelineFramePx(scenario.inheritance?.frame ?? 0, displayedTimelinePrepFrames)}px`,
+                    width: `${timelineFramePx(0, displayedTimelinePrepFrames)}px`,
                   }"
                 ></div>
                 <div
                   v-if="hasPrepHistory"
                   class="battle-start-line"
                   :style="{
-                    left: `${timelineFramePx(scenario.inheritance?.frame ?? 0, displayedTimelinePrepFrames)}px`,
+                    left: `${timelineFramePx(0, displayedTimelinePrepFrames)}px`,
                   }"
                 ></div>
                 <EaButton
@@ -8963,7 +8819,6 @@ function setMobileGuideFrame(frame: number | null): void {
 
     <template #bottom="{ tool, collapsePanel, expandAllToken }">
       <GlobalResourcePanel
-        :read-only="configurationReadOnly"
         v-if="tool === 'global'"
         mode="presets"
         :config="scenario.globalConfig"
@@ -8989,8 +8844,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :timeline-width="timelineWidth"
                   :duration-frames="scenario.battle.durationFrames"
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :px-per-frame="pxPerFrame"
                   :px-frame="timelinePixelFrame"
                   :snap-frames="snapFrames"
@@ -9019,7 +8873,6 @@ function setMobileGuideFrame(frame: number | null): void {
                   :frame-px="timelineFramePx"
                   :scroll-state="timelineScrollState"
                   :header-width="TIMELINE_TRACK_HEADER_WIDTH"
-                  :read-only="configurationReadOnly"
                   :initial-frame="-scenario.battle.prepFrames"
                   :minimum-editable-frame="minimumEditableInputFrame"
                   :automatic-death="scenario.battle.enemyAutomaticDeath ?? false"
@@ -9092,8 +8945,7 @@ function setMobileGuideFrame(frame: number | null): void {
                       :operator-buff-name-keys="operatorBuffDisplayNameKeys"
                       :icon="buffIcon"
                       :prep-frames="scenario.battle.prepFrames"
-                      :prep-expanded="scenario.editor.prepExpanded"
-                      :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                      :prep-expanded="prepExpanded"
                       :px-per-frame="pxPerFrame"
                       placement="upper"
                       @open-detail="openBuffDetail"
@@ -9142,8 +8994,7 @@ function setMobileGuideFrame(frame: number | null): void {
                     renderAllTimelineEffects ? undefined : visibleEnemyEffectRightPx
                   "
                   :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="scenario.editor.prepExpanded"
-                  :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                  :prep-expanded="prepExpanded"
                   :px-per-frame="pxPerFrame"
                   :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
                   :scroll-state="timelineScrollState"
@@ -9184,8 +9035,7 @@ function setMobileGuideFrame(frame: number | null): void {
                 :duration-frames="scenario.battle.durationFrames"
                 :cursor-frame="simulationRun.frame"
                 :prep-frames="scenario.battle.prepFrames"
-                :prep-expanded="scenario.editor.prepExpanded"
-                :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                :prep-expanded="prepExpanded"
                 :px-per-frame="pxPerFrame"
                 :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
                 :scroll-state="timelineScrollState"
@@ -9201,8 +9051,7 @@ function setMobileGuideFrame(frame: number | null): void {
                 :cursor-frame="cursorFrame"
                 :sp-insufficient-label="t('resourceMonitor.sp.insufficient')"
                 :prep-frames="scenario.battle.prepFrames"
-                :prep-expanded="scenario.editor.prepExpanded"
-                :prep-end-frame="scenario.inheritance?.frame ?? 0"
+                :prep-expanded="prepExpanded"
                 :px-per-frame="pxPerFrame"
                 :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
                 :scroll-state="timelineScrollState"
@@ -9210,7 +9059,6 @@ function setMobileGuideFrame(frame: number | null): void {
                 :initial-sp="scenario.battle.resourceRules.initialSp"
                 :max-sp="scenario.battle.resourceRules.maxSp"
                 :max-sp-label="t('resourceMonitor.labels.maxSp')"
-                :configuration-read-only="configurationReadOnly"
                 :sp-recovery-per-second="scenario.battle.resourceRules.spRecoveryPerSecond"
                 :initial-sp-label="t('resourceMonitor.labels.initialSp')"
                 :sp-recovery-label="t('resourceMonitor.labels.spPerSecond')"
@@ -9224,7 +9072,6 @@ function setMobileGuideFrame(frame: number | null): void {
       <ContingencyContractPanel
         :key="contractSeason"
         :season="contractSeason"
-        :read-only="configurationReadOnly"
         v-else-if="tool === 'contract'"
         :selected-tag-ids="selectedContingencyContractTagIds"
         :selections="scenario.mechanics.selections"
@@ -9253,7 +9100,6 @@ function setMobileGuideFrame(frame: number | null): void {
       <TimelineInteractionInspector
         v-else-if="tool === 'inspector' && selectedInteractionMarker !== null"
         :marker="selectedInteractionMarker"
-        :read-only="isHistoricalInputFrame(selectedInteractionMarker.frame)"
         :maximum-frame="scenario.battle.durationFrames"
         :target-label="selectedInteractionTargetLabel"
         :title="interactionMarkerTitle(selectedInteractionMarker)"
@@ -9263,28 +9109,7 @@ function setMobileGuideFrame(frame: number | null): void {
       <TimelineDocumentMarkerInspector
         v-else-if="tool === 'inspector' && selectedDocumentMarker !== null"
         :kind="selectedDocumentMarker.kind"
-        :read-only="
-          (selectedDocumentMarker.kind === 'simulationStart' && configurationReadOnly) ||
-          ((selectedDocumentMarker.kind === 'controlSwitch' ||
-            selectedDocumentMarker.kind === 'dodge') &&
-            isHistoricalInputFrame(selectedDocumentMarker.frame))
-        "
         :id="selectedDocumentMarker.id"
-        :success-read-only="
-          selectedDocumentMarker.kind === 'dodge' &&
-          selectedDocumentMarker.mode.kind === 'perfectDodge'
-            ? isHistoricalInputFrame(
-                selectedDocumentMarker.frame + selectedDocumentMarker.mode.successDelayFrames,
-              )
-            : false
-        "
-        :minimum-success-delay-frames="
-          Math.max(
-            0,
-            (scenario.inheritance?.frame ?? selectedDocumentMarker.frame) -
-              selectedDocumentMarker.frame,
-          )
-        "
         :frame="selectedDocumentMarker.frame"
         :minimum-frame="
           selectedDocumentMarker.kind === 'controlSwitch' || selectedDocumentMarker.kind === 'dodge'
@@ -9348,7 +9173,6 @@ function setMobileGuideFrame(frame: number | null): void {
           tool === 'inspector' && selectedLibraryEntry === null && selectedConsumableUse === null
         "
         :cast="selectedCastModel?.cast ?? null"
-        :input-read-only="selectedCastId !== null && isHistoricalSkillInput(selectedCastId)"
         :label="selectedCastModel?.label ?? ''"
         :current-definition="selectedCastModel?.currentDefinition ?? null"
         :operator-definition="selectedCastModel?.operator ?? undefined"
@@ -9384,15 +9208,15 @@ function setMobileGuideFrame(frame: number | null): void {
         v-else-if="tool === 'inspector' && selectedConsumableUse !== null"
         class="consumable-inspector"
       >
-        <TimelineInspectorHeader>{{
+        <TimelinePanelHeader>{{
           getConsumableGameName(selectedConsumableUse.use.consumableId)
-        }}</TimelineInspectorHeader>
+        }}</TimelinePanelHeader>
         <label>
           <span>{{ t('consumable.item') }}</span>
           <EaSelect
             size="sm"
+            :disabled="scenarioReadOnly"
             :model-value="selectedConsumableUse.use.consumableId"
-            :disabled="isHistoricalInputFrame(selectedConsumableUse.use.frame)"
             :options="
               consumables.map(item => ({ label: getConsumableGameName(item.id), value: item.id }))
             "
@@ -9406,8 +9230,8 @@ function setMobileGuideFrame(frame: number | null): void {
             controls-position="right"
             :min="-scenario.battle.prepFrames"
             :max="scenario.battle.durationFrames"
+            :disabled="scenarioReadOnly"
             :model-value="selectedConsumableUse.use.frame"
-            :disabled="isHistoricalInputFrame(selectedConsumableUse.use.frame)"
             @change="setSelectedConsumableFrame"
           />
         </label>
@@ -9415,9 +9239,9 @@ function setMobileGuideFrame(frame: number | null): void {
           {{ getConsumableGameDescription(selectedConsumableUse.use.consumableId) }}
         </p>
         <EaButton
+          v-if="!scenarioReadOnly"
           variant="ghost"
           type="button"
-          :disabled="isHistoricalInputFrame(selectedConsumableUse.use.frame)"
           @click="removeSelectedConsumableUse"
         >
           {{ t('common.delete') }}
@@ -9477,7 +9301,6 @@ function setMobileGuideFrame(frame: number | null): void {
   />
   <TimelineActionContextMenu
     @cut="cutContextSelection"
-    :input-read-only="[...actionSelection.selectedIds].some(isHistoricalSkillInput)"
     :delete-disabled="selectedItems.some(item => item.blocked)"
     :skill-options="onlySkillsSelected"
     :visible="contextMenuTarget !== null"
@@ -9520,31 +9343,8 @@ function setMobileGuideFrame(frame: number | null): void {
     :can-paste="timelineClipboard !== null"
     @cut="cutContextSelection"
     @paste="pasteContextSelection"
-    :cycle-boundary="
-      selectedItems.length === 1 && markerContextTarget?.existing?.kind === 'cycleBoundary'
-    "
-    :can-copy="
-      selectedItems.length > 0 &&
-      selectedItems.every(item => item.ref.kind === 'skill' || item.copy)
-    "
-    :inheritance-boundary="
-      configurationReadOnly && markerContextTarget?.existing?.kind === 'simulationStart'
-    "
-    :source-available="
-      projectScenarios.some(item => item.id === scenario.inheritance?.sourceScenarioId)
-    "
-    @open-source="openInheritedSource"
-    :read-only="
-      markerContextTarget?.existing
-        ? selectedItems.some(item => item.blocked)
-        : isHistoricalInputFrame(markerContextTarget?.frame ?? 0)
-    "
-    :can-inherit="
-      !creatingInheritedScenario &&
-      projectScenarios.length < MAX_PROJECT_SCENARIOS &&
-      (scenario.inheritance === undefined ||
-        (markerContextTarget?.frame ?? 0) >= scenario.inheritance.frame)
-    "
+    :can-copy="canCopySelection"
+    :delete-disabled="selectedItems.some(item => item.blocked)"
     :visible="markerContextTarget !== null"
     :x="markerContextTarget?.x ?? 0"
     :y="markerContextTarget?.y ?? 0"
@@ -9576,7 +9376,6 @@ function setMobileGuideFrame(frame: number | null): void {
       switchToPerfectDodge: t('timeline.markerContext.switchToPerfectDodge'),
     }"
     @close="markerContextTarget = null"
-    @inherit="inheritFromContext"
     @add-cycle="addMarkerFromContext('cycle')"
     @toggle-simulation-start="addMarkerFromContext('simulationStart')"
     @toggle-simulation-end="addMarkerFromContext('simulationEnd')"
@@ -9669,6 +9468,8 @@ function setMobileGuideFrame(frame: number | null): void {
     :definition="skillGraphEditorTarget.definition"
     :reference-choices="skillGraphReferenceChoices"
     :custom="skillGraphEditorTarget.custom"
+    :read-only="scenarioReadOnly"
+    :allow-customize="!scenarioReadOnly"
     :label="skillGraphEditorTarget.label"
     :presentation="skillGraphEditorTarget.presentation"
     :save-definition="saveSkillGraphDefinition"
@@ -9726,7 +9527,6 @@ function setMobileGuideFrame(frame: number | null): void {
     v-if="showOperatorPresets"
     :track="scenario.tracks[selectedTrack]"
     :game-data="editorGameDataRepository"
-    :read-only="configurationReadOnly"
     :apply="applyBuildPreset"
     :suspended="presetManagerSuspended"
     @import-file="requestOpenProject"
@@ -9748,6 +9548,7 @@ function setMobileGuideFrame(frame: number | null): void {
     :initial-reference="assetWorkspaceReference"
     :shared-sources="editorGameDataRepository.getCommonDefinitionSources()"
     :assets="workspaceAssets"
+    :read-only="projectReadOnly"
     :save-asset="saveWorkspaceAsset"
     @close="assetWorkspaceOpen = false"
   />
@@ -10145,64 +9946,13 @@ button:disabled {
 .skill-sidebar {
   height: 100%;
   min-height: 0;
-  padding: 15px;
+  padding: var(--ea-space-4);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 15px;
   overflow-y: auto;
   scrollbar-width: none;
-}
-
-.library-header {
-  display: flex;
-  flex-direction: column;
-}
-
-.library-header__main {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.operator-heading {
-  margin: 0;
-  width: 100%;
-  height: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ea-fg);
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  text-align: left;
-}
-
-.library-header__divider {
-  height: 2px;
-  margin-top: 3px;
-  background: linear-gradient(90deg, var(--ea-gold) 0%, transparent 100%);
-  opacity: 0.3;
-}
-
-.operator-heading__mark {
-  flex: 0 0 auto;
-  width: 4px;
-  height: 18px;
-  background: var(--ea-gold);
-}
-
-.operator-heading__main {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .operator-form-badge {
@@ -10415,6 +10165,10 @@ button:disabled {
   pointer-events: none;
 }
 
+.timeline-battle-start-boundary[data-read-only] {
+  cursor: default;
+}
+
 .timeline-battle-start-boundary.is-prep-collapsed {
   cursor: default;
 }
@@ -10545,7 +10299,7 @@ button:disabled {
 .consumable-inspector {
   display: grid;
   gap: 12px;
-  padding: 14px;
+  padding: var(--ea-space-4);
 }
 
 .consumable-inspector label {
@@ -10830,6 +10584,10 @@ button:disabled {
 }
 
 /* 折叠栏只保留展开入口，不展示历史层；跨起点的条带仅露出起点之后的部分。 */
+.timeline-surface[data-read-only] .timeline-marker {
+  cursor: pointer;
+}
+
 .timeline-surface.is-history-collapsed .track-lane {
   clip-path: inset(0 0 0 18px);
 }

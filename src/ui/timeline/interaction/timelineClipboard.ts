@@ -151,7 +151,7 @@ export function pasteTimelineActions(
     return { scenario, skillCastIds: [], itemRefs: [], unmatchedTracks: true };
   }
   const minimum = Math.max(
-    scenario.inheritance?.frame ?? -scenario.battle.prepFrames,
+    -scenario.battle.prepFrames,
     ...(clipboard.points ?? []).map(
       point => point.minimumFrame - (point.marker.frame - clipboard.originFrame),
     ),

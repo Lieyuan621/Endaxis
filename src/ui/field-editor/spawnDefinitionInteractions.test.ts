@@ -139,6 +139,7 @@ it('rendered field opens an existing independent child graph, shares editor hist
   const app = renderer.createApp({
     setup() {
       editor = useWorkspaceGraphEditor({
+        editable: () => session.history.editable,
         session: () => {
           void revision.value;
           return session;

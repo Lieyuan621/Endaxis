@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { computed } from 'vue';
 import type { ScenarioSimulationPerformanceSample } from '../../../application/simulation/scenarioSimulationService';
 import { summarizeSimulationPerformance } from './simulationPerformanceAudit';
@@ -64,14 +65,7 @@ function formatMs(value: number | null): string {
 
 <template>
   <section class="performance-audit" :aria-label="labels.title">
-    <header class="performance-audit__header">
-      <div class="performance-audit__heading-row">
-        <span class="performance-audit__heading-bar" aria-hidden="true"></span>
-        <h3>{{ labels.title }}</h3>
-        <span class="performance-audit__count">{{ summary.sampleCount }}</span>
-      </div>
-      <div class="performance-audit__heading-divider" aria-hidden="true"></div>
-    </header>
+    <TimelinePanelHeader>{{ labels.title }}</TimelinePanelHeader>
 
     <dl class="performance-audit__metrics">
       <div>
@@ -160,56 +154,11 @@ function formatMs(value: number | null): string {
   height: 100%;
   min-width: 0;
   box-sizing: border-box;
-  padding: var(--ea-space-3);
+  padding: var(--ea-space-4);
   overflow-y: auto;
   background: var(--ea-workbench-panel);
   color: var(--ea-fg);
   font-size: 13px;
-}
-
-.performance-audit__header {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ea-space-1);
-}
-
-.performance-audit__heading-row {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--ea-space-2);
-}
-
-.performance-audit__heading-bar {
-  width: 4px;
-  height: 18px;
-  flex: none;
-  background: var(--ea-gold);
-}
-
-.performance-audit__heading-row h3 {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--ea-fg);
-  font-size: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.performance-audit__heading-divider {
-  height: 2px;
-  margin-top: 3px;
-  background: linear-gradient(90deg, var(--ea-gold), transparent);
-  opacity: 0.3;
-}
-
-.performance-audit__count {
-  margin-left: auto;
-  color: var(--ea-fg-muted);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
 }
 
 .performance-audit__metrics {

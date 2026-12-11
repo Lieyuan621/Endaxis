@@ -2860,19 +2860,6 @@
     "initialVariables": "初始变量（Dev）",
     "scenarioChanged": "当前方案已经变化，请关闭编辑器后重新打开。"
   },
-  "inheritance": {
-    "boundary": "继承起点",
-    "collapseHistory": "折叠历史",
-    "expandHistory": "展开历史",
-    "history": "{time} 之前为只读历史，养成配装与战斗配置已锁定。",
-    "source": "查看来源方案",
-    "sourceMissing": "来源方案不可用",
-    "createHere": "继承并生成新方案",
-    "name": "{name}（继承）",
-    "changed": "方案已变化，请重新选择继承位置。",
-    "failed": "创建继承方案失败",
-    "created": "已创建继承方案，历史输入和构筑已锁定。"
-  },
   "fieldReference": {
     "valid": "引用已解析",
     "invalid": "未找到引用；保留原始值",

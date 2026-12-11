@@ -67,9 +67,7 @@ export function resolveOperatorMaxUltimateEnergy(
   return resolveMaxUltimateEnergy({ operatorId: operator.slug, skills });
 }
 
-/**
- * 新场景从无恢复限制的资源状态开始；带继承边界的场景会在资源编译器更早处拒绝，不能借此入口丢失动态限制。
- */
+/** 新场景从无恢复限制的资源状态开始。 */
 export function resolveScenarioOperatorResourceRules(
   operators: readonly CombatOperatorProgram[],
   panels: readonly ResolvedOperatorPanel[],

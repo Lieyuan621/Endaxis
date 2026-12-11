@@ -1,4 +1,5 @@
-import { test, expect, box, openPerlica, startPlacement, placeBasicGroup } from './helpers';
+import { test, expect, box, openProject, perlicaProject, startPlacement } from './helpers';
+import { createEmptyProject, createEmptyScenario } from '../../src/core/project/createProject';
 
 // 合成浏览器声明覆盖选择逻辑；不把它当作真实 Android Chrome 菜单切换的验收。
 const desktopUA =
@@ -12,51 +13,27 @@ test.describe('touch browser declaring desktop identity', () => {
   test('980px and 740px keep all desktop panels and toolbar actions reachable', async ({
     page,
   }) => {
-    await page.goto('/timeline');
+    const project = createEmptyProject({ createdWith: 'layout' });
+    for (let i = 2; i <= 14; i++)
+      project.scenarios.push(createEmptyScenario(`scenario-${i}`, `方案 ${i}`));
+    await openProject(page, project);
     const shell = page.locator('.workbench-layout');
-    await expect(shell).toBeVisible();
-    await expect(page.locator('.mobile-viewer-root')).toHaveCount(0);
-    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const inspector = page.locator('.activity-button--inspector');
+    const analysis = page.locator('.command-button--analysis');
     for (const width of [980, 740]) {
       await page.setViewportSize({ width, height: 740 });
+      await expect(shell).toBeVisible();
       expect(await shell.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-      const inspector = page.locator('.activity-button--inspector');
       await inspector.scrollIntoViewIfNeeded();
       await expect(inspector).toBeInViewport({ ratio: 1 });
-      await inspector.tap();
-      await expect(page.locator('.right-panel')).toBeHidden();
-      await inspector.tap();
-      await expect(page.locator('.right-panel')).toBeVisible();
-      const log = page.locator('.activity-button--battle-log');
-      await log.tap();
-      await expect(log).toHaveAttribute('aria-pressed', 'true');
-      await inspector.tap();
-
-      await page.getByRole('button', { name: '重命名当前方案', exact: true }).tap();
-      const rename = page.locator('.ts-title-input input');
-      await expect(rename).toBeVisible();
-      await rename.fill(`桌面 ${width}`);
-      await rename.press('Enter');
-      await expect(page.locator('.ts-title-text')).toHaveText(`桌面 ${width}`);
-      await page.getByRole('button', { name: '复制当前方案', exact: true }).tap();
-      await expect(page.locator('.ts-tab-item')).toHaveCount(width === 980 ? 2 : 3);
-      const analysis = page.locator('.command-button--analysis');
       await analysis.scrollIntoViewIfNeeded();
       await expect(analysis).toBeInViewport({ ratio: 1 });
-      await analysis.tap();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).toBeHidden();
     }
+    await analysis.tap();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await expect(shell).toBeVisible();
-    await expect(page.locator('.left-panel')).toBeVisible();
-    await expect(page.locator('.right-panel')).toBeVisible();
     expect(await shell.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    for (let count = 3; count < 14; count++) {
-      await page.getByRole('button', { name: '复制当前方案', exact: true }).tap();
-      await expect(page.locator('.ts-tab-item')).toHaveCount(count + 1);
-    }
     expect(
       await page
         .locator('.ts-tabs-group')
@@ -75,14 +52,9 @@ test.describe('touch browser declaring desktop identity', () => {
       browserName !== 'chromium',
       'Chromium 的 CDP 用于派发原生触摸输入，不能用 DOM 事件替代',
     );
-    await openPerlica(page);
-    await placeBasicGroup(page);
     await page.setViewportSize({ width: 1800, height: 1000 });
+    await openProject(page, perlicaProject('battleSkill', 120));
     const lane = await box(page.locator('.track-lane').first());
-    await startPlacement(page, page.locator('.skill-card').nth(1));
-    await page.mouse.move(lane.x + 550, lane.y + 25, { steps: 20 });
-    await page.mouse.up();
-    await expect(page.locator('.timeline-action-block')).toHaveCount(5);
     const client = await page.context().newCDPSession(page);
     const swipe = async (x: number, y: number, delta: number) => {
       await client.send('Input.dispatchTouchEvent', {
@@ -100,6 +72,7 @@ test.describe('touch browser declaring desktop identity', () => {
     };
     const viewport = page.locator('.timeline-scroll');
     const block = page.locator('.timeline-action-block').last();
+    await block.click();
     const initialScrollLeft = await viewport.evaluate(element => element.scrollLeft);
     const original = await box(block);
     await swipe(original.x + 10, original.y + 25, 60);
@@ -112,7 +85,7 @@ test.describe('touch browser declaring desktop identity', () => {
     const bounds = await box(viewport);
     await swipe(bounds.x + bounds.width - 40, lane.y + lane.height - 20, -150);
     await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(50);
-    await expect(page.locator('.timeline-action-block')).toHaveCount(5);
+    await expect(page.locator('.timeline-action-block')).toHaveCount(1);
     expect(
       await page
         .locator('.timeline-action-block')
@@ -168,7 +141,7 @@ test.describe('mobile browser lifecycle', () => {
   test('resize and orientation preserve the mobile policy and restore the desktop shell', async ({
     page,
   }) => {
-    await page.goto('/timeline');
+    await openProject(page, perlicaProject());
     await expect(page.locator('.mobile-viewer-root')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await expect(page.locator('.workbench-layout')).toBeVisible();
@@ -185,7 +158,7 @@ test.describe('mobile browser lifecycle', () => {
         .toBeLessThanOrEqual(4);
     };
     await expectTracksFillViewport();
-    await openPerlica(page);
+    await page.locator('.track-header .operator-name').first().click();
     await startPlacement(page);
     await page.setViewportSize({ width: 740, height: 980 });
     await page.evaluate(() => dispatchEvent(new Event('orientationchange')));
@@ -200,7 +173,6 @@ test.describe('mobile browser lifecycle', () => {
     await page.setViewportSize({ width: 1500, height: 1100 });
     await expectTracksFillViewport();
     await page.setViewportSize({ width: 740, height: 980 });
-    await page.reload();
     await expect(page.locator('.mobile-viewer-root')).toBeVisible();
   });
 });

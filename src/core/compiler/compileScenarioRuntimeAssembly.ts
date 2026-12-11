@@ -322,7 +322,6 @@ function bindOperatorRuntimes(
 
 /**
  * 编译可直接传给 `CombatRuntimeAssembly` 的完整参数对象。
- * 子编译器的限制会原样向上传播：场景继承、养成效果或逐次技能编辑还没做通时必定失败。
  */
 export function compileScenarioRuntimeAssembly(
   scenario: ScenarioDocument,

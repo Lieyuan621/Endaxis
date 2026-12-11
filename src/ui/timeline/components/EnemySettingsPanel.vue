@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { ENEMY_RESISTANCE_ATTRIBUTES } from '../../../core/combat/damage/playerActiveDamageInput';
 import '../library/armoryDialog.css';
 import '../library/armoryDialogTheme.css';
@@ -50,6 +51,8 @@ import {
   generatedHiddenEnemyIds,
 } from '../../../data/enemies/generated/index.generated';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 const EDITABLE_RESISTANCE_DAMAGE_TYPES = DAMAGE_ELEMENTS;
 const { t, te, locale } = useI18n();
 function formatAttribute(value: number): string {
@@ -77,7 +80,6 @@ const enemyOrder = new Map<string, number>(
 );
 
 const props = defineProps<{
-  readOnly?: boolean;
   multiEnemyEnabled?: boolean;
   selectedEnemyIndex?: number;
   selectedEnemyName?: string;
@@ -125,7 +127,7 @@ const emit = defineEmits<{
 
 const selectorVisible = ref(false);
 async function applyStage(entries: StageEnemySelection[]): Promise<void> {
-  if (props.readOnly) return;
+  if (scenarioReadOnly.value) return;
   if (!props.multiEnemyEnabled) {
     try {
       await ElMessageBox.confirm(
@@ -360,7 +362,7 @@ function removeKnotThreshold(index: number): void {
     <EaButton
       type="button"
       class="enemy-select-module"
-      :disabled="readOnly"
+      :disabled="scenarioReadOnly"
       @click="selectorVisible = true"
     >
       <span class="module-deco-line"></span>
@@ -381,7 +383,7 @@ function removeKnotThreshold(index: number): void {
             >Lv{{ enemy.source.level }}</span
           >
         </span>
-        <span class="click-hint">{{ labels.clickToChange }}</span>
+        <span v-if="!scenarioReadOnly" class="click-hint">{{ labels.clickToChange }}</span>
       </span>
     </EaButton>
 
@@ -410,7 +412,7 @@ function removeKnotThreshold(index: number): void {
         </span>
       </div>
       <EaButton size="sm" type="button" class="stats-edit-button" @click="statsVisible = true">
-        {{ labels.editStats }}
+        {{ scenarioReadOnly ? t('resourceMonitor.enemy.viewStats') : labels.editStats }}
       </EaButton>
     </div>
 
@@ -664,18 +666,24 @@ function removeKnotThreshold(index: number): void {
               <div v-if="sourceStageName" class="section-label">{{ sourceStageName }}</div>
             </div>
           </div>
-          <fieldset class="stats-form" :disabled="readOnly">
+          <fieldset class="stats-form" :disabled="scenarioReadOnly">
             <section class="section stats-section">
               <div class="stats-columns">
                 <div class="section-title">{{ t('resourceMonitor.enemy.basicAttributes') }}</div>
               </div>
               <label
                 ><span>{{ labels.enemyHp }}</span
-                ><EaNumberInput v-model="draft.hp" size="sm" controls-position="right" :min="1"
+                ><EaNumberInput
+                  :disabled="scenarioReadOnly"
+                  v-model="draft.hp"
+                  size="sm"
+                  controls-position="right"
+                  :min="1"
               /></label>
               <label
                 ><span>{{ labels.defense }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   v-model="draft.defense"
                   size="sm"
                   controls-position="right"
@@ -684,6 +692,7 @@ function removeKnotThreshold(index: number): void {
               <label
                 ><span>{{ labels.finisherMultiplier }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   v-model="draft.finisherMultiplier"
                   size="sm"
                   controls-position="right"
@@ -693,6 +702,7 @@ function removeKnotThreshold(index: number): void {
               <label
                 ><span>{{ labels.superArmor }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   v-model="draft.superArmor"
                   size="sm"
                   controls-position="right"
@@ -706,6 +716,7 @@ function removeKnotThreshold(index: number): void {
               <label
                 ><span>{{ labels.maximumStagger }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   v-model="draft.stagger.maximum"
                   size="sm"
                   controls-position="right"
@@ -731,6 +742,7 @@ function removeKnotThreshold(index: number): void {
                       <EaDeleteIcon />
                     </EaButton>
                     <EaNumberInput
+                      :disabled="scenarioReadOnly"
                       v-model="draft.stagger.knotThresholds[index]"
                       size="sm"
                       controls-position="right"
@@ -754,6 +766,7 @@ function removeKnotThreshold(index: number): void {
               <label
                 ><span>{{ labels.nodeDuration }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   size="sm"
                   controls-position="right"
                   :model-value="draft.stagger.knotBreakDurationFrames / fps"
@@ -764,6 +777,7 @@ function removeKnotThreshold(index: number): void {
               <label
                 ><span>{{ labels.brokenDuration }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   size="sm"
                   controls-position="right"
                   :model-value="draft.stagger.brokenDurationFrames / fps"
@@ -774,6 +788,7 @@ function removeKnotThreshold(index: number): void {
               <label
                 ><span>{{ labels.finisherRecovery }}</span
                 ><EaNumberInput
+                  :disabled="scenarioReadOnly"
                   v-model="draft.stagger.finisherSpRecovery"
                   size="sm"
                   controls-position="right"
@@ -786,6 +801,7 @@ function removeKnotThreshold(index: number): void {
                 <label v-for="type in EDITABLE_RESISTANCE_DAMAGE_TYPES" :key="type">
                   <span>{{ labels.resistance[type] }}</span>
                   <EaNumberInput
+                    :disabled="scenarioReadOnly"
                     size="sm"
                     controls-position="right"
                     :model-value="draft.resistances[type] ?? 0"
@@ -800,7 +816,7 @@ function removeKnotThreshold(index: number): void {
             <div class="section-title">{{ t('resourceMonitor.enemy.birthEffects') }}</div>
             <div v-for="buff in birthOptions" :key="buff.key" :title="buff.buffId">
               <EaCheckbox
-                :disabled="readOnly || !buff.supported"
+                :disabled="scenarioReadOnly || !buff.supported"
                 :model-value="buff.supported && enabledBirthBuffs.includes(buff.key)"
                 @update:model-value="toggleBirthBuff(buff.key, $event)"
               />
@@ -822,7 +838,7 @@ function removeKnotThreshold(index: number): void {
               size="sm"
               type="button"
               variant="primary"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
               @click="saveDraft"
             >
               {{ labels.confirm }}

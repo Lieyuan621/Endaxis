@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { ElAutocomplete } from 'element-plus';
 import { nextTick, ref, watch } from 'vue';
 import type { EnemyWeaknessBreakOption } from '../../../../packages/game-data-contract/src/enemies';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const props = defineProps<{
   modelValue: number;
@@ -35,6 +38,7 @@ function select() {
     {{ label }}
     <ElAutocomplete
       ref="input"
+      :disabled="scenarioReadOnly"
       v-model="draft"
       class="ea-input"
       size="small"

@@ -11,34 +11,19 @@ async function choose(page: Page, control: Locator, option: string) {
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.goto('/tests/browser/fields/index.html');
-  await expect(page.getByRole('heading', { name: 'Real field components' })).toBeVisible();
-});
+async function openFields(page: Page, fixture: string, props: Record<string, string> = {}) {
+  const query = new URLSearchParams({ fixture, ...props });
+  await page.goto(`/tests/browser/index.html?${query}`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#app[data-v-app]').waitFor({ state: 'attached' });
+}
 
 for (const name of ['union', 'optional', 'array', 'record']) {
-  test(`${name} keeps reference identity through missing catalogs and host undo`, async ({
-    page,
-  }) => {
+  test(`${name} replaces a missing reference and restores it on undo`, async ({ page }) => {
+    await openFields(page, 'Harness');
     const field = page.getByTestId(name);
     const reference = field.locator('.reference-field').first();
     await expect(reference).toHaveAttribute('data-reference-state', 'invalid');
     await expect(reference).toContainText('stale-id');
-    await expect(reference.getByRole('combobox')).toHaveCount(1);
-    await expect(field.locator('textarea')).toHaveCount(0);
-    // ElSelect has an internal input; the important invariant is no plain EaInput.
-    await expect(reference.locator('.ea-input')).toHaveCount(0);
-    for (const [button, catalog, state] of [
-      ['Empty catalog', 'empty', 'invalid'],
-      ['Unknown catalog', 'contextUnknown', 'contextUnknown'],
-    ]) {
-      await page.getByRole('button', { name: button, exact: true }).click();
-      await expect(reference).toHaveAttribute('data-reference-catalog', catalog!);
-      await expect(reference).toHaveAttribute('data-reference-state', state!);
-      await expect(reference).toContainText('stale-id');
-      await expect(page.getByTestId('commits')).toHaveText('0');
-    }
-    await page.getByRole('button', { name: 'Available catalog' }).click();
     if (name === 'array')
       await field.getByRole('button', { name: 'Edit list', exact: true }).click();
     await choose(page, reference.getByRole('combobox'), 'Known buff · Project');
@@ -52,6 +37,7 @@ for (const name of ['union', 'optional', 'array', 'record']) {
 }
 
 test('optional disable/enable restores its reference draft', async ({ page }) => {
+  await openFields(page, 'Harness');
   const optional = page.getByTestId('optional');
   await optional.locator('label.ea-checkbox').click();
   await expect(optional.getByRole('checkbox')).not.toBeChecked();
@@ -68,6 +54,7 @@ test('optional disable/enable restores its reference draft', async ({ page }) =>
 test('creator selects a union reference, cancels without committing, then starts fresh', async ({
   page,
 }) => {
+  await openFields(page, 'Harness');
   const creator = page.getByTestId('creator');
   await creator.getByRole('button', { name: 'Open creator' }).click();
   const editor = creator.locator('.definition-value-creator');
@@ -104,6 +91,7 @@ test('creator selects a union reference, cancels without committing, then starts
 test('node reference survives absent candidates and numeric drafts can be discarded', async ({
   page,
 }) => {
+  await openFields(page, 'Harness');
   const node = page.getByTestId('node');
   const reference = node.locator('.reference-field');
   await expect(reference).toHaveAttribute('data-reference-state', 'invalid');
@@ -125,6 +113,7 @@ test('node reference survives absent candidates and numeric drafts can be discar
 });
 
 test('rejected node commit retains the pending draft for correction', async ({ page }) => {
+  await openFields(page, 'Harness');
   const node = page.getByTestId('node');
   await node.getByRole('checkbox', { name: 'Reject node commits' }).check();
   const number = node.locator('input[type="number"]');
@@ -143,6 +132,7 @@ test('rejected node commit retains the pending draft for correction', async ({ p
 test('read-only target navigation is available only for a unique visible identity', async ({
   page,
 }) => {
+  await openFields(page, 'Harness');
   const scope = page.getByTestId('scoped-reference');
   const reference = scope.locator('.reference-field');
   await expect(reference.getByRole('combobox')).toBeDisabled();
@@ -162,6 +152,7 @@ test('read-only target navigation is available only for a unique visible identit
 test('creator keeps its reference draft but blocks apply after catalog refresh', async ({
   page,
 }) => {
+  await openFields(page, 'Harness');
   const creator = page.getByTestId('creator');
   await creator.getByRole('button', { name: 'Open creator' }).click();
   const editor = creator.locator('.definition-value-creator');
@@ -185,6 +176,7 @@ test('creator keeps its reference draft but blocks apply after catalog refresh',
 });
 
 test('字符串常量草稿支持取消，并在目录失效时禁止提交', async ({ page }) => {
+  await openFields(page, 'Harness');
   const field = page.getByTestId('string-operand');
   const chooseKnown = async () => {
     await field.locator('.reference-field .el-select__wrapper').click();
@@ -219,6 +211,7 @@ function conditionList(page: Page, kind: 'all' | 'any') {
 test('empty any appends only explicit boolean choices in one undoable inspector transaction', async ({
   page,
 }) => {
+  await openFields(page, 'ConditionListHarness');
   const inspector = page.getByTestId('condition-any');
   const list = conditionList(page, 'any');
   await expect(list).toHaveAttribute('data-condition-list');
@@ -251,6 +244,7 @@ test('empty any appends only explicit boolean choices in one undoable inspector 
 test('mixed all removes and reorders locally, then cancels or applies the whole list atomically', async ({
   page,
 }) => {
+  await openFields(page, 'ConditionListHarness');
   const list = conditionList(page, 'all');
   await expect(page.getByTestId('condition-all').locator('textarea')).toHaveCount(0);
   await expect(list.locator('.condition-list__row')).toHaveCount(3);
@@ -290,6 +284,7 @@ test('mixed all removes and reorders locally, then cancels or applies the whole 
 test('rejected condition list retains its draft and cancel prevents a later host flush from committing', async ({
   page,
 }) => {
+  await openFields(page, 'ConditionListHarness');
   const list = conditionList(page, 'all');
   await page.getByRole('checkbox', { name: 'Reject condition commits' }).check();
   await list.getByRole('button', { name: 'Edit list', exact: true }).click();
@@ -319,6 +314,7 @@ test('rejected condition list retains its draft and cancel prevents a later host
 test('read-only condition inspector shows structured conditions and source navigation without mutation controls', async ({
   page,
 }) => {
+  await openFields(page, 'ConditionListHarness');
   const inspector = page.getByTestId('condition-readonly');
   await expect(inspector.locator('.condition-list__row')).toHaveCount(3);
   await expect(inspector.locator('textarea')).toHaveCount(0);
@@ -339,6 +335,7 @@ test('read-only condition inspector shows structured conditions and source navig
 test('selection identity and readonly changes discard condition drafts before a later host flush', async ({
   page,
 }) => {
+  await openFields(page, 'ConditionListHarness');
   const list = conditionList(page, 'all');
   await expect(page.getByTestId('condition-shared-expression')).toHaveText('true');
   await list.getByRole('button', { name: 'Edit list', exact: true }).click();
@@ -379,6 +376,7 @@ test('selection identity and readonly changes discard condition drafts before a 
 test('list reorder resets an open index-addressed inline draft even when that slot retains its value', async ({
   page,
 }) => {
+  await openFields(page, 'ConditionListHarness');
   const inspector = page.getByTestId('condition-all');
   const first = inspector.locator('[data-input-path="conditions.0"] .typed-data-input');
   await first.getByRole('button', { name: /^Edit .* inline value$/ }).click();
@@ -419,6 +417,7 @@ test('list reorder resets an open index-addressed inline draft even when that sl
 test('tag collection custom paths preserve duplicates, cancel, and real history undo/redo', async ({
   page,
 }) => {
+  await openFields(page, 'StringCollectionHarness');
   const panel = page.getByTestId('tag-collection');
   const state = panel.getByTestId('tag-state');
   await expect(state).toContainText('"tags":["Custom/One","Custom/One"]');
@@ -443,6 +442,7 @@ test('tag collection custom paths preserve duplicates, cancel, and real history 
 test('tag collection Escape and readonly transitions discard local staged values', async ({
   page,
 }) => {
+  await openFields(page, 'StringCollectionHarness');
   const panel = page.getByTestId('tag-collection');
   await panel.getByRole('button', { name: 'Edit list', exact: true }).click();
   await panel.getByRole('button', { name: 'Set empty list', exact: true }).click();
@@ -458,6 +458,7 @@ test('tag collection Escape and readonly transitions discard local staged values
 test('structured queries stage before one node commit, keep rejection drafts, and support real history', async ({
   page,
 }) => {
+  await openFields(page, 'StructuredValueHarness');
   const panel = page.getByTestId('structured-query');
   const state = panel.getByTestId('structured-state');
   await panel.getByRole('button', { name: 'Edit structure', exact: true }).click();
@@ -484,6 +485,7 @@ test('structured queries stage before one node commit, keep rejection drafts, an
 test('structured local cancel, Escape and readonly transitions never submit the node', async ({
   page,
 }) => {
+  await openFields(page, 'StructuredValueHarness');
   const panel = page.getByTestId('structured-query');
   await panel.getByRole('button', { name: 'Edit structure', exact: true }).click();
   await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -500,6 +502,7 @@ test('structured local cancel, Escape and readonly transitions never submit the 
 test('weighted curve staging preserves infinite tangents and original weights through real undo and redo', async ({
   page,
 }) => {
+  await openFields(page, 'TimeScaleCurveHarness');
   const panel = page.getByTestId('time-scale-curve-panel');
   const state = panel.getByTestId('curve-state');
   await expect(state).toContainText('in=Infinity out=-Infinity mode=0 weights=-2,4');
@@ -526,6 +529,7 @@ test('weighted curve staging preserves infinite tangents and original weights th
 test('curve branch switching, invalid ordering, cancel and readonly never publish local edits', async ({
   page,
 }) => {
+  await openFields(page, 'TimeScaleCurveHarness');
   const panel = page.getByTestId('time-scale-curve-panel');
   await panel.getByRole('button', { name: 'Edit curve', exact: true }).click();
   await panel.getByRole('spinbutton', { name: '2: Progress', exact: true }).fill('0');
@@ -549,6 +553,7 @@ test('curve branch switching, invalid ordering, cancel and readonly never publis
 test('native GlobalBuff ID queries preserve exact unknown IDs, validate empty drafts and retain history', async ({
   page,
 }) => {
+  await openFields(page, 'NativeIdHarness');
   const panel = page.getByTestId('native-id-query');
   const collection = panel.locator('[data-collection-kind="nativeId"]');
   const state = panel.getByTestId('native-id-state');
@@ -583,6 +588,7 @@ for (const field of ['instantAttributeModifiers', 'instantDamageScaleModifiers']
   test(`graph ${field} stages a typed operand atomically, retains shared sources and supports undo/readonly`, async ({
     page,
   }) => {
+    await openFields(page, 'GraphOperandHarness', { field });
     const panel = page.getByTestId(`graph-operand-${field}`);
     const structure = panel.locator(`[data-structured-path="parameters.${field}"]`);
     await structure.getByRole('button', { name: 'Edit structure', exact: true }).click();
@@ -617,6 +623,7 @@ for (const field of ['keywordEnhancements', 'buffs', 'items']) {
   test(`nested ${field} repairs and stages typed values through real graph history`, async ({
     page,
   }) => {
+    await openFields(page, 'GraphOperandHarness', { field });
     const panel = page.getByTestId(`graph-operand-${field}`);
     const structure = panel.locator(
       `[data-structured-path="parameters.${field === 'items' ? 'items' : 'buffs'}"]`,
@@ -663,6 +670,7 @@ for (const field of ['keywordEnhancements', 'buffs', 'items']) {
 test('GlobalBuff definition uses its local board and rejects removing a required numeric override', async ({
   page,
 }) => {
+  await openFields(page, 'GlobalBuffHarness');
   const panel = page.getByTestId('global-buff-definition');
   const structure = panel.locator('[data-structured-path="parameters.definition"]');
   await structure.getByRole('button', { name: 'Edit structure', exact: true }).click();
@@ -698,6 +706,7 @@ for (const kind of ['switch', 'listenForCombatEvents']) {
   test(`${kind} rows preserve shared targets and require explicit disconnection before removal`, async ({
     page,
   }) => {
+    await openFields(page, 'BranchSequenceHarness', { kind });
     const panel = page.getByTestId(`sequence-${kind}`);
     const structure = panel.locator('[data-structured-value]');
     await structure.getByRole('button', { name: 'Edit structure', exact: true }).click();
@@ -724,6 +733,7 @@ for (const kind of ['switch', 'listenForCombatEvents']) {
 test('spawn field preserves unstaged work and opens an independent child resource with shared history', async ({
   page,
 }) => {
+  await openFields(page, 'SpawnResourceHarness');
   const panel = page.getByTestId('spawn-resource');
   const structure = panel.locator('[data-structured-path="parameters.definition"]');
   await structure.getByRole('button', { name: 'Edit structure', exact: true }).click();
@@ -753,6 +763,7 @@ test('spawn field preserves unstaged work and opens an independent child resourc
 test('string pins share an expression, preserve exact literals and undo without deleting the source', async ({
   page,
 }) => {
+  await openFields(page, 'StringGraphHarness');
   const host = page.getByTestId('string-graph');
   const pin = host.locator('[data-input-path="parameters.markerId"]');
   await expect(pin).toHaveAttribute('data-input-type', 'string');

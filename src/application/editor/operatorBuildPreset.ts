@@ -33,7 +33,6 @@ export function applyOperatorBuildPreset(
   if (!track?.operator || track.operator.operatorSlug !== preset.build.operator.operatorSlug) {
     throw new Error('Preset operator does not match the selected track');
   }
-  if (scenario.inheritance !== undefined) throw new Error('Inherited configuration is read-only');
   const build: OperatorBuildPreset['build'] = JSON.parse(JSON.stringify(preset.build));
   const definition = gameData.getOperator(build.operator.operatorSlug);
   if (!definition) throw new Error(`Missing operator: ${build.operator.operatorSlug}`);

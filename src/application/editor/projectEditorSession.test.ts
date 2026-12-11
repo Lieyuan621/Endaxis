@@ -1,8 +1,91 @@
-import { describe, expect, it } from 'vitest';
-import { createEmptyProject } from '../../core/project/createProject';
+import { describe, expect, it, vi } from 'vitest';
+import { createEmptyProject, createEmptyScenario } from '../../core/project/createProject';
 import { ActiveScenarioEditorSession, ProjectEditorSession } from './projectEditorSession';
 
 describe('ProjectEditorSession', () => {
+  it('browses a read-only project without changing the document or its undo and redo stacks', () => {
+    const initial = createEmptyProject({ createdWith: 'test' });
+    const second = createEmptyScenario('second', '另一个方案');
+    initial.scenarios.push(second);
+    let readOnly = false;
+    const session = new ProjectEditorSession(initial, {
+      access: {
+        get readOnly() {
+          return readOnly;
+        },
+      },
+    });
+    const active = new ActiveScenarioEditorSession(session);
+    active.commit('rename', s => ({ ...s, name: 'A' }));
+    active.commit('rename', s => ({ ...s, name: 'B' }));
+    active.undo();
+    const document = session.snapshot.project;
+    readOnly = true;
+    const onNavigate = vi.fn();
+    active.subscribe(onNavigate);
+    expect(session.selectScenario('second')).toBe(true);
+    expect(active.snapshot.scenario).toBe(second);
+    expect(active.readOnly).toBe(true);
+    expect(onNavigate).toHaveBeenCalledOnce();
+    expect(session.snapshot.project).toBe(document);
+    expect(session.snapshot.project.activeScenarioId).toBe(initial.activeScenarioId);
+    expect(session.viewedProject.activeScenarioId).toBe('second');
+    expect(session.selectScenario('second')).toBe(false);
+    expect(session.selectScenario('missing')).toBe(false);
+    const overwrite = vi.fn(() => initial);
+    expect(session.commit('overwrite', overwrite)).toBe(false);
+    expect(session.commitScenarioReplacement('reset', overwrite)).toBe(false);
+    expect(session.replaceProject(initial)).toBe(false);
+    const rename = vi.fn(s => ({ ...s, name: '禁止写入' }));
+    expect(active.commit('rename', rename)).toBe(false);
+    expect(overwrite).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
+    expect([session.canUndo, session.canRedo, active.undo(), active.redo()]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(onNavigate).toHaveBeenCalledOnce();
+    readOnly = false;
+    expect(session.canUndo && session.canRedo).toBe(true);
+    expect(active.commit('rename', s => ({ ...s, name: 'C' }))).toBe(true);
+    expect(active.snapshot.scenario.id).toBe('second');
+    expect(session.snapshot.project.scenarios[0]!.name).toBe('A');
+    expect(session.snapshot.project.scenarios[1]!.name).toBe('C');
+  });
+
+  it('protects a read-only scenario in project commands, replacement and history while siblings remain editable', () => {
+    const initial = createEmptyProject({ createdWith: 'test' });
+    const first = initial.scenarios[0]!;
+    initial.scenarios.push(createEmptyScenario('second', '另一个方案'));
+    const lockedIds: string[] = [];
+    const session = new ProjectEditorSession(initial, {
+      access: { readOnlyScenarioIds: lockedIds },
+    });
+    const active = new ActiveScenarioEditorSession(session);
+    active.commit('rename', s => ({ ...s, name: 'A' }));
+    lockedIds.push(first.id);
+    expect(active.readOnly).toBe(true);
+    expect(active.commit('rename', s => ({ ...s, name: 'B' }))).toBe(false);
+    expect(session.undo()).toBe(false);
+    expect(session.replaceProject(initial)).toBe(false);
+    expect(session.commitScenarioReplacement('reset', () => initial)).toBe(false);
+    expect(session.selectScenario('second')).toBe(true);
+    expect(active.readOnly).toBe(false);
+    expect(active.commit('rename', s => ({ ...s, name: 'C' }))).toBe(true);
+    const before = session.snapshot.project;
+    expect(session.commit('deleteOther', p => ({ ...p, scenarios: p.scenarios.slice(1) }))).toBe(
+      false,
+    );
+    expect(session.commitScenarioReplacement('resetAll', () => initial)).toBe(false);
+    expect(session.snapshot.project).toBe(before);
+    expect(active.undo()).toBe(true);
+    lockedIds.push('second');
+    expect(session.canRedo).toBe(false);
+    expect(session.redo()).toBe(false);
+  });
+
   it('keeps project templates and active scenario edits in one undo history', () => {
     const initial = createEmptyProject({
       createdWith: 'test',

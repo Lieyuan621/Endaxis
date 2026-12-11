@@ -49,7 +49,6 @@ describe('连续组选择与移动', () => {
     ]);
     expect(findSkillCastGroupInsertion(value, 'insert', frames)).toBe('b');
     expect(findSkillCastGroupInsertion(value, 'b', frames)).toBeUndefined();
-    expect(findSkillCastGroupInsertion(value, 'insert', frames, id => id === 'a')).toBeUndefined();
     expect(
       findSkillCastGroupInsertion(value, 'insert', new Map([...frames, ['insert', 100]])),
     ).toBeUndefined();

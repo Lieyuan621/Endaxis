@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { useI18n } from 'vue-i18n';
 
 defineProps<{
@@ -15,10 +16,7 @@ const { t } = useI18n({ useScope: 'global' });
 
 <template>
   <section class="properties-panel library-skill-inspector">
-    <header class="panel-header">
-      <div class="header-icon-bar"></div>
-      <h3>{{ name }}</h3>
-    </header>
+    <TimelinePanelHeader class="inset-header">{{ name }}</TimelinePanelHeader>
 
     <div class="scrollable-content">
       <section class="section-container">
@@ -75,32 +73,9 @@ const { t } = useI18n({ useScope: 'global' });
   color: var(--ea-fg);
 }
 
-.panel-header {
-  flex: none;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 15px 15px 0;
+.inset-header {
+  margin: var(--ea-space-4) var(--ea-space-4) 0;
 }
-
-.header-icon-bar {
-  width: 4px;
-  height: 18px;
-  flex: none;
-  background: var(--ea-gold);
-}
-
-.panel-header h3 {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--ea-fg);
-  font-size: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .scrollable-content {
   min-height: 0;
   display: flex;

@@ -50,19 +50,22 @@ GitHub Actions 在 Linux 和 Windows 上从锁文件安装，依次检查应用�
 
 ### 浏览器交互回归
 
-`tests/browser/` 使用 Playwright 检查技能库整组与单段放置、取消、横向滚动及来源图的平移、缩放、选中和箭头颜色。每个用例使用独立浏览器存储，通过界面创建佩丽卡最小场景，不读取个人存档或在线分享轴。运行环境回归使用合成 UA 与触摸上下文检查桌面/移动组件选择、视口切换，以及窄屏工具栏和面板可达性；它不替代真实 Android Chrome 桌面网站菜单切换的验收。计算语义仍由单元测试负责。
+浏览器用例验证实际的点击、拖动、键盘输入、文件下载和页面布局。每条用例限时 5 秒，使用独立的浏览器存储。测试需要已有队伍或技能块时，可以预置项目，让用例直接从待验证的操作开始。模拟计算和存档规则由单元测试覆盖。
 
 ```sh
 npx playwright install chromium webkit
 npm run build
 npm run test:browser
+npm run test:browser:fields
 ```
 
-测试自动启动独立的静态预览服务（4187 端口），Chromium 和 WebKit 串行执行，不自动重试。仅测一个浏览器可追加 `-- --project=webkit`，仅测一个文件可追加文件名。Windows PowerShell 若禁止 npm 脚本执行，使用 `npm.cmd`、`npx.cmd`。
+`test:browser` 在 4187 端口启动静态预览，依次使用 Chromium 和 WebKit。仅测一个浏览器可追加 `-- --project=webkit`。`test:browser:fields` 在 4188 端口启动 Vite，用 Chromium 验证字段组件和时间轴访问权限。两组测试都关闭自动重试。
+
+在 Windows 上，如果 WebKit 打开空白页就超过预算，可在 WSL 的项目环境中运行 `npx playwright install --with-deps webkit`，然后执行 `npm run test:browser -- --project=webkit`。这与 CI 使用的 Linux WebKit 一致。
 
 本地开发可设置 `PLAYWRIGHT_BASE_URL=http://localhost:5173` 复用已运行服务；此时不启动预览服务，也不验证静态产物。发布验收应取消该变量并重新构建。
 
-GitHub Actions 的 Browser interactions 在 PR 和手动触发时构建一次，运行两个浏览器的全部核心用例。失败保留截图、trace 和 HTML 报告 14 天；下载报告后可用 `npx playwright show-report` 查看。测试输出不提交。工作流不部署网站，WebKit 回归也不替代真实 macOS Safari 的发布抽查。配置依据见 [Playwright CI 文档](https://playwright.dev/docs/ci)。
+GitHub Actions 的 Browser interactions 在 PR 和手动触发时运行这两组测试，失败时保留诊断产物 14 天。下载 HTML 报告后可用 `npx playwright show-report` 查看。需要逐步排查交互时，可在本地用 `npm run test:browser -- --trace on -g "用例名"` 录制该用例的 trace。
 
 ### 静态产物
 

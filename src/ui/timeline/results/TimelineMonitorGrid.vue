@@ -7,7 +7,6 @@ const props = defineProps<{
   width: number;
   durationFrames: number;
   prepFrames: number;
-  prepEndFrame?: number;
 
   prepExpanded: boolean;
   pxPerFrame: number;
@@ -20,13 +19,7 @@ const GRID_LINE_FRAME_STEP = 150;
 function pointX(frame: number): number {
   return (
     props.trackHeaderWidth +
-    frameToCondensedTimelinePx(
-      frame,
-      props.prepFrames,
-      props.pxPerFrame,
-      props.prepExpanded,
-      props.prepEndFrame,
-    )
+    frameToCondensedTimelinePx(frame, props.prepFrames, props.pxPerFrame, props.prepExpanded)
   );
 }
 

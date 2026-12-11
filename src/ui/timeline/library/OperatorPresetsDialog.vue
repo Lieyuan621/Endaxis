@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -36,10 +37,11 @@ import type {
 } from '../../../core/game-data/gameDataRepository';
 import type { TrackDocument } from '../../../core/project/schema';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 const props = defineProps<{
   track: TrackDocument | null;
   gameData: GameDataRepository & Partial<Pick<GameDataBrowser, 'getOperators'>>;
-  readOnly: boolean;
   suspended?: boolean;
   apply: (preset: OperatorBuildPreset) => void;
 }>();
@@ -206,7 +208,7 @@ function commitRename() {
   }
 }
 async function apply(preset: OperatorBuildPreset) {
-  if (props.readOnly) return;
+  if (scenarioReadOnly.value) return;
   if (
     props.track?.operator &&
     props.track.operator.operatorSlug !== preset.build.operator.operatorSlug &&
@@ -389,7 +391,7 @@ async function apply(preset: OperatorBuildPreset) {
                 <div class="operator-presets__toolbar">
                   <EaButton
                     variant="primary"
-                    :disabled="readOnly || !!error"
+                    :disabled="scenarioReadOnly || !!error"
                     @click="apply(preset)"
                     >{{
                       current && current.operator.operatorSlug !== group.slug

@@ -2843,19 +2843,6 @@
     "initialVariables": "Initial variables (Dev)",
     "scenarioChanged": "The current scenario has changed. Close and reopen the graph editor."
   },
-  "inheritance": {
-    "boundary": "Inheritance boundary",
-    "collapseHistory": "Collapse history",
-    "expandHistory": "Expand history",
-    "history": "History before {time} is read-only. Build and battle configuration are locked.",
-    "source": "View source scenario",
-    "sourceMissing": "Source scenario unavailable",
-    "createHere": "Inherit and create a new scenario",
-    "name": "{name} (inherited)",
-    "changed": "The scenario changed. Select the inheritance point again.",
-    "failed": "Failed to create inherited scenario",
-    "created": "Inherited scenario created. History and configuration are locked."
-  },
   "fieldReference": {
     "valid": "Reference resolved",
     "invalid": "Reference not found; the original value is preserved",

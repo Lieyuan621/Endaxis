@@ -127,17 +127,6 @@ export function consumableInputs(scenario: ScenarioDocument, trackId: string | u
 export type ControlSwitchInput = ReturnType<typeof controlSwitchInputs>[number];
 export type TrackDodgeInput = ReturnType<typeof dodgeInputs>[number];
 
-/** 截取已经发生的闪避事实；保留 Dash，但不把尚未发生的成功声明带入历史。 */
-export function markerHistory(scenario: ScenarioDocument, boundary: number) {
-  return scenario.markers
-    .filter(marker => marker.frame < boundary)
-    .map(marker =>
-      marker.kind === 'dodge' && resolveDodgeMarkerLastInputFrame(marker) >= boundary
-        ? { ...marker, mode: { kind: 'dodge' as const } }
-        : marker,
-    );
-}
-
 /** 闪避标签所代表的最后一个输入帧；普通闪避只有 Dash，极限闪避还包含成功事实。 */
 export function resolveDodgeMarkerLastInputFrame(
   marker: Pick<TrackDodgeInput, 'frame' | 'mode' | 'id'>,

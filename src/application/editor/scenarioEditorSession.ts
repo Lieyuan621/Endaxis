@@ -17,6 +17,7 @@ export type ScenarioEditorSubscriber = (snapshot: ScenarioEditorSnapshot) => voi
 
 export interface ScenarioEditingSession {
   readonly snapshot: ScenarioEditorSnapshot;
+  readonly readOnly: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   commit(commandName: string, command: ScenarioCommand): boolean;

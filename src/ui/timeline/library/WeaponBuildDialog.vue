@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { resolveImage } from '../../imageResources';
 /**
  * Next 时间轴的武器养成编辑弹窗。界面沿用旧版武器编辑器，但只读取稳定的 Build 投影，
@@ -32,6 +33,8 @@ import {
 } from './loadoutBuildProgression';
 import { getWeaponTraitValueText } from './weaponTraitPresentation';
 import ArmoryLevelSlot from './ArmoryLevelSlot.vue';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const LEVELS = [1, 20, 40, 60, 80, 90] as const satisfies readonly WeaponLevel[];
 type WeaponTraitKey = 'skill1' | 'skill2' | 'skill3';
@@ -258,6 +261,7 @@ function maxOut(): void {
                   :key="potential"
                   class="diamond"
                   :style="weapon.potential >= potential ? { background: potentialColor } : {}"
+                  :disabled="scenarioReadOnly"
                   @click="setPotential(potential)"
                   :pressed="weapon.potential >= potential"
                 />
@@ -279,6 +283,7 @@ function maxOut(): void {
               class="level-btn"
               :accent="rarityColor"
               :selected="weapon.level === level"
+              :disabled="scenarioReadOnly"
               @click="handleLevelChange(level)"
             >
               Lv{{ level }}
@@ -288,7 +293,7 @@ function maxOut(): void {
             size="sm"
             type="button"
             class="build-progression-bar__action"
-            :disabled="!canTune"
+            :disabled="scenarioReadOnly || !canTune"
             :style="weapon.tuned ? { borderColor: rarityColor, color: rarityColor } : {}"
             @click="toggleTuning"
           >
@@ -316,9 +321,7 @@ function maxOut(): void {
                     @click="setTraitLevel(key, level)"
                   />
                 </div>
-                <span class="skill-counter"
-                  >{{ traitLevel(key) }}/{{ traitBounds(key).max }}</span
-                >
+                <span class="skill-counter">{{ traitLevel(key) }}/{{ traitBounds(key).max }}</span>
               </div>
             </div>
             <GameRichTextRenderer
@@ -334,7 +337,12 @@ function maxOut(): void {
 
     <template #footer>
       <EaDialogActions>
-        <EaButton variant="primary" size="sm" :disabled="weapon === null" @click="maxOut">
+        <EaButton
+          variant="primary"
+          size="sm"
+          :disabled="scenarioReadOnly || weapon === null"
+          @click="maxOut"
+        >
           {{ t('common.max') }}
         </EaButton>
       </EaDialogActions>

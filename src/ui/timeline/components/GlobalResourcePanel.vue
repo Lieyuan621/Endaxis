@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaDialog } from '@/design-system';
@@ -6,6 +7,8 @@ import type { GlobalConfigDocument } from '../../../core/project/schema';
 import type { CombatBuffDefinitionAttributeModifier } from '../../../../packages/game-data-contract/src/buffs';
 import ScenarioBuffAttributeFields from '../../editor/ScenarioBuffAttributeFields.vue';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 export interface GlobalEffectChoice {
   readonly id: string;
@@ -16,7 +19,6 @@ export interface GlobalEffectChoice {
 }
 
 const props = defineProps<{
-  readOnly?: boolean;
   mode?: 'modifiers' | 'presets';
   config: GlobalConfigDocument;
   /** 可选全局效果目录；名称与描述由宿主解析，面板不读取资产库。 */
@@ -42,7 +44,7 @@ function effectEnabled(effectId: string): boolean {
   return referenceFor(effectId)?.enabled ?? false;
 }
 function toggleEffect(effectId: string) {
-  if (props.readOnly) return;
+  if (scenarioReadOnly.value) return;
   const references = effectReferences.value;
   emit('setConfig', {
     ...props.config,
@@ -57,7 +59,7 @@ function toggleEffect(effectId: string) {
 }
 /** 只删除方案中的引用；效果资产本身不受影响。 */
 function removeEffectReference(effectId: string) {
-  if (props.readOnly) return;
+  if (scenarioReadOnly.value) return;
   emit('setConfig', {
     ...props.config,
     effects: effectReferences.value.filter(reference => reference.effectId !== effectId),
@@ -74,7 +76,7 @@ function removeEffectReference(effectId: string) {
         <EaButton
           class="preset-tile"
           :pressed="effectEnabled(effect.id)"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           @click="toggleEffect(effect.id)"
         >
           <img v-if="effect.icon" class="preset-icon" :src="effect.icon" alt="" />
@@ -88,7 +90,7 @@ function removeEffectReference(effectId: string) {
             v-if="referenceFor(effect.id)"
             size="sm"
             variant="danger"
-            :disabled="readOnly"
+            :disabled="scenarioReadOnly"
             @click="removeEffectReference(effect.id)"
             >{{ t('common.delete') }}</EaButton
           >
@@ -105,7 +107,7 @@ function removeEffectReference(effectId: string) {
         <EaButton
           size="sm"
           variant="danger"
-          :disabled="readOnly"
+          :disabled="scenarioReadOnly"
           @click="removeEffectReference(reference.effectId)"
           >{{ t('common.delete') }}</EaButton
         >
@@ -134,7 +136,6 @@ function removeEffectReference(effectId: string) {
       >
         <ScenarioBuffAttributeFields
           :modifiers="config.customBuff?.attributeModifiers ?? []"
-          :read-only="readOnly"
           @change="emit('setModifiers', $event)"
         />
       </EaDialog>

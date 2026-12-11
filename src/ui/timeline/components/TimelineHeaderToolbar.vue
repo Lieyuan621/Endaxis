@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import TimelinePickupIcon from '../interaction/TimelinePickupIcon.vue';
 import { EaPopover } from '@/design-system';
 /** 时间轴顶部方案栏。DOM 分区与视觉契约以旧版 TimelineEditor 为准。 */
@@ -23,6 +24,8 @@ import type { TimelineViewLayerId, TimelineViewLayers } from '../results/timelin
 import type { OperationKeycapMode } from '../timelineOperationMarkers';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
+
+const { projectReadOnly, scenarioReadOnly } = useTimelineEditorAccess();
 
 const isDev = import.meta.env.DEV;
 
@@ -58,7 +61,6 @@ const props = defineProps<{
     name: string;
     avatar: string | null;
   }[];
-  configurationReadOnly?: boolean;
   globalRandomSeed: number;
   labels: {
     rename: string;
@@ -189,6 +191,7 @@ function updateScenarioTabsScrollMask(): void {
 }
 
 function beginRename(): void {
+  if (scenarioReadOnly.value) return;
   scenarioSettingsOpen.value = false;
   renameDraft.value = props.scenarioName;
   renaming.value = true;
@@ -299,7 +302,7 @@ onBeforeUnmount(() => {
                   class="header-more-check-row header-more-tool-row"
                   :title="t('timeline.header.automaticControlSwitchesHelp')"
                   :aria-pressed="automaticControlSwitches"
-                  :disabled="configurationReadOnly"
+                  :disabled="scenarioReadOnly"
                   @click="$emit('toggleAutomaticControlSwitches')"
                 >
                   <svg
@@ -340,7 +343,7 @@ onBeforeUnmount(() => {
                   class="header-more-check-row header-more-tool-row"
                   :title="t('timeline.header.automaticPickupHelp')"
                   :aria-pressed="automaticPickup"
-                  :disabled="configurationReadOnly"
+                  :disabled="scenarioReadOnly"
                   @click="$emit('toggleAutomaticPickup')"
                 >
                   <TimelinePickupIcon hand-only class="header-more-tool-row__icon" />
@@ -372,7 +375,7 @@ onBeforeUnmount(() => {
                       : t('timeline.header.multiEnemy')
                   "
                   :aria-pressed="multiEnemyEnabled"
-                  :disabled="configurationReadOnly || multiEnemyRequired"
+                  :disabled="scenarioReadOnly || multiEnemyRequired"
                   @click="$emit('toggleMultiEnemy')"
                 >
                   <svg
@@ -414,7 +417,7 @@ onBeforeUnmount(() => {
                   class="header-more-check-row header-more-tool-row"
                   :title="t('timeline.header.enemyAutomaticDeathHelp')"
                   :aria-pressed="enemyAutomaticDeath"
-                  :disabled="configurationReadOnly"
+                  :disabled="scenarioReadOnly"
                   @click="$emit('toggleEnemyAutomaticDeath')"
                 >
                   <svg
@@ -461,7 +464,6 @@ onBeforeUnmount(() => {
               <ComboSkillPrioritySettings
                 :enabled="comboSkillPriorityEnabled"
                 :operators="comboSkillPriorityOperators"
-                :read-only="configurationReadOnly"
                 @toggle="$emit('toggleComboSkillPriority')"
                 @reorder="$emit('setComboSkillPriorityOrder', $event)"
               />
@@ -477,7 +479,7 @@ onBeforeUnmount(() => {
                     :key="mode"
                     type="button"
                     @click="$emit('setRandomMode', mode)"
-                    :disabled="configurationReadOnly"
+                    :disabled="scenarioReadOnly"
                     :pressed="randomMode === mode"
                   >
                     {{ t(`timeline.random.${mode}`) }}
@@ -495,7 +497,7 @@ onBeforeUnmount(() => {
                   controls-position="right"
                   :model-value="globalRandomSeed"
                   @change="commitGlobalRandomSeed"
-                  :disabled="configurationReadOnly"
+                  :disabled="scenarioReadOnly"
                 />
                 <EaButton
                   size="sm"
@@ -504,7 +506,7 @@ onBeforeUnmount(() => {
                   :title="t('timeline.random.roll')"
                   :aria-label="t('timeline.random.roll')"
                   @click="$emit('rollGlobalRandomSeed')"
-                  :disabled="configurationReadOnly"
+                  :disabled="scenarioReadOnly"
                 >
                   <EaDiceIcon />
                 </EaButton>
@@ -520,6 +522,7 @@ onBeforeUnmount(() => {
           class="toolbar-no-shrink"
           :title="labels.rename"
           :aria-label="labels.rename"
+          :disabled="scenarioReadOnly"
           @click="beginRename"
         >
           <svg class="ts-rename-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -536,6 +539,7 @@ onBeforeUnmount(() => {
           class="toolbar-no-shrink"
           :title="labels.duplicate"
           :aria-label="labels.duplicate"
+          :disabled="projectReadOnly"
           @click="$emit('duplicate')"
         >
           <EaCopyIcon />
@@ -550,6 +554,7 @@ onBeforeUnmount(() => {
           class="toolbar-no-shrink"
           :title="labels.delete"
           :aria-label="labels.delete"
+          :disabled="projectReadOnly || scenarioReadOnly"
           @click="$emit('delete')"
         >
           <EaDeleteIcon />
@@ -568,7 +573,13 @@ onBeforeUnmount(() => {
             @keydown.enter.prevent="finishRename"
             @keydown.esc.prevent="cancelRename"
           />
-          <strong v-else class="ts-title-text" @dblclick="beginRename">{{ scenarioName }}</strong>
+          <strong
+            v-else
+            class="ts-title-text"
+            :class="{ 'is-editable': !scenarioReadOnly }"
+            @dblclick="beginRename"
+            >{{ scenarioName }}</strong
+          >
           <span class="ts-deco-bracket">]</span>
         </div>
       </div>
@@ -601,6 +612,7 @@ onBeforeUnmount(() => {
           class="toolbar-no-shrink ts-add-btn"
           :title="labels.add"
           :aria-label="labels.add"
+          :disabled="projectReadOnly"
           @click="$emit('add')"
         >
           <EaPlusIcon />
@@ -647,6 +659,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="header-more-action header-project-action"
                 :title="t('timeline.header.loadTooltip')"
+                :disabled="projectReadOnly"
                 @click="runProjectAction('open')"
               >
                 <EaImportIcon :size="14" />
@@ -657,6 +670,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="header-more-action header-project-action"
                 :title="t('timeline.header.receiveTooltip')"
+                :disabled="projectReadOnly"
                 @click="runProjectAction('receive')"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -683,6 +697,7 @@ onBeforeUnmount(() => {
               type="button"
               class="header-more-action header-project-action"
               :title="t('timeline.header.resetTooltip')"
+              :disabled="scenarioReadOnly"
               @click="runProjectAction('reset')"
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -908,6 +923,7 @@ onBeforeUnmount(() => {
               <EaButton
                 type="button"
                 class="header-more-tool-tile"
+                :disabled="scenarioReadOnly"
                 @click="$emit('toggleConnectionTool')"
                 :pressed="connectionToolEnabled"
               >
@@ -1128,12 +1144,14 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: hidden;
   border-bottom: 1px dashed transparent;
-  cursor: pointer;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ts-title-text:hover {
+.ts-title-text.is-editable {
+  cursor: pointer;
+}
+.ts-title-text.is-editable:hover {
   border-bottom-color: var(--ea-fg-muted);
 }
 

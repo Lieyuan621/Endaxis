@@ -10,7 +10,6 @@ import { createStandardPlayerDamageCombatSession } from '../standardPlayerDamage
 import { CombatRuntimeAssembly } from '../../../core/combat/runtime/combatRuntimeAssembly';
 import { swapTimelineTracks } from '../../../ui/timeline/interaction/timelineDocumentCommands';
 import { compileScenarioDodgeInputs } from '../../../core/compiler/compileScenarioRuntimeAssembly';
-import { createInheritedScenario } from '../../editor/scenarioInheritance';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { projectDodgeMarkerEffects } from '../../../core/projection/dodgeMarkerEffects';
 import { projectDodgeMarkerDiagnostics } from '../../../core/projection/dodgeMarkerDiagnostics';
@@ -523,22 +522,6 @@ describe('闪避输入、恢复与连续组集成', () => {
     value.tracks[1] = { ...structuredClone(value.tracks[0]!), id: 'other' };
     const swapped = swapTimelineTracks(value, 0, 1);
     expect(compileScenarioDodgeInputs(swapped)[0]!.operatorId).toBe('op');
-  });
-
-  it('Dash 已发生且成功事实尚未到达时允许建立继承分支', () => {
-    const value = scenario();
-    value.markers = [
-      ...value.markers.filter(marker => marker.kind !== 'dodge'),
-      marker('split', 1, 5),
-    ];
-    expect(() =>
-      createInheritedScenario(value, {
-        id: 'child',
-        name: 'child',
-        frame: 3,
-        resolveSkillFrame: () => undefined,
-      }),
-    ).not.toThrow();
   });
 
   it('Dash 后一帧提交普通攻击应记录输入窗口未开放', () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 /**
  * 时间轴下方资源曲线的展示组件（对齐旧版 ResourceMonitor 的坐标与画法）。
  *
@@ -15,6 +16,8 @@ import type { PoiseCurve } from '../../../core/projection/poiseCurves';
 import type { PoiseBrokenSegment, PoiseKnotSegment } from '../../../core/projection/poiseCurves';
 import { frameToCondensedTimelinePx } from '../timelineGeometry';
 import TimelineMonitorGrid from './TimelineMonitorGrid.vue';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const props = defineProps<{
   spCurve: SharedSpCurve;
@@ -38,13 +41,11 @@ const props = defineProps<{
   spLabel?: string;
   compact?: boolean;
   visibleKinds?: readonly ResourceCurveRow['kind'][];
-  prepEndFrame?: number;
 
   prepExpanded: boolean;
   initialSp?: number;
   maxSp?: number;
   maxSpLabel?: string;
-  configurationReadOnly?: boolean;
   spRecoveryPerSecond?: number;
   initialSpLabel?: string;
   spRecoveryLabel?: string;
@@ -148,13 +149,7 @@ const hasCurves = computed(() => visibleRows.value.length > 0);
 function pointX(frame: number): number {
   return (
     props.trackHeaderWidth +
-    frameToCondensedTimelinePx(
-      frame,
-      props.prepFrames,
-      props.pxPerFrame,
-      props.prepExpanded,
-      props.prepEndFrame,
-    )
+    frameToCondensedTimelinePx(frame, props.prepFrames, props.pxPerFrame, props.prepExpanded)
   );
 }
 
@@ -296,7 +291,6 @@ const spWarnings = computed(() => {
         :width="width"
         :duration-frames="durationFrames"
         :prep-frames="prepFrames"
-        :prep-end-frame="prepEndFrame"
         :prep-expanded="prepExpanded"
         :px-per-frame="pxPerFrame"
         :track-header-width="trackHeaderWidth"
@@ -309,9 +303,9 @@ const spWarnings = computed(() => {
           <strong v-if="!compact">{{ row.label }}</strong>
           <label v-if="maxSp !== undefined" class="resource-control-row">
             <span>{{ maxSpLabel }}</span>
-            <span v-if="configurationReadOnly">{{ maxSp }}</span>
             <EaNumberInput
-              v-else
+              :disabled="scenarioReadOnly"
+              :controls="!scenarioReadOnly"
               :model-value="maxSp"
               :min="0"
               compact
@@ -321,9 +315,9 @@ const spWarnings = computed(() => {
           </label>
           <label class="resource-control-row">
             <span>{{ initialSpLabel }}</span>
-            <span v-if="configurationReadOnly">{{ initialSp }}</span>
             <EaNumberInput
-              v-else
+              :disabled="scenarioReadOnly"
+              :controls="!scenarioReadOnly"
               :model-value="initialSp"
               :min="0"
               :max="maxSp ?? row.maxValue"
@@ -334,9 +328,9 @@ const spWarnings = computed(() => {
           </label>
           <label class="resource-control-row">
             <span>{{ spRecoveryLabel }}</span>
-            <span v-if="configurationReadOnly">{{ spRecoveryPerSecond }}</span>
             <EaNumberInput
-              v-else
+              :disabled="scenarioReadOnly"
+              :controls="!scenarioReadOnly"
               :model-value="spRecoveryPerSecond"
               :min="0"
               :step="0.5"
@@ -464,7 +458,6 @@ const spWarnings = computed(() => {
               prepFrames,
               pxPerFrame,
               prepExpanded,
-              prepEndFrame,
               trackHeaderWidth,
             ]"
           >
@@ -516,7 +509,6 @@ const spWarnings = computed(() => {
               prepFrames,
               pxPerFrame,
               prepExpanded,
-              prepEndFrame,
               trackHeaderWidth,
             ]"
           >

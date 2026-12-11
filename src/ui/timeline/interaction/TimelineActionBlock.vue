@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaTooltip } from '@/design-system';
 /**
  * 时间轴动作块的展示组件。
@@ -83,6 +84,7 @@ const emit = defineEmits<{
   hoverChange: [hovered: boolean];
 }>();
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const connectionPorts: readonly TimelineConnectionPort[] = ['top', 'right', 'bottom', 'left'];
 const hovered = ref(false);
 const { appearance } = useAppearance();
@@ -149,6 +151,7 @@ const paintedAccent = computed(() =>
   isLightAppearance.value ? adaptColorForLightSurface(actionAccent.value) : actionAccent.value,
 );
 const showConnectionPorts = computed(() => {
+  if (scenarioReadOnly.value) return false;
   if (props.connectionDragging) {
     return hovered.value && props.connectionSourceActionId !== props.actionId;
   }
@@ -210,7 +213,7 @@ const blockStyle = computed<Record<string, string>>(() => {
 });
 
 function beginMove(event: PointerEvent): void {
-  if (props.connectionToolEnabled) return;
+  if (scenarioReadOnly.value || props.connectionToolEnabled) return;
   emit('movePointerDown', event);
 }
 
@@ -266,7 +269,8 @@ function formatDurationFrames(frames: number): string {
       'is-locked': locked,
       'is-moving': moving,
       'is-duration-pending': durationPending,
-      'is-connection-tool': connectionToolEnabled,
+      'is-connection-tool': connectionToolEnabled && !scenarioReadOnly,
+      'is-read-only': scenarioReadOnly,
     }"
     :data-operation-type="operationType"
     :style="blockStyle"
@@ -615,6 +619,10 @@ function formatDurationFrames(frames: number): string {
 
 .timeline-action-block.is-locked {
   cursor: not-allowed;
+}
+
+.timeline-action-block.is-read-only {
+  cursor: pointer;
 }
 
 .timeline-action-block.is-connection-tool {

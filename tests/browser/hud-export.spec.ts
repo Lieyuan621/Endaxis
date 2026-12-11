@@ -1,10 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
-import { expect, openPerlica, placeBasicGroup, test } from './helpers';
+import { expect, openProject, perlicaProject, test } from './helpers';
 
 test('从导出弹窗下载当前方案及其 HUD 图标', async ({ page }, testInfo) => {
-  await openPerlica(page);
-  await placeBasicGroup(page);
+  await openProject(page, perlicaProject('basicAttack'));
   await page.getByRole('button', { name: '文件', exact: true }).click();
   await page
     .locator('.header-project-panel')
@@ -40,8 +39,7 @@ test('从导出弹窗下载当前方案及其 HUD 图标', async ({ page }, test
 });
 
 test('打包期间编辑当前方案时停止下载旧方案', async ({ page }) => {
-  await openPerlica(page);
-  await placeBasicGroup(page);
+  await openProject(page, perlicaProject('battleSkill'));
   const downloads: string[] = [];
   page.on('download', download => downloads.push(download.suggestedFilename()));
   const icon = '**/operators/**/avatar.webp';
@@ -51,20 +49,22 @@ test('打包期间编辑当前方案时停止下载旧方案', async ({ page }) 
     await route.continue();
   });
   try {
-    await page.getByRole('button', { name: '文件', exact: true }).click();
+    await page.getByRole('button', { name: '文件', exact: true }).press('Enter');
     await page
       .locator('.header-project-panel')
       .getByRole('button', { name: '导出', exact: true })
-      .click();
+      .press('Enter');
     const dialog = page.getByRole('dialog', { name: '导出', exact: true });
     const iconRequested = page.waitForRequest(
       request => request.url().endsWith('/avatar.webp') && request.resourceType() === 'fetch',
     );
-    await dialog.getByRole('button', { name: /导出 HUD 提示包/ }).click();
+    await dialog.getByRole('button', { name: /导出 HUD 提示包/ }).press('Enter');
     await iconRequested;
-    await dialog.getByRole('button', { name: '关闭此对话框' }).click();
-    await page.keyboard.press('ControlOrMeta+z');
-    await expect(page.locator('.timeline-action-block')).toHaveCount(0);
+    await dialog.getByRole('button', { name: '关闭此对话框' }).press('Enter');
+    const blocks = page.locator('.timeline-action-block');
+    await blocks.first().click();
+    await page.keyboard.press('Delete');
+    await expect(blocks).toHaveCount(0);
   } finally {
     gate.resolve();
   }

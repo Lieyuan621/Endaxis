@@ -50,6 +50,7 @@ export function useTimelineRecordingReplay(options: {
   onScopeDispose(() => request?.abort());
 
   async function infer(recording: BattleInputRecording, offsetFrames: number, fromFrame: number) {
+    if (options.project.isScenarioReadOnly(options.scenario.value.id)) return false;
     request?.abort();
     const controller = new AbortController();
     request = controller;
@@ -75,11 +76,15 @@ export function useTimelineRecordingReplay(options: {
         return false;
       }
       const next = applyRecordedInputInference(prepared, result, options.authoring);
-      // 明确重新推演会替换所选区间的全部战斗输入，包括锁定的块。继承边界由 prepare 校验。
-      options.project.commitScenarioReplacement('replayRecordedInput', project => ({
-        ...project,
-        scenarios: project.scenarios.map(s => (s.id === document.id ? next : s)),
-      }));
+      // 明确重新推演会替换所选区间的全部战斗输入，包括锁定的块。
+      const committed = options.project.commitScenarioReplacement(
+        'replayRecordedInput',
+        project => ({
+          ...project,
+          scenarios: project.scenarios.map(s => (s.id === document.id ? next : s)),
+        }),
+      );
+      if (!committed) return false;
       options.finished(result.skills.length + result.dodges.length + result.controlSwitches.length);
       return true;
     } catch (error) {

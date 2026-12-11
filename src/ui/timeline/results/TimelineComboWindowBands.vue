@@ -13,7 +13,6 @@ const props = defineProps<{
   label: string;
   lockedLabel: string;
   perfectLabel?: string;
-  prepEndFrame?: number;
 
   prepExpanded: boolean;
 }>();
@@ -38,7 +37,6 @@ const items = computed(() =>
         props.prepFrames,
         props.pxPerFrame,
         props.prepExpanded,
-        props.prepEndFrame,
       ),
       width:
         frameToTimelinePx(
@@ -46,14 +44,12 @@ const items = computed(() =>
           props.prepFrames,
           props.pxPerFrame,
           props.prepExpanded,
-          props.prepEndFrame,
         ) -
         frameToTimelinePx(
           segment.startFrame,
           props.prepFrames,
           props.pxPerFrame,
           props.prepExpanded,
-          props.prepEndFrame,
         ),
       duration: formatDuration(durationFrames),
     };
@@ -71,10 +67,7 @@ const items = computed(() =>
       v-for="item in items"
       :key="`${item.operatorId}:${item.sequence}:${item.startFrame}`"
       class="combo-window-bar"
-      :class="[
-        `is-${item.outcome}`,
-        { 'perfect-timing-bar': item.perfectTiming && !item.locked },
-      ]"
+      :class="[`is-${item.outcome}`, { 'perfect-timing-bar': item.perfectTiming && !item.locked }]"
       :title="item.locked ? lockedLabel : item.perfectTiming ? (perfectLabel ?? label) : label"
       :style="{
         left: `${item.left}px`,
@@ -153,5 +146,4 @@ const items = computed(() =>
   border-bottom: none;
   background: var(--cw-color);
 }
-
 </style>

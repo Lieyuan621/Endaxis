@@ -40,7 +40,6 @@ async function mount(selected = track()) {
   const mounted = await mountSetup(Dialog, {
     track: selected,
     gameData: gameDataRepository,
-    readOnly: false,
     apply: vi.fn(),
   });
   stop = mounted.stop;

@@ -2,7 +2,7 @@
  * 把场景持久化的资源输入与上游已解析规则组合成完整战斗资源快照。
  *
  * 本模块只负责编译全新战斗的初始账本，不读取定义、面板或 Buff。调用方必须先解析项目中
- * 没有保存的原生规则；场景继承需要来源边界快照，不能调用本入口并假定资源从零开始。
+ * 没有保存的原生规则。
  */
 import type { CombatResourceSnapshot } from '../combat/resources/combatResources';
 import type { SharedSpGainSettings } from '../combat/resources/sharedSpGainModifiers';
@@ -107,22 +107,14 @@ function compileOperatorResource(
 }
 
 /**
- * 编译一次不继承运行时边界的场景资源快照。
+ * 编译场景的初始资源快照。
  *
  * `returnedSp` 与恢复暂停剩余时间是新账本的运行时状态，因此从零开始。
- * 继承方案将通过自带历史重放建立切面；正式重放入口尚未接通时保留显式拒绝，
- * 避免把继承帧错误地当作普通初始化帧。不能查询来源方案恢复资源。
  */
 export function compileScenarioResources(
   scenario: ScenarioDocument,
   options: CompileScenarioResourcesOptions,
 ): CombatResourceSnapshot {
-  if (scenario.inheritance !== undefined) {
-    throw new Error(
-      `scenario '${scenario.id}' inherits runtime state, but inherited resource compilation is not connected`,
-    );
-  }
-
   const rules = scenario.battle.resourceRules;
   requireNonNegativeFinite(rules.maxSp, 'scenario.battle.resourceRules.maxSp');
   requireNonNegativeFinite(rules.initialSp, 'scenario.battle.resourceRules.initialSp');

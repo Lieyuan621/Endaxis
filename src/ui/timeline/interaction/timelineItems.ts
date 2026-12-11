@@ -37,10 +37,7 @@ export const timelineItemKey = (ref: TimelineItemRef): string => JSON.stringify(
 
 /** 折叠准备区只保留展开入口，不允许输入被拖进隐藏的负帧区域。 */
 export function minimumEditableTimelineInputFrame(scenario: ScenarioDocument): number {
-  return Math.max(
-    scenario.inheritance?.frame ?? -Infinity,
-    scenario.editor.prepExpanded ? -scenario.battle.prepFrames : 0,
-  );
+  return scenario.editor.prepExpanded ? -scenario.battle.prepFrames : 0;
 }
 
 /** 编辑对象只描述作者输入。自动切人、hit 等模拟投影不注册为可编辑对象。 */
@@ -86,7 +83,6 @@ function pointItem(scenario: ScenarioDocument, marker: TimelinePoint): TimelineI
     ? resolveScenarioMarkerTrack(scenario.tracks, marker.owner)
     : undefined;
   const preparation = markerSupportsPreparation(kind);
-  const input = kind !== 'cycleBoundary';
   const matches = (candidate: ScenarioMarkerDocument) =>
     candidate.kind === kind && candidate.id === id;
   return {
@@ -95,12 +91,9 @@ function pointItem(scenario: ScenarioDocument, marker: TimelinePoint): TimelineI
     trackIndex,
     frame,
     multiple: true,
-    minimumFrame: Math.max(
-      preparation ? -scenario.battle.prepFrames : 0,
-      input ? minimumEditableTimelineInputFrame(scenario) : -Infinity,
-    ),
+    minimumFrame: preparation ? minimumEditableTimelineInputFrame(scenario) : 0,
     maximumFrame: scenario.battle.durationFrames,
-    blocked: input && frame < (scenario.inheritance?.frame ?? -Infinity),
+    blocked: false,
     moveAnchor: key,
     move: (current, nextFrame) => ({
       ...current,
@@ -145,7 +138,6 @@ export function collectTimelineItems(
   scenario.tracks.forEach((track, index) => {
     if (track === null) return;
     for (const chain of getSkillCastPlacementChains(track.skillCasts)) {
-      const anchorFrame = chain.anchor.placement.startFrame!;
       const moveAnchor = timelineItemKey({ kind: 'skill', id: chain.anchor.id });
       for (const cast of chain.casts) {
         const ref = { kind: 'skill', id: cast.id } as const;
@@ -157,8 +149,7 @@ export function collectTimelineItems(
           multiple: true,
           minimumFrame: minimumEditableTimelineInputFrame(scenario),
           maximumFrame: scenario.battle.durationFrames,
-          blocked:
-            !!cast.presentation?.locked || anchorFrame < (scenario.inheritance?.frame ?? -Infinity),
+          blocked: !!cast.presentation?.locked,
           moveAnchor,
           move: (s, frame) => ({
             ...s,
@@ -194,7 +185,7 @@ export function collectTimelineItems(
         boundary === 'start'
           ? (scenario.battle.simulationRange?.endFrame ?? scenario.battle.durationFrames)
           : scenario.battle.durationFrames,
-      blocked: boundary === 'start' && scenario.inheritance !== undefined,
+      blocked: false,
       moveAnchor: key,
       move: (s, frame) => setSimulationRangeBoundary(s, boundary, frame),
       remove: s => clearSimulationRangeBoundary(s, boundary),
@@ -242,7 +233,7 @@ export function moveTimelineItems(
     (current, item) => item.move(current, item.frame! + delta),
     scenario,
   );
-  assertScenarioEditAllowed(scenario, next, {});
+  assertScenarioEditAllowed(scenario, next);
   return { scenario: next, delta };
 }
 export function removeTimelineItems(
@@ -255,6 +246,6 @@ export function removeTimelineItems(
   const next = items
     .filter(item => item.ref.kind !== 'skill')
     .reduce((s, item) => item.remove(s), removeSkillCasts(scenario, skills));
-  assertScenarioEditAllowed(scenario, next, {});
+  assertScenarioEditAllowed(scenario, next);
   return next;
 }

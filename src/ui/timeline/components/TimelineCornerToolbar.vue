@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { nextTick, ref } from 'vue';
 import { EaButton, EaNumberInput } from '@/design-system';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
@@ -10,9 +11,10 @@ import {
   TIMELINE_ZOOM_SLIDER_MAX,
 } from '../interaction/timelineViewport';
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
+
 /** 时间轴轨道头部上方的编辑工具区，结构与尺寸以旧版 TimelineGrid 为准。 */
 const props = defineProps<{
-  configurationReadOnly?: boolean;
   prepFrames: number;
   snapLabel: string;
   zoomPercent: number;
@@ -34,7 +36,6 @@ const emit = defineEmits<{
   updateZoomPercent: [percent: number];
   setZoomPercent: [percent: number];
   setPrepFrames: [frames: number];
-  prepInfo: [event: MouseEvent];
 }>();
 
 const gaugeEditorOpen = ref(false);
@@ -57,11 +58,7 @@ function closePrepEditor(): void {
   prepEditorOpen.value = false;
 }
 
-function togglePrepEditor(event: MouseEvent): void {
-  if (props.configurationReadOnly) {
-    emit('prepInfo', event);
-    return;
-  }
+function togglePrepEditor(): void {
   prepEditorOpen.value = !prepEditorOpen.value;
   gaugeEditorOpen.value = false;
   if (prepEditorOpen.value) {
@@ -77,16 +74,13 @@ function applyPrepDraft(): void {
   if (!prepEditorOpen.value) return;
   const frames = Number(prepDraft.value);
   closePrepEditor();
-  if (Number.isInteger(frames) && frames >= 0 && !props.configurationReadOnly) {
+  if (Number.isInteger(frames) && frames >= 0) {
     emit('setPrepFrames', frames);
   }
 }
 
 function toggleGaugeEditor(event: Event): void {
-  if (props.configurationReadOnly) {
-    event.preventDefault();
-    return;
-  }
+  if (scenarioReadOnly.value) return;
   event.preventDefault();
   gaugeEditorOpen.value = !gaugeEditorOpen.value;
   prepEditorOpen.value = false;
@@ -110,13 +104,13 @@ function applyGaugeDraft(): void {
           size="sm"
           type="button"
           class="mini-tool-button"
-          :disabled="configurationReadOnly"
           :class="{
             'is-gauge-custom': initialGaugeMode === 'custom',
           }"
           :title="labels.initialGauge"
           :aria-label="labels.initialGauge"
           :aria-expanded="gaugeEditorOpen"
+          :disabled="scenarioReadOnly"
           aria-controls="timeline-initial-gauge-editor"
           @click="
             gaugeEditorOpen = false;
@@ -178,6 +172,7 @@ function applyGaugeDraft(): void {
           :aria-label="`${labels.prep}: ${prepFrames}f`"
           :aria-expanded="prepEditorOpen"
           aria-controls="timeline-prep-editor"
+          :disabled="scenarioReadOnly"
           @click.stop="togglePrepEditor"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -296,11 +291,6 @@ function applyGaugeDraft(): void {
     border-color 0.2s,
     background-color 0.2s,
     color 0.2s;
-}
-
-.mini-tool-button:disabled {
-  opacity: 0.52;
-  cursor: not-allowed;
 }
 
 .mini-tool-button[aria-pressed='true'] {
@@ -483,21 +473,21 @@ function applyGaugeDraft(): void {
   border: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .mini-tool-button:hover:not(:disabled) {
+  .mini-tool-button:hover {
     border-color: var(--ea-border-strong);
     background: var(--ea-hover-fill);
     color: var(--ea-fg-secondary);
   }
-  .zoom-step:hover:not(:disabled) {
+  .zoom-step:hover {
     color: var(--ea-gold);
   }
-  .mini-tool-button[aria-pressed='true']:hover:not(:disabled) {
+  .mini-tool-button[aria-pressed='true']:hover {
     border-color: var(--ea-gold);
     background: color-mix(in srgb, var(--ea-gold) 10%, transparent);
     color: var(--ea-gold);
     box-shadow: none;
   }
-  .mini-tool-button.is-gauge-custom[aria-pressed='true']:hover:not(:disabled) {
+  .mini-tool-button.is-gauge-custom[aria-pressed='true']:hover {
     border-color: #38bdf8;
     background: rgb(56 189 248 / 12%);
     color: #7dd3fc;

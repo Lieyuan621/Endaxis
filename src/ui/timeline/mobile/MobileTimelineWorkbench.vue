@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { VideoPlay } from '@element-plus/icons-vue';
 import { roundHitDamage } from '../results/hitDamageDisplay';
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -109,7 +110,6 @@ const props = defineProps<{
   durationFrames: number;
   prepExpanded: boolean;
   minimumEditableFrame: number;
-  readOnly: boolean;
   canUndo: boolean;
   canRedo: boolean;
   enemyName: string;
@@ -169,6 +169,7 @@ const emit = defineEmits<{
   receiveProject: [];
 }>();
 
+const { projectReadOnly, scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n();
 const MobileAnalysisView = defineAsyncComponent(() => import('./MobileAnalysisView.vue'));
 const view = ref<'timeline' | 'analysis'>('timeline');
@@ -313,6 +314,13 @@ watch(
     if (id === null) inspectorOpen.value = false;
   },
 );
+watch(scenarioReadOnly, locked => {
+  if (!locked) return;
+  cancelCastPointerSession();
+  trackDrag.value = null;
+  placement.value = null;
+  renameActive.value = false;
+});
 watch(
   () => props.activeScenarioId,
   () => {
@@ -460,8 +468,7 @@ function beginPlacement(entry: MobileLibraryEntry, skillKey?: string, label = en
 }
 
 function beginPlacementOnTrack(event: PointerEvent, index: TrackIndex): void {
-  if (event.button !== 0 || !placement.value || props.readOnly || index !== props.selectedTrack)
-    return;
+  if (event.button !== 0 || !placement.value || index !== props.selectedTrack) return;
   placementPointerStart = {
     pointerId: event.pointerId,
     index,
@@ -474,9 +481,9 @@ function placeAt(event: PointerEvent, index: TrackIndex): void {
   const start = placementPointerStart;
   placementPointerStart = null;
   if (
+    scenarioReadOnly.value ||
     !start ||
     !placement.value ||
-    props.readOnly ||
     index !== props.selectedTrack ||
     start.index !== index ||
     start.pointerId !== event.pointerId ||
@@ -529,7 +536,7 @@ function beginCastDrag(event: PointerEvent, cast: MobileCast, index: TrackIndex)
   window.addEventListener('pointercancel', cancelCastDrag);
   longPressTimer = window.setTimeout(() => {
     const gesture = drag.value;
-    if (gesture && !gesture.scrolling && !cast.locked && !props.readOnly) {
+    if (gesture && !gesture.scrolling && !cast.locked && !scenarioReadOnly.value) {
       gesture.dragging = true;
       suppressCastClickUntil = Date.now() + 500;
     }
@@ -558,8 +565,13 @@ function moveCastDrag(event: PointerEvent): void {
 function finishCastDrag(event: PointerEvent, commit: boolean): void {
   const gesture = drag.value;
   if (!gesture || gesture.pointerId !== event.pointerId) return;
-  if (commit && gesture.dragging && gesture.previewFrame !== gesture.startFrame) {
-    if (!props.readOnly) emit('moveCast', gesture.id, gesture.index, gesture.previewFrame);
+  if (
+    commit &&
+    !scenarioReadOnly.value &&
+    gesture.dragging &&
+    gesture.previewFrame !== gesture.startFrame
+  ) {
+    emit('moveCast', gesture.id, gesture.index, gesture.previewFrame);
   }
   if (!commit || gesture.dragging || gesture.scrolling) suppressCastClickUntil = Date.now() + 350;
   cancelCastPointerSession();
@@ -699,7 +711,7 @@ function castFreezeBands(cast: MobileCast) {
 }
 
 function beginTrackDrag(event: PointerEvent, index: TrackIndex): void {
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (scenarioReadOnly.value || (event.pointerType === 'mouse' && event.button !== 0)) return;
   trackDrag.value = {
     index,
     pointerId: event.pointerId,
@@ -727,7 +739,7 @@ function finishTrackDrag(event: PointerEvent, commit: boolean): void {
   trackDrag.value = null;
   if (gesture.moved) {
     suppressTrackClickUntil = Date.now() + 350;
-    if (commit && gesture.target !== gesture.index && !props.readOnly)
+    if (commit && !scenarioReadOnly.value && gesture.target !== gesture.index)
       emit('swapTracks', gesture.index, gesture.target);
   }
 }
@@ -779,7 +791,7 @@ function clearGuide(): void {
 function commitRename(): void {
   renameActive.value = false;
   const name = renameDraft.value.trim();
-  if (name && name !== props.scenarioName) emit('renameScenario', name);
+  if (!scenarioReadOnly.value && name && name !== props.scenarioName) emit('renameScenario', name);
   else renameDraft.value = props.scenarioName;
 }
 
@@ -803,8 +815,9 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   <div class="mobile-viewer-root">
     <div v-if="view === 'timeline'" class="mobile-topbar">
       <div class="mobile-topbar-actions">
-        <div class="mobile-scenario-tools">
+        <div v-if="!projectReadOnly" class="mobile-scenario-tools">
           <EaButton
+            :disabled="scenarioReadOnly"
             variant="ghost"
             size="sm"
             icon-only
@@ -827,6 +840,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             <EaCopyIcon />
           </EaButton>
           <EaButton
+            :disabled="scenarioReadOnly"
             v-if="scenarios.length > 1"
             size="sm"
             icon-only
@@ -904,6 +918,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 </h4>
                 <div class="mobile-project-actions">
                   <EaButton
+                    :disabled="projectReadOnly"
                     size="sm"
                     class="mobile-project-action"
                     @click="
@@ -912,6 +927,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     "
                     ><EaImportIcon :size="14" /><span>{{ t('common.load') }}</span></EaButton
                   ><EaButton
+                    :disabled="projectReadOnly"
                     size="sm"
                     class="mobile-project-action"
                     @click="
@@ -951,6 +967,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     }}</span>
                   </EaButton>
                   <EaButton
+                    :disabled="scenarioReadOnly"
                     v-if="hasRecording && guideFrame !== null && guideFrame >= 0"
                     size="sm"
                     class="mobile-project-action mobile-project-action--wide"
@@ -1077,6 +1094,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ><span>{{ t('timeline.mobile.timeSettings.prepDuration') }}</span
                     ><span class="mobile-time-setting-row__control"
                       ><EaNumberInput
+                        :disabled="scenarioReadOnly"
                         v-model="prepDraft"
                         size="sm"
                         :min="0"
@@ -1090,6 +1108,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ><span>{{ t('timeline.mobile.timeSettings.battleDuration') }}</span
                     ><span class="mobile-time-setting-row__control"
                       ><EaNumberInput
+                        :disabled="scenarioReadOnly"
                         v-model="durationDraft"
                         size="sm"
                         :min="1"
@@ -1189,6 +1208,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
               <section class="mobile-more-section">
                 <div class="mobile-project-actions mobile-project-actions--danger">
                   <EaButton
+                    :disabled="projectReadOnly"
                     size="sm"
                     variant="danger"
                     class="mobile-project-action"
@@ -1258,7 +1278,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
       >
       <EaButton
         class="mobile-editbar__icon mobile-editbar__icon--undo"
-        :disabled="!canUndo"
+        :disabled="projectReadOnly || !canUndo"
         :aria-label="t('timeline.mobile.undo')"
         @click="emit('undo')"
         ><svg
@@ -1276,7 +1296,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
       ></EaButton>
       <EaButton
         class="mobile-editbar__icon mobile-editbar__icon--redo"
-        :disabled="!canRedo"
+        :disabled="projectReadOnly || !canRedo"
         :aria-label="t('timeline.mobile.redo')"
         @click="emit('redo')"
         ><svg
@@ -1618,8 +1638,8 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             :style="{ '--skill-accent': entry.color }"
           >
             <EaButton
+              :disabled="scenarioReadOnly"
               class="skill-library-main"
-              :disabled="readOnly"
               @click="beginPlacement(entry)"
             >
               <img v-if="entry.icon" :src="entry.icon" alt="" class="skill-library-icon" />
@@ -1631,10 +1651,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             </EaButton>
             <div v-if="entry.skills.length > 1" class="skill-segment-list">
               <EaButton
+                :disabled="scenarioReadOnly"
                 v-for="skill in entry.skills"
                 :key="skill.skillKey"
                 class="skill-segment-button"
-                :disabled="readOnly"
                 @click="beginPlacement(entry, skill.skillKey, skill.label)"
                 >{{ skill.label }}</EaButton
               >
@@ -1653,6 +1673,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
         </header>
         <div class="m-drawer__content">
           <EaButton
+            :disabled="scenarioReadOnly"
             class="loadout-header loadout-editable tech-style"
             @click="openLoadoutDialog(() => emit('openOperator', selectedTrack))"
           >
@@ -1719,6 +1740,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
           <section class="m-field">
             <h3 class="m-label">{{ t('timeline.mobile.loadout.weapon') }}</h3>
             <EaButton
+              :disabled="scenarioReadOnly"
               class="loadout-item loadout-editable tech-style"
               @click="
                 openLoadoutDialog(() =>
@@ -1743,6 +1765,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             <h3 class="m-label">{{ t('timeline.mobile.loadout.equipment') }}</h3>
             <div class="loadout-eq-list">
               <EaButton
+                :disabled="scenarioReadOnly"
                 v-for="gear in selectedTrackModel?.gears"
                 :key="gear.slot"
                 class="loadout-item loadout-editable tech-style border-gear"
@@ -1924,14 +1947,17 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             </div>
           </section>
           <div class="actioninfo-actions">
-            <EaButton :disabled="readOnly || !selectedCast" @click="emit('toggleCastDisabled')">{{
-              selectedCast?.disabled
-                ? t('timeline.mobile.actionInfo.enable')
-                : t('timeline.mobile.actionInfo.disable')
-            }}</EaButton
+            <EaButton
+              :disabled="scenarioReadOnly || !selectedCast"
+              @click="emit('toggleCastDisabled')"
+              >{{
+                selectedCast?.disabled
+                  ? t('timeline.mobile.actionInfo.enable')
+                  : t('timeline.mobile.actionInfo.disable')
+              }}</EaButton
             ><EaButton
               variant="danger"
-              :disabled="readOnly || !selectedCast"
+              :disabled="scenarioReadOnly || !selectedCast"
               @click="
                 emit('deleteCast');
                 inspectorOpen = false;

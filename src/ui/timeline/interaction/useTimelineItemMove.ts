@@ -28,6 +28,7 @@ interface MoveGesture {
   readonly committed: boolean;
 }
 interface Options {
+  readonly readOnly: Readonly<Ref<boolean>>;
   readonly scenario: Ref<ScenarioDocument>;
   readonly items: Readonly<Ref<ReadonlyMap<string, TimelineItem>>>;
   readonly selection: Readonly<Ref<TimelineActionSelection>>;
@@ -153,7 +154,8 @@ export function useTimelineItemMove(options: Options) {
     }
   }
   function begin(event: PointerEvent, key: string) {
-    if (event.button !== 0 || options.interactionSession.current !== null) return;
+    if (options.readOnly.value || event.button !== 0 || options.interactionSession.current !== null)
+      return;
     const item = options.items.value.get(key);
     if (!item) return;
     event.preventDefault();

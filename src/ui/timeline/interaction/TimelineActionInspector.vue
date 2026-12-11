@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import TimelineInspectorHeader from './TimelineInspectorHeader.vue';
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { computed } from 'vue';
 import type { OperatorDefinition } from '../../../../packages/game-data-contract/src/operators';
 import { useI18n } from 'vue-i18n';
@@ -50,7 +51,6 @@ const props = defineProps<{
   /** 已发布模拟结果中的块宽，包含起跳等复合输入阶段及时间膨胀。 */
   actualDurationFrames?: number;
   grouped?: boolean;
-  inputReadOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -69,6 +69,7 @@ const emit = defineEmits<{
   executionTrace: [];
 }>();
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n({ useScope: 'global' });
 const connectionPorts: readonly TimelineConnectionPort[] = [
   'right',
@@ -147,7 +148,9 @@ function setInitialValue(key: string, value: number | undefined) {
 
 <template>
   <section class="properties-panel">
-    <TimelineInspectorHeader>{{ cast === null ? t('propertiesPanel.noSelection') : label }}</TimelineInspectorHeader>
+    <TimelinePanelHeader>{{
+      cast === null ? t('propertiesPanel.noSelection') : label
+    }}</TimelinePanelHeader>
 
     <div v-if="cast !== null" class="scrollable-content">
       <section class="section-container">
@@ -187,14 +190,14 @@ function setInitialValue(key: string, value: number | undefined) {
               size="sm"
               :model-value="cast.placement.startFrame"
               @change="commitStartFrame"
-              :disabled="inputReadOnly || cast.presentation?.locked"
+              :disabled="scenarioReadOnly || cast.presentation?.locked"
             />
           </label>
           <EaButton
+            :disabled="scenarioReadOnly"
             v-if="grouped"
             variant="ghost"
             size="sm"
-            :disabled="inputReadOnly"
             @click="$emit('dissolveGroup')"
           >
             {{ t('timeline.continuousGroup.dissolve') }}
@@ -209,6 +212,7 @@ function setInitialValue(key: string, value: number | undefined) {
             <span>{{ t('timeline.random.castSeed') }}</span>
             <div class="random-seed-row">
               <EaNumberInput
+                :disabled="scenarioReadOnly"
                 class="number-field"
                 :min="0"
                 :max="0xffffffff"
@@ -218,26 +222,25 @@ function setInitialValue(key: string, value: number | undefined) {
                 :model-value="cast.simulationInputs?.randomSeed"
                 :placeholder="t('timeline.random.useGlobalSeed')"
                 @change="commitRandomSeed"
-                :disabled="inputReadOnly"
               />
               <div class="inline-actions">
                 <EaButton
+                  :disabled="scenarioReadOnly"
                   size="sm"
                   icon-only
                   type="button"
                   :title="t('timeline.random.roll')"
                   :aria-label="t('timeline.random.roll')"
                   @click="$emit('rollRandomSeed')"
-                  :disabled="inputReadOnly"
                 >
                   <EaDiceIcon />
                 </EaButton>
                 <EaButton
+                  :disabled="scenarioReadOnly"
                   v-if="cast.simulationInputs?.randomSeed !== undefined"
                   size="sm"
                   type="button"
                   @click="$emit('setRandomSeed', null)"
-                  :disabled="inputReadOnly"
                 >
                   {{ t('battleLog.ui.clear') }}
                 </EaButton>
@@ -249,7 +252,7 @@ function setInitialValue(key: string, value: number | undefined) {
             v-if="isDev"
             class="attribute-grid__wide"
             size="sm"
-            :disabled="inputReadOnly || currentDefinition === null"
+            :disabled="scenarioReadOnly || currentDefinition === null"
             @click="$emit('editGraph')"
             >{{ t('actionGraphEditor.open') }}</EaButton
           >
@@ -269,17 +272,17 @@ function setInitialValue(key: string, value: number | undefined) {
           <div v-for="field in initialFields" :key="field.key" class="form-group">
             <span :title="field.key">{{ field.key }}</span>
             <EaNumberInput
+              :disabled="scenarioReadOnly"
               size="sm"
               controls-position="right"
-              :disabled="inputReadOnly"
               :model-value="cast.simulationInputs?.initialBlackboard?.[field.key] ?? field.value"
               :step="0.01"
               @update:model-value="setInitialValue(field.key, $event)"
             />
             <EaButton
+              :disabled="scenarioReadOnly"
               v-if="Object.hasOwn(cast.simulationInputs?.initialBlackboard ?? {}, field.key)"
               size="sm"
-              :disabled="inputReadOnly"
               @click="setInitialValue(field.key, undefined)"
             >
               {{ t('battleLog.ui.clear') }}
@@ -292,6 +295,7 @@ function setInitialValue(key: string, value: number | undefined) {
         <div class="presentation-settings">
           <div class="presentation-toggle-row">
             <EaCheckbox
+              :disabled="scenarioReadOnly"
               class="presentation-toggle"
               :model-value="cast.presentation?.locked ?? false"
               @change="$emit('setLocked', $event)"
@@ -299,10 +303,10 @@ function setInitialValue(key: string, value: number | undefined) {
               {{ t('timeline.inspector.labels.locked') }}
             </EaCheckbox>
             <EaCheckbox
+              :disabled="scenarioReadOnly"
               class="presentation-toggle"
               :model-value="cast.presentation?.disabled ?? false"
               @change="$emit('setDisabled', $event)"
-              :disabled="inputReadOnly"
             >
               {{ t('timeline.inspector.labels.disabled') }}
             </EaCheckbox>
@@ -311,6 +315,7 @@ function setInitialValue(key: string, value: number | undefined) {
             <span>{{ t('timeline.inspector.labels.color') }}</span>
             <code>{{ cast.presentation?.color ?? t('common.default') }}</code>
             <EaColorPicker
+              :disabled="scenarioReadOnly"
               :label="t('timeline.inspector.labels.color')"
               :model-value="cast.presentation?.color ?? '#8c8c8c'"
               @change="$emit('setColor', $event)"
@@ -323,7 +328,7 @@ function setInitialValue(key: string, value: number | undefined) {
               class="presentation-color__clear"
               :title="t('battleLog.ui.clear')"
               :aria-label="t('battleLog.ui.clear')"
-              :disabled="!cast.presentation?.color"
+              :disabled="scenarioReadOnly || !cast.presentation?.color"
               @click="$emit('setColor', null)"
             >
               <EaCloseIcon :size="12" />
@@ -339,6 +344,7 @@ function setInitialValue(key: string, value: number | undefined) {
             {{ t('propertiesPanel.connections.currentCount') }}: {{ connections.length }}
           </span>
           <EaButton
+            :disabled="scenarioReadOnly"
             variant="primary"
             size="sm"
             type="button"
@@ -378,6 +384,7 @@ function setInitialValue(key: string, value: number | undefined) {
                 connection.outgoing ? connection.otherLabel : label
               }}</span>
               <EaButton
+                :disabled="scenarioReadOnly"
                 variant="ghost"
                 size="sm"
                 icon-only
@@ -394,6 +401,7 @@ function setInitialValue(key: string, value: number | undefined) {
               <label>
                 <span>{{ t('propertiesPanel.connections.outPort') }}</span>
                 <EaSelect
+                  :disabled="scenarioReadOnly"
                   size="sm"
                   variant="inline"
                   :model-value="connection.fromPort"
@@ -408,6 +416,7 @@ function setInitialValue(key: string, value: number | undefined) {
               <label>
                 <span>{{ t('propertiesPanel.connections.inPort') }}</span>
                 <EaSelect
+                  :disabled="scenarioReadOnly"
                   size="sm"
                   variant="inline"
                   :model-value="connection.toPort"
@@ -434,7 +443,7 @@ function setInitialValue(key: string, value: number | undefined) {
   display: flex;
   flex-direction: column;
   gap: var(--ea-space-3);
-  padding: var(--ea-space-3);
+  padding: var(--ea-space-4);
   overflow-y: auto;
   scrollbar-width: none;
   background: var(--ea-workbench-panel);

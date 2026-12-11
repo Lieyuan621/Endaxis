@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import TimelineMenuActionIcon from './TimelineMenuActionIcon.vue';
 import TimelineContextMenuPortal from './TimelineContextMenuPortal.vue';
 /**
@@ -17,7 +18,6 @@ const props = defineProps<{
   label: string;
   locked: boolean;
   disabled: boolean;
-  inputReadOnly?: boolean;
   deleteDisabled?: boolean;
   skillOptions?: boolean;
   color: string | null;
@@ -41,6 +41,7 @@ const emit = defineEmits<{
   setColor: [color: string | null];
 }>();
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n({ useScope: 'global' });
 const menu = ref<HTMLElement | null>(null);
 const left = ref(0);
@@ -114,11 +115,12 @@ onBeforeUnmount(() => {
         <kbd>Ctrl+C</kbd>
       </EaButton>
       <EaButton
+        v-if="!scenarioReadOnly"
         class="menu-item"
         variant="ghost"
         size="sm"
         role="menuitem"
-        :disabled="deleteDisabled || inputReadOnly"
+        :disabled="deleteDisabled"
         @click="$emit('cut')"
       >
         <TimelineMenuActionIcon action="cut" />
@@ -126,19 +128,20 @@ onBeforeUnmount(() => {
         <kbd>Ctrl+X</kbd>
       </EaButton>
       <EaButton
+        v-if="!scenarioReadOnly"
         class="menu-item delete-item"
         variant="ghost"
         size="sm"
         type="button"
         role="menuitem"
         @click="$emit('delete')"
-        :disabled="deleteDisabled || inputReadOnly"
+        :disabled="deleteDisabled"
       >
         <TimelineMenuActionIcon action="delete" />
         <span>{{ t('common.delete') }}</span>
         <kbd>Delete</kbd>
       </EaButton>
-      <template v-if="skillOptions !== false">
+      <template v-if="!scenarioReadOnly && skillOptions !== false">
         <div class="divider"></div>
         <EaButton
           v-if="createGroupVisible"
@@ -147,7 +150,7 @@ onBeforeUnmount(() => {
           size="sm"
           type="button"
           role="menuitem"
-          :disabled="inputReadOnly || Boolean(createGroupDisabledReason)"
+          :disabled="Boolean(createGroupDisabledReason)"
           :title="createGroupDisabledReason"
           @click="$emit('createGroup')"
         >
@@ -166,7 +169,6 @@ onBeforeUnmount(() => {
           type="button"
           role="menuitem"
           @click="$emit('dissolveGroup')"
-          :disabled="inputReadOnly"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -182,7 +184,7 @@ onBeforeUnmount(() => {
           class="menu-item"
           type="button"
           role="menuitem"
-          :disabled="inputReadOnly || Boolean(compactDisabledReason)"
+          :disabled="Boolean(compactDisabledReason)"
           :title="compactDisabledReason"
           @click="$emit('compact')"
         >
@@ -213,7 +215,6 @@ onBeforeUnmount(() => {
           type="button"
           role="menuitem"
           @click="$emit('toggleDisabled')"
-          :disabled="inputReadOnly"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="10"></circle>

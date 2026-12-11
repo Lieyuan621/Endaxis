@@ -1,4 +1,13 @@
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import { createDefaultOperatorInstance } from '../../src/application/editor/loadoutBuildFactory';
+import { createEmptyProject } from '../../src/core/project/createProject';
+import type { EndaxisProjectDocument } from '../../src/core/project/schema';
+import { perlica } from '../../src/data/operators/perlica.generated';
+import {
+  groupPlacedSkillSequence,
+  placeSkillGroup,
+} from '../../src/ui/timeline/interaction/placeSkillGroup';
+import { setTrackOperator } from '../../src/ui/timeline/interaction/timelineDocumentCommands';
 
 export const test = base.extend<{ checkBrowserErrors: void }>({
   checkBrowserErrors: [
@@ -20,11 +29,45 @@ export async function box(locator: Locator) {
   return bounds;
 }
 
-/** 每个测试使用独立浏览器存储，通过真实界面创建同一个最小场景。 */
-export async function openPerlica(page: Page) {
+export function perlicaProject(skillGroupKey?: string, startFrame = 30) {
+  const project = createEmptyProject({ createdWith: 'browser-test' });
+  project.scenarios[0]!.battle.durationFrames = 900;
+  let scenario = setTrackOperator(
+    project.scenarios[0]!,
+    0,
+    createDefaultOperatorInstance(perlica),
+    'track-1',
+  );
+  if (skillGroupKey) {
+    const placed = placeSkillGroup({
+      scenario,
+      trackIndex: 0,
+      operator: perlica,
+      skillGroupKey,
+      startFrame,
+      ids: { allocate: () => crypto.randomUUID() },
+    });
+    scenario = groupPlacedSkillSequence(placed.scenario, placed.skillCastIds);
+  }
+  project.scenarios[0] = scenario;
+  return project;
+}
+
+/** 在独立上下文第一次创建项目库时写入初始存档，后续刷新正常读取编辑结果。 */
+export async function openProject(page: Page, project: EndaxisProjectDocument) {
+  await page.addInitScript(content => {
+    if (window.top !== window || location.pathname !== '/timeline') return;
+    const request = indexedDB.open('endaxis-timeline', 1);
+    request.onupgradeneeded = () =>
+      request.result.createObjectStore('projects').put(content, 'current');
+    request.onsuccess = () => request.result.close();
+  }, JSON.stringify(project));
   await page.goto('/timeline');
-  await page.getByText('未设置干员', { exact: true }).nth(1).click();
-  await page.getByText('佩丽卡', { exact: true }).click();
+}
+
+export async function openPerlica(page: Page, project = perlicaProject()) {
+  await openProject(page, project);
+  await page.locator('.track-header .operator-name').first().click();
   await expect(page.locator('.skill-card').first()).toBeVisible();
 }
 
@@ -34,14 +77,14 @@ export async function startPlacement(page: Page, source = page.locator('.skill-c
   const y = bounds.y + bounds.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x + 20, y, { steps: 8 });
+  await page.mouse.move(x + 20, y, { steps: 3 });
   await expect(page.locator('#custom-drag-ghost')).toBeVisible();
 }
 
 export async function placeBasicGroup(page: Page) {
   await startPlacement(page);
   const lane = await box(page.locator('.track-lane').first());
-  await page.mouse.move(lane.x + 250, lane.y + 25, { steps: 20 });
+  await page.mouse.move(lane.x + 250, lane.y + 25, { steps: 3 });
   await expect
     .poll(async () => (await box(page.locator('#custom-drag-ghost'))).x)
     .toBeCloseTo(lane.x + 240, 0);

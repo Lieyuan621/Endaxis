@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import TimelineStatusIcon from './TimelineStatusIcon.vue';
 import { enemyLifecycleMarkerBounds } from './enemyLifecycleEditing';
 import { enemyPresenceMarkerKey, layoutEnemyLifecycleMarkers } from './enemyLifecycleMarkerLayout';
@@ -14,6 +15,8 @@ import { snapTimelineFrame } from '../interaction/timelineSnap';
 import { passedTimelineDragThreshold } from '../interaction/timelineDragThreshold';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const props = defineProps<{
   iconSize?: number;
   targetSwitches?: readonly { id: string; frame: number }[];
@@ -24,7 +27,6 @@ const props = defineProps<{
   endFrame: number;
   automaticDeath: boolean;
   actualDeathFrame?: number;
-  readOnly: boolean;
   canPaste?: boolean;
   name: string;
   customName?: string;
@@ -152,7 +154,7 @@ usePopoverInteractionBoundary(
 watch(
   () => [
     props.lifecycle,
-    props.readOnly,
+    scenarioReadOnly.value,
     props.automaticDeath,
     props.initialFrame,
     props.minimumEditableFrame,
@@ -172,7 +174,7 @@ function clampFrame(frame: number, id?: string) {
   return Math.max(min, Math.min(max, Math.round(frame)));
 }
 function setFrame(marker: Marker, frame: number) {
-  if (props.readOnly || !Number.isFinite(frame)) return;
+  if (scenarioReadOnly.value || !Number.isFinite(frame)) return;
   frame = clampFrame(frame, marker.id);
   if (marker.id.startsWith('target:')) {
     if (!canTargetAtFrame(frame)) return;
@@ -197,7 +199,7 @@ function setFrame(marker: Marker, frame: number) {
   menu.value = undefined;
 }
 function startDrag(event: PointerEvent, marker: Marker) {
-  if (drag.value || props.readOnly || event.button !== 0) return;
+  if (drag.value || scenarioReadOnly.value || event.button !== 0) return;
   suppressDetailClick = false;
   emit('select');
   menu.value = undefined;
@@ -289,7 +291,7 @@ function canTargetAtFrame(frame: number): boolean {
   return present;
 }
 function addEvent(kind: 'presence' | 'death') {
-  if (!menu.value || props.readOnly) return;
+  if (!menu.value || scenarioReadOnly.value) return;
   const frame = menu.value.frame;
   if (kind === 'death') emit('update', { ...value.value, deathFrame: frame });
   else
@@ -304,7 +306,7 @@ function addEvent(kind: 'presence' | 'death') {
 }
 function removeMarker() {
   const marker = menu.value?.marker;
-  if (!marker || marker.id === 'spawn' || props.readOnly) return;
+  if (!marker || marker.id === 'spawn' || scenarioReadOnly.value) return;
   if (marker.id.startsWith('target:')) {
     emit('removeTarget', marker.id.slice(7));
     menu.value = undefined;
@@ -356,7 +358,7 @@ onBeforeUnmount(() => {
         'is-actual-death': marker.id === 'death' && actualDeathFrame === marker.frame,
         selected: marker.id === 'spawn' && selected,
       }"
-      :disabled="readOnly && marker.id !== 'spawn'"
+      :disabled="scenarioReadOnly && marker.id !== 'spawn'"
       :aria-label="marker.id === 'spawn' ? name : marker.label"
       :title="`${name} · ${marker.label} · ${(marker.frame / 30).toFixed(2)}s`"
       :style="{
@@ -429,7 +431,7 @@ onBeforeUnmount(() => {
           class="menu-item"
           variant="ghost"
           size="sm"
-          :disabled="readOnly || !canPaste"
+          :disabled="scenarioReadOnly || !canPaste"
           @click="
             menu = undefined;
             emit('paste');
@@ -449,7 +451,7 @@ onBeforeUnmount(() => {
               :max="bounds(menu.marker.id)[1] / 30"
               :precision="2"
               :step="1 / 30"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
               @change="
                 value => value !== undefined && menu?.marker && setFrame(menu.marker, value * 30)
               "
@@ -460,7 +462,7 @@ onBeforeUnmount(() => {
             class="menu-item delete-item"
             variant="ghost"
             size="sm"
-            :disabled="readOnly"
+            :disabled="scenarioReadOnly"
             @click="removeMarker"
             ><TimelineMenuActionIcon action="delete" />
             <span>{{ t('common.delete') }}</span></EaButton
@@ -471,7 +473,7 @@ onBeforeUnmount(() => {
             class="menu-item"
             variant="ghost"
             size="sm"
-            :disabled="readOnly"
+            :disabled="scenarioReadOnly"
             @click="
               menu = undefined;
               emit('add');
@@ -483,7 +485,7 @@ onBeforeUnmount(() => {
             class="menu-item"
             variant="ghost"
             size="sm"
-            :disabled="readOnly"
+            :disabled="scenarioReadOnly"
             @click="addEvent('presence')"
           >
             <span class="menu-icon" aria-hidden="true"
@@ -497,7 +499,7 @@ onBeforeUnmount(() => {
             class="menu-item"
             variant="ghost"
             size="sm"
-            :disabled="readOnly"
+            :disabled="scenarioReadOnly"
             @click="addEvent('death')"
           >
             <span class="menu-icon" aria-hidden="true"><EaCloseIcon /></span>
@@ -507,7 +509,7 @@ onBeforeUnmount(() => {
             class="menu-item"
             variant="ghost"
             size="sm"
-            :disabled="readOnly || !canTargetAtFrame(menu.frame)"
+            :disabled="scenarioReadOnly || !canTargetAtFrame(menu.frame)"
             @click="
               emit('setTarget', menu.frame);
               menu = undefined;
@@ -523,14 +525,14 @@ onBeforeUnmount(() => {
               }}<EaInput
                 v-model="draftName"
                 :placeholder="name"
-                :disabled="readOnly"
+                :disabled="scenarioReadOnly"
                 @change="emit('rename', $event)"
             /></label>
             <EaButton
               class="menu-item delete-item"
               variant="ghost"
               size="sm"
-              :disabled="readOnly"
+              :disabled="scenarioReadOnly"
               @click="
                 emit('remove');
                 menu = undefined;

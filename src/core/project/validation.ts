@@ -551,14 +551,6 @@ export function validateProjectDocument(value: unknown): ValidationResult {
           issues.push({ path: `${path}.id`, message: 'duplicate scenario id' });
         scenarioIds.add(scenarioId);
       }
-      if (scenario.inheritance !== undefined) {
-        if (!isObject(scenario.inheritance)) {
-          issues.push({ path: `${path}.inheritance`, message: 'expected an object' });
-        } else {
-          requireString(scenario.inheritance, 'sourceScenarioId', `${path}.inheritance`, issues);
-          requireInteger(scenario.inheritance.frame, `${path}.inheritance.frame`, issues);
-        }
-      }
 
       if (!Array.isArray(scenario.tracks) || scenario.tracks.length !== 4) {
         issues.push({ path: `${path}.tracks`, message: 'expected exactly four track slots' });

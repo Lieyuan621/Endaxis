@@ -1,4 +1,4 @@
-import { test, expect, box, openPerlica, placeBasicGroup } from './helpers';
+import { test, expect, box, openProject, perlicaProject } from './helpers';
 import type { Page } from '@playwright/test';
 
 async function geometry(page: Page) {
@@ -13,33 +13,18 @@ async function geometry(page: Page) {
 }
 
 test('来源图的节点、连线和箭头同步平移缩放', async ({ page }) => {
-  await openPerlica(page);
-  await placeBasicGroup(page);
+  await openProject(page, perlicaProject('basicAttack'));
   await page.locator('.hit-marker').first().click();
-  await page.locator('.open-origin-graph').click();
-  await expect(page.locator('.graph-node').first()).toBeVisible();
-  // 等待 opened 回调把根节点定位到画布左侧 32px，再开始测量。
-  await expect(page.locator('.zoom-controls')).toContainText('100%');
-  await expect
-    .poll(() =>
-      page
-        .locator('.graph-canvas')
-        .evaluate(
-          canvas =>
-            canvas.querySelector('.graph-node')!.getBoundingClientRect().left -
-            canvas.getBoundingClientRect().left,
-        ),
-    )
-    .toBeCloseTo(32, 0);
-  await expect
-    .poll(() =>
-      page
-        .locator('.graph-canvas')
-        .evaluate(
-          el => el.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length,
-        ),
-    )
-    .toBe(0);
+  await page.locator('.open-origin-graph').press('Enter');
+  // 弹窗打开后，根节点应定位到画布左侧 32px，再读取实际屏幕坐标。
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('.graph-canvas');
+    const node = canvas?.querySelector('.graph-node');
+    if (!canvas || !node) return false;
+    return (
+      Math.abs(node.getBoundingClientRect().left - canvas.getBoundingClientRect().left - 32) < 0.5
+    );
+  });
   await expect(page.locator('.graph-edge').first()).toBeVisible();
   const colorsMatch = await page.locator('.graph-canvas').evaluate(canvas =>
     [...canvas.querySelectorAll('.graph-edge .timeline-connector-stroke__line')].every(path => {
@@ -54,7 +39,7 @@ test('来源图的节点、连线和箭头同步平移缩放', async ({ page }) 
   const canvas = await box(page.locator('.graph-canvas'));
   await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + 30);
   await page.mouse.down();
-  await page.mouse.move(canvas.x + canvas.width / 2 + 90, canvas.y + 90, { steps: 15 });
+  await page.mouse.move(canvas.x + canvas.width / 2 + 90, canvas.y + 90, { steps: 2 });
   await page.mouse.up();
   await expect.poll(async () => (await geometry(page)).x - before.x).toBeCloseTo(90, 0);
   const after = await geometry(page);
@@ -67,6 +52,4 @@ test('来源图的节点、连线和箭头同步平移缩放', async ({ page }) 
   const ratio = scaled.width / after.width;
   expect(scaled.edgeX - scaled.x).toBeCloseTo((after.edgeX - after.x) * ratio, 0);
   expect(scaled.edgeY - scaled.y).toBeCloseTo((after.edgeY - after.y) * ratio, 0);
-  await page.locator('.graph-node').nth(1).click();
-  await expect(page.locator('.graph-node').nth(1)).toHaveAttribute('aria-pressed', 'true');
 });

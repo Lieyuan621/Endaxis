@@ -73,18 +73,11 @@ export function projectTimelineOperationMarkers(
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
-  prepEndFrame = 0,
   keycapMode: OperationKeycapMode = 'keyboard',
 ): readonly TimelineOperationMarkerLayout[] {
   const markers: MutableMarker[] = inputs
     .map(input => {
-      const left = frameToTimelinePx(
-        input.frame,
-        prepFrames,
-        pxPerFrame,
-        prepExpanded,
-        prepEndFrame,
-      );
+      const left = frameToTimelinePx(input.frame, prepFrames, pxPerFrame, prepExpanded);
       const hold = input.kind === 'recorded' ? input.hold : input.kind === 'ultimate';
       const width =
         input.kind === 'recorded'
@@ -105,7 +98,6 @@ export function projectTimelineOperationMarkers(
           prepFrames,
           pxPerFrame,
           prepExpanded,
-          prepEndFrame,
         ) - left;
       const collisionWidth =
         input.kind === 'recorded'

@@ -3458,10 +3458,6 @@ export class CombatRuntimeAssembly {
                 requireCurrentPhase();
                 return this.#canContinueInputGroup(previous);
               },
-              canPlanContinuation: (input, previous, mode) => {
-                requireCurrentPhase();
-                return this.#canPlanContinuation(input, previous, mode);
-              },
             });
           } finally {
             active = false;

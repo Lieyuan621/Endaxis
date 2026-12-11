@@ -53,10 +53,8 @@ it.each([false, true])(
           timelineWidth: 480,
           durationFrames: 120,
           prepFrames: 0,
-          prepEndFrame: 0,
           prepExpanded: true,
           pxPerFrame: 4,
-          readOnly: false,
           statusLanes: () => 0,
         }),
     });
@@ -127,10 +125,8 @@ it('血量归零本身不画死亡终点，模拟死亡事件才画终点', asyn
           timelineWidth: 360,
           durationFrames: 90,
           prepFrames: 0,
-          prepEndFrame: 0,
           prepExpanded: true,
           pxPerFrame: 4,
-          readOnly: false,
           statusLanes: () => 0,
         }),
     });

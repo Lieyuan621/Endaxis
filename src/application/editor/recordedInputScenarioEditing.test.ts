@@ -152,15 +152,6 @@ describe('录制转为普通方案内容', () => {
     expect(written.tracks[0]!.skillCasts[0]).toEqual(early);
     expect(written.tracks[0]!.skillCasts).toHaveLength(2);
   });
-  it('继承方案从继承帧开始推演并保留历史，没有单独使用来源方案', () => {
-    const { scenario } = setup();
-    scenario.inheritance = { frame: 8, sourceScenarioId: 'parent' };
-    scenario.tracks[0]!.skillCasts.push(note('history', 2), note('after', 15));
-    const prepared = prepareRecordedInputInference(scenario, recording, options);
-    expect(prepared.replayOptions.fromFrame).toBe(8);
-    expect(prepared.scenario.tracks[0]!.skillCasts.map(c => c.id)).toEqual(['history']);
-    expect(prepared.scenario.inheritance).toEqual(scenario.inheritance);
-  });
   it('正偏移在原方案末尾截断，显式模拟终止线不变，非法偏移与重推起点不能通过', () => {
     const { scenario } = setup();
     scenario.battle.simulationRange = { endFrame: 10 };

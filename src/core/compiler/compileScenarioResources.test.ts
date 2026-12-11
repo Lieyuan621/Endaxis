@@ -144,15 +144,6 @@ describe('compileScenarioResources', () => {
     );
   });
 
-  it('rejects inherited scenarios instead of resetting their runtime resource state', () => {
-    const value = scenario();
-    value.inheritance = { sourceScenarioId: 'source', frame: 30 };
-
-    expect(() => compileScenarioResources(value, options())).toThrow(
-      'inherited resource compilation is not connected',
-    );
-  });
-
   it('rejects invalid shared SP and ultimate-energy ranges at the compiler boundary', () => {
     const invalidSp = scenario();
     invalidSp.battle.resourceRules.initialSp = 301;

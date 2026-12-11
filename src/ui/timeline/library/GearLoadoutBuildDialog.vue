@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { resolveImage } from '../../imageResources';
 /**
  * Next 时间轴的整轨装备养成编辑器。
@@ -32,6 +33,8 @@ import type {
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import { getGearDefinitionInstanceAffixRows } from './gearAffixPresentation';
 import GearInstanceDialog from './GearInstanceDialog.vue';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const props = defineProps<{
   visible: boolean;
@@ -270,6 +273,7 @@ const activeSetBonuses = computed(() => {
                   v-for="level in refineLevels(slot.build)"
                   :key="`${slot.slot}-${level}`"
                   class="refine-btn"
+                  :disabled="scenarioReadOnly"
                   @click="setUniformLevel(slot.build, level)"
                   :selected="isUniformLevel(slot.build, level)"
                 >
@@ -339,7 +343,7 @@ const activeSetBonuses = computed(() => {
 
     <template #footer>
       <EaDialogActions>
-        <EaButton variant="primary" size="sm" @click="maxOut">
+        <EaButton variant="primary" size="sm" :disabled="scenarioReadOnly" @click="maxOut">
           {{ t('common.max') }}
         </EaButton>
       </EaDialogActions>

@@ -3,7 +3,6 @@ import TimelineDodgeIcon from './TimelineDodgeIcon.vue';
 
 defineProps<{
   kind:
-    | 'inherit'
     | 'comboReady'
     | 'comboCooldown'
     | 'cycleBoundary'
@@ -24,10 +23,7 @@ defineProps<{
       :kind="kind"
     />
     <svg v-else viewBox="0 0 24 24" fill="none">
-      <template v-if="kind === 'inherit'">
-        <path d="M4 11a8 8 0 1 1 2.5 5.7M4 5v6h6" />
-      </template>
-      <template v-else-if="kind === 'comboReady'">
+      <template v-if="kind === 'comboReady'">
         <path d="M20 11a8 8 0 1 1-2.3-5.7M20 4v7h-7" />
       </template>
       <template v-else-if="kind === 'comboCooldown'">

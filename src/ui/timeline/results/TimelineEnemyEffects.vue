@@ -71,7 +71,6 @@ const props = defineProps<{
   /** 分桶后的可见世界坐标；导出时留空以绘制全部效果。 */
   visibleLeftPx?: number;
   visibleRightPx?: number;
-  prepEndFrame?: number;
 
   prepExpanded: boolean;
   labels: {
@@ -144,13 +143,7 @@ const ICON_TOP = ENEMY_STATUS_CONTENT_TOP;
 
 // 状态内容保持时间轴世界坐标；滚动只平移容器，避免逐项重算 Buff 详情与图标。
 function pointX(frame: number): number {
-  return frameToCondensedTimelinePx(
-    frame,
-    props.prepFrames,
-    props.pxPerFrame,
-    props.prepExpanded,
-    props.prepEndFrame,
-  );
+  return frameToCondensedTimelinePx(frame, props.prepFrames, props.pxPerFrame, props.prepExpanded);
 }
 
 const width = computed(() => Math.max(1, props.trackHeaderWidth + props.timelineWidth));
@@ -390,7 +383,6 @@ function scrollEffects(event: WheelEvent) {
       :width="width"
       :duration-frames="durationFrames"
       :prep-frames="prepFrames"
-      :prep-end-frame="prepEndFrame"
       :prep-expanded="prepExpanded"
       :px-per-frame="pxPerFrame"
       :track-header-width="trackHeaderWidth"

@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { formatTimelineFrame } from '../timeFormatting';
+
+const { scenarioReadOnly } = useTimelineEditorAccess();
 
 defineProps<{
   kind: 'simulationStart' | 'simulationEnd' | 'cycleBoundary' | 'confirmation';
@@ -14,7 +17,7 @@ defineProps<{
 <template>
   <div
     class="timeline-marker boundary-line"
-    :class="{ selected }"
+    :class="{ selected, 'is-read-only': scenarioReadOnly }"
     :data-boundary-kind="kind"
     :style="{
       left: `min(${leftPx}px, 100% - 1px)`,
@@ -60,6 +63,9 @@ defineProps<{
 }
 .boundary-line[data-boundary-kind='confirmation'] {
   --boundary-color: var(--ea-gold);
+}
+.boundary-line.is-read-only {
+  cursor: default;
 }
 .boundary-line::after {
   content: '';

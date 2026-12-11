@@ -160,8 +160,6 @@
     "title": "Choose Reset Scope",
     "currentKeepLoadout": "Reset Current Project and Keep Loadout",
     "currentKeepLoadoutDescription": "Clear the current timeline and combat settings while keeping operators, weapons, and gear.",
-    "currentKeepInheritance": "Reset Current Project and Keep Inheritance",
-    "currentKeepInheritanceDescription": "Clear skills and markers after the inheritance boundary while keeping inherited history, combat settings, and loadout.",
     "current": "Reset Current Project",
     "currentDescription": "Clear all content in the current project without affecting other projects.",
     "all": "Reset All Projects",
@@ -2532,10 +2530,7 @@
     "addSimulationEndline": "Add Simulation Endline",
     "removeSimulationEndline": "Remove Simulation Endline",
     "addSwitchEvent": "Switch Character Here...",
-    "cycleBoundary": "Cycle Boundary",
-    "createInheritedScenario": "Create Scenario with Inherited Resources",
-    "inheritedScenarioCreated": "Created scenario with inherited resources",
-    "inheritedScenarioFailed": "Failed to create inherited scenario"
+    "cycleBoundary": "Cycle Boundary"
   },
   "connection": {
     "connect": "Connect",
@@ -2869,6 +2864,7 @@
       "unknown": "Unknown Enemy",
       "clickToChange": "Click to change enemy",
       "dialogTitle": "Select Enemy",
+      "viewStats": "View attributes",
       "editStats": "Customize Stats",
       "editStatsTitle": "Customize Enemy Stats",
       "searchPlaceholder": "Search enemy...",

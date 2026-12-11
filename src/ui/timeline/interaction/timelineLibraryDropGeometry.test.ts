@@ -30,10 +30,6 @@ describe('timeline library drop geometry', () => {
     expect(dropFrame({ clientX: 119, prepExpanded: false })).toBe(0);
   });
 
-  it('honors the editable boundary supplied by inherited or collapsed scenarios', () => {
-    expect(dropFrame({ clientX: 130, minimumFrame: 12 })).toBe(12);
-  });
-
   it('is invariant across zoom levels for the same visible frame', () => {
     expect(dropFrame({ clientX: 160, pxPerFrame: 1 })).toBe(30);
     expect(dropFrame({ clientX: 310, pxPerFrame: 4 })).toBe(30);
