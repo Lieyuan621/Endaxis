@@ -1,7 +1,6 @@
-import { ActionGraphDefinitionRepository } from '../core/compiler/actionGraphDefinitionRepository';
 /**
  * 为时间轴页面按项目加载正式游戏定义。
- * 首次进入读取项目引用的定义，选择器按类别扩充目录；完整目录供导入和资产编辑使用。
+ * 进入页面和导入只读项目引用的定义，选择器按类别扩充，旧版转换和资产编辑使用完整目录。
  * 对核心暴露的查询仍是同步接口，异步加载不会进入编译、模拟和投影层。
  */
 import type { GameDataBrowser, GameDataRepository } from '../core/game-data/gameDataRepository';
@@ -11,8 +10,7 @@ import type {
   WeaponDefinition,
 } from '../core/game-data/equipmentDefinition';
 import type { OperatorDefinition } from '../core/game-data/operatorDefinition';
-import { createGameDataRepository } from './createGameDataRepository';
-import { GLOBAL_EFFECT_PRESETS } from './globalEffectPresets';
+import { createGameDataRepository, createLoadoutCatalog } from './createGameDataRepository';
 
 type DefinitionModule<T> = Readonly<Record<string, unknown>> & { readonly default?: T };
 type TimelineGameDataRepository = GameDataRepository & GameDataBrowser;
@@ -31,6 +29,8 @@ const gearSetLoaders = import.meta.glob<DefinitionModule<GearSetDefinition>>(
 );
 
 export interface ProjectGameDataRepository extends TimelineGameDataRepository {
+  /** 加入打开的项目所需的构筑定义；返回目录是否发生变化。 */
+  ensureProjectDefinitions(project: unknown): Promise<boolean>;
   ensureDefinitions(kind: DefinitionCatalog): Promise<void>;
   hasDefinitions(kind: DefinitionCatalog): boolean;
   /** 加载完整目录；重复调用复用各类别的加载任务。 */
@@ -97,61 +97,48 @@ function collectProjectDefinitionReferences(value: unknown): ProjectDefinitionRe
   return references;
 }
 
-function loaderByBasename<T>(
+function loadDefinitions<T extends { readonly slug: string }>(
   loaders: Readonly<Record<string, () => Promise<DefinitionModule<T>>>>,
-  slug: string,
-): (() => Promise<DefinitionModule<T>>) | undefined {
-  return Object.entries(loaders).find(([path]) => path.endsWith(`/${slug}.generated.ts`))?.[1];
-}
-
-function definitionFromModule<T extends { readonly slug: string }>(
-  module: DefinitionModule<T>,
-  slug: string,
+  slugs: ReadonlySet<string>,
   kind: string,
-): T {
-  for (const value of Object.values(module)) {
-    if (
-      value !== null &&
-      typeof value === 'object' &&
-      (value as { slug?: unknown }).slug === slug
-    ) {
-      return value as T;
-    }
-  }
-  throw new Error(`${kind} definition module does not export '${slug}'`);
+  find?: (slug: string) => T | null,
+): Promise<T[]> {
+  const missing = [...slugs].filter(slug => !find?.(slug));
+  if (!missing.length) return Promise.resolve([]);
+  const entries = Object.entries(loaders);
+  return Promise.all(
+    missing.map(async slug => {
+      const load = entries.find(([path]) => path.endsWith(`/${slug}.generated.ts`))?.[1];
+      if (!load) throw new Error(`missing ${kind} definition loader '${slug}'`);
+      const module = await load();
+      for (const value of Object.values(module)) {
+        if (value && typeof value === 'object' && 'slug' in value && value.slug === slug)
+          return value as T;
+      }
+      throw new Error(`${kind} definition module does not export '${slug}'`);
+    }),
+  );
 }
 
-async function loadDefinition<T extends { readonly slug: string }>(
-  loaders: Readonly<Record<string, () => Promise<DefinitionModule<T>>>>,
-  slug: string,
-  kind: string,
-): Promise<T> {
-  const load = loaderByBasename(loaders, slug);
-  if (load === undefined) throw new Error(`missing ${kind} definition loader '${slug}'`);
-  return definitionFromModule(await load(), slug, kind);
-}
-
-async function loadReferencedDefinitions(project: unknown) {
-  const references = collectProjectDefinitionReferences(project);
-  const operators: OperatorDefinition[] = [];
-  const weapons: WeaponDefinition[] = [];
-  const gears: GearDefinition[] = [];
-  const gearSets: GearSetDefinition[] = [];
-
-  for (const slug of references.operators) {
-    operators.push(await loadDefinition(operatorLoaders, slug, 'operator'));
+async function loadReferencedDefinitions(
+  project: unknown,
+  current?: ReturnType<typeof createLoadoutCatalog>,
+) {
+  const refs = collectProjectDefinitionReferences(project);
+  const [operators, weapons, gears] = await Promise.all([
+    loadDefinitions(operatorLoaders, refs.operators, 'operator', current?.getOperator),
+    loadDefinitions(weaponLoaders, refs.weapons, 'weapon', current?.getWeapon),
+    loadDefinitions(gearLoaders, refs.gears, 'gear', current?.getGear),
+  ]);
+  for (const gear of gears) {
+    if (gear.gearSetSlug !== undefined) refs.gearSets.add(gear.gearSetSlug);
   }
-  for (const slug of references.weapons) {
-    weapons.push(await loadDefinition(weaponLoaders, slug, 'weapon'));
-  }
-  for (const slug of references.gears) {
-    const gear = await loadDefinition(gearLoaders, slug, 'gear');
-    gears.push(gear);
-    if (gear.gearSetSlug !== undefined) references.gearSets.add(gear.gearSetSlug);
-  }
-  for (const slug of references.gearSets) {
-    gearSets.push(await loadDefinition(gearSetLoaders, slug, 'gear set'));
-  }
+  const gearSets = await loadDefinitions(
+    gearSetLoaders,
+    refs.gearSets,
+    'gear set',
+    current?.getGearSet,
+  );
   return { operators, weapons, gears, gearSets };
 }
 
@@ -159,46 +146,34 @@ async function loadReferencedDefinitions(project: unknown) {
 export async function createProjectGameDataRepository(
   project: unknown,
 ): Promise<ProjectGameDataRepository> {
-  const [
-    { generatedSkillSettings },
-    common,
-    contingency,
-    mechanics,
-    enemies,
-    enemyStages,
-    consumables,
-    selected,
-  ] = await Promise.all([
-    import('./combat/skillSettings.generated'),
-    import('./buffs/commonDefinitions'),
-    import('./contingencyContract/definitions'),
-    import('./contingencyContract/contingencyContractAdapter'),
-    import('./enemies/generated/index.generated'),
-    import('./enemies/generated/stages.generated'),
-    import('./consumables'),
+  const [{ sharedGameData }, selected] = await Promise.all([
+    import('./sharedGameData'),
     loadReferencedDefinitions(project),
   ]);
-
-  const fixed = {
-    actionPrograms: new ActionGraphDefinitionRepository(),
-    revision: generatedSkillSettings.revision,
-    commonDefinitionSources: [
-      { id: 'common-buffs', buffDefinitions: common.commonBuffDefinitions },
-      {
-        id: 'contingency-contracts',
-        buffDefinitions: contingency.contingencyContractBuffDefinitions,
-      },
-      { id: 'consumables', buffDefinitions: consumables.consumableBuffDefinitions },
-    ],
-    enemies: enemies.generatedEnemyDefinitions,
-    enemyStages: enemyStages.generatedEnemyStages,
-    mechanics: mechanics.contingencyContractMechanicDefinitions,
-    consumables: consumables.consumableDefinitions,
-    globalEffects: GLOBAL_EFFECT_PRESETS,
-  } as const;
-  let current = createGameDataRepository({ ...fixed, ...selected });
+  const fixed = createGameDataRepository(sharedGameData);
+  let current = createLoadoutCatalog(selected);
   const loaded = new Set<DefinitionCatalog>();
   const tasks = new Map<DefinitionCatalog, Promise<void>>();
+  async function ensureProjectDefinitions(project: unknown): Promise<boolean> {
+    if (loaded.size === 3) return false;
+    const additions = await loadReferencedDefinitions(project, current);
+    // 加载期间其他导入或选择器可能已补齐同一批定义，按提交时的目录去重。
+    const operators = additions.operators.filter(
+      definition => !current.getOperator(definition.slug),
+    );
+    const weapons = additions.weapons.filter(definition => !current.getWeapon(definition.slug));
+    const gears = additions.gears.filter(definition => !current.getGear(definition.slug));
+    const gearSets = additions.gearSets.filter(definition => !current.getGearSet(definition.slug));
+    if (!operators.length && !weapons.length && !gears.length && !gearSets.length) return false;
+    current = createLoadoutCatalog({
+      operators: [...current.getOperators(), ...operators],
+      weapons: [...current.getWeapons(), ...weapons],
+      gears: [...current.getGears(), ...gears],
+      gearSets: [...current.getGearSets(), ...gearSets],
+    });
+    return true;
+  }
+
   const ensureDefinitions = (kind: DefinitionCatalog): Promise<void> => {
     const existing = tasks.get(kind);
     if (existing) return existing;
@@ -216,8 +191,7 @@ export async function createProjectGameDataRepository(
                 gearSets: sets.generatedGearSetDefinitions,
               }));
       // Read the current collections after awaiting so concurrent category loads cannot overwrite each other.
-      current = createGameDataRepository({
-        ...fixed,
+      current = createLoadoutCatalog({
         operators: current.getOperators(),
         weapons: current.getWeapons(),
         gears: current.getGears(),
@@ -234,30 +208,16 @@ export async function createProjectGameDataRepository(
   };
 
   return Object.freeze({
-    actionPrograms: fixed.actionPrograms,
-    revision: generatedSkillSettings.revision,
-    getCommonDefinitionSources: () => current.getCommonDefinitionSources?.() ?? [],
-    getCommonBuffSource: (id: string) => current.getCommonBuffSource?.(id) ?? null,
-    getCommonAbilityEntitySource: (id: string) =>
-      current.getCommonAbilityEntitySource?.(id) ?? null,
-    getCommonBuffDefinitions: () => current.getCommonBuffDefinitions?.() ?? {},
-    getCommonAbilityEntityDefinitions: () => current.getCommonAbilityEntityDefinitions?.() ?? {},
+    ...fixed,
     getOperators: () => current.getOperators(),
     getWeapons: () => current.getWeapons(),
     getGears: () => current.getGears(),
     getGearSets: () => current.getGearSets(),
-    getEnemies: () => current.getEnemies(),
     getOperator: (slug: string) => current.getOperator(slug),
     getWeapon: (slug: string) => current.getWeapon(slug),
     getGear: (slug: string) => current.getGear(slug),
     getGearSet: (slug: string) => current.getGearSet(slug),
-    getEnemyStage: (id: string) => current.getEnemyStage?.(id) ?? null,
-    getEnemy: (id: string) => current.getEnemy(id),
-    getMechanic: (id: string) => current.getMechanic(id),
-    getConsumable: (id: string) => current.getConsumable(id),
-    getConsumables: () => current.getConsumables(),
-    getGlobalEffect: (id: string) => current.getGlobalEffect(id),
-    getGlobalEffects: () => current.getGlobalEffects(),
+    ensureProjectDefinitions,
     ensureDefinitions,
     hasDefinitions: (kind: DefinitionCatalog) => loaded.has(kind),
     ensureAllDefinitions: async () => {

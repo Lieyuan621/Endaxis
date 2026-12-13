@@ -1,7 +1,12 @@
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
-import type {
-  OperatorPlayerActionModeDefinition,
-  OperatorPlayerActionRoutes,
+import {
+  PLAYER_SKILL_INPUTS,
+  type OperatorPlayerActionModeDefinition,
+  type OperatorPlayerActionRoutes,
+  type NativeSkillType,
+  type PlayerSkillInput,
+  type SkillDefinition,
+  type SkillType,
 } from '../../game-data/operatorDefinition';
 import type { AbilitySkillPayload } from '../events/combatAbilityEvent';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
@@ -12,19 +17,12 @@ import type {
   RegisteredBasicAttackMapping,
 } from '../state/abilityState';
 import type { PostSkillCastRequest } from '../state/foundationState';
-/**
- * 单个参战实体的 Buff、技能、延迟施放和 Action 帧阶段编排。
- * 技能顺序必须由定义编译结果显式传入；该层不负责推断队伍顺序、输入许可或目标选择。
- */
-import type {
-  NativeSkillType,
-  PlayerSkillInput,
-  SkillDefinition,
-  SkillType,
-} from '../../game-data/operatorDefinition';
 import type { BuffApplicationHandle } from '../buffs/buffOperationExecutor';
-import type { FrameRuntime } from '../runtime/combatSimulation';
-import { SkillOperableBoundaryRuntime } from '../skills/skillOperableBoundaryRuntime';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
+import {
+  advanceSkillOperableBoundaries,
+  beginSkillOperableBoundary,
+} from '../skills/skillOperableBoundaryRuntime';
 import {
   advancePlungingAttackMotion,
   freeJumpHeight,
@@ -271,13 +269,13 @@ export class AbilitySystemRuntime implements FrameRuntime {
   readonly #defaultSlotGroupByInput = new Map<PlayerSkillInput, string>();
   readonly #playerActionRoutes?: OperatorPlayerActionRoutes;
   readonly #playerActionModes = new Map<string, OperatorPlayerActionModeDefinition>();
-  readonly #skillKeysByTransitionSkillId = new Map<string, Set<string>>();
+  /** 多个不同技能共用原生接续 ID 时不能唯一解析；同技能的多个施放仍指向相同定义。 */
+  readonly #transitionSkills = new Map<string, AbilitySkillRuntime | null>();
   readonly #actionRuntime?: FrameRuntime;
   readonly #resolveTickDeltas: () => AbilityTickDeltas;
   readonly #advanceSkillSlotReplacements?: (globalDeltaSeconds: number) => void;
   readonly #beforePostSkillCastStart?: (request: PostSkillCastRequest) => void;
   readonly #onPostSkillCastResolved: AbilitySystemRuntimeOptions['onPostSkillCastResolved'];
-  readonly #operableBoundaries: SkillOperableBoundaryRuntime | null;
   readonly #resolveActualFrame?: () => number;
   readonly #onSkillOperableBoundaryReached?: (fact: SkillOperableBoundaryFact) => void;
   readonly #emitBeforeSkillCast: AbilitySystemRuntimeOptions['emitBeforeSkillCast'];
@@ -360,21 +358,13 @@ export class AbilitySystemRuntime implements FrameRuntime {
     }
     this.#resolveActualFrame = options.resolveActualFrame;
     this.#onSkillOperableBoundaryReached = options.onSkillOperableBoundaryReached;
-    this.#operableBoundaries =
-      options.resolveActualFrame === undefined
-        ? null
-        : new SkillOperableBoundaryRuntime(this.runtimeState.operableBoundaries);
     this.#resolveTickDeltas =
       options.resolveTickDeltas ?? (() => uniformAbilityTickDeltas(COMBAT_FRAME_INTERVAL));
     const definedNativeSkillTypes = new Map<string, NativeSkillType>();
     for (const skill of [...(options.skillDefinitions ?? []), ...this.#skills]) {
-      const nativeSkillType =
-        skill.nativeSkillType ??
-        (skill.skillType === undefined
-          ? (() => {
-              throw new Error(`ability skill '${skill.skillId}' has no native or player type`);
-            })()
-          : fallbackNativeSkillType(skill.skillType));
+      if (skill.nativeSkillType === undefined && skill.skillType === undefined)
+        throw new Error(`ability skill '${skill.skillId}' has no native or player type`);
+      const nativeSkillType = skill.nativeSkillType ?? fallbackNativeSkillType(skill.skillType!);
       const previousNativeSkillType = definedNativeSkillTypes.get(skill.skillId);
       if (previousNativeSkillType !== undefined && previousNativeSkillType !== nativeSkillType) {
         throw new Error(`ability skill '${skill.skillId}' has inconsistent native SkillType`);
@@ -391,58 +381,23 @@ export class AbilitySystemRuntime implements FrameRuntime {
       else if (!this.runtimeState.nativeSkillTypeBySkillId.has(skill.skillId))
         throw new Error(`restored ability has no native type for '${skill.skillId}'`);
     }
-    for (const skill of this.#skills) {
+    const groups = new Map<string, ActiveSkillBinding[]>();
+    this.#skillTickPlan = options.skillTickPlan?.map(({ skillId, advanceCooldown }) => {
+      if (groups.has(skillId)) throw new Error(`duplicate skill tick identity '${skillId}'`);
+      const activeSkills: ActiveSkillBinding[] = [];
+      groups.set(skillId, activeSkills);
+      return { skillId, advanceCooldown, activeSkills };
+    });
+    this.#skills.forEach((skill, order) => {
       const key = abilitySkillKey(skill);
-      if (this.#skillsById.has(key)) {
-        throw new Error(`duplicate ability skill '${key}'`);
-      }
+      if (this.#skillsById.has(key)) throw new Error(`duplicate ability skill '${key}'`);
       this.#skillsById.set(key, skill);
-      const transitionSkillId = skill.transitionSkillId ?? skill.skillId;
-      const skillKeys = this.#skillKeysByTransitionSkillId.get(transitionSkillId) ?? new Set();
-      skillKeys.add(skill.skillId);
-      this.#skillKeysByTransitionSkillId.set(transitionSkillId, skillKeys);
-    }
-    if (options.skillTickPlan !== undefined) {
-      const ids = new Set<string>();
-      this.#skillTickPlan = options.skillTickPlan.map(entry => {
-        if (ids.has(entry.skillId))
-          throw new Error(`duplicate skill tick identity '${entry.skillId}'`);
-        ids.add(entry.skillId);
-        const activeSkills: ActiveSkillBinding[] = [];
-        this.#skills.forEach((skill, order) => {
-          if (skill.skillId !== entry.skillId) return;
-          const binding = { skill, order };
-          this.#tickBindings.set(skill, { binding, active: activeSkills });
-          if (
-            skill.state === 'casting' ||
-            skill.startedInCurrentFrame ||
-            abilitySkillKey(skill) === this.runtimeState.currentSkillKey
-          )
-            activeSkills.push(binding);
-        });
-        return {
-          skillId: entry.skillId,
-          advanceCooldown: entry.advanceCooldown,
-          activeSkills,
-        };
-      });
-      for (const skill of this.#skills) {
-        if (!ids.has(skill.skillId))
-          throw new Error(`skill '${skill.skillId}' is missing from tick plan`);
-      }
-    } else {
-      this.#skills.forEach((skill, order) => {
-        const binding = { skill, order };
-        this.#tickBindings.set(skill, { binding, active: this.#unsharedActiveSkills });
-        if (
-          skill.state === 'casting' ||
-          skill.startedInCurrentFrame ||
-          skill.cooldown?.ready === false ||
-          abilitySkillKey(skill) === this.runtimeState.currentSkillKey
-        )
-          this.#unsharedActiveSkills.push(binding);
-      });
-    }
+      const transition = skill.transitionSkillId ?? skill.skillId;
+      const previous = this.#transitionSkills.get(transition);
+      if (previous === undefined) this.#transitionSkills.set(transition, skill);
+      else if (previous?.skillId !== skill.skillId) this.#transitionSkills.set(transition, null);
+      this.#bindSkillTick(skill, order, groups.get(skill.skillId));
+    });
     const slotGroupKeys = new Set<string>();
     for (const group of options.skillSlotGroups ?? []) {
       if (slotGroupKeys.has(group.skillSlotKey)) {
@@ -757,21 +712,24 @@ export class AbilitySystemRuntime implements FrameRuntime {
     | { readonly status: 'notApplicable'; readonly reason: string }
     | { readonly status: 'unknown'; readonly reason: string } {
     if (this.#playerActionRoutes !== undefined) {
-      const matchingInputs = Object.entries(this.#playerActionRoutes).flatMap(([input, route]) => {
-        if (route === undefined) return [];
-        if (action !== undefined && input !== action) return [];
-        if (route.kind === 'basicAttack') {
-          // 显式 Attack 可能被映射到其他槽位的技能，例如别礼终结技期间映射到连携。
-          return action === 'basicAttack' || route.skillKeys.includes(expectedSkillKey)
-            ? [input as PlayerSkillInput]
-            : [];
-        }
-        const group = this.runtimeState.skillSlotGroups.get(route.skillSlotKey);
-        return group?.allowedSkillKeys.has(expectedSkillKey) === true
-          ? [input as PlayerSkillInput]
-          : [];
-      });
-      if (matchingInputs.length === 0) {
+      let route: OperatorPlayerActionRoutes[PlayerSkillInput];
+      for (const input of PLAYER_SKILL_INPUTS) {
+        if (action !== undefined && input !== action) continue;
+        const candidate = this.#playerActionRoutes[input];
+        if (candidate === undefined) continue;
+        // 显式 Attack 可能映射到另一个槽位，例如别礼终结技期间的连携。
+        const accepts =
+          candidate.kind === 'basicAttack'
+            ? action === 'basicAttack' || candidate.skillKeys.includes(expectedSkillKey)
+            : this.runtimeState.skillSlotGroups
+                .get(candidate.skillSlotKey)
+                ?.allowedSkillKeys.has(expectedSkillKey);
+        if (!accepts) continue;
+        if (route !== undefined)
+          return { status: 'unknown', reason: 'skill is reachable from multiple player actions' };
+        route = candidate;
+      }
+      if (route === undefined) {
         return {
           status: 'unknown',
           reason:
@@ -780,11 +738,6 @@ export class AbilitySystemRuntime implements FrameRuntime {
               : `skill is not reachable from player action '${action}'`,
         };
       }
-      if (matchingInputs.length > 1) {
-        return { status: 'unknown', reason: 'skill is reachable from multiple player actions' };
-      }
-      const input = matchingInputs[0]!;
-      const route = this.#playerActionRoutes[input]!;
       if (route.kind === 'skillSlot') {
         const actualSkillKey = this.runtimeState.skillSlotGroups.get(
           route.skillSlotKey,
@@ -908,11 +861,11 @@ export class AbilitySystemRuntime implements FrameRuntime {
     mapping: BasicAttackMappingRegistration,
     missingReason: string,
   ): AttackCommandResolution {
-    const keys = this.#skillKeysByTransitionSkillId.get(definition.skillId);
-    if (keys?.size !== 1) return { status: 'unknown', reason: missingReason };
+    const skill = this.#transitionSkills.get(definition.skillId);
+    if (!skill) return { status: 'unknown', reason: missingReason };
     return {
       status: 'resolved',
-      skillKey: [...keys][0]!,
+      skillKey: skill.skillId,
       mapping:
         definition.cacheEndByAction === false ? { ...mapping, cacheEndByAction: false } : mapping,
       ...(definition.cacheTimeSeconds === undefined
@@ -1259,21 +1212,25 @@ export class AbilitySystemRuntime implements FrameRuntime {
     )
       throw new Error(`submitted skill '${skill.skillId}' disagrees with its definition`);
     const tickEntry = this.#skillTickPlan?.find(entry => entry.skillId === skill.skillId);
-    if (this.#skillTickPlan !== undefined && tickEntry === undefined)
-      throw new Error(`skill '${skill.skillId}' is missing from tick plan`);
-    // 所有校验先完成，再同时更新寻址表和推进列表，失败不能留下半注册实例。
+    // 先验证推进计划，再写入实例目录。失败不能留下半注册实例。
+    this.#bindSkillTick(skill, this.#skills.length, tickEntry?.activeSkills);
     this.#skillsById.set(key, skill);
     this.#skills.push(skill);
-    this.#tickBindings.set(skill, {
-      binding: { skill, order: this.#skills.length - 1 },
-      active: tickEntry?.activeSkills ?? this.#unsharedActiveSkills,
-    });
+  }
+
+  #bindSkillTick(skill: AbilitySkillRuntime, order: number, group?: ActiveSkillBinding[]): void {
+    if (group === undefined && this.#skillTickPlan !== undefined)
+      throw new Error(`skill '${skill.skillId}' is missing from tick plan`);
+    const binding = { skill, order };
+    const active = group ?? this.#unsharedActiveSkills;
+    this.#tickBindings.set(skill, { binding, active });
     if (
       skill.state === 'casting' ||
       skill.startedInCurrentFrame ||
-      (tickEntry === undefined && skill.cooldown?.ready === false)
+      (group === undefined && skill.cooldown?.ready === false) ||
+      abilitySkillKey(skill) === this.runtimeState.currentSkillKey
     )
-      this.#activateSkill(skill);
+      active.push(binding);
   }
 
   advanceFrame(): void {
@@ -1293,16 +1250,16 @@ export class AbilitySystemRuntime implements FrameRuntime {
             ? 0
             : deltas.skillCooldownDeltaSeconds,
         );
-        this.#advanceActiveSkills(entry.activeSkills, deltas, true);
+        if (entry.activeSkills.length) this.#advanceActiveSkills(entry.activeSkills, deltas, true);
       }
     } else {
       this.#advanceActiveSkills(this.#unsharedActiveSkills, deltas, false);
     }
-    if (this.#operableBoundaries !== null) {
-      const actualFrame = this.#resolveActualFrame!();
-      for (const fact of this.#operableBoundaries.advance(
+    if (this.#resolveActualFrame && this.runtimeState.operableBoundaries.pendingByCastId.size) {
+      for (const fact of advanceSkillOperableBoundaries(
+        this.runtimeState.operableBoundaries,
         deltas.selfScaledDeltaSeconds * COMBAT_FRAMES_PER_SECOND,
-        actualFrame,
+        this.#resolveActualFrame(),
       )) {
         this.#onSkillOperableBoundaryReached!(fact);
       }
@@ -1512,7 +1469,7 @@ export class AbilitySystemRuntime implements FrameRuntime {
   #beginSkillOperableBoundary(skill: AbilitySkillRuntime): void {
     if (skill.skillId === this.#plungingAttack?.startSkillId) return;
     if (
-      this.#operableBoundaries === null ||
+      this.#resolveActualFrame === undefined ||
       skill.castId === undefined ||
       skill.timelineBlockFrames === undefined ||
       skill.timelineBlockFrames === 0
@@ -1520,16 +1477,16 @@ export class AbilitySystemRuntime implements FrameRuntime {
       return;
     }
     // 一个场景放置身份只发布一次 UI 边界；技能槽替换或测试侧重复启动不伪造第二个块。
-    if (this.runtimeState.registeredOperableBoundaryCastIds.has(skill.castId)) return;
+    if (this.runtimeState.operableBoundaries.registeredCastIds.has(skill.castId)) return;
     if (skill.usesRuntimeOperableBoundary === true) {
       this.#publishRuntimeOperableBoundary(skill);
       return;
     }
-    this.runtimeState.registeredOperableBoundaryCastIds.add(skill.castId);
-    this.#operableBoundaries.begin(
+    beginSkillOperableBoundary(
+      this.runtimeState.operableBoundaries,
       skill.castId,
       skill.timelineBlockFrames,
-      this.#resolveActualFrame!(),
+      this.#resolveActualFrame(),
     );
   }
 
@@ -1540,7 +1497,7 @@ export class AbilitySystemRuntime implements FrameRuntime {
       skill.castId === undefined ||
       this.#resolveActualFrame === undefined ||
       this.#onSkillOperableBoundaryReached === undefined ||
-      this.runtimeState.registeredOperableBoundaryCastIds.has(skill.castId)
+      this.runtimeState.operableBoundaries.registeredCastIds.has(skill.castId)
     ) {
       return;
     }
@@ -1591,17 +1548,13 @@ export class AbilitySystemRuntime implements FrameRuntime {
         )
       )
         return;
-      const allowedFrame = Math.min(
-        ...(!candidateReachedNow || candidate === undefined ? [] : [candidate.frame]),
-      );
-      skill.markOperableBoundaryReached?.(
-        candidatesReachedNow && Number.isFinite(allowedFrame) ? allowedFrame : undefined,
-      );
+      const allowedFrame = candidateReachedNow ? candidate?.frame : undefined;
+      skill.markOperableBoundaryReached?.(Number.isFinite(allowedFrame) ? allowedFrame : undefined);
     }
     const durationFrames = skill.reachedOperableBoundaryFrame;
     // 起始帧就允许接续也是有效边界。消费者仍在下一实际帧放置输入，不能漏掉零帧事实。
     if (durationFrames === undefined || durationFrames < 0) return;
-    this.runtimeState.registeredOperableBoundaryCastIds.add(skill.castId);
+    this.runtimeState.operableBoundaries.registeredCastIds.add(skill.castId);
     this.#onSkillOperableBoundaryReached({
       castId: skill.castId,
       durationFrames:
@@ -1766,28 +1719,23 @@ export class AbilitySystemRuntime implements FrameRuntime {
   /** 只检查此刻玩家操作能够解析出的技能身份；费用、冷却和未来输入不参与当前块宽。 */
   #hasRoutableAllowedNextSkill(skillIds: readonly string[], basicAttackOnly = false): boolean {
     if (skillIds.length === 0 || this.#playerActionRoutes === undefined) return false;
-    const allowedSkillKeys = new Set(
-      skillIds.flatMap(skillId => {
-        const keys = this.#skillKeysByTransitionSkillId.get(skillId);
-        return keys?.size === 1 ? [[...keys][0]!] : [];
-      }),
-    );
-    for (const [input, route] of Object.entries(this.#playerActionRoutes) as [
-      PlayerSkillInput,
-      NonNullable<OperatorPlayerActionRoutes>[PlayerSkillInput],
-    ][]) {
-      if (route === undefined) continue;
-      if (basicAttackOnly && input !== 'basicAttack') continue;
-      for (const skillKey of allowedSkillKeys) {
+    for (const id of skillIds) {
+      const skill = this.#transitionSkills.get(id);
+      if (!skill) continue;
+      if (basicAttackOnly) {
         if (
-          basicAttackOnly &&
-          !this.#skills.some(
-            skill => skill.skillId === skillKey && skill.skillType === 'basicAttack',
-          )
+          skill.skillType === 'basicAttack' &&
+          this.resolvePlayerInputSkill(skill.skillId, 'basicAttack').status === 'matched'
         )
-          continue;
-        if (this.resolvePlayerInputSkill(skillKey, input).status === 'matched') return true;
+          return true;
+        continue;
       }
+      for (const input of PLAYER_SKILL_INPUTS)
+        if (
+          this.#playerActionRoutes[input] &&
+          this.resolvePlayerInputSkill(skill.skillId, input).status === 'matched'
+        )
+          return true;
     }
     return false;
   }

@@ -1,3 +1,5 @@
+import { createOperationData } from '../actions/operationStepData';
+import { createTestResources } from './fixtures/resources';
 import { numberInput } from '../../../test/compiledGraphInputs';
 import { describe, expect, it } from 'vitest';
 
@@ -8,7 +10,6 @@ import { CombatResources } from './combatResources';
 import { SkillResourceOperationExecutor } from './skillResourceOperationExecutor';
 import { TargetContextOperationExecutor } from '../abilities/targetContextOperationExecutor';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import { createSharedSpGainModifier } from './sharedSpGainModifiers';
 import { createStateTestSession } from '../../../test/stateTestSession';
 
@@ -42,7 +43,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt: new CombatReceiptCollector(),
       getNonReturnedSpCost: () => 50,
       readFinisherSpRecovery: () => 0,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     expect(
       executor.execute(
@@ -62,24 +62,9 @@ describe('SkillResourceOperationExecutor', () => {
   });
 
   it('主控限制只跳过技力获取，切换主控后生效，且不限制终结技能量', () => {
-    const resources = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'caster',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({ squad: [{ operatorId: 'caster' }] }),
+    );
     const context = { blackboard: new ActionBlackboard() };
     let controlled = false;
     const gainedBy: string[] = [];
@@ -94,10 +79,7 @@ describe('SkillResourceOperationExecutor', () => {
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 0,
       onSpGained: event => gainedBy.push(event.sourceId),
-      delegate: {
-        execute: () => false,
-        evaluate: condition => condition.kind === 'checkMainCharacter' && controlled,
-      },
+      control: { evaluate: () => controlled },
       queryTargets: () =>
         Array.from({ length: targetCount }, () => ({
           kind: 'operator' as const,
@@ -201,10 +183,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt,
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 0,
-      delegate: {
-        execute: () => false,
-        evaluate: () => false,
-      },
       queryTargets: () => [
         { kind: 'operator', operatorId: 'ally1' },
         { kind: 'operator', operatorId: 'ally2' },
@@ -218,43 +196,29 @@ describe('SkillResourceOperationExecutor', () => {
         clearUltimateEnergyOnEnd: true,
       },
     };
-    expect(operations.execute(step, { blackboard: new ActionBlackboard() })).toBe(true);
+    const data = createOperationData(step);
+    expect(operations.execute(step, { blackboard: new ActionBlackboard() }, data)).toBe(true);
     expect(resources.changeUltimateEnergy('ally1', 5).applied).toBe(false);
     expect(
       resources.changeUltimateEnergy('ally1', 5, { recoveryTag: 'Test/Allowed' }).applied,
     ).toBe(true);
     expect(resources.getUltimateEnergy('arcane')).toBe(20);
     expect(resources.changeUltimateEnergy('ally2', 5).applied).toBe(false);
-    operations.end(step);
+    operations.end(step, undefined, data);
     expect(resources.getUltimateEnergy('ally1')).toBe(0);
     expect(resources.getUltimateEnergy('ally2')).toBe(0);
     expect(resources.getUltimateEnergy('arcane')).toBe(20);
     expect(receipt.entries).toHaveLength(2);
     expect(resources.changeUltimateEnergy('ally1', 5).applied).toBe(true);
-    operations.end(step);
+    operations.end(step, undefined, data);
     expect(resources.getUltimateEnergy('ally1')).toBe(5);
     expect(receipt.entries).toHaveLength(2);
   });
 
   it('恢复动作宿主后只撤销恢复分支的终结技能量限制', () => {
-    const original = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'arcane',
-          ultimateEnergy: 20,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
+    const original = new CombatResources(
+      createTestResources({ squad: [{ operatorId: 'arcane', ultimateEnergy: 20 }] }),
+    );
     const baseDependencies = {
       sourceOperatorId: 'arcane',
       sourceActionId: 'ultimate',
@@ -263,7 +227,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt: new CombatReceiptCollector(),
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 0,
-      delegate: { execute: () => false, evaluate: () => false },
     };
     const originalExecutor = new SkillResourceOperationExecutor(baseDependencies);
     const step = {
@@ -274,18 +237,20 @@ describe('SkillResourceOperationExecutor', () => {
         clearUltimateEnergyOnEnd: false,
       },
     };
-    originalExecutor.execute(step, { blackboard: new ActionBlackboard() });
+    const data = createOperationData(step);
+    originalExecutor.execute(step, { blackboard: new ActionBlackboard() }, data);
     const copied = createStateTestSession(
-      { resources: original.runtimeState, actions: originalExecutor.runtimeState },
+      { resources: original.runtimeState, actions: data },
       () => undefined,
     ).read();
     const restored = new CombatResources(original.snapshot(), {}, copied.resources);
-    const restoredExecutor = new SkillResourceOperationExecutor(
-      { ...baseDependencies, resources: restored, receipt: new CombatReceiptCollector() },
-      { state: copied.actions, programs: originalExecutor.programs },
-    );
+    const restoredExecutor = new SkillResourceOperationExecutor({
+      ...baseDependencies,
+      resources: restored,
+      receipt: new CombatReceiptCollector(),
+    });
 
-    restoredExecutor.end(step);
+    restoredExecutor.end(step, undefined, copied.actions);
 
     expect(restored.changeUltimateEnergy('arcane', 1).applied).toBe(true);
     expect(original.changeUltimateEnergy('arcane', 1).applied).toBe(false);
@@ -294,24 +259,9 @@ describe('SkillResourceOperationExecutor', () => {
   it('uses the enemy finisher recovery and power-attack gain efficiency', () => {
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
-    const resources = new CombatResources({
-      sp: 20,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'perlica',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({ sp: 20, squad: [{ operatorId: 'perlica' }] }),
+    );
     resources.sharedSpGainModifiers.add(
       createSharedSpGainModifier('powerAttackEfficiency', 'multiplier', 0.5, false),
     );
@@ -326,7 +276,6 @@ describe('SkillResourceOperationExecutor', () => {
       readFinisherSpRecovery: () => 80,
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       onSpGained: event => gains.push(event),
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     expect(
@@ -368,12 +317,10 @@ describe('SkillResourceOperationExecutor', () => {
         amount: 60,
       },
     ]);
-    const terminal = { execute: () => false, evaluate: () => false };
-    const queryExecutor = new TargetContextOperationExecutor('perlica', terminal);
+    const queryExecutor = new TargetContextOperationExecutor('perlica');
     const queried = new SkillResourceOperationExecutor({
       ...operations.dependencies,
       readFinisherSpRecovery: target => (target.kind === 'enemy' ? 80 : undefined),
-      delegate: terminal,
       queryTargets: queryExecutor.queryTargets.bind(queryExecutor),
     });
     const targetContext = new RuntimeTargetContext();
@@ -423,28 +370,11 @@ describe('SkillResourceOperationExecutor', () => {
   it('applies caster ultimate-energy gain through the native gain multiplier and cap', () => {
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
-    const resources = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'perlica',
-          ultimateEnergy: 90,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1.5,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
-    const delegate: CombatOperationExecutor = {
-      execute: () => false,
-      evaluate: () => false,
-    };
+    const resources = new CombatResources(
+      createTestResources({
+        squad: [{ operatorId: 'perlica', ultimateEnergy: 90, ultimateEnergyGainMultiplier: 1.5 }],
+      }),
+    );
     const operations = new SkillResourceOperationExecutor({
       sourceOperatorId: 'perlica',
       sourceActionId: 'comboSkill',
@@ -453,7 +383,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt,
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 100,
-      delegate,
     });
 
     expect(
@@ -495,24 +424,18 @@ describe('SkillResourceOperationExecutor', () => {
     const allowedTag = 'Skill/Character/chr_0026_lastrite';
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
-    const resources = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'arcane',
-          ultimateEnergy: 40,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 2,
-          allowedUltimateEnergyRecoveryTags: new Set([allowedTag]),
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({
+        squad: [
+          {
+            operatorId: 'arcane',
+            ultimateEnergy: 40,
+            ultimateEnergyGainMultiplier: 2,
+            allowedUltimateEnergyRecoveryTags: new Set([allowedTag]),
+          },
+        ],
+      }),
+    );
     const operations = new SkillResourceOperationExecutor({
       sourceOperatorId: 'arcane',
       sourceActionId: 'comboSkill',
@@ -521,7 +444,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt,
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 100,
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     operations.execute(
@@ -575,25 +497,13 @@ describe('SkillResourceOperationExecutor', () => {
   it('records refunded team SP in the returned-SP bucket', () => {
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
-    const resources = new CombatResources({
-      sp: 280,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'arcane',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
-    const delegatedKinds: string[] = [];
+    const resources = new CombatResources(
+      createTestResources({
+        sp: 280,
+        spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
+        squad: [{ operatorId: 'arcane' }],
+      }),
+    );
     const operations = new SkillResourceOperationExecutor({
       sourceOperatorId: 'arcane',
       sourceActionId: 'comboSkill',
@@ -602,13 +512,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt,
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 100,
-      delegate: {
-        execute: step => {
-          delegatedKinds.push(step.kind);
-          return true;
-        },
-        evaluate: () => true,
-      },
     });
 
     expect(
@@ -629,7 +532,6 @@ describe('SkillResourceOperationExecutor', () => {
 
     expect(resources.sp).toBe(300);
     expect(resources.returnedSp).toBe(20);
-    expect(delegatedKinds).toEqual([]);
     expect(receipt.entries[0]).toMatchObject({
       event: 'SpChanged',
       sourceId: 'arcane',
@@ -647,24 +549,9 @@ describe('SkillResourceOperationExecutor', () => {
   it('resolves a dynamic resource amount from the current action blackboard', () => {
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
-    const resources = new CombatResources({
-      sp: 250,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'zhuang-fangyi',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({ sp: 250, squad: [{ operatorId: 'zhuang-fangyi' }] }),
+    );
     const operations = new SkillResourceOperationExecutor({
       sourceOperatorId: 'zhuang-fangyi',
       sourceActionId: 'battleSkill',
@@ -673,7 +560,6 @@ describe('SkillResourceOperationExecutor', () => {
       receipt,
       getNonReturnedSpCost: () => 0,
       readFinisherSpRecovery: () => 100,
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     expect(

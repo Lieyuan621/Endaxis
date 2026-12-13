@@ -11,6 +11,8 @@ import {
 import operatorNames from '../../src/i18n/game-locales/zh/operators.json' with { type: 'json' };
 
 test('预设默认当前干员，文件往返返回原筛选且应用到空轨道可撤销', async ({ page }) => {
+  // 局域网 HTTP 预览时仅有 getRandomValues。
+  await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
   await openPerlica(page);
   await page.getByRole('button', { name: '干员预设', exact: true }).click();
   const manager = page.getByRole('dialog', { name: '干员预设', exact: true });

@@ -1,25 +1,13 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
-import { projectSkillCastActualDurationFrames } from '../../../core/projection/timelineDisplayTime';
+import { projectSkillCastTiming } from '../../../core/projection/timelineDisplayTime';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it('洛茜二段窗口过期后恢复一段槽位，冷却期间不能持续触发新窗口', async () => {
   const scenario = createEmptyScenario('rossi-combo-expiry', '洛茜连携过期');
   scenario.battle.durationFrames = 850;
-  scenario.tracks[0] = {
-    id: 'rossi',
-    operator: {
-      operatorSlug: 'rossi',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('rossi', 'rossi', {
     skillCasts: [
       {
         id: 'combo',
@@ -40,7 +28,7 @@ it('洛茜二段窗口过期后恢复一段槽位，冷却期间不能持续触�
         placement: { startFrame: frame },
       })),
     ],
-  };
+  });
   scenario.tracks[1] = {
     ...structuredClone(scenario.tracks[0]!),
     id: 'perlica',
@@ -102,20 +90,7 @@ it('洛茜二段窗口过期后恢复一段槽位，冷却期间不能持续触�
 
 it('洛茜战技执行可中断标记后结束块体，块尾可接普攻', async () => {
   const scenario = createEmptyScenario('rossi-interrupt', '洛茜接续');
-  scenario.tracks[0] = {
-    id: 'rossi',
-    operator: {
-      operatorSlug: 'rossi',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('rossi', 'rossi', {
     skillCasts: [
       {
         id: 'battle',
@@ -127,10 +102,10 @@ it('洛茜战技执行可中断标记后结束块体，块尾可接普攻', asyn
         placement: { startFrame: 1 },
       },
     ],
-  };
+  });
   const service = createEditorSimulationService();
   const result = await service.simulate(scenario, 300);
-  const duration = projectSkillCastActualDurationFrames(result.receiptEntries).get('battle');
+  const duration = projectSkillCastTiming(result.receiptEntries).durations.get('battle');
   expect(duration).toBeDefined();
   expect(duration).toBeLessThan(100);
   scenario.tracks[0]!.skillCasts.push({

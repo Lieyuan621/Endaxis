@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createUuid } from '../../../platform/uuid';
 import TimelineStatusIcon from './TimelineStatusIcon.vue';
 import { enemyLifecycleMarkerBounds } from './enemyLifecycleEditing';
 import { enemyPresenceMarkerKey, layoutEnemyLifecycleMarkers } from './enemyLifecycleMarkerLayout';
@@ -297,7 +298,7 @@ function addEvent(kind: 'presence' | 'death') {
       ...value.value,
       presenceChanges: [
         ...value.value.presenceChanges.filter(change => change.frame !== frame),
-        { id: crypto.randomUUID(), frame, present: !presenceAtMenu.value },
+        { id: createUuid(), frame, present: !presenceAtMenu.value },
       ].sort((a, b) => a.frame - b.frame),
     });
   menu.value = undefined;

@@ -11,7 +11,8 @@ import { fieldValueAt } from '../definition-editor/definitionFieldRuntime';
 import { WorkspaceAssetSession, type WorkspaceAssetSource } from './workspaceSession';
 import { WorkspaceNavigation } from './workspaceNavigation';
 import { describeWorkspaceResources } from './workspaceResources';
-import { sharedBuffAssetId, workspaceReferenceChoices } from './workspaceReferenceChoices';
+import { sharedBuffAssetId } from './workspaceAssetDefinition';
+import { workspaceReferenceChoices } from './workspaceReferenceChoices';
 
 const skill = (key: string) =>
   skillFixture({

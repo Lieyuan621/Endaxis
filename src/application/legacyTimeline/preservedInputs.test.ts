@@ -20,7 +20,7 @@ it.each([-10, 0, 10])('固定输入从 %s 帧向前运行，同帧修正后只�
         canContinue: () => {
           throw new Error('fixed inputs must not plan continuation');
         },
-        canPlanContinuation: () => {
+        resolveContinuation: () => {
           throw new Error('fixed inputs must not plan continuation');
         },
         groupBlocked: () => {

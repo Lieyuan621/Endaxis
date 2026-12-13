@@ -1,9 +1,10 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { createScenarioSimulationService } from '../createScenarioSimulationService';
-import { projectSkillAvailabilityDiagnostics } from '../../../core/projection/skillAvailabilityDiagnostics';
+import { projectSkillDiagnostics } from '../../../core/projection/skillDiagnostics';
 
 it.each([
   ['track:0', 'Status/CantSwitchOutCenter'],
@@ -72,22 +73,9 @@ function createControlSwitchScenario(slug: string) {
   const scenario = createEmptyScenario('control-switch', 'control-switch');
   scenario.battle.automaticControlSwitches = false;
   for (let i = 0; i < 2; i++)
-    scenario.tracks[i] = {
-      id: `track:${i}`,
-      operator: {
-        operatorSlug: i === 0 ? 'perlica' : slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[i] = createTestTrack(`track:${i}`, i === 0 ? 'perlica' : slug, {
       initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
-      skillCasts: [],
-    };
+    });
   return scenario;
 }
 
@@ -133,12 +121,12 @@ it.each(['manual', 'automatic', 'skill'] as const)(
     ).toBe(true);
     if (kind !== 'manual') {
       expect(warnings.every(entry => entry.data?.castId === 'cast:switch')).toBe(true);
-      expect(projectSkillAvailabilityDiagnostics(warnings)[0]?.reasons).toEqual(
+      expect(projectSkillDiagnostics(warnings).availabilityDiagnostics[0]?.reasons).toEqual(
         kind === 'skill'
           ? ['controlSwitchInUnavailable']
           : ['controlSwitchOutUnavailable', 'controlSwitchInUnavailable'],
       );
-    } else expect(projectSkillAvailabilityDiagnostics(warnings)).toEqual([]);
+    } else expect(projectSkillDiagnostics(warnings).availabilityDiagnostics).toEqual([]);
     const count = warnings.length;
     runtime.advanceInputFrame({ controlledOperatorId: 'track:1' });
     expect(

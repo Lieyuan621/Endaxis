@@ -5,14 +5,13 @@ import {
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireRecord,
 } from './primitives.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-
-const META = ['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex'];
 
 export interface GlobalBuffApplicationEntrySource {
   readonly globalBuffId: string;
@@ -56,8 +55,7 @@ export function parseComboGlobalBuffActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): GlobalBuffActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...META, 'source', 'duration', 'count']), path);
+  const action = requireActionRecord(value, ['source', 'duration', 'count'], path);
   return {
     kind: 'createComboGlobalBuff',
     source: parseTargetReferenceSource(action.source, `${path}.source`),
@@ -71,10 +69,9 @@ export function parseCreateGlobalBuffActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): GlobalBuffActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([...META, 'globalBuffs', 'count', 'globalBuffSource', 'autoFinishByAction']),
+  const action = requireActionRecord(
+    value,
+    ['globalBuffs', 'count', 'globalBuffSource', 'autoFinishByAction'],
     path,
   );
   return {
@@ -114,17 +111,9 @@ export function parseFinishGlobalBuffActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): GlobalBuffActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...META,
-      'finishParent',
-      'globalBuffIds',
-      'finishAll',
-      'finishCount',
-      'isFinishedEarly',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['finishParent', 'globalBuffIds', 'finishAll', 'finishCount', 'isFinishedEarly'],
     path,
   );
   return {

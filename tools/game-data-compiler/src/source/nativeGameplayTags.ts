@@ -3,12 +3,13 @@
  * 标签路径必须由数据导出层提供；未知数值 ID 可以保留，但无法凭哈希反推出父标签。
  */
 
-/** 原生 GameplayTag 使用的有符号 32 位 CRC32 身份。 */
-export type GameplayTagId = number & { readonly __gameplayTagId: unique symbol };
-
+import { crc32 } from 'node:zlib';
 import type { GameplayTagQueryType } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
 export { GAMEPLAY_TAG_QUERY_TYPES } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
 export type { GameplayTagQueryType } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
+
+/** 原生 GameplayTag 使用的有符号 32 位 CRC32 身份。 */
+export type GameplayTagId = number & { readonly __gameplayTagId: unique symbol };
 
 /** 将解包出的有符号 int32 转为标签身份，同时拒绝被截断或错误解析的数值。 */
 export function gameplayTagId(value: number): GameplayTagId {
@@ -21,14 +22,7 @@ export function gameplayTagId(value: number): GameplayTagId {
 /** 按原生规则计算完整斜杠路径的 CRC32，并转为有符号 int32。 */
 export function gameplayTagIdFromPath(path: string): GameplayTagId {
   if (path.length === 0) throw new Error('gameplay tag path must not be empty');
-  let crc = 0xffffffff;
-  for (const byte of new TextEncoder().encode(path)) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-    }
-  }
-  return gameplayTagId((crc ^ 0xffffffff) | 0);
+  return gameplayTagId(crc32(path) | 0);
 }
 
 // 1.6.4 的标签表记录了这两个路径。1.7.2 的提弗洛斯浮空攻击和终结技 Buff
@@ -58,8 +52,8 @@ export class GameplayTagRegistry {
   readonly #ancestors = new Map<GameplayTagId, ReadonlySet<GameplayTagId>>();
 
   constructor(paths: readonly string[]) {
-    for (const path of paths) this.register(path);
-    for (const path of REFERENCED_DAMAGE_TAG_PATHS) this.register(path);
+    for (const path of paths) this.#register(path);
+    for (const path of REFERENCED_DAMAGE_TAG_PATHS) this.#register(path);
   }
 
   matches(owned: GameplayTagId, required: GameplayTagId, exact = false): boolean {
@@ -88,25 +82,21 @@ export class GameplayTagRegistry {
     }
   }
 
-  private register(path: string): void {
+  #register(path: string): void {
     if (path.length === 0) throw new Error('gameplay tag path must not be empty');
-    const segments = path.split('/');
-    if (segments.some(segment => segment.length === 0)) {
-      throw new Error(`invalid gameplay tag path '${path}'`);
-    }
-    const id = gameplayTagIdFromPath(path);
     const ancestors = new Set<GameplayTagId>();
-    for (let length = 1; length < segments.length; length += 1) {
-      ancestors.add(gameplayTagIdFromPath(segments.slice(0, length).join('/')));
-    }
-    for (let length = 1; length <= segments.length; length += 1) {
-      const name = segments.slice(0, length).join('/');
-      const key = gameplayTagIdFromPath(name);
-      const previous = this.#paths.get(key);
+    // 每个前缀只计算一次身份。没有显式声明的父路径仍可用来解析原生 ID。
+    let name = '';
+    for (const segment of path.split('/')) {
+      if (!segment) throw new Error(`invalid gameplay tag path '${path}'`);
+      name = name ? name + '/' + segment : segment;
+      const id = gameplayTagIdFromPath(name);
+      const previous = this.#paths.get(id);
       if (previous !== undefined && previous !== name)
         throw new Error(`GameplayTag CRC32 collision: ${previous} / ${name}`);
-      this.#paths.set(key, name);
+      this.#paths.set(id, name);
+      if (name === path) this.#ancestors.set(id, ancestors);
+      else ancestors.add(id);
     }
-    this.#ancestors.set(id, ancestors);
   }
 }

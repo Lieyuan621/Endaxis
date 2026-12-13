@@ -237,6 +237,7 @@ afterEach(async () => {
 
 async function setup(): Promise<CombatDefinitionCandidateArguments> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'combat-candidates-'));
+  await fs.mkdir(path.join(root, 'SkillData'));
   roots.push(root);
   const gameplayTagCatalog = path.join(root, 'tags.ts');
   await fs.writeFile(

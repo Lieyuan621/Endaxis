@@ -1,4 +1,9 @@
 import {
+  applyInitialUltimateEnergyPreset,
+  setUnifiedInitialUltimateEnergy,
+  updateTrackInitialUltimateEnergy,
+} from '../../../application/editor/initialUltimateEnergy';
+import {
   operatorOwner,
   controlSwitchInputs,
   dodgeInputs,
@@ -12,7 +17,6 @@ import {
   addControlSwitch,
   addCycleBoundary,
   addDodgeMarker,
-  applyInitialUltimateEnergyPreset,
   clearSimulationRangeBoundary,
   createSkillCastGroup,
   insertSkillCastIntoGroup,
@@ -21,7 +25,6 @@ import {
   setHitOverride,
   setHitWeaknessBreakStagger,
   setSkillCastInitialBlackboard,
-  setUnifiedInitialUltimateEnergy,
   updateDodgeMarker,
   setScenarioBuffAttributes,
   setGlobalConfig,
@@ -35,7 +38,6 @@ import {
   setTrackWeapon,
   swapTimelineTracks,
   updateBattleResourceRule,
-  updateTrackInitialUltimateEnergy,
 } from './timelineDocumentCommands';
 import { createScenarioEditorSession } from '../../../test/scenarioEditorSession';
 
@@ -78,6 +80,23 @@ describe('battle axis commands', () => {
     );
     expect(setBattlePrepFrames(updated, 60)).toBe(updated);
     expect(() => setBattlePrepFrames(original, -1)).toThrow('non-negative integer');
+  });
+
+  it('缩短准备区时保留禁用的技能和更早的切人标记', () => {
+    const original = scenario();
+    const cast = original.tracks[0]!.skillCasts[0]!;
+    cast.placement = { startFrame: -30 };
+    cast.presentation = { disabled: true };
+    expect(setBattlePrepFrames(original, 0).battle.prepFrames).toBe(30);
+    original.markers.push({
+      kind: 'controlSwitch',
+      id: 'earliest',
+      frame: -45,
+      owner: operatorOwner(original, 0),
+    });
+    const edited = setBattlePrepFrames(original, 0);
+    expect(edited.battle.prepFrames).toBe(45);
+    expect(setBattlePrepFrames(edited, 0)).toBe(edited);
   });
 
   it('keeps prep shorter than the collapsed strip expanded', () => {
@@ -529,7 +548,13 @@ describe('skill document editing', () => {
       'track:new',
     );
     expect(changed.battle).toBe(original.battle);
+    const id = original.tracks[0]!.id;
+    original.editor.initialUltimateEnergyPreset = { mode: 'full', customByTrackId: { [id]: 55 } };
+    original.battle.comboSkillPriority = { enabled: true, operatorOrder: [id] };
     const cleared = setTrackOperator(original, 0, null, 'unused');
+    expect(cleared.editor.initialUltimateEnergyPreset?.customByTrackId).toEqual({});
+    expect(cleared.battle.comboSkillPriority?.operatorOrder).toEqual([]);
+    expect(original.editor.initialUltimateEnergyPreset.customByTrackId[id]).toBe(55);
     expect(cleared.tracks[0]).toBeNull();
     expect(dodgeInputs(cleared)).toEqual([dodgeInputs(original)[1]]);
     expect(controlSwitchInputs(cleared)).toEqual([controlSwitchInputs(original)[1]]);

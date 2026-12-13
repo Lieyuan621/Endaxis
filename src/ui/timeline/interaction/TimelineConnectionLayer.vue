@@ -45,7 +45,7 @@ const props = withDefaults(
     castLayouts: ReadonlyMap<string, { readonly left: number; readonly width: number }>;
     skillAccentColor: (operationType: string | null, operatorSlug: string | null) => string;
     selectedConnectionId?: string | null;
-    hoveredSkillCastId?: string | null;
+    skillHover: { readonly castId: string | null };
     draggingConnection?: boolean;
     /** 隐藏某干员效果时，其连接线也不参与投影。 */
     visibleTrackIndices?: readonly number[];
@@ -69,6 +69,7 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n({ useScope: 'global' });
 const { appearance } = useAppearance();
+const hoveredSkillCastId = computed(() => props.skillHover.castId);
 
 function skillColor(skillCastId: string): string {
   const found = findSkillCast(skillCastId);

@@ -72,8 +72,9 @@ export function useProjectFileSession(
   };
 }
 
-/** File selection is replaceable work: only the newest read may reach project parsing.
- * A revision protects intervening edits, including an undo back to the same document object. */
+export class ProjectChangedDuringImport extends Error {}
+
+/** 文件、分享码与选择窗口共享一条可取消的导入流程。期间的编辑和撤销都使旧选择失效。 */
 export function createProjectFileReader(getProjectRevision: () => number) {
   let active: AbortController | undefined;
   let disposed = false;
@@ -87,7 +88,7 @@ export function createProjectFileReader(getProjectRevision: () => number) {
       const content = await readContent(request.signal);
       if (request.signal.aborted) return null;
       if (revision !== getProjectRevision()) {
-        throw new Error('读取文件期间当前项目已变化，请重新加载');
+        throw new ProjectChangedDuringImport('Project changed during import');
       }
       return content;
     } catch (error) {

@@ -2,7 +2,8 @@
 /**
  * 时间轴的实际战斗时间标尺与准备区边界。
  */
-import { computed, nextTick, onScopeDispose, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
+import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { EaButton, EaNumberInput } from '@/design-system';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
@@ -52,7 +53,7 @@ usePopoverInteractionBoundary(
 );
 const durationDraftSeconds = ref<number>();
 const durationInput = ref<{ focus: (options?: FocusOptions) => void } | null>(null);
-let stopResize: (() => void) | null = null;
+const resize = usePointerDrag('ruler-resize', interactionSession);
 const activePrepFrames = computed(() => prepPreview.value ?? props.prepFrames);
 const activeDurationFrames = computed(() => durationPreview.value ?? props.durationFrames);
 const totalWidth = computed(() =>
@@ -111,11 +112,8 @@ function beginResize(kind: 'prep' | 'duration', event: PointerEvent): void {
   if (kind === 'prep' && !props.prepExpanded) return;
   event.preventDefault();
   event.stopPropagation();
-  const lease = interactionSession.tryStart('ruler-resize', () => stopResize?.());
-  if (lease === null) return;
   const ruler = (event.currentTarget as HTMLElement).closest('.ruler-content') as HTMLElement;
   const move = (moveEvent: PointerEvent) => {
-    if (moveEvent.pointerId !== event.pointerId) return;
     const localPx = moveEvent.clientX - ruler.getBoundingClientRect().left;
     if (kind === 'prep') {
       prepPreview.value = Math.max(0, snapFrame(localPx / props.pxPerFrame));
@@ -137,33 +135,15 @@ function beginResize(kind: 'prep' | 'duration', event: PointerEvent): void {
       );
     }
   };
-  const cleanup = () => {
-    lease.release();
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', finish);
-    window.removeEventListener('pointercancel', cancel);
-    stopResize = null;
-  };
-  const finish = (finishEvent: PointerEvent) => {
-    if (finishEvent.pointerId !== event.pointerId) return;
+  resize.begin(event, move, release => {
     const prep = prepPreview.value;
     const duration = durationPreview.value;
     prepPreview.value = null;
     durationPreview.value = null;
-    cleanup();
+    if (!release) return;
     if (kind === 'prep' && prep !== null) emit('setPrepFrames', prep);
     if (kind === 'duration' && duration !== null) emit('setDurationFrames', duration);
-  };
-  const cancel = (cancelEvent?: PointerEvent) => {
-    if (cancelEvent !== undefined && cancelEvent.pointerId !== event.pointerId) return;
-    prepPreview.value = null;
-    durationPreview.value = null;
-    cleanup();
-  };
-  stopResize = cancel;
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', finish);
-  window.addEventListener('pointercancel', cancel);
+  });
 }
 
 function openDurationEditor(): void {
@@ -184,8 +164,6 @@ function closeDurationEditor(): void {
   durationDraftSeconds.value = props.durationFrames / PROJECT_FPS;
   durationEditorOpen.value = false;
 }
-
-onScopeDispose(() => stopResize?.());
 
 function seek(event: MouseEvent): void {
   const element = event.currentTarget as HTMLElement;
@@ -298,7 +276,7 @@ function seek(event: MouseEvent): void {
           v-model="durationDraftSeconds"
           compact
           :min="30"
-          :max="600"
+          :max="MAX_BATTLE_DURATION_FRAMES / PROJECT_FPS"
           :step="1"
           :aria-label="t('timelineGrid.battle.setDurationTitle')"
           @blur="applyDurationDraft"

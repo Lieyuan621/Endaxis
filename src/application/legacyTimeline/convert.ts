@@ -212,14 +212,6 @@ export function convertLegacyTimeline(
       },
     },
   });
-  const runSimulation = (
-    scenario: EndaxisProjectDocument['scenarios'][number],
-    endFrame: number,
-  ) => {
-    const session = simulation.createCombatSession(scenario, endFrame);
-    session.advanceToFrame(endFrame);
-    return session.collectResult();
-  };
   const issues = [...prepared.issues];
   const fatalIssues: { path: string; message: string }[] = [];
   let project = result.ok ? result.value : null;
@@ -243,7 +235,7 @@ export function convertLegacyTimeline(
         project,
         prepared.source,
         repository,
-        runSimulation,
+        simulation,
       );
     } catch (error) {
       project = beforeExpansion;

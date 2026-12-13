@@ -1,3 +1,5 @@
+import { testCombatEffects } from '../../../test/combatOperations';
+import { createTestResources } from '../resources/fixtures/resources';
 import { EnemyLifecycle } from '../enemies/enemyLifecycle';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -13,7 +15,6 @@ import { rootActionSteps } from '../../compiler/actionProgramInspection';
 import type {
   CompiledOperatorPassiveProgram,
   CompiledSkillProgram,
-  CompiledSkillSlotGroup,
   ResolvedActionSequence,
 } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
@@ -37,12 +38,15 @@ import { CombatBuffContainer } from '../buffs/combatBuffs';
 import { createNativeEventFixture } from '../events/nativeEventTestFixture';
 import { CombatVitals } from '../resources/combatVitals';
 import { CombatSkillPrograms } from '../skills/combatSkillPrograms';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import { createTimelineActionState, type ActionGraphExecutionState } from '../state/actionState';
 import { createBuffInstanceState } from '../state/instanceState';
 import { GameplayTagPredefine } from '../tags/gameplayTagPredefine';
-import { GameplayTagRegistry } from '../tags/gameplayTags';
-import { CombatRuntimeAssembly, type CombatEnemyProgram } from './combatRuntimeAssembly';
+import {
+  CombatRuntimeAssembly,
+  type CombatEnemyProgram,
+  type CombatRuntimeAssemblyOptions,
+  type CombatOperatorProgram,
+} from './combatRuntimeAssembly';
 import { prepareCombatRuntimeRestore } from './restoration/combatRuntimeRestorePreparation';
 
 const emptyEnemyBuffRuntime = {
@@ -59,10 +63,7 @@ const emptyEnemyBuffRuntime = {
   finishByTags: () => 0,
 };
 
-const rejectingExecutor: CombatOperationExecutor = {
-  execute: () => false,
-  evaluate: () => false,
-};
+const rejectingEffects = testCombatEffects(() => false);
 
 const gilbertaBattleSkill = gilbertaGeneratedOperator.skills.find(
   skill => skill.key === 'chr_0013_aglina_normal_skill',
@@ -212,21 +213,11 @@ it('被动写入EntityBB由同角色主动技能读取，而非留在被动局�
       },
     ]),
   };
-  const assembly = createAssembly(
-    [program],
-    undefined,
-    undefined,
-    emptyEnemyBuffRuntime,
-    undefined,
-    testEnemy,
-    undefined,
-    undefined,
-    { EntityBB_value: 1 },
-    undefined,
-    undefined,
-    undefined,
-    [passive],
-  );
+  const assembly = createAssembly({
+    programs: [program],
+    initialEntityBlackboard: { EntityBB_value: 1 },
+    passivePrograms: [passive],
+  });
   expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
   expect(assembly.resources.getUltimateEnergy('operator')).toBe(7);
 });
@@ -237,198 +228,108 @@ function nativeEventRuntimeOptions() {
     registerCombatAbilityEvent: native.register,
     emitAbilityEvent: ((_owner, event, payload) =>
       native.dispatcher.dispatch({ event, payload } as CombatAbilityEvent, [])) as NonNullable<
-      ConstructorParameters<typeof CombatRuntimeAssembly>[0]['emitAbilityEvent']
+      CombatRuntimeAssemblyOptions['emitAbilityEvent']
     >,
   };
 }
 
-function createAssembly(
-  input:
-    | readonly TestSkillProgram[]
-    | {
-        enemyInstances?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['enemyInstances'];
-        programs: readonly TestSkillProgram[];
-        playerActionRoutes?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['operators'][number]['playerActionRoutes'];
-        attackCacheSeconds?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['attackCacheSeconds'];
-        skillCasts?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['operators'][number]['skillCasts'];
-        definitionSkillPrograms?: readonly CompiledSkillProgram[];
-        skillCooldownPrograms?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['operators'][number]['skillCooldownPrograms'];
-        createOperationExecutor?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['createOperationExecutor'];
-        emitAbilityEvent?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['emitAbilityEvent'];
-        registerCombatAbilityEvent: NonNullable<
-          ConstructorParameters<typeof CombatRuntimeAssembly>[0]['registerCombatAbilityEvent']
-        >;
-        registerPassiveAbilityEventAction?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['registerPassiveAbilityEventAction'];
-        combatSkillPrograms?: CombatSkillPrograms;
-        dodgeProgram?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['operators'][number]['dodgeProgram'];
-        dodgeInputs?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['dodgeInputs'];
-        dashTiming?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['dashTiming'];
-        createOperatorBuffRuntime?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['createOperatorBuffRuntime'];
-        skillAvailabilityTags?: GameplayTagPredefine;
-        resolveDashControllerState?: ConstructorParameters<
-          typeof CombatRuntimeAssembly
-        >[0]['resolveDashControllerState'];
-      },
-  isOperatorControlled?: (operatorId: string, frame: number) => boolean,
-  resolveVitals?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['resolveVitals'],
-  enemyBuffRuntime: ConstructorParameters<
-    typeof CombatRuntimeAssembly
-  >[0]['enemyBuffRuntime'] = emptyEnemyBuffRuntime,
-  createOperatorBuffRuntime?: ConstructorParameters<
-    typeof CombatRuntimeAssembly
-  >[0]['createOperatorBuffRuntime'],
-  enemy: CombatEnemyProgram = testEnemy,
-  timeDilation?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['timeDilation'],
-  createAbilityEntityBuffRuntime?: ConstructorParameters<
-    typeof CombatRuntimeAssembly
-  >[0]['createAbilityEntityBuffRuntime'],
-  initialEntityBlackboard?: Readonly<Record<string, number>>,
-  skillSlotGroups?: readonly CompiledSkillSlotGroup[],
-  emitAbilityEvent?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['emitAbilityEvent'],
-  buffDefinitions?: ConstructorParameters<
-    typeof CombatRuntimeAssembly
-  >[0]['operators'][number]['buffDefinitions'],
-  passivePrograms?: readonly CompiledOperatorPassiveProgram[],
-  panel?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['operators'][number]['panel'],
-  inputs?: ConstructorParameters<typeof CombatRuntimeAssembly>[0]['inputs'],
-  playerActionRoutes?: ConstructorParameters<
-    typeof CombatRuntimeAssembly
-  >[0]['operators'][number]['playerActionRoutes'],
-  skillAvailabilityTags?: GameplayTagPredefine,
-): CombatRuntimeAssembly {
-  const testPrograms = 'programs' in input ? input.programs : input;
-  const routes = ('programs' in input ? input.playerActionRoutes : undefined) ?? playerActionRoutes;
-  const programs = testPrograms.flatMap(program => (program.castId === undefined ? [program] : []));
-  const skillCasts = [
-    ...('programs' in input ? (input.skillCasts ?? []) : []),
-    ...testPrograms.flatMap(program => {
-      const { castId, ...definition } = program;
-      return castId === undefined ? [] : [{ castId, program: definition }];
-    }),
-  ];
-  for (const binding of skillCasts) {
-    if (
-      programs.some(program => program.skillId === binding.program.skillId) ||
-      ('programs' in input &&
-        input.definitionSkillPrograms?.some(program => program.skillId === binding.program.skillId))
-    )
-      continue;
-    programs.push(binding.program);
+type AssemblyFixture = {
+  programs?: readonly TestSkillProgram[];
+} & Pick<
+  CombatOperatorProgram,
+  | 'playerActionRoutes'
+  | 'skillCasts'
+  | 'definitionSkillPrograms'
+  | 'skillCooldownPrograms'
+  | 'dodgeProgram'
+  | 'initialEntityBlackboard'
+  | 'skillSlotGroups'
+  | 'buffDefinitions'
+  | 'passivePrograms'
+  | 'panel'
+> &
+  Partial<
+    Pick<
+      CombatRuntimeAssemblyOptions,
+      | 'enemyInstances'
+      | 'attackCacheSeconds'
+      | 'createOperatorEffects'
+      | 'emitAbilityEvent'
+      | 'registerCombatAbilityEvent'
+      | 'registerPassiveAbilityEventAction'
+      | 'combatSkillPrograms'
+      | 'dodgeInputs'
+      | 'dashTiming'
+      | 'createOperatorBuffRuntime'
+      | 'skillAvailabilityTags'
+      | 'resolveDashControllerState'
+      | 'isOperatorControlled'
+      | 'resolveVitals'
+      | 'enemyBuffRuntime'
+      | 'enemy'
+      | 'timeDilation'
+      | 'createAbilityEntityBuffRuntime'
+      | 'inputs'
+    >
+  >;
+
+function createAssembly({
+  programs = [],
+  playerActionRoutes,
+  skillCasts: placed = [],
+  definitionSkillPrograms,
+  skillCooldownPrograms,
+  dodgeProgram,
+  initialEntityBlackboard,
+  skillSlotGroups,
+  buffDefinitions,
+  passivePrograms,
+  panel,
+  resolveVitals,
+  ...options
+}: AssemblyFixture = {}): CombatRuntimeAssembly {
+  const skills = programs.filter(skill => skill.castId === undefined);
+  const skillCasts = [...placed];
+  for (const { castId, ...program } of programs) {
+    if (castId !== undefined) skillCasts.push({ castId, program });
   }
-  const resolvedSkillAvailabilityTags =
-    ('programs' in input ? input.skillAvailabilityTags : undefined) ?? skillAvailabilityTags;
-  const resolvedCreateOperatorBuffRuntime =
-    ('programs' in input ? input.createOperatorBuffRuntime : undefined) ??
-    createOperatorBuffRuntime;
+  for (const { program } of skillCasts) {
+    if (
+      !skills.some(skill => skill.skillId === program.skillId) &&
+      !definitionSkillPrograms?.some(skill => skill.skillId === program.skillId)
+    )
+      skills.push(program);
+  }
   return new CombatRuntimeAssembly({
     comboSkillPendingInterval: 5,
     ...nativeEventRuntimeOptions(),
-    ...('programs' in input
-      ? { registerCombatAbilityEvent: input.registerCombatAbilityEvent }
-      : {}),
-    ...('programs' in input && input.emitAbilityEvent
-      ? { emitAbilityEvent: input.emitAbilityEvent }
-      : {}),
-    ...('programs' in input && input.registerPassiveAbilityEventAction
-      ? { registerPassiveAbilityEventAction: input.registerPassiveAbilityEventAction }
-      : {}),
-    ...(resolvedSkillAvailabilityTags === undefined
-      ? {}
-      : { skillAvailabilityTags: resolvedSkillAvailabilityTags }),
-    ...('programs' in input && input.resolveDashControllerState !== undefined
-      ? { resolveDashControllerState: input.resolveDashControllerState }
-      : {}),
-    ...('programs' in input && input.attackCacheSeconds !== undefined
-      ? { attackCacheSeconds: input.attackCacheSeconds }
-      : {}),
-    ...('programs' in input && input.combatSkillPrograms !== undefined
-      ? { combatSkillPrograms: input.combatSkillPrograms }
-      : {}),
-    enemy,
-    ...('programs' in input ? { enemyInstances: input.enemyInstances } : {}),
-    resources: {
+    enemy: testEnemy,
+    enemyBuffRuntime: emptyEnemyBuffRuntime,
+    createOperatorEffects: () => rejectingEffects,
+    ...options,
+    resources: createTestResources({
       sp: 100,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
       spRecovery: { valuePerSecond: 30, pauseDuration: 1, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'operator',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    },
-    enemyBuffRuntime,
-    ...(timeDilation === undefined ? {} : { timeDilation }),
+      squad: [{ operatorId: 'operator' }],
+    }),
     operators: [
       {
         operatorId: 'operator',
-        skills: programs,
-        ...(skillCasts.length === 0 ? {} : { skillCasts }),
-        ...('programs' in input && input.skillCooldownPrograms !== undefined
-          ? { skillCooldownPrograms: input.skillCooldownPrograms }
-          : {}),
-        ...('programs' in input && input.definitionSkillPrograms !== undefined
-          ? { definitionSkillPrograms: input.definitionSkillPrograms }
-          : {}),
-        ...('programs' in input && input.dodgeProgram !== undefined
-          ? { dodgeProgram: input.dodgeProgram }
-          : {}),
-        ...(buffDefinitions === undefined ? {} : { buffDefinitions }),
-        ...(skillSlotGroups === undefined ? {} : { skillSlotGroups }),
-        ...(routes === undefined ? {} : { playerActionRoutes: routes }),
-        ...(initialEntityBlackboard === undefined ? {} : { initialEntityBlackboard }),
-        ...(passivePrograms === undefined ? {} : { passivePrograms }),
-        ...(panel === undefined ? {} : { panel }),
+        skills,
+        skillCasts,
+        skillCooldownPrograms,
+        definitionSkillPrograms,
+        dodgeProgram,
+        buffDefinitions,
+        skillSlotGroups,
+        playerActionRoutes,
+        initialEntityBlackboard,
+        passivePrograms,
+        panel,
       },
     ],
-    createOperationExecutor:
-      'programs' in input && input.createOperationExecutor !== undefined
-        ? input.createOperationExecutor
-        : () => rejectingExecutor,
-    ...(inputs === undefined ? {} : { inputs }),
-    ...('programs' in input && input.dodgeInputs !== undefined
-      ? { dodgeInputs: input.dodgeInputs }
-      : {}),
-    ...('programs' in input && input.dashTiming !== undefined
-      ? { dashTiming: input.dashTiming }
-      : {}),
-    ...(resolvedCreateOperatorBuffRuntime === undefined
-      ? {}
-      : { createOperatorBuffRuntime: resolvedCreateOperatorBuffRuntime }),
-    ...(createAbilityEntityBuffRuntime === undefined ? {} : { createAbilityEntityBuffRuntime }),
-    ...(isOperatorControlled === undefined ? {} : { isOperatorControlled }),
-    ...(resolveVitals === undefined
-      ? {}
-      : {
-          resolveVitals,
-          resolveOperatorVitals: (operatorId: string) => resolveVitals('caster', operatorId),
-        }),
-    ...(emitAbilityEvent === undefined ? {} : { emitAbilityEvent }),
+    resolveVitals,
+    resolveOperatorVitals: resolveVitals && (operatorId => resolveVitals('caster', operatorId)),
   });
 }
 
@@ -436,8 +337,6 @@ describe('CombatRuntimeAssembly', () => {
   it('固定敌人初始化后入战一次，逐帧推进不重放敌人入战事件', () => {
     const events: { entity: string; event: string; payload: unknown }[] = [];
     const assembly = createAssembly({
-      programs: [],
-      registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
       emitAbilityEvent: (entity, event, payload) => {
         events.push({ entity, event, payload });
       },
@@ -462,7 +361,6 @@ describe('CombatRuntimeAssembly', () => {
     attributes.define('ComboSkillAtbCostAddition', 25, {});
     const container = new CombatBuffContainer<string>('operator', attributes);
     const assembly = createAssembly({
-      registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
       programs: [
         skill({
           nativeSkillType,
@@ -485,7 +383,6 @@ describe('CombatRuntimeAssembly', () => {
     const container = new CombatBuffContainer<string>('operator', attributes);
     const create = () =>
       createAssembly({
-        registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
         programs: [
           skill({
             nativeSkillType: 'comboSkill',
@@ -524,10 +421,7 @@ describe('CombatRuntimeAssembly', () => {
       timelineBlockFrames: 30,
       exclusiveFrame: 30,
     });
-    const assembly = createAssembly({
-      programs: [current],
-      registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
-    });
+    const assembly = createAssembly({ programs: [current] });
     expect(assembly.tryStartSkill('operator', 'current')).toBe(true);
 
     expect(() =>
@@ -595,7 +489,7 @@ describe('CombatRuntimeAssembly', () => {
         ]),
       })),
     });
-    const first = createAssembly([program]);
+    const first = createAssembly({ programs: [program] });
     first.tryStartSkill('operator', 'skill');
     first.advanceFrame();
     const ability = first.stateGraph.operators.get('operator')!.ability;
@@ -620,7 +514,7 @@ describe('CombatRuntimeAssembly', () => {
         }),
       ]),
     );
-    const expired = createAssembly([program]);
+    const expired = createAssembly({ programs: [program] });
     expired.tryStartSkill('operator', 'skill');
     for (let i = 0; i < 6; i++) expired.advanceFrame();
     expect(expired.stateGraph.operators.get('operator')!.ability.movementGaitActionCount).toBe(0);
@@ -644,8 +538,6 @@ describe('CombatRuntimeAssembly', () => {
       table.getTag('SuperArmor'),
     ]);
     const assembly = createAssembly({
-      programs: [],
-      registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
       createOperatorBuffRuntime: () => asBuffRuntime(container),
       skillAvailabilityTags: table,
       resolveDashControllerState: () => ({
@@ -708,46 +600,34 @@ describe('CombatRuntimeAssembly', () => {
       exclusiveFrame: 2,
     });
     let assembly!: CombatRuntimeAssembly;
-    assembly = createAssembly(
-      {
-        programs: [current, dodge],
-        skillCooldownPrograms: [current, dodge],
-        registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
-        emitAbilityEvent: (_operatorId, event) => {
-          if (event !== 'beforeTakeDamage') return;
-          assembly.requestPostSkillCast('operator', {
-            skillId: 'perfectDodge',
-            resolveSkillSlot: false,
-          });
-        },
-        dodgeProgram: {
+    assembly = createAssembly({
+      programs: [current, dodge],
+      skillCooldownPrograms: [current, dodge],
+      emitAbilityEvent: (_operatorId, event) => {
+        if (event !== 'beforeTakeDamage') return;
+        assembly.requestPostSkillCast('operator', {
           skillId: 'perfectDodge',
-          dashBuffs: [{ buffId: 'dash-buff', blackboard: { dodgeSkillId: 'perfectDodge' } }],
-        },
-        dashTiming: {
-          dashOffsetFrames: 30,
-          skillOffsetFrames: 30,
-          blockAttackFramesInDash: 2,
-          allowAttackAfterFramesInDash: 4,
-          blockAttackFramesInPerfectDodge: 2,
-          allowAttackAfterFramesInPerfectDodge: 4,
-          blockDashAfterPerfectDodgeFrames: 3,
-          dashInputCooldownFrames: 24,
-          dashSecondDashIntervalFrames: 9,
-        },
+          resolveSkillSlot: false,
+        });
       },
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      () => buffRuntime,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { 'dash-buff': { stackingType: 'unique' } },
-    );
+      dodgeProgram: {
+        skillId: 'perfectDodge',
+        dashBuffs: [{ buffId: 'dash-buff', blackboard: { dodgeSkillId: 'perfectDodge' } }],
+      },
+      dashTiming: {
+        dashOffsetFrames: 30,
+        skillOffsetFrames: 30,
+        blockAttackFramesInDash: 2,
+        allowAttackAfterFramesInDash: 4,
+        blockAttackFramesInPerfectDodge: 2,
+        allowAttackAfterFramesInPerfectDodge: 4,
+        blockDashAfterPerfectDodgeFrames: 3,
+        dashInputCooldownFrames: 24,
+        dashSecondDashIntervalFrames: 9,
+      },
+      createOperatorBuffRuntime: () => buffRuntime,
+      buffDefinitions: { 'dash-buff': { stackingType: 'unique' } },
+    });
     expect(assembly.tryStartSkill('operator', 'current')).toBe(true);
 
     assembly.advanceInputFrame({
@@ -781,13 +661,10 @@ describe('CombatRuntimeAssembly', () => {
   it('Buff 容器接入干员节点并与技能共用实体黑板，清理不改写副本', () => {
     const container = new CombatBuffContainer<string>('operator', new CombatAttributeSet<string>());
     const target = new BuffDefinitionOperationTarget(container, { get: () => undefined });
-    const assembly = createAssembly(
-      [skill()],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      () => target,
-    );
+    const assembly = createAssembly({
+      programs: [skill()],
+      createOperatorBuffRuntime: () => target,
+    });
     const operator = assembly.stateGraph.operators.get('operator')!;
     expect(operator.buffs).toBe(container.runtimeState);
     expect(operator.buffs!.entityBlackboard).toBe(operator.blackboard);
@@ -810,7 +687,6 @@ describe('CombatRuntimeAssembly', () => {
           skill({ castId: futureId, initialBlackboard: { futureValue } }),
         ],
         definitionSkillPrograms: [skill()],
-        ...nativeEventRuntimeOptions(),
       });
     const a = build('future-a', 11);
     const b = build('future-b', 99);
@@ -849,9 +725,7 @@ describe('CombatRuntimeAssembly', () => {
 
   it('只配置冷却而没有施放实例的技能也进入数据图', () => {
     const assembly = createAssembly({
-      programs: [],
       skillCooldownPrograms: [skill({ skillId: 'unplaced', cooldownFrames: 100, costFrame: 0 })],
-      ...nativeEventRuntimeOptions(),
     });
     const operator = assembly.stateGraph.operators.get('operator')!;
     expect(operator.skills.size).toBe(0);
@@ -865,6 +739,18 @@ describe('CombatRuntimeAssembly', () => {
     );
   });
 
+  it('共享原生 ID 的技能拒绝含糊的请求，但能按各自的技能 ID 施放', () => {
+    const assembly = createAssembly({
+      programs: ['first', 'second'].map(skillId =>
+        skill({ skillId, executionSkillId: 'shared', nativeSkillType: 'normalSkill' }),
+      ),
+    });
+    expect(() =>
+      assembly.requestPostNativeSkillCast('operator', { nativeSkillId: 'shared' }),
+    ).toThrow('ambiguous');
+    expect(assembly.tryStartPlayerInput('operator', 'second', 'cast')).toBe(true);
+  });
+
   it('有固定定义的未来技能块在提交时才创建执行器，重复输入不重复创建', () => {
     const created: (string | undefined)[] = [];
     const definition = skill();
@@ -872,10 +758,9 @@ describe('CombatRuntimeAssembly', () => {
     const assembly = createAssembly({
       programs: [placed],
       definitionSkillPrograms: [definition],
-      ...nativeEventRuntimeOptions(),
-      createOperationExecutor: context => {
+      createOperatorEffects: context => {
         created.push(context.castId);
-        return rejectingExecutor;
+        return rejectingEffects;
       },
     });
     expect(created).not.toContain('future');
@@ -888,7 +773,7 @@ describe('CombatRuntimeAssembly', () => {
   });
 
   it('共享层引用正式运行数据，复制后不会被后续帧和事件改写', () => {
-    const assembly = createAssembly([]);
+    const assembly = createAssembly();
     const state = assembly.sharedState;
     expect(state.clock).toBe(assembly.clock.runtimeState);
     expect(state.resources).toBe(assembly.resources.runtimeState);
@@ -917,10 +802,8 @@ describe('CombatRuntimeAssembly', () => {
       skillCasts: [{ castId: 'future', program: placed }],
     };
     const assembly = createAssembly({
-      programs: [],
       skillCasts: operator.skillCasts,
       definitionSkillPrograms: [definition],
-      ...nativeEventRuntimeOptions(),
     });
     const saved = structuredClone(assembly.stateGraph);
 
@@ -976,21 +859,19 @@ describe('CombatRuntimeAssembly', () => {
       invocation: 'restore-preflight/invocation',
       callSite: 'restore-preflight',
       closed: false,
-      nodes: new Map([
-        [
-          'step-0',
-          {
-            lifecycle: { state: 'started', executeResult: true, executionPermitted: true },
-            data: {
-              kind: 'buffHold',
-              buffs: {
-                active: true,
-                references: [{ ownerId: 'enemy', instanceId: 100 }],
-              },
-            },
+      nodes: [
+        {
+          id: 'step-0',
+          state: 'started',
+          executeResult: true,
+          executionPermitted: true,
+          data: {
+            kind: 'holdBuffsById',
+            active: true,
+            references: [{ ownerId: 'enemy', instanceId: 100 }],
           },
-        ],
-      ]),
+        },
+      ],
     };
     missingActionBuff.operators.get('operator')!.skills.get('skill\u0000')!.timeline = {
       scheduling: createTimelineActionState(),
@@ -1013,21 +894,7 @@ describe('CombatRuntimeAssembly', () => {
       skills: [definition],
       passivePrograms: [passive],
     };
-    const assembly = createAssembly(
-      [definition],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [passive],
-    );
+    const assembly = createAssembly({ programs: [definition], passivePrograms: [passive] });
     const saved = structuredClone(assembly.stateGraph);
     const passiveState = saved.operators.get('operator')!.passives.get('passive')!;
     Object.defineProperty(passiveState.blackboard, 'entity', {
@@ -1045,7 +912,7 @@ describe('CombatRuntimeAssembly', () => {
       operatorId: 'operator',
       skills: [definition],
     };
-    const assembly = createAssembly([definition]);
+    const assembly = createAssembly({ programs: [definition] });
     const target = assembly.abilityEntities.spawn({
       abilityEntityId: 'summon',
       definition: { lifetime: { kind: 'limited', durationSeconds: 10 } },
@@ -1057,9 +924,9 @@ describe('CombatRuntimeAssembly', () => {
     const buffs = new CombatBuffContainer(
       logicalAbilityEntityRuntimeId(target.instanceId),
       new CombatAttributeSet<string>(),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(entity.blackboard),
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(entity.blackboard),
+      },
     );
     entity.buffContainerCreated = true;
     entity.buffs = buffs.runtimeState;
@@ -1136,24 +1003,7 @@ describe('CombatRuntimeAssembly', () => {
         ...nativeEventRuntimeOptions(),
         enemy: testEnemy,
         enemyBuffRuntime: emptyEnemyBuffRuntime,
-        resources: {
-          sp: 100,
-          maxSp: 300,
-          returnedSp: 0,
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-          squad: [
-            {
-              operatorId: 'operator',
-              ultimateEnergy: 0,
-              maxUltimateEnergy: 100,
-              ultimateEnergyGainMultiplier: 1,
-              allowedUltimateEnergyRecoveryTags: null,
-            },
-          ],
-        },
+        resources: createTestResources({ sp: 100, squad: [{ operatorId: 'operator' }] }),
         operators: [{ operatorId: 'operator', skills: programs }],
         inputs: programs.map((program, declarationOrder) => ({
           frame: 0,
@@ -1164,7 +1014,7 @@ describe('CombatRuntimeAssembly', () => {
         })),
         skillInputGroups: [{ anchorCastId: 'a', castIds: ['a', 'b', 'c'] }],
         timeDilation: { config: {} },
-        createOperationExecutor: () => rejectingExecutor,
+        createOperatorEffects: () => rejectingEffects,
       });
       const dilationId =
         scope === 'global'
@@ -1247,24 +1097,7 @@ describe('CombatRuntimeAssembly', () => {
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
       enemyBuffRuntime: emptyEnemyBuffRuntime,
-      resources: {
-        sp: 100,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ sp: 100, squad: [{ operatorId: 'operator' }] }),
       operators: [{ operatorId: 'operator', skills: programs }],
       operatorControl: {
         initialOperatorId: 'operator',
@@ -1293,7 +1126,7 @@ describe('CombatRuntimeAssembly', () => {
         dashInputCooldownFrames: 24,
         dashSecondDashIntervalFrames: 9,
       },
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     assembly.advanceFrames(4);
@@ -1440,7 +1273,6 @@ describe('CombatRuntimeAssembly', () => {
       'outer-callback': callbackStep([outerProbe]),
     };
     const assembly = createAssembly({
-      ...nativeEventRuntimeOptions(),
       emitAbilityEvent,
       programs: [
         skill({
@@ -1490,17 +1322,18 @@ describe('CombatRuntimeAssembly', () => {
     });
     const followup = skill({ skillId: 'followup', costs: [], costFrame: undefined });
     const replacement = skill({ skillId: 'replacement', costs: [], costFrame: undefined });
-    const args: Parameters<typeof createAssembly> = [[base, followup, replacement]];
-    args[9] = [
-      {
-        skillSlotKey: 'battleSkill',
-        baseSkillKey: 'base',
-        stableInputSkillKeys: ['base', 'followup'],
-        replacementSkillKeys: ['replacement'],
-      },
-    ];
-    args[10] = emitAbilityEvent;
-    const assembly = createAssembly(...args);
+    const assembly = createAssembly({
+      programs: [base, followup, replacement],
+      skillSlotGroups: [
+        {
+          skillSlotKey: 'battleSkill',
+          baseSkillKey: 'base',
+          stableInputSkillKeys: ['base', 'followup'],
+          replacementSkillKeys: ['replacement'],
+        },
+      ],
+      emitAbilityEvent,
+    });
     expect(assembly.tryStartSkill('operator', 'base')).toBe(true);
     emitAbilityEvent.mockClear();
     const inherited = {
@@ -1538,7 +1371,6 @@ describe('CombatRuntimeAssembly', () => {
   it('publishes the launched projectile instance and preserves its source cast until reset', () => {
     const emitAbilityEvent = vi.fn();
     const assembly = createAssembly({
-      ...nativeEventRuntimeOptions(),
       emitAbilityEvent,
       programs: [
         skill({
@@ -1650,45 +1482,37 @@ describe('CombatRuntimeAssembly', () => {
     '无战斗回调发射按全局缩放$globalScale保留$recycleDelaySeconds秒回收延迟',
     ({ recycleDelaySeconds, globalScale }) => {
       const emitAbilityEvent = vi.fn();
-      const assembly = createAssembly(
-        {
-          ...nativeEventRuntimeOptions(),
-          emitAbilityEvent,
-          programs: [
-            skill({
-              costs: [],
-              costFrame: undefined,
-              timelineActions: [
-                {
-                  startFrame: 0,
-                  endFrame: 0,
-                  sequence: chainEntry('recycle-delay-launch', [
-                    {
-                      kind: 'launchProjectile',
-                      parameters: {
-                        inheritActionBlackboard: true,
+      const assembly = createAssembly({
+        emitAbilityEvent,
+        programs: [
+          skill({
+            costs: [],
+            costFrame: undefined,
+            timelineActions: [
+              {
+                startFrame: 0,
+                endFrame: 0,
+                sequence: chainEntry('recycle-delay-launch', [
+                  {
+                    kind: 'launchProjectile',
+                    parameters: {
+                      inheritActionBlackboard: true,
 
-                        projectileId: 'point',
+                      projectileId: 'point',
 
-                        schedule: { endFrame: 1, callbacks: [] },
-                        recycleDelaySeconds,
-                      },
-                      callbacks: [],
+                      schedule: { endFrame: 1, callbacks: [] },
+                      recycleDelaySeconds,
                     },
-                    { kind: 'interruptCurrentSkill', parameters: { targets: { kind: 'owner' } } },
-                  ]),
-                },
-              ],
-            }),
-          ],
-        },
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { config: {} },
-      );
+                    callbacks: [],
+                  },
+                  { kind: 'interruptCurrentSkill', parameters: { targets: { kind: 'owner' } } },
+                ]),
+              },
+            ],
+          }),
+        ],
+        timeDilation: { config: {} },
+      });
       assembly.timeDilation!.startGlobal({
         durationSeconds: 10,
         slot: 'Test/TimeSlot1',
@@ -1730,9 +1554,11 @@ describe('CombatRuntimeAssembly', () => {
 
   it('runs projectile finish and reset before the enemy AbilitySystem buff pass', () => {
     const calls: string[] = [];
-    const assembly = createAssembly([], undefined, undefined, {
-      ...emptyEnemyBuffRuntime,
-      advanceFrame: () => calls.push('enemy-buffs'),
+    const assembly = createAssembly({
+      enemyBuffRuntime: {
+        ...emptyEnemyBuffRuntime,
+        advanceFrame: () => calls.push('enemy-buffs'),
+      },
     });
     calls.length = 0;
     const projectile = assembly.projectileLifetimes.launch({
@@ -1774,43 +1600,40 @@ describe('CombatRuntimeAssembly', () => {
   ])(
     'uses the originating mapping lifetime and cache time $cacheTimeSeconds (cacheEndByAction=$cacheEndByAction)',
     ({ cacheEndByAction, cacheTimeSeconds, starts }) => {
-      const assembly = createAssembly(
-        {
-          ...nativeEventRuntimeOptions(),
-          attackCacheSeconds: { normal: 0.01, dash: 0.2, perfectDodge: 0.3 },
-          playerActionRoutes: {
-            basicAttack: { kind: 'basicAttack', skillKeys: ['a1', 'a2'], defaultSkillKey: 'a1' },
-          },
-          programs: [
-            skill({
-              skillId: 'a1',
-              skillType: 'basicAttack',
-              exclusiveFrame: 50,
-              naturalDurationFrames: 6,
-              costs: [],
-              timelineActions: [
-                {
-                  startFrame: 0,
-                  endFrame: 2,
-                  sequence: chainEntry('map-attack', [
-                    {
-                      kind: 'overrideBasicAttackMapping',
-                      parameters: {
-                        priority: 'skill',
-                        skillIds: ['a2'],
-                        cacheEndByAction,
-                        cacheTimeSeconds: { kind: 'constant', value: cacheTimeSeconds },
-                      },
-                    },
-                  ]),
-                },
-              ],
-            }),
-            skill({ skillId: 'a2', skillType: 'basicAttack', costs: [] }),
-          ],
+      const assembly = createAssembly({
+        attackCacheSeconds: { normal: 0.01, dash: 0.2, perfectDodge: 0.3 },
+        playerActionRoutes: {
+          basicAttack: { kind: 'basicAttack', skillKeys: ['a1', 'a2'], defaultSkillKey: 'a1' },
         },
-        () => true,
-      );
+        programs: [
+          skill({
+            skillId: 'a1',
+            skillType: 'basicAttack',
+            exclusiveFrame: 50,
+            naturalDurationFrames: 6,
+            costs: [],
+            timelineActions: [
+              {
+                startFrame: 0,
+                endFrame: 2,
+                sequence: chainEntry('map-attack', [
+                  {
+                    kind: 'overrideBasicAttackMapping',
+                    parameters: {
+                      priority: 'skill',
+                      skillIds: ['a2'],
+                      cacheEndByAction,
+                      cacheTimeSeconds: { kind: 'constant', value: cacheTimeSeconds },
+                    },
+                  },
+                ]),
+              },
+            ],
+          }),
+          skill({ skillId: 'a2', skillType: 'basicAttack', costs: [] }),
+        ],
+        isOperatorControlled: () => true,
+      });
       expect(assembly.tryStartSkill('operator', 'a1')).toBe(true);
       const buffered = assembly.resolvePlayerAttack('operator')!;
       expect(buffered).toMatchObject({ skillKey: 'a2', cacheTimeSeconds });
@@ -1841,38 +1664,34 @@ describe('CombatRuntimeAssembly', () => {
     [200, 'attack'],
   ] as const)('普攻预输入消费时可处决，按当时的费用 %s 选择 %s', (cost, expected) => {
     const enemy = new CombatBuffContainer<string>('enemy', new CombatAttributeSet<string>());
-    const assembly = createAssembly(
-      {
-        ...nativeEventRuntimeOptions(),
-        attackCacheSeconds: { normal: 0.5, dash: 0.2, perfectDodge: 0.3 },
-        playerActionRoutes: {
-          basicAttack: {
-            kind: 'basicAttack',
-            skillKeys: ['attack', 'finisher'],
-            defaultSkillKey: 'attack',
-          },
+    const assembly = createAssembly({
+      attackCacheSeconds: { normal: 0.5, dash: 0.2, perfectDodge: 0.3 },
+      playerActionRoutes: {
+        basicAttack: {
+          kind: 'basicAttack',
+          skillKeys: ['attack', 'finisher'],
+          defaultSkillKey: 'attack',
         },
-        programs: [
-          skill({
-            skillId: 'attack',
-            nativeSkillType: 'attack',
-            skillType: 'basicAttack',
-            costs: [],
-            exclusiveFrame: 20,
-            naturalDurationFrames: 5,
-          }),
-          skill({
-            skillId: 'finisher',
-            nativeSkillType: 'breakingAttack',
-            skillType: 'finisher',
-            costs: [{ resource: 'sp', value: cost }],
-          }),
-        ],
       },
-      () => true,
-      undefined,
-      asBuffRuntime(enemy),
-    );
+      programs: [
+        skill({
+          skillId: 'attack',
+          nativeSkillType: 'attack',
+          skillType: 'basicAttack',
+          costs: [],
+          exclusiveFrame: 20,
+          naturalDurationFrames: 5,
+        }),
+        skill({
+          skillId: 'finisher',
+          nativeSkillType: 'breakingAttack',
+          skillType: 'finisher',
+          costs: [{ resource: 'sp', value: cost }],
+        }),
+      ],
+      isOperatorControlled: () => true,
+      enemyBuffRuntime: asBuffRuntime(enemy),
+    });
     expect(assembly.tryStartSkill('operator', 'attack')).toBe(true);
     assembly.advanceInputFrame({
       attackButtonChanges: [{ kind: 'press', pressIndex: 0 }, { kind: 'release' }],
@@ -1899,25 +1718,12 @@ describe('CombatRuntimeAssembly', () => {
       const event =
         kind === 'common' ? 'SkillInputBlockedByCommonTag' : 'SkillInputBlockedByTypeTag';
       container.addEntityTags(tags);
-      const assembly = createAssembly(
-        [skill({ costs: [], nativeSkillType: 'attack' })],
-        () => true,
-        undefined,
-        emptyEnemyBuffRuntime,
-        () => asBuffRuntime(container),
-        testEnemy,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        table,
-      );
+      const assembly = createAssembly({
+        programs: [skill({ costs: [], nativeSkillType: 'attack' })],
+        isOperatorControlled: () => true,
+        createOperatorBuffRuntime: () => asBuffRuntime(container),
+        skillAvailabilityTags: table,
+      });
       expect(assembly.tryStartPlayerAttack('operator', 'skill', 0)).toBe('unavailable');
       expect(assembly.receipt.entries.some(entry => entry.event === 'SkillStarted')).toBe(false);
       expect(assembly.tryStartPlayerInput('operator', 'skill', undefined, 'battleSkill')).toBe(
@@ -1952,7 +1758,7 @@ describe('CombatRuntimeAssembly', () => {
   it.each(['basicAttack', 'battleSkill', 'comboSkill', 'ultimate', undefined] as const)(
     'diagnoses player input during another operator presentation without suppressing simulation: %s',
     action => {
-      const assembly = createAssembly([skill({ costs: [] })]);
+      const assembly = createAssembly({ programs: [skill({ costs: [] })] });
       assembly.ultimatePresentation.setActive(true, 'another-operator', 'cinematic');
       expect(assembly.tryStartPlayerInput('operator', 'skill', undefined, action)).toBe(true);
       expect(
@@ -1965,7 +1771,7 @@ describe('CombatRuntimeAssembly', () => {
   );
 
   it('does not diagnose ultimate input after presentation ends or an internal cast during it', () => {
-    const assembly = createAssembly([skill({ costs: [] })]);
+    const assembly = createAssembly({ programs: [skill({ costs: [] })] });
     assembly.ultimatePresentation.setActive(true, 'another-operator', 'cinematic');
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     assembly.ultimatePresentation.setActive(false, 'another-operator', 'cinematic');
@@ -2027,19 +1833,10 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [placed, hidden],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      () => buffRuntime,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
+    const assembly = createAssembly({
+      programs: [placed, hidden],
+      createOperatorBuffRuntime: () => buffRuntime,
+      buffDefinitions: {
         'hidden-buff': {
           stackingType: 'unique',
           lifecycleSequences: {
@@ -2058,11 +1855,7 @@ describe('CombatRuntimeAssembly', () => {
           },
         },
       },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'placed', 'placed-cast')).toBe(true);
     assembly.advanceFrame();
@@ -2071,19 +1864,10 @@ describe('CombatRuntimeAssembly', () => {
 
   it('emits native owner switch events exactly when the control timeline changes', () => {
     const emitted = vi.fn();
-    const assembly = createAssembly(
-      [],
-      (_operatorId, frame) => frame < 2 || frame >= 3,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      emitted,
-    );
+    const assembly = createAssembly({
+      isOperatorControlled: (_operatorId, frame) => frame < 2 || frame >= 3,
+      emitAbilityEvent: emitted,
+    });
 
     assembly.advanceFrame();
     expect(emitted.mock.calls.filter(call => call[0] === 'operator')).toEqual([]);
@@ -2103,28 +1887,16 @@ describe('CombatRuntimeAssembly', () => {
       castId: 'cast:replacement',
       costs: [{ resource: 'sp', value: 150 }],
     });
-    const assembly = createAssembly(
-      [base, replacement],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [
+    const assembly = createAssembly({
+      programs: [base, replacement],
+      skillSlotGroups: [
         {
           skillSlotKey: 'battleSkill',
           baseSkillKey: 'battleSkill',
           replacementSkillKeys: ['battleSkillDuringUltimate'],
         },
       ],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [
+      inputs: [
         {
           frame: 0,
           operatorId: 'operator',
@@ -2133,10 +1905,10 @@ describe('CombatRuntimeAssembly', () => {
           action: 'battleSkill',
         },
       ],
-      {
+      playerActionRoutes: {
         battleSkill: { kind: 'skillSlot', skillSlotKey: 'battleSkill' },
       },
-    );
+    });
 
     expect(assembly.receipt.entries).toContainEqual(
       expect.objectContaining({
@@ -2167,17 +1939,9 @@ describe('CombatRuntimeAssembly', () => {
   it('resolves the combo action to the active HUD candidate before the static combo slot', () => {
     const first = skill({ skillId: 'combo-stage-1', skillType: 'comboSkill', costs: [] });
     const second = skill({ skillId: 'combo-stage-2', skillType: 'comboSkill', costs: [] });
-    const assembly = createAssembly(
-      [first, second],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [
+    const assembly = createAssembly({
+      programs: [first, second],
+      skillSlotGroups: [
         {
           skillSlotKey: 'comboSkill',
           baseSkillKey: 'combo-stage-1',
@@ -2185,13 +1949,8 @@ describe('CombatRuntimeAssembly', () => {
           replacementSkillKeys: [],
         },
       ],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { comboSkill: { kind: 'skillSlot', skillSlotKey: 'comboSkill' } },
-    );
+      playerActionRoutes: { comboSkill: { kind: 'skillSlot', skillSlotKey: 'comboSkill' } },
+    });
     assembly.comboWindows.open('operator', 'combo-stage-2');
 
     expect(assembly.tryStartPlayerInput('operator', 'combo-stage-2', undefined, 'comboSkill')).toBe(
@@ -2209,7 +1968,7 @@ describe('CombatRuntimeAssembly', () => {
       skillType: 'comboSkill',
       costs: [{ resource: 'sp', value: 200 }],
     });
-    const assembly = createAssembly([available, expensive]);
+    const assembly = createAssembly({ programs: [available, expensive] });
     assembly.comboWindows.queueLock(0.1);
     assembly.comboWindows.open('operator', 'available');
     assembly.advanceInputFrame({
@@ -2268,30 +2027,17 @@ describe('CombatRuntimeAssembly', () => {
       skillType: 'comboSkill',
       costs: [],
     });
-    const assembly = createAssembly(
-      [ultimate, base, enhanced],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [
+    const assembly = createAssembly({
+      programs: [ultimate, base, enhanced],
+      skillSlotGroups: [
         {
           skillSlotKey: 'comboSkill',
           baseSkillKey: 'comboSkill',
           replacementSkillKeys: ['enhancedComboSkill'],
         },
       ],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { comboSkill: { kind: 'skillSlot', skillSlotKey: 'comboSkill' } },
-    );
+      playerActionRoutes: { comboSkill: { kind: 'skillSlot', skillSlotKey: 'comboSkill' } },
+    });
 
     expect(assembly.tryStartSkill('operator', 'ultimate')).toBe(true);
     assembly.comboWindows.open(
@@ -2408,7 +2154,7 @@ describe('CombatRuntimeAssembly', () => {
         },
         { operatorId: 'ally', skills: [], buffRuntime: allyRuntime },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     expect(assembly.tryStartSkill('source', 'support', 'support-cast')).toBe(true);
@@ -2433,19 +2179,7 @@ describe('CombatRuntimeAssembly', () => {
       costs: [],
       costFrame: undefined,
     });
-    const assembly = createAssembly(
-      [first, second],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      emitAbilityEvent,
-    );
+    const assembly = createAssembly({ programs: [first, second], emitAbilityEvent });
 
     expect(assembly.tryStartSkill('operator', 'first')).toBe(true);
     assembly.requestPostSkillCast('operator', { skillId: 'second' });
@@ -2552,24 +2286,16 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [base, arcana],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [
+    const assembly = createAssembly({
+      programs: [base, arcana],
+      skillSlotGroups: [
         {
           skillSlotKey: 'ultimate',
           baseSkillKey: 'ultimate',
           replacementSkillKeys: ['arcana'],
         },
       ],
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'ultimate', 'ultimate-cast')).toBe(true);
     expect(
@@ -2601,17 +2327,11 @@ describe('CombatRuntimeAssembly', () => {
       entityBlackboard,
     };
 
-    createAssembly(
-      [skill()],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      () => operatorBuffRuntime,
-      testEnemy,
-      undefined,
-      undefined,
-      { EntityBB_form: 1 },
-    );
+    createAssembly({
+      programs: [skill()],
+      createOperatorBuffRuntime: () => operatorBuffRuntime,
+      initialEntityBlackboard: { EntityBB_form: 1 },
+    });
 
     expect(entityBlackboard.getNumber('EntityBB_form')).toBe(1);
   });
@@ -2661,11 +2381,7 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly({
-      ...nativeEventRuntimeOptions(),
-      programs: [program],
-      emitAbilityEvent,
-    });
+    const assembly = createAssembly({ programs: [program], emitAbilityEvent });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     expect(assembly.abilityEntities.activeCount).toBe(1);
@@ -2717,17 +2433,11 @@ describe('CombatRuntimeAssembly', () => {
   });
 
   it('advances a logical AbilityEntity lifetime with its entity time scale', () => {
-    const assembly = createAssembly(
-      [],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      {
+    const assembly = createAssembly({
+      timeDilation: {
         config: {},
       },
-    );
+    });
     const entity = assembly.abilityEntities.spawn({
       abilityEntityId: 'fixture_entity',
       definition: { lifetime: { kind: 'limited', durationSeconds: 1 } },
@@ -2912,17 +2622,12 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [program],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      {
+    const assembly = createAssembly({
+      programs: [program],
+      timeDilation: {
         config: {},
       },
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     const [entity] = assembly.abilityEntities.findAll();
@@ -3016,7 +2721,7 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly([program]);
+    const assembly = createAssembly({ programs: [program] });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     expect(() => assembly.advanceFrame()).not.toThrow();
@@ -3071,7 +2776,6 @@ describe('CombatRuntimeAssembly', () => {
     const phases = ['unspawned', 'dead', 'absent', 'present'] as const;
     const assembly = createAssembly({
       programs: [program],
-      registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
       enemyInstances: new Map(
         phases.map(phase => {
           const id = `enemy:${phase}`;
@@ -3190,45 +2894,34 @@ describe('CombatRuntimeAssembly', () => {
           },
         ],
       });
-      const assembly = createAssembly(
-        {
-          programs: [program],
-          registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
-          enemyInstances: new Map([
-            [
-              bodyId,
-              {
-                vitals: body,
-                buffRuntime: enemyRuntime,
-                lifecycle: new EnemyLifecycle(
-                  { spawnFrame: 0, presenceChanges: [], deathFrame: null },
-                  false,
-                  { phase: 'present', deathFrame: null, lastFrame: 0 },
-                ),
-              },
-            ],
-          ]),
-        },
-        undefined,
-        () => new CombatVitals({ ...body.runtimeState, maxHealth: 9999 }),
-        bodyId === 'enemy' ? enemyRuntime : emptyEnemyBuffRuntime,
-        undefined,
-        testEnemy,
-        undefined,
-        (id, blackboard, target) => {
-          const container = new CombatBuffContainer(
-            id,
-            new CombatAttributeSet<string>(),
-            undefined,
-            null,
-            blackboard,
-          );
+      const assembly = createAssembly({
+        programs: [program],
+        enemyInstances: new Map([
+          [
+            bodyId,
+            {
+              vitals: body,
+              buffRuntime: enemyRuntime,
+              lifecycle: new EnemyLifecycle(
+                { spawnFrame: 0, presenceChanges: [], deathFrame: null },
+                false,
+                { phase: 'present', deathFrame: null, lastFrame: 0 },
+              ),
+            },
+          ],
+        ]),
+        resolveVitals: () => new CombatVitals({ ...body.runtimeState, maxHealth: 9999 }),
+        enemyBuffRuntime: bodyId === 'enemy' ? enemyRuntime : emptyEnemyBuffRuntime,
+        createAbilityEntityBuffRuntime: (id, blackboard, target) => {
+          const container = new CombatBuffContainer(id, new CombatAttributeSet<string>(), {
+            entityBlackboard: blackboard,
+          });
           entityContainers.push(container);
           const runtime = new BuffDefinitionOperationTarget(container, definitions, target);
           entityTargets.push(runtime);
           return runtime;
         },
-      );
+      });
       expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
       const first = { kind: 'abilityEntity', instanceId: 1 } as const;
       const second = { kind: 'abilityEntity', instanceId: 2 } as const;
@@ -3297,13 +2990,9 @@ describe('CombatRuntimeAssembly', () => {
     });
     const createAbilityEntityBuffRuntime = vi.fn(
       (entityId: string, blackboard: ActionBlackboard, target: RuntimeTargetRef) => {
-        entityBuffs = new CombatBuffContainer(
-          entityId,
-          new CombatAttributeSet<string>(),
-          undefined,
-          null,
-          blackboard,
-        );
+        entityBuffs = new CombatBuffContainer(entityId, new CombatAttributeSet<string>(), {
+          entityBlackboard: blackboard,
+        });
         return new BuffDefinitionOperationTarget(
           entityBuffs,
           {
@@ -3386,19 +3075,11 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [program],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
+    const assembly = createAssembly({
+      programs: [program],
       createAbilityEntityBuffRuntime,
-      undefined,
-      undefined,
       emitAbilityEvent,
-      {
+      buffDefinitions: {
         'entity-monitor': {
           stackingType: 'unique',
           triggerIntervalSeconds: 1 / 30,
@@ -3422,7 +3103,7 @@ describe('CombatRuntimeAssembly', () => {
         },
         'entity-trigger-result': { stackingType: 'unique' },
       },
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'skill', 'entity-buff-cast')).toBe(true);
     expect(createAbilityEntityBuffRuntime).toHaveBeenCalledOnce();
@@ -3459,13 +3140,9 @@ describe('CombatRuntimeAssembly', () => {
       blackboard: ActionBlackboard,
       target: RuntimeTargetRef,
     ) => {
-      entityBuffs = new CombatBuffContainer(
-        entityId,
-        new CombatAttributeSet<string>(),
-        undefined,
-        null,
-        blackboard,
-      );
+      entityBuffs = new CombatBuffContainer(entityId, new CombatAttributeSet<string>(), {
+        entityBlackboard: blackboard,
+      });
       return new BuffDefinitionOperationTarget(
         entityBuffs,
         {
@@ -3523,29 +3200,19 @@ describe('CombatRuntimeAssembly', () => {
       poiseBrokenEndTime: 0,
       poiseImmune: false,
     });
-    const assembly = createAssembly(
-      {
-        programs: [{ ...program, castId }],
-        skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
-        registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
-      },
-      undefined,
-      () => operatorVitals,
-      emptyEnemyBuffRuntime,
-      () => asBuffRuntime(operatorBuffs),
-      testEnemy,
-      undefined,
+    const assembly = createAssembly({
+      programs: [{ ...program, castId }],
+      skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
+      resolveVitals: () => operatorVitals,
+      createOperatorBuffRuntime: () => asBuffRuntime(operatorBuffs),
       createAbilityEntityBuffRuntime,
-      undefined,
-      undefined,
-      undefined,
-      Object.fromEntries(
+      buffDefinitions: Object.fromEntries(
         Object.entries(gilbertaGeneratedOperator.buffDefinitions ?? {}).map(([id, definition]) => [
           id,
           compileIndependentBuffResource(definition, id, programs),
         ]),
       ),
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', program.skillId, castId)).toBe(true);
     assembly.advanceFrames(spawnAction.startFrame);
@@ -3601,19 +3268,14 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [program],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      {
+    const assembly = createAssembly({
+      programs: [program],
+      timeDilation: {
         config: {
           curves: new Map([['half', () => 0.5]]),
         },
       },
-    );
+    });
     const markedEntity = assembly.abilityEntities.spawn({
       abilityEntityId: 'marked',
       definition: {
@@ -3638,10 +3300,12 @@ describe('CombatRuntimeAssembly', () => {
   });
 
   it('shares one cooldown ledger across placed casts of the same skill', () => {
-    const assembly = createAssembly([
-      skill({ castId: 'cast:1', cooldownFrames: 10, costs: [], costFrame: 0 }),
-      skill({ castId: 'cast:2', cooldownFrames: 10, costs: [], costFrame: 0 }),
-    ]);
+    const assembly = createAssembly({
+      programs: [
+        skill({ castId: 'cast:1', cooldownFrames: 10, costs: [], costFrame: 0 }),
+        skill({ castId: 'cast:2', cooldownFrames: 10, costs: [], costFrame: 0 }),
+      ],
+    });
 
     expect(assembly.tryStartSkill('operator', 'skill', 'cast:1')).toBe(true);
     assembly.advanceFrame();
@@ -3691,22 +3355,7 @@ describe('CombatRuntimeAssembly', () => {
         costFrame: 0,
       }),
     );
-    const assembly = createAssembly(
-      programs,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      panel,
-    );
+    const assembly = createAssembly({ programs, panel });
 
     expect(assembly.tryStartSkill('operator', 'skill', 'cast:1')).toBe(true);
     for (let frame = 0; frame < 8; frame += 1) assembly.advanceFrame();
@@ -3744,7 +3393,7 @@ describe('CombatRuntimeAssembly', () => {
         costFrame: 0,
       }),
     );
-    const assembly = createAssembly(programs, undefined, undefined, undefined, () => buffRuntime);
+    const assembly = createAssembly({ programs, createOperatorBuffRuntime: () => buffRuntime });
 
     expect(assembly.tryStartSkill('operator', 'skill', 'cast:1')).toBe(true);
     for (let frame = 0; frame < 4; frame += 1) assembly.advanceFrame();
@@ -3794,24 +3443,16 @@ describe('CombatRuntimeAssembly', () => {
       costs: [],
       costFrame: 0,
     });
-    const assembly = createAssembly(
-      [base, end],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [
+    const assembly = createAssembly({
+      programs: [base, end],
+      skillSlotGroups: [
         {
           skillSlotKey: 'battleSkill',
           baseSkillKey: 'battleSkill',
           replacementSkillKeys: ['battleSkillEnd'],
         },
       ],
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'battleSkill', 'battle-cast')).toBe(true);
     assembly.advanceFrames(2);
@@ -3860,18 +3501,12 @@ describe('CombatRuntimeAssembly', () => {
       ],
     });
     const enhanced = skill({ castId: 'cast', skillId: 'enhanced', costs: [], costFrame: 0 });
-    const assembly = createAssembly(
-      [base, enhanced],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [{ skillSlotKey: 'battle', baseSkillKey: 'base', replacementSkillKeys: ['enhanced'] }],
-    );
+    const assembly = createAssembly({
+      programs: [base, enhanced],
+      skillSlotGroups: [
+        { skillSlotKey: 'battle', baseSkillKey: 'base', replacementSkillKeys: ['enhanced'] },
+      ],
+    });
     expect(assembly.tryStartSkill('operator', 'base', 'cast')).toBe(true);
     const state = assembly.stateGraph.operators.get('operator')!.ability;
     expect(state.skillSlotReplacements.get('battle')).toEqual({
@@ -3911,29 +3546,21 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [
+    const assembly = createAssembly({
+      programs: [
         ultimate,
         ...['comboSkill', 'enhancedComboSkill'].map(skillId =>
           skill({ skillId, skillType: 'comboSkill', costs: [], costFrame: undefined }),
         ),
       ],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [
+      skillSlotGroups: [
         {
           skillSlotKey: 'comboSkill',
           baseSkillKey: 'comboSkill',
           replacementSkillKeys: ['enhancedComboSkill'],
         },
       ],
-    );
+    });
 
     const cooldownsBefore = structuredClone(
       assembly.stateGraph.operators.get('operator')!.cooldowns,
@@ -3955,17 +3582,21 @@ describe('CombatRuntimeAssembly', () => {
 
   it('rejects conflicting cooldown definitions for placed casts of the same skill', () => {
     expect(() =>
-      createAssembly([
-        skill({ castId: 'cast:1', cooldownFrames: 10, costs: [], costFrame: 0 }),
-        skill({ castId: 'cast:2', cooldownFrames: 20, costs: [], costFrame: 0 }),
-      ]),
+      createAssembly({
+        programs: [
+          skill({ castId: 'cast:1', cooldownFrames: 10, costs: [], costFrame: 0 }),
+          skill({ castId: 'cast:2', cooldownFrames: 20, costs: [], costFrame: 0 }),
+        ],
+      }),
     ).toThrow("skill 'skill' of 'operator' has inconsistent cooldown configuration");
 
     expect(() =>
-      createAssembly([
-        skill({ castId: 'cast:1', cooldownFrames: undefined, costs: [], costFrame: 0 }),
-        skill({ castId: 'cast:2', cooldownFrames: 20, costs: [], costFrame: 0 }),
-      ]),
+      createAssembly({
+        programs: [
+          skill({ castId: 'cast:1', cooldownFrames: undefined, costs: [], costFrame: 0 }),
+          skill({ castId: 'cast:2', cooldownFrames: 20, costs: [], costFrame: 0 }),
+        ],
+      }),
     ).toThrow("skill 'skill' of 'operator' has inconsistent cooldown configuration");
   });
 
@@ -4050,7 +3681,7 @@ describe('CombatRuntimeAssembly', () => {
           },
         },
         isOperatorControlled: operatorId => operatorId === 'other',
-        createOperationExecutor: () => rejectingExecutor,
+        createOperatorEffects: () => rejectingEffects,
       });
 
       expect(assembly.tryStartSkill('caster', 'freeze', 'freeze-cast')).toBe(true);
@@ -4114,17 +3745,12 @@ describe('CombatRuntimeAssembly', () => {
         blackboardValues: {},
       });
     }
-    const assembly = createAssembly(
-      [],
-      undefined,
-      undefined,
+    const assembly = createAssembly({
       enemyBuffRuntime,
-      undefined,
-      undefined,
-      {
+      timeDilation: {
         config: {},
       },
-    );
+    });
     assembly.timeDilation!.startGlobal({
       durationSeconds: 1,
       slot: 'Test/TimeSlot1',
@@ -4176,24 +3802,7 @@ describe('CombatRuntimeAssembly', () => {
       ...nativeEventRuntimeOptions(),
       registerCombatAbilityEvent: nativeEvents.register,
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -4237,8 +3846,8 @@ describe('CombatRuntimeAssembly', () => {
           ],
         },
       ],
-      createOperationExecutor: () => rejectingExecutor,
-      createEquipmentEventOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
+      createEquipmentEffects: () => rejectingEffects,
     });
 
     nativeEvents.emitOutputDamage({
@@ -4280,16 +3889,7 @@ describe('CombatRuntimeAssembly', () => {
         native.dispatcher.registerAction(event, priority, published => handle(published)),
       enemy: testEnemy,
       enemyBuffRuntime: emptyEnemyBuffRuntime,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: false,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [],
-      },
+      resources: createTestResources({ ultimateEnergySystemUnlocked: false }),
       operators: [
         {
           operatorId: 'operator',
@@ -4304,7 +3904,12 @@ describe('CombatRuntimeAssembly', () => {
               {
                 key,
                 abilityEvent: 'skillSpGained',
-                sequence: chainEntry('equipment-empty-handler', []),
+                sequence: chainEntry('equipment-event-response', [
+                  {
+                    kind: 'dealDamage',
+                    parameters: { damageType: 'physical', attackScale: 1, tags: [] },
+                  },
+                ]),
               },
             ],
           })),
@@ -4316,11 +3921,12 @@ describe('CombatRuntimeAssembly', () => {
           })),
         },
       ],
-      createOperationExecutor: () => rejectingExecutor,
-      createEquipmentEventOperationExecutor: context => {
-        observed.push(context.handlerKey);
-        return rejectingExecutor;
-      },
+      createOperatorEffects: () => rejectingEffects,
+      createEquipmentEffects: context =>
+        testCombatEffects(() => {
+          observed.push(context.handlerKey);
+          return true;
+        }),
     });
     expect(observed).toEqual(['first', 'first', 'first', 'second']);
   });
@@ -4340,16 +3946,7 @@ describe('CombatRuntimeAssembly', () => {
             comboSkillPendingInterval: 5,
             ...nativeEventRuntimeOptions(),
             enemy: testEnemy,
-            resources: {
-              sp: 0,
-              maxSp: 300,
-              returnedSp: 0,
-              sharedSpGain: { baseGainEfficiency: 1 },
-              spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-              ultimateEnergySystemUnlocked: false,
-              normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-              squad: [],
-            },
+            resources: createTestResources({ ultimateEnergySystemUnlocked: false }),
             enemyBuffRuntime: emptyEnemyBuffRuntime,
             operators: ['first', 'second'].map(operatorId => ({
               operatorId,
@@ -4397,8 +3994,8 @@ describe('CombatRuntimeAssembly', () => {
                 },
               ],
             })),
-            createOperationExecutor: () => rejectingExecutor,
-            createEquipmentEventOperationExecutor: () => rejectingExecutor,
+            createOperatorEffects: () => rejectingEffects,
+            createEquipmentEffects: () => rejectingEffects,
             registerEquipmentAbilityEventAction: operatorId => {
               if (operatorId === 'second' && failure === 'registration')
                 throw new Error('registration failed');
@@ -4427,16 +4024,7 @@ describe('CombatRuntimeAssembly', () => {
           comboSkillPendingInterval: 5,
           ...nativeEventRuntimeOptions(),
           enemy: testEnemy,
-          resources: {
-            sp: 0,
-            maxSp: 300,
-            returnedSp: 0,
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-            ultimateEnergySystemUnlocked: false,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-            squad: [],
-          },
+          resources: createTestResources({ ultimateEnergySystemUnlocked: false }),
           enemyBuffRuntime: emptyEnemyBuffRuntime,
           operators: [
             {
@@ -4458,7 +4046,7 @@ describe('CombatRuntimeAssembly', () => {
               ],
             },
           ],
-          createOperationExecutor: () => rejectingExecutor,
+          createOperatorEffects: () => rejectingEffects,
         }),
     ).toThrow("operator 'operator' has equipment event handlers but no equipment event executor");
   });
@@ -4493,19 +4081,10 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [program],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      () => buffRuntime,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
+    const assembly = createAssembly({
+      programs: [program],
+      createOperatorBuffRuntime: () => buffRuntime,
+      buffDefinitions: {
         'resource-buff': {
           stackingType: 'unique',
           lifecycleSequences: {
@@ -4525,7 +4104,7 @@ describe('CombatRuntimeAssembly', () => {
           },
         },
       },
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'skill', 'cast-1')).toBe(true);
     expect(assembly.resources.sp).toBe(120);
@@ -4611,22 +4190,14 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      { programs: [program], registerCombatAbilityEvent: nativeEvents.register },
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      () => buffRuntime,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
+    const assembly = createAssembly({
+      programs: [program],
+      registerCombatAbilityEvent: nativeEvents.register,
+      createOperatorBuffRuntime: () => buffRuntime,
+      buffDefinitions: {
         'watched-buff': { stackingType: 'unique' },
       },
-    );
+    });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     expect(assembly.resources.sp).toBe(107);
@@ -4692,21 +4263,7 @@ describe('CombatRuntimeAssembly', () => {
         }),
       },
     ];
-    const assembly = createAssembly(
-      [program],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      passivePrograms,
-    );
+    const assembly = createAssembly({ programs: [program], passivePrograms });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     expect(assembly.resources.getUltimateEnergy('operator')).toBe(9);
@@ -4747,31 +4304,7 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'source',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-          {
-            operatorId: 'ally',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'source' }, { operatorId: 'ally' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -4801,7 +4334,7 @@ describe('CombatRuntimeAssembly', () => {
         },
         { operatorId: 'ally', skills: [], buffRuntime: allyBuffRuntime },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     expect(assembly.tryStartSkill('source', 'skill', 'party-cast')).toBe(true);
@@ -4846,16 +4379,7 @@ describe('CombatRuntimeAssembly', () => {
           comboSkillPendingInterval: 5,
           ...nativeEventRuntimeOptions(),
           enemy: testEnemy,
-          resources: {
-            sp: 0,
-            maxSp: 300,
-            returnedSp: 0,
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-            ultimateEnergySystemUnlocked: false,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-            squad: [],
-          },
+          resources: createTestResources({ ultimateEnergySystemUnlocked: false }),
           enemyBuffRuntime: emptyEnemyBuffRuntime,
           operators: [
             {
@@ -4885,7 +4409,7 @@ describe('CombatRuntimeAssembly', () => {
               ],
             },
           ],
-          createOperationExecutor: () => rejectingExecutor,
+          createOperatorEffects: () => rejectingEffects,
           // Initialization-only Ability must not require an event terminal executor.
         });
       if (owner !== 'equipment') {
@@ -4907,7 +4431,6 @@ describe('CombatRuntimeAssembly', () => {
         .initializations.get('fixture')!;
       expect(initializationState.initializationExecuted).toBe(true);
       expect(initializationState.blackboard).toBe(equipmentState.contributions.get(0)!.blackboard);
-      expect(initializationState.operations).toBeDefined();
       expect(child.sourceId).toBe('operator');
       expect(child.isFinished).toBe(false);
       // 无施法来源的装备被动也必须为每个 Buff 分配独立的有状态执行链。
@@ -4940,24 +4463,7 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -5043,7 +4549,7 @@ describe('CombatRuntimeAssembly', () => {
           ],
         },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     expect(buffs.buffs).toHaveLength(2);
@@ -5057,7 +4563,6 @@ describe('CombatRuntimeAssembly', () => {
     expect(passiveState.host.enabled).toBe(true);
     expect(passiveState.blackboard.values.get('attackIncrease')).toBeCloseTo(0.2);
     expect(passiveState.host.childBuffs).toEqual([buffs.buffs[1]!.reference]);
-    expect(passiveState.operations).toBeDefined();
     expect(passiveState.enableSequence).not.toBeNull();
     expect(assembly.resources.sp).toBe(20);
     expect(assembly.receipt.entries).toContainEqual(
@@ -5102,24 +4607,7 @@ describe('CombatRuntimeAssembly', () => {
       ...nativeEventRuntimeOptions(),
       registerCombatAbilityEvent: native.register,
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -5152,7 +4640,7 @@ describe('CombatRuntimeAssembly', () => {
           },
         },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     const event = {
@@ -5219,24 +4707,7 @@ describe('CombatRuntimeAssembly', () => {
       emitAbilityEvent: (_owner, event, payload) =>
         native.dispatcher.dispatch({ event, payload } as CombatAbilityEvent, []),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -5311,7 +4782,7 @@ describe('CombatRuntimeAssembly', () => {
           ],
         },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     const operatorState = assembly.stateGraph.operators.get('operator')!;
@@ -5345,7 +4816,7 @@ describe('CombatRuntimeAssembly', () => {
     });
     const stage2 = skill({ skillId: 'combo-stage-2', skillType: 'comboSkill' });
     const unrelated = skill({ skillId: 'unrelated' });
-    const assembly = createAssembly([opener, stage2, unrelated]);
+    const assembly = createAssembly({ programs: [opener, stage2, unrelated] });
 
     expect(assembly.tryStartSkill('operator', 'combo-stage-1')).toBe(true);
     expect(assembly.comboWindows.first?.nextSkillKey).toBe('combo-stage-2');
@@ -5362,7 +4833,7 @@ describe('CombatRuntimeAssembly', () => {
 
   it('records a diagnostic fact but still starts a combo skill without a window', () => {
     const combo = skill({ skillId: 'comboSkill', skillType: 'comboSkill' });
-    const assembly = createAssembly([combo]);
+    const assembly = createAssembly({ programs: [combo] });
 
     expect(assembly.tryStartSkill('operator', 'comboSkill')).toBe(true);
     expect(assembly.receipt.entries).toContainEqual(
@@ -5381,24 +4852,13 @@ describe('CombatRuntimeAssembly', () => {
       skillGroupKey: 'battleSkill',
       costs: [],
     });
-    const assembly = createAssembly(
-      [pursuit],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      testEnemy,
-      undefined,
-      undefined,
-      undefined,
-      [{ skillSlotKey: 'battleSkill', baseSkillKey: 'pursuit', replacementSkillKeys: [] }],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { battleSkill: { kind: 'skillSlot', skillSlotKey: 'battleSkill' } },
-    );
+    const assembly = createAssembly({
+      programs: [pursuit],
+      skillSlotGroups: [
+        { skillSlotKey: 'battleSkill', baseSkillKey: 'pursuit', replacementSkillKeys: [] },
+      ],
+      playerActionRoutes: { battleSkill: { kind: 'skillSlot', skillSlotKey: 'battleSkill' } },
+    });
 
     expect(assembly.tryStartPlayerInput('operator', 'pursuit', undefined, 'battleSkill')).toBe(
       true,
@@ -5416,13 +4876,7 @@ describe('CombatRuntimeAssembly', () => {
       advanceFrame,
     };
     const createOperatorBuffRuntime = vi.fn(() => operatorBuffRuntime);
-    const assembly = createAssembly(
-      [],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      createOperatorBuffRuntime,
-    );
+    const assembly = createAssembly({ createOperatorBuffRuntime });
 
     assembly.advanceFrames(3);
     expect(createOperatorBuffRuntime).toHaveBeenCalledOnce();
@@ -5432,9 +4886,11 @@ describe('CombatRuntimeAssembly', () => {
 
   it('advances the enemy Buff runtime once per combat frame', () => {
     const advanceFrame = vi.fn();
-    const assembly = createAssembly([], undefined, undefined, {
-      ...emptyEnemyBuffRuntime,
-      advanceFrame,
+    const assembly = createAssembly({
+      enemyBuffRuntime: {
+        ...emptyEnemyBuffRuntime,
+        advanceFrame,
+      },
     });
 
     assembly.advanceFrames(3);
@@ -5443,9 +4899,11 @@ describe('CombatRuntimeAssembly', () => {
 
   it('rejects an enemy Buff runtime with a mismatched owner', () => {
     expect(() =>
-      createAssembly([], undefined, undefined, {
-        ...emptyEnemyBuffRuntime,
-        ownerId: 'operator',
+      createAssembly({
+        enemyBuffRuntime: {
+          ...emptyEnemyBuffRuntime,
+          ownerId: 'operator',
+        },
       }),
     ).toThrow('enemy Buff runtime owner must match its program');
   });
@@ -5508,9 +4966,12 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly([program], undefined, target => {
-      expect(target).toBe('enemy');
-      return enemyVitals;
+    const assembly = createAssembly({
+      programs: [program],
+      resolveVitals: target => {
+        expect(target).toBe('enemy');
+        return enemyVitals;
+      },
     });
 
     assembly.tryStartSkill('operator', 'skill');
@@ -5562,14 +5023,10 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly(
-      [program],
-      undefined,
-      undefined,
-      emptyEnemyBuffRuntime,
-      undefined,
-      { ...testEnemy, rank: 'elite' },
-    );
+    const assembly = createAssembly({
+      programs: [program],
+      enemy: { ...testEnemy, rank: 'elite' },
+    });
 
     assembly.tryStartSkill('operator', 'skill');
 
@@ -5619,7 +5076,7 @@ describe('CombatRuntimeAssembly', () => {
           },
         ],
       });
-      const assembly = createAssembly([program], isOperatorControlled);
+      const assembly = createAssembly({ programs: [program], isOperatorControlled });
 
       assembly.tryStartSkill('operator', 'skill');
       assembly.advanceFrame();
@@ -5657,7 +5114,7 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly([program]);
+    const assembly = createAssembly({ programs: [program] });
 
     assembly.tryStartSkill('operator', 'skill');
 
@@ -5667,7 +5124,7 @@ describe('CombatRuntimeAssembly', () => {
   });
 
   it('runs resource recovery before the skill cost frame and records the result', () => {
-    const assembly = createAssembly([skill()]);
+    const assembly = createAssembly({ programs: [skill()] });
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
 
     assembly.advanceFrame();
@@ -5682,7 +5139,7 @@ describe('CombatRuntimeAssembly', () => {
     ]);
   });
 
-  it('wraps delegate executors with shared-resource behavior', () => {
+  it('共享资源操作由装配器绑定到本场战斗', () => {
     const refundProgram = skill({
       skillId: 'refund',
       costFrame: undefined,
@@ -5705,7 +5162,7 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
     });
-    const assembly = createAssembly([refundProgram]);
+    const assembly = createAssembly({ programs: [refundProgram] });
     expect(assembly.tryStartSkill('operator', 'refund')).toBe(true);
 
     assembly.advanceFrame();
@@ -5718,18 +5175,14 @@ describe('CombatRuntimeAssembly', () => {
   });
 
   it('rejects mismatched operator ownership instead of silently reparenting skills', () => {
-    expect(() => createAssembly([skill({ operatorId: 'other' })])).toThrow(
+    expect(() => createAssembly({ programs: [skill({ operatorId: 'other' })] })).toThrow(
       "skill 'skill' belongs to 'other', expected 'operator'",
     );
   });
 
   it('wires enemy buff blackboard reads into the skill operation chain', () => {
     const path = 'buff/status/conduct';
-    const enemyBuffs = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path]),
-    );
+    const enemyBuffs = new CombatBuffContainer('enemy', new CombatAttributeSet());
     enemyBuffs.add(
       {
         id: 'conduct',
@@ -5773,33 +5226,14 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: asBuffRuntime(enemyBuffs),
       operators: [{ operatorId: 'operator', skills: [program] }],
-      createOperationExecutor: () => ({
-        execute: (_step, context) => {
+      createOperatorEffects: () =>
+        testCombatEffects((_step, context) => {
           observedValue = context?.blackboard.getNumber('conductCount');
           return true;
-        },
-        evaluate: () => false,
-      }),
+        }),
     });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
@@ -5859,33 +5293,14 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [{ operatorId: 'operator', skills: [program] }],
-      createOperationExecutor: () => ({
-        execute: step => {
+      createOperatorEffects: () =>
+        testCombatEffects(step => {
           reachedBranch = step.kind === 'dealStagger';
           return true;
-        },
-        evaluate: () => false,
-      }),
+        }),
     });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
@@ -5967,33 +5382,14 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [{ operatorId: 'operator', skills: [writer, reader] }],
-      createOperationExecutor: () => ({
-        execute: step => {
+      createOperatorEffects: () =>
+        testCombatEffects(step => {
           reachedBranch ||= step.kind === 'dealStagger';
           return true;
-        },
-        evaluate: () => false,
-      }),
+        }),
     });
 
     expect(assembly.tryStartSkill('operator', 'writer')).toBe(true);
@@ -6057,35 +5453,16 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         { operatorId: 'operator', skills: [reader], buffRuntime: asBuffRuntime(casterBuffs) },
       ],
-      createOperationExecutor: () => ({
-        execute: step => {
+      createOperatorEffects: () =>
+        testCombatEffects(step => {
           reachedBranch ||= step.kind === 'dealStagger';
           return true;
-        },
-        evaluate: () => false,
-      }),
+        }),
     });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
@@ -6133,31 +5510,9 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator-a',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-          {
-            operatorId: 'operator-b',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({
+        squad: [{ operatorId: 'operator-a' }, { operatorId: 'operator-b' }],
+      }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -6171,7 +5526,7 @@ describe('CombatRuntimeAssembly', () => {
           buffRuntime: createBuffRuntime('operator-b'),
         },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     expect(assembly.tryStartSkill('operator-a', 'skill')).toBe(true);
@@ -6301,7 +5656,7 @@ describe('CombatRuntimeAssembly', () => {
             : undefined,
         resolveOperatorVitals:
           operatorIds.length > 1 ? operatorId => vitals.get(operatorId)! : undefined,
-        createOperationExecutor: () => rejectingExecutor,
+        createOperatorEffects: () => rejectingEffects,
       });
 
       expect(assembly.tryStartSkill('operator-a', 'skill')).toBe(true);
@@ -6366,29 +5721,12 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
-        sp: 0,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+      resources: createTestResources({ squad: [{ operatorId: 'operator' }] }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         { operatorId: 'operator', skills: [program], buffRuntime: asBuffRuntime(casterBuffs) },
       ],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
@@ -6401,24 +5739,11 @@ describe('CombatRuntimeAssembly', () => {
       comboSkillPendingInterval: 5,
       ...nativeEventRuntimeOptions(),
       enemy: testEnemy,
-      resources: {
+      resources: createTestResources({
         sp: 99,
-        maxSp: 300,
-        returnedSp: 0,
-        sharedSpGain: { baseGainEfficiency: 1 },
         spRecovery: { valuePerSecond: 30, pauseDuration: 1, pauseRemaining: 0 },
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-        squad: [
-          {
-            operatorId: 'operator',
-            ultimateEnergy: 0,
-            maxUltimateEnergy: 100,
-            ultimateEnergyGainMultiplier: 1,
-            allowedUltimateEnergyRecoveryTags: null,
-          },
-        ],
-      },
+        squad: [{ operatorId: 'operator' }],
+      }),
       enemyBuffRuntime: emptyEnemyBuffRuntime,
       operators: [
         {
@@ -6437,7 +5762,7 @@ describe('CombatRuntimeAssembly', () => {
         },
       ],
       inputs: [{ frame: 1, operatorId: 'operator', skillId: 'skill', action: 'battleSkill' }],
-      createOperationExecutor: () => rejectingExecutor,
+      createOperatorEffects: () => rejectingEffects,
     });
 
     assembly.advanceFrame();
@@ -6459,7 +5784,6 @@ it('冻结标签立即中断当前技能，移除标签不恢复技能', () => {
   const runtime = new BuffDefinitionOperationTarget(container, { get: () => undefined });
   const assembly = createAssembly({
     programs: [skill({ timelineBlockFrames: 30, costs: [] })],
-    registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
     createOperatorBuffRuntime: () => runtime,
     skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
   });
@@ -6477,7 +5801,7 @@ it('冻结标签立即中断当前技能，移除标签不恢复技能', () => {
 
 it('顶层初始化覆盖只改本次实例，不修改定义或引入未声明变量', () => {
   const program = skill({ initialBlackboard: { delay: 3 } });
-  const assembly = createAssembly([program]);
+  const assembly = createAssembly({ programs: [program] });
   expect(
     assembly.tryStartPlayerInput('operator', 'skill', undefined, 'battleSkill', {
       initialBlackboard: { delay: 5, unknown: 9 },
@@ -6560,24 +5884,12 @@ it('正式装配按瞄准列表施加标记，技能动作结束只清理自身�
       },
     ],
   });
-  const assembly = createAssembly(
-    {
-      programs: [program],
-      registerCombatAbilityEvent: nativeEventRuntimeOptions().registerCombatAbilityEvent,
-      enemyInstances: new Map(candidates.map(candidate => [candidate.id, candidate])),
-    },
-    undefined,
-    undefined,
-    enemyRuntime,
-    undefined,
-    testEnemy,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { mark: { stackingType: 'unique', applyTags: ['Locked'] } },
-  );
+  const assembly = createAssembly({
+    programs: [program],
+    enemyInstances: new Map(candidates.map(candidate => [candidate.id, candidate])),
+    enemyBuffRuntime: enemyRuntime,
+    buffDefinitions: { mark: { stackingType: 'unique', applyTags: ['Locked'] } },
+  });
   expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
   assembly.advanceFrame();
   expect(container.getCountById('mark')).toBe(1);
@@ -6636,7 +5948,7 @@ it.each([
         },
       ],
     });
-    const assembly = createAssembly([program]);
+    const assembly = createAssembly({ programs: [program] });
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     expect(assembly.resources.getUltimateEnergy('operator')).toBe(expected);
   },
@@ -6681,7 +5993,7 @@ it.each([
         },
       ],
     });
-    const assembly = createAssembly([program]);
+    const assembly = createAssembly({ programs: [program] });
     expect(assembly.tryStartSkill('operator', 'skill')).toBe(true);
     expect(assembly.resources.getUltimateEnergy('operator')).toBe(expected);
   },

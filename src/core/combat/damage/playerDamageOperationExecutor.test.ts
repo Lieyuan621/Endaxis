@@ -1,3 +1,6 @@
+import { createOperationData } from '../actions/operationStepData';
+import { testCombatOperations } from '../../../test/combatOperations';
+import { ActionBlackboardOperationExecutor } from '../actions/actionBlackboardOperationExecutor';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,12 +11,12 @@ import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { DamageTag } from '../../game-data/operatorDefinition';
 import { ActionBlackboard } from '../actions/actionBlackboard';
+import { CombatAttributeSet } from '../attributes/combatAttributes';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatVitals } from '../resources/combatVitals';
 import { CombatClock } from '../time/combatClock';
 import { deriveHitId } from '../timeline/deriveHitId';
-import { DamageCalculationSnapshots } from './damageCalculationSnapshots';
 import type { AppliedDamageModifier } from './damageScale';
 import {
   DAMAGE_SCALE_ATTRIBUTE_KEYS,
@@ -36,13 +39,18 @@ const scaleAttributes = Object.fromEntries(
   DAMAGE_SCALE_ATTRIBUTE_KEYS.map(key => [key, 0]),
 ) as unknown as DamageScaleAttributeSnapshot;
 
-function createAttributeSnapshots(attack = 100, defense = 0, criticalRate = 0) {
+function createAttributeSnapshots(
+  attack = 100,
+  defense = 0,
+  criticalRate = 0,
+  criticalDamageIncrease = 0.5,
+) {
   return {
     attacker: {
       ...scaleAttributes,
       attack,
       criticalRate,
-      criticalDamageIncrease: 0.5,
+      criticalDamageIncrease,
       weaknessDamageMultiplier: 1,
       igniteDamageMultiplier: 1,
       physicalInflictionDamageMultiplier: 1,
@@ -114,7 +122,6 @@ describe('PlayerDamageOperationExecutor', () => {
       },
       emitPoiseSourceEvent: () => {},
       emitPoiseTargetEvent: () => {},
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const blackboard = new ActionBlackboard({ amount: 120 });
     const step: ResolvedCombatStepForKind<'dealDamage'> = {
@@ -237,7 +244,16 @@ describe('PlayerDamageOperationExecutor', () => {
       1,
     );
     // 默认选敌同样绑定实际目标，显式敌人目标不受残留输入目标干扰。
-    boundExecutor.execute(step, { blackboard });
+    // 第一次选中后队伍切换目标。本次命中必须沿用已经检查过的接收者。
+    const hit = new PlayerDamageOperationExecutor({
+      ...boundExecutor.dependencies,
+      resolveDefaultDamageTarget: () => {
+        const selected = defaultTarget;
+        defaultTarget = { kind: 'enemy', enemyId: 'enemy' };
+        return selected;
+      },
+    });
+    hit.execute(step, { blackboard });
     expect(otherVitals.health).toBe(880);
     boundExecutor.execute(
       { ...step, parameters: { ...step.parameters, target: 'enemy' } },
@@ -372,7 +388,6 @@ describe('PlayerDamageOperationExecutor', () => {
           events.push(event);
           expect(entities.soulVitals(part)!.health).toBe(finishDuringBodyEvent ? 1000 : 400);
         },
-        delegate: { execute: () => false, evaluate: () => false },
       });
       executor.execute(
         {
@@ -533,7 +548,6 @@ describe('PlayerDamageOperationExecutor', () => {
         emitHealthTargetEvent: () => undefined,
         emitPoiseSourceEvent: () => undefined,
         emitPoiseTargetEvent: () => undefined,
-        delegate: { execute: () => false, evaluate: () => false },
       });
       executor.execute({
         ...DAMAGE_STEP,
@@ -676,15 +690,18 @@ describe('PlayerDamageOperationExecutor', () => {
 
   function runCriticalPolicy(
     randomMode: 'expected' | 'sampled',
-    override?: boolean,
-    canCritical = true,
-    reaction?: 'spellBurst' | 'physicalInfliction',
-  ): {
-    readonly damage: number;
-    readonly isCritical: boolean;
-    readonly triggersCriticalEffects: boolean;
-    readonly samples: number;
-  } {
+    {
+      override,
+      canCritical = true,
+      reaction,
+      criticalDamageIncrease = 0.5,
+    }: {
+      override?: boolean;
+      canCritical?: boolean;
+      reaction?: 'spellBurst' | 'physicalInfliction';
+      criticalDamageIncrease?: number;
+    } = {},
+  ) {
     const targetVitals = new CombatVitals({
       health: 2000,
       maxHealth: 2000,
@@ -705,7 +722,8 @@ describe('PlayerDamageOperationExecutor', () => {
       targetVitals,
       clock: new CombatClock(),
       receipt,
-      captureAttributeSnapshots: () => createAttributeSnapshots(100, 0, 0.5),
+      captureAttributeSnapshots: () =>
+        createAttributeSnapshots(100, 0, 0.5, criticalDamageIncrease),
       criticalSamples: {
         nextCriticalSample: () => {
           samples += 1;
@@ -738,7 +756,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     executor.execute({
       ...DAMAGE_STEP,
@@ -759,6 +776,7 @@ describe('PlayerDamageOperationExecutor', () => {
         reactionDamageKind: reaction,
       });
     return {
+      detail: damage.data,
       damage: Number(damage.data?.value),
       isCritical: damage.data?.isCritical === true,
       triggersCriticalEffects,
@@ -767,19 +785,19 @@ describe('PlayerDamageOperationExecutor', () => {
   }
 
   it('期望模式写入数学期望但不伪造实际暴击，也不推进随机流', () => {
-    expect(runCriticalPolicy('expected')).toEqual({
+    expect(runCriticalPolicy('expected')).toMatchObject({
       damage: 500,
       isCritical: false,
       triggersCriticalEffects: true,
       samples: 0,
     });
-    expect(runCriticalPolicy('sampled')).toEqual({
+    expect(runCriticalPolicy('sampled')).toMatchObject({
       damage: 600,
       isCritical: true,
       triggersCriticalEffects: true,
       samples: 1,
     });
-    expect(runCriticalPolicy('expected', undefined, false)).toEqual({
+    expect(runCriticalPolicy('expected', { canCritical: false })).toMatchObject({
       damage: 400,
       isCritical: false,
       triggersCriticalEffects: false,
@@ -787,39 +805,59 @@ describe('PlayerDamageOperationExecutor', () => {
     });
   });
 
-  it.each(['spellBurst'] as const)('%s强制暴击在两种模式中生效，取消后恢复原策略', reaction => {
-    for (const mode of ['expected', 'sampled'] as const) {
-      expect(runCriticalPolicy(mode, true, true, reaction)).toMatchObject({
-        damage: 600,
-        isCritical: true,
-        samples: mode === 'sampled' ? 1 : 0,
-      });
-    }
-    expect(runCriticalPolicy('expected', undefined, true, reaction)).toMatchObject({
-      damage: 500,
-      isCritical: false,
+  it('暴击倍率为零时保留非暴击基准与期望伤害', () => {
+    const zero = { criticalDamageIncrease: -1 };
+    expect(runCriticalPolicy('expected', zero)).toMatchObject({
+      damage: 200,
+      detail: { nonCriticalDamage: 400, criticalDamage: 0, remainingHealth: 1800 },
     });
-    expect(runCriticalPolicy('sampled', undefined, true, reaction).samples).toBe(1);
-    expect(runCriticalPolicy('expected', true, false, reaction)).toMatchObject({
-      damage: 400,
-      isCritical: false,
+    expect(runCriticalPolicy('sampled', zero)).toMatchObject({
+      damage: 0,
+      detail: { nonCriticalDamage: 400, expectedDamage: 200, remainingHealth: 2000 },
+      samples: 1,
     });
+    expect(runCriticalPolicy('expected', { ...zero, override: false }).damage).toBe(400);
+    expect(runCriticalPolicy('expected', { ...zero, override: true }).damage).toBe(0);
   });
+
+  it.each(['spellBurst', 'physicalInfliction'] as const)(
+    '%s强制暴击在两种模式中生效，取消后恢复原策略',
+    reaction => {
+      for (const mode of ['expected', 'sampled'] as const) {
+        expect(runCriticalPolicy(mode, { override: true, reaction })).toMatchObject({
+          damage: 600,
+          isCritical: true,
+          samples: mode === 'sampled' ? 1 : 0,
+        });
+      }
+      expect(runCriticalPolicy('expected', { reaction })).toMatchObject({
+        damage: 500,
+        isCritical: false,
+      });
+      expect(runCriticalPolicy('sampled', { reaction }).samples).toBe(1);
+      expect(
+        runCriticalPolicy('expected', { override: true, canCritical: false, reaction }),
+      ).toMatchObject({
+        damage: 400,
+        isCritical: false,
+      });
+    },
+  );
 
   it('lets an explicit hit result override sampling in either direction', () => {
-    expect(runCriticalPolicy('sampled', false)).toEqual({
+    expect(runCriticalPolicy('sampled', { override: false })).toMatchObject({
       damage: 400,
       isCritical: false,
       triggersCriticalEffects: false,
       samples: 1,
     });
-    expect(runCriticalPolicy('sampled', true)).toEqual({
+    expect(runCriticalPolicy('sampled', { override: true })).toMatchObject({
       damage: 600,
       isCritical: true,
       triggersCriticalEffects: true,
       samples: 1,
     });
-    expect(runCriticalPolicy('expected', true)).toEqual({
+    expect(runCriticalPolicy('expected', { override: true })).toMatchObject({
       damage: 600,
       isCritical: true,
       triggersCriticalEffects: true,
@@ -868,7 +906,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: () => true, evaluate: () => false },
     });
     const blackboard = new ActionBlackboard();
 
@@ -943,7 +980,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: event => healthEvents.push(`target:${event}`),
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     const keyedDamageStep = { ...DAMAGE_STEP, key: 'buff-child-hit' };
@@ -1081,13 +1117,13 @@ describe('PlayerDamageOperationExecutor', () => {
       parameters: {
         ...DAMAGE_STEP.parameters,
         attackScale: numberInput({ kind: 'blackboard' as const, key: 'snapshotScale' }),
+        calculation: 'standard' as const,
         takeAttackSnapshot: true,
         stagger: undefined,
       },
     };
     const snapshotContext = {
       blackboard: new ActionBlackboard({ snapshotScale: 1 }),
-      damageCalculationSnapshots: new DamageCalculationSnapshots(),
     };
     snapshotContext.blackboard.setValueCalculation('snapshotScale', {
       operation: 'multiply',
@@ -1107,21 +1143,13 @@ describe('PlayerDamageOperationExecutor', () => {
         buff: { ownerId: 'operator', instanceId: 7 },
       },
     ];
-    executor.prepare(snapshotStep, snapshotContext);
+    const state = createOperationData(snapshotStep);
+    executor.prepare(snapshotStep, snapshotContext, state);
     snapshotContext.blackboard.assignDynamic('snapshotScale', 9);
     attackModifiers[0] = { ...attackModifiers[0]!, buffId: 'new-buff' };
     runtimeAttack = 999;
-    executor.prepare(snapshotStep, snapshotContext);
-    const savedSnapshots = structuredClone(snapshotContext.damageCalculationSnapshots.runtimeState);
-    const restoredContext = {
-      ...snapshotContext,
-      damageCalculationSnapshots: new DamageCalculationSnapshots(
-        snapshotContext.damageCalculationSnapshots.program,
-        savedSnapshots,
-      ),
-    };
-    snapshotContext.damageCalculationSnapshots.clear();
-    executor.execute(snapshotStep, restoredContext);
+    executor.prepare(snapshotStep, snapshotContext, state);
+    executor.execute(snapshotStep, snapshotContext, structuredClone(state));
     expect(targetVitals.health).toBe(250);
     expect(receipt.entries.at(-1)?.data).toMatchObject({
       attack: 100,
@@ -1154,73 +1182,72 @@ describe('PlayerDamageOperationExecutor', () => {
     // 未选 Switch 分支内的 IfElse 也必须在 Reset 时建立快照，不能等命中后读实时攻击。
     const branchContext = {
       blackboard: new ActionBlackboard({ choice: 0, snapshotScale: 1 }),
-      damageCalculationSnapshots: new DamageCalculationSnapshots(),
     };
     const branchRuntime = new CombatActionSequenceRuntime(
-      {
-        execute: (step, context) => executor.execute(step, context),
-        prepare: (step, context) => executor.prepare(step, context),
-        evaluate: () => false,
-      },
+      testCombatOperations({
+        damage: executor,
+        blackboard: new ActionBlackboardOperationExecutor(),
+      }),
       branchContext,
     );
-    const branchSequence = branchRuntime.createSequence(
-      compileGraphEntry(
-        'damage-snapshot-branch',
-        'switch-0',
-        {
-          'switch-0': {
-            action: {
-              kind: 'switch',
-              parameters: {
-                choice: { kind: 'valueNode', nodeId: 'choice' },
-                alwaysNext: false,
-              },
-              options: [
-                { value: { kind: 'constant', value: 0 }, sequence: { $sequence: null } },
-                { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'case-1-0' } },
-              ],
+    const compiled = compileGraphEntry(
+      'damage-snapshot-branch',
+      'switch-0',
+      {
+        'switch-0': {
+          action: {
+            kind: 'switch',
+            parameters: {
+              choice: { kind: 'valueNode', nodeId: 'choice' },
+              alwaysNext: false,
             },
-            next: null,
+            options: [
+              { value: { kind: 'constant', value: 0 }, sequence: { $sequence: null } },
+              { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'case-1-0' } },
+            ],
           },
-          'case-1-0': {
-            action: {
-              kind: 'conditional',
-              parameters: { condition: { kind: 'conditionNode', nodeId: 'input_1' } },
-              whenTrue: { $sequence: null },
-              whenFalse: { $sequence: 'false-0' },
-            },
-            next: null,
-          },
-          'false-0': {
-            action: {
-              ...snapshotStep,
-              parameters: {
-                ...snapshotStep.parameters,
-                attackScale: { kind: 'valueNode', nodeId: 'snapshotScale' },
-              },
-            },
-            next: null,
-          },
+          next: null,
         },
-        {
-          input_1: { type: 'boolean', expression: { kind: 'combatActive' } },
-          choice: { type: 'number', expression: { kind: 'blackboard', key: 'choice' } },
-          snapshotScale: {
-            type: 'number',
-            expression: { kind: 'blackboard', key: 'snapshotScale' },
+        'case-1-0': {
+          action: {
+            kind: 'conditional',
+            parameters: { condition: { kind: 'conditionNode', nodeId: 'input_1' } },
+            whenTrue: { $sequence: null },
+            whenFalse: { $sequence: 'false-0' },
           },
+          next: null,
         },
-      ),
+        'false-0': {
+          action: {
+            ...snapshotStep,
+            parameters: {
+              ...snapshotStep.parameters,
+              attackScale: { kind: 'valueNode', nodeId: 'snapshotScale' },
+            },
+          },
+          next: null,
+        },
+      },
+      {
+        input_1: { type: 'boolean', expression: { kind: 'constant', value: false } },
+        choice: { type: 'number', expression: { kind: 'blackboard', key: 'choice' } },
+        snapshotScale: {
+          type: 'number',
+          expression: { kind: 'blackboard', key: 'snapshotScale' },
+        },
+      },
     );
+    const branchSequence = branchRuntime.createSequence(compiled);
     runtimeAttack = 200;
-    branchSequence.reset({});
-    expect(branchContext.damageCalculationSnapshots.size).toBe(1);
-    branchSequence.executeInstant({});
+    branchSequence.reset();
+    branchSequence.executeInstant();
     expect(targetVitals.health).toBe(250);
+    const saved = structuredClone(branchSequence.runtimeState);
     runtimeAttack = 999;
+    const other = branchRuntime.createSequence(compiled);
+    other.reset();
     branchContext.blackboard.assignDynamic('choice', 1);
-    branchSequence.executeInstant({});
+    branchRuntime.createSequence(compiled, branchContext, saved).executeInstant();
     expect(targetVitals.health).toBe(50);
   });
 
@@ -1269,7 +1296,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     executor.execute({
@@ -1348,7 +1374,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     executor.execute({
@@ -1409,7 +1434,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: vi.fn(),
       emitPoiseSourceEvent: vi.fn(),
       emitPoiseTargetEvent: vi.fn(),
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     expect(executor.execute({ kind: 'dealStagger', parameters: { value: 20 } })).toBe(true);
@@ -1452,7 +1476,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: vi.fn(),
       emitPoiseSourceEvent: vi.fn(),
       emitPoiseTargetEvent: vi.fn(),
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     executor.execute(
@@ -1471,8 +1494,10 @@ describe('PlayerDamageOperationExecutor', () => {
 
   it('drives preparation events and both modifier stages before the formula', () => {
     const order: string[] = [];
-    let attack = 100;
-    let defense = 0;
+    const attacker = new CombatAttributeSet<string>();
+    const defender = new CombatAttributeSet<string>();
+    attacker.define('Atk', 100, {});
+    defender.define('Def', 0, {});
     const targetVitals = new CombatVitals({
       health: 2000,
       maxHealth: 2000,
@@ -1489,9 +1514,10 @@ describe('PlayerDamageOperationExecutor', () => {
       targetVitals,
       clock: new CombatClock(),
       receipt: new CombatReceiptCollector(),
+      damageAttributes: { attacker, defender },
       captureAttributeSnapshots: () => {
         order.push('capture');
-        return createAttributeSnapshots(attack, defense);
+        return createAttributeSnapshots(attacker.get('Atk'), defender.get('Def'));
       },
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
@@ -1502,14 +1528,14 @@ describe('PlayerDamageOperationExecutor', () => {
       applyDamageModifiers: (timing, side, context) => {
         order.push(`${timing}:${side}`);
         if (timing === 'beforeCalculation' && side === 'attacker') {
-          attack = 120;
+          attacker.setRawValue('Atk', 120);
           context.multiplyCalculationValue(1.5);
         }
         if (timing === 'afterCalculation' && side === 'attacker') {
           context.multiplyCalculationValue(2);
           context.damageScales.modify('attacker', 'product', 0.25);
         }
-        if (timing === 'afterCalculation' && side === 'defender') defense = 100;
+        if (timing === 'afterCalculation' && side === 'defender') defender.setRawValue('Def', 100);
       },
       addInstantAttributeModifier: () => undefined,
       clearInstantAttributeModifiers: side => order.push(`clear:${side}`),
@@ -1519,7 +1545,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     executor.execute({
@@ -1587,7 +1612,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     executor.execute({
@@ -1646,7 +1670,6 @@ describe('PlayerDamageOperationExecutor', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     executor.execute(DAMAGE_STEP);
@@ -1700,7 +1723,6 @@ describe('PlayerDamageOperationExecutor', () => {
         emitHealthTargetEvent: () => undefined,
         emitPoiseSourceEvent: () => undefined,
         emitPoiseTargetEvent: () => undefined,
-        delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
       });
 
       executor.execute({
@@ -1719,44 +1741,4 @@ describe('PlayerDamageOperationExecutor', () => {
       expect(targetVitals.health).toBe(readTarget ? 2700 : 3700);
     },
   );
-
-  it('delegates operations outside the damage path', () => {
-    const delegate = { execute: vi.fn(() => true), evaluate: vi.fn(() => false) };
-    const executor = new PlayerDamageOperationExecutor({
-      sourceOperatorId: 'perlica',
-      targetId: 'enemy',
-      targetVitals: new CombatVitals({
-        health: 1,
-        maxHealth: 1,
-        maxPoise: 0,
-        poise: 0,
-        poiseRecoveryTime: 0,
-        poiseRecoveryTimeMultiplier: 1,
-        poiseBrokenEndTime: 0,
-        poiseImmune: false,
-      }),
-      clock: new CombatClock(),
-      receipt: new CombatReceiptCollector(),
-      captureAttributeSnapshots: vi.fn(),
-      criticalSamples: { nextCriticalSample: vi.fn() },
-      resolveNonRandomRuntimeSnapshot: vi.fn(),
-      applyDamageModifiers: vi.fn(),
-      addInstantAttributeModifier: vi.fn(),
-      clearInstantAttributeModifiers: vi.fn(),
-      emitPreparationEvent: vi.fn(),
-      resolvePoiseMultipliers: vi.fn(),
-      emitHealthSourceEvent: () => undefined,
-      emitHealthTargetEvent: () => undefined,
-      emitPoiseSourceEvent: () => undefined,
-      emitPoiseTargetEvent: () => undefined,
-      delegate,
-    });
-    const step: ResolvedCombatStepForKind<'applyElementalInfliction'> = {
-      kind: 'applyElementalInfliction',
-      parameters: { element: 'electric', isExtra: false },
-    };
-
-    expect(executor.execute(step)).toBe(true);
-    expect(delegate.execute).toHaveBeenCalledWith(step);
-  });
 });

@@ -3,7 +3,7 @@ import {
   projectileSchedulePresets,
   omittedCallbacklessProjectileIds,
 } from '../config/projectileSchedulePresets.ts';
-import type { ProjectileLaunchSchedule } from '../../../packages/game-data-contract/src/projectileSchedule.ts';
+import type { ProjectileCallbackEvent } from '../../../packages/game-data-contract/src/projectileSchedule.ts';
 import {
   projectileLaunchSourceKey,
   resolveProjectileScheduleConfiguration,
@@ -14,32 +14,25 @@ import type { ProjectileLaunchActionSource } from '../src/source/referenceAction
 export function configuredProjectileSchedule(
   launch: Pick<ProjectileLaunchActionSource, 'projectileId' | 'serverActionIndex'>,
   sourcePath: string,
-  events: readonly ProjectileLaunchSchedule['callbacks'][number]['event'][],
+  events: readonly ProjectileCallbackEvent[],
 ) {
   const resource = /(?:^|\.)(SkillData|BuffData)\.([^.]+)/.exec(sourcePath);
   const resourceId = resource?.[2];
   if (resourceId) {
     const key = projectileLaunchSourceKey(resourceId, launch.serverActionIndex);
-    if (projectileSchedules.has(key))
-      return resolveProjectileScheduleConfiguration(projectileSchedules, key);
+    const override = projectileSchedules.get(key);
+    if (override) return resolveProjectileScheduleConfiguration(override, key);
   }
   const preset = projectileSchedulePresets[launch.projectileId];
-  if (!preset)
+  if (!Object.hasOwn(projectileSchedulePresets, launch.projectileId) || !preset)
     throw new Error(
       `${sourcePath}: missing projectile callback schedule for ${launch.projectileId} (serverActionIndex=${launch.serverActionIndex})`,
     );
-  const callbacks = events.map(event => {
-    const triggerFrames = preset.callbacks[event];
-    if (!triggerFrames)
-      throw new Error(
-        `${sourcePath}: missing configured projectile event ${launch.projectileId}/${event}`,
-      );
-    return { event, triggerFrames };
-  });
-  return {
-    endFrame: preset.endFrame,
-    callbacks,
-  };
+  return resolveProjectileScheduleConfiguration(
+    preset,
+    `${sourcePath}: ${launch.projectileId}`,
+    events,
+  );
 }
 
 export function shouldOmitProjectileLaunch(

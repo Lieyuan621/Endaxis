@@ -1,6 +1,8 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -8,15 +10,7 @@ import {
 } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
-const META = ['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex'];
-
-export interface SwitchModeActionSource {
-  readonly kind: 'switchMode';
-  readonly modeId: string;
-  readonly resetOnEnd: boolean;
-  readonly interruptCurrentSkillWhenStart: boolean;
-  readonly interruptCurrentSkillWhenEnd: boolean;
-}
+export type SwitchModeActionSource = ReturnType<typeof parseSwitchModeActionSource>;
 
 export interface RefrainUltimateEnergyRecoveryActionSource {
   readonly kind: 'refrainUltimateEnergyRecovery';
@@ -25,42 +19,20 @@ export interface RefrainUltimateEnergyRecoveryActionSource {
   readonly clearUltimateEnergyOnEnd: boolean;
 }
 
-export function parseSwitchModeActionSource(value: unknown, path: string): SwitchModeActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...META,
-      'modeId',
-      'resetOnEnd',
-      'interruptCurSkillWhenStart',
-      'interruptCurSkillWhenEnd',
-    ]),
-    path,
-  );
-  return {
-    kind: 'switchMode',
-    modeId: requireNonEmptyString(action.modeId, `${path}.modeId`),
-    resetOnEnd: requireBoolean(action.resetOnEnd, `${path}.resetOnEnd`),
-    interruptCurrentSkillWhenStart: requireBoolean(
-      action.interruptCurSkillWhenStart,
-      `${path}.interruptCurSkillWhenStart`,
-    ),
-    interruptCurrentSkillWhenEnd: requireBoolean(
-      action.interruptCurSkillWhenEnd,
-      `${path}.interruptCurSkillWhenEnd`,
-    ),
-  };
-}
+export const parseSwitchModeActionSource = defineActionParser('switchMode', {
+  modeId: requireNonEmptyString,
+  resetOnEnd: requireBoolean,
+  interruptCurrentSkillWhenStart: ['interruptCurSkillWhenStart', requireBoolean],
+  interruptCurrentSkillWhenEnd: ['interruptCurSkillWhenEnd', requireBoolean],
+});
 
 export function parseRefrainUltimateEnergyRecoveryActionSource(
   value: unknown,
   path: string,
 ): RefrainUltimateEnergyRecoveryActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([...META, 'targetSettings', 'refrainObtainUspTags', 'clearUspOnEnd']),
+  const action = requireActionRecord(
+    value,
+    ['targetSettings', 'refrainObtainUspTags', 'clearUspOnEnd'],
     path,
   );
   const tagsPath = `${path}.refrainObtainUspTags`;

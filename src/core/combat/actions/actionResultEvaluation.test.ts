@@ -4,7 +4,7 @@ import { createActionGraphCompilation } from '../../compiler/compileActionGraph'
 import { conditionInputExpression } from '../../compiler/compiledGraphData';
 import { ActionGraphExecution, type ActionGraphExecutionHost } from './actionGraphExecution';
 import { CombatStep } from './combatStep';
-import type { ActionGraphExecutionState, ActionStepData } from '../state/actionState';
+import type { ActionGraphExecutionState } from '../state/actionState';
 
 it('物理查询选择回调但不传播回调失败，不推进回调 Tick，恢复不重复探测', () => {
   const definition: ActionGraphResourceDefinition = {
@@ -59,10 +59,6 @@ it('物理查询选择回调但不传播回调失败，不推进回调 Tick，�
     evaluate: unexpected,
     bindOperation: action =>
       new (class extends CombatStep {
-        override get executionData() {
-          return { kind: 'stateless' as const };
-        }
-        override bindExecutionData() {}
         execute() {
           this.tryExecute();
         }
@@ -78,17 +74,17 @@ it('物理查询选择回调但不传播回调失败，不推进回调 Tick，�
   const make = (state?: ActionGraphExecutionState) =>
     new ActionGraphExecution(entry.graph, entry.entry, 'physics', host, state, entry.callSite);
   const first = make();
-  expect(first.tryExecute({})).toBe(true);
+  expect(first.tryExecute()).toBe(true);
   expect(calls).toEqual(['physicsCast', 'hit', 'after']);
   calls.length = 0;
   const restored = make(structuredClone(first.runtimeState));
   expect(calls).toEqual([]);
-  restored.tick(1 / 30, {});
+  restored.tick(1 / 30);
   expect(calls).not.toContain('tick:hit');
   calls.length = 0;
   hit = false;
-  restored.reset({});
-  restored.tryExecute({});
+  restored.reset();
+  restored.tryExecute();
   expect(calls).toEqual(['physicsCast', 'miss', 'after']);
 });
 
@@ -178,12 +174,6 @@ it('按消费点执行，短路不执行后续输入，恢复保留独立 once �
     },
     bindOperation: () =>
       new (class extends CombatStep {
-        override get executionData() {
-          return { kind: 'stateless' as const };
-        }
-        override bindExecutionData(data: ActionStepData | null) {
-          expect(data?.kind).toBe('stateless');
-        }
         execute() {
           calls.push('effect');
         }
@@ -191,7 +181,7 @@ it('按消费点执行，短路不执行后续输入，恢复保留独立 once �
   };
   const make = (state?: ActionGraphExecutionState) =>
     new ActionGraphExecution(entry.graph, entry.entry, 'test', host, state, entry.callSite);
-  expect(new ActionGraphExecution(skipped.graph, skipped.entry, 'skip', host).tryExecute({})).toBe(
+  expect(new ActionGraphExecution(skipped.graph, skipped.entry, 'skip', host).tryExecute()).toBe(
     false,
   );
   expect(calls).toEqual([]);
@@ -201,7 +191,7 @@ it('按消费点执行，短路不执行后续输入，恢复保留独立 once �
   ]);
   observed.length = 0;
   const first = make();
-  expect(first.tryExecute({})).toBe(true);
+  expect(first.tryExecute()).toBe(true);
   expect(calls).toEqual(['effect', 'effect', 'effect']);
   expect(observed).toEqual([
     { kind: 'checkActionResult', result: true },
@@ -211,10 +201,10 @@ it('按消费点执行，短路不执行后续输入，恢复保留独立 once �
   ]);
   const restored = make(structuredClone(first.runtimeState));
   expect(calls).toHaveLength(3);
-  restored.reset({ resetReason: 'afterInstant' });
-  restored.executeInstant({});
+  restored.reset('afterInstant');
+  restored.executeInstant();
   expect(calls).toHaveLength(3);
-  restored.reset({});
-  restored.tryExecute({});
+  restored.reset();
+  restored.tryExecute();
   expect(calls).toHaveLength(6);
 });

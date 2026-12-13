@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { chainEntry } from '../../../test/compiledGraphEntry';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { createModifierConditionRuntime } from '../actions/modifierConditionRuntime';
@@ -100,19 +101,24 @@ describe('poise modifiers', () => {
                   },
                 ),
                 new CombatActionSequenceRuntime(
-                  new OperatorControlConditionExecutor({
-                    isOperatorControlled: () => controlled,
-                    queryTargets: () => [
-                      { kind: 'spatialPoint', pointId: 1 },
-                      { kind: 'operator', operatorId: 'caster' },
-                    ],
-                    delegate: new EventContextConditionExecutor({
+                  testCombatOperations(
+                    {
+                      control: new OperatorControlConditionExecutor({
+                        isOperatorControlled: () => controlled,
+                        queryTargets: () => [
+                          { kind: 'spatialPoint', pointId: 1 },
+                          { kind: 'operator', operatorId: 'caster' },
+                        ],
+                      }),
+                      events: new EventContextConditionExecutor(),
+                    },
+                    {
                       execute: () => true,
                       evaluate: () => {
                         throw new Error('unexpected condition');
                       },
-                    }),
-                  }),
+                    },
+                  ),
                   { blackboard: buff.blackboard },
                 ),
                 input => ({

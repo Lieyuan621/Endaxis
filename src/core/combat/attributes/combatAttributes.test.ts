@@ -75,11 +75,15 @@ describe('CombatAttributeSet', () => {
     const modifier = addModifier(source, 'multiplier', 0.5, ATTRIBUTE_MODIFIER_SOURCES.buff);
     cloneCombatAttributes(source.runtimeState, target.runtimeState);
     expect(target.get('attack')).toBe(150);
-    expect(target.runtimeState.modifiers).toEqual([modifier]);
-    expect(target.runtimeState.modifiers[0]).toBe(modifier);
+    expect(target.runtimeState.modifiersByAttribute.get('attack')).toEqual([modifier]);
+    expect(target.runtimeState.modifiersByAttribute.get('attack')![0]).toBe(modifier);
     const restored = structuredClone({ source: source.runtimeState, target: target.runtimeState });
-    expect(restored.source.modifiers[0]).toBe(restored.target.modifiers[0]);
-    expect(restored.source.modifiers).not.toBe(restored.target.modifiers);
+    expect(restored.source.modifiersByAttribute.get('attack')![0]).toBe(
+      restored.target.modifiersByAttribute.get('attack')![0],
+    );
+    expect(restored.source.modifiersByAttribute.get('attack')).not.toBe(
+      restored.target.modifiersByAttribute.get('attack'),
+    );
     source.removeModifier(modifier);
     source.setRawValue('attack', 200);
     addModifier(source, 'addition', 10, ATTRIBUTE_MODIFIER_SOURCES.buff);
@@ -194,6 +198,10 @@ describe('CombatAttributeSet', () => {
     const instant = addModifier(attributes, 'addition', 30, ATTRIBUTE_MODIFIER_SOURCES.instant);
     attributes.addModifier(persistent);
 
+    const copy = new CombatAttributeSet<Attribute>();
+    cloneCombatAttributes(attributes.runtimeState, copy.runtimeState);
+    copy.clearInstantModifiers();
+    expect(copy.get('attack')).toBe(120);
     expect(attributes.modifierCount).toBe(2);
     expect(attributes.get('attack')).toBe(150);
     attributes.clearInstantModifiers();

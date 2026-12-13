@@ -1,15 +1,10 @@
-import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
+import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
+import type { CompiledTargetQuery, CompiledStringInput } from '../../compiler/compiledGraphData';
 
 import { stringInputExpression } from '../../compiler/compiledGraphData';
-import type { CompiledStringInput, CompiledCondition } from '../../compiler/compiledGraphData.ts';
-
-import type {
-  ResolvedCombatOperationStep,
-  ResolvedCombatStepForKind,
-} from '../../compiler/combatProgram';
 
 import type { CombatSkillCastInfo } from '../state/foundationState';
-import type { CombatOperationContext, CombatOperationExecutor } from './skillRuntime';
+import type { CombatOperationContext } from './skillRuntime';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
 import {
@@ -38,14 +33,13 @@ export interface SkillCastOperationExecutorDependencies {
     caster?: RuntimeTargetRef,
     context?: CombatOperationContext,
   ) => void;
-  readonly delegate: CombatOperationExecutor;
 }
 
 /** 对应 AbilitySystem.m_postSkillTryCastRequest：同步动作只覆盖写单槽请求。 */
-export class SkillCastOperationExecutor implements CombatOperationExecutor {
+export class SkillCastOperationExecutor {
   constructor(readonly dependencies: SkillCastOperationExecutorDependencies) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
+  execute(step: OperationFor<'skillCasts'>, context?: CombatOperationContext): boolean {
     if (step.kind === 'interruptCurrentSkill') {
       const { queryTargets, interruptCurrentSkill } = this.dependencies;
       if (!queryTargets || !interruptCurrentSkill || !context)
@@ -54,19 +48,7 @@ export class SkillCastOperationExecutor implements CombatOperationExecutor {
       if (target !== undefined) interruptCurrentSkill(target);
       return true;
     }
-    if (step.kind !== 'castSkillDuringAction') {
-      return this.dependencies.delegate.execute(step, context);
-    }
     return this.#request(step, context);
-  }
-
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind === 'castSkillDuringAction' || step.kind === 'interruptCurrentSkill') return;
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return this.dependencies.delegate.evaluate(condition, context);
   }
 
   #request(step: CastStep, context: CombatOperationContext | undefined): boolean {

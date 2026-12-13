@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { CustomAbilityEventOperationExecutor } from './customAbilityEventOperationExecutor';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 
 describe('CustomAbilityEventOperationExecutor', () => {
   it('snapshots receivers before synchronous callbacks and skips source lookup for an empty group', () => {
@@ -21,7 +20,6 @@ describe('CustomAbilityEventOperationExecutor', () => {
       sourceId: 'si',
       queryTargets,
       emit,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step = {
       kind: 'triggerCustomAbilityEvent' as const,
@@ -57,14 +55,9 @@ describe('CustomAbilityEventOperationExecutor', () => {
 
   it('publishes the strict caster-to-caster payload synchronously', () => {
     const emit = vi.fn();
-    const delegate: CombatOperationExecutor = {
-      execute: () => false,
-      evaluate: () => false,
-    };
     const executor = new CustomAbilityEventOperationExecutor({
       sourceId: 'liino',
       emit,
-      delegate,
     });
 
     expect(
@@ -93,7 +86,6 @@ describe('CustomAbilityEventOperationExecutor', () => {
     const executor = new CustomAbilityEventOperationExecutor({
       sourceId: 'arcane',
       emit,
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     expect(

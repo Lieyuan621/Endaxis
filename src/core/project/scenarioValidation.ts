@@ -271,15 +271,18 @@ export function validateBattle(value: unknown, path: string, issues: ValidationI
     if (!isObject(value.simulationRange)) {
       issues.push({ path: rangePath, message: 'expected an object' });
     } else {
-      if (value.simulationRange.startFrame !== undefined) {
-        requireNonNegativeInteger(
-          value.simulationRange.startFrame,
-          `${rangePath}.startFrame`,
-          issues,
-        );
-      }
-      if (value.simulationRange.endFrame !== undefined) {
-        requireNonNegativeInteger(value.simulationRange.endFrame, `${rangePath}.endFrame`, issues);
+      for (const field of ['startFrame', 'endFrame'] as const) {
+        const frame = value.simulationRange[field];
+        if (frame === undefined) continue;
+        const framePath = `${rangePath}.${field}`;
+        requireNonNegativeInteger(frame, framePath, issues);
+        if (
+          typeof frame === 'number' &&
+          typeof value.durationFrames === 'number' &&
+          frame > value.durationFrames
+        ) {
+          issues.push({ path: framePath, message: 'must not exceed battle duration' });
+        }
       }
       if (
         typeof value.simulationRange.startFrame === 'number' &&
@@ -308,7 +311,6 @@ export function validateBattle(value: unknown, path: string, issues: ValidationI
       });
     }
   }
-
 }
 
 export function validateGlobalConfig(

@@ -1,37 +1,48 @@
 import { expect, it } from 'vitest';
-import { createEmptyScenario } from '../../../core/project/createProject';
-import { copyEnemyTrack, instantiateEnemyTrack } from './enemyTrackClipboard';
+import { createEmptyProject } from '../../../core/project/createProject';
+import { firstScenarioEnemy, levelEnemies } from '../../../core/project/level';
+import { enemyTargetInputs } from '../../../core/project/scenarioMarkers';
+import {
+  parseProjectDocument,
+  serializeProjectDocument,
+} from '../../../core/project/serialization';
+import { createProjectDocumentIdAllocator } from '../projectDocumentIdAllocator';
+import { copyEnemyTrack, pasteEnemyTrack } from './enemyTrackClipboard';
 
-it('复制保留配置和绝对时间，多次粘贴重建敌人及其标记身份且不修改原件', () => {
-  const scenario = createEmptyScenario('scenario:test', 'test');
-  if (scenario.level.kind !== 'singleEnemy') throw new Error('expected single enemy');
-  const enemy = scenario.level.enemy;
+it('跨方案粘贴保留绝对时间，重复粘贴不覆盖已有主目标，保存后能重新载入', () => {
+  const project = createEmptyProject({ createdWith: 'test' });
+  const scenario = project.scenarios[0]!;
+  const enemy = firstScenarioEnemy(scenario);
   enemy.enemy.lifecycle = {
-    spawnFrame: 30,
+    spawnFrame: -10,
     presenceChanges: [{ id: 'presence:original', frame: 60, present: false }],
     deathFrame: 90,
   };
-  const clipboard = copyEnemyTrack(enemy, [
-    { id: 'target:original', frame: 45, targetId: enemy.id },
-    { id: 'target:other', frame: 50, targetId: 'another' },
+  scenario.battle.prepFrames = 10;
+  scenario.markers = [-5, 45].map(frame => ({
+    kind: 'enemyTargetSwitch',
+    id: 'switch:' + frame,
+    frame,
+    enemyId: enemy.id,
+  }));
+  const clipboard = copyEnemyTrack(scenario, enemy);
+  const ids = createProjectDocumentIdAllocator(() => project);
+  const target = { ...scenario, markers: [], battle: { ...scenario.battle, prepFrames: 0 } };
+  const first = pasteEnemyTrack(target, clipboard, ids.batch())!;
+  expect(first.skipped).toBe(1);
+  const second = pasteEnemyTrack(first.scenario, clipboard, ids.batch(), first.enemyId)!;
+  expect(second.skipped).toBe(2);
+  project.scenarios[0] = second.scenario;
+  const restored = parseProjectDocument(serializeProjectDocument(project));
+  if (!restored.ok) throw new Error('invalid project');
+  const result = restored.value.scenarios[0]!;
+  expect(enemyTargetInputs(result)).toEqual([
+    { id: expect.any(String), frame: 45, targetId: first.enemyId },
   ]);
-  let sequence = 0;
-  const ids = { allocate: (kind: string) => `${kind}:${++sequence}` };
-  const first = instantiateEnemyTrack(clipboard, ids);
-  const second = instantiateEnemyTrack(clipboard, ids);
-  expect(first.enemy.enemy).toEqual({
-    ...enemy.enemy,
-    lifecycle: {
-      ...enemy.enemy.lifecycle,
-      presenceChanges: [{ id: 'enemyPresence:2', frame: 60, present: false }],
-    },
-  });
-  expect(first.switches).toEqual([{ id: 'enemyTarget:3', frame: 45, targetId: first.enemy.id }]);
-  expect(second.enemy.id).not.toBe(first.enemy.id);
-  expect(second.enemy.enemy.lifecycle!.presenceChanges[0]!.id).not.toBe(
-    first.enemy.enemy.lifecycle!.presenceChanges[0]!.id,
-  );
-  first.enemy.enemy.lifecycle!.spawnFrame = 100;
-  expect(clipboard.enemy.enemy.lifecycle!.spawnFrame).toBe(30);
-  expect(enemy.enemy.lifecycle.presenceChanges[0]!.id).toBe('presence:original');
+  const copies = levelEnemies(result.level);
+  expect(copies.map(c => c.id)).toEqual([enemy.id, second.enemyId, first.enemyId]);
+  expect(new Set(copies.map(c => c.enemy.lifecycle?.presenceChanges[0]?.id)).size).toBe(3);
+  expect(copies[2]?.enemy.lifecycle?.spawnFrame).toBe(-10);
+  expect(clipboard.enemy).toEqual(enemy);
+  expect(clipboard.targetFrames).toEqual([-5, 45]);
 });

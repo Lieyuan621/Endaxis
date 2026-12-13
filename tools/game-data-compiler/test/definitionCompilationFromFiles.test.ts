@@ -1,4 +1,3 @@
-import { equipmentFixture } from './sourceFixtures.ts';
 /**
  * 用少量真实形状的原始文件验证装备与危机合约的独立编译入口。
  * 渲染函数被设为直接报错，确保这些入口只提供同批编译结果，且保留原来的来源阻断。
@@ -7,7 +6,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { activeSkillFixture, buffFixture as createBuffFixture } from './sourceFixtures.ts';
+import {
+  activeSkillFixture,
+  buffFixture as createBuffFixture,
+  equipmentFixture,
+} from './sourceFixtures.ts';
+import { readEquipmentEffects } from '../scripts/readEquipmentEffects.ts';
 
 const { forbiddenRender } = vi.hoisted(() => ({
   forbiddenRender: vi.fn(() => {
@@ -65,6 +69,27 @@ afterEach(() => {
 });
 
 describe('从原始文件独立编译定义', () => {
+  it('按原生 ID 和文件名独立关联同一来源，拒绝重复 ID 及扫描后改写', () => {
+    const { skills: skillData, buffs: buffData } = setup();
+    const input = { skillData, buffData };
+    const file = path.join(skillData, 'slot.json');
+    const original = { skillId: 'passive', level: 1 };
+    writeJson(file, original);
+    const first = readEquipmentEffects(input);
+    expect(first.gearSets.skillData.slot).toBe(first.weapons.skillData.passive);
+    expect(first.gearSets.skillData.slot).toEqual(original);
+    expect(first.weapons.skillData.slot).toBeUndefined();
+    const second = readEquipmentEffects(input);
+    writeJson(file, { ...original, level: 2 });
+    expect(() => second.weapons.skillData.passive).toThrow('source changed');
+    expect(readEquipmentEffects(input).weapons.skillData.passive).toEqual({
+      ...original,
+      level: 2,
+    });
+    writeJson(path.join(skillData, 'other.json'), original);
+    expect(() => readEquipmentEffects(input)).toThrow('duplicate identity');
+  });
+
   it('单件装备只返回原批次，并在渲染前保留阻断检查', async () => {
     const { root, tables } = setup();
     writeJson(path.join(tables, 'EquipTable.json'), {

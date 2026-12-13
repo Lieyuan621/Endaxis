@@ -1,5 +1,5 @@
 import type { GameplayTagQueryDefinition } from './gameplayTags.ts';
-import type { ProjectileLaunchSchedule } from './projectileSchedule.ts';
+import type { ProjectileLaunchSchedule, ProjectileCallbackEvent } from './projectileSchedule.ts';
 import type { CombatFaction } from './primitives.ts';
 import type { ActionEntitySelection, ActionTargetQuery, BuffLookupQuery } from './conditions.ts';
 import type { NativeSkillType } from './skills.ts';
@@ -1392,7 +1392,7 @@ export interface CombatStepParameters {
     projectileId: string;
     /** 发射时解析的碰撞白名单；空间点不具备可命中的实体身份。 */
     onlyHitTargets?: ActionTargetQuery;
-    /** 每个目标各发射一枚；count 用于已折算为数量的零空间目标。省略时发射一枚。 */
+    /** 每个逻辑目标各发射一枚。省略时发射一枚。 */
     targets?: { kind: 'context'; contextKey: string };
     /** 发射点集合；先遍历发射点，再逐目标发射。省略时使用单个已证明的发射点。 */
     emitters?: { kind: 'context'; contextKey: string };
@@ -1406,8 +1406,9 @@ export interface CombatStepParameters {
     syncTimeScale?: boolean;
     /** 结束后的回收等待，取所有启用回调的最大技能时长。 */
     recycleDelaySeconds?: number;
-    /** 到达时绑定的角色目标；省略时使用资源的碰撞阵营。 */
+    /** 发射时载入的投射物实体黑板初值。 */
     entityInitialValues?: Readonly<Record<string, number>>;
+    /** 显式目标或碰撞筛选；未指定角色时按该次命中事件选取目标。 */
     hit?: {
       target?: 'controlledOperator' | 'allOperators' | 'currentTarget';
       hitTagFilter?: { tagQueryType: GameplayTagQueryType; tags: readonly GameplayTag[] };
@@ -1732,7 +1733,7 @@ type CombatStepNode<K extends CombatStepKind> = {
                         ? {
                             /** 每项都是完整的原生回调技能，不并入发射技能的时间轴。 */
                             callbacks: readonly {
-                              event: 'launch' | 'hit' | 'block' | 'reach' | 'finish';
+                              event: ProjectileCallbackEvent;
                               /** 内嵌首次定义；递归调用按 ID 引用外层回调技能，运行实例仍各自独立。 */
                               skill:
                                 AbilityEntityChildSkillDefinition | { readonly $skill: string };

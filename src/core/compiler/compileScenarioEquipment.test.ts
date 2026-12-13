@@ -1,3 +1,4 @@
+import { createTestTrack } from '../project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { actionSteps } from '../../test/actionProgramMatchers';
 import { perlica } from '../../data/operators/perlica.generated';
@@ -65,7 +66,10 @@ const gearSet: GearSetDefinition = {
         init: {
           action: {
             kind: 'applyBuff',
-            parameters: { buffs: [{ buffId: 'buff.test-set' }], targets: { kind: 'fixed', target: 'caster' } },
+            parameters: {
+              buffs: [{ buffId: 'buff.test-set' }],
+              targets: { kind: 'fixed', target: 'caster' },
+            },
           },
           next: null,
         },
@@ -77,17 +81,7 @@ const gearSet: GearSetDefinition = {
 
 function scenario() {
   const value = createEmptyScenario('scenario:equipment', '装备编译样本');
-  value.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
+  value.tracks[0] = createTestTrack('track:0', perlica.slug, {
     weapon: {
       weaponSlug: weapon.slug,
       level: 90,
@@ -101,9 +95,7 @@ function scenario() {
       accessory1: { gearSlug: accessory.slug, artificingLevels: [1] },
       accessory2: null,
     },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
   return value;
 }
 

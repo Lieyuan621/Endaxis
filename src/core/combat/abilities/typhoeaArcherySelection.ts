@@ -1,5 +1,5 @@
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
-import { sameRuntimeTarget } from './runtimeTargetContext';
+import { includesRuntimeTarget } from './runtimeTargetContext';
 
 import {
   createTyphoeaArcheryState,
@@ -16,18 +16,18 @@ export function reconcileTyphoeaArcherySelection(
 ): { added: RuntimeTargetRef[]; removed: RuntimeTargetRef[] } {
   if (!Number.isSafeInteger(targetCount) || targetCount < 0)
     throw new Error(`invalid archery target count ${targetCount}`);
-  const contains = (targets: readonly RuntimeTargetRef[], target: RuntimeTargetRef) =>
-    targets.some(value => sameRuntimeTarget(value, target));
   const previous = state.selected;
-  const selected = fullPick ? [] : previous.filter(target => contains(candidates, target));
+  const selected = fullPick
+    ? []
+    : previous.filter(target => includesRuntimeTarget(candidates, target));
   for (const candidate of candidates) {
     if (selected.length >= targetCount) break;
-    if (!contains(selected, candidate)) selected.push(candidate);
+    if (!includesRuntimeTarget(selected, candidate)) selected.push(candidate);
   }
   state.selected = selected;
   return {
-    added: selected.filter(target => !contains(previous, target)),
-    removed: previous.filter(target => !contains(selected, target)),
+    added: selected.filter(target => !includesRuntimeTarget(previous, target)),
+    removed: previous.filter(target => !includesRuntimeTarget(selected, target)),
   };
 }
 

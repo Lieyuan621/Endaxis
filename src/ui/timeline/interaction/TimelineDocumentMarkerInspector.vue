@@ -2,6 +2,7 @@
 import TimelineInspectorHeader from './TimelineInspectorHeader.vue';
 /** 循环线、切入标记与模拟区间端点的实例级 Inspector。 */
 import { useI18n } from 'vue-i18n';
+import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import type { TrackIndex } from '../../../core/project/schema';
 import {
@@ -34,7 +35,7 @@ const props = defineProps<{
   /** 已发布模拟中与当前闪避标记对应的实际执行事实；纯文本可直接选择复制。 */
   dodgeDiagnostics?: readonly string[];
   dodgeEffects?: readonly CombatReceiptEntry[];
-  receiptEntries?: readonly CombatReceiptEntry[];
+  origins: CombatObjectOrigins;
   operatorLabel?: (operatorId: string) => string;
   objectIcon?: CombatObjectIconResolver;
   objectName?: CombatObjectOwnName;
@@ -238,9 +239,9 @@ function effectDetail(entry: CombatReceiptEntry): string {
             </div>
             <CombatObjectOriginGraph
               :object-name="objectName"
-              v-if="receiptEntries?.length"
+              v-if="origins.receipt(effect.sequence)"
               :sequence="effect.sequence"
-              :receipt-entries="receiptEntries"
+              :origins="origins"
               :operator-label="operatorLabel"
               :object-icon="objectIcon"
               :action-presentation="actionPresentation"
@@ -265,60 +266,9 @@ function effectDetail(entry: CombatReceiptEntry): string {
   </section>
 </template>
 
+<style scoped src="./timelineMarkerInspector.css"></style>
+
 <style scoped>
-.marker-header {
-  margin: var(--ea-space-3) var(--ea-space-3) 0;
-}
-
-.marker-inspector {
-  height: 100%;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--ea-workbench-panel);
-  color: var(--ea-fg);
-}
-
-.scrollable-content {
-  min-height: 0;
-  overflow: auto;
-  padding-bottom: 12px;
-}
-
-.section-container {
-  position: relative;
-  margin-top: var(--ea-space-3);
-  min-width: 0;
-  padding: 12px;
-  border-bottom: 1px solid var(--ea-border, #353a40);
-}
-
-.attribute-grid {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.attribute-grid__wide {
-  grid-column: 1 / -1;
-}
-
-.form-group {
-  min-width: 0;
-  display: grid;
-  gap: 5px;
-  color: var(--ea-fg-secondary);
-  font-size: 12px;
-}
-
-.field-help {
-  display: block;
-  margin-top: 9px;
-  color: var(--ea-fg-muted);
-  line-height: 1.45;
-}
-
 .dodge-diagnostics {
   display: grid;
   gap: 6px;
@@ -345,13 +295,5 @@ function effectDetail(entry: CombatReceiptEntry): string {
   overflow-wrap: anywhere;
   font-size: 12px;
   user-select: text;
-}
-
-.danger-section {
-  border-bottom: 0;
-}
-
-.delete-button {
-  width: 100%;
 }
 </style>

@@ -1,11 +1,14 @@
-import type { ProjectileCallbackSchedule } from '../../../packages/game-data-contract/src/projectileSchedule.ts';
 import { expect, it } from 'vitest';
 import {
   configuredProjectileSchedule,
   shouldOmitProjectileLaunch,
 } from '../scripts/projectileScheduleDefaults.ts';
 import { projectileSchedulePresets } from '../config/projectileSchedulePresets.ts';
-import { resolveProjectileScheduleConfiguration } from '../src/compiler/abilities/projectileScheduleConfiguration.ts';
+import { projectileSchedules } from '../config/projectileSchedules.ts';
+import {
+  indexProjectileSchedules,
+  resolveProjectileScheduleConfiguration,
+} from '../src/compiler/abilities/projectileScheduleConfiguration.ts';
 
 it('具体发射覆盖优先于预设，Buff 来源同样能使用预设', () => {
   const launch = { projectileId: 'projectile_chr_0027_tangtang_attack1', serverActionIndex: 6 };
@@ -52,26 +55,24 @@ it('落地和超时不重复触发，预设覆盖不到的新增事件明确报�
   );
 });
 
-it('全部手填预设的触发帧有序且不晚于结束帧', () => {
-  for (const [id, preset] of Object.entries(projectileSchedulePresets)) {
-    const eventTypes: ProjectileCallbackSchedule['event'][] = [
-      'launch',
-      'hit',
-      'block',
-      'reach',
-      'finish',
-    ];
-    const events = eventTypes.filter(event => preset.callbacks[event] !== undefined);
-    const schedule = configuredProjectileSchedule(
-      { projectileId: id, serverActionIndex: 0 },
-      'BuffData.fixture.action',
-      events,
-    )!;
-    expect(
-      () => resolveProjectileScheduleConfiguration(new Map([[id, { schedule }]]), id),
-      id,
-    ).not.toThrow();
+it('逐项验证资源预设和发射覆盖，拒绝晚于结束帧或无序的回调', () => {
+  for (const [id, config] of [...Object.entries(projectileSchedulePresets), ...projectileSchedules])
+    expect(() => resolveProjectileScheduleConfiguration(config, id), id).not.toThrow();
+  for (const hit of [[3, 3], [9, 3], [-1], [0.5], [13], [Number.NaN]]) {
+    expect(() =>
+      resolveProjectileScheduleConfiguration({ endFrame: 12, callbacks: { hit } }, 'fixture'),
+    ).toThrow('Invalid projectile trigger frame');
   }
+});
+
+it('同一发射点的两条配置不能互相覆盖', () => {
+  const config = { endFrame: 12, callbacks: { hit: [2, 5], reach: [] } };
+  expect(() =>
+    indexProjectileSchedules([
+      ['skill:17', config],
+      ['skill:17', config],
+    ]),
+  ).toThrow('skill:17');
 });
 
 it('显式裁剪只作用于所列资源的无回调发射，不影响同资源的有效回调', () => {

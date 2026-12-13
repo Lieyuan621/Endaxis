@@ -1,3 +1,4 @@
+import type { ContinuationPlan } from './combatInputRuntime';
 import type { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
 import type { CombatInputExecution } from '../skills/combatInputExecution';
 import type {
@@ -23,11 +24,12 @@ export interface CombatSkillInputPhase extends CombatInputExecution {
     skillProgram?: CombatSkillCastProgram,
   ): boolean;
   canContinue(previous: ScheduledSkillInput): boolean;
-  canPlanContinuation(
+  /** 在提交位置解析临时接续。递归普攻会先执行本次输入的自动主控切换。 */
+  resolveContinuation(
     input: ScheduledSkillInput,
     previous: ScheduledSkillInput,
-    mode: 'continuation' | 'compact',
-  ): boolean;
+    plan: ContinuationPlan,
+  ): string | undefined;
 }
 
 /** 一次提交的玩家输入；用于下一帧或尚未提交的起始帧，不能写入已经完成的帧。 */

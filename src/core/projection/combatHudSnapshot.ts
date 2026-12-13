@@ -103,14 +103,17 @@ export interface CombatHudSnapshot {
   readonly operators: readonly OperatorCombatHudSnapshot[];
 }
 
-export interface CombatHudSnapshotInput {
+interface EnemyCombatHudInput {
   readonly enemyTargetId: string;
   readonly frame: number;
   readonly endFrame: number;
   readonly enemyHealthCurve: EnemyHealthCurve;
   readonly poiseCurve: PoiseCurve;
-  readonly resourceCurves: CombatResourceCurves;
   readonly receiptEntries: readonly CombatReceiptEntry[];
+}
+
+export interface CombatHudSnapshotInput extends EnemyCombatHudInput {
+  readonly resourceCurves: CombatResourceCurves;
   readonly operatorSkillSlots?: readonly CombatHudOperatorSkillSlotsInitial[];
   readonly operatorPassiveUis?: readonly CombatHudOperatorPassiveUiInitial[];
 }
@@ -152,14 +155,16 @@ function numberData(
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function enemyPoiseState(
-  entries: readonly CombatReceiptEntry[],
-  frame: number,
-): EnemyPoiseHudState {
+function enemyPoiseState({
+  receiptEntries,
+  frame,
+  enemyTargetId,
+}: EnemyCombatHudInput): EnemyPoiseHudState {
   let recovering = false;
   let brokenTag = false;
-  for (const entry of entries) {
+  for (const entry of receiptEntries) {
     if (entry.frame > frame) break;
+    if (entry.targetId !== enemyTargetId) continue;
     if (entry.event === 'PoiseApplied') {
       if (booleanData(entry.data, 'brokePoise') === true) recovering = true;
       brokenTag = booleanData(entry.data, 'hasPoiseBrokenTag') ?? brokenTag;
@@ -391,14 +396,30 @@ function passiveUiSnapshotsAtFrame(
   return result;
 }
 
-/** 在现实时间轴帧上采样一次只读 HUD 快照。 */
-export function projectCombatHudSnapshot(input: CombatHudSnapshotInput): CombatHudSnapshot {
+/** 敌人监控只需要目标的生命与失衡，无需重建全队技能槽和被动状态。 */
+export function projectEnemyCombatHudSnapshot(input: EnemyCombatHudInput): EnemyCombatHudSnapshot {
   if (!Number.isInteger(input.frame)) {
     throw new RangeError('HUD snapshot frame must be an integer');
   }
   if (!Number.isInteger(input.endFrame) || input.endFrame < input.frame) {
     throw new RangeError('HUD snapshot endFrame must be an integer not before frame');
   }
+  const { enemyHealthCurve, poiseCurve, frame } = input;
+  return {
+    health: gauge(enemyHealthCurve.points, enemyHealthCurve.maxValue, frame),
+    poise:
+      poiseCurve.maxValue <= 0
+        ? null
+        : {
+            ...gauge(poiseCurve.points, poiseMaximumAt(poiseCurve, frame), frame),
+            state: enemyPoiseState(input),
+          },
+  };
+}
+
+/** 在现实时间轴帧上采样一次只读 HUD 快照。 */
+export function projectCombatHudSnapshot(input: CombatHudSnapshotInput): CombatHudSnapshot {
+  const enemy = projectEnemyCombatHudSnapshot(input);
   const activeSkills = activeSkillsAtFrame(input.receiptEntries, input.frame);
   const skillSlots = skillSlotsAtFrame(
     input.receiptEntries,
@@ -415,23 +436,7 @@ export function projectCombatHudSnapshot(input: CombatHudSnapshotInput): CombatH
   return {
     frame: input.frame,
     sp: gauge(input.resourceCurves.sp.points, input.resourceCurves.sp.maxValue, input.frame),
-    enemy: {
-      health: gauge(input.enemyHealthCurve.points, input.enemyHealthCurve.maxValue, input.frame),
-      poise:
-        input.poiseCurve.maxValue <= 0
-          ? null
-          : {
-              ...gauge(
-                input.poiseCurve.points,
-                poiseMaximumAt(input.poiseCurve, input.frame),
-                input.frame,
-              ),
-              state: enemyPoiseState(
-                input.receiptEntries.filter(entry => entry.targetId === input.enemyTargetId),
-                input.frame,
-              ),
-            },
-    },
+    enemy,
     operators: input.resourceCurves.ultimateEnergy.map(curve =>
       operatorSnapshot(
         curve,

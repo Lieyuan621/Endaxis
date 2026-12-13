@@ -1,5 +1,6 @@
+import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
+import type { ScenarioBuildAttributes } from '../editor/scenarioBuildAttributes';
 import type { ScenarioDocument } from '../../core/project/schema';
-
 import type { RecursiveSkillChain } from './recursiveSkillChain';
 import type {
   ScenarioSimulationRun,
@@ -7,11 +8,11 @@ import type {
 } from './scenarioSimulationService';
 import type {
   SimulationWorkerRequest,
-  SimulationWorkerResponse,
+  SimulationWorkerMessage,
   SimulationPlan,
   RecordingReplayRequest,
 } from './scenarioSimulationWorkerProtocol';
-import type { RecordedPlayerActions } from './replayBattleInputRecording';
+import type { RecordedPlayerActions } from './recordedPlayerActions';
 import { fromSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
 import {
   scenarioSimulationGameDataSelectionKey,
@@ -20,6 +21,8 @@ import {
 
 type Pending = {
   request: SimulationWorkerRequest;
+  receiptBase?: CombatReceiptView;
+  signal: AbortSignal | undefined;
   resolve(value: ScenarioSimulationRun | SimulationPlan | RecordedPlayerActions): void;
   reject(reason: Error): void;
   cleanup(): void;
@@ -63,29 +66,68 @@ export class WorkerScenarioSimulationService {
   private sequence = 0;
   private revision = 0;
   private sentGameDataKey: string | undefined;
+  private preview?: { id: number; history: WeakRef<CombatReceiptView> };
   private disposed = false;
   private subscribers = new Set<ScenarioSimulationPerformanceSubscriber>();
   constructor(
-    private worker: Worker,
-    private captureGameData: (scenario: ScenarioDocument) => ScenarioSimulationGameData,
+    private readonly worker: Worker,
+    private readonly captureGameData: (scenario: ScenarioDocument) => ScenarioSimulationGameData,
+    private readonly buildPreview?: {
+      needsUpdate(scenario: ScenarioDocument): boolean;
+      publish(scenario: ScenarioDocument, attributes: ScenarioBuildAttributes): void;
+      clear(): void;
+    },
   ) {
-    worker.onmessage = (event: MessageEvent<SimulationWorkerResponse>) => {
+    worker.onmessage = (event: MessageEvent<SimulationWorkerMessage>) => {
       const response = event.data;
       const current = this.active;
-      if (!current || current.request.id !== response.id) return;
-      this.active = undefined;
-      current.cleanup();
-      for (const sample of response.samples)
-        for (const listener of this.subscribers) listener(sample);
-      if (current.request.revision !== this.revision) current.reject(abort());
-      else if (response.ok)
-        current.resolve(
-          'recordedActions' in response
-            ? response.recordedActions
-            : fromSimulationWorkerResult(response.result),
-        );
-      else current.reject(new Error(response.message));
-      this.pump();
+      if (!current) return;
+      if (!Number.isSafeInteger(response?.id)) {
+        this.sentGameDataKey = undefined;
+        current.reject(new Error('Invalid simulation worker response'));
+        this.finish(current);
+        return;
+      }
+      if (response.id !== current.request.id) return;
+      const obsolete = () =>
+        this.disposed || current.signal?.aborted || current.request.revision !== this.revision;
+      // 开场属性可以先显示，同一请求仍在后台计算排轴。
+      if ('buildAttributes' in response) {
+        if (!obsolete())
+          this.buildPreview?.publish(current.request.scenario, response.buildAttributes);
+        return;
+      }
+      try {
+        if (!response.ok) this.sentGameDataKey = undefined;
+        // 订阅者可以同步切换方案，旧请求随即失效。
+        for (const sample of response.samples) {
+          for (const listener of this.subscribers) {
+            if (obsolete()) return current.reject(abort());
+            listener(sample);
+          }
+        }
+        if (obsolete()) return current.reject(abort());
+        if (!response.ok) current.reject(new Error(response.message));
+        else if ('recordedActions' in response) current.resolve(response.recordedActions);
+        else {
+          const length = response.receiptPrefix ?? 0;
+          const prefix =
+            length !== 0 && current.receiptBase
+              ? { source: current.receiptBase, length }
+              : undefined;
+          if (length !== 0 && !prefix) throw new Error('Missing simulation receipt prefix');
+          const result = fromSimulationWorkerResult(response.result, prefix);
+          if ('receiptHistory' in result && typeof WeakRef === 'function') {
+            this.preview = { id: response.id, history: new WeakRef(result.receiptHistory) };
+          }
+          current.resolve(result);
+        }
+      } catch (error) {
+        current.reject(error instanceof Error ? error : new Error(String(error)));
+      } finally {
+        // 单次结果损坏也必须让最新的待算请求继续。
+        this.finish(current);
+      }
     };
     worker.onerror = event => this.fail(new Error(event.message || '后台模拟线程失败'));
     worker.onmessageerror = () => this.fail(new Error('后台模拟结果无法反序列化'));
@@ -99,9 +141,11 @@ export class WorkerScenarioSimulationService {
     endFrame: number,
     signal?: AbortSignal,
   ): Promise<ScenarioSimulationRun> {
-    return this.enqueue(scenario, endFrame, signal) as Promise<ScenarioSimulationRun>;
+    // 普通预览只读取已排好的动作，原始录制不参与模拟。
+    const { inputRecording: _recording, ...inputs } = scenario;
+    return this.enqueue(inputs, endFrame, signal) as Promise<ScenarioSimulationRun>;
   }
-  planSkillChain(
+  async planSkillChain(
     scenario: ScenarioDocument,
     castIds: readonly string[],
     endFrame: number,
@@ -109,9 +153,13 @@ export class WorkerScenarioSimulationService {
     mode: 'continuation' | 'compact' = 'continuation',
     extension?: RecursiveSkillChain,
   ): Promise<SimulationPlan> {
-    return this.enqueue(scenario, endFrame, signal, {
+    const { inputRecording, ...inputs } = scenario;
+    const result = (await this.enqueue(inputs, endFrame, signal, {
       plan: { castIds, mode, ...(extension ? { extension } : {}) },
-    }) as Promise<SimulationPlan>;
+    })) as SimulationPlan;
+    if (inputRecording && result.scenario)
+      return { ...result, scenario: { ...result.scenario, inputRecording } };
+    return result;
   }
   inferRecordedActions(
     scenario: ScenarioDocument,
@@ -126,6 +174,8 @@ export class WorkerScenarioSimulationService {
   }
   clearCache() {
     this.revision++;
+    this.preview = undefined;
+    this.buildPreview?.clear();
     if (this.pending) {
       this.pending.cleanup();
       this.pending.reject(abort());
@@ -158,6 +208,7 @@ export class WorkerScenarioSimulationService {
         this.pending?.cleanup();
         this.pending?.reject(abort());
         const task: Pending = {
+          signal,
           request: {
             id: ++this.sequence,
             revision: this.revision,
@@ -180,30 +231,51 @@ export class WorkerScenarioSimulationService {
       },
     );
   }
+  private finish(task: Pending) {
+    this.active = undefined;
+    task.cleanup();
+    this.pump();
+  }
   private pump() {
     if (this.active || !this.pending || this.disposed) return;
     const task = this.pending;
     this.pending = undefined;
     this.active = task;
     try {
-      // 场景和定义是纯数据；发送前去掉 Vue 代理，定义集合未变化时由 Worker 复用。
+      // 定义集合未变化时由 Worker 复用。
       const selectionKey = scenarioSimulationGameDataSelectionKey(task.request.scenario);
       const gameDataKey = `${this.revision}\u001e${selectionKey}`;
       const gameData =
         this.sentGameDataKey === gameDataKey
           ? undefined
           : this.captureGameData(task.request.scenario);
+      const previewBuild =
+        !task.request.plan &&
+        !task.request.replay &&
+        this.buildPreview?.needsUpdate(task.request.scenario);
+      // 主线程只在当前请求期间持有接续所需的历史，界面释放后直接取全量。
+      const previous =
+        gameData === undefined && !task.request.plan && !task.request.replay
+          ? this.preview
+          : undefined;
+      task.receiptBase = previous?.history.deref();
       const request = {
         ...task.request,
+        ...(task.receiptBase ? { receiptBaseId: previous?.id } : {}),
+        ...(previewBuild ? { previewBuild } : {}),
         ...(gameData === undefined ? {} : { gameData }),
       };
-      this.worker.postMessage(transferableData(request));
+      try {
+        this.worker.postMessage(request);
+      } catch (error) {
+        // postMessage 已做结构化克隆，只有含代理的数据才需要额外遍历。
+        if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error;
+        this.worker.postMessage(transferableData(request));
+      }
       this.sentGameDataKey = gameDataKey;
     } catch (error) {
-      this.active = undefined;
-      task.cleanup();
       task.reject(error instanceof Error ? error : new Error(String(error)));
-      this.pump();
+      this.finish(task);
     }
   }
 }

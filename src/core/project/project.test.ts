@@ -1,3 +1,4 @@
+import { createTestTrack } from './fixtures/track';
 import { operatorOwner } from './scenarioMarkers';
 import { firstScenarioEnemy, levelEnemies } from './level';
 import { skillFixture } from '../../test/skillFixture';
@@ -109,22 +110,7 @@ it('旧存档的敌人 edited 字段不参与校验，新存档不再生成该�
 });
 
 function createTrack(): TrackDocument {
-  return {
-    id: 'track:0',
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: {},
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  return createTestTrack('track:0', 'perlica', { operator: { skillLevels: {} } });
 }
 
 it('独立技能图的自定义覆盖按自身节点校验，保存时不展开动作树', () => {
@@ -393,6 +379,8 @@ describe('current project document', () => {
     scenario.tracks[0] = createTrack();
 
     const malformed = JSON.parse(JSON.stringify(project));
+    malformed.scenarios[0].battle.durationFrames = 900;
+    malformed.scenarios[0].battle.simulationRange = { endFrame: 901 };
     malformed.scenarios[0].tracks[0].operator.promoted = 'yes';
     malformed.scenarios[0].level.enemy.enemy.rank = 'advanced';
     malformed.scenarios[0].level.enemy.enemy.editable.finisherMultiplier = 'one';
@@ -422,6 +410,10 @@ describe('current project document', () => {
     if (!result.ok) {
       expect(result.issues).toEqual(
         expect.arrayContaining([
+          {
+            path: '$.scenarios[0].battle.simulationRange.endFrame',
+            message: 'must not exceed battle duration',
+          },
           {
             path: '$.scenarios[0].tracks[0].operator.promoted',
             message: 'expected a boolean',

@@ -3404,7 +3404,7 @@ describe('主动技能正式时间轴投影', () => {
     const callback = runtime.createSequence(
       compileGraphSequence(retained.onEnd, result.actionGraph!),
     );
-    expect(callback.executeInstant({})).toBe(false);
+    expect(callback.executeInstant()).toBe(false);
     expect(order).toEqual(['finishOwner', 'check']);
   });
 });

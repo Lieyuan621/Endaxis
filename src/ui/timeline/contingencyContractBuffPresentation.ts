@@ -1,15 +1,11 @@
 import type { MechanicSelectionDocument } from '../../core/project/schema';
 import { gameLocaleRegistry } from '../../i18n/gameLocaleRegistry';
 import { normalizeLocale } from '../../i18n/elementPlusLocale';
+import { resolveContractInitialVariables } from '../../data/contingencyContract/definitions';
 import {
-  contractDisplayBlackboard,
-  resolveContractInitialVariables,
-} from '../../data/contingencyContract/definitions';
-import {
-  contingencyContractTags,
+  contractTagForMechanic,
   type ContingencyContractTagPresentation,
 } from '../../data/contingencyContract/contingencyContractCatalog';
-import { CONTINGENCY_CONTRACT_MECHANIC_PREFIX } from '../../data/contingencyContract/contingencyContractAdapter';
 
 const MECHANIC_INITIALIZATION_SOURCE_PREFIX = 'upgrade-initialization:mechanic:';
 
@@ -17,7 +13,6 @@ export interface ContingencyContractBuffPresentation {
   readonly selectionId: string;
   readonly tag: ContingencyContractTagPresentation;
 }
-
 /**
  * Resolve a displayed Buff back to the selected native contract tag which applied it.
  *
@@ -40,25 +35,18 @@ export function resolveContingencyContractBuffPresentation(
 
   const selectionId = actionIdentity.slice(0, contributionSeparator);
   const selection = selections.find(candidate => candidate.id === selectionId && candidate.enabled);
-  if (selection?.mechanicId.startsWith(CONTINGENCY_CONTRACT_MECHANIC_PREFIX) !== true) {
-    return undefined;
-  }
-  const tagId = Number(selection.mechanicId.slice(CONTINGENCY_CONTRACT_MECHANIC_PREFIX.length));
-  if (!Number.isInteger(tagId)) return undefined;
-  const tag = contingencyContractTags.find(candidate => candidate.tagId === tagId);
-  return tag === undefined
-    ? undefined
-    : {
-        selectionId,
-        tag: {
-          ...tag,
-          blackboard: contractDisplayBlackboard(
-            tagId,
-            tag.blackboard,
-            resolveContractInitialVariables(tagId, selection.parameters),
-          ),
-        },
-      };
+  if (!selection) return undefined;
+  const tag = contractTagForMechanic(selection.mechanicId);
+  return tag && { selectionId, tag: contractTagWithParameters(tag, selection.parameters) };
+}
+
+export function contractTagWithParameters(
+  tag: ContingencyContractTagPresentation,
+  parameters: MechanicSelectionDocument['parameters'] = {},
+): ContingencyContractTagPresentation {
+  const values = resolveContractInitialVariables(tag.tagId, parameters);
+  if (!Object.keys(values).length) return tag;
+  return { ...tag, blackboard: { ...tag.blackboard, ...values } };
 }
 
 export function localizedContingencyContractTagName(

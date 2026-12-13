@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { tangtang } from '../../../data/operators/tangtang.generated';
@@ -6,22 +7,9 @@ import { createEditorSimulationService } from '../testSupport/editorSimulationSe
 
 it.each([0, 1, 2])('汤汤预先放 %i 次连携后，战技水体分别独立按原生周期结算', async comboCount => {
   let scenario = createEmptyScenario('tangtang-water', '单水体');
-  scenario.tracks[0] = {
-    id: 'tangtang',
-    operator: {
-      operatorSlug: tangtang.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { 0: 2, 1: 2 },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('tangtang', tangtang.slug, {
+    operator: { talentStates: { 0: 2, 1: 2 } },
+  });
   let id = 0;
   for (let combo = 0; combo < comboCount; combo++) {
     scenario = placeSkillGroup({

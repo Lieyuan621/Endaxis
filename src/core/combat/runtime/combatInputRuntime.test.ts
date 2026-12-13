@@ -51,7 +51,9 @@ describe('CombatInputRuntime', () => {
         },
         continuationPlan: {
           castIds: ['x', 'y', 'z'],
-          canContinue: (_input, previous) => clock.frame >= previous.frame + 3,
+          mode: 'continuation',
+          resolve: (input, previous) =>
+            clock.frame >= previous.frame + 3 ? input.skillId : undefined,
         },
         ...(restoredState === undefined ? {} : { restoredState, inputBoundary: clock.frame + 1 }),
       });
@@ -152,7 +154,7 @@ describe('CombatInputRuntime', () => {
           receipt: new CombatReceiptCollector(),
           inputs: chain(),
           tryStartSkill: () => true,
-          continuationPlan: { castIds, canContinue: () => true },
+          continuationPlan: { castIds, mode: 'continuation', resolve: input => input.skillId },
         }),
       ).toThrow(/continuation plan/);
     },
@@ -169,7 +171,11 @@ describe('CombatInputRuntime', () => {
           receipt: new CombatReceiptCollector(),
           inputs,
           tryStartSkill: () => true,
-          continuationPlan: { castIds: ['a', 'b'], canContinue: () => true },
+          continuationPlan: {
+            castIds: ['a', 'b'],
+            mode: 'continuation',
+            resolve: input => input.skillId,
+          },
         }),
       ).toThrow(/continuation plan/);
     }
@@ -181,9 +187,8 @@ describe('CombatInputRuntime', () => {
       const clock = new CombatClock();
       clock.initializeFrame(firstFrame);
       const receipt = new CombatReceiptCollector();
-      const canContinue = vi.fn(
-        (input: ScheduledSkillInput, previous: ScheduledSkillInput) =>
-          input.frame - previous.frame >= 3,
+      const resolve = vi.fn((input: ScheduledSkillInput, previous: ScheduledSkillInput) =>
+        input.frame - previous.frame >= 3 ? input.skillId : undefined,
       );
       const inputs = chain(firstFrame);
       const runtime = createRuntime({
@@ -191,11 +196,11 @@ describe('CombatInputRuntime', () => {
         receipt,
         inputs,
         tryStartSkill: () => true,
-        continuationPlan: { castIds: ['a', 'b', 'c'], canContinue },
+        continuationPlan: { castIds: ['a', 'b', 'c'], mode: 'continuation', resolve },
       });
       runtime.applyCurrentFrame();
       runtime.applyCurrentFrame();
-      expect(canContinue).not.toHaveBeenCalled();
+      expect(resolve).not.toHaveBeenCalled();
       for (let frame = 1; frame <= 6; frame += 1) {
         clock.advanceFrame();
         runtime.applyCurrentFrame();
@@ -209,7 +214,7 @@ describe('CombatInputRuntime', () => {
         ['c', firstFrame + 6],
       ]);
       expect(inputs).toEqual(chain(firstFrame));
-      expect(canContinue.mock.calls.find(([input]) => input.castId === 'c')?.[1].frame).toBe(
+      expect(resolve.mock.calls.find(([input]) => input.castId === 'c')?.[1].frame).toBe(
         firstFrame + 3,
       );
     },
@@ -229,7 +234,11 @@ describe('CombatInputRuntime', () => {
         { frame: 1, operatorId: 'other', skillId: 'other2', castId: 'y' },
         chain()[2]!,
       ],
-      continuationPlan: { castIds: ['a', 'b', 'c'], canContinue: () => true },
+      continuationPlan: {
+        castIds: ['a', 'b', 'c'],
+        mode: 'continuation',
+        resolve: input => input.skillId,
+      },
     });
     runtime.applyCurrentFrame();
     clock.advanceFrame();
@@ -261,7 +270,11 @@ describe('CombatInputRuntime', () => {
         { frame: 1, operatorId: 'operator', skillId: 'authored', castId: 'x' },
         chain()[2]!,
       ],
-      continuationPlan: { castIds: ['a', 'b', 'c'], canContinue: () => true },
+      continuationPlan: {
+        castIds: ['a', 'b', 'c'],
+        mode: 'continuation',
+        resolve: input => input.skillId,
+      },
     });
     runtime.applyCurrentFrame();
     for (let frame = 1; frame <= 4; frame += 1) {
@@ -286,8 +299,8 @@ describe('CombatInputRuntime', () => {
       ],
       continuationPlan: {
         castIds: ['a', 'b', 'c'],
-        ignoreInputFailures: true,
-        canContinue: () => true,
+        mode: 'compact',
+        resolve: input => input.skillId,
       },
     });
     runtime.applyCurrentFrame();
@@ -311,7 +324,11 @@ describe('CombatInputRuntime', () => {
       receipt,
       inputs: chain(),
       tryStartSkill: (_operator, _skill, castId) => castId !== failedCastId,
-      continuationPlan: { castIds: ['a', 'b', 'c'], canContinue: () => true },
+      continuationPlan: {
+        castIds: ['a', 'b', 'c'],
+        mode: 'continuation',
+        resolve: input => input.skillId,
+      },
     });
     runtime.applyCurrentFrame();
     for (let frame = 1; frame <= 4; frame += 1) {
@@ -520,8 +537,8 @@ describe('持久连续组输入', () => {
       },
       continuationPlan: {
         castIds: ['x', 'y'],
-        ignoreInputFailures: true,
-        canContinue: () => clock.frame >= 2,
+        mode: 'compact',
+        resolve: input => (clock.frame >= 2 ? input.skillId : undefined),
       },
     });
     runtime.applyCurrentFrame();

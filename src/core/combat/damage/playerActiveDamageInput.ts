@@ -5,22 +5,12 @@ import type { DamageModifierSide } from '../../../../packages/game-data-contract
  * 有状态伤害上下文进入纯伤害公式前的解析边界。
  * 调用方需先完成事件与 Buff 修正；返回值应视为该命中公式阶段的冻结输入。
  */
+import { usesRawDamageValue, type PlayerActiveDamageInput } from './playerActiveDamage';
 import {
+  DAMAGE_RESISTANCE_ATTRIBUTES,
   usesDamageResistance,
-  usesRawDamageValue,
-  type PlayerActiveDamageInput,
   type ResistibleDamageType,
-} from './playerActiveDamage';
-export type { ResistibleDamageType } from './playerActiveDamage';
-
-export const ENEMY_RESISTANCE_ATTRIBUTES = {
-  physical: 'PhysicalResistance',
-  heat: 'FireResistance',
-  electric: 'PulseResistance',
-  cryo: 'CrystResistance',
-  nature: 'NaturalResistance',
-  ether: 'EtherResistance',
-} as const;
+} from './damageResistance';
 
 /** 目标在一次命中开始时冻结的各类伤害抗性。 */
 export interface DamageResistanceSnapshot {
@@ -95,7 +85,10 @@ export function resolvePlayerActiveDamageInput(
     recordAttribute?.('attacker', 'PhysicalInflictionDamageScalar');
   recordAttribute?.('defender', 'shelterDamageMultiplier');
   if (usesDamageResistance(step.parameters.damageType))
-    recordAttribute?.('defender', ENEMY_RESISTANCE_ATTRIBUTES[step.parameters.damageType]);
+    recordAttribute?.(
+      'defender',
+      DAMAGE_RESISTANCE_ATTRIBUTES[step.parameters.damageType].resistance,
+    );
 
   return {
     finalAttackValue,

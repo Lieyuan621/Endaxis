@@ -14,7 +14,7 @@ import type {
   EnemyWeaknessBreakOption,
 } from '../../../packages/game-data-contract/src/enemies.ts';
 import { compileEnemyWeaknessBreakOptions } from '../src/domains/enemy/weaknessBreakOptions.ts';
-import { imageRefFromPath } from '../src/compiler/publication/imageResources.ts';
+import { imageRefFromPath } from '../../../src/core/game-data/imageCatalog.ts';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

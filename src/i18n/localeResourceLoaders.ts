@@ -7,31 +7,59 @@
 import { normalizeLocale, type SupportedLocale } from './elementPlusLocale';
 
 export type GameTextLocale = 'zh' | 'en';
-export type GameTextFamily =
-  'operators' | 'weapons' | 'gears' | 'enemies' | 'consumables' | 'terms' | 'contingency-contracts';
-export type LocaleTable = Readonly<Record<string, unknown>>;
+export type GameTextFamily = keyof GameTextFamilyTables;
+type Table<T> = Readonly<Record<string, T>>;
+export type LocaleTable = Table<unknown>;
+
+interface NamedEntry {
+  readonly name: string;
+}
+interface DescribedEntry extends NamedEntry {
+  readonly description: string;
+}
+interface CombatSkillText extends DescribedEntry {
+  readonly forms?: Table<Partial<DescribedEntry>>;
+  readonly details?: {
+    readonly levels: readonly number[];
+    readonly rows: readonly { label: string; values: readonly string[]; formKey?: string }[];
+  };
+}
+interface OperatorText extends NamedEntry {
+  readonly forms?: Table<string>;
+  readonly combatSkills?: Table<CombatSkillText>;
+  readonly talents: readonly DescribedEntry[];
+  readonly potentials: readonly DescribedEntry[];
+}
+type WeaponText = NamedEntry &
+  Partial<
+    Record<
+      'skill1' | 'skill2' | 'skill3',
+      DescribedEntry & { readonly values?: readonly unknown[] }
+    >
+  >;
 
 export interface GearLocaleTables {
-  readonly gearpieces: LocaleTable;
-  readonly gearsets: LocaleTable;
+  readonly gearpieces: Table<NamedEntry>;
+  readonly gearsets: Table<{
+    readonly name?: string;
+    readonly setName: string;
+    readonly description: string;
+  }>;
 }
 
 export interface TermLocaleTables {
   readonly battleTerms: LocaleTable;
-  readonly enums: LocaleTable;
+  readonly enums: Table<Table<string>>;
 }
 
 export interface GameTextFamilyTables {
-  readonly 'contingency-contracts': Readonly<
-    Record<string, { readonly name: string; readonly description: string }>
-  >;
-  readonly operators: LocaleTable;
-  readonly weapons: LocaleTable;
+  readonly 'contingency-contracts': Table<DescribedEntry>;
+  readonly operators: Table<OperatorText>;
+  readonly weapons: Table<WeaponText>;
   readonly gears: GearLocaleTables;
-  readonly enemies: LocaleTable;
-  readonly consumables: Readonly<
-    Record<string, { readonly name: string; readonly description: string }>
-  >;
+  readonly enemies: Table<NamedEntry>;
+  readonly stages: Table<string>;
+  readonly consumables: Table<DescribedEntry>;
   readonly terms: TermLocaleTables;
 }
 
@@ -43,7 +71,7 @@ export interface LocaleResourceModuleMaps {
 }
 
 export interface LocaleResourceLoaders {
-  loadUiLocale(locale: SupportedLocale): Promise<LocaleTable>;
+  loadUiLocale(locale: SupportedLocale, resource?: 'common' | 'asset-editor'): Promise<LocaleTable>;
   loadGameTextFamily<Family extends GameTextFamily>(
     locale: SupportedLocale,
     family: Family,
@@ -74,22 +102,19 @@ function requireImporter(
 export function createLocaleResourceLoaders(
   modules: LocaleResourceModuleMaps,
 ): LocaleResourceLoaders {
-  const uiPromises = new Map<SupportedLocale, Promise<LocaleTable>>();
-  function loadUiLocale(locale: SupportedLocale): Promise<LocaleTable> {
-    const normalized = normalizeLocale(locale);
-    const existing = uiPromises.get(normalized);
+  const uiPromises = new Map<string, Promise<LocaleTable>>();
+  function loadUiLocale(
+    locale: SupportedLocale,
+    resource: 'common' | 'asset-editor' = 'common',
+  ): Promise<LocaleTable> {
+    const path = `./locales/${normalizeLocale(locale)}/${resource}.json`;
+    const existing = uiPromises.get(path);
     if (existing !== undefined) return existing;
-    const path = `./locales/${normalized}/common.json`;
-    const promise = Promise.all([
-      requireImporter(modules.ui, path)(),
-      requireImporter(modules.ui, `./locales/${normalized}/asset-editor.json`)(),
-    ])
-      .then(([common, editor]) => ({ ...common, ...editor }))
-      .catch(error => {
-        uiPromises.delete(normalized);
-        throw error;
-      });
-    uiPromises.set(normalized, promise);
+    const promise = requireImporter(modules.ui, path)().catch(error => {
+      uiPromises.delete(path);
+      throw error;
+    });
+    uiPromises.set(path, promise);
     return promise;
   }
 

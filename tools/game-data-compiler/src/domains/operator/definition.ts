@@ -37,7 +37,7 @@ import type {
   SkillType,
 } from '../../compiler/intermediateDefinitions.ts';
 import { assignGeneratedDamageStepKeys } from '../../compiler/publication/definitionStepKeys.ts';
-import { imageRefFromPath } from '../../compiler/publication/imageResources.ts';
+import { imageRefFromPath } from '../../../../../src/core/game-data/imageCatalog.ts';
 import {
   collectCompiledAbilityEntitySpawns,
   collectCompiledBuffApplications,
@@ -64,6 +64,7 @@ import {
 import {
   compileOperatorPotentialDefinition,
   compileOperatorTalentDefinition,
+  talentEffectIds,
 } from './progressionDefinition.ts';
 import type { compileOperatorFoundationSource } from './sourceClosure.ts';
 
@@ -98,8 +99,6 @@ export interface OperatorDefinitionAssemblyInput {
   > & {
     readonly startSkill: NonNullable<OperatorDefinitionAssemblyInput['dodgeSkill']>;
   };
-  readonly talentBindings: readonly { readonly index: number }[];
-  readonly potentialBindings: readonly { readonly level: number }[];
   readonly entityCatalog: CompiledAbilityEntityTemplateCatalogSource;
   /** Buff 动作可能在主动技能规划之后才暴露实体；按发现的精确 ID 读取，不预载无关模板。 */
   readonly loadAbilityEntity?: (id: string) => unknown;
@@ -170,23 +169,6 @@ export interface OperatorDefinitionAssemblyInput {
 export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInput) {
   const { foundation } = input;
   const { skillLibrary, progression } = foundation;
-  const nativeTalentIndices = [
-    ...new Set(
-      progression.talentNodes.flatMap(node =>
-        node.nodeType === 'passiveSkill' ? [node.passiveSkill.index] : [],
-      ),
-    ),
-  ].sort();
-  requireExactIdentities(
-    nativeTalentIndices,
-    input.talentBindings.map(item => item.index),
-    'talents',
-  );
-  requireExactIdentities(
-    progression.potential.unlocks.map(item => item.level),
-    input.potentialBindings.map(item => item.level),
-    'potentials',
-  );
   const compiledDefinitions = new Map<string, CompiledOperatorActiveSkillRuntimeDefinitionSource>();
   for (const item of input.activeSkills) {
     if (compiledDefinitions.has(item.definition.key))
@@ -200,11 +182,8 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
       assignGeneratedDamageStepKeys(item.definition, item.definition.key),
     );
   }
-  requireExactIdentities(
-    skillLibrary.activeSkills.entries.map(item => item.key),
-    [...compiledDefinitions.keys()],
-    'skills',
-  );
+  if (compiledDefinitions.size !== skillLibrary.activeSkills.entries.length)
+    throw new Error('skills: complete unique bindings are required');
   const combatSkills = [
     ...input.activeSkills,
     ...(input.dodgeSkill === undefined ? [] : [input.dodgeSkill]),
@@ -216,53 +195,46 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
     skillLibrary.skillGroups,
     new Set(input.runtimeReplacementSkillKeys ?? []),
   );
-  const talentPassivePlans = input.talentBindings.map(binding => {
-    const effectIds = progression.talentNodes
-      .filter(node => node.nodeType === 'passiveSkill' && node.passiveSkill.index === binding.index)
-      .sort((left, right) => left.passiveSkill.level - right.passiveSkill.level)
-      .map(node => node.talentEffectId);
-    return compileOperatorUpgradePassiveSkills(
+  // 槽位直接使用养成表的身份。缺号时不能把后续等级向前错配。
+  const talentIndices = [
+    ...new Set(
+      progression.talentNodes.flatMap(node =>
+        node.nodeType === 'passiveSkill' ? [node.passiveSkill.index] : [],
+      ),
+    ),
+  ].sort((a, b) => a - b);
+  const unlocks = [...progression.potential.unlocks].sort((a, b) => a.level - b.level);
+  const compilePassives = (
+    effectIds: readonly string[],
+    requests: readonly PassiveSkillCompileRequestSource[],
+  ) =>
+    compileOperatorUpgradePassiveSkills(
       effectIds,
-      progression.talentPassiveSkillRequests,
+      requests,
       input.passiveSkills.definitions,
       input.gameplayTagRegistry,
       input.predefinedTagQueries,
       input.passiveSkillExtensions,
+    );
+  const talentPlans = talentIndices.map((index, slot) => {
+    if (index !== slot) throw new Error(`talents: expected index ${slot}, received ${index}`);
+    return compilePassives(
+      talentEffectIds(progression, index),
+      progression.talentPassiveSkillRequests,
     );
   });
-  const potentialPassivePlans = input.potentialBindings.map(binding => {
-    const effectIds = progression.potential.unlocks
-      .filter(unlock => unlock.level === binding.level)
-      .map(unlock => unlock.effectId);
-    return compileOperatorUpgradePassiveSkills(
-      effectIds,
-      progression.potentialPassiveSkillRequests,
-      input.passiveSkills.definitions,
-      input.gameplayTagRegistry,
-      input.predefinedTagQueries,
-      input.passiveSkillExtensions,
-    );
+  const potentialPlans = unlocks.map(({ level, effectId }, slot) => {
+    if (level !== slot + 1)
+      throw new Error(`potentials: expected level ${slot + 1}, received ${level}`);
+    return compilePassives([effectId], progression.potentialPassiveSkillRequests);
   });
   const basePassivePlans = (input.basePassiveSkillRequests ?? []).map(request =>
-    compileOperatorUpgradePassiveSkills(
-      [request.originId],
-      [request],
-      input.passiveSkills.definitions,
-      input.gameplayTagRegistry,
-      input.predefinedTagQueries,
-      input.passiveSkillExtensions,
-    ),
+    compilePassives([request.originId], [request]),
   );
-  const installedPassiveSkillSourcePaths = new Set([
-    ...basePassivePlans.flatMap(plan => plan.handledSourcePaths),
-    ...talentPassivePlans.flatMap(plan => plan.handledSourcePaths),
-    ...potentialPassivePlans.flatMap(plan => plan.handledSourcePaths),
-  ]);
-  const passiveSkillKeys = new Set([
-    ...basePassivePlans.flatMap(plan => plan.definitions.map(definition => definition.key)),
-    ...talentPassivePlans.flatMap(plan => plan.definitions.map(definition => definition.key)),
-    ...potentialPassivePlans.flatMap(plan => plan.definitions.map(definition => definition.key)),
-  ]);
+  const plans = [...basePassivePlans, ...talentPlans, ...potentialPlans];
+  const installedPassiveSkillSourcePaths = new Set(plans.flatMap(plan => plan.handledSourcePaths));
+  const passives = plans.flatMap(plan => plan.definitions);
+  const passiveSkillKeys = new Set(passives.map(definition => definition.key));
   const runtimeReplacementSkillKeys = new Set(input.runtimeReplacementSkillKeys ?? []);
   const knownSkillKeys = new Set(skillLibrary.activeSkills.entries.map(skill => skill.key));
   for (const key of runtimeReplacementSkillKeys) {
@@ -281,24 +253,14 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
     installedPassiveSkillSourcePaths,
     passiveSkillKeys,
   };
-  const talents = input.talentBindings.map((binding, index) => {
-    const definition = compileOperatorTalentDefinition(progression, binding, context);
-    const plan = talentPassivePlans[index]!;
-    const passiveSkills = plan.definitions;
-    return {
-      ...definition,
-      ...(passiveSkills.length ? { passiveSkills } : {}),
-    };
-  });
-  const potentials = input.potentialBindings.map((binding, index) => {
-    const definition = compileOperatorPotentialDefinition(progression, binding, context);
-    const plan = potentialPassivePlans[index]!;
-    const passiveSkills = plan.definitions;
-    return {
-      ...definition,
-      ...(passiveSkills.length ? { passiveSkills } : {}),
-    };
-  });
+  const talents = talentPlans.map(({ definitions }, index) => ({
+    ...compileOperatorTalentDefinition(progression, { index }, context),
+    ...(definitions.length ? { passiveSkills: definitions } : {}),
+  }));
+  const potentials = potentialPlans.map(({ definitions }, index) => ({
+    ...compileOperatorPotentialDefinition(progression, unlocks[index]!, context),
+    ...(definitions.length ? { passiveSkills: definitions } : {}),
+  }));
   const bindings = new Map<string, Set<string>>();
   const addEntityBinding = (spawn: {
     readonly abilityEntityId: string;
@@ -319,22 +281,21 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
   // 已编译回调也属于技能依赖：事件监听器等叶内子序列可能创建实体。
   for (const spawn of collectCompiledAbilityEntitySpawns([
     ...combatSkills.map(item => item.definition),
-    ...basePassivePlans.flatMap(plan => plan.definitions),
-    ...talentPassivePlans.flatMap(plan => plan.definitions),
-    ...potentialPassivePlans.flatMap(plan => plan.definitions),
+    ...passives,
   ])) {
     addEntityBinding(spawn);
   }
+  const upgradeBuffIds = [
+    ...progression.compiledEffectBundles.flatMap(bundle =>
+      bundle.entries.flatMap(entry => (entry.kind === 'buff' ? [entry.buffId] : [])),
+    ),
+    ...[...talentPlans, ...potentialPlans, ...basePassivePlans].flatMap(plan => plan.buffIds),
+  ];
   const baseRoots = [
     ...new Set([
       ...combatSkills.flatMap(item => item.runtimeBuffIds),
       ...(input.dashBuffs ?? []).map(item => item.buffId),
-      ...progression.compiledEffectBundles.flatMap(bundle =>
-        bundle.entries.flatMap(entry => (entry.kind === 'buff' ? [entry.buffId] : [])),
-      ),
-      ...talentPassivePlans.flatMap(plan => plan.buffIds),
-      ...potentialPassivePlans.flatMap(plan => plan.buffIds),
-      ...basePassivePlans.flatMap(plan => plan.buffIds),
+      ...upgradeBuffIds,
       ...collectCompiledBuffIds(input.comboSkillConditions ?? []),
     ]),
   ];
@@ -644,14 +605,7 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
     registerRootBuffTarget(rootBuffSourceTargets, rootBuffSourceTargetConflicts, buffId, target);
   // 养成 AddBuff 与被动 SkillData 的 enableSequence 都明确安装到当前干员；它们不是
   // 主动技能动作树中的 applyBuff，因此必须在闭包入口单独提供宿主种类证据。
-  for (const buffId of [
-    ...progression.compiledEffectBundles.flatMap(bundle =>
-      bundle.entries.flatMap(entry => (entry.kind === 'buff' ? [entry.buffId] : [])),
-    ),
-    ...talentPassivePlans.flatMap(plan => plan.buffIds),
-    ...potentialPassivePlans.flatMap(plan => plan.buffIds),
-    ...basePassivePlans.flatMap(plan => plan.buffIds),
-  ]) {
+  for (const buffId of upgradeBuffIds) {
     registerRootBuffOwner(buffId, 'caster');
     registerRootBuffSource(buffId, 'caster');
   }
@@ -1450,16 +1404,4 @@ function isPlainBuffSkillSlotTarget(target: TargetReferenceSource): boolean {
     target.validatorTypes.length === 0 &&
     target.postProcessorTypes.length === 0
   );
-}
-
-function requireExactIdentities(
-  expected: readonly (string | number)[],
-  actual: readonly (string | number)[],
-  label: string,
-) {
-  if (
-    new Set(actual).size !== actual.length ||
-    JSON.stringify([...expected].sort()) !== JSON.stringify([...actual].sort())
-  )
-    throw new Error(`${label}: complete unique bindings are required`);
 }

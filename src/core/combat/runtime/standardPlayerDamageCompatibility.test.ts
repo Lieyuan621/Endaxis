@@ -236,7 +236,12 @@ describe('standardPlayerDamageCompatibility', () => {
             sequence: chainEntry('compat-knockdown-unrelated', [
               {
                 kind: 'dealDamage',
-                parameters: { damageType: 'lifeDrain', attackScale: 1, tags: [] },
+                parameters: {
+                  damageType: 'lifeDrain',
+                  attackScale: 1,
+                  takeAttackSnapshot: true,
+                  tags: [],
+                },
               },
             ]),
           },
@@ -258,7 +263,12 @@ describe('standardPlayerDamageCompatibility', () => {
             sequence: chainEntry('compat-knockdown-buff-root', [
               {
                 kind: 'dealDamage',
-                parameters: { damageType: 'lifeDrain', attackScale: 1, tags: [] },
+                parameters: {
+                  damageType: 'lifeDrain',
+                  attackScale: 1,
+                  takeAttackSnapshot: true,
+                  tags: [],
+                },
               },
             ]),
           },
@@ -301,7 +311,12 @@ describe('standardPlayerDamageCompatibility', () => {
             'once-body': {
               action: {
                 kind: 'dealDamage',
-                parameters: { damageType: 'lifeDrain', attackScale: 1, tags: [] },
+                parameters: {
+                  damageType: 'lifeDrain',
+                  attackScale: 1,
+                  takeAttackSnapshot: true,
+                  tags: [],
+                },
               },
               next: null,
             },
@@ -552,6 +567,59 @@ describe('standardPlayerDamageCompatibility', () => {
         endFrame: 10,
       }),
     ).toEqual([]);
+  });
+
+  it('沿标签监听和锁血后续检查真实动作，允许标准环境支持的生命流失', () => {
+    const sequence = compileGraphEntry('tag-health', 'listen', {
+      listen: {
+        action: {
+          kind: 'listenForTagQuery',
+          parameters: {
+            tags: ['SelectCategory/Unmarkable'],
+            tagQueryType: 'hasAny',
+            executeOnMatch: true,
+            sequence: { $sequence: 'floor' },
+          },
+        },
+        next: null,
+      },
+      floor: {
+        action: {
+          kind: 'setHealthFloor',
+          parameters: {
+            target: 'actionOwner',
+            mode: 'maxHealthRatio',
+            value: { kind: 'constant', value: 0.1 },
+          },
+          afterSet: { $sequence: 'inflict' },
+        },
+        next: 'drain',
+      },
+      inflict: {
+        action: {
+          kind: 'applyElementalInfliction',
+          parameters: { element: 'heat', isExtra: false },
+        },
+        next: null,
+      },
+      drain: {
+        action: {
+          kind: 'dealDamage',
+          parameters: { damageType: 'lifeDrain', attackScale: 1, tags: [] },
+        },
+        next: null,
+      },
+    });
+    const entry = operator(sequence, 0, true);
+    expect(inspectStandardPlayerDamageCompatibility(compatibilityInput(entry))).toEqual([
+      expect.objectContaining({
+        path: expect.stringContaining('afterSet'),
+        detail: expect.stringContaining('infliction document'),
+      }),
+    ]);
+    expect(inspectStandardPlayerDamageCompatibility(compatibilityInput(entry, 100, true))).toEqual(
+      [],
+    );
   });
 
   it('reports every unsupported damage field and resource combination', () => {

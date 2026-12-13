@@ -7,20 +7,12 @@
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import {
   hasHitOverride,
+  type HitDamageReceipt,
   projectHitDamageReceipts,
-  projectHitDamageIdentity,
   projectHitInflictionReceipts,
 } from '../../../core/projection/hitEffectProjection';
-import {
-  findBuffTimelineSegmentForDamage,
-  projectBuffIconTimelineMetadata,
-} from '../../../core/projection/buffTimelineViz';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
-import {
-  isBuffDamageReceipt,
-  isSkillFollowupBuffDamageReceipt,
-  projectBuffDamageDisplayOwners,
-} from '../../../core/projection/enemyEffectViz';
+import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 
 /** 一个命中点上发生的伤害（保持日志顺序）。 */
 export interface TimelineHitDamageEffect {
@@ -44,44 +36,44 @@ export interface TimelineHitEffectLabel {
   readonly infliction: readonly TimelineHitInflictionEffect[];
 }
 
-const COMBO_BUFF_DAMAGE_MODIFIER_ID = 'buff_common_affixes_skillimbue_atk';
-
-function receivedComboBuff(
-  hit: { readonly sequence: number },
-  entriesBySequence: ReadonlyMap<number, CombatReceiptEntry>,
-): boolean {
-  return (
-    entriesBySequence
-      .get(hit.sequence)
-      ?.appliedDamageModifiers?.some(
-        modifier => modifier.buffId === COMBO_BUFF_DAMAGE_MODIFIER_ID,
-      ) === true
-  );
+export interface TimelineHitOccurrence {
+  hitId: string;
+  stepKey: string;
+  frame: number;
+  triggered: boolean;
+  stackIndex: number;
+  linkBuffed: boolean;
+  hasOverride: boolean;
+  label: TimelineHitEffectLabel;
+  entityInstanceId?: number;
 }
 
-function excludeStandaloneEffectDamage(
+const COMBO_BUFF_DAMAGE_MODIFIER_ID = 'buff_common_affixes_skillimbue_atk';
+
+export type TimelineHitReceipts = ReturnType<typeof projectTimelineHitReceipts>;
+
+/** 技能命中、元素附着与详情共享同一次模拟的回执索引。 */
+export function projectTimelineHitReceipts(
   entries: readonly CombatReceiptEntry[],
-): readonly CombatReceiptEntry[] {
-  const endFrame = entries.reduce((maximum, entry) => Math.max(maximum, entry.frame), 0);
-  const segments = projectBuffIconTimelineMetadata(entries, endFrame);
-  const displayOwners = projectBuffDamageDisplayOwners(entries, segments);
-  return entries.filter(
-    entry =>
-      (!isBuffDamageReceipt(entry) ||
-        entry.targetId !== entry.data?.buffOwnerId ||
-        isSkillFollowupBuffDamageReceipt(entry, segments, displayOwners)) &&
-      findBuffTimelineSegmentForDamage(entry, segments) === undefined &&
-      !(entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string'),
-  );
+  origins = new CombatObjectOrigins(entries),
+  damages = projectTimelineEffects(
+    entries,
+    entries.reduce((maximum, entry) => Math.max(maximum, entry.frame), 0),
+    undefined,
+    [],
+    origins,
+  ).skillDamages,
+) {
+  return {
+    origins,
+    damages: projectHitDamageReceipts(damages, origins),
+    inflictions: projectHitInflictionReceipts(entries),
+  };
 }
 
 /** 定义hitId可重复执行；帧区分可视命中，同帧同身份伤害仍合并查看。 */
-export function projectTimelineHitOccurrences(
-  entries: readonly CombatReceiptEntry[],
-  origins = new CombatObjectOrigins(entries),
-  targetId?: string,
-) {
-  const projected = projectTimelineHitReceipts(entries, origins);
+export function projectTimelineHitOccurrences(projected: TimelineHitReceipts, targetId?: string) {
+  const { origins } = projected;
   const receipts =
     targetId === undefined
       ? projected
@@ -89,67 +81,68 @@ export function projectTimelineHitOccurrences(
           damages: projected.damages.filter(hit => hit.targetId === targetId),
           inflictions: projected.inflictions.filter(hit => hit.targetId === targetId),
         };
-  const entriesBySequence = new Map(entries.map(entry => [entry.sequence, entry]));
-  const byCast = new Map<
-    string,
-    {
-      hitId: string;
-      stepKey: string;
-      frame: number;
-      triggered: boolean;
-      stackIndex: number;
-      linkBuffed: boolean;
-      hasOverride: boolean;
-      label: TimelineHitEffectLabel;
-      entityInstanceId?: number;
-    }[]
-  >();
+  // 同一命中点可同时作用于多个目标。先分组再归因，避免每个标记重扫所有伤害。
+  const damages = new Map<string, HitDamageReceipt[]>();
+  for (const hit of receipts.damages) {
+    if (!hit.castId || !hit.hitId) continue;
+    const key = JSON.stringify([hit.castId, hit.hitId, hit.frame]);
+    const group = damages.get(key);
+    if (group) group.push(hit);
+    else damages.set(key, [hit]);
+  }
+  const inflictions = new Map<string, TimelineHitInflictionEffect[]>();
+  for (const {
+    castId,
+    frame,
+    targetId,
+    element,
+    outcomeKind,
+    currentLayers,
+  } of receipts.inflictions) {
+    if (!castId) continue;
+    const key = JSON.stringify([castId, frame]);
+    const effect = { targetId, element, outcomeKind, currentLayers };
+    const group = inflictions.get(key);
+    if (group) group.push(effect);
+    else inflictions.set(key, [effect]);
+  }
+  const byCast = new Map<string, TimelineHitOccurrence[]>();
   for (const hit of receipts.damages) {
     if (!hit.castId || !hit.hitId || !hit.stepKey) continue;
+    const key = JSON.stringify([hit.castId, hit.hitId, hit.frame]);
+    const group = damages.get(key);
+    if (!group) continue;
+    damages.delete(key);
     const list = byCast.get(hit.castId) ?? [];
-    if (list.some(item => item.hitId === hit.hitId && item.frame === hit.frame)) continue;
-    const occurrenceDamages = receipts.damages.filter(
-      item => item.castId === hit.castId && item.hitId === hit.hitId && item.frame === hit.frame,
-    );
-    const triggered = occurrenceDamages.some(
-      item =>
-        origins.findAncestor(
-          origins.get({ kind: 'receipt', sequence: item.sequence }),
-          node => node.ref.kind === 'buff' || node.ref.kind === 'globalBuff',
-        ).status === 'found',
-    );
+    const sources = group.map(item => origins.get({ kind: 'receipt', sequence: item.sequence }));
+    const producer = sources[0]!.fact?.producedBy;
     list.push({
-      ...(entriesBySequence.get(hit.sequence)?.producedBy?.kind === 'abilityEntity'
-        ? {
-            entityInstanceId: (
-              entriesBySequence.get(hit.sequence)!.producedBy as { instanceId: number }
-            ).instanceId,
-          }
-        : {}),
-      triggered,
+      ...(producer?.kind === 'abilityEntity' ? { entityInstanceId: producer.instanceId } : {}),
+      triggered: sources.some(
+        source =>
+          origins.findAncestor(
+            source,
+            node => node.ref.kind === 'buff' || node.ref.kind === 'globalBuff',
+          ).status === 'found',
+      ),
       stackIndex: 0,
       hitId: hit.hitId,
       stepKey: hit.stepKey,
       frame: hit.frame,
-      hasOverride: occurrenceDamages.some(hit =>
-        hasHitOverride(entriesBySequence.get(hit.sequence)!),
+      hasOverride: sources.some(source => source.fact !== undefined && hasHitOverride(source.fact)),
+      linkBuffed: sources.some(source =>
+        source.fact?.appliedDamageModifiers?.some(
+          modifier => modifier.buffId === COMBO_BUFF_DAMAGE_MODIFIER_ID,
+        ),
       ),
-      linkBuffed: occurrenceDamages.some(damage => receivedComboBuff(damage, entriesBySequence)),
       label: {
-        damage: occurrenceDamages.map(({ targetId, value, damageType, isCritical }) => ({
+        damage: group.map(({ targetId, value, damageType, isCritical }) => ({
           targetId,
           value,
           damageType,
           isCritical,
         })),
-        infliction: receipts.inflictions
-          .filter(item => item.castId === hit.castId && item.frame === hit.frame)
-          .map(({ targetId, element, outcomeKind, currentLayers }) => ({
-            targetId,
-            element,
-            outcomeKind,
-            currentLayers,
-          })),
+        infliction: inflictions.get(JSON.stringify([hit.castId, hit.frame])) ?? [],
       },
     });
     byCast.set(hit.castId, list);
@@ -172,44 +165,30 @@ export function projectTimelineHitOccurrences(
   return byCast;
 }
 
-/**
- * 取得指定执行帧的完整回执组；省略帧时兼容首次执行入口。伤害按 castId + hitId 精确匹配；
- * 同帧附着按 castId 归组，和块上提示使用相同边界，不依赖能力实体的 sourceId。
- */
+/** 省略帧时选第一次命中。附着按施放和帧归组，多目标详情保留原始回执顺序。 */
 export function projectTimelineHitDetailEntries(
-  entries: readonly CombatReceiptEntry[],
+  { origins, damages, inflictions }: TimelineHitReceipts,
   castId: string,
   hitId: string,
   executionFrame?: number,
   targetId?: string,
 ): readonly CombatReceiptEntry[] {
-  const skillEntries = excludeStandaloneEffectDamage(entries);
-  const origins = new CombatObjectOrigins(entries);
-  const damages = skillEntries.filter(entry => {
-    if (entry.event !== 'DamageApplied' || (targetId !== undefined && entry.targetId !== targetId))
-      return false;
-    const hit = projectHitDamageIdentity(entry, origins);
-    return hit.castId === castId && hit.hitId === hitId;
-  });
-  const frame = executionFrame ?? damages[0]?.frame;
-  if (frame === undefined) return [];
-  const sequences = new Set(damages.filter(hit => hit.frame === frame).map(hit => hit.sequence));
-  if (!sequences.size) return [];
-  return skillEntries.filter(entry => {
-    if (entry.frame !== frame || (targetId !== undefined && entry.targetId !== targetId))
-      return false;
-    if (entry.event === 'DamageApplied') return sequences.has(entry.sequence);
-    return entry.event === 'ElementalInflictionApplied' && entry.data?.castId === castId;
-  });
-}
-
-/** 把一次释放的命中标记与回执事实归因；键为 `hitId`。 */
-export function projectTimelineHitReceipts(
-  entries: readonly CombatReceiptEntry[],
-  origins = new CombatObjectOrigins(entries),
-) {
-  return {
-    damages: projectHitDamageReceipts(excludeStandaloneEffectDamage(entries), origins),
-    inflictions: projectHitInflictionReceipts(entries),
-  };
+  const hits = damages.filter(
+    hit =>
+      hit.castId === castId &&
+      hit.hitId === hitId &&
+      (targetId === undefined || hit.targetId === targetId),
+  );
+  const frame = executionFrame ?? hits[0]?.frame;
+  const selected = hits.filter(hit => hit.frame === frame).map(hit => hit.sequence);
+  if (!selected.length) return [];
+  for (const effect of inflictions) {
+    if (
+      effect.castId === castId &&
+      effect.frame === frame &&
+      (targetId === undefined || effect.targetId === targetId)
+    )
+      selected.push(effect.sequence);
+  }
+  return selected.sort((a, b) => a - b).map(sequence => origins.receipt(sequence)!);
 }

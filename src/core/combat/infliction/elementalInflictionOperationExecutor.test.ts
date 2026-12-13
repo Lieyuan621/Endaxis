@@ -46,7 +46,6 @@ describe('ElementalInflictionOperationExecutor', () => {
       applyOperation,
       emitSourceEvent: vi.fn(),
       emitTargetEvent: vi.fn(),
-      delegate: { execute: () => true, evaluate: () => false },
     });
     const step: ResolvedCombatStepForKind<'applyElementalInfliction'> = {
       ...STEP,
@@ -92,7 +91,6 @@ describe('ElementalInflictionOperationExecutor', () => {
       applyOperation,
       emitSourceEvent,
       emitTargetEvent,
-      delegate: { execute: () => true, evaluate: () => false },
     });
     const step: ResolvedCombatStepForKind<'applyElementalInfliction'> = {
       ...STEP,
@@ -135,7 +133,6 @@ describe('ElementalInflictionOperationExecutor', () => {
               : undefined,
         emitSourceEvent: vi.fn(),
         emitTargetEvent: vi.fn(),
-        delegate: { execute: () => true, evaluate: () => false },
       });
       executor.execute(STEP);
       const conversions = record.mock.calls
@@ -173,7 +170,6 @@ describe('ElementalInflictionOperationExecutor', () => {
       emitSourceEvent: vi.fn(),
       emitTargetEvent: vi.fn(),
       triggerSpellBurst,
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     expect(
@@ -212,7 +208,6 @@ describe('ElementalInflictionOperationExecutor', () => {
         applyOperation,
         emitSourceEvent,
         emitTargetEvent,
-        delegate: { execute: () => true, evaluate: () => false },
       });
       const execute = () =>
         executor.execute(
@@ -279,7 +274,6 @@ describe('ElementalInflictionOperationExecutor', () => {
         order.push(`target:${event}`);
         if (event === 'beforeTakeInfliction') attachment = { element: 'heat', layers: 2 };
       },
-      delegate: { execute: vi.fn(() => true), evaluate: vi.fn(() => false) },
     });
 
     expect(executor.execute(STEP, { blackboard: new ActionBlackboard(), skillCastInfo })).toBe(

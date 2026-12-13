@@ -2,15 +2,13 @@
  * 在整场 Buff 实例已经存在后，恢复全部干员的核心运行时和来源宿主。
  *
  * 先为全队建立黑板、状态、冷却、技能和能力系统，再按队伍顺序建立装备、潜能、初始化与被动。
- * 来源持有的子 Buff 在所有宿主创建成功后跨全队检查唯一所有者，再统一绑定到当前分支实例。
+ * 子 Buff 的所有权在切面预检时核对，等全部宿主创建后再绑定当前分支的实例。
  */
 import {
   failAfterAbilityHostCleanup,
   runAbilityHostCleanup,
 } from '../../abilities/abilityEventHostLifecycle';
-import { buffReferenceKey } from '../../buffs/buffReference';
-import type { BuffApplicationHandle } from '../../buffs/combatBuffs';
-import { type BuffReference } from '../../state/foundationState';
+import { createRestoredBuffResolver } from './combatBuffRestoration';
 import type { CombatOperatorProgram } from '../combatRuntimeAssembly';
 import {
   bindRestoredCombatOperatorCore,
@@ -67,8 +65,7 @@ export function bindRestoredCombatRuntimeOperators(
   const programs = new Map<string, CombatOperatorProgram>();
   const cores = new Map<string, RestoredCombatOperatorCore>();
   const sources = new Map<string, RestoredCombatOperatorSources>();
-  const resolveBuff = (reference: BuffReference) =>
-    options.entities.targets.get(reference.ownerId)?.resolveHandle?.(reference);
+  const resolveBuff = createRestoredBuffResolver(options.entities.targets);
   for (const [operatorId, program] of options.preparation.programs) {
     const buffRuntime = options.foundation.operatorBuffTargets.get(operatorId);
     if (buffRuntime === undefined) {
@@ -113,26 +110,10 @@ export function bindRestoredCombatRuntimeOperators(
     cores,
     sources,
     bindRestoredChildren() {
-      const children = resolveOperatorSourceChildren(options.preparation, resolveBuff);
-      for (const source of sources.values()) {
-        source.bindRestoredChildren(reference => children.get(buffReferenceKey(reference)));
-      }
+      for (const source of sources.values()) source.bindRestoredChildren(resolveBuff);
     },
     disposeSources() {
       runAbilityHostCleanup([...sources.values()].map(source => () => source.dispose()));
     },
   };
-}
-
-function resolveOperatorSourceChildren(
-  preparation: CombatRuntimeRestorePreparation,
-  resolve: (reference: BuffReference) => BuffApplicationHandle | undefined,
-): ReadonlyMap<string, BuffApplicationHandle> {
-  const children = new Map<string, BuffApplicationHandle>();
-  for (const [key, reference] of preparation.buffs.operatorSourceChildren) {
-    const child = resolve(reference);
-    if (child === undefined) throw new Error(`restored source child Buff '${key}' is missing`);
-    children.set(key, child);
-  }
-  return children;
 }

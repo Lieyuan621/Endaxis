@@ -69,10 +69,7 @@ describe('战斗级全局冷却', () => {
       const globalCooldowns = new GlobalCooldowns(clock);
       const ordinary = new TimedMarkerContainer('caster', localClock);
       const ids = { inputTarget: 'a', owner: 'b', source: 'c' };
-      const queryExecutor = new TargetContextOperationExecutor('a', {
-        execute: () => false,
-        evaluate: () => false,
-      });
+      const queryExecutor = new TargetContextOperationExecutor('a');
       const context = {
         blackboard: new ActionBlackboard({ cd: 0.1 }),
         actionOwnerId: 'b',
@@ -84,12 +81,6 @@ describe('战斗级全局冷却', () => {
         resolveEventTarget: () => ordinary,
         queryTargets: queryExecutor.queryTargets.bind(queryExecutor),
         globalScaledClock: localClock,
-        delegate: {
-          execute: () => {
-            throw new Error('unexpected delegation');
-          },
-          evaluate: () => false,
-        },
       });
       ordinary.add('x', 100);
       const condition = {
@@ -113,7 +104,7 @@ describe('战斗级全局冷却', () => {
       expect(executor.evaluate(condition, context)).toBe(true);
       for (const id of Object.values(ids).filter(id => id !== ids[target]))
         expect(globalCooldowns.has(id, 'x')).toBe(false);
-      executor.end(step, context);
+      executor.end(step);
       expect(executor.evaluate(condition, context)).toBe(true);
       clock.time = 4 / 30;
       expect(executor.evaluate(condition, context)).toBe(false);
@@ -131,8 +122,7 @@ describe('战斗级全局冷却', () => {
   );
   it('只消费首个实体：敌人可写入，仅空间点和空查询不读取时长', () => {
     const globalCooldowns = new GlobalCooldowns({ time: 0 });
-    const delegate = { execute: () => false, evaluate: () => false };
-    const query = new TargetContextOperationExecutor('caster', delegate);
+    const query = new TargetContextOperationExecutor('caster');
     const executor = new TimedMarkerOperationExecutor({
       globalCooldowns,
       queryTargets: query.queryTargets.bind(query),
@@ -140,7 +130,6 @@ describe('战斗级全局冷却', () => {
       resolveEventTarget: () => {
         throw new Error('global cooldown must not access ordinary markers');
       },
-      delegate,
     });
     const targetContext = new RuntimeTargetContext();
     const target = { kind: 'context' as const, key: 'selected' };

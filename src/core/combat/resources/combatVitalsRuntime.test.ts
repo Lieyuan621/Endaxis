@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatClock } from '../time/combatClock';
-import { CombatSimulation } from '../runtime/combatSimulation';
 import { CombatVitals } from './combatVitals';
 import { CombatVitalsRuntime } from './combatVitalsRuntime';
 
@@ -29,10 +28,8 @@ describe('CombatVitalsRuntime', () => {
       receipt,
       emitOwnerEvent: () => eventStates.push(vitals.hasPoiseBrokenTag),
     });
-    const simulation = new CombatSimulation(clock);
-    simulation.add(runtime);
-
-    simulation.advanceFrame();
+    clock.advanceFrame();
+    runtime.advanceFrame();
 
     expect(eventStates).toEqual([true]);
     expect(receipt.entries.map(entry => [entry.event, entry.data?.hasPoiseBrokenTag])).toEqual([

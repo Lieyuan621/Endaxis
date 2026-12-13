@@ -12,19 +12,18 @@ import type {
   CombatSemanticEventRuntime,
 } from '../events/combatSemanticEventRuntime';
 import { withCombatEventResponseContext } from '../events/abilityEventResponseContext';
-import type { CombatExecutionContext } from './combatStep';
 
 export interface EventResponseExecution<State> {
   readonly runtimeState: State;
-  reset(context: CombatExecutionContext): void;
-  executeInstant(context: CombatExecutionContext): boolean;
+  reset(): void;
+  executeInstant(): boolean;
 }
 
 /** 原生 TagQueryListener：首次检查与后续匹配跃迁同步执行同一个子调用。 */
 export class CombatActionTagQueryListener<State> {
   #unsubscribe: (() => void) | undefined;
   readonly #execution: EventResponseExecution<State> & {
-    end(context: CombatExecutionContext): void;
+    end(): void;
   };
 
   constructor(
@@ -32,9 +31,7 @@ export class CombatActionTagQueryListener<State> {
     readonly executeOnMatch: boolean,
     readonly matches: () => boolean,
     readonly observe: (changed: () => void) => () => void,
-    create: (
-      saved?: State,
-    ) => EventResponseExecution<State> & { end(context: CombatExecutionContext): void },
+    create: (saved?: State) => EventResponseExecution<State> & { end(): void },
   ) {
     this.#execution = create(runtimeState.body ?? undefined);
     runtimeState.body = this.#execution.runtimeState;
@@ -47,7 +44,7 @@ export class CombatActionTagQueryListener<State> {
       const matched = this.matches();
       if (matched === this.runtimeState.matched) return;
       this.runtimeState.matched = matched;
-      if (matched === this.executeOnMatch) this.#execution.executeInstant({});
+      if (matched === this.executeOnMatch) this.#execution.executeInstant();
     });
   }
 
@@ -56,18 +53,18 @@ export class CombatActionTagQueryListener<State> {
     this.runtimeState.active = true;
     this.#bind();
     this.runtimeState.matched = this.matches();
-    if (this.runtimeState.matched === this.executeOnMatch) this.#execution.executeInstant({});
+    if (this.runtimeState.matched === this.executeOnMatch) this.#execution.executeInstant();
   }
 
   end(): void {
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
     this.runtimeState.active = false;
-    this.#execution.end({});
+    this.#execution.end();
   }
 
   reset(): void {
-    this.#execution.reset({});
+    this.#execution.reset();
   }
 }
 
@@ -106,7 +103,7 @@ export class CombatActionEventListener<State> {
         const saved = restoring ? this.runtimeState.responses[index]! : undefined;
         // 每项响应复用一个执行实例；嵌套同步通知必须能看到它正在执行的进度。
         const execution = this.create(response.sequence, context, index, saved?.sequence);
-        if (!restoring) execution.reset({});
+        if (!restoring) execution.reset();
         const registration = {
           ownerOperatorId: this.ownerOperatorId,
           trigger: response.event,
@@ -114,9 +111,7 @@ export class CombatActionEventListener<State> {
           createOperations: () => this.operations,
           createOperationContext: () => context,
           handle: (eventContext: CombatSemanticEventContext) => {
-            withCombatEventResponseContext(context, eventContext, () =>
-              execution.executeInstant({}),
-            );
+            withCombatEventResponseContext(context, eventContext, () => execution.executeInstant());
           },
         };
         const handler: CombatEventHandlerRegistration =

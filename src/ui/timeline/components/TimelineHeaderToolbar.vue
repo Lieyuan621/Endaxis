@@ -60,32 +60,6 @@ const props = defineProps<{
   }[];
   configurationReadOnly?: boolean;
   globalRandomSeed: number;
-  labels: {
-    rename: string;
-    duplicate: string;
-    delete: string;
-    add: string;
-    analysis: string;
-    open: string;
-    export: string;
-    more: string;
-    reset: string;
-    view: string;
-    viewLayers: Record<TimelineViewLayerId, string>;
-    viewOperators: string;
-    viewOperatorsEmpty: string;
-    shortcuts: string;
-    preferences: string;
-    scenarioSettings: string;
-    automaticControlSwitches: string;
-    keycapMode: string;
-    keyboardKeycaps: string;
-    gamepadKeycaps: string;
-    appearance: string;
-    appearanceLight: string;
-    appearanceDark: string;
-    locales: { zhCN: string; en: string };
-  };
 }>();
 
 const emit = defineEmits<{
@@ -224,8 +198,7 @@ function runProjectAction(
 
 const localeIds = ['zh-CN', 'en'] as const;
 function localeLabel(id: (typeof localeIds)[number]): string {
-  if (id === 'zh-CN') return props.labels.locales.zhCN;
-  return props.labels.locales[id];
+  return id === 'zh-CN' ? t('locale.zhCNShort') : t('locale.enShort');
 }
 
 function commitGlobalRandomSeed(value: number | undefined): void {
@@ -274,8 +247,8 @@ onBeforeUnmount(() => {
               icon-only
               type="button"
               class="ts-settings-button toolbar-no-shrink"
-              :title="labels.scenarioSettings"
-              :aria-label="labels.scenarioSettings"
+              :title="t('timeline.header.sectionScenarioSettings')"
+              :aria-label="t('timeline.header.sectionScenarioSettings')"
               :aria-expanded="scenarioSettingsOpen"
               :data-keyboard-shortcut-scope="scenarioSettingsOpen ? 'overlay' : undefined"
             >
@@ -292,7 +265,9 @@ onBeforeUnmount(() => {
             data-keyboard-shortcut-scope="overlay"
           >
             <section class="header-more-section">
-              <h4 class="header-more-section__title">{{ labels.scenarioSettings }}</h4>
+              <h4 class="header-more-section__title">
+                {{ t('timeline.header.sectionScenarioSettings') }}
+              </h4>
               <div class="header-more-checklist">
                 <EaButton
                   type="button"
@@ -317,7 +292,7 @@ onBeforeUnmount(() => {
                     <path d="M4 7h13m-3-3 3 3-3 3M20 17H7m3-3-3 3 3 3" />
                   </svg>
                   <span class="header-more-tool-row__label">{{
-                    labels.automaticControlSwitches
+                    t('timeline.header.automaticControlSwitches')
                   }}</span>
                   <svg
                     class="header-more-tool-row__check"
@@ -518,8 +493,8 @@ onBeforeUnmount(() => {
           icon-only
           type="button"
           class="toolbar-no-shrink"
-          :title="labels.rename"
-          :aria-label="labels.rename"
+          :title="t('timeline.scenario.renameTooltip')"
+          :aria-label="t('timeline.scenario.renameTooltip')"
           @click="beginRename"
         >
           <svg class="ts-rename-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -534,8 +509,8 @@ onBeforeUnmount(() => {
           icon-only
           type="button"
           class="toolbar-no-shrink"
-          :title="labels.duplicate"
-          :aria-label="labels.duplicate"
+          :title="t('timeline.scenario.duplicateTooltip')"
+          :aria-label="t('timeline.scenario.duplicateTooltip')"
           @click="$emit('duplicate')"
         >
           <EaCopyIcon />
@@ -548,8 +523,8 @@ onBeforeUnmount(() => {
           icon-only
           type="button"
           class="toolbar-no-shrink"
-          :title="labels.delete"
-          :aria-label="labels.delete"
+          :title="t('timeline.scenario.deleteTooltip')"
+          :aria-label="t('timeline.scenario.deleteTooltip')"
           @click="$emit('delete')"
         >
           <EaDeleteIcon />
@@ -599,8 +574,8 @@ onBeforeUnmount(() => {
           icon-only
           type="button"
           class="toolbar-no-shrink ts-add-btn"
-          :title="labels.add"
-          :aria-label="labels.add"
+          :title="t('timeline.scenario.addTooltip')"
+          :aria-label="t('timeline.scenario.addTooltip')"
           @click="$emit('add')"
         >
           <EaPlusIcon />
@@ -614,7 +589,7 @@ onBeforeUnmount(() => {
           <path d="M21 12a9 9 0 1 1-9-9v9z" />
           <path d="M12 3a9 9 0 0 1 9 9h-9z" />
         </svg>
-        {{ labels.analysis }}
+        {{ t('timeline.analysis.button') }}
       </EaButton>
       <EaPopover
         v-model:visible="projectMenuOpen"
@@ -650,7 +625,7 @@ onBeforeUnmount(() => {
                 @click="runProjectAction('open')"
               >
                 <EaImportIcon :size="14" />
-                <span>{{ labels.open }}</span>
+                <span>{{ t('common.load') }}</span>
               </EaButton>
               <EaButton
                 size="sm"
@@ -672,7 +647,7 @@ onBeforeUnmount(() => {
                 @click="runProjectAction('export')"
               >
                 <EaExportIcon :size="14" />
-                <span>{{ labels.export }}</span>
+                <span>{{ t('common.export') }}</span>
               </EaButton>
             </div>
           </section>
@@ -691,7 +666,7 @@ onBeforeUnmount(() => {
                   d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
                 />
               </svg>
-              <span>{{ labels.reset }}</span>
+              <span>{{ t('common.reset') }}</span>
             </EaButton>
           </section>
         </div>
@@ -788,7 +763,9 @@ onBeforeUnmount(() => {
               </div>
             </section>
             <section class="timeline-display-section">
-              <h4 class="timeline-display-section__title">{{ labels.view }}</h4>
+              <h4 class="timeline-display-section__title">
+                {{ t('timeline.header.sectionViewLayers') }}
+              </h4>
               <div class="header-more-checklist header-more-checklist--grid">
                 <EaButton
                   v-for="layerId in viewLayerIds"
@@ -810,12 +787,14 @@ onBeforeUnmount(() => {
                     <rect x="1" y="1" width="14" height="14" rx="2" />
                     <polyline v-if="viewLayers[layerId]" points="3,8 6.5,11.5 13,4.5" />
                   </svg>
-                  <span>{{ labels.viewLayers[layerId] }}</span>
+                  <span>{{ t(`timeline.header.viewLayers.${layerId}`) }}</span>
                 </EaButton>
               </div>
             </section>
             <section class="timeline-display-section timeline-display-section--follow">
-              <h4 class="timeline-display-section__title">{{ labels.viewOperators }}</h4>
+              <h4 class="timeline-display-section__title">
+                {{ t('timeline.header.sectionViewOperators') }}
+              </h4>
               <div
                 v-if="operatorEffects.length > 0"
                 class="header-more-checklist header-more-checklist--grid"
@@ -843,7 +822,9 @@ onBeforeUnmount(() => {
                   <span>{{ operator.name }}</span>
                 </EaButton>
               </div>
-              <p v-else class="timeline-display-empty">{{ labels.viewOperatorsEmpty }}</p>
+              <p v-else class="timeline-display-empty">
+                {{ t('timeline.header.hideEffectsEmpty') }}
+              </p>
             </section>
             <TimelineDurationBarColorControls />
           </div>
@@ -862,7 +843,7 @@ onBeforeUnmount(() => {
             size="sm"
             type="button"
             :title="t('timeline.header.moreTooltip')"
-            :aria-label="labels.more"
+            :aria-label="t('timeline.header.more')"
             :aria-expanded="moreMenuOpen"
             :data-keyboard-shortcut-scope="moreMenuOpen ? 'overlay' : undefined"
           >
@@ -871,7 +852,7 @@ onBeforeUnmount(() => {
               <circle cx="12" cy="12" r="1.6" />
               <circle cx="12" cy="19" r="1.6" />
             </svg>
-            {{ labels.more }}
+            {{ t('timeline.header.more') }}
           </EaButton>
         </template>
         <div class="header-more-panel header-tools-panel" data-keyboard-shortcut-scope="overlay">
@@ -948,14 +929,14 @@ onBeforeUnmount(() => {
           </section>
           <section class="header-more-section">
             <div class="header-tools-heading">
-              <h4 class="header-more-section__title">{{ labels.preferences }}</h4>
+              <h4 class="header-more-section__title">{{ t('timeline.header.sectionPrefs') }}</h4>
               <EaButton
                 size="sm"
                 icon-only
                 type="button"
                 class="header-more-action header-more-action--icon"
                 :title="t('timeline.header.shortcutsTooltip')"
-                :aria-label="labels.shortcuts"
+                :aria-label="t('timeline.header.shortcutsLabel')"
                 @click="$emit('shortcuts')"
               >
                 <svg
@@ -973,8 +954,8 @@ onBeforeUnmount(() => {
               </EaButton>
             </div>
             <div class="header-more-mode-row header-more-pref-row">
-              <span>{{ labels.keycapMode }}</span>
-              <div class="header-more-segment" role="group" :aria-label="labels.keycapMode">
+              <span>{{ t('display.keycapMode') }}</span>
+              <div class="header-more-segment" role="group" :aria-label="t('display.keycapMode')">
                 <EaButton
                   v-for="mode in ['keyboard', 'gamepad'] as const"
                   :key="mode"
@@ -982,7 +963,9 @@ onBeforeUnmount(() => {
                   @click="$emit('setKeycapMode', mode)"
                   :pressed="keycapMode === mode"
                 >
-                  {{ mode === 'keyboard' ? labels.keyboardKeycaps : labels.gamepadKeycaps }}
+                  {{
+                    mode === 'keyboard' ? t('display.keyboardKeycaps') : t('display.gamepadKeycaps')
+                  }}
                 </EaButton>
               </div>
             </div>
@@ -1009,15 +992,15 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="header-more-pref-row">
-              <span class="header-more-pref-label">{{ labels.appearance }}</span>
+              <span class="header-more-pref-label">{{ t('common.appearance') }}</span>
               <div class="header-more-appearance">
                 <EaButton
                   size="sm"
                   icon-only
                   type="button"
                   class="header-more-appearance__btn"
-                  :title="labels.appearanceLight"
-                  :aria-label="labels.appearanceLight"
+                  :title="t('common.appearanceLight')"
+                  :aria-label="t('common.appearanceLight')"
                   @click="$emit('setAppearance', 'light')"
                   :pressed="appearance === 'light'"
                 >
@@ -1028,8 +1011,8 @@ onBeforeUnmount(() => {
                   icon-only
                   type="button"
                   class="header-more-appearance__btn"
-                  :title="labels.appearanceDark"
-                  :aria-label="labels.appearanceDark"
+                  :title="t('common.appearanceDark')"
+                  :aria-label="t('common.appearanceDark')"
                   @click="$emit('setAppearance', 'dark')"
                   :pressed="appearance === 'dark'"
                 >

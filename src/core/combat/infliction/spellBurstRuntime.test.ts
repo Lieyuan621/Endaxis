@@ -83,7 +83,6 @@ function executeSpellBurst(
       emitHealthTargetEvent: input.emitTargetEvent,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate: { execute: () => false, evaluate: () => false },
     },
   });
 }

@@ -1,4 +1,3 @@
-import type { CompiledGlobalBuffDefinition } from '../../../compiler/combatProgram.ts';
 import type { ActionBlackboard } from '../../actions/actionBlackboard';
 import type { BuffContainerState } from '../../state/instanceState';
 import type { GameplayTag } from '../../tags/gameplayTags';
@@ -15,7 +14,7 @@ import type { LogicalAbilityEntityRuntime } from '../../abilities/logicalAbility
 import type { BuffApplicationHandle, BuffOperationTarget } from '../../buffs/buffOperationExecutor';
 import { buffReferenceKey } from '../../buffs/buffReference';
 import type { GlobalBuffRuntime } from '../../buffs/globalBuffRuntime';
-import type { BuffReference, GlobalBuffInstanceState } from '../../state/foundationState';
+import type { BuffReference } from '../../state/foundationState';
 import type { BuffInstanceState } from '../../state/instanceState';
 import type { AbilityEntityBuffRuntime } from '../combatRuntimeAssembly';
 
@@ -26,13 +25,6 @@ export interface CombatBuffRestorationOptions {
     definitionOwnerId: string,
     definitionId: string,
   ) => ResolvedSkillBuffDefinition | undefined;
-  readonly resolveGlobalDefinition: (
-    sourceId: string,
-    id: string,
-    sourceActionOwnerId: string | undefined,
-    sourceActionId: string | undefined,
-    definitionProgramId: number | null,
-  ) => CompiledGlobalBuffDefinition | undefined;
 }
 
 export interface RestoredCombatBuffTargetDirectoryOptions {
@@ -129,27 +121,33 @@ export function bindRestoredAbilityEntityBuffTargets(
   return targets;
 }
 
+/** 施放持有的引用可能已失效。是否要求实例仍然存活，由引用方的生命周期决定。 */
+export function createRestoredBuffResolver(targets: ReadonlyMap<string, BuffOperationTarget>) {
+  return (reference: BuffReference): BuffApplicationHandle | undefined =>
+    targets.get(reference.ownerId)?.resolveHandle?.(reference);
+}
+
 type RestorationPhase = 'ready' | 'instancesBound' | 'relationsBound' | 'failed';
 
 export class CombatBuffRestoration {
   #phase: RestorationPhase = 'ready';
-  readonly #globalParentByChild = new Map<string, GlobalBuffInstanceState>();
+  readonly #globalParentByChild = new Map<string, number>();
+  readonly #resolveHandle: ReturnType<typeof createRestoredBuffResolver>;
 
   constructor(readonly options: CombatBuffRestorationOptions) {
+    this.#resolveHandle = createRestoredBuffResolver(options.targets);
     for (const [ownerId, target] of options.targets) {
       if (target.ownerId !== ownerId) {
         throw new Error(`Buff target '${ownerId}' is bound to owner '${target.ownerId}'`);
       }
     }
-    for (const group of options.globalBuffs.runtimeState.groups.values()) {
-      for (const parent of group) {
-        for (const child of parent.children) {
-          const key = buffReferenceKey(child);
-          if (this.#globalParentByChild.has(key)) {
-            throw new Error(`Buff child '${key}' belongs to more than one global Buff`);
-          }
-          this.#globalParentByChild.set(key, parent);
+    for (const parent of options.globalBuffs.runtimeState.instances.values()) {
+      for (const child of parent.children) {
+        const key = buffReferenceKey(child);
+        if (this.#globalParentByChild.has(key)) {
+          throw new Error(`Buff child '${key}' belongs to more than one global Buff`);
         }
+        this.#globalParentByChild.set(key, parent.instanceId);
       }
     }
   }
@@ -171,10 +169,7 @@ export class CombatBuffRestoration {
           instance => this.#instanceOptions(instance),
         );
       }
-      this.options.globalBuffs.bindRestoredInstances({
-        resolveDefinition: this.options.resolveGlobalDefinition,
-        resolveChild: reference => this.#resolveHandle(reference),
-      });
+      this.options.globalBuffs.bindRestoredInstances(this.#resolveHandle);
       this.#phase = 'instancesBound';
     } catch (error) {
       this.#phase = 'failed';
@@ -193,7 +188,7 @@ export class CombatBuffRestoration {
         if (target.bindRestoredRelations === undefined) {
           throw new Error(`Buff target '${target.ownerId}' cannot restore relations`);
         }
-        target.bindRestoredRelations(reference => this.#resolveHandle(reference));
+        target.bindRestoredRelations(this.#resolveHandle);
       }
       this.#phase = 'relationsBound';
     } catch (error) {
@@ -204,9 +199,7 @@ export class CombatBuffRestoration {
 
   #instanceOptions(state: BuffInstanceState<string>) {
     const reference = state.identity;
-    const parent = this.#globalParentByChild.get(
-      buffReferenceKey({ ownerId: reference.ownerId, instanceId: reference.instanceId }),
-    );
+    const parent = this.#globalParentByChild.get(buffReferenceKey(reference));
     const sourceAttributeOwnerId = state.sourceAttributeOwnerId;
     let sourceAttribute:
       | {
@@ -235,9 +228,5 @@ export class CombatBuffRestoration {
           }),
       ...sourceAttribute,
     };
-  }
-
-  #resolveHandle(reference: BuffReference): BuffApplicationHandle | undefined {
-    return this.options.targets.get(reference.ownerId)?.resolveHandle?.(reference);
   }
 }

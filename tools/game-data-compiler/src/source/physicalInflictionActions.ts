@@ -1,4 +1,4 @@
-import { requireBoolean, requireExactFields, requireNumber, requireRecord } from './primitives.ts';
+import { requireBoolean, requireActionRecord, requireNumber, requireRecord } from './primitives.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseAdvancedDirectionSource, type AdvancedDirectionSource } from './spatial.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
@@ -77,15 +77,9 @@ export function parseAirborneActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): AirborneActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'source',
       'target',
       'forceAirborne',
@@ -98,7 +92,7 @@ export function parseAirborneActionSource(
       'isExtra',
       'deadOption',
       'returnTrueWhen',
-    ]),
+    ],
     path,
   );
   const deadOption = parseDeadOption(action.deadOption, `${path}.deadOption`);
@@ -136,30 +130,24 @@ export function parsePhysicalInflictionActionSource(
   inheritedBlackboard: BlackboardLevelValues,
   kind: PhysicalInflictionActionSource['kind'],
 ): PhysicalInflictionActionSource {
-  const action = requireRecord(value, path);
-  const fields = new Set([
-    '$type',
-    'isEnable',
-    'priorityLevel',
-    'priorityOffset',
-    'serverActionIndex',
-    'attackerTargetSettings',
-    'targetSettings',
-    'blowOffDistance',
-    'distanceRandomRange',
-    'overwriteHeight',
-    'blowOffHeight',
-    'directionSettings',
-    'totalTime',
-    'isExtra',
-    'deadOption',
-    'immobilizedTime',
-  ]);
-  if (kind === 'crush') {
-    fields.add('damageMultiplier');
-    fields.add('ignoreHitEffect');
-  }
-  requireExactFields(action, fields, path);
+  const action = requireActionRecord(
+    value,
+    [
+      'attackerTargetSettings',
+      'targetSettings',
+      'blowOffDistance',
+      'distanceRandomRange',
+      'overwriteHeight',
+      'blowOffHeight',
+      'directionSettings',
+      'totalTime',
+      'isExtra',
+      'deadOption',
+      'immobilizedTime',
+      ...(kind === 'crush' ? ['damageMultiplier', 'ignoreHitEffect'] : []),
+    ],
+    path,
+  );
   const deadOption = parseDeadOption(action.deadOption, `${path}.deadOption`);
   const base: PhysicalInflictionActionBaseSource = {
     attacker: parseTargetReferenceSource(
@@ -208,15 +196,9 @@ export function parseKnockDownActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): KnockDownActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'source',
       'targetSettings',
       'forceKnockDown',
@@ -226,7 +208,7 @@ export function parseKnockDownActionSource(
       'isExtra',
       'deadOption',
       'returnTrueWhen',
-    ]),
+    ],
     path,
   );
   const deadOption = parseDeadOption(action.deadOption, `${path}.deadOption`);

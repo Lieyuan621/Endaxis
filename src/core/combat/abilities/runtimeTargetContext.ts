@@ -61,6 +61,20 @@ export class RuntimeTargetContext {
     this.set(key, [target]);
   }
 
+  /** 同步事件可再次进入同一宿主。退出时恢复外层 Trigger，保留其他组的写入。 */
+  withTrigger<T>(target: RuntimeTargetRef | null | undefined, execute: () => T): T {
+    const groups = this.runtimeState.groups;
+    const previous = groups.get('trigger');
+    if (target == null) groups.delete('trigger');
+    else this.setSingle('trigger', target);
+    try {
+      return execute();
+    } finally {
+      if (previous === undefined) groups.delete('trigger');
+      else groups.set('trigger', previous);
+    }
+  }
+
   /** Buff 创建等原生复制边沿使用独立容器，之后的写入互不影响。 */
   snapshot(): RuntimeTargetContextState {
     const copy = createRuntimeTargetContextState();
@@ -113,4 +127,12 @@ export function sameRuntimeTarget(left: RuntimeTargetRef, right: RuntimeTargetRe
     right.kind === 'abilityEntity' &&
     left.instanceId === right.instanceId
   );
+}
+
+export function includesRuntimeTarget(
+  targets: RuntimeTargetGroup,
+  target: RuntimeTargetRef,
+): boolean {
+  for (const item of targets) if (sameRuntimeTarget(item, target)) return true;
+  return false;
 }

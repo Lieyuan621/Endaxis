@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
@@ -16,20 +17,7 @@ it.each(['repeat', 'convert', 'consume'])(
   async mode => {
     const scenario = createEmptyScenario('attachment', 'attachment');
     scenario.battle.durationFrames = 240;
-    scenario.tracks[0] = {
-      id: 'track:0',
-      operator: {
-        operatorSlug: 'perlica',
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    scenario.tracks[0] = createTestTrack('track:0', 'perlica', {
       skillCasts: [1, 100].map((startFrame, index) => ({
         id: `cast:${index}`,
         source: {
@@ -39,7 +27,7 @@ it.each(['repeat', 'convert', 'consume'])(
         },
         placement: { startFrame },
       })),
-    };
+    });
     if (mode !== 'repeat') {
       const second = structuredClone(scenario.tracks[0]!);
       second.id = 'track:1';

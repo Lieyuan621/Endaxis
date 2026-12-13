@@ -564,79 +564,69 @@ export function replaceProjectGlobalEffectTemplateDefinition(
   };
 }
 
-export type ProjectGameData = GameDataRepository & GameDataBrowser;
+type ProjectGameData = GameDataRepository & GameDataBrowser;
+type LibrarySource = ProjectDefinitionLibraryDocument | (() => ProjectDefinitionLibraryDocument);
 
-export function createProjectGameDataIndex(
-  base: GameDataRepository,
-  library: ProjectDefinitionLibraryDocument,
-): GameDataRepository {
-  const operators = new Map(
-    Object.values(library.operators).map(value => [value.definition.slug, value.definition]),
-  );
-  const weapons = new Map(
-    Object.values(library.weapons).map(value => [value.definition.slug, value.definition]),
-  );
-  const gears = new Map(
-    Object.values(library.gears).map(value => [value.definition.slug, value.definition]),
-  );
-  const gearSets = new Map(
-    Object.values(library.gearSets).map(value => [value.definition.slug, value.definition]),
-  );
-  const globalEffects = new Map(
-    Object.values(library.globalEffects ?? {}).map(value => [
-      value.definition.id,
-      value.definition,
-    ]),
-  );
-  for (const [id] of operators) {
-    if (base.getOperator(id) !== null)
-      throw new Error(`project operator template '${id}' conflicts with built-in data`);
-  }
-  for (const [id] of weapons) {
-    if (base.getWeapon(id) !== null)
-      throw new Error(`project weapon template '${id}' conflicts with built-in data`);
-  }
-  for (const [id] of gears) {
-    if (base.getGear(id) !== null)
-      throw new Error(`project gear template '${id}' conflicts with built-in data`);
-  }
-  for (const [id] of gearSets) {
-    if (base.getGearSet(id) !== null)
-      throw new Error(`project gear set template '${id}' conflicts with built-in data`);
-  }
-  for (const [id] of globalEffects) {
-    if (base.getGlobalEffect(id) !== null)
-      throw new Error(`project global effect template '${id}' conflicts with built-in data`);
-  }
-  return {
-    ...base,
-    getOperator: id => operators.get(id) ?? base.getOperator(id),
-    getWeapon: id => weapons.get(id) ?? base.getWeapon(id),
-    getGear: id => gears.get(id) ?? base.getGear(id),
-    getGearSet: id => gearSets.get(id) ?? base.getGearSet(id),
-    getGlobalEffect: id => globalEffects.get(id) ?? base.getGlobalEffect(id),
-  };
+function projectDefinitions<T>(templates: Record<string, { definition: T }>): T[] {
+  return Object.values(templates).map(template => template.definition);
 }
 
-/** 把项目模板与只读版本化仓库合成为选择器、编译器和模拟共用的查询视图。 */
-export function createProjectGameDataRepository(
-  base: ProjectGameData,
-  library: ProjectDefinitionLibraryDocument,
-): ProjectGameData {
-  const operators = Object.values(library.operators).map(value => value.definition);
-  const weapons = Object.values(library.weapons).map(value => value.definition);
-  const gears = Object.values(library.gears).map(value => value.definition);
-  const gearSets = Object.values(library.gearSets).map(value => value.definition);
-  const globalEffects = Object.values(library.globalEffects ?? {}).map(value => value.definition);
+function checkTemplateIds(templates: object, kind: string, find: (id: string) => unknown): void {
+  for (const id of Object.keys(templates)) {
+    if (find(id) !== null)
+      throw new Error(`project ${kind} template '${id}' conflicts with built-in data`);
+  }
+}
 
-  const index = createProjectGameDataIndex(base, library);
-  return {
-    ...index,
-    getOperators: () => [...base.getOperators(), ...operators],
-    getWeapons: () => [...base.getWeapons(), ...weapons],
-    getGears: () => [...base.getGears(), ...gears],
-    getGearSets: () => [...base.getGearSets(), ...gearSets],
-    getEnemies: () => base.getEnemies(),
-    getGlobalEffects: () => [...base.getGlobalEffects(), ...globalEffects],
+/** 在同一只读视图合并项目模板和内置数据。编辑会话用回调跟随项目切换、撤销和重做。 */
+export function withProjectDefinitions(
+  base: ProjectGameData,
+  source: LibrarySource,
+): ProjectGameData;
+export function withProjectDefinitions(
+  base: GameDataRepository,
+  source: LibrarySource,
+): GameDataRepository;
+export function withProjectDefinitions(
+  base: ProjectGameData | GameDataRepository,
+  source: LibrarySource,
+): GameDataRepository {
+  let checked: ProjectDefinitionLibraryDocument | undefined;
+  function library(): ProjectDefinitionLibraryDocument {
+    const current = typeof source === 'function' ? source() : source;
+    if (checked !== current) {
+      checkTemplateIds(current.operators, 'operator', id => base.getOperator(id));
+      checkTemplateIds(current.weapons, 'weapon', id => base.getWeapon(id));
+      checkTemplateIds(current.gears, 'gear', id => base.getGear(id));
+      checkTemplateIds(current.gearSets, 'gear set', id => base.getGearSet(id));
+      if (current.globalEffects)
+        checkTemplateIds(current.globalEffects, 'global effect', id => base.getGlobalEffect(id));
+      checked = current;
+    }
+    return current;
+  }
+  library();
+  // 项目校验保证记录键与定义的 slug 或 id 一致，无需再建一份索引。
+  const index: GameDataRepository = {
+    ...base,
+    getOperator: id => library().operators[id]?.definition ?? base.getOperator(id),
+    getWeapon: id => library().weapons[id]?.definition ?? base.getWeapon(id),
+    getGear: id => library().gears[id]?.definition ?? base.getGear(id),
+    getGearSet: id => library().gearSets[id]?.definition ?? base.getGearSet(id),
+    getGlobalEffect: id => library().globalEffects?.[id]?.definition ?? base.getGlobalEffect(id),
   };
+  if (!('getOperators' in base)) return index;
+  const browser: ProjectGameData = {
+    ...index,
+    getOperators: () => [...base.getOperators(), ...projectDefinitions(library().operators)],
+    getWeapons: () => [...base.getWeapons(), ...projectDefinitions(library().weapons)],
+    getGears: () => [...base.getGears(), ...projectDefinitions(library().gears)],
+    getGearSets: () => [...base.getGearSets(), ...projectDefinitions(library().gearSets)],
+    getEnemies: () => base.getEnemies(),
+    getGlobalEffects: () => [
+      ...base.getGlobalEffects(),
+      ...projectDefinitions(library().globalEffects ?? {}),
+    ],
+  };
+  return browser;
 }

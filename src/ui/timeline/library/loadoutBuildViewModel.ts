@@ -8,7 +8,6 @@ import type { OperatorDefinition } from '../../../core/game-data/operatorDefinit
 import type {
   GearInstanceDocument,
   OperatorInstanceDocument,
-  ScenarioDocument,
   TrackDocument,
   TrackIndex,
   WeaponInstanceDocument,
@@ -147,11 +146,10 @@ function projectGear(
  * 本函数不会用定义默认值掩盖损坏项目，也不会校验装备兼容性或计算面板。
  */
 export function projectTrackLoadoutBuilds(
-  scenario: ScenarioDocument,
+  track: TrackDocument | null,
   trackIndex: TrackIndex,
   repository: GameDataRepository,
 ): TrackLoadoutInstanceViewModel {
-  const track = scenario.tracks[trackIndex];
   if (track === null) {
     return {
       trackIndex,

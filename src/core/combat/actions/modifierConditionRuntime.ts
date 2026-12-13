@@ -42,7 +42,7 @@ export function createModifierConditionRuntime<Input>(
         context.actionInputTargets = binding.target == null ? [] : [binding.target];
         context.currentTarget = binding.target;
         context.modifierContext = binding.context;
-        return action.tryExecute({}, true);
+        return action.executeInstant();
       } finally {
         Object.assign(context, previous);
       }

@@ -2,14 +2,18 @@ import {
   operatorOwner,
   hasOperatorOwner,
   resolveScenarioMarkerTrack,
-  appendScenarioMarker,
+  appendScenarioMarkers,
   markerSupportsPreparation,
   dodgeInputs,
+  resolveDodgeMarkerLastInputFrame,
+  type InteractionMarker,
   type ScenarioMarkerDocument,
+  type TrackDodgeInput,
 } from '../../../core/project/scenarioMarkers';
+import { reconcileBuildEnergy } from '../../../application/editor/initialUltimateEnergy';
+import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
 import type { CombatBuffDefinitionAttributeModifier } from '../../../../packages/game-data-contract/src/buffs';
 import { validateGlobalConfig } from '../../../core/project/scenarioValidation';
-import type { GlobalConfigDocument } from '../../../core/project/schema';
 /**
  * 时间轴编辑器对存档执行的最小不可变命令。
  *
@@ -18,6 +22,7 @@ import type { GlobalConfigDocument } from '../../../core/project/schema';
 import type { HitOverrideField, HitOverrideValue } from '../../../core/project/hitOverrides';
 import type {
   BattleDocument,
+  GlobalConfigDocument,
   OperatorInstanceDocument,
   ScenarioDocument,
   TrackDocument,
@@ -26,9 +31,7 @@ import type {
   GearInstanceDocument,
   SkillCastDocument,
 } from '../../../core/project/schema';
-import type { InteractionMarker, TrackDodgeInput } from '../../../core/project/scenarioMarkers';
 import { getSkillCastPlacementChains } from '../../../core/project/skillCastPlacement';
-import { resolveDodgeMarkerLastInputFrame } from '../../../core/project/scenarioMarkers';
 import { MIN_COLLAPSIBLE_PREP_FRAMES } from '../timelineGeometry';
 
 export type EditableBattleResourceRule = keyof Pick<
@@ -42,14 +45,40 @@ export function canCollapseTimelinePrep(scenario: ScenarioDocument): boolean {
   );
 }
 
-/** 战前准备不平移技能或标记；短到放不下折叠栏时同时恢复展开视图。 */
+/** 缩短轴时保留全部已放置的起点，包括暂时禁用的技能和继承边界。 */
+function battleContentBounds(scenario: ScenarioDocument) {
+  const { simulationRange } = scenario.battle;
+  const boundary = scenario.inheritance?.frame ?? 0;
+  let first = Math.min(0, boundary);
+  let last = Math.max(boundary, simulationRange?.startFrame ?? 0, simulationRange?.endFrame ?? 0);
+  for (const track of scenario.tracks) {
+    if (track === null) continue;
+    for (const cast of track.skillCasts) {
+      const frame = cast.placement.startFrame;
+      if (frame === undefined) continue;
+      first = Math.min(first, frame);
+      last = Math.max(last, frame);
+    }
+  }
+  for (const marker of scenario.markers) {
+    first = Math.min(first, marker.frame);
+    last = Math.max(
+      last,
+      marker.kind === 'dodge' ? resolveDodgeMarkerLastInputFrame(marker) : marker.frame,
+    );
+  }
+  return { first, last };
+}
+
+/** 准备区短到放不下折叠栏时同时恢复展开视图。 */
 export function setBattlePrepFrames(
   scenario: ScenarioDocument,
-  prepFrames: number,
+  requestedPrepFrames: number,
 ): ScenarioDocument {
-  if (!Number.isInteger(prepFrames) || prepFrames < 0) {
+  if (!Number.isSafeInteger(requestedPrepFrames) || requestedPrepFrames < 0) {
     throw new RangeError('prepFrames must be a non-negative integer');
   }
+  const prepFrames = Math.max(requestedPrepFrames, -battleContentBounds(scenario).first);
   const battle =
     scenario.battle.prepFrames === prepFrames
       ? scenario.battle
@@ -73,24 +102,6 @@ export function setTimelinePrepExpanded(
   return { ...scenario, editor: { ...scenario.editor, prepExpanded: allowedExpanded } };
 }
 
-function battleDurationContentFloor(scenario: ScenarioDocument): number {
-  const timedFrames = [
-    ...scenario.tracks.flatMap(track =>
-      track === null
-        ? []
-        : track.skillCasts.flatMap(cast =>
-            cast.placement.startFrame === undefined ? [] : [cast.placement.startFrame],
-          ),
-    ),
-    ...scenario.markers.map(marker =>
-      marker.kind === 'dodge' ? resolveDodgeMarkerLastInputFrame(marker) : marker.frame,
-    ),
-    scenario.battle.simulationRange?.startFrame ?? 0,
-    scenario.battle.simulationRange?.endFrame ?? 0,
-  ];
-  return Math.max(1, ...timedFrames);
-}
-
 /**
  * 修改实际战斗轴长度。缩短时沿用旧版的内容下限：不删除、不裁剪、也不移动任何已放置对象。
  * 技能的运行时结束点不是项目字段，因此这里只保护稳定的技能起点和标记帧。
@@ -99,10 +110,10 @@ export function setBattleDurationFrames(
   scenario: ScenarioDocument,
   requestedDurationFrames: number,
 ): ScenarioDocument {
-  if (!Number.isInteger(requestedDurationFrames) || requestedDurationFrames <= 0) {
+  if (!Number.isSafeInteger(requestedDurationFrames) || requestedDurationFrames <= 0) {
     throw new RangeError('durationFrames must be a positive integer');
   }
-  const durationFrames = Math.max(battleDurationContentFloor(scenario), requestedDurationFrames);
+  const durationFrames = Math.max(battleContentBounds(scenario).last, requestedDurationFrames);
   if (scenario.battle.durationFrames === durationFrames) return scenario;
   return { ...scenario, battle: { ...scenario.battle, durationFrames } };
 }
@@ -197,139 +208,6 @@ export function swapTimelineTracks(
   };
 }
 
-/**
- * 修改单条轨道的初始终结技能量。上限来自定义推导或显式项目覆盖，命令只负责维护用户输入；
- * 空轨道和非有限上限表示调用边界错误，不能静默创建不完整轨道。
- */
-export function updateTrackInitialUltimateEnergy(
-  scenario: ScenarioDocument,
-  trackIndex: TrackIndex,
-  value: number,
-  maximum: number,
-): ScenarioDocument {
-  const track = scenario.tracks[trackIndex];
-  if (track === null) throw new Error(`track ${trackIndex} is empty`);
-  if (!Number.isFinite(value) || !Number.isFinite(maximum) || maximum < 0) {
-    throw new RangeError('initial ultimate energy and maximum must be finite non-negative values');
-  }
-  const normalized = Math.min(maximum, Math.max(0, value));
-  const tracks = [...scenario.tracks] as ScenarioDocument['tracks'];
-  tracks[trackIndex] = {
-    ...track,
-    initialState: { ...track.initialState, ultimateEnergy: normalized },
-  };
-  const customByTrackId = Object.fromEntries(
-    tracks.flatMap(current =>
-      current === null ? [] : [[current.id, current.initialState.ultimateEnergy]],
-    ),
-  );
-  const currentPreset = scenario.editor.initialUltimateEnergyPreset;
-  if (
-    track.initialState.ultimateEnergy === normalized &&
-    currentPreset?.mode === 'custom' &&
-    JSON.stringify(currentPreset.customByTrackId) === JSON.stringify(customByTrackId)
-  ) {
-    return scenario;
-  }
-  return {
-    ...scenario,
-    tracks,
-    editor: {
-      ...scenario.editor,
-      initialUltimateEnergyPreset: { mode: 'custom', customByTrackId },
-    },
-  };
-}
-
-export type InitialUltimateEnergyPresetMode = 'empty' | 'full' | 'custom';
-
-export function resolveInitialUltimateEnergyPresetMode(
-  scenario: ScenarioDocument,
-): InitialUltimateEnergyPresetMode {
-  const saved = scenario.editor.initialUltimateEnergyPreset?.mode;
-  if (saved !== undefined) return saved;
-  return scenario.tracks.every(track => track === null || track.initialState.ultimateEnergy === 0)
-    ? 'empty'
-    : 'custom';
-}
-
-function initialUltimateEnergyCustomProfile(scenario: ScenarioDocument): Record<string, number> {
-  return (
-    scenario.editor.initialUltimateEnergyPreset?.customByTrackId ??
-    Object.fromEntries(
-      scenario.tracks.flatMap(track =>
-        track === null ? [] : [[track.id, track.initialState.ultimateEnergy]],
-      ),
-    )
-  );
-}
-
-export function applyInitialUltimateEnergyPreset(
-  scenario: ScenarioDocument,
-  mode: InitialUltimateEnergyPresetMode,
-  maximumByTrack: readonly (number | null)[],
-): ScenarioDocument {
-  const customByTrackId = initialUltimateEnergyCustomProfile(scenario);
-  const tracks = scenario.tracks.map((track, trackIndex) => {
-    if (track === null) return null;
-    const maximum = maximumByTrack[trackIndex];
-    if (maximum === null || maximum === undefined || !Number.isFinite(maximum) || maximum < 0) {
-      throw new RangeError(`track ${trackIndex} has no valid maximum ultimate energy`);
-    }
-    const requested =
-      mode === 'empty' ? 0 : mode === 'full' ? maximum : (customByTrackId[track.id] ?? 0);
-    return {
-      ...track,
-      initialState: {
-        ...track.initialState,
-        ultimateEnergy: Math.min(maximum, Math.max(0, requested)),
-      },
-    };
-  }) as ScenarioDocument['tracks'];
-  return {
-    ...scenario,
-    tracks,
-    editor: { ...scenario.editor, initialUltimateEnergyPreset: { mode, customByTrackId } },
-  };
-}
-
-export function setUnifiedInitialUltimateEnergy(
-  scenario: ScenarioDocument,
-  value: number,
-  maximumByTrack: readonly (number | null)[],
-): ScenarioDocument {
-  if (!Number.isFinite(value) || value < 0) {
-    throw new RangeError('unified initial ultimate energy must be a non-negative finite number');
-  }
-  const tracks = scenario.tracks.map((track, trackIndex) => {
-    if (track === null) return null;
-    const maximum = maximumByTrack[trackIndex];
-    if (maximum === null || maximum === undefined || !Number.isFinite(maximum) || maximum < 0) {
-      throw new RangeError(`track ${trackIndex} has no valid maximum ultimate energy`);
-    }
-    return {
-      ...track,
-      initialState: {
-        ...track.initialState,
-        ultimateEnergy: Math.min(maximum, value),
-      },
-    };
-  }) as ScenarioDocument['tracks'];
-  const customByTrackId = Object.fromEntries(
-    tracks.flatMap(track =>
-      track === null ? [] : [[track.id, track.initialState.ultimateEnergy]],
-    ),
-  );
-  return {
-    ...scenario,
-    tracks,
-    editor: {
-      ...scenario.editor,
-      initialUltimateEnergyPreset: { mode: 'custom', customByTrackId },
-    },
-  };
-}
-
 export type TrackGearSlot = keyof TrackDocument['gears'];
 
 /**
@@ -342,6 +220,7 @@ export function setTrackOperator(
   trackIndex: TrackIndex,
   operatorInstance: OperatorInstanceDocument | null,
   trackId: string,
+  definition?: OperatorDefinition,
 ): ScenarioDocument {
   const previousTrack = scenario.tracks[trackIndex];
   const previousSlug = previousTrack?.operator?.operatorSlug ?? null;
@@ -362,16 +241,20 @@ export function setTrackOperator(
   tracks[trackIndex] =
     operatorInstance === null
       ? null
-      : {
-          id: trackId,
-          operator: operatorInstance,
-          weapon: null,
-          gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-          initialState: { ultimateEnergy: 0 },
-          skillCasts: [],
-        };
+      : reconcileBuildEnergy(
+          scenario,
+          {
+            id: trackId,
+            operator: operatorInstance,
+            weapon: null,
+            gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+            initialState: { ultimateEnergy: 0 },
+            skillCasts: [],
+          },
+          definition,
+        );
 
-  return {
+  const next: ScenarioDocument = {
     ...scenario,
     tracks,
     connections: scenario.connections.filter(
@@ -381,6 +264,21 @@ export function setTrackOperator(
     ),
     markers,
   };
+  const oldId = previousTrack?.id;
+  if (oldId !== undefined && oldId !== tracks[trackIndex]?.id) {
+    const preset = scenario.editor.initialUltimateEnergyPreset;
+    if (preset && Object.hasOwn(preset.customByTrackId, oldId)) {
+      const customByTrackId = { ...preset.customByTrackId };
+      delete customByTrackId[oldId];
+      next.editor = { ...next.editor, initialUltimateEnergyPreset: { ...preset, customByTrackId } };
+    }
+    const priority = scenario.battle.comboSkillPriority;
+    if (priority?.operatorOrder.includes(oldId)) {
+      const operatorOrder = priority.operatorOrder.filter(id => id !== oldId);
+      next.battle = { ...next.battle, comboSkillPriority: { ...priority, operatorOrder } };
+    }
+  }
+  return next;
 }
 
 /**
@@ -719,7 +617,11 @@ function requireTimelineMarkerFrame(
   frame: number,
   minimumFrame = 0,
 ): void {
-  if (!Number.isInteger(frame) || frame < minimumFrame || frame > scenario.battle.durationFrames) {
+  if (
+    !Number.isSafeInteger(frame) ||
+    frame < minimumFrame ||
+    frame > scenario.battle.durationFrames
+  ) {
     throw new RangeError('timeline marker frame must be an integer inside the editable timeline');
   }
 }
@@ -777,7 +679,7 @@ function placeScenarioMarker(scenario: ScenarioDocument, marker: ScenarioMarkerD
     marker.frame,
     markerSupportsPreparation(marker.kind) ? -scenario.battle.prepFrames : 0,
   );
-  return appendScenarioMarker(scenario, marker);
+  return appendScenarioMarkers(scenario, [marker]);
 }
 
 export function addCycleBoundary(

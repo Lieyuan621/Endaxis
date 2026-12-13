@@ -5,6 +5,7 @@ import { renderToString } from 'vue/server-renderer';
 import type * as DesignSystem from '../../../design-system/index';
 import enMessages from '../../../i18n/locales/en/common.json';
 import zhMessages from '../../../i18n/locales/zh-CN/common.json';
+import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import Dialog from './TimelineBuffDetailDialog.vue';
 import { initialBuffDetailInstanceIndex, type BuffDetailTarget } from './buffDetail';
 
@@ -43,6 +44,7 @@ async function render(target: BuffDetailTarget, locale: 'en' | 'zh-CN') {
     render: () =>
       h(Dialog, {
         visible: true,
+        origins: new CombatObjectOrigins([]),
         target,
         fps: 30,
         operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id),

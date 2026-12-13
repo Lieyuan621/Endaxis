@@ -16,11 +16,18 @@ import {
   EQUIPMENT_DAMAGE_SCALE_ATTRIBUTES,
   resolveOperatorAttack,
 } from '../attributes/operatorAttackAttributes';
-import type { CombatDamageExecutorContext } from '../runtime/combatRuntimeAssembly';
+import type { CombatEffectContext } from '../runtime/combatRuntimeAssembly';
 import { captureAttackReceiptSnapshot } from './attackReceiptDetail';
 import { DAMAGE_SCALE_ATTRIBUTE_KEYS, type DamageScaleAttributeKey } from './damageScaleAttributes';
-import type { PlayerDamageDefenderSnapshot } from './playerActiveDamageInput';
-import { ENEMY_RESISTANCE_ATTRIBUTES } from './playerActiveDamageInput';
+import type {
+  DamageResistanceSnapshot,
+  PlayerDamageDefenderSnapshot,
+} from './playerActiveDamageInput';
+import {
+  DAMAGE_RESISTANCES,
+  usesDamageResistance,
+  type ResistibleDamageType,
+} from './damageResistance';
 import type { PlayerDamageAttributeSnapshots } from './playerDamageContext';
 
 type DamageStep = ResolvedCombatStepForKind<'dealDamage'>;
@@ -30,18 +37,10 @@ export function initializeEnemyCombatAttributes(
   attributes: CombatAttributeSet<string>,
   defender: PlayerDamageDefenderSnapshot,
 ): void {
-  for (const [damageType, attribute] of Object.entries(ENEMY_RESISTANCE_ATTRIBUTES) as readonly [
-    keyof typeof ENEMY_RESISTANCE_ATTRIBUTES,
-    (typeof ENEMY_RESISTANCE_ATTRIBUTES)[keyof typeof ENEMY_RESISTANCE_ATTRIBUTES],
-  ][]) {
-    // 当前 1.4.4 AttributeType 已确认这些属性走原生八槽；敌人项目值本身允许为负，
-    // 因而不在 Endaxis 额外猜造上下限。
-    attributes.define(attribute, defender.resistances[damageType].percent, {});
-    attributes.define(
-      attribute.replace('Resistance', 'DamageTakenScalar'),
-      defender.resistances[damageType].damageTakenMultiplier,
-      {},
-    );
+  for (const { type, resistance, damageTaken } of DAMAGE_RESISTANCES) {
+    const input = defender.resistances[type];
+    attributes.define(resistance, input.percent, {});
+    attributes.define(damageTaken, input.damageTakenMultiplier, {});
   }
   // 与干员共用既有区间属性键及零基数；不额外猜造易伤属性的上下限。
   for (const attribute of DAMAGE_SCALE_ATTRIBUTE_KEYS) attributes.define(attribute, 0, {});
@@ -83,10 +82,66 @@ const EMPTY_DAMAGE_SCALES = Object.freeze(
   >,
 );
 
-export function captureDamageScales(attributes: CombatAttributeSet<string>) {
-  const result = { ...EMPTY_DAMAGE_SCALES };
-  for (const key of DAMAGE_SCALE_ATTRIBUTE_KEYS) result[key] = attributes.get(key);
-  return result;
+function calculationAttribute(
+  step: DamageStep,
+  side: 'attacker' | 'defender',
+  attributes: CombatAttributeSet<string> | undefined,
+) {
+  if (
+    step.parameters.calculation !== 'attribute' ||
+    (step.parameters.attributeSource === 'target') !== (side === 'defender')
+  )
+    return;
+  const attribute = step.parameters.calculationAttribute;
+  if (attribute === undefined || !attributes?.has(attribute)) {
+    throw new Error(
+      `damage calculation attribute '${attribute ?? ''}' is not available on the ${side}`,
+    );
+  }
+  return { calculationAttributeValue: attributes.get(attribute) };
+}
+
+/** 所有受击者在同一阶段冻结即时属性。只有敌人有独立的关卡基础抗性。 */
+export function captureDamageDefender(
+  step: DamageStep,
+  base: PlayerDamageDefenderSnapshot | undefined,
+  attributes: CombatAttributeSet<string> | undefined,
+  modifiers?: readonly AppliedDamageModifier[],
+): PlayerDamageAttributeSnapshots['defender'] {
+  const type = step.parameters.damageType;
+  const baseResistancePercent = usesDamageResistance(type)
+    ? base?.resistances[type].percent
+    : undefined;
+  const calculation = calculationAttribute(step, 'defender', attributes);
+  const modifierDetails = modifiers && { modifierDetails: [...modifiers] };
+  if (!attributes) {
+    if (!base) throw new Error('defender attributes are required');
+    return {
+      ...calculation,
+      baseResistancePercent,
+      ...EMPTY_DAMAGE_SCALES,
+      ...base,
+      ...modifierDetails,
+    };
+  }
+  const scales = { ...EMPTY_DAMAGE_SCALES };
+  for (const key of DAMAGE_SCALE_ATTRIBUTE_KEYS) scales[key] = attributes.get(key);
+  const resistances = {} as Record<ResistibleDamageType, DamageResistanceSnapshot>;
+  for (const { type, resistance, damageTaken } of DAMAGE_RESISTANCES)
+    resistances[type] = {
+      percent: attributes.get(resistance),
+      damageTakenMultiplier: attributes.get(damageTaken),
+    };
+  return {
+    ...calculation,
+    baseResistancePercent,
+    ...scales,
+    defense: base?.defense ?? attributes.get('Def'),
+    shelterDamageMultiplier: attributes.get('shelterDamageMultiplier'),
+    breakingAttackDamageTakenMultiplier: base?.breakingAttackDamageTakenMultiplier ?? 1,
+    resistances,
+    ...modifierDetails,
+  };
 }
 
 function includesValue<T>(filter: T | readonly T[], value: T): boolean {
@@ -94,8 +149,8 @@ function includesValue<T>(filter: T | readonly T[], value: T): boolean {
 }
 
 type DamageSnapshotContext =
-  | CombatDamageExecutorContext
-  | (Pick<CombatDamageExecutorContext, 'panel' | 'enemy'> & { readonly operatorId: string });
+  | CombatEffectContext
+  | (Pick<CombatEffectContext, 'panel' | 'enemy'> & { readonly operatorId: string });
 
 function resolveStaticDamageScales(
   context: DamageSnapshotContext,
@@ -224,24 +279,13 @@ export function resolveStaticPlayerDamageSnapshots(
   }
   if (additionalModifierDetails !== undefined)
     modifierDetails.push(...additionalModifierDetails.attacker);
-  const result: PlayerDamageAttributeSnapshots = {
+  return {
     attacker: {
       modifierDetails,
       ...attackerDamageScales,
       attack: attack.value,
       attackDetail: captureAttackReceiptSnapshot(panel, operatorAttributes, attack),
-      ...(step.parameters.calculation === 'attribute' &&
-      step.parameters.attributeSource !== 'target'
-        ? (() => {
-            const attribute = step.parameters.calculationAttribute;
-            if (attribute === undefined || !operatorAttributes.has(attribute)) {
-              throw new Error(
-                `damage calculation attribute '${attribute ?? ''}' is not available on the attacker`,
-              );
-            }
-            return { calculationAttributeValue: operatorAttributes.get(attribute) };
-          })()
-        : {}),
+      ...calculationAttribute(step, 'attacker', operatorAttributes),
       // 技能专属加成也在最终乘法之前求值；只读叠加，不污染其他技能或 Buff 命中。
       criticalRate: operatorAttributes.getWithAdditionalModifiers(
         'criticalRate',
@@ -255,48 +299,13 @@ export function resolveStaticPlayerDamageSnapshots(
       igniteDamageMultiplier: operatorAttributes.get('IgniteDamageScalar'),
       physicalInflictionDamageMultiplier: operatorAttributes.get('PhysicalInflictionDamageScalar'),
     },
-    defender: defenderOverride ?? {
-      ...(step.parameters.calculation === 'attribute' &&
-      step.parameters.attributeSource === 'target'
-        ? (() => {
-            const attribute = step.parameters.calculationAttribute;
-            if (attribute === undefined || !enemyAttributes?.has(attribute))
-              throw new Error(
-                `damage calculation attribute '${attribute ?? ''}' is not available on the defender`,
-              );
-            return { calculationAttributeValue: enemyAttributes.get(attribute) };
-          })()
-        : {}),
-      baseResistancePercent:
-        context.enemy.defenderAttributes.resistances[
-          step.parameters.damageType as keyof typeof context.enemy.defenderAttributes.resistances
-        ]?.percent,
-      ...EMPTY_DAMAGE_SCALES,
-      ...context.enemy.defenderAttributes,
-      ...(enemyAttributes === undefined
-        ? {}
-        : {
-            ...captureDamageScales(enemyAttributes),
-            shelterDamageMultiplier: enemyAttributes.get('shelterDamageMultiplier'),
-            resistances: Object.fromEntries(
-              Object.entries(ENEMY_RESISTANCE_ATTRIBUTES).map(([damageType, attribute]) => [
-                damageType,
-                {
-                  ...context.enemy.defenderAttributes.resistances[
-                    damageType as keyof typeof ENEMY_RESISTANCE_ATTRIBUTES
-                  ],
-                  percent: enemyAttributes.get(attribute),
-                  damageTakenMultiplier: enemyAttributes.get(
-                    attribute.replace('Resistance', 'DamageTakenScalar'),
-                  ),
-                },
-              ]),
-            ) as PlayerDamageAttributeSnapshots['defender']['resistances'],
-          }),
-      ...(additionalModifierDetails === undefined
-        ? {}
-        : { modifierDetails: [...additionalModifierDetails.defender] }),
-    },
+    defender:
+      defenderOverride ??
+      captureDamageDefender(
+        step,
+        context.enemy.defenderAttributes,
+        enemyAttributes,
+        additionalModifierDetails?.defender,
+      ),
   };
-  return result;
 }

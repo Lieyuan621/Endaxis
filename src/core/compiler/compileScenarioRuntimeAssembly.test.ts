@@ -1,3 +1,5 @@
+import { testCombatEffects } from '../../test/combatOperations';
+import { createTestTrack } from '../project/fixtures/track';
 import { operatorOwner } from '../project/scenarioMarkers';
 import { firstScenarioEnemy } from '../project/level';
 import { GAMEPLAY_TAG_PREDEFINE } from '../../data/combat/gameplayTagPredefine.generated';
@@ -13,11 +15,10 @@ import { ActionGraphDefinitionRepository } from './actionGraphDefinitionReposito
 import { describe, expect, it, vi } from 'vitest';
 import {
   CombatRuntimeAssembly,
-  type CombatOperationExecutorContext,
+  type OperatorEffectContext,
   type EnemyBuffRuntime,
   type OperatorBuffRuntime,
 } from '../combat/runtime/combatRuntimeAssembly';
-import type { CombatOperationExecutor } from '../combat/skills/skillRuntime';
 import type { CompiledSkillProgram } from './combatProgram';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { createEmptyScenario } from '../project/createProject';
@@ -69,22 +70,9 @@ it('逐帧自定义技能在图干员上保留技能块身份和覆盖黑板', (
 function createScenario(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario:assembly', '运行时装配样本');
 
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug, {
     initialState: { ultimateEnergy: 20 },
-    skillCasts: [],
-  };
+  });
   scenario.battle.resourceRules = {
     maxSp: 300,
     initialSp: 120,
@@ -106,13 +94,6 @@ function enemyBuffRuntime(): EnemyBuffRuntime {
     matchesEntityTags: () => false,
     findFirstByTags: () => undefined,
     finishByTags: () => 0,
-  };
-}
-
-function operationExecutor(): CombatOperationExecutor {
-  return {
-    execute: () => true,
-    evaluate: () => true,
   };
 }
 
@@ -142,7 +123,7 @@ function options(): CompileScenarioRuntimeAssemblyOptions {
       bindEnemyHealthChanged: (_id, listener) => enemyVitals.bindHealthChangeObserver(listener),
       comboSkillPendingInterval: 5,
       enemyBuffRuntime: enemyBuffRuntime(),
-      createOperationExecutor: () => operationExecutor(),
+      createOperatorEffects: () => testCombatEffects(() => true),
       registerComboSkillCondition: () => ({ dispose: () => undefined }),
       comboConditionEligibility: { isAlive: () => true, isSilenced: () => false },
     },
@@ -180,13 +161,10 @@ describe('compileScenarioRuntimeAssembly', () => {
   it('空轴也编译静态连携槽位、冷却和内部技能，但不执行定义动作或虚构施法', () => {
     const settings = options();
     const execute = vi.fn(() => true);
-    const createOperationExecutor = vi.fn((): CombatOperationExecutor => ({
-      execute,
-      evaluate: () => true,
-    }));
+    const createOperatorEffects = vi.fn(() => testCombatEffects(execute));
     const compiled = compileScenarioRuntimeAssembly(createScenario(), {
       ...settings,
-      environment: { ...settings.environment, createOperationExecutor },
+      environment: { ...settings.environment, createOperatorEffects },
     });
     expect(compiled.squadSlotCount).toBe(4);
     expect(compiled.operators).toHaveLength(1);
@@ -214,8 +192,8 @@ describe('compileScenarioRuntimeAssembly', () => {
     expect(combo).not.toHaveProperty('initialBlackboard');
     const assembly = new CombatRuntimeAssembly(compiled);
     assembly.advanceFrames(10);
-    // 完整定义中的未放置技能会装配成内部路由目标，但静态目录本身不能触发动作。
-    expect(createOperationExecutor).toHaveBeenCalled();
+    // 静态技能留作内部路由目标，空轴不应为它们建立伤害执行器。
+    expect(createOperatorEffects).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
     expect(assembly.receipt.entries.some(entry => entry.event === 'SkillStarted')).toBe(false);
   });
@@ -356,17 +334,15 @@ describe('compileScenarioRuntimeAssembly', () => {
         ...compiled,
         inputs: [],
         operators: [{ ...compiled.operators[0]!, skills: [program] }],
-        createOperationExecutor: () => ({
-          evaluate: () => false,
-          execute: (_step, context) => {
+        createOperatorEffects: () =>
+          testCombatEffects((_step, context) => {
             observed.push([
               context!.blackboard.getNumber('EntityBB_type'),
               context!.blackboard.getNumber('consumed_type'),
               context!.blackboard.getString('label'),
             ]);
             return true;
-          },
-        }),
+          }),
       });
     };
     const first = make();
@@ -562,7 +538,7 @@ describe('compileScenarioRuntimeAssembly', () => {
     expect(compiled.isOperatorControlled?.('track:0', 0)).toBe(true);
     expect(compiled.isOperatorControlled?.('track:0', 30)).toBe(true);
     expect(compiled.enemyBuffRuntime).toBe(settings.environment.enemyBuffRuntime);
-    expect(compiled.createOperationExecutor).toBe(settings.environment.createOperationExecutor);
+    expect(compiled.createOperatorEffects).toBe(settings.environment.createOperatorEffects);
     expect(() => new CombatRuntimeAssembly(compiled)).not.toThrow();
   });
 
@@ -658,6 +634,10 @@ describe('compileScenarioRuntimeAssembly', () => {
         mode: 'ready',
       },
     ]);
+
+    // 全队标记保留在方案中，移除最后一名干员后没有可调度的目标。
+    scenario.tracks = [null, null, null, null];
+    expect(compileScenarioRuntimeAssembly(scenario, options()).externalEvents).toEqual([]);
   });
 
   it('rejects hit markers on empty operator tracks', () => {
@@ -769,7 +749,7 @@ describe('compileScenarioRuntimeAssembly', () => {
       potential: 0,
       traitLevels: [1],
     };
-    // 执行器只在有技能实例时构造；放置一个技能让装备贡献能到达运行时装订层。
+    // 用实际施放块核对装备贡献，避免误命中同一干员的其他技能。
     let nextId = 0;
     const placed = placeSkillGroup({
       scenario,
@@ -780,8 +760,8 @@ describe('compileScenarioRuntimeAssembly', () => {
       ids: { allocate: kind => `${kind}:${++nextId}` },
     }).scenario;
     const settings = options();
-    const createOperationExecutor = vi.fn((_context: CombatOperationExecutorContext) =>
-      operationExecutor(),
+    const createOperatorEffects = vi.fn((_context: OperatorEffectContext) =>
+      testCombatEffects(() => true),
     );
     const compiled = compileScenarioRuntimeAssembly(placed, {
       ...settings,
@@ -789,23 +769,24 @@ describe('compileScenarioRuntimeAssembly', () => {
         ...settings.index,
         getWeapon: slug => (slug === weapon.slug ? weapon : null),
       },
-      environment: { ...settings.environment, createOperationExecutor },
+      environment: { ...settings.environment, createOperatorEffects },
     });
 
-    new CombatRuntimeAssembly(compiled);
-
+    const assembly = new CombatRuntimeAssembly(compiled);
+    const { program, castId } = compiled.operators[0]!.skillCasts![0]!;
+    expect(assembly.tryStartSkill(program.operatorId, program.skillId, castId)).toBe(true);
+    const context = createOperatorEffects.mock.calls.find(
+      ([effect]) => effect.castId === castId,
+    )?.[0];
     expect(compiled.operators[0]!.equipmentContributions).toHaveLength(1);
-    expect(createOperationExecutor).toHaveBeenCalled();
-    expect(createOperationExecutor.mock.calls[0]![0].enemy).toBe(compiled.enemy);
-    expect(
-      createOperationExecutor.mock.calls[0]![0].equipmentContributions[0]!.modifiers[0],
-    ).toEqual({
+    expect(context?.enemy).toBe(compiled.enemy);
+    expect(context?.equipmentContributions[0]!.modifiers[0]).toEqual({
       kind: 'attribute',
       attribute: perlica.mainAttribute,
       operation: 'flat',
       value: 12,
     });
-    expect(createOperationExecutor.mock.calls[0]![0].panel).toBe(compiled.operators[0]!.panel);
+    expect(context?.panel).toBe(compiled.operators[0]!.panel);
   });
 
   it('does not require empty runtime binding records', () => {

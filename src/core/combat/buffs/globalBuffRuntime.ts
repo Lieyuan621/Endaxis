@@ -1,18 +1,18 @@
+import type { OperationStepData } from '../state/actionState';
+import { requireOperationState } from '../actions/operationStepData';
+import type { ConditionFor } from '../actions/combatOperationDispatch';
 import type {
-  ResolvedCombatOperationStep,
-  ResolvedCombatStepForKind,
+  OperationFor,
   ResolvedSkillBuffDefinition,
+  CompiledGlobalBuffDefinition,
 } from '../../compiler/combatProgram';
-import type { CompiledGlobalBuffDefinition } from '../../compiler/combatProgram.ts';
 import { compareCombatNumbers } from '../../math/combatNumbers';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
 import {
   logicalAbilityEntityRuntimeId,
   runtimeTargetEntityId,
 } from '../../game-data/logicalAbilityEntity';
 import type { BuffApplicationSource } from '../../game-data/operatorDefinition';
 import { ActionBlackboard, resolveActionValueOperand } from '../actions/actionBlackboard';
-import { CombatOperationPrograms } from '../actions/combatOperationPrograms';
 import { abilityEventSourceId } from '../events/combatAbilityEvent';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
@@ -23,7 +23,6 @@ import {
   type SharedSpRecoveryModifierSet,
 } from '../resources/sharedSpGainModifiers';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import { createGlobalBuffActionState, type GlobalBuffActionState } from '../state/actionState';
 import type {
   BuffReference,
   GlobalBuffInstanceState,
@@ -33,21 +32,7 @@ import type {
 import { createGlobalBuffState, type GlobalBuffState } from '../state/instanceState';
 import { COMBAT_FRAME_INTERVAL } from '../time/combatClock';
 import type { BuffApplicationHandle, BuffOperationTarget } from './buffOperationExecutor';
-import { buffReferenceKey } from './buffReference';
-
-type CreateStep = ResolvedCombatStepForKind<'createGlobalBuff'>;
-
-interface GlobalBuffInstance {
-  readonly runtimeState: GlobalBuffInstanceState;
-  readonly id: string;
-  readonly definition: CompiledGlobalBuffDefinition;
-  readonly children: BuffApplicationHandle[];
-  readonly sharedSpGainModifiers: readonly SharedSpGainModifier[];
-  readonly sharedSpRecoveryModifiers: readonly SharedSpRecoveryModifier[];
-  remainingDuration: number | null;
-  finished: boolean;
-  finish(reason: 'early' | 'other'): boolean;
-}
+import { BuffChildren } from './buffChildren';
 
 /**
  * 单场战斗唯一的 GlobalBuff 实例目录。父实例保留精确身份，子 Buff 只负责把行为
@@ -55,21 +40,29 @@ interface GlobalBuffInstance {
  */
 export class GlobalBuffRuntime {
   readonly runtimeState: GlobalBuffState;
-  readonly #bindings = new WeakMap<GlobalBuffInstanceState, GlobalBuffInstance>();
+  readonly #children = new Map<number, BuffChildren>();
 
-  #requireInstance(state: GlobalBuffInstanceState): GlobalBuffInstance {
-    const instance = this.#bindings.get(state);
-    if (instance === undefined) throw new Error('global Buff instance binding is missing');
-    return instance;
-  }
-
-  /** 当前绑定层按实例数据定位，不能退化成按同名 Buff 结束整组。 */
-  finishInstance(state: GlobalBuffInstanceState, reason: 'early' | 'other'): boolean {
-    return this.#requireInstance(state).finish(reason);
+  /** 先移出活动目录。子 Buff 的结束动作可能再次请求结束同一个父实例。 */
+  finishInstance(instanceId: number, _reason: 'early' | 'other'): boolean {
+    const state = this.runtimeState.instances.get(instanceId);
+    if (!state) return false;
+    const children = this.#children.get(instanceId);
+    if (!children) throw new Error(`global Buff ${instanceId} child bindings are missing`);
+    this.runtimeState.instances.delete(instanceId);
+    this.#children.delete(instanceId);
+    for (const modifier of state.sharedSpGainModifiers)
+      this.sharedSpGainModifierSet!.remove(modifier);
+    for (const modifier of state.sharedSpRecoveryModifiers)
+      this.sharedSpRecoveryModifierSet!.remove(modifier);
+    children.finish();
+    return true;
   }
 
   constructor(
-    readonly resolvePartyTargets: () => readonly BuffOperationTarget[],
+    readonly resolvePartyTargets: () => readonly Pick<
+      BuffOperationTarget,
+      'ownerId' | 'applyScoped'
+    >[],
     readonly resolveBuffDefinition: (
       sourceOperatorId: string,
       buffId: string,
@@ -82,48 +75,24 @@ export class GlobalBuffRuntime {
     this.runtimeState = restoredState ?? createGlobalBuffState();
   }
 
-  /**
-   * 在所有目标 Buff 容器恢复完成后，为父实例接回定义、子 Buff 和共享技力修正。
-   * 此阶段只建立对象外壳，不重新施加子 Buff，也不重新注册修正。
-   */
-  bindRestoredInstances(options: {
-    readonly resolveDefinition: (
-      sourceId: string,
-      id: string,
-      sourceActionOwnerId: string | undefined,
-      sourceActionId: string | undefined,
-      definitionProgramId: number | null,
-    ) => CompiledGlobalBuffDefinition | undefined;
-    readonly resolveChild: (reference: BuffReference) => BuffApplicationHandle | undefined;
-  }): void {
-    for (const group of this.runtimeState.groups.values()) {
-      for (const state of group) {
-        if (this.#bindings.has(state)) {
-          throw new Error(`global Buff ${state.instanceId} is bound twice`);
+  /** 恢复时只接回现有子 Buff 和共享修正，不能重新施加一次。 */
+  bindRestoredInstances(
+    resolveChild: (reference: BuffReference) => BuffApplicationHandle | undefined,
+  ): void {
+    for (const state of this.runtimeState.instances.values()) {
+      if (this.#children.has(state.instanceId))
+        throw new Error(`global Buff ${state.instanceId} is bound twice`);
+      for (const modifier of state.sharedSpGainModifiers) {
+        if (!this.sharedSpGainModifierSet?.runtimeState.modifiers.includes(modifier)) {
+          throw new Error(`global Buff ${state.instanceId} shared SP gain modifier is missing`);
         }
-        const definition = options.resolveDefinition(
-          state.sourceId,
-          state.id,
-          state.sourceActionOwnerId,
-          state.sourceActionId,
-          state.definitionProgramId,
-        );
-        if (definition === undefined) {
-          throw new Error(`global Buff '${state.id}' definition is missing during restoration`);
-        }
-        const childBindings = new Map(
-          state.children.map(reference => {
-            const child = options.resolveChild(reference);
-            if (child === undefined) {
-              throw new Error(
-                `global Buff ${state.instanceId} child '${buffReferenceKey(reference)}' is missing`,
-              );
-            }
-            return [buffReferenceKey(reference), child] as const;
-          }),
-        );
-        this.#bindInstance(state, definition, childBindings);
       }
+      for (const modifier of state.sharedSpRecoveryModifiers) {
+        if (!this.sharedSpRecoveryModifierSet?.runtimeState.modifiers.includes(modifier)) {
+          throw new Error(`global Buff ${state.instanceId} shared SP recovery modifier is missing`);
+        }
+      }
+      this.#children.set(state.instanceId, BuffChildren.restore(state.children, resolveChild));
     }
   }
 
@@ -131,26 +100,32 @@ export class GlobalBuffRuntime {
     readonly producedBy?: CombatObjectRef;
     readonly id: string;
     readonly definition: CompiledGlobalBuffDefinition;
-    readonly definitionProgramId?: number;
     readonly sourceId: string;
     /** 执行 CreateGlobalBuff 的 AbilitySystem；battle 归因本身不是动作/定义所有者。 */
     readonly sourceActionOwnerId?: string;
     readonly sourceActionId?: string;
     readonly blackboardValues: Readonly<Record<string, number>>;
-  }): GlobalBuffInstance {
+  }): number {
     const { id, definition, sourceId, sourceActionId, sourceActionOwnerId, blackboardValues } =
       input;
     if (definition.children.length === 0) {
       throw new Error(`global buff '${id}' requires at least one child Buff`);
     }
-    const group = this.runtimeState.groups.get(id) ?? [];
-    const active = group.filter(instance => !instance.finished);
     if (definition.stackingType === 'stack') {
       const maximum = definition.maxStackCount;
       if (maximum === undefined || !Number.isInteger(maximum) || maximum <= 0) {
         throw new Error(`global buff '${id}' stack requires a positive integer maximum`);
       }
-      if (active.length >= maximum) this.#requireInstance(active[0]!).finish('other');
+      let oldest: number | undefined;
+      let count = 0;
+      for (const instance of this.runtimeState.instances.values()) {
+        if (instance.id !== id) continue;
+        oldest ??= instance.instanceId;
+        if (++count >= maximum) {
+          this.finishInstance(oldest, 'other');
+          break;
+        }
+      }
     } else if (definition.stackingType !== 'unlimited') {
       throw new Error(`global buff '${id}' stacking '${definition.stackingType}' is unsupported`);
     }
@@ -185,23 +160,20 @@ export class GlobalBuffRuntime {
     const state: GlobalBuffInstanceState = {
       id,
       instanceId: this.runtimeState.nextInstanceId++,
-      definitionProgramId: input.definitionProgramId ?? null,
       sourceId,
-      sourceActionOwnerId,
       sourceActionId,
-      blackboard: blackboard.runtimeState,
       children: [],
       sharedSpGainModifiers: gainModifiers,
       sharedSpRecoveryModifiers: recoveryModifiers,
       remainingDuration: duration,
-      finished: false,
     };
-    const childBindings = new Map<string, BuffApplicationHandle>();
-    const instance = this.#bindInstance(state, definition, childBindings);
-    group.push(state);
-    this.runtimeState.groups.set(id, group);
-    this.onCreated?.(state, input.producedBy);
+    const { instanceId } = state;
+    const children = new BuffChildren(state.children);
+    this.#children.set(instanceId, children);
+    this.runtimeState.instances.set(instanceId, state);
     try {
+      this.onCreated?.(state, input.producedBy);
+      if (!this.runtimeState.instances.has(instanceId)) return instanceId;
       for (const target of this.resolvePartyTargets()) {
         if (target.applyScoped === undefined) {
           throw new Error(`global buff child target '${target.ownerId}' is not scoped`);
@@ -229,82 +201,21 @@ export class GlobalBuffRuntime {
                 resolveActionValueOperand(value, blackboard),
               ]),
             ),
-            finishParentGlobalBuff: reason => instance.finish(reason),
+            finishParentGlobalBuff: reason => this.finishInstance(instanceId, reason),
           });
-          if (handle !== null) {
-            childBindings.set(buffReferenceKey(handle.reference), handle);
-            state.children.push(handle.reference);
+          // 子 Buff 启用时可能同步消费父层，此时新句柄还没有挂接。
+          if (!this.runtimeState.instances.has(instanceId)) {
+            handle?.finish('other', null);
+            return instanceId;
           }
+          if (handle) children.attach(handle);
         }
       }
     } catch (error) {
-      instance.finish('other');
+      this.finishInstance(instanceId, 'other');
       throw error;
     }
-    return instance;
-  }
-
-  #bindInstance(
-    state: GlobalBuffInstanceState,
-    definition: CompiledGlobalBuffDefinition,
-    childBindings: Map<string, BuffApplicationHandle>,
-  ): GlobalBuffInstance {
-    if (!state.finished) {
-      for (const modifier of state.sharedSpGainModifiers) {
-        if (!this.sharedSpGainModifierSet?.runtimeState.modifiers.includes(modifier)) {
-          throw new Error(`global Buff ${state.instanceId} shared SP gain modifier is missing`);
-        }
-      }
-      for (const modifier of state.sharedSpRecoveryModifiers) {
-        if (!this.sharedSpRecoveryModifierSet?.runtimeState.modifiers.includes(modifier)) {
-          throw new Error(`global Buff ${state.instanceId} shared SP recovery modifier is missing`);
-        }
-      }
-    }
-    const gainSet = this.sharedSpGainModifierSet;
-    const recoverySet = this.sharedSpRecoveryModifierSet;
-    const resolveChild = (reference: BuffReference) => {
-      const child = childBindings.get(buffReferenceKey(reference));
-      if (child === undefined) throw new Error('global Buff child binding is missing');
-      return child;
-    };
-    const instance: GlobalBuffInstance = {
-      runtimeState: state,
-      id: state.id,
-      definition,
-      get children() {
-        return state.children.map(resolveChild);
-      },
-      sharedSpGainModifiers: state.sharedSpGainModifiers,
-      sharedSpRecoveryModifiers: state.sharedSpRecoveryModifiers,
-      get remainingDuration() {
-        return state.remainingDuration;
-      },
-      set remainingDuration(value) {
-        state.remainingDuration = value;
-      },
-      get finished() {
-        return state.finished;
-      },
-      set finished(value) {
-        state.finished = value;
-      },
-      finish(_reason) {
-        const finished = finishGlobalBuffInstance(state, {
-          removeGain: modifier => {
-            gainSet?.remove(modifier);
-          },
-          removeRecovery: modifier => {
-            recoverySet?.remove(modifier);
-          },
-          resolveChild,
-        });
-        if (finished) childBindings.clear();
-        return finished;
-      },
-    };
-    this.#bindings.set(state, instance);
-    return instance;
+    return instanceId;
   }
 
   advanceFrame(): void {
@@ -313,29 +224,32 @@ export class GlobalBuffRuntime {
 
   /** 全局 Buff 由 BattleManager 按全局缩放时间推进，不能借用施法者时钟。 */
   advance(deltaSeconds: number): void {
-    for (const group of this.runtimeState.groups.values()) {
-      for (const instance of group) {
-        if (instance.finished || instance.remainingDuration === null) continue;
-        instance.remainingDuration -= deltaSeconds;
-        if (instance.remainingDuration <= 1e-8) this.#requireInstance(instance).finish('other');
-      }
+    // 结束回调创建的下一批从下一帧开始计时。
+    const limit = this.runtimeState.nextInstanceId;
+    for (const instance of this.runtimeState.instances.values()) {
+      if (instance.instanceId >= limit) break;
+      if (instance.remainingDuration === null) continue;
+      instance.remainingDuration -= deltaSeconds;
+      if (instance.remainingDuration <= 1e-8) this.finishInstance(instance.instanceId, 'other');
     }
   }
 
   /** 当前模型的父实例同步启用；统计父实例，不把各队员的镜像重复计数。 */
   getCount(id: string): number {
     let count = 0;
-    for (const group of this.runtimeState.groups.values())
-      for (const instance of group) if (instance.id === id && !instance.finished) count++;
+    for (const instance of this.runtimeState.instances.values()) if (instance.id === id) count++;
     return count;
   }
 
   /** 原生 FinishGlobalBuff(finishAll=true) 按稳定 ID 清理全部同名父实例。 */
   finishAllByIds(ids: readonly string[], reason: 'early' | 'other'): boolean {
+    const limit = this.runtimeState.nextInstanceId;
     let finished = false;
     for (const id of ids) {
-      for (const instance of this.runtimeState.groups.get(id) ?? []) {
-        finished = this.#requireInstance(instance).finish(reason) || finished;
+      for (const instance of this.runtimeState.instances.values()) {
+        if (instance.instanceId >= limit) break;
+        if (instance.id === id)
+          finished = this.finishInstance(instance.instanceId, reason) || finished;
       }
     }
     return finished;
@@ -362,29 +276,16 @@ export interface GlobalBuffOperationDependencies {
   readonly sourceId: string;
   readonly sourceActionId?: string;
   readonly runtime: GlobalBuffRuntime;
-  readonly delegate: CombatOperationExecutor;
 }
 
-export class GlobalBuffOperationExecutor implements CombatOperationExecutor {
-  readonly runtimeState: ReturnType<typeof createGlobalBuffActionState>;
-  readonly programs: CombatOperationPrograms;
+export class GlobalBuffOperationExecutor {
+  constructor(readonly dependencies: GlobalBuffOperationDependencies) {}
 
-  #slot(step: CreateStep): number {
-    return this.programs.slot(step);
-  }
-
-  constructor(
-    readonly dependencies: GlobalBuffOperationDependencies,
-    restored?: {
-      readonly state: ReturnType<typeof createGlobalBuffActionState>;
-      readonly programs: CombatOperationPrograms;
-    },
-  ) {
-    this.runtimeState = restored?.state ?? createGlobalBuffActionState();
-    this.programs = restored?.programs ?? new CombatOperationPrograms();
-  }
-
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
+  execute(
+    step: OperationFor<'globalBuffs'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): boolean {
     if (step.kind === 'finishParentGlobalBuff') {
       if (context?.finishParentGlobalBuff === undefined) {
         throw new Error('finishParentGlobalBuff requires a GlobalBuff child lifecycle context');
@@ -397,10 +298,11 @@ export class GlobalBuffOperationExecutor implements CombatOperationExecutor {
         step.parameters.reason,
       );
     }
-    if (step.kind !== 'createGlobalBuff') return this.dependencies.delegate.execute(step, context);
     if (context === undefined) throw new Error('createGlobalBuff requires an action blackboard');
-    const definitionProgramId = this.#slot(step);
-    if (step.parameters.finishByAction && this.runtimeState.active.has(definitionProgramId)) {
+    const state = step.parameters.finishByAction
+      ? requireOperationState(data, step.kind)
+      : undefined;
+    if (state?.active !== undefined) {
       throw new Error('action-duration createGlobalBuff step is already active');
     }
     const count =
@@ -424,87 +326,52 @@ export class GlobalBuffOperationExecutor implements CombatOperationExecutor {
           : step.parameters.source === undefined
             ? this.dependencies.sourceId
             : resolveGlobalBuffSource(step.parameters.source, this.dependencies.sourceId, context);
-    const created: GlobalBuffInstance[] = [];
+    const created: number[] | undefined = state ? [] : undefined;
     for (let index = 0; index < count; index += 1) {
-      created.push(
-        this.dependencies.runtime.add({
-          producedBy: operationProducer(context, {
-            ownerId: this.dependencies.sourceId,
-            actionId: this.dependencies.sourceActionId,
-          }),
-          id: step.parameters.globalBuffId,
-          definition: step.parameters.definition,
-          definitionProgramId,
-          sourceId,
-          sourceActionOwnerId: this.dependencies.sourceId,
-          sourceActionId: this.dependencies.sourceActionId,
-          blackboardValues: Object.fromEntries(
-            Object.entries(step.parameters.blackboardAssignments ?? {}).map(([key, value]) => [
-              key,
-              resolveActionValueOperand(value, context.blackboard),
-            ]),
-          ),
+      const instanceId = this.dependencies.runtime.add({
+        producedBy: operationProducer(context, {
+          ownerId: this.dependencies.sourceId,
+          actionId: this.dependencies.sourceActionId,
         }),
-      );
+        id: step.parameters.globalBuffId,
+        definition: step.parameters.definition,
+        sourceId,
+        sourceActionOwnerId: this.dependencies.sourceId,
+        sourceActionId: this.dependencies.sourceActionId,
+        blackboardValues: Object.fromEntries(
+          Object.entries(step.parameters.blackboardAssignments ?? {}).map(([key, value]) => [
+            key,
+            resolveActionValueOperand(value, context.blackboard),
+          ]),
+        ),
+      });
+      created?.push(instanceId);
     }
-    if (step.parameters.finishByAction)
-      this.runtimeState.active.set(
-        definitionProgramId,
-        created.map(instance => instance.runtimeState),
-      );
+    if (state) state.active = created;
     return true;
   }
 
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind === 'createGlobalBuff' && step.parameters.finishByAction) {
-      finishGlobalBuffAction(this.runtimeState, this.#slot(step), instance => {
-        this.dependencies.runtime.finishInstance(instance, 'other');
-      });
-      return;
-    }
-    this.dependencies.delegate.end?.(step, context);
+  end(
+    step: OperationFor<'globalBuffs'>,
+    _context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): void {
+    if (step.kind !== 'createGlobalBuff' || !step.parameters.finishByAction) return;
+    const state = requireOperationState(data, step.kind);
+    if (!state.active) return;
+    for (const instance of state.active)
+      this.dependencies.runtime.finishInstance(instance, 'other');
+    delete state.active;
   }
 
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    if (condition.kind === 'globalBuffCountCompare') {
-      if (!context) throw new Error('globalBuffCountCompare requires an action context');
-      return compareCombatNumbers(
-        this.dependencies.runtime.getCount(condition.globalBuffId),
-        resolveActionValueOperand(condition.value, context.blackboard),
-        condition.operator,
-      );
-    }
-    return this.dependencies.delegate.evaluate(condition, context);
+  evaluate(condition: ConditionFor<'globalBuffs'>, context?: CombatOperationContext): boolean {
+    if (!context) throw new Error('globalBuffCountCompare requires an action context');
+    return compareCombatNumbers(
+      this.dependencies.runtime.getCount(condition.globalBuffId),
+      resolveActionValueOperand(condition.value, context.blackboard),
+      condition.operator,
+    );
   }
-}
-
-/** 注销技力修正后固定子引用并依次结束。 */
-export function finishGlobalBuffInstance(
-  state: GlobalBuffInstanceState,
-  host: {
-    removeGain(modifier: SharedSpGainModifier): void;
-    removeRecovery(modifier: SharedSpRecoveryModifier): void;
-    resolveChild(reference: BuffReference): { finish(reason: 'other', source: null): boolean };
-  },
-): boolean {
-  if (state.finished) return false;
-  state.finished = true;
-  for (const modifier of state.sharedSpGainModifiers) host.removeGain(modifier);
-  for (const modifier of state.sharedSpRecoveryModifiers) host.removeRecovery(modifier);
-  const children = state.children.map(reference => host.resolveChild(reference));
-  for (const child of children) child.finish('other', null);
-  state.children.length = 0;
-  return true;
-}
-
-/** 所有子实例结束成功后才移除记录；抛错时保留关系。 */
-function finishGlobalBuffAction(
-  state: GlobalBuffActionState,
-  slot: number,
-  finish: (instance: GlobalBuffInstanceState) => void,
-): void {
-  for (const instance of state.active.get(slot) ?? []) finish(instance);
-  state.active.delete(slot);
 }
 
 function resolveGlobalBuffSource(

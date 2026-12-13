@@ -1,13 +1,9 @@
-import type {
-  CompiledCondition,
-  CompiledStepParameters,
-} from '../../compiler/compiledGraphData.ts';
+import type { OperationFor, CompiledSkillCooldownProgram } from '../../compiler/combatProgram';
+import type { CompiledStepParameters } from '../../compiler/compiledGraphData.ts';
 
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
 import type { CombatOperationContext, CombatOperationExecutor } from './skillRuntime';
-import type { CompiledSkillCooldownProgram } from '../../compiler/combatProgram';
 import type { SkillCooldown } from './skillCooldown';
 import type { SkillCooldownSnapshot } from '../state/abilityState';
 import type { NativeSkillType } from '../../game-data/operatorDefinition';
@@ -32,7 +28,7 @@ export function adjustMatchingSkillCooldowns(
 ): number {
   const matchedKeys = new Set<string>();
   let changed = 0;
-  for (const { program, skillIds } of ledgers.values()) {
+  for (const { program, skillIds, cooldown } of ledgers.values()) {
     if (
       program.operatorId !== operatorId ||
       (skill.kind === 'type'
@@ -58,12 +54,8 @@ export function adjustMatchingSkillCooldowns(
         : program.skillId !== skill.skillId && !skillIds.has(skill.skillId))
     )
       continue;
-    const key = `${operatorId}\u0000${program.skillId}`;
-    if (matchedKeys.has(key)) continue;
-    matchedKeys.add(key);
-    const ledger = ledgers.get(key);
-    if (ledger === undefined) continue;
-    const cooldown = ledger.cooldown;
+    if (matchedKeys.has(program.skillId)) continue;
+    matchedKeys.add(program.skillId);
     const didChange =
       operation === 'reduce'
         ? basis === 'baseDurationRatio'
@@ -74,7 +66,7 @@ export function adjustMatchingSkillCooldowns(
           : cooldown.setRemainingFrames(value);
     if (!didChange) continue;
     changed++;
-    record(ledger.program.skillId, cooldown.snapshot);
+    record(program.skillId, cooldown.snapshot);
   }
   return changed;
 }
@@ -101,19 +93,13 @@ export interface SkillCooldownOperationExecutorOptions {
     frames: number,
     targetId?: string,
   ) => number;
-  readonly delegate: CombatOperationExecutor;
 }
 
 /** 执行以施法者技能类型为范围的原生立即冷却修改。 */
-export class SkillCooldownOperationExecutor implements CombatOperationExecutor {
+export class SkillCooldownOperationExecutor {
   constructor(readonly options: SkillCooldownOperationExecutorOptions) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
-    if (step.kind !== 'adjustSkillCooldown') {
-      return context === undefined
-        ? this.options.delegate.execute(step)
-        : this.options.delegate.execute(step, context);
-    }
+  execute(step: OperationFor<'cooldowns'>, context?: CombatOperationContext): boolean {
     if (context === undefined) {
       throw new Error('adjustSkillCooldown requires a combat operation context');
     }
@@ -141,16 +127,5 @@ export class SkillCooldownOperationExecutor implements CombatOperationExecutor {
       }
     }
     return true;
-  }
-
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind === 'adjustSkillCooldown') return;
-    this.options.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return context === undefined
-      ? this.options.delegate.evaluate(condition)
-      : this.options.delegate.evaluate(condition, context);
   }
 }

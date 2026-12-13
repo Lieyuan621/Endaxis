@@ -34,7 +34,6 @@ describe('ComboWindowOperationExecutor', () => {
     const executor = new ComboWindowOperationExecutor(
       'different-source',
       windows,
-      { execute: () => false, evaluate: () => false },
       resolveSlot,
       query,
       () => ready,
@@ -104,7 +103,6 @@ describe('ComboWindowOperationExecutor', () => {
     const executor = new ComboWindowOperationExecutor(
       'owner',
       windows,
-      { execute: () => false, evaluate: () => false },
       () => 'combo',
       query => (query.kind === 'owner' ? [{ kind: 'operator', operatorId: 'owner' }] : group),
       () => true,
@@ -130,12 +128,7 @@ describe('ComboWindowOperationExecutor', () => {
   it('reads the first context owner and resolves that character slot without falling back', () => {
     const windows = new ComboWindowRuntime(new CombatClock(), new CombatReceiptCollector(), 5);
     const resolveSlot = vi.fn(() => 'ownerCombo');
-    const executor = new ComboWindowOperationExecutor(
-      'teammate',
-      windows,
-      { execute: () => true, evaluate: () => false },
-      resolveSlot,
-    );
+    const executor = new ComboWindowOperationExecutor('teammate', windows, resolveSlot);
     const targetContext = new RuntimeTargetContext();
     const context = { blackboard: new ActionBlackboard(), targetContext };
     const step = {
@@ -164,7 +157,6 @@ describe('ComboWindowOperationExecutor', () => {
     expect(() => executor.execute(step)).toThrow('requires target context');
   });
   it('查询本角色候选，不检查队首、槽位、释放资格或暂停状态，消费/过期后变 false', () => {
-    const delegate = { execute: vi.fn(() => true), evaluate: vi.fn(() => false) };
     const windows = new ComboWindowRuntime(new CombatClock(), new CombatReceiptCollector(), 5);
     const resolveSlot = vi.fn(() => 'differentSkill');
     const targetContext = new RuntimeTargetContext();
@@ -173,7 +165,7 @@ describe('ComboWindowOperationExecutor', () => {
       { kind: 'operator', operatorId: 'owner' },
     ]);
     const context = { blackboard: new ActionBlackboard(), targetContext };
-    const executor = new ComboWindowOperationExecutor('other', windows, delegate, resolveSlot, () =>
+    const executor = new ComboWindowOperationExecutor('other', windows, resolveSlot, () =>
       targetContext.get('candidate'),
     );
     const condition = {
@@ -198,16 +190,11 @@ describe('ComboWindowOperationExecutor', () => {
     expect(executor.evaluate(condition, context)).toBe(true);
     windows.advanceFrame();
     expect(executor.evaluate(condition, context)).toBe(false);
-    expect(delegate.evaluate).not.toHaveBeenCalled();
     expect(resolveSlot).not.toHaveBeenCalled();
   });
   it('opens the scene queue without forwarding the step', () => {
-    const delegate: CombatOperationExecutor = {
-      execute: vi.fn(() => true),
-      evaluate: vi.fn(() => true),
-    };
     const windows = new ComboWindowRuntime(new CombatClock(), new CombatReceiptCollector(), 5);
-    const executor = new ComboWindowOperationExecutor('rossi', windows, delegate);
+    const executor = new ComboWindowOperationExecutor('rossi', windows);
     const step: ResolvedCombatStepForKind<'openComboWindow'> = {
       kind: 'openComboWindow',
       parameters: { nextSkillKey: 'comboSkillStage2' },
@@ -218,22 +205,12 @@ describe('ComboWindowOperationExecutor', () => {
       operatorId: 'rossi',
       nextSkillKey: 'comboSkillStage2',
     });
-    expect(delegate.execute).not.toHaveBeenCalled();
   });
 
   it('resolves TriggerComboSkillAction against the current combo slot at execution time', () => {
-    const delegate: CombatOperationExecutor = {
-      execute: vi.fn(() => true),
-      evaluate: vi.fn(() => true),
-    };
     const windows = new ComboWindowRuntime(new CombatClock(), new CombatReceiptCollector(), 5);
     const resolveCurrentSkillKey = vi.fn(() => 'enhancedComboSkill');
-    const executor = new ComboWindowOperationExecutor(
-      'catcher',
-      windows,
-      delegate,
-      resolveCurrentSkillKey,
-    );
+    const executor = new ComboWindowOperationExecutor('catcher', windows, resolveCurrentSkillKey);
     const step: ResolvedCombatStepForKind<'openComboWindow'> = {
       kind: 'openComboWindow',
       parameters: { nextSkillKeyFromSlot: 'comboSkill' },

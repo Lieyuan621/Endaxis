@@ -705,15 +705,15 @@ describe('projectBuffTimelineViz', () => {
     expect(terminal?.windows.some(window => window.instanceId === 2)).toBe(true);
   });
 
-  it('保留有时间间隔或只在边界相接的同 ID Buff 为独立窗口', () => {
+  it('战前相隔或只在边界相接的同 ID Buff 不互相借用详情窗口', () => {
     const segments = projectBuffTimelineViz(
       [
-        applied(0, 0, 'operator:1', 1, 1),
-        finished(1, 10, 'operator:1', 1),
-        applied(2, 10, 'operator:1', 2, 2),
-        finished(3, 20, 'operator:1', 2),
-        applied(4, 25, 'operator:1', 3, 3),
-        finished(5, 30, 'operator:1', 3),
+        applied(0, -30, 'operator:1', 1, 1),
+        finished(1, -20, 'operator:1', 1),
+        applied(2, -20, 'operator:1', 2, 2),
+        finished(3, -10, 'operator:1', 2),
+        applied(4, -5, 'operator:1', 3, 3),
+        finished(5, 0, 'operator:1', 3),
       ],
       40,
     );
@@ -724,11 +724,12 @@ describe('projectBuffTimelineViz', () => {
         segment.endFrame,
         segment.layers,
         segment.members[0]!.instanceId,
+        segment.windows.map(window => window.instanceId),
       ]),
     ).toEqual([
-      [0, 10, 1, 1],
-      [10, 20, 2, 2],
-      [25, 30, 3, 3],
+      [-30, -20, 1, 1, [1]],
+      [-20, -10, 2, 2, [2]],
+      [-5, 0, 3, 3, [3]],
     ]);
   });
 

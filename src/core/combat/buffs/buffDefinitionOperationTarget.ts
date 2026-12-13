@@ -12,7 +12,7 @@ import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { ActionBlackboard } from '../actions/actionBlackboard';
 import { copyEnemyPartTransferInfo } from '../abilities/runtimeTargetContext';
 import type { AbilityOutputBuffPayload } from '../events/combatAbilityEvent';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 import type {
   CombatOperationExecutor,
   ProjectileRuntimeDependencies,
@@ -23,7 +23,11 @@ import type {
   CombatSkillCastInfo,
 } from '../state/foundationState';
 import type { BuffInstanceState } from '../state/instanceState';
-import type { GameplayTag, GameplayTagQueryType } from '../tags/gameplayTags';
+import {
+  queryGameplayTags,
+  type GameplayTag,
+  type GameplayTagQueryType,
+} from '../tags/gameplayTags';
 import { COMBAT_FRAME_INTERVAL } from '../time/combatClock';
 import type { AbilityTickDeltas } from '../time/timeDilationRuntime';
 import {
@@ -438,19 +442,13 @@ export class BuffDefinitionOperationTarget<Key extends string>
         : attachBuffLifecycleSequences(
             baseDefinition,
             lifecycleSequences ?? {},
-            (
-              buff,
-              actionSourceId = buff.sourceId,
-              skillCastInfo = buff.skillCastInfo,
-              operations,
-            ) =>
+            (buff, actionSourceId, skillCastInfo) =>
               this.#resolveLifecycleOperations!({
                 ownerId: buff.owner.ownerId,
                 sourceId: actionSourceId,
                 definitionOwnerId: buff.definitionOwnerId,
                 sourceActionId: buff.sourceActionId,
                 skillCastInfo,
-                operations: operations ?? buff.runtimeState.actionHost!.operations,
               }),
             this.currentTarget,
             abilityEventResponses,
@@ -475,11 +473,7 @@ export class BuffDefinitionOperationTarget<Key extends string>
 
   /** Buff 容器的默认时间是全局缩放时间，与技能冷却的默认时间不同。 */
   advanceWithDeltas(deltas: AbilityTickDeltas): void {
-    this.container.tick({
-      globalDeltaSeconds: deltas.globalScaledDeltaSeconds,
-      entityDeltaSeconds: deltas.selfScaledDeltaSeconds,
-      globalAndSelfDeltaSeconds: deltas.globalAndSelfScaledDeltaSeconds,
-    });
+    this.container.tick(deltas);
   }
 
   releaseAll(): void {
@@ -496,11 +490,7 @@ export class BuffDefinitionOperationTarget<Key extends string>
       if (
         query.kind === 'id'
           ? query.buffIds.includes(buff.definition.id)
-          : this.container.matchesTags(
-              buff.definition.applyTags ?? [],
-              query.buffTags,
-              query.tagQueryType,
-            )
+          : queryGameplayTags(buff.definition.applyTags ?? [], query.buffTags, query.tagQueryType)
       )
         yield buff;
     }
@@ -627,15 +617,6 @@ export class BuffDefinitionOperationTarget<Key extends string>
     exact?: boolean,
   ): boolean {
     return this.container.matchesEntityTags(tags, type, exact);
-  }
-
-  matchesTags(
-    ownedTags: readonly GameplayTag[],
-    requiredTags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-  ): boolean {
-    return this.container.matchesTags(ownedTags, requiredTags, type, exact);
   }
 
   findFirstByTags(

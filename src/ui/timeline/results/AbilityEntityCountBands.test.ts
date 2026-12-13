@@ -3,10 +3,10 @@ import { renderToString } from 'vue/server-renderer';
 import { createI18n } from 'vue-i18n';
 import { expect, it } from 'vitest';
 import Bands from './TimelineOperatorPassiveUiBands.vue';
-import { imageCatalog } from '../../imageResources';
+import { imageChoices } from '../../imageResources';
 
 it('renders the configured entity icon, translated name and count without a HUD skin', async () => {
-  const icon = imageCatalog[0]!;
+  const icon = imageChoices()[0]!;
   const app = createSSRApp({
     render: () =>
       h(Bands, {

@@ -90,6 +90,39 @@ describe('project game data repository', () => {
     expect(repository.hasAllDefinitions()).toBe(false);
   });
 
+  it('并发导入按引用扩充目录，保留选择器的完整目录和旧方案用到的资产', async () => {
+    const repository = await createProjectGameDataRepository({ operatorSlug: 'perlica' });
+    const common = repository.getCommonDefinitionSources();
+    const project = {
+      operatorSlug: 'arcane',
+      gearSlug: generatedGear.slug,
+      weaponSlug: 'wpn_sword_0026',
+    };
+    await Promise.all([
+      repository.ensureProjectDefinitions(project),
+      repository.ensureProjectDefinitions({
+        operatorSlug: 'typhoeus',
+        gearSlug: generatedGear.slug,
+      }),
+      repository.ensureDefinitions('weapons'),
+    ]);
+    expect(
+      repository
+        .getOperators()
+        .map(definition => definition.slug)
+        .sort(),
+    ).toEqual(['arcane', 'perlica', 'typhoeus']);
+    expect(repository.getWeapons().length).toBeGreaterThan(1);
+    expect(repository.getGears()).toEqual([generatedGear]);
+    expect(repository.getGearSets().map(set => set.slug)).toEqual([generatedGear.gearSetSlug]);
+    expect(repository.getCommonDefinitionSources()).toBe(common);
+    expect(await repository.ensureProjectDefinitions(project)).toBe(false);
+    await expect(repository.ensureProjectDefinitions({ operatorSlug: 'missing' })).rejects.toThrow(
+      /missing operator/,
+    );
+    expect(repository.getOperator('perlica')).toBe(perlica);
+  });
+
   it('opens a saved project whose track uses a materialized operator template', async () => {
     const project = withProjectOperatorTemplate(
       createEmptyProject({ createdWith: 'test' }),

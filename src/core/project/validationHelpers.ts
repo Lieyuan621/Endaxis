@@ -31,7 +31,7 @@ export function requireNonNegativeInteger(
   path: string,
   issues: ValidationIssue[],
 ): void {
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return;
   issues.push({ path, message: 'expected a non-negative integer' });
 }
 
@@ -40,12 +40,12 @@ export function requirePositiveInteger(
   path: string,
   issues: ValidationIssue[],
 ): void {
-  if (typeof value === 'number' && Number.isInteger(value) && value > 0) return;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return;
   issues.push({ path, message: 'expected a positive integer' });
 }
 
 export function requireInteger(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (typeof value === 'number' && Number.isInteger(value)) return;
+  if (typeof value === 'number' && Number.isSafeInteger(value)) return;
   issues.push({ path, message: 'expected an integer' });
 }
 

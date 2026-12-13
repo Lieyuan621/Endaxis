@@ -1,10 +1,10 @@
 import { levelEnemies } from '../../../core/project/level';
-import { resolveScenarioBuildAttributes } from '../../../application/editor/scenarioBuildAttributes';
+import type { ScenarioBuildAttributes } from '../../../application/editor/scenarioBuildAttributes';
 /**
  * 协调时间轴页面中的干员、武器和装备选择与编辑。
  * 它只持有弹窗等临时 UI 状态，所有持久化修改都通过场景会话提交，定义筛选也集中在这里完成。
  */
-import { computed, ref, type Ref } from 'vue';
+import { computed, ref, shallowRef, type Ref } from 'vue';
 import {
   applyOperatorBuildPreset,
   type OperatorBuildPreset,
@@ -35,6 +35,7 @@ import {
   type OperatorInstanceChanges,
   type WeaponInstanceChanges,
 } from './loadoutBuildCommands';
+import { useTrackProjections } from '../useTrackProjections';
 import { projectTrackLoadoutBuilds } from './loadoutBuildViewModel';
 import type { TimelineDocumentIdAllocator } from '../interaction/placeSkillGroup';
 import {
@@ -71,11 +72,9 @@ export function useTimelineLoadoutEditor(options: TimelineLoadoutEditorOptions) 
     options.session.commit(commandName, command);
   }
 
-  const loadoutModels = computed(() => {
+  const loadoutModels = useTrackProjections(options.scenario, (track, index) => {
     void options.definitionRevision?.value;
-    return options.scenario.value.tracks.map((_, trackIndex) =>
-      projectTrackLoadoutBuilds(options.scenario.value, trackIndex as TrackIndex, options.gameData),
-    );
+    return projectTrackLoadoutBuilds(track, index, options.gameData);
   });
   const selectedLoadoutModel = computed(() => loadoutModels.value[options.selectedTrack.value]!);
   const selectedWeaponSlug = computed(() => {
@@ -108,12 +107,10 @@ export function useTimelineLoadoutEditor(options: TimelineLoadoutEditorOptions) 
       ? null
       : (loadoutModels.value[target.trackIndex]?.gears[target.slot] ?? null);
   });
-  let previousBuildKey = '';
-  let previousBuildAttributes: ReturnType<typeof resolveScenarioBuildAttributes> | undefined;
-  const buildAttributes = computed(() => {
-    const scenario = options.scenario.value;
-    const key = JSON.stringify({
-      revision: options.definitionRevision?.value,
+  // 构筑面板只看开场属性，技能块移动和敌人出入场不影响这份结果。
+  const publishedBuild = shallowRef<{ key: string; attributes: ScenarioBuildAttributes }>();
+  function buildKey(scenario: ScenarioDocument) {
+    return JSON.stringify({
       tracks: scenario.tracks.map(
         track =>
           track && {
@@ -130,12 +127,24 @@ export function useTimelineLoadoutEditor(options: TimelineLoadoutEditorOptions) 
       mechanics: scenario.mechanics,
       globalConfig: scenario.globalConfig,
     });
-    if (previousBuildAttributes && key === previousBuildKey) return previousBuildAttributes;
-    const result = resolveScenarioBuildAttributes(scenario, options.gameData);
-    previousBuildKey = key;
-    previousBuildAttributes = result;
-    return result;
+  }
+  const currentBuildKey = computed(() => buildKey(options.scenario.value));
+  const buildAttributes = computed(() => {
+    const build = publishedBuild.value;
+    return build?.key === currentBuildKey.value ? build.attributes : undefined;
   });
+  const buildPreview = {
+    needsUpdate(source: ScenarioDocument) {
+      return publishedBuild.value?.key !== buildKey(source);
+    },
+    publish(source: ScenarioDocument, attributes: ScenarioBuildAttributes) {
+      const key = buildKey(source);
+      if (key === currentBuildKey.value) publishedBuild.value = { key, attributes };
+    },
+    clear() {
+      publishedBuild.value = undefined;
+    },
+  };
   const panelResolution = computed<{
     readonly panels: ReadonlyMap<TrackIndex, ResolvedOperatorPanel>;
     readonly error: string | null;
@@ -185,6 +194,7 @@ export function useTimelineLoadoutEditor(options: TimelineLoadoutEditorOptions) 
         trackIndex,
         createDefaultOperatorInstance(operator),
         options.ids.allocate('track'),
+        operator,
       ),
     );
     operatorDialogTrack.value = null;
@@ -339,6 +349,7 @@ export function useTimelineLoadoutEditor(options: TimelineLoadoutEditorOptions) 
     selectedGearBuild,
     panelResolution,
     buildAttributes,
+    buildPreview,
     selectedPanel,
     openOperatorDialog,
     selectTrack,

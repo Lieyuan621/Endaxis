@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
-import { layoutEnemyDamageHits, layoutEnemyOverviewDamageHits } from './enemyDamageHitLayout';
+import { layoutEnemyDamageHits, layoutEnemyEffects } from './enemyDamageHitLayout';
+import { layoutEnemyOverviewStatuses } from './enemyStatusRows';
 import {
   projectBuffDamageDisplayOwners,
   projectEnemyEffectViz,
@@ -23,16 +24,10 @@ it('keeps unidentified damage clickable by receipt sequence without inventing sk
   const entries = [unknown, missingHit, other, audit];
   const viz = projectEnemyEffectViz(entries, 700, new Map(), 'enemy');
   expect(viz.damageHits).toEqual([unknown, missingHit]);
-  const positions = layoutEnemyDamageHits(viz.damageHits!, [], [], new Set());
+  const positions = layoutEnemyEffects(viz, [], new Set()).damageHits;
   expect(positions).toHaveLength(1);
   expect(positions[0]!.standalone).toBe(true);
   expect(positions[0]!.group).toEqual([unknown, missingHit]);
-  // 详情同样按原回执定位，同帧多笔伤害都能查看。
-  expect(
-    layoutEnemyDamageHits(entries, [], [], new Set()).find(position =>
-      position.group.some(entry => entry.sequence === 1),
-    )?.group,
-  ).toEqual([unknown, missingHit]);
   expect(unknown.data).not.toHaveProperty('castId');
   expect(unknown.data).not.toHaveProperty('hitId');
 });
@@ -63,14 +58,16 @@ it('places hidden child damage under its nearest live creation ancestor without 
   const parent = buff(1, 0, 20);
   const owners = projectBuffDamageDisplayOwners(entries, [parent]);
   expect(owners[10]).toBe(parent);
-  const positions = layoutEnemyDamageHits(entries, [parent], [], new Set(), [parent], owners);
+  const positions = layoutEnemyEffects(
+    { markers: [], damageHits: [damage], damageBuffs: [parent], damageDisplayOwners: owners },
+    [parent],
+    new Set(),
+  ).damageHits;
   expect(positions).toHaveLength(1);
   expect(positions[0]!.standalone).toBe(false);
   expect(positions[0]!.group[0]).toBe(damage);
   // 组件只接收伤害子集，点击详情使用完整回执；两者必须落在同一个入口。
-  expect(layoutEnemyDamageHits([damage], [parent], [], new Set(), [parent], owners)).toEqual(
-    positions,
-  );
+
   const nearer = buff(2, 0, 20);
   expect(projectBuffDamageDisplayOwners(entries, [parent, nearer])[10]).toBe(nearer);
   expect(projectBuffDamageDisplayOwners(entries, [buff(1, 0, 9)])[10]).toBeUndefined();
@@ -116,7 +113,11 @@ it('shares an entry at an instance boundary while retaining all receipt identiti
   const buffs = [buff(1, 0, 10), buff(2, 10, 20)];
   const entries = [c, b, a];
   const before = JSON.stringify({ entries, buffs });
-  const positions = layoutEnemyDamageHits(entries, buffs, [], new Set());
+  const positions = layoutEnemyEffects(
+    { markers: [], damageHits: entries },
+    buffs,
+    new Set(),
+  ).damageHits;
   expect(positions).toHaveLength(1);
   expect(positions[0]!.group).toEqual([a, b, c]);
   expect(positions[0]!.group[0]).toBe(a);
@@ -130,12 +131,11 @@ it('keeps hidden-source damage accessible while excluding audit records', () => 
   const later = { ...hit(3, 1), frame: 11 };
   const hidden = hit(4, 99);
   const audit = { ...hit(5, 1), event: 'BuffDamageApplied' };
-  const positions = layoutEnemyDamageHits(
-    [a, b, later, hidden, audit],
+  const positions = layoutEnemyEffects(
+    projectEnemyEffectViz([a, b, later, hidden, audit], 20),
     [buff(1, 0, 20), buff(2, 0, 20)],
-    [],
     new Set(),
-  );
+  ).damageHits;
   expect(positions).toHaveLength(4);
   expect(positions.flatMap(p => p.group)).toEqual([a, b, later, hidden]);
   expect(positions.find(p => p.group.includes(hidden))).toMatchObject({ standalone: true });
@@ -146,7 +146,11 @@ it('keeps hidden-source damage accessible while excluding audit records', () => 
 
 it('retains damage without any visible Buff or icon metadata', () => {
   const entry = hit(1, 1);
-  const positions = layoutEnemyDamageHits([entry], [], [], new Set());
+  const positions = layoutEnemyEffects(
+    { markers: [], damageHits: [entry] },
+    [],
+    new Set(),
+  ).damageHits;
   expect(positions).toEqual([{ group: [entry], row: 3, standalone: true }]);
 });
 
@@ -163,9 +167,10 @@ it('uses icon metadata to retain hidden Buff damage even when the input contains
     },
   };
   const metadata = [{ ...buff(1, 0, 20), icon: 'endaxis:icons/airborne' }];
-  expect(layoutEnemyDamageHits([entry], [], [], new Set(), metadata)).toEqual([
-    { group: [entry], row: 3, standalone: true },
-  ]);
+  expect(
+    layoutEnemyEffects({ markers: [], damageHits: [entry], damageBuffs: metadata }, [], new Set())
+      .damageHits,
+  ).toEqual([{ group: [entry], row: 3, standalone: true }]);
 });
 
 it('locates an entity hit in a merged display window without changing its producer or Buff fields', () => {
@@ -176,7 +181,11 @@ it('locates an entity hit in a merged display window without changing its produc
     producedBy: { kind: 'abilityEntity', instanceId: 7 },
     data: { value: 10, castId: 'cast', stepKey: 'damage' },
   };
-  const positions = layoutEnemyDamageHits([damage], [merged], [], new Set(), [owner], { 4: owner });
+  const positions = layoutEnemyEffects(
+    { markers: [], damageHits: [damage], damageBuffs: [owner], damageDisplayOwners: { 4: owner } },
+    [merged],
+    new Set(),
+  ).damageHits;
   expect(positions[0]?.standalone).toBe(false);
   expect(positions[0]?.group[0]).toBe(damage);
   expect(damage.data).not.toHaveProperty('buffId');
@@ -187,12 +196,11 @@ it('shares a burst and an explicitly visible attachment hit without counting a r
   const a = hit(1, 1);
   const burst = { ...hit(2, 1), data: { ...hit(2, 1).data, spellBurstType: 'Fire' } };
   const other = { ...burst, sequence: 3, targetId: 'other' };
-  const positions = layoutEnemyDamageHits(
-    [burst, a, other],
+  const positions = layoutEnemyEffects(
+    { markers: [], damageHits: [burst, a, other] },
     [buff(1, 0, 20)],
-    [],
     new Set(['status']),
-  );
+  ).damageHits;
   expect(positions).toHaveLength(2);
   expect(positions[0]!.group).toEqual([a, burst]);
   expect(positions[1]!.group).toEqual([other]);
@@ -207,23 +215,19 @@ it('总览保留法术爆发和隐藏状态伤害，无可见状态时落到独�
     ...hit(3, 3),
     data: { value: 20, castId: 'cast', hitId: 'hit', stepKey: 'hit' },
   };
-  const rows = layoutEnemyOverviewDamageHits(
-    [burst, hiddenHit, entityHit],
-    [attachment],
-    new Set(['fire']),
-    [attachment, hidden],
-    {},
-  );
+  function overview(damageHits: CombatReceiptEntry[], buffs: BuffTimelineSegment[]) {
+    const status = layoutEnemyOverviewStatuses(buffs, new Set(['fire']));
+    return layoutEnemyDamageHits(
+      { damageHits, damageBuffs: [attachment, hidden] },
+      status.segments,
+      { laneOf: segment => segment.lane, attachmentRow: status.attachmentRow, standaloneRow: -1 },
+    );
+  }
+  const rows = overview([burst, hiddenHit, entityHit], [attachment]);
   expect(rows.find(row => row.group.includes(burst))?.row).toBe(0);
   expect(rows.find(row => row.group.includes(hiddenHit))?.row).toBe(-1);
   expect(rows.find(row => row.group.includes(entityHit))?.row).toBe(-1);
-  const empty = layoutEnemyOverviewDamageHits(
-    [burst, hiddenHit],
-    [],
-    new Set(['fire']),
-    [hidden],
-    {},
-  );
+  const empty = overview([burst, hiddenHit], []);
   expect(empty).toHaveLength(1);
   expect(empty[0]!.row).toBe(-1);
   expect(empty[0]!.group).toEqual([burst, hiddenHit]);

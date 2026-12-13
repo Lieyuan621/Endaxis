@@ -1,5 +1,4 @@
-import type { CompiledCondition } from '../../compiler/compiledGraphData';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
+import type { OperationFor } from '../../compiler/combatProgram';
 import type { CombatOperationContext, CombatOperationExecutor } from './skillRuntime';
 import type { CombatClock } from '../time/combatClock';
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
@@ -7,15 +6,13 @@ import { runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 /** 次数盾 UI 只发布显示事实；免伤和计数仍由原生 Buff 图执行。 */
-export class CountShieldUiOperationExecutor implements CombatOperationExecutor {
+export class CountShieldUiOperationExecutor {
   constructor(
     readonly clock: CombatClock,
     readonly receipt: CombatReceiptSink,
     readonly queryTargets: CombatOperationExecutor['queryTargets'],
-    readonly delegate: CombatOperationExecutor,
   ) {}
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
-    if (step.kind !== 'setCountShieldUi') return this.delegate.execute(step, context);
+  execute(step: OperationFor<'countShieldUi'>, context?: CombatOperationContext): boolean {
     if (!context || !this.queryTargets) throw new Error('count shield UI requires target context');
     const maximum = Math.max(
       0,
@@ -40,11 +37,5 @@ export class CountShieldUiOperationExecutor implements CombatOperationExecutor {
       });
     }
     return true;
-  }
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind !== 'setCountShieldUi') this.delegate.end?.(step, context);
-  }
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return this.delegate.evaluate(condition, context);
   }
 }

@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { firstScenarioEnemy } from '../../../core/project/level';
@@ -5,20 +6,7 @@ import { gameDataRepository } from '../../../data/gameDataRepository';
 import { createScenarioSimulationService } from '../createScenarioSimulationService';
 function hitScenario(operatorSlug: string, skillGroupKey: string, skillKey: string) {
   const scenario = createEmptyScenario('hit-identity', 'hit-identity');
-  scenario.tracks[0] = {
-    id: 'operator',
-    operator: {
-      operatorSlug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('operator', operatorSlug, {
     skillCasts: [
       {
         id: 'cast',
@@ -30,7 +18,7 @@ function hitScenario(operatorSlug: string, skillGroupKey: string, skillKey: stri
         placement: { startFrame: 0 },
       },
     ],
-  };
+  });
   return scenario;
 }
 

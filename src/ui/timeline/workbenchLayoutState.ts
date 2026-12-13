@@ -1,86 +1,52 @@
-export type WorkbenchBottomTool = 'global' | 'contract' | 'enemy';
+import { preferenceFields } from '../../data/browserPreferences';
+import {
+  WORKBENCH_PANEL_MAX_WIDTH,
+  WORKBENCH_LEFT_PANEL_MIN_WIDTH,
+  WORKBENCH_RIGHT_PANEL_MIN_WIDTH,
+  WORKBENCH_BOTTOM_DEFAULT_HEIGHT,
+} from './workbenchLayoutGeometry';
+
 export type WorkbenchRightTool = 'inspector' | 'performance' | 'battleLog' | 'recordingReplay';
+type WorkbenchBottomTool = 'global' | 'contract' | 'enemy';
 
-export interface WorkbenchLayoutState {
-  readonly leftCollapsed: boolean;
-  readonly rightCollapsed: boolean;
-  readonly bottomCollapsed: boolean;
-  readonly leftWidth: number;
-  readonly rightWidth: number;
-  readonly bottomHeight: number;
-  readonly bottomTool: WorkbenchBottomTool;
-  readonly rightTool: WorkbenchRightTool;
+function panelSize(value: unknown, min: number, max: number, fallback = min) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, Math.round(value)))
+    : fallback;
 }
 
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-}
-
-function booleanOf(value: unknown): boolean | undefined {
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-function numberOf(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-/** 读取 main 分支的工作台布局格式。 */
-export function parseWorkbenchLayoutState(value: unknown): Partial<WorkbenchLayoutState> {
-  const source = recordOf(value);
-  if (source === null) return {};
-
-  const result: {
-    leftCollapsed?: boolean;
-    rightCollapsed?: boolean;
-    bottomCollapsed?: boolean;
-    leftWidth?: number;
-    rightWidth?: number;
-    bottomHeight?: number;
-    bottomTool?: WorkbenchBottomTool;
-    rightTool?: WorkbenchRightTool;
-  } = {};
-  const leftCollapsed = booleanOf(source.isLeftPanelCollapsed);
-  const rightCollapsed = booleanOf(source.isRightPanelCollapsed);
-  const bottomCollapsed = booleanOf(source.isBottomPanelCollapsed);
-  const leftWidth = numberOf(source.leftPanelWidth);
-  const rightWidth = numberOf(source.rightPanelWidth);
-  const bottomHeight = numberOf(source.bottomPanelHeight);
-
-  if (leftCollapsed !== undefined) result.leftCollapsed = leftCollapsed;
-  if (rightCollapsed !== undefined) result.rightCollapsed = rightCollapsed;
-  if (bottomCollapsed !== undefined) result.bottomCollapsed = bottomCollapsed;
-  if (leftWidth !== undefined) result.leftWidth = leftWidth;
-  if (rightWidth !== undefined) result.rightWidth = rightWidth;
-  if (bottomHeight !== undefined) result.bottomHeight = bottomHeight;
-
-  const bottomTool = source.leftBottomTool;
-  if (bottomTool === 'global' || bottomTool === 'contract' || bottomTool === 'enemy') {
-    result.bottomTool = bottomTool;
-  }
-  const rightTool = source.rightPanelTool;
-  if (
-    rightTool === 'inspector' ||
-    rightTool === 'performance' ||
-    rightTool === 'battleLog' ||
-    rightTool === 'recordingReplay'
-  ) {
-    result.rightTool = rightTool;
-  }
-  return result;
-}
-
-/** 写回 main 分支的工作台布局格式。 */
-export function serializeWorkbenchLayoutState(
-  state: WorkbenchLayoutState,
-): Record<string, unknown> {
+/** 恢复已保存的工作台面板。每一项独立校验，一个旧选项失效不影响其余布局。 */
+export function parseWorkbenchLayoutState(value: unknown) {
+  const source = preferenceFields(value);
+  const right = source.rightPanelTool;
+  const bottom = source.leftBottomTool;
+  const rightPanelTool: WorkbenchRightTool =
+    right === 'performance' || right === 'battleLog' || right === 'recordingReplay'
+      ? right
+      : 'inspector';
+  const leftBottomTool: WorkbenchBottomTool =
+    bottom === 'global' || bottom === 'contract' ? bottom : 'enemy';
   return {
-    leftPanelWidth: Math.round(state.leftWidth),
-    rightPanelWidth: Math.round(state.rightWidth),
-    bottomPanelHeight: Math.round(state.bottomHeight),
-    isLeftPanelCollapsed: state.leftCollapsed,
-    isRightPanelCollapsed: state.rightCollapsed,
-    isBottomPanelCollapsed: state.bottomCollapsed,
-    leftBottomTool: state.bottomTool,
-    rightPanelTool: state.rightTool,
+    leftPanelWidth: panelSize(
+      source.leftPanelWidth,
+      WORKBENCH_LEFT_PANEL_MIN_WIDTH,
+      WORKBENCH_PANEL_MAX_WIDTH,
+    ),
+    rightPanelWidth: panelSize(
+      source.rightPanelWidth,
+      WORKBENCH_RIGHT_PANEL_MIN_WIDTH,
+      WORKBENCH_PANEL_MAX_WIDTH,
+    ),
+    bottomPanelHeight: panelSize(
+      source.bottomPanelHeight,
+      0,
+      Number.MAX_SAFE_INTEGER,
+      WORKBENCH_BOTTOM_DEFAULT_HEIGHT,
+    ),
+    isLeftPanelCollapsed: source.isLeftPanelCollapsed === true,
+    isRightPanelCollapsed: source.isRightPanelCollapsed === true,
+    isBottomPanelCollapsed: source.isBottomPanelCollapsed === true,
+    leftBottomTool,
+    rightPanelTool,
   };
 }

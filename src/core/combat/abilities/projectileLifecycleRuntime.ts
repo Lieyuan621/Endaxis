@@ -11,10 +11,10 @@ import type {
   RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
 import type { AbilityResetReference } from '../events/combatAbilityEvent';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 import { createProjectileLifecycleState } from '../state/instanceState';
 import { AbilityEntityInstanceIdAllocator } from './abilityEntityInstanceIdAllocator';
-import { ProjectileCallbackPrograms } from './projectileCallbackPrograms';
+import { CallbackSkillPrograms } from './callbackSkillPrograms';
 import {
   advanceProjectileAbilityFrame,
   advanceProjectileLifetimes,
@@ -54,7 +54,7 @@ export interface ProjectileBuffLifecycle {
 }
 
 export class ProjectileLifecycleRuntime implements FrameRuntime {
-  readonly callbackPrograms: ProjectileCallbackPrograms;
+  readonly callbackPrograms: CallbackSkillPrograms;
   readonly #state: ReturnType<typeof createProjectileLifecycleState>;
   readonly #bindings = new Map<number, ProjectileHostBinding>();
   readonly #resetHandlers = new Map<number, () => void>();
@@ -70,7 +70,7 @@ export class ProjectileLifecycleRuntime implements FrameRuntime {
     allocateInstanceId?: () => number,
     restored?: {
       readonly state: ReturnType<typeof createProjectileLifecycleState>;
-      readonly callbackPrograms?: ProjectileCallbackPrograms;
+      readonly callbackPrograms?: CallbackSkillPrograms;
       readonly resolveHost?: (instanceId: number) => ProjectileHostPorts;
       readonly resolveResetHandler?: (handlerId: number) => () => void;
     },
@@ -79,7 +79,7 @@ export class ProjectileLifecycleRuntime implements FrameRuntime {
     if (restored !== undefined && allocateInstanceId === undefined)
       throw new Error('restoring projectiles requires the restored instance id allocator');
     this.#state = restored?.state ?? createProjectileLifecycleState();
-    this.callbackPrograms = restored?.callbackPrograms ?? new ProjectileCallbackPrograms();
+    this.callbackPrograms = restored?.callbackPrograms ?? new CallbackSkillPrograms();
     const instanceIds = new AbilityEntityInstanceIdAllocator();
     this.#allocateInstanceId = allocateInstanceId ?? (() => instanceIds.allocate());
     this.#relationsBound = restored === undefined || this.#state.instances.size === 0;
@@ -90,9 +90,7 @@ export class ProjectileLifecycleRuntime implements FrameRuntime {
         for (const callback of instance.callbacks) {
           if (callback.programId === null)
             throw new Error(`projectile ${id} has no callback program registration`);
-          const program = this.callbackPrograms.resolve(callback.programId);
-          if (program.skillId !== callback.skillId)
-            throw new Error(`projectile ${id} callback program identity mismatch`);
+          this.callbackPrograms.resolve(callback.programId, callback.skillId);
         }
       }
       if (restored.resolveHost !== undefined) {

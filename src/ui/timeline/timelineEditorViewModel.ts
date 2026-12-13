@@ -9,6 +9,7 @@ import type {
   ScenarioDocument,
   SkillCastDocument,
   TrackIndex,
+  TrackDocument,
 } from '../../core/project/schema';
 import {
   resolveEffectiveSkillDefinition,
@@ -123,12 +124,11 @@ function projectSkillCast(
   };
 }
 
-function projectTrack(
-  scenario: ScenarioDocument,
+export function projectTimelineTrack(
+  track: TrackDocument | null,
   trackIndex: TrackIndex,
   index: TimelineOperatorIndex,
 ): TimelineTrackViewModel {
-  const track = scenario.tracks[trackIndex];
   if (track === null) {
     return {
       trackIndex,
@@ -245,6 +245,8 @@ export function projectTimelineEditor(
     scenarioName: scenario.name,
     prepFrames: scenario.battle.prepFrames,
     durationFrames: scenario.battle.durationFrames,
-    tracks: ([0, 1, 2, 3] as const).map(trackIndex => projectTrack(scenario, trackIndex, index)),
+    tracks: ([0, 1, 2, 3] as const).map(trackIndex =>
+      projectTimelineTrack(scenario.tracks[trackIndex], trackIndex, index),
+    ),
   };
 }

@@ -1,6 +1,12 @@
+import { testCombatOperations } from '../../../test/combatOperations';
+import { createTestResources } from '../resources/fixtures/resources';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { createActionGraphBuilder } from '../../../../tools/game-data-compiler/src/compiler/actions/actionGraphBuilder';
-import type { ActionGraphDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
+import type {
+  ActionGraphDefinition,
+  ActionGraphNode,
+  ActionGraphStep,
+} from '../../../../packages/game-data-contract/src/actionGraph';
 import { extractResourceDataNodes } from '../../../../tools/game-data-compiler/src/compiler/extractGraphDataNodes';
 import bedazzlingNightDebut from '../../../data/equipment/generated-weapons/lance/wpn_lance_0014.generated';
 import { numberInput } from '../../../test/compiledGraphInputs';
@@ -13,7 +19,12 @@ import type { BuffConsumedEvent } from '../buffs/buffOperationExecutor';
 import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
 import { CombatVitals } from '../resources/combatVitals';
 import type { CombatOperationContext } from '../skills/skillRuntime';
-import type { BoundCombatBattleRuntimes } from './combatRuntimeAssembly';
+import type {
+  BoundCombatBattleRuntimes,
+  CombatEnemyProgram,
+  OperatorEffectContext,
+  EquipmentEffectContext,
+} from './combatRuntimeAssembly';
 
 import { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
 import { resolveAbilityEventActionContextBinding } from '../events/abilityEventActionContext';
@@ -448,7 +459,7 @@ it.each([
 ] as const)('%s 增强尝试在后置动作后发布本次来源，满层仍发布', stackingType => {
   const environment = createEnvironment();
   const context = createContext();
-  environment.runtimeOptions.createOperationExecutor(context);
+  environment.runtimeOptions.createOperatorEffects(context);
   const target = environment.runtimeOptions.enemyBuffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const original = {
@@ -539,7 +550,7 @@ it.each(['early', 'absorbed'] as const)('结束通知和%s回调保持同一独�
     },
   ]) {
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(createContext());
+    environment.runtimeOptions.createOperatorEffects(createContext());
     const target = environment.runtimeOptions.enemyBuffRuntime;
     if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
     const buff = target.container.add(
@@ -585,7 +596,7 @@ it.each([
 ])('结束/减层事件保留实际 Buff 与独立来源，无来源=%s，按标签=%s', (noSource, byTags) => {
   for (const count of [undefined, 1]) {
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(createContext());
+    environment.runtimeOptions.createOperatorEffects(createContext());
     const target = environment.runtimeOptions.enemyBuffRuntime;
     if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
     const original = {
@@ -616,10 +627,7 @@ it.each([
       expect(event.payload.skillCastInfo).toBe(finishSource);
       expect(event.payload.buff.isFinished).toBe(count === undefined);
       expect(event.payload).not.toHaveProperty('targetId');
-      const conditions = new EventContextConditionExecutor({
-        execute: () => false,
-        evaluate: () => false,
-      });
+      const conditions = new EventContextConditionExecutor();
       const context = { blackboard: new ActionBlackboard(), event, skillCastInfo: original };
       expect(
         conditions.evaluate({ kind: 'eventBuffIdMatch', buffIds: [definition.id] }, context),
@@ -639,19 +647,10 @@ it.each([
       resolveTarget: () => target,
       resolveEventTarget: () => target,
       queryTargets: (query, context) =>
-        new TargetContextOperationExecutor(
-          'operator',
-          {
-            execute: () => false,
-            evaluate: () => false,
-          },
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-        ).queryTargets(query, context),
-      delegate: { execute: () => false, evaluate: () => false },
+        new TargetContextOperationExecutor('operator', {
+          mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+          ownerSpawned: () => [],
+        }).queryTargets(query, context),
     });
     const common = {
       targets: { kind: 'fixed', target: 'enemy' } as const,
@@ -711,10 +710,6 @@ it('Buff 层数变化在 owner 发布，载荷不伪造目标且消费同一原�
 });
 
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  ActionGraphNode,
-  ActionGraphStep,
-} from '../../../../packages/game-data-contract/src/actionGraph';
 import type { CombatBuffDefinitionsDocument } from '../../../../packages/game-data-contract/src/buffs';
 import { compileEventTargetSimpleDamageOperationSource } from '../../../../tools/game-data-compiler/src/compiler/actions/simpleDamageOperation.ts';
 import { compilePendingComboConditionSource } from '../../../../tools/game-data-compiler/src/compiler/conditions/comboSkillConditions.ts';
@@ -729,6 +724,7 @@ import { unityComboConditionFixture } from '../../../../tools/game-data-compiler
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 import { skillSettings } from '../../../data/combat/skillSettings';
 import type {
+  CompiledSkillProgram,
   ResolvedActionSequence,
   ResolvedCombatStepForKind,
   ResolvedSkillBuffDefinition,
@@ -755,11 +751,6 @@ import { createEnemyCombatVitals } from '../resources/combatVitalsFactory';
 import type { PendingComboCondition } from '../skills/comboSkillConditionRuntime';
 import { ATTRIBUTE_MODIFIER_SOURCES } from '../state/foundationState';
 import { CombatClock } from '../time/combatClock';
-import type {
-  CombatEnemyProgram,
-  CombatOperationExecutorContext,
-  EquipmentEventOperationExecutorContext,
-} from './combatRuntimeAssembly';
 import { CombatRuntimeAssembly } from './combatRuntimeAssembly';
 import { StandardPlayerDamageEnvironment } from './standardPlayerDamageEnvironment';
 
@@ -806,7 +797,7 @@ const compileDomainSequence = (
 
 it('发布链的连携准入不因完整事件收窄而放开增强/普通结束通知', () => {
   const environment = createEnvironment();
-  environment.runtimeOptions.createOperationExecutor(createContext());
+  environment.runtimeOptions.createOperatorEffects(createContext());
   const target = environment.runtimeOptions.enemyBuffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const notifications: string[] = [];
@@ -844,7 +835,7 @@ it.each([
   (element, idPart, burstType, tag) => {
     const buffId = `buff_common_${idPart}_${idPart}_triggered`;
     const base = createContext();
-    const context: CombatOperationExecutorContext = {
+    const context: OperatorEffectContext = {
       ...base,
       buffDefinitions: {
         [buffId]: {
@@ -874,7 +865,9 @@ it.each([
       elementalInflictionDocument: elementalAttachments,
     });
     bindBattleWithoutProjectiles(environment, context);
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const target = environment.runtimeOptions.enemyBuffRuntime;
     if (!(target instanceof BuffDefinitionOperationTarget))
       throw new Error('missing enemy Buff runtime');
@@ -944,26 +937,18 @@ const testEnemy: CombatEnemyProgram = {
 function healQueries(
   controlledId: string,
   casterId = 'operator',
-): NonNullable<CombatOperationExecutorContext['queryTargets']> {
-  const queries = new TargetContextOperationExecutor(
-    casterId,
-    {
-      execute: () => false,
-      evaluate: () => false,
-    },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-  );
+): NonNullable<OperatorEffectContext['queryTargets']> {
+  const queries = new TargetContextOperationExecutor(casterId, {
+    mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+    ownerSpawned: () => [],
+  });
   return (query, context) =>
     query.kind === 'mainCharacter'
       ? [{ kind: 'operator', operatorId: controlledId }]
       : queries.queryTargets(query, context);
 }
 
-function createContext(): CombatOperationExecutorContext {
+function createContext(): OperatorEffectContext & { program: CompiledSkillProgram } {
   return {
     queryTargets: healQueries('operator'),
     program: {
@@ -1001,16 +986,7 @@ function createContext(): CombatOperationExecutorContext {
     },
     equipmentContributions: [],
     clock: new CombatClock(),
-    resources: new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: false,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [],
-    }),
+    resources: new CombatResources(createTestResources({ ultimateEnergySystemUnlocked: false })),
     receipt: new CombatReceiptCollector(),
     semanticEvents: new CombatSemanticEventRuntime(),
   };
@@ -1019,13 +995,17 @@ function createContext(): CombatOperationExecutorContext {
 /** 本组隔离用例不发射投射物；新增相关动作时必须换实际宿主，不能靠空回调漏执行。 */
 function bindBattleWithoutProjectiles(
   environment: StandardPlayerDamageEnvironment,
-  context: CombatOperationExecutorContext,
+  context: OperatorEffectContext,
 ): BoundCombatBattleRuntimes {
   return environment.runtimeOptions.bindBattleRuntime!({
-    enemy: context.enemy,
-    clock: context.clock,
-    resources: context.resources,
-    receipt: context.receipt,
+    ...context,
+    operators: [
+      {
+        operatorId: context.sourceOperatorId ?? context.program.operatorId,
+        panel: context.panel,
+        buffDefinitions: context.buffDefinitions,
+      },
+    ],
     resolveProjectileRuntimeDependencies: () => ({
       launchProjectile: () => {
         throw new Error('fixture does not support projectile launches');
@@ -1057,15 +1037,28 @@ function createEnvironment(
 
 it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账本', () => {
   const base = createEnvironment();
+  const { defenderAttributes } = testEnemy;
+  const resistantEnemy = {
+    ...testEnemy,
+    defenderAttributes: {
+      ...defenderAttributes,
+      resistances: {
+        ...defenderAttributes.resistances,
+        electric: { percent: 45, damageTakenMultiplier: 1 },
+      },
+    },
+  };
+  const receipt = new CombatReceiptCollector();
   const environment = new StandardPlayerDamageEnvironment({
     ...base.options,
     additionalEnemies: new Map([
-      ['enemy:a', { program: testEnemy, vitals: createEnemyCombatVitals(testEnemy) }],
+      ['enemy:a', { program: resistantEnemy, vitals: createEnemyCombatVitals(resistantEnemy) }],
       ['enemy:b', { program: testEnemy, vitals: createEnemyCombatVitals(testEnemy) }],
     ]),
   });
-  const damageContext: CombatOperationExecutorContext = {
+  const damageContext: OperatorEffectContext = {
     ...createContext(),
+    receipt,
     queryTargets: (_query, context) =>
       context.actionInputTargets?.[0] === undefined ? [] : [context.actionInputTargets?.[0]],
   };
@@ -1073,10 +1066,13 @@ it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账�
   const a = environment.enemyInstance('enemy:a')!;
   const b = environment.enemyInstance('enemy:b')!;
   const originalMaximum = a.vitals.maxHealth;
-  const executor = environment.runtimeOptions.createOperationExecutor(damageContext);
+  const executor = testCombatOperations(
+    environment.runtimeOptions.createOperatorEffects(damageContext),
+  );
   const primaryHealth = environment.enemyVitals.health;
   const bHealth = b.vitals.health;
   const aHealth = a.vitals.health;
+  a.buffs.attributes.setRawValue('PulseResistance', 15);
   executor.execute(
     { ...damageStep, parameters: { ...damageStep.parameters, target: 'actionInputTarget' } },
     {
@@ -1085,6 +1081,10 @@ it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账�
     },
   );
   expect(a.vitals.health).toBeLessThan(aHealth);
+  expect(receipt.entries.find(entry => entry.event === 'DamageApplied')).toMatchObject({
+    targetId: 'enemy:a',
+    data: { enemyBaseResistancePercent: 45, enemyResistancePercent: 15 },
+  });
   const primaryPoise = environment.enemyVitals.poise;
   const otherPoise = b.vitals.poise;
   const targetPoise = a.vitals.poise;
@@ -1148,7 +1148,7 @@ it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账�
 it('显式攻击者使用所选干员的面板和事件端口，保留原技能身份', () => {
   const context = createContext();
   const environment = createEnvironment();
-  const executor = environment.runtimeOptions.createOperationExecutor(context);
+  const executor = testCombatOperations(environment.runtimeOptions.createOperatorEffects(context));
   if (context.panel === undefined) throw new Error('fixture panel');
   environment.runtimeOptions.createOperatorBuffRuntime!('other', {
     ...context.panel,
@@ -1222,21 +1222,13 @@ it('显式攻击者使用所选干员的面板和事件端口，保留原技能�
   );
 });
 
-function createEquipmentContext(): EquipmentEventOperationExecutorContext {
+function createEquipmentContext(): EquipmentEffectContext {
   const { program: _program, equipmentContributions: _contributions, ...battle } = createContext();
   return {
     ...battle,
     operatorId: 'operator',
     source: { kind: 'weaponTrait', slug: 'fixture', traitKey: 'effect' },
     handlerKey: 'additional-hit',
-    event: {
-      event: 'afterOutputPhysicalInfliction',
-      payload: {
-        sourceId: 'operator',
-        targetId: 'enemy',
-        type: 'airborne',
-      },
-    },
   };
 }
 
@@ -1247,7 +1239,7 @@ it('原生爆发事件不隐式造成伤害，后续 DamageAction 只结算一�
     ...createEnvironment().options,
     elementalInflictionDocument: elementalAttachments,
   });
-  const executor = environment.runtimeOptions.createOperationExecutor(context);
+  const executor = testCombatOperations(environment.runtimeOptions.createOperatorEffects(context));
   const events: string[] = [];
   environment
     .eventsFor('operator')
@@ -1315,7 +1307,7 @@ it.each([
     },
   });
   const context = createContext();
-  const executor = environment.runtimeOptions.createOperationExecutor(context);
+  const executor = testCombatOperations(environment.runtimeOptions.createOperatorEffects(context));
   const source = environment.runtimeOptions.createOperatorBuffRuntime!('operator', context.panel);
   if (!(source instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   source.container.add(
@@ -1401,7 +1393,7 @@ it.each([
 
 it('新Buff先接收侧收集再来源侧收集，寿命读取修改结果；刷新不重放', () => {
   const environment = createEnvironment();
-  environment.runtimeOptions.createOperationExecutor(createContext());
+  environment.runtimeOptions.createOperatorEffects(createContext());
   const target = environment.runtimeOptions.enemyBuffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const order: string[] = [];
@@ -1451,7 +1443,9 @@ it.each(['criticalRate', 'criticalDamageIncrease'] as const)(
     };
     const environment = createEnvironment(testEnemy, 0.1);
     const samples = vi.spyOn(environment.options.criticalSamples, 'nextCriticalSample');
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const blackboard = new ActionBlackboard({ multiplier: 0, atk_scale_lance: 1 });
     const runtime = new CombatActionSequenceRuntime(executor, { blackboard });
     // 原生形状 → 公共投影 → 正式编译 → 实际环境；不用手写运行时修正绕过生成链。
@@ -1545,11 +1539,11 @@ it.each(['criticalRate', 'criticalDamageIncrease'] as const)(
         actionInputTargets: singleTargetList({ kind: 'enemy', enemyId: 'enemy' }),
       },
     );
-    sequence.executeInstant({});
+    sequence.executeInstant();
     expect(samples).toHaveBeenCalledTimes(attribute === 'criticalRate' ? 0 : 1);
     executor.execute(damageStep);
     blackboard.assignDynamic('multiplier', 1);
-    sequence.executeInstant({});
+    sequence.executeInstant();
     const hits = (context.receipt as CombatReceiptCollector).entries.filter(
       entry => entry.event === 'DamageApplied',
     );
@@ -1627,7 +1621,9 @@ it.each(['burst', 'buff'] as const)(
           ],
         },
       });
-      const executor = environment.runtimeOptions.createOperationExecutor(context);
+      const executor = testCombatOperations(
+        environment.runtimeOptions.createOperatorEffects(context),
+      );
       const owner = environment.runtimeOptions.createOperatorBuffRuntime!(
         'operator',
         context.panel,
@@ -1724,7 +1720,7 @@ it.each(['burst', 'buff'] as const)(
 it('技能编译保留即时 Atk 修正，只影响当前命中且每次读取当前黑板', () => {
   const context = createContext();
   const environment = createEnvironment();
-  const executor = environment.runtimeOptions.createOperationExecutor(context);
+  const executor = testCombatOperations(environment.runtimeOptions.createOperatorEffects(context));
   const blackboard = new ActionBlackboard({ bonus: 0.5 });
   const compiled = chainEntry(
     'instant-atk-modifier',
@@ -1749,10 +1745,10 @@ it('技能编译保留即时 Atk 修正，只影响当前命中且每次读取�
   );
   const runtime = new CombatActionSequenceRuntime(executor, { blackboard });
   const sequence = runtime.createSequence(compiled);
-  sequence.executeInstant({});
+  sequence.executeInstant();
   executor.execute(damageStep);
   blackboard.assignDynamic('bonus', 1);
-  sequence.executeInstant({});
+  sequence.executeInstant();
   executor.execute(damageStep);
   const hits = (context.receipt as CombatReceiptCollector).entries.filter(
     entry => entry.event === 'DamageApplied',
@@ -1786,8 +1782,14 @@ it('装备末端从真实配装上下文结算伤害，不继承触发技能或�
       skillHits += 1;
     },
   });
-  const executor = environment.runtimeOptions.createEquipmentEventOperationExecutor!(context);
-  executor.execute(
+  const effects = environment.runtimeOptions.createEquipmentEffects!(context);
+  expect(() =>
+    effects.infliction.execute({
+      kind: 'applyElementalInfliction',
+      parameters: { element: 'heat', isExtra: false },
+    }),
+  ).toThrow("does not support 'applyElementalInfliction'");
+  effects.damage.execute(
     { ...damageStep, parameters: { ...damageStep.parameters, tags: [] } },
     {
       blackboard: new ActionBlackboard(),
@@ -1825,7 +1827,9 @@ it('装备末端满血治疗仍按 output、receive 顺序发布事件，且不�
       events.push(event);
     });
   }
-  const executor = environment.runtimeOptions.createEquipmentEventOperationExecutor!(context);
+  const executor = testCombatOperations(
+    environment.runtimeOptions.createEquipmentEffects!(context),
+  );
   expect(
     executor.execute(
       {
@@ -1853,7 +1857,7 @@ it('按随机模式的暴击后效策略发布事件，并保留伤害动作的�
     .eventsFor('operator')
     .registerAction('outputCriticalDamage', 0, () => reached.push('non-critical-output'));
   expect(
-    nonCritical.runtimeOptions.createOperationExecutor(createContext()).execute(damageStep),
+    nonCritical.runtimeOptions.createOperatorEffects(createContext()).damage.execute(damageStep),
   ).toBe(true);
 
   const critical = createEnvironment(testEnemy, 0);
@@ -1877,9 +1881,9 @@ it('按随机模式的暴击后效策略发布事件，并保留伤害动作的�
     });
     reached.push('critical-output');
   });
-  expect(critical.runtimeOptions.createOperationExecutor(createContext()).execute(damageStep)).toBe(
-    true,
-  );
+  expect(
+    critical.runtimeOptions.createOperatorEffects(createContext()).damage.execute(damageStep),
+  ).toBe(true);
 
   const expected = createEnvironment(testEnemy, 1, 'expected');
   expected.eventsFor('enemy').registerAction('takeCriticalDamage', 0, event => {
@@ -1892,9 +1896,9 @@ it('按随机模式的暴击后效策略发布事件，并保留伤害动作的�
     expect(event.payload.triggersCriticalEffects).toBe(true);
     reached.push('expected-output');
   });
-  expect(expected.runtimeOptions.createOperationExecutor(createContext()).execute(damageStep)).toBe(
-    true,
-  );
+  expect(
+    expected.runtimeOptions.createOperatorEffects(createContext()).damage.execute(damageStep),
+  ).toBe(true);
 
   expect(reached).toEqual(['critical', 'critical-output', 'expected', 'expected-output']);
 });
@@ -2154,17 +2158,12 @@ describe('StandardPlayerDamageEnvironment', () => {
       elementalInflictionDocument: elementalAttachments,
       spellInflictionSettings: skillSettings,
     });
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const order: string[] = [];
     const pending: PendingComboCondition[] = [];
-    const operations = new EventContextConditionExecutor({
-      execute: () => {
-        throw new Error('unexpected');
-      },
-      evaluate: () => {
-        throw new Error('unexpected');
-      },
-    });
+    const operations = testCombatOperations({ events: new EventContextConditionExecutor() });
     const entity = new ActionBlackboard({ EntityBB_type: -1 });
     for (const type of ELEMENTAL_INFLICTION_EVENTS) {
       const publisher = type.includes('Output') ? 'operator' : 'enemy';
@@ -2263,7 +2262,7 @@ describe('StandardPlayerDamageEnvironment', () => {
         ],
       }),
     };
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
 
     expect(
       environment.runtimeOptions.readSourceAttributeValue?.('operator', {
@@ -2280,7 +2279,7 @@ describe('StandardPlayerDamageEnvironment', () => {
 
   it('敌方来源读取敌方具体属性和最大生命值', () => {
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(createContext());
+    environment.runtimeOptions.createOperatorEffects(createContext());
     const runtime = environment.runtimeOptions.enemyBuffRuntime;
     if (!(runtime instanceof BuffDefinitionOperationTarget))
       throw new Error('fixture enemy Buff runtime');
@@ -2312,13 +2311,10 @@ describe('StandardPlayerDamageEnvironment', () => {
     ).toBe(10000);
   });
 
-  it('resolves an ability entity source back to its operator before reading panel attributes', () => {
+  it('首次施放前就能沿能力实体来源读取所属干员面板', () => {
     const environment = createEnvironment();
-    const baseContext = createContext();
-    environment.runtimeOptions.createOperationExecutor({
-      ...baseContext,
-      program: { ...baseContext.program, operatorId: 'ability-entity:1' },
-      sourceOperatorId: 'operator',
+    bindBattleWithoutProjectiles(environment, {
+      ...createContext(),
       resolveAbilitySystemSourceId: id => (id === 'ability-entity:1' ? 'operator' : id),
     });
 
@@ -2346,7 +2342,7 @@ describe('StandardPlayerDamageEnvironment', () => {
         attributes: { ...baseContext.panel.attributes, will: 100 },
       },
     };
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime?.(
       'operator',
       context.panel,
@@ -2355,14 +2351,9 @@ describe('StandardPlayerDamageEnvironment', () => {
       throw new Error('fixture Buff runtime');
     const read = environment.runtimeOptions.readSourceAttributeValue!;
     const blackboard = new ActionBlackboard({ sub_ratio: 0.02 });
-    const executor = new ActionBlackboardOperationExecutor(
-      {
-        execute: () => false,
-        evaluate: () => false,
-      },
-      undefined,
-      { sourceId: 'operator', read },
-    );
+    const executor = new ActionBlackboardOperationExecutor({
+      sourceAttributes: { sourceId: 'operator', read },
+    });
     const parameters = {
       attribute: { kind: 'secondary' },
       stage: 'finalNonConverted',
@@ -2401,7 +2392,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const environment = createEnvironment();
     const context = createContext();
     bindBattleWithoutProjectiles(environment, context);
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const operatorBuffs = environment.runtimeOptions.createOperatorBuffRuntime?.(
       'operator',
       context.panel,
@@ -2409,26 +2402,24 @@ describe('StandardPlayerDamageEnvironment', () => {
     if (!(operatorBuffs instanceof BuffDefinitionOperationTarget)) {
       throw new Error('operator Buff runtime is unavailable');
     }
-    operatorBuffs.configureLifecycleOperations(
-      () =>
-        new BuffOperationExecutor({
-          sourceId: 'operator',
-          resolveTarget: target =>
-            target === 'enemy' ? environment.runtimeOptions.enemyBuffRuntime! : operatorBuffs,
-          queryTargets: (query, context) =>
-            new TargetContextOperationExecutor(
-              'operator',
-              executor,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-            ).queryTargets(query, context),
-          resolveEventTarget: id =>
-            id === 'enemy' ? environment.runtimeOptions.enemyBuffRuntime! : operatorBuffs,
-          delegate: executor,
-        }),
+    operatorBuffs.configureLifecycleOperations(() =>
+      testCombatOperations(
+        {
+          buffs: new BuffOperationExecutor({
+            sourceId: 'operator',
+            resolveTarget: target =>
+              target === 'enemy' ? environment.runtimeOptions.enemyBuffRuntime! : operatorBuffs,
+            queryTargets: (query, context) =>
+              new TargetContextOperationExecutor('operator', {
+                mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+                ownerSpawned: () => [],
+              }).queryTargets(query, context),
+            resolveEventTarget: id =>
+              id === 'enemy' ? environment.runtimeOptions.enemyBuffRuntime! : operatorBuffs,
+          }),
+        },
+        executor,
+      ),
     );
     operatorBuffs.apply({
       buffId: 'buff.fluorite.talent-1',
@@ -2500,16 +2491,19 @@ describe('StandardPlayerDamageEnvironment', () => {
     const environment = createEnvironment();
     const context = createContext();
     bindBattleWithoutProjectiles(environment, context);
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const operatorBuffs = environment.runtimeOptions.createOperatorBuffRuntime?.(
       'operator',
       context.panel,
     );
     if (!(operatorBuffs instanceof BuffDefinitionOperationTarget))
       throw new Error('missing Buff runtime');
-    const conditionOperations = new ActionBlackboardOperationExecutor(
-      new EventContextConditionExecutor({ execute: () => false, evaluate: () => false }),
-    );
+    const conditionOperations = testCombatOperations({
+      blackboard: new ActionBlackboardOperationExecutor(),
+      events: new EventContextConditionExecutor(),
+    });
     operatorBuffs.configureLifecycleOperations(() => conditionOperations);
     const cast = {
       skillCastId: 42,
@@ -2595,12 +2589,16 @@ describe('StandardPlayerDamageEnvironment', () => {
     const environment = createEnvironment();
     const context = createContext();
     bindBattleWithoutProjectiles(environment, context);
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const enemyBuffs = environment.runtimeOptions.enemyBuffRuntime;
     if (!(enemyBuffs instanceof BuffDefinitionOperationTarget)) {
       throw new Error('enemy Buff runtime is unavailable');
     }
-    enemyBuffs.configureLifecycleOperations(() => new EventContextConditionExecutor(executor));
+    enemyBuffs.configureLifecycleOperations(() =>
+      testCombatOperations({ events: new EventContextConditionExecutor() }, executor),
+    );
     enemyBuffs.apply({
       buffId: 'buff.spell-vulnerable',
       sourceId: 'operator',
@@ -2651,7 +2649,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const physicalDamage = beforePhysical - environment.enemyVitals.health;
 
     const baseline = createEnvironment();
-    const baselineExecutor = baseline.runtimeOptions.createOperationExecutor(createContext());
+    const baselineExecutor = testCombatOperations(
+      baseline.runtimeOptions.createOperatorEffects(createContext()),
+    );
     const beforeBaseline = baseline.enemyVitals.health;
     expect(baselineExecutor.execute(physicalStep)).toBe(true);
 
@@ -2663,7 +2663,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const environment = createEnvironment();
     const context = createContext();
     bindBattleWithoutProjectiles(environment, context);
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const operatorBuffs = environment.runtimeOptions.createOperatorBuffRuntime?.(
       'operator',
       context.panel,
@@ -2671,27 +2673,25 @@ describe('StandardPlayerDamageEnvironment', () => {
     if (!(operatorBuffs instanceof BuffDefinitionOperationTarget)) {
       throw new Error('operator Buff runtime is unavailable');
     }
-    operatorBuffs.configureLifecycleOperations(
-      () =>
-        new CombatVitalsConditionExecutor({
-          resolveTarget: target => environment.runtimeOptions.resolveVitals!(target, 'operator'),
-          queryTargets: (query, context) =>
-            new TargetContextOperationExecutor(
-              'operator',
-              executor,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-            ).queryTargets(query, context),
-          resolveVitals: target =>
-            environment.runtimeOptions.resolveVitals!(
-              target.kind === 'enemy' ? 'enemy' : 'caster',
-              'operator',
-            ),
-          delegate: executor,
-        }),
+    operatorBuffs.configureLifecycleOperations(() =>
+      testCombatOperations(
+        {
+          vitals: new CombatVitalsConditionExecutor({
+            resolveTarget: target => environment.runtimeOptions.resolveVitals!(target, 'operator'),
+            queryTargets: (query, context) =>
+              new TargetContextOperationExecutor('operator', {
+                mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+                ownerSpawned: () => [],
+              }).queryTargets(query, context),
+            resolveVitals: target =>
+              environment.runtimeOptions.resolveVitals!(
+                target.kind === 'enemy' ? 'enemy' : 'caster',
+                'operator',
+              ),
+          }),
+        },
+        executor,
+      ),
     );
     operatorBuffs.apply({
       buffId: 'buff.chen.potential-1',
@@ -2772,7 +2772,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(environment.enemyVitals).toBe(vitals);
     expect(environment.runtimeOptions.resolveVitals!('enemy', 'operator')).toBe(vitals);
 
-    const executor = environment.runtimeOptions.createOperationExecutor(createContext());
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(createContext()),
+    );
     expect(executor.execute(damageStep)).toBe(true);
     // 生命写入与失衡读取落在同一实例上：生命下降而失衡仍为满值，不存在两份镜像状态。
     expect(vitals.health).toBeLessThan(vitals.maxHealth);
@@ -2794,7 +2796,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     });
     const sourceBase = createContext();
     const sourceReceipt = new CombatReceiptCollector();
-    const source: CombatOperationExecutorContext = {
+    const source: OperatorEffectContext = {
       ...sourceBase,
       receipt: sourceReceipt,
       program: { ...sourceBase.program, operatorId: 'operator:a' },
@@ -2805,21 +2807,21 @@ describe('StandardPlayerDamageEnvironment', () => {
       },
     };
     const targetBase = createContext();
-    const target: CombatOperationExecutorContext = {
+    const target: OperatorEffectContext = {
       ...targetBase,
       program: { ...targetBase.program, operatorId: 'operator:b' },
       panel: { ...targetBase.panel!, operatorId: 'operator:b' },
     };
-    const sourceExecutor = environment.runtimeOptions.createOperationExecutor({
+    const sourceExecutor = environment.runtimeOptions.createOperatorEffects({
       ...source,
       queryTargets: healQueries('operator:b', 'operator:a'),
     });
-    environment.runtimeOptions.createOperationExecutor(target);
+    environment.runtimeOptions.createOperatorEffects(target);
     const targetVitals = environment.runtimeOptions.resolveVitals!('caster', 'operator:b');
     targetVitals.takeDamage(250);
 
     expect(
-      sourceExecutor.execute(
+      sourceExecutor.recovery.execute(
         {
           kind: 'heal',
           parameters: {
@@ -2897,7 +2899,7 @@ describe('StandardPlayerDamageEnvironment', () => {
       phase: 'skill',
       handle: () => order.push('healerSkill'),
     });
-    const executor = environment.runtimeOptions.createOperationExecutor({
+    const executor = environment.runtimeOptions.createOperatorEffects({
       ...context,
       queryTargets: healQueries('operator:receiver', 'operator:healer'),
       semanticEvents,
@@ -2908,7 +2910,7 @@ describe('StandardPlayerDamageEnvironment', () => {
         attributes: { ...context.panel!.attributes, will: 100 },
       },
     });
-    environment.runtimeOptions.createOperationExecutor({
+    environment.runtimeOptions.createOperatorEffects({
       ...createContext(),
       program: { ...context.program, operatorId: 'operator:receiver' },
       panel: { ...context.panel!, operatorId: 'operator:receiver' },
@@ -2916,7 +2918,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     });
 
     expect(
-      executor.execute(
+      executor.recovery.execute(
         {
           kind: 'heal',
           parameters: {
@@ -2940,28 +2942,24 @@ describe('StandardPlayerDamageEnvironment', () => {
 
   it('evaluates health conditions against the shared post-damage vitals', () => {
     const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(createContext());
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(createContext()),
+    );
     expect(executor.execute(damageStep)).toBe(true);
     expect(environment.enemyVitals.health).toBeLessThan(testEnemy.health);
 
     const conditions = new CombatVitalsConditionExecutor({
       resolveTarget: target => environment.runtimeOptions.resolveVitals!(target, 'operator'),
       queryTargets: (query, context) =>
-        new TargetContextOperationExecutor(
-          'operator',
-          executor,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-        ).queryTargets(query, context),
+        new TargetContextOperationExecutor('operator', {
+          mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+          ownerSpawned: () => [],
+        }).queryTargets(query, context),
       resolveVitals: target =>
         environment.runtimeOptions.resolveVitals!(
           target.kind === 'enemy' ? 'enemy' : 'caster',
           'operator',
         ),
-      delegate: { execute: () => true, evaluate: () => true },
     });
     // 生命比例已低于 1，证明条件读取的是伤害写入后的同一账本。
     expect(
@@ -3015,7 +3013,9 @@ describe('StandardPlayerDamageEnvironment', () => {
         .registerAction(event, 10, ({ event: current }) => events.push(current));
     }
 
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
 
     expect(executor.execute(damageStep)).toBe(true);
     expect(environment.enemyVitals.health).toBe(9776);
@@ -3035,7 +3035,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const baseContext = createContext();
     const lowHealthEnemy = { ...testEnemy, health: 100 };
     const environment = createEnvironment(lowHealthEnemy);
-    const context: CombatOperationExecutorContext = {
+    const context: OperatorEffectContext = {
       ...baseContext,
       enemy: lowHealthEnemy,
       semanticEvents: new CombatSemanticEventRuntime(
@@ -3064,7 +3064,9 @@ describe('StandardPlayerDamageEnvironment', () => {
       },
     });
 
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     expect(
       executor.execute({
         ...damageStep,
@@ -3104,7 +3106,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     };
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
 
     expect(
       executor.execute({
@@ -3149,7 +3153,9 @@ describe('StandardPlayerDamageEnvironment', () => {
 
   it('失衡归零缺少系统 Buff 定义时明确失败，不偷偷使用默认倍率', () => {
     const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(createContext());
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(createContext()),
+    );
     expect(() => executor.execute({ kind: 'dealStagger', parameters: { value: 300 } })).toThrow(
       POISE_BREAK_BUFF_ID,
     );
@@ -3163,7 +3169,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     };
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
 
     expect(
       executor.execute({
@@ -3182,7 +3190,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createInflictionEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const step = {
       kind: 'applyElementalInfliction' as const,
       parameters: { element: 'electric' as const, isExtra: false },
@@ -3230,7 +3240,9 @@ describe('StandardPlayerDamageEnvironment', () => {
         }
       },
     });
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
 
     expect(
       executor.execute({
@@ -3257,7 +3269,9 @@ describe('StandardPlayerDamageEnvironment', () => {
   it('records a burst without applying a missing burst buff definition', () => {
     const context = createContext();
     const environment = createAttachmentOnlyEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const step = {
       kind: 'applyElementalInfliction' as const,
       parameters: { element: 'electric' as const, isExtra: false },
@@ -3317,7 +3331,9 @@ describe('StandardPlayerDamageEnvironment', () => {
       },
       spellInflictionSettings: createSkillSettings(),
     });
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const step = {
       kind: 'applyElementalInfliction' as const,
       parameters: { element: 'electric' as const, isExtra: false },
@@ -3351,7 +3367,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const baseContext = createContext();
     if (baseContext.panel === undefined) throw new Error('test fixture requires a resolved panel');
     const receipt = new CombatReceiptCollector();
-    const context: CombatOperationExecutorContext = {
+    const context: OperatorEffectContext = {
       ...baseContext,
       panel: { ...baseContext.panel, artsIntensity: 2 },
       receipt,
@@ -3405,7 +3421,9 @@ describe('StandardPlayerDamageEnvironment', () => {
         enhanceFormulas: [{ key: 'linear', kind: 'linear', paramA: 0.5 }],
       },
     });
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const step = {
       kind: 'applyElementalInfliction' as const,
       parameters: { element: 'electric' as const, isExtra: false },
@@ -3465,7 +3483,9 @@ describe('StandardPlayerDamageEnvironment', () => {
         ],
       },
     });
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const step = {
       kind: 'applyElementalInfliction' as const,
       parameters: { element: 'electric' as const, isExtra: false },
@@ -3483,7 +3503,7 @@ describe('StandardPlayerDamageEnvironment', () => {
   it('records entity buff release without publishing finish or layer events', () => {
     const context = createContext();
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createAbilityEntityBuffRuntime!(
       'entity:test',
       new ActionBlackboard(),
@@ -3507,7 +3527,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createInflictionEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const step = {
       kind: 'applyElementalInfliction' as const,
       parameters: { element: 'electric' as const, isExtra: false },
@@ -3534,7 +3556,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime!(
       'operator',
       context.panel,
@@ -3591,7 +3615,9 @@ describe('StandardPlayerDamageEnvironment', () => {
     const restoredReceipt = new CombatReceiptCollector(savedHistory);
     const restoredContext = { ...createContext(), receipt: restoredReceipt };
     for (let frame = 0; frame < context.clock.frame; frame++) restoredContext.clock.advanceFrame();
-    const restoredExecutor = restored.runtimeOptions.createOperationExecutor(restoredContext);
+    const restoredExecutor = testCombatOperations(
+      restored.runtimeOptions.createOperatorEffects(restoredContext),
+    );
     const restoredRuntime = restored.runtimeOptions.createOperatorBuffRuntime!(
       'operator',
       restoredContext.panel,
@@ -3645,7 +3671,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime!('operator');
     if (!(runtime instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
     const apply = (buffId: string, stackingKey: string, priority: number, maxStackCount = 1) =>
@@ -3698,7 +3724,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime!(
       'operator',
       context.panel,
@@ -3759,7 +3785,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime!('operator');
     const apply = () =>
       runtime.apply!({
@@ -3793,7 +3819,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime!(
       'operator',
       context.panel,
@@ -3820,6 +3846,12 @@ describe('StandardPlayerDamageEnvironment', () => {
         },
       ],
       presentation: { showInSquadIcon: true },
+      damageModifiers: [
+        {
+          enabledSide: 'attacker',
+          processors: [{ kind: 'damageScale', side: 'attacker', zone: 'normal', addition: 0.2 }],
+        },
+      ],
       childPresentations: [{ buffId: 'carrier-icon', presentation: { showInSquadIcon: true } }],
     };
     runtime.apply({ buffId: 'carrier', sourceId: 'operator', blackboardValues: {}, definition });
@@ -3854,9 +3886,11 @@ describe('StandardPlayerDamageEnvironment', () => {
       id === 'carrier' ? definition : { stackingType: 'stack' },
     );
     expect(restoredReceipt.entries).toEqual(originalPrefix);
+    const restoredCarrier = restoredRuntime.container.findFirstByIds(['carrier'])!;
+    restoredCarrier.refreshAttributeModifierValues();
+    expect(restoredReceipt.entries).toEqual(originalPrefix);
     restoredContext.clock.advanceFrame();
     restoredRuntime.container.add({ id: 'marker', stackingType: 'stack' }, 'operator');
-    const restoredCarrier = restoredRuntime.container.findFirstByIds(['carrier'])!;
     const count = restoredReceipt.entries.length;
     for (let index = 0; index < 60; index++) restoredCarrier.refreshAttributeModifierValues();
     expect(restoredReceipt.entries).toHaveLength(count);
@@ -3918,7 +3952,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const runtime = environment.runtimeOptions.createOperatorBuffRuntime!('operator');
 
     expect(
@@ -3987,7 +4021,9 @@ describe('StandardPlayerDamageEnvironment', () => {
   it('真实伤害事件通过公共分派器进入 OnTakeDamage 连携条件', () => {
     const context = createContext();
     const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const pending = vi.fn();
     environment.comboConditions.registerPendingCondition({
       event: 'takeDamage',
@@ -4021,14 +4057,7 @@ describe('StandardPlayerDamageEnvironment', () => {
           },
         },
       ),
-      operations: new EventContextConditionExecutor({
-        execute: () => {
-          throw new Error('unexpected combo condition operation');
-        },
-        evaluate: () => {
-          throw new Error('unexpected delegated combo condition');
-        },
-      }),
+      operations: testCombatOperations({ events: new EventContextConditionExecutor() }),
       isOwnerAlive: () => true,
       isOwnerSilenced: () => false,
       currentComboCooldown: () => ({ oneReady: true, maxPassedTime: 0, startCdFrame: 0 }),
@@ -4085,22 +4114,12 @@ describe('StandardPlayerDamageEnvironment', () => {
           },
         },
       ),
-      operations: new TargetContextOperationExecutor(
-        'operator',
-        {
-          execute: () => {
-            throw new Error('unexpected combo condition operation');
-          },
-          evaluate: () => {
-            throw new Error('unexpected delegated combo condition');
-          },
-        },
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-      ),
+      operations: testCombatOperations({
+        targets: new TargetContextOperationExecutor('operator', {
+          mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+          ownerSpawned: () => [],
+        }),
+      }),
       isOwnerAlive: () => true,
       isOwnerSilenced: () => false,
       currentComboCooldown: () => ({ oneReady: true, maxPassedTime: 0, startCdFrame: 0 }),
@@ -4109,7 +4128,9 @@ describe('StandardPlayerDamageEnvironment', () => {
       onPending: pending,
     });
 
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     expect(
       executor.execute({
         kind: 'dealDamage',
@@ -4132,7 +4153,7 @@ describe('StandardPlayerDamageEnvironment', () => {
   it('真实 Buff 成功事件通过公共分派器进入 OnAddedBuff 连携条件', () => {
     const context = createContext();
     const environment = createEnvironment();
-    environment.runtimeOptions.createOperationExecutor(context);
+    environment.runtimeOptions.createOperatorEffects(context);
     const pending = vi.fn();
     environment.comboConditions.registerPendingCondition({
       event: 'addedBuff',
@@ -4166,14 +4187,7 @@ describe('StandardPlayerDamageEnvironment', () => {
           },
         },
       ),
-      operations: new EventContextConditionExecutor({
-        execute: () => {
-          throw new Error('unexpected combo condition operation');
-        },
-        evaluate: () => {
-          throw new Error('unexpected delegated combo condition');
-        },
-      }),
+      operations: testCombatOperations({ events: new EventContextConditionExecutor() }),
       isOwnerAlive: () => true,
       isOwnerSilenced: () => false,
       currentComboCooldown: () => ({ oneReady: true, maxPassedTime: 0, startCdFrame: 0 }),
@@ -4204,21 +4218,6 @@ describe('StandardPlayerDamageEnvironment', () => {
       }),
     );
   });
-
-  it('rejects operations outside the recovered subset', () => {
-    const environment = createEnvironment();
-    const executor = environment.runtimeOptions.createOperationExecutor(createContext());
-
-    expect(() =>
-      executor.execute({
-        kind: 'applyBuff',
-        parameters: {
-          buffs: [{ buffId: 'buff:missing' }],
-          targets: { kind: 'fixed', target: 'enemy' },
-        },
-      }),
-    ).toThrow("does not support 'applyBuff'");
-  });
 });
 
 it.each(['beforeDamageAction', 'beforeCalculateDamage'] as const)(
@@ -4235,7 +4234,7 @@ it.each(['beforeDamageAction', 'beforeCalculateDamage'] as const)(
         calls++;
       });
     });
-    environment.runtimeOptions.createOperationExecutor(createContext()).execute(damageStep);
+    environment.runtimeOptions.createOperatorEffects(createContext()).damage.execute(damageStep);
     expect(calls).toBe(1);
   },
 );
@@ -4251,9 +4250,11 @@ it.each([
     const environment = createEnvironment();
     const receipt = new CombatReceiptCollector();
     const context = { ...createContext(), receipt };
-    const executor = environment.runtimeOptions.createOperationExecutor(context);
+    const executor = testCombatOperations(
+      environment.runtimeOptions.createOperatorEffects(context),
+    );
     const otherContext = createContext();
-    environment.runtimeOptions.createOperationExecutor({
+    environment.runtimeOptions.createOperatorEffects({
       ...otherContext,
       program: { ...otherContext.program, operatorId: 'other' },
       panel: { ...otherContext.panel!, operatorId: 'other', health: 8000 },
@@ -4340,12 +4341,10 @@ it('输出事件携带实际技能身份而不是展示组，承伤方不携带�
   environment
     .eventsFor('enemy')
     .registerAction('takeDamage', 0, event => targets.push(event.payload));
+  const program = { ...context.program, skillId: 'unrelated-id', skillGroupKey: 'custom-group' };
   environment.runtimeOptions
-    .createOperationExecutor({
-      ...context,
-      program: { ...context.program, skillId: 'unrelated-id', skillGroupKey: 'custom-group' },
-    })
-    .execute(damageStep);
+    .createOperatorEffects({ ...context, program })
+    .damage.execute(damageStep);
   expect(outputs).toHaveLength(1);
   expect(outputs[0]).toHaveProperty('executingSkillId', 'unrelated-id');
   expect(targets).toHaveLength(1);

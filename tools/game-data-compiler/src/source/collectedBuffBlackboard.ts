@@ -1,9 +1,4 @@
-import {
-  requireBoolean,
-  requireExactFields,
-  requireNonEmptyString,
-  requireRecord,
-} from './primitives.ts';
+import { requireBoolean, requireActionRecord, requireNonEmptyString } from './primitives.ts';
 import { parseScalarSource, type ScalarSource, type BlackboardLevelValues } from './scalar.ts';
 
 export type CollectedBuffBlackboardActionSource =
@@ -24,18 +19,12 @@ export function parseCollectedBuffBlackboardAction(
   store: boolean,
   inheritedBlackboard: BlackboardLevelValues,
 ): CollectedBuffBlackboardActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'blackboardKey',
       ...(store ? ['storeKey'] : ['useDirectValue', 'multiplier', 'addition', 'directValue']),
-    ]),
+    ],
     path,
   );
   const key = requireNonEmptyString(action.blackboardKey, `${path}.blackboardKey`);

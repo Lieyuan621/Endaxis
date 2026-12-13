@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../src/test/combatOperations';
 import { compileGraphSequence } from './support/graphSequence.ts';
 import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
 import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard.ts';
@@ -117,17 +118,10 @@ function run(actions: unknown[]) {
     actionTargetTarget: 'enemy',
   });
   const blackboard = new ActionBlackboard({ spatial_only: 0 });
-  const operations = new ActionBlackboardOperationExecutor({
-    execute: () => {
-      throw new Error('unexpected operation');
-    },
-    evaluate: () => {
-      throw new Error('unpruned condition');
-    },
-  });
+  const operations = testCombatOperations({ blackboard: new ActionBlackboardOperationExecutor() });
   const passed = new CombatActionSequenceRuntime(operations, { blackboard })
     .createSequence(compileGraphSequence(entry, builder.finish()))
-    .executeInstant({});
+    .executeInstant();
   return { passed, values: blackboard.snapshot() };
 }
 

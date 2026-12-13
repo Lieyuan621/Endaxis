@@ -88,11 +88,12 @@ export interface OperatorDefinitionBatchArguments extends Omit<
 export async function renderOperatorDefinitionBatch(
   args: OperatorDefinitionBatchArguments,
   equipmentUsage?: GraphSharedEntityValueUsage,
+  sources = new OperatorPlanningSources(args),
 ) {
   // 先完成外部领域并释放其原始数据，再读干员来源，避免两个大批次同时驻留。
   const externalUsage =
     args.selectedSlug === undefined && args.includeCommonBuffs && args.optimization !== 'off'
-      ? (equipmentUsage ?? (await compileEntityValueConsumers(args)))
+      ? (equipmentUsage ?? (await compileEntityValueConsumers(args, sources)))
       : undefined;
   const usage = args.includeCommonBuffs
     ? createGraphSharedEntityValueUsageCollector(
@@ -100,7 +101,6 @@ export async function renderOperatorDefinitionBatch(
       )
     : undefined;
   if (externalUsage) usage!.addUsage(externalUsage);
-  const sources = new OperatorPlanningSources(args);
   const manifest = requireRecord(sources.readJson(args.manifest), args.manifest);
   const rows = requireArray(manifest.operators, `${args.manifest}.operators`);
   const slugs = rows.map((value, index) =>

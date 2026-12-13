@@ -1,3 +1,5 @@
+import { CombatAttributeSet } from '../attributes/combatAttributes';
+import { CombatBuffContainer } from '../buffs/combatBuffs';
 import { createTestBuffReference } from '../buffs/buffTestFixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { LogicalAbilityEntityRuntime } from './logicalAbilityEntityRuntime';
@@ -19,6 +21,22 @@ function createRuntime() {
 }
 
 describe('LogicalAbilityEntityRuntime', () => {
+  it('直属子 Buff 提前结束后不再参与实体恢复与结束', () => {
+    const runtime = createRuntime();
+    const entity = runtime.spawn({
+      abilityEntityId: 'entity',
+      ownerId: 'owner',
+      source: { kind: 'enemy', enemyId: 'enemy' },
+      definition: { lifetime: { kind: 'infinite' } },
+    });
+    const container = new CombatBuffContainer('owner', new CombatAttributeSet());
+    const child = container.add({ id: 'child', stackingType: 'unlimited' }, 'owner')!;
+    runtime.addChildBuff(entity, child);
+    child.finish('lifetime', null);
+    container.recycleFinishedBuffs();
+    expect(runtime.runtimeState.instances.get(entity.instanceId)!.childBuffs).toHaveLength(0);
+    runtime.finish(entity);
+  });
   it('范围候选按主体排除重复命中，独立部位与其他敌人保持独立，恢复后规则不变', () => {
     const runtime = createRuntime();
     const first = { kind: 'enemy', enemyId: 'enemy:first' } as const;
@@ -33,6 +51,7 @@ describe('LogicalAbilityEntityRuntime', () => {
         },
         soul: {
           canBeHitIndividually: independent,
+          asIndividualInExcludeTargetProcessor: independent,
           halfBlockAngle: 180,
           onlyHitByNormalAttack: false,
           mainBody,
@@ -71,6 +90,9 @@ describe('LogicalAbilityEntityRuntime', () => {
     const restored = new LogicalAbilityEntityRuntime({
       restoredState: structuredClone(runtime.runtimeState),
     });
+    expect(restored.exclusionTarget(soul)).toEqual(first);
+    expect(restored.exclusionTarget(independent)).toEqual(independent);
+    expect(restored.resolvePartBuffSource(independent)).toEqual(second);
     expect(restored.filterHitBoxParts(candidates, first, false)).toEqual([
       first,
       second,
@@ -230,20 +252,12 @@ describe('LogicalAbilityEntityRuntime', () => {
     });
     const targetContext = new RuntimeTargetContext();
     targetContext.set('parts', [entity, ordinary, entity, { kind: 'enemy', enemyId: 'enemy' }]);
-    const targetOperations = new TargetContextOperationExecutor(
-      'caster',
-      { execute: () => false, evaluate: () => false },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
-        ownerSpawned: query => runtime.findOwnerSpawned(query),
-        mainBody: target => runtime.mainBody(target),
-        ownerSoul: target => runtime.ownerSoul(target),
-      },
-    );
+    const targetOperations = new TargetContextOperationExecutor('caster', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: query => runtime.findOwnerSpawned(query),
+      mainBody: target => runtime.mainBody(target),
+      ownerSoul: target => runtime.ownerSoul(target),
+    });
     targetOperations.execute(
       {
         kind: 'copyContextTargets',
@@ -522,8 +536,8 @@ describe('LogicalAbilityEntityRuntime', () => {
       }
       const sweep = () => expect(step.state.elapsedDurationSeconds).toBeGreaterThan(0);
       return [
-        advanceAbilityEntityLifetime(step.state, 0.5, sweep),
-        advanceAbilityEntityLifetime(step.state, 0.5, sweep),
+        advanceAbilityEntityLifetime(step.state, 0.5, { sweep }),
+        advanceAbilityEntityLifetime(step.state, 0.5, { sweep }),
       ];
     });
     const saved = session.save();
@@ -590,7 +604,7 @@ describe('LogicalAbilityEntityRuntime', () => {
     });
   });
 
-  it('所有权子Buff以空来源结束，包括清理中追加的子Buff，并先于reset通知', () => {
+  it('子 Buff 结束时再次结束父实体并追加子 Buff，清理完整且只发一次 reset', () => {
     const order: string[] = [];
     const runtime = createRuntime();
     const entity = runtime.spawn({
@@ -605,6 +619,7 @@ describe('LogicalAbilityEntityRuntime', () => {
     });
     const firstFinish = vi.fn(() => {
       order.push('first');
+      if (order.length === 1) runtime.finish(entity);
       runtime.addChildBuff(entity, {
         isRecycled: false,
         reference: createTestBuffReference(),
@@ -722,6 +737,37 @@ describe('LogicalAbilityEntityRuntime', () => {
       'child:skill',
       'child:recycle',
     ]);
+  });
+  it('标记到期时同步释放宿主，同帧自然到期不会重复结束', () => {
+    const finished = vi.fn();
+    const runtime: LogicalAbilityEntityRuntime = new LogicalAbilityEntityRuntime({
+      resolveDeltaSeconds: () => 0.25,
+      hooks: { finished, timedMarkerFinished: () => runtime.finish(entity) },
+    });
+    const entity = runtime.spawn({
+      abilityEntityId: 'entity',
+      ownerId: 'owner',
+      source: { kind: 'operator', operatorId: 'owner' },
+      definition: { lifetime: { kind: 'limited', durationSeconds: 0.25 } },
+    });
+    runtime.timedMarkers(entity).add('expires', 0.1);
+    runtime.advanceFrame();
+    expect(finished).toHaveBeenCalledTimes(1);
+    expect(runtime.isActive(entity)).toBe(false);
+  });
+  it('初始化同步释放的实体不再启动子技能', () => {
+    const runtime = createRuntime();
+    const createChildRuntime = vi.fn(() => ({ start() {}, finish() {}, advance() {} }));
+    const entity = runtime.spawn({
+      abilityEntityId: 'entity',
+      ownerId: 'owner',
+      source: { kind: 'operator', operatorId: 'owner' },
+      definition: { lifetime: { kind: 'infinite' } },
+      initialize: owner => runtime.finish(owner),
+      createChildRuntime,
+    });
+    expect(createChildRuntime).not.toHaveBeenCalled();
+    expect(runtime.isActive(entity)).toBe(false);
   });
   it('每个实体依次推进Buff、技能和回收，不跨实体批处理', () => {
     const observed: string[] = [];

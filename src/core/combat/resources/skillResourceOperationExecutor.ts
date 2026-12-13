@@ -1,30 +1,28 @@
+import type { OperationStepData } from '../state/actionState';
+import { requireOperationState } from '../actions/operationStepData';
+import type { ConditionFor, ConditionHandler } from '../actions/combatOperationDispatch';
+import type { OperationFor } from '../../compiler/combatProgram';
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
-import { singleTargetList, runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
 import {
+  singleTargetList,
+  runtimeTargetEntityId,
   firstRuntimeEntityTarget,
   type RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
 
 import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
 import type { SpGainSource } from '../../game-data/operatorDefinition';
 /**
- * 技能操作执行链中的资源职责节点。
- * 只消费已闭环的资源步骤，其他步骤必须显式委托；未知步骤不能被吞掉或视作成功。
+ * 处理技能释放、处决和闪避产生的资源变化。
  */
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import type { CombatClock } from '../time/combatClock';
 import type { CombatResources, SpChange, UltimateEnergyChange } from './combatResources';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 import type { AbilitySpGainPayload } from '../events/combatAbilityEvent';
-import { CombatOperationPrograms } from '../actions/combatOperationPrograms';
-import type { SkillResourceActionState } from '../state/actionState';
 import { operationProducer } from '../receipt/combatObjectIdentity';
-
-type RuntimeOperation = ResolvedCombatOperationStep;
 
 /** 资源执行节点所需的来源身份、账本、回执和后继执行器。 */
 export interface SkillResourceOperationDependencies {
@@ -40,31 +38,27 @@ export interface SkillResourceOperationDependencies {
   readonly onSpGained?: (event: AbilitySpGainPayload) => void;
   readonly onPerfectDodge?: (sourceOperatorId: string) => void;
   readonly queryTargets?: NonNullable<CombatOperationExecutor['queryTargets']>;
-  readonly delegate: CombatOperationExecutor;
+  readonly control?: ConditionHandler<'control'>;
 }
 
 /** 处理已还原的技能资源操作，并将其他操作继续委托。 */
-export class SkillResourceOperationExecutor implements CombatOperationExecutor {
-  readonly runtimeState: SkillResourceActionState;
-  readonly programs: CombatOperationPrograms;
+export class SkillResourceOperationExecutor {
+  constructor(readonly dependencies: SkillResourceOperationDependencies) {}
 
-  constructor(
-    readonly dependencies: SkillResourceOperationDependencies,
-    restored?: {
-      readonly state: SkillResourceActionState;
-      readonly programs: CombatOperationPrograms;
-    },
-  ) {
-    this.runtimeState = restored?.state ?? { ultimateRecoveryRestrictionHandles: new Map() };
-    this.programs = restored?.programs ?? new CombatOperationPrograms();
+  #checkControl(condition: ConditionFor<'control'>, context: CombatOperationContext): boolean {
+    if (!this.dependencies.control) throw new Error('SP gain requires operator control queries');
+    return this.dependencies.control.evaluate(condition, context);
   }
 
-  execute(step: RuntimeOperation, context?: CombatOperationContext): boolean {
+  execute(
+    step: OperationFor<'resources'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): boolean {
     if (step.kind === 'restrictUltimateEnergyRecovery') {
       if (!context) throw new Error('ultimate-energy restriction requires an action context');
       const targets = this.#queryTargets(step.parameters.target, context);
-      const slot = this.programs.slot(step);
-      const handles = this.runtimeState.ultimateRecoveryRestrictionHandles.get(slot) ?? [];
+      const { handles } = requireOperationState(data, step.kind);
       for (const target of targets) {
         if (target.kind !== 'operator') continue;
         handles.push(
@@ -74,7 +68,6 @@ export class SkillResourceOperationExecutor implements CombatOperationExecutor {
           ),
         );
       }
-      this.runtimeState.ultimateRecoveryRestrictionHandles.set(slot, handles);
       return true;
     }
     if (step.kind === 'recoverDashEnergy') {
@@ -121,7 +114,7 @@ export class SkillResourceOperationExecutor implements CombatOperationExecutor {
         p.resource === 'sp' &&
         p.onlyMainOperator &&
         (source.kind !== 'operator' ||
-          !this.dependencies.delegate.evaluate(
+          !this.#checkControl(
             {
               kind: 'checkMainCharacter',
               target: { kind: 'inputTarget' },
@@ -184,12 +177,6 @@ export class SkillResourceOperationExecutor implements CombatOperationExecutor {
       return true;
     }
 
-    if (step.kind !== 'gainSquadUltimateEnergyFromSkillCost') {
-      return context === undefined
-        ? this.dependencies.delegate.execute(step)
-        : this.dependencies.delegate.execute(step, context);
-    }
-
     const changes = this.dependencies.resources.gainSquadUltimateEnergyFromSkillCost(
       this.dependencies.sourceOperatorId,
       context?.skillCastInfo?.nonReturnedSpCost ?? this.dependencies.getNonReturnedSpCost(),
@@ -199,10 +186,13 @@ export class SkillResourceOperationExecutor implements CombatOperationExecutor {
     return true;
   }
 
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
+  end(
+    step: OperationFor<'resources'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): void {
     if (step.kind === 'restrictUltimateEnergyRecovery') {
-      const slot = this.programs.slot(step);
-      const handles = this.runtimeState.ultimateRecoveryRestrictionHandles.get(slot) ?? [];
+      const { handles } = requireOperationState(data, step.kind);
       for (const handle of handles) {
         const clearChange = this.dependencies.resources.revertUltimateEnergyRecoveryRestriction(
           handle,
@@ -210,16 +200,9 @@ export class SkillResourceOperationExecutor implements CombatOperationExecutor {
         );
         if (clearChange !== null) this.#recordUltimateEnergyChange(clearChange, context);
       }
-      this.runtimeState.ultimateRecoveryRestrictionHandles.delete(slot);
+      handles.length = 0;
       return;
     }
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return context === undefined
-      ? this.dependencies.delegate.evaluate(condition)
-      : this.dependencies.delegate.evaluate(condition, context);
   }
 
   #queryTargets(

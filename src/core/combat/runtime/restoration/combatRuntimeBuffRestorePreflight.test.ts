@@ -2,6 +2,7 @@
  * 切面恢复预检查必须在创建对象前遍历宏调用体，否则宏内持有的 Buff 引用会被漏检。
  * 该用例直接构造只含必要目录的状态图，缺实例时必须报错；跳过 graphMacro 遍历则不会报错。
  */
+import { createTestResources } from '../../resources/fixtures/resources';
 import { describe, expect, it } from 'vitest';
 import {
   createAbilitySystemState,
@@ -19,26 +20,12 @@ import {
   createProjectileLifecycleState,
 } from '../../state/instanceState';
 import { CombatSharedRuntime } from '../combatSharedRuntime';
-import { prepareCombatBuffRestore } from './combatRuntimeBuffRestorePreflight';
+import { validateCombatBuffRestore } from './combatRuntimeBuffRestorePreflight';
 
-const resources = {
-  sp: 0,
-  maxSp: 300,
-  returnedSp: 0,
-  sharedSpGain: { baseGainEfficiency: 1 },
-  spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
+const resources = createTestResources({
   ultimateEnergySystemUnlocked: false,
-  normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-  squad: [
-    {
-      operatorId: 'operator',
-      ultimateEnergy: 0,
-      maxUltimateEnergy: 100,
-      ultimateEnergyGainMultiplier: 1,
-      allowedUltimateEnergyRecoveryTags: null,
-    },
-  ],
-};
+  squad: [{ operatorId: 'operator' }],
+});
 
 function executionState(
   entry: string,
@@ -51,40 +38,46 @@ function executionState(
     invocation: `${callSite}/invocation`,
     callSite,
     closed: false,
-    nodes: new Map(
-      Object.entries(nodes).map(([id, data]) => [
-        id,
-        {
-          lifecycle: { state: 'started' as const, executeResult: true, executionPermitted: true },
-          data,
-        },
-      ]),
-    ),
+    nodes: Object.entries(nodes).map(([id, data]) => ({
+      id,
+      data,
+      state: 'started',
+      executeResult: true,
+      executionPermitted: true,
+    })),
   };
 }
 
-/** 一个宏调用节点，宏体内只有一个 holdBuffsById 引用。 */
-function createGraph(heldInstanceId: number, viaEvaluation = false): CombatStateGraph {
+function createGraph(heldInstanceId: number, via: 'macro' | 'condition' | 'tag'): CombatStateGraph {
   const blackboard = createActionBlackboardState();
   const holdBody = executionState(
     'hold',
     {
       hold: {
-        kind: 'buffHold',
-        buffs: {
-          active: true,
-          references: [{ ownerId: 'operator', instanceId: heldInstanceId }],
-        },
+        kind: 'holdBuffsById',
+        active: true,
+        references: [{ ownerId: 'operator', instanceId: heldInstanceId }],
       },
     },
     'passive.enable/hold',
   );
   const enable = executionState(
     'call',
-    viaEvaluation ? {} : { call: { kind: 'graphMacro', body: holdBody } },
+    via === 'condition'
+      ? {}
+      : {
+          call:
+            via === 'macro'
+              ? { kind: 'graphMacro', body: holdBody }
+              : {
+                  kind: 'graphTagListener',
+                  target: null,
+                  listener: { active: true, matched: true, body: holdBody },
+                },
+        },
     'passive.enable',
   );
-  if (viaEvaluation) enable.evaluations = new Map([['condition', holdBody]]);
+  if (via === 'condition') enable.evaluations = new Map([['condition', holdBody]]);
   const passive = createPassiveAbilityEventState(blackboard);
   passive.enableSequence = enable;
 
@@ -150,12 +143,12 @@ function createGraph(heldInstanceId: number, viaEvaluation = false): CombatState
   };
 }
 
-describe('prepareCombatBuffRestore', () => {
-  it.each([false, true])(
-    '遍历调用体内的 Buff 引用：存在时通过，缺失时在创建对象前报错，条件求值=%s',
-    viaEvaluation => {
-      expect(() => prepareCombatBuffRestore(createGraph(1, viaEvaluation))).not.toThrow();
-      expect(() => prepareCombatBuffRestore(createGraph(2, viaEvaluation))).toThrow(
+describe('validateCombatBuffRestore', () => {
+  it.each(['macro', 'condition', 'tag'] as const)(
+    '%s 子调用中的 Buff 引用缺失时，在创建运行时前拒绝恢复',
+    via => {
+      expect(() => validateCombatBuffRestore(createGraph(1, via))).not.toThrow();
+      expect(() => validateCombatBuffRestore(createGraph(2, via))).toThrow(
         `restored action-owned Buff '${JSON.stringify(['operator', 2])}' is missing`,
       );
     },

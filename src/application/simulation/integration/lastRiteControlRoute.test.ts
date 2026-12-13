@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
@@ -7,20 +8,7 @@ import { createEditorSimulationService } from '../testSupport/editorSimulationSe
 it.each([null, 0])('别礼开场普攻夹战技：切入帧 %s 决定旁路，不隐式切主控', async switchFrame => {
   const scenario = createEmptyScenario('last-rite-control', '公开轴主控最小对照');
   scenario.battle.automaticControlSwitches = false;
-  const track: TrackDocument = {
-    id: 'last-rite',
-    operator: {
-      operatorSlug: 'last-rite',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  const track: TrackDocument = createTestTrack('last-rite', 'last-rite', {
     skillCasts: [
       {
         id: 'a1',
@@ -50,7 +38,7 @@ it.each([null, 0])('别礼开场普攻夹战技：切入帧 %s 决定旁路，�
         placement: { startFrame: 24 },
       },
     ],
-  };
+  });
   scenario.tracks[3] = track;
   scenario.tracks[0] = {
     ...structuredClone(track),

@@ -21,6 +21,7 @@ export function inVitalsPoiseRecovery(state: CombatVitalsState): boolean {
 }
 
 export function takeVitalsDamage(state: CombatVitalsState, value: number): HealthDamageResult {
+  if (!Number.isFinite(value)) throw new RangeError('damage must be finite');
   const previousHealth = state.health;
   const requestedDamage = Math.max(0, value);
   const floor = state.healthFloors.size === 0 ? 0 : Math.max(...state.healthFloors.values());
@@ -51,6 +52,7 @@ export function healVitals(state: CombatVitalsState, value: number): HealthHealR
 
 export function applyVitalsPoiseDelta(state: CombatVitalsState, delta: number): number {
   if (!hasVitalsPoise(state)) return 0;
+  if (!Number.isFinite(delta)) throw new RangeError('poise delta must be finite');
   const previousPoise = state.poise;
   const next = Math.min(state.maxPoise, Math.max(0, state.poise + delta));
   if (Math.abs(next - state.poise) > POISE_EPSILON) state.poise = next;

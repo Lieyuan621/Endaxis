@@ -79,13 +79,29 @@ export function requireExactFields(
   expectedFields: ReadonlySet<string>,
   path: string,
 ): void {
-  const actualFields = Object.keys(value).sort();
+  const actualFields = Object.keys(value);
   if (
     actualFields.length !== expectedFields.size ||
     actualFields.some(field => !expectedFields.has(field))
   ) {
-    throw new Error(`${path}: unexpected fields ${JSON.stringify(actualFields)}`);
+    throw new Error(`${path}: unexpected fields ${JSON.stringify(actualFields.sort())}`);
   }
+}
+
+/** 原生动作的调度字段由基类定义。定型槽与 Unity 引用表在记录外指定动作类型。 */
+const ACTION_META_FIELDS = ['isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex'];
+
+export function requireActionRecord(
+  value: unknown,
+  fields: readonly string[],
+  path: string,
+  encoding: 'polymorphic' | 'typedSlot' = 'polymorphic',
+): SourceRecord {
+  const action = requireRecord(value, path);
+  const expected = new Set([...ACTION_META_FIELDS, ...fields]);
+  if (encoding === 'polymorphic') expected.add('$type');
+  requireExactFields(action, expected, path);
+  return action;
 }
 
 export function requireNonNegativeInteger(value: unknown, path: string): number {

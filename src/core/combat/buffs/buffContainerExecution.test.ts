@@ -6,19 +6,16 @@ import {
   createBuffInstanceState,
   createBuffStackingState,
 } from '../state/instanceState';
-import {
-  addBuffEntityTags,
-  advanceBuffAddingCooldowns,
-  removeBuffEntityTags,
-} from './buffContainerExecution';
+import { advanceBuffAddingCooldowns, updateBuffEntityTag } from './buffContainerExecution';
 
 it('restores tag counts, cooldown lists and allocation order', () => {
   const state = createBuffContainerState();
-  addBuffEntityTags(state, ['active', 'active']);
+  updateBuffEntityTag(state, 'active', 1);
+  updateBuffEntityTag(state, 'active', 1);
   state.addingCooldowns.set('buff', [1, 3]);
   const session = createStateTestSession(state, (step, delta: number) => {
     advanceBuffAddingCooldowns(step.state, delta);
-    removeBuffEntityTags(step.state, ['active']);
+    updateBuffEntityTag(step.state, 'active', -1);
     return step.state.nextInstanceId++;
   });
   const root = session.save();

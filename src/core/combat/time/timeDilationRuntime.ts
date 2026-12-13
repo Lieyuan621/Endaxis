@@ -2,7 +2,13 @@
  * 管理战斗中的全局与实体时间倍率。这里复现原生实例仲裁和生命周期，
  * 只提供各时间域的倍率，不决定技能、Buff 或资源具体使用哪一路时钟。
  */
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
+import { ProgramIndex } from '../runtime/programIndex';
+import { compileTimeScaleCurve } from './timeScaleCurve';
+import type {
+  TimeScaleCurveDefinition,
+  TimeScaleCurveKeyDefinition,
+} from '../../game-data/operatorDefinition';
 import { COMBAT_FRAME_INTERVAL } from './combatClock';
 import {
   createTimeDilationState,
@@ -19,31 +25,19 @@ const GLOBAL_SCALE_SELECTION_EPSILON = 0.00001;
 
 export type TimeScaleCurve = (progress: number) => number;
 
-/**
- * 时间膨胀切面只保存曲线编号，实际函数固定保存在同一切面树共享的程序目录中。
- * 目录按函数身份编号；内容相同但身份不同的函数不会被错误合并。
- */
-export class TimeDilationPrograms {
-  readonly #ids = new WeakMap<TimeScaleCurve, number>();
-  readonly #curves: TimeScaleCurve[] = [];
-
-  register(curve: TimeScaleCurve): number {
-    const existing = this.#ids.get(curve);
-    if (existing !== undefined) return existing;
-    const id = this.#curves.length;
-    this.#curves.push(curve);
-    this.#ids.set(curve, id);
-    return id;
+/** 内联曲线在同一棵切面树中只编译一次，避免每次命中都为同一条曲线分配新编号。 */
+export class TimeDilationPrograms extends ProgramIndex<TimeScaleCurve> {
+  readonly #inline = new WeakMap<readonly TimeScaleCurveKeyDefinition[], TimeScaleCurve>();
+  constructor() {
+    super('time-dilation curve program');
   }
 
-  resolve(id: number): TimeScaleCurve {
-    const curve = this.#curves[id];
-    if (curve === undefined) throw new Error(`unknown time-dilation curve program '${id}'`);
+  inline(keys: readonly TimeScaleCurveKeyDefinition[]): TimeScaleCurve {
+    const existing = this.#inline.get(keys);
+    if (existing) return existing;
+    const curve = compileTimeScaleCurve(keys);
+    this.#inline.set(keys, curve);
     return curve;
-  }
-
-  get values(): readonly TimeScaleCurve[] {
-    return this.#curves;
   }
 }
 
@@ -60,7 +54,7 @@ export interface AbilityTickDeltas {
   readonly skillCooldownDeltaSeconds: number;
 }
 
-export function uniformAbilityTickDeltas(deltaSeconds: number): AbilityTickDeltas {
+function createUniformAbilityTickDeltas(deltaSeconds: number): AbilityTickDeltas {
   return {
     defaultDeltaSeconds: deltaSeconds,
     globalScaledDeltaSeconds: deltaSeconds,
@@ -68,6 +62,14 @@ export function uniformAbilityTickDeltas(deltaSeconds: number): AbilityTickDelta
     globalAndSelfScaledDeltaSeconds: deltaSeconds,
     skillCooldownDeltaSeconds: deltaSeconds,
   };
+}
+
+const NORMAL_FRAME = Object.freeze(createUniformAbilityTickDeltas(COMBAT_FRAME_INTERVAL));
+
+export function uniformAbilityTickDeltas(deltaSeconds: number): AbilityTickDeltas {
+  return deltaSeconds === COMBAT_FRAME_INTERVAL
+    ? NORMAL_FRAME
+    : createUniformAbilityTickDeltas(deltaSeconds);
 }
 
 export interface TimeDilationRuntimeConfig {
@@ -178,7 +180,9 @@ export class TimeDilationRuntime implements FrameRuntime {
     }));
   }
 
-  resolveCurve(key: string): TimeScaleCurve {
+  resolveCurve(definition: TimeScaleCurveDefinition): TimeScaleCurve {
+    if (definition.kind === 'inline') return this.programs.inline(definition.keys);
+    const { key } = definition;
     if (key.length === 0) throw new Error('time-dilation curve key must not be empty');
     const curve = this.#curves.get(key);
     if (curve === undefined) throw new Error(`unknown time-dilation curve '${key}'`);
@@ -201,7 +205,7 @@ export class TimeDilationRuntime implements FrameRuntime {
       priority: options.priority,
       currentScale: 1,
       active: false,
-      ...(options.curve === undefined ? {} : { curveId: this.#registerCurve(options.curve) }),
+      ...(options.curve === undefined ? {} : { curveId: this.programs.register(options.curve) }),
       ...(options.constantScale === undefined ? {} : { constantScale: options.constantScale }),
       ...(options.influenceSkillCooldownSeconds === undefined
         ? {}
@@ -213,7 +217,7 @@ export class TimeDilationRuntime implements FrameRuntime {
       this.#observer.rejected?.('global', snapshotInstance(instance));
       return instance.id;
     }
-    this.#tickGlobal(instance, 0);
+    tickGlobalTimeDilation(this.programs.values, instance, 0);
     refreshInheritedEntityScales(this.runtimeState);
     this.#observer.started?.('global', snapshotInstance(instance));
     return instance.id;
@@ -248,7 +252,7 @@ export class TimeDilationRuntime implements FrameRuntime {
       priority: options.priority,
       currentScale: 1,
       active: false,
-      curveId: this.#registerCurve(options.curve),
+      curveId: this.programs.register(options.curve),
       lifetimeUsesGlobalScale: this.#entityLifetimeUsesGlobalScaleBySlot.get(options.slot) ?? false,
       ...(options.source === undefined ? {} : { source: options.source }),
     };
@@ -256,7 +260,7 @@ export class TimeDilationRuntime implements FrameRuntime {
       this.#observer.rejected?.('entity', snapshotInstance(instance), instance.entityId);
       return instance.id;
     }
-    this.#tickEntity(instance, 0, this.currentGlobalScale);
+    tickEntityTimeDilation(this.programs.values, instance, 0, this.currentGlobalScale);
     refreshInheritedEntityScales(this.runtimeState);
     this.#observer.started?.('entity', snapshotInstance(instance), instance.entityId);
     return instance.id;
@@ -339,6 +343,7 @@ export class TimeDilationRuntime implements FrameRuntime {
     const activeGlobal = this.#selectActiveGlobal();
     const globalScale = activeGlobal?.currentScale ?? 1;
     const localScale = localTimeScale(this.runtimeState, operatorId);
+    if (globalScale === 1 && localScale === 1) return uniformAbilityTickDeltas(rawDeltaSeconds);
     const globalScaledDeltaSeconds = rawDeltaSeconds * globalScale;
     // 本管理器只注册 TimeDilation 来源；原生对此原因使用未缩放的默认时间。
     // 无膨胀时倍率为 1，两者等价。菜单暂停等其他缩放来源不在本模拟范围内。
@@ -393,23 +398,6 @@ export class TimeDilationRuntime implements FrameRuntime {
 
   #selectActiveGlobal(): GlobalTimeDilationInstance | undefined {
     return selectActiveGlobalTimeDilation(this.runtimeState);
-  }
-
-  /** 函数身份只属于程序绑定，编号不随分支回退而复用。 */
-  #registerCurve(curve: TimeScaleCurve): number {
-    return this.programs.register(curve);
-  }
-
-  #tickGlobal(instance: GlobalTimeDilationInstance, deltaSeconds: number): void {
-    return tickGlobalTimeDilation(this.programs.values, instance, deltaSeconds);
-  }
-
-  #tickEntity(
-    instance: EntityTimeDilationInstance,
-    deltaSeconds: number,
-    globalScale: number,
-  ): void {
-    return tickEntityTimeDilation(this.programs.values, instance, deltaSeconds, globalScale);
   }
 }
 

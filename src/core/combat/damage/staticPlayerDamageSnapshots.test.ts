@@ -1,4 +1,4 @@
-import { createKillEvent } from '../events/killEventTestFixture';
+import { createTestResources } from '../resources/fixtures/resources';
 import { describe, expect, it } from 'vitest';
 import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import type { ResolvedOperatorPanel } from '../../compiler/resolveOperatorPanel';
@@ -6,14 +6,13 @@ import { CombatClock } from '../time/combatClock';
 import { CombatResources } from '../resources/combatResources';
 import type {
   CombatEnemyProgram,
-  CombatOperationExecutorContext,
-  EquipmentEventOperationExecutorContext,
+  OperatorEffectContext,
+  EquipmentEffectContext,
 } from '../runtime/combatRuntimeAssembly';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatVitals } from '../resources/combatVitals';
 import { PlayerDamageOperationExecutor } from './playerDamageOperationExecutor';
 import { freezeAttackReceiptDetail } from './attackReceiptDetail';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import {
   initializeEnemyCombatAttributes,
   resolveStaticPlayerDamageSnapshots,
@@ -100,38 +99,22 @@ it('freezes level-derived reaction scalars after runtime attribute modifiers', (
   expect(snapshot.attacker.physicalInflictionDamageMultiplier).toBeCloseTo(1 + 89 / 392);
 });
 
-function createContext(overrides: Partial<CombatOperationExecutorContext> = {}) {
+function createContext(overrides: Partial<OperatorEffectContext> = {}) {
   return {
     program: {
       operatorId: 'operator',
-      skillGroupKey: 'battleSkill',
       skillId: 'battleSkill',
       skillType: 'battleSkill',
-      skillLevel: 1,
-      initialBlackboard: {},
-      timelineBlockFrames: 1,
-      costFrame: 0,
-      costs: [],
-      timelineActions: [],
     },
     enemy,
     panel,
     equipmentContributions: [],
     clock: new CombatClock(),
-    resources: new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: false,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [],
-    }),
+    resources: new CombatResources(createTestResources({ ultimateEnergySystemUnlocked: false })),
     receipt: new CombatReceiptCollector(),
     semanticEvents: new CombatSemanticEventRuntime(),
     ...overrides,
-  } satisfies CombatOperationExecutorContext;
+  } satisfies OperatorEffectContext;
 }
 
 const electricDamage: ResolvedCombatStepForKind<'dealDamage'> = {
@@ -407,15 +390,11 @@ describe('resolveStaticPlayerDamageSnapshots', () => {
   it('配装快照不读取触发技能修正，但保留面板的无条件类型增伤', () => {
     const skillContext = createContext();
     const { program: _program, equipmentContributions: _contributions, ...battle } = skillContext;
-    const context: EquipmentEventOperationExecutorContext = {
+    const context: EquipmentEffectContext = {
       ...battle,
       operatorId: 'operator',
       source: { kind: 'weaponTrait', slug: 'fixture', traitKey: 'effect' },
       handlerKey: 'extra',
-      event: {
-        event: 'outputDamage',
-        payload: { ...createKillEvent().payload, tags: ['normalSkill'] },
-      },
     };
     const attributes = createOperatorAttackAttributes(panel);
     const electric = resolveStaticPlayerDamageSnapshots(context, electricDamage, attributes);
@@ -513,7 +492,6 @@ describe('resolveStaticPlayerDamageSnapshots', () => {
       createContext({
         program: {
           ...createContext().program,
-          skillGroupKey: 'ultimate',
           skillType: 'ultimate',
           statModifiers: { criticalRate: 0.3 },
         },
@@ -687,7 +665,6 @@ describe('resolveStaticPlayerDamageSnapshots', () => {
       },
       program: {
         ...createContext().program,
-        skillGroupKey: 'ultimate',
         skillType: 'ultimate',
         statModifiers: { criticalRate: 0.3 },
       },
@@ -702,10 +679,6 @@ describe('resolveStaticPlayerDamageSnapshots', () => {
       poiseBrokenEndTime: 0,
       poiseImmune: false,
     });
-    const delegate: CombatOperationExecutor = {
-      execute: () => false,
-      evaluate: () => false,
-    };
     const executor = new PlayerDamageOperationExecutor({
       sourceOperatorId: context.program.operatorId,
       targetId: 'enemy',
@@ -734,7 +707,6 @@ describe('resolveStaticPlayerDamageSnapshots', () => {
       emitHealthTargetEvent: () => undefined,
       emitPoiseSourceEvent: () => undefined,
       emitPoiseTargetEvent: () => undefined,
-      delegate,
     });
 
     expect(executor.execute(electricDamage)).toBe(true);

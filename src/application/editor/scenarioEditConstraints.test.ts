@@ -147,6 +147,18 @@ it('配置锁不锁名称、布局和未来输入，项目级提交也检查配�
     (s: ScenarioDocument) => {
       s.battle.random = { mode: 'expected', globalSeed: 10 };
     },
+    (s: ScenarioDocument) => {
+      s.battle.automaticPickup = false;
+    },
+    (s: ScenarioDocument) => {
+      s.battle.automaticControlSwitches = false;
+    },
+    (s: ScenarioDocument) => {
+      s.battle.enemyAutomaticDeath = true;
+    },
+    (s: ScenarioDocument) => {
+      s.battle.comboSkillPriority = { enabled: true, operatorOrder: ['track'] };
+    },
   ]) {
     expect(() =>
       active.commit('config', before => {

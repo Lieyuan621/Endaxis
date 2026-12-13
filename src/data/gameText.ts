@@ -3,8 +3,7 @@ import { normalizeLocale } from '../i18n/elementPlusLocale';
 import { gameLocaleRegistry } from '../i18n/gameLocaleRegistry';
 import { weaponPresentationSlugByAsset } from './weaponPresentationSlugs';
 import { generatedEnemyStages } from './enemies/generated/stages.generated';
-import stageZh from '../i18n/game-locales/zh/stages.json';
-import stageEn from '../i18n/game-locales/en/stages.json';
+import type { GameTextFamily } from '../i18n/localeResourceLoaders';
 
 const stageEnemyNames = new Map(
   generatedEnemyStages.flatMap(stage =>
@@ -14,10 +13,6 @@ const stageEnemyNames = new Map(
     ]),
   ),
 );
-
-type LocaleTable = Record<string, any>;
-/** 以slug直接索引条目的语言表；装备与术语有各自的嵌套结构。 */
-type EntryGameTextFamily = 'operators' | 'weapons' | 'enemies' | 'consumables';
 
 type GameEnumGroup =
   | 'element'
@@ -39,21 +34,13 @@ function humanizeIdentifier(value: string | null | undefined) {
     .replace(/\b\w/g, char => char.toUpperCase());
 }
 
-function getFamilySource(family: EntryGameTextFamily, locale?: string | null) {
-  return gameLocaleRegistry.getFamily(
-    normalizeLocale(locale ?? i18n.global.locale.value),
-    family,
-  ) as LocaleTable;
+function gameText<F extends GameTextFamily>(family: F, locale?: string | null) {
+  return gameLocaleRegistry.getFamily(normalizeLocale(locale ?? i18n.global.locale.value), family);
 }
 
-function getEntry(family: EntryGameTextFamily, slug: string, locale?: string | null) {
-  const source = getFamilySource(family, locale);
-  return source?.[slug] || null;
-}
-
-function getEnemyEntry(slug: string, locale?: string | null) {
-  const source = getFamilySource('enemies', locale);
-  return source?.[slug] || source?.[slug?.replace(/-/g, '_')] || null;
+export function getStageName(key: string, locale?: string | null): string {
+  // 无难度分档的关卡使用空串，不能回退成键名。
+  return gameText('stages', locale)[key] ?? '';
 }
 
 function readTrimmedText(value: unknown): string | null {
@@ -85,7 +72,7 @@ function formatIndexedDescription(template: string, values: unknown[]) {
 }
 
 function getOperatorEntry(slug: string, locale?: string | null) {
-  return getEntry('operators', slug, locale);
+  return gameText('operators', locale)[slug];
 }
 
 function getOperatorCombatSkillEntry(
@@ -94,14 +81,9 @@ function getOperatorCombatSkillEntry(
   locale?: string | null,
   formKey?: string | null,
 ) {
-  const entry = getOperatorEntry(slug, locale);
-  const skill = entry?.combatSkills?.[skillKey] || null;
-  const key = String(formKey || '').trim();
-  if (!key) return { skill, formSkill: null };
-  const forms = skill?.forms;
-  const formSkill =
-    forms && typeof forms === 'object' && !Array.isArray(forms) ? forms[key] || null : null;
-  return { skill, formSkill };
+  const skill = getOperatorEntry(slug, locale)?.combatSkills?.[skillKey];
+  const key = formKey?.trim();
+  return { skill, formSkill: key ? skill?.forms?.[key] : undefined };
 }
 
 const weaponAssetSlugByPresentation = Object.freeze(
@@ -114,18 +96,12 @@ const weaponAssetSlugByPresentation = Object.freeze(
 );
 
 function getWeaponEntry(slug: string, locale?: string | null) {
-  return (
-    getEntry('weapons', slug, locale) ||
-    getEntry('weapons', weaponAssetSlugByPresentation[slug] ?? '', locale)
-  );
+  const weapons = gameText('weapons', locale);
+  return weapons[slug] ?? weapons[weaponAssetSlugByPresentation[slug] ?? ''];
 }
 
 function getGearSetEntry(slug: string, locale?: string | null) {
-  const source = gameLocaleRegistry.getFamily(
-    normalizeLocale(locale ?? i18n.global.locale.value),
-    'gears',
-  );
-  return (source.gearsets as LocaleTable)[slug] || null;
+  return gameText('gears', locale).gearsets[slug];
 }
 
 function getGameEnumValue(
@@ -136,17 +112,13 @@ function getGameEnumValue(
   const sourceKey = String(key || '').trim();
   const compactKey = sourceKey.replace(/\s+/g, '');
   const normalizedKey = compactKey.toLowerCase();
-  const terms = gameLocaleRegistry.getFamily(
-    normalizeLocale(locale ?? i18n.global.locale.value),
-    'terms',
-  ).enums as LocaleTable;
-  const table = terms[group] as Record<string, string> | undefined;
+  const table = gameText('terms', locale).enums[group];
   if (!table) return null;
   return (
-    table[sourceKey] ||
-    table[compactKey] ||
-    table[normalizedKey] ||
-    Object.entries(table).find(([candidate]) => candidate.toLowerCase() === normalizedKey)?.[1] ||
+    readTrimmedText(table[sourceKey]) ??
+    readTrimmedText(table[compactKey]) ??
+    readTrimmedText(table[normalizedKey]) ??
+    Object.entries(table).find(([candidate]) => candidate.toLowerCase() === normalizedKey)?.[1] ??
     null
   );
 }
@@ -157,16 +129,16 @@ export function getOperatorGameName(slug: string, locale?: string | null) {
 }
 
 export function getConsumableGameName(id: string, locale?: string | null) {
-  const entry = getEntry('consumables', id, locale);
+  const entry = gameText('consumables', locale)[id];
   return readTrimmedText(entry?.name) || humanizeIdentifier(id);
 }
 
 export function getConsumableGameDescription(id: string, locale?: string | null) {
-  const entry = getEntry('consumables', id, locale);
+  const entry = gameText('consumables', locale)[id];
   return readTrimmedText(entry?.description);
 }
 
-/** Localized operator form label (e.g. arcane `int` → 阵诀·智). */
+/** 形态名缺失时保留可读的形态标识。 */
 export function getOperatorFormName(
   slug: string,
   formKey: string | null | undefined,
@@ -174,13 +146,19 @@ export function getOperatorFormName(
 ) {
   const key = String(formKey || '').trim();
   if (!key) return null;
-  const entry = getOperatorEntry(slug, locale);
-  const forms = entry?.forms;
-  if (forms && typeof forms === 'object' && !Array.isArray(forms)) {
-    const named = readTrimmedText((forms as Record<string, unknown>)[key]);
-    if (named) return named;
-  }
-  return humanizeIdentifier(key);
+  return readTrimmedText(getOperatorEntry(slug, locale)?.forms?.[key]) || humanizeIdentifier(key);
+}
+
+function getTalentText(
+  slug: string,
+  start: number,
+  level: number,
+  field: 'name' | 'description',
+  locale?: string | null,
+) {
+  const talents = getOperatorEntry(slug, locale)?.talents;
+  const index = start + Math.max(0, Number(level) || 0);
+  return readTrimmedText(talents?.[index]?.[field]) ?? readTrimmedText(talents?.[start]?.[field]);
 }
 
 export function getOperatorTalentName(
@@ -189,16 +167,8 @@ export function getOperatorTalentName(
   levelIndex = 0,
   locale?: string | null,
 ) {
-  const entry = getOperatorEntry(slug, locale);
-  const talents = Array.isArray(entry?.talents) ? entry.talents : [];
-  const safeFlatStartIndex = Math.max(0, Number(flatStartIndex) || 0);
-  const safeLevelIndex = Math.max(0, Number(levelIndex) || 0);
-  const flatIndex = safeFlatStartIndex + safeLevelIndex;
-  return (
-    readTrimmedText(talents[flatIndex]?.name) ||
-    readTrimmedText(talents[safeFlatStartIndex]?.name) ||
-    `Talent ${safeFlatStartIndex + 1}`
-  );
+  const start = Math.max(0, Number(flatStartIndex) || 0);
+  return getTalentText(slug, start, levelIndex, 'name', locale) ?? `Talent ${start + 1}`;
 }
 
 export function getOperatorTalentDescription(
@@ -207,16 +177,8 @@ export function getOperatorTalentDescription(
   levelIndex = 0,
   locale?: string | null,
 ) {
-  const entry = getOperatorEntry(slug, locale);
-  const talents = Array.isArray(entry?.talents) ? entry.talents : [];
-  const safeFlatStartIndex = Math.max(0, Number(flatStartIndex) || 0);
-  const safeLevelIndex = Math.max(0, Number(levelIndex) || 0);
-  const flatIndex = safeFlatStartIndex + safeLevelIndex;
-  return (
-    readTrimmedText(talents[flatIndex]?.description) ||
-    readTrimmedText(talents[safeFlatStartIndex]?.description) ||
-    null
-  );
+  const start = Math.max(0, Number(flatStartIndex) || 0);
+  return getTalentText(slug, start, levelIndex, 'description', locale);
 }
 
 export function getOperatorPotentialName(
@@ -224,8 +186,7 @@ export function getOperatorPotentialName(
   potentialIndex: number,
   locale?: string | null,
 ) {
-  const entry = getOperatorEntry(slug, locale);
-  const potentials = Array.isArray(entry?.potentials) ? entry.potentials : [];
+  const potentials = getOperatorEntry(slug, locale)?.potentials ?? [];
   const safeIndex = Math.max(0, Number(potentialIndex) || 0);
   return readTrimmedText(potentials[safeIndex]?.name) || `Potential ${safeIndex + 1}`;
 }
@@ -235,8 +196,7 @@ export function getOperatorPotentialDescription(
   potentialIndex: number,
   locale?: string | null,
 ) {
-  const entry = getOperatorEntry(slug, locale);
-  const potentials = Array.isArray(entry?.potentials) ? entry.potentials : [];
+  const potentials = getOperatorEntry(slug, locale)?.potentials ?? [];
   const safeIndex = Math.max(0, Number(potentialIndex) || 0);
   return readTrimmedText(potentials[safeIndex]?.description);
 }
@@ -275,9 +235,7 @@ export function getOperatorCombatSkillDetails(
   formKey?: string | null,
 ): readonly { label: string; value: string }[] {
   const { skill } = getOperatorCombatSkillEntry(slug, skillKey, locale, formKey);
-  const details = skill?.details as
-    | { levels: number[]; rows: Array<{ label: string; values: string[]; formKey?: string }> }
-    | undefined;
+  const details = skill?.details;
   if (!details) return [];
   const rank = Math.max(
     0,
@@ -294,9 +252,7 @@ export function getOperatorCombatSkillFormKeys(
   locale?: string | null,
 ) {
   const { skill } = getOperatorCombatSkillEntry(slug, skillKey, locale);
-  const forms = skill?.forms;
-  if (!forms || typeof forms !== 'object' || Array.isArray(forms)) return [];
-  return Object.keys(forms).filter(key => key.trim());
+  return Object.keys(skill?.forms ?? {}).filter(key => key.trim());
 }
 
 export function getWeaponGameName(slug: string, locale?: string | null) {
@@ -331,14 +287,8 @@ export function getWeaponSkillDescription(
 }
 
 export function getGearPieceGameName(slug: string, locale?: string | null) {
-  const source = gameLocaleRegistry.getFamily(
-    normalizeLocale(locale ?? i18n.global.locale.value),
-    'gears',
-  );
-  const entry = (source.gearpieces as LocaleTable)[slug];
-  return typeof entry?.name === 'string' && entry.name.trim()
-    ? entry.name.trim()
-    : humanizeIdentifier(slug);
+  const entry = gameText('gears', locale).gearpieces[slug];
+  return readTrimmedText(entry?.name) || humanizeIdentifier(slug);
 }
 
 export function getGearSetGameName(slug: string, locale?: string | null) {
@@ -347,22 +297,19 @@ export function getGearSetGameName(slug: string, locale?: string | null) {
 }
 
 export function getGearSetGameDescription(slug: string, locale?: string | null) {
-  const entry = getGearSetEntry(slug, locale);
-  if (!entry || typeof entry !== 'object') return null;
-  return readTrimmedText(entry.description);
+  return readTrimmedText(getGearSetEntry(slug, locale)?.description);
 }
 
 export function getEnemyGameName(slug: string, locale?: string | null): string {
   const stageEnemy = stageEnemyNames.get(slug);
   if (stageEnemy && stageEnemy.source.templateId !== slug) {
-    const names: Record<string, string> =
-      normalizeLocale(locale ?? i18n.global.locale.value) === 'en' ? stageEn : stageZh;
     return (
-      readTrimmedText(names[stageEnemy.nameKey]) ||
+      readTrimmedText(getStageName(stageEnemy.nameKey, locale)) ||
       getEnemyGameName(stageEnemy.source.templateId, locale)
     );
   }
-  const entry = getEnemyEntry(slug, locale);
+  const names = gameText('enemies', locale);
+  const entry = names[slug] ?? names[slug.replaceAll('-', '_')];
   return readTrimmedText(entry?.name) || humanizeIdentifier(slug);
 }
 

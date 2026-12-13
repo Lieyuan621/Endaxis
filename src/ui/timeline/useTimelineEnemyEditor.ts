@@ -34,15 +34,16 @@ export interface TimelineEnemyEditorOptions {
 
 export function useTimelineEnemyEditor(options: TimelineEnemyEditorOptions) {
   const enemies = computed(() => options.gameData.getEnemies());
-  const selectedEnemy = computed(() =>
-    options.enemyInstanceId?.value === undefined
-      ? firstScenarioEnemy(options.scenario.value).enemy
-      : (levelEnemies(options.scenario.value.level).find(
-          item => item.id === options.enemyInstanceId!.value,
-        )?.enemy ?? firstScenarioEnemy(options.scenario.value).enemy),
+  const level = computed(() => options.scenario.value.level);
+  const instances = computed(() => levelEnemies(level.value));
+  const selectedIndex = computed(() =>
+    instances.value.findIndex(item => item.id === options.enemyInstanceId?.value),
+  );
+  const selectedInstance = computed(
+    () => instances.value[selectedIndex.value] ?? firstScenarioEnemy(options.scenario.value),
   );
   const selectedDefinition = computed(() => {
-    const source = selectedEnemy.value.source;
+    const source = selectedInstance.value.enemy.source;
     const id = getEnemySourceDefinitionId(source);
     return id === null ? null : options.gameData.getEnemy(id);
   });
@@ -133,6 +134,9 @@ export function useTimelineEnemyEditor(options: TimelineEnemyEditorOptions) {
 
   return {
     enemies,
+    instances,
+    selectedIndex,
+    selectedInstance,
     selectedDefinition,
     selectDefinitionEnemy,
     selectStageEnemies,

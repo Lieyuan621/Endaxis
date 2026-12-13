@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { TrackDocument } from '../../../core/project/schema';
@@ -91,20 +92,7 @@ it.each(boundaries)(
     for (const interval of [gap, 300]) {
       const startFrame = next === 'chr_0032_lizhiyan_ultimate_skill2' ? 310 : 10;
       const scenario = createEmptyScenario('interrupt-boundary', '原轴接续边界');
-      const track: TrackDocument = {
-        id: slug,
-        operator: {
-          operatorSlug: slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
+      const track: TrackDocument = createTestTrack(slug, slug, {
         skillCasts: [
           {
             id: 'first',
@@ -117,7 +105,7 @@ it.each(boundaries)(
             placement: { startFrame: startFrame + interval },
           },
         ],
-      };
+      });
       scenario.tracks[0] = track;
       if (next === 'chr_0032_lizhiyan_ultimate_skill2') {
         track.skillCasts.unshift({

@@ -56,11 +56,11 @@ export class DerivedObjectOccurrences {
   }
 
   #next(parent: string, step: readonly string[]): string {
-    const chain = JSON.parse(parent) as unknown[];
-    const group = JSON.stringify([...chain, step]);
+    // parent 来自 rootIdentity 或本方法，都是规范的 JSON 数组。仅编码新一级，保留父链原文和所有转义。
+    const group = `${parent.slice(0, -1)},${JSON.stringify(step)}]`;
     const index = this.#counts.get(group) ?? 0;
     this.#counts.set(group, index + 1);
-    return JSON.stringify([...chain, [...step, index]]);
+    return `${group.slice(0, -2)},${index}]]`;
   }
 
   /** 嵌套命中可能晚分配、先写入账本，恢复时按同组最大序号续计。 */

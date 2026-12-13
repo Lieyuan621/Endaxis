@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { VideoPlay } from '@element-plus/icons-vue';
 import { publicAssetUrl } from '../../../utils/publicAssetUrl';
 /**
  * 时间轴的七列工作台外壳，复刻既有面板几何和活动栏交互。
  * 内容区只通过插槽接入；本组件不读取项目、时间轴或战斗状态。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue';
 import { EaButton, EaActivityRailButton, EaChevronIcon } from '@/design-system';
+import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import {
   resolveWorkbenchSidePanelMaximumWidth,
@@ -17,57 +19,43 @@ import {
   WORKBENCH_BOTTOM_RESIZER_HEIGHT,
   WORKBENCH_HEADER_HEIGHT,
   WORKBENCH_LEFT_PANEL_MIN_WIDTH,
-  WORKBENCH_PANEL_MAX_WIDTH,
   WORKBENCH_RIGHT_PANEL_MIN_WIDTH,
   WORKBENCH_TIMELINE_MIN_HEIGHT,
   WORKBENCH_TIMELINE_MIN_WIDTH,
 } from '../workbenchLayoutGeometry';
-import {
-  parseWorkbenchLayoutState,
-  serializeWorkbenchLayoutState,
-  type WorkbenchBottomTool,
-  type WorkbenchRightTool,
-} from '../workbenchLayoutState';
+import { parseWorkbenchLayoutState, type WorkbenchRightTool } from '../workbenchLayoutState';
+import { useDisplayPreference } from '../../useDisplayPreference';
 
-const WORKBENCH_LAYOUT_STORAGE_KEY = 'endaxis:timeline-workbench-layout:v1';
-const DEFAULT_LEFT_WIDTH = WORKBENCH_LEFT_PANEL_MIN_WIDTH;
-const DEFAULT_RIGHT_WIDTH = WORKBENCH_RIGHT_PANEL_MIN_WIDTH;
-const DEFAULT_BOTTOM_HEIGHT = WORKBENCH_BOTTOM_DEFAULT_HEIGHT;
 const interactionSession = useInteractionSession();
 
+const { t } = useI18n({ useScope: 'global' });
 const props = defineProps<{
   collapsedMonitorSectionCount?: number;
-  labels: {
-    library: string;
-    globalConfig: string;
-    contract: string;
-    contractUnavailable: string;
-    resourceMonitor: string;
-    inspector: string;
-    recordingReplay: string;
-    performance: string;
-    battleLog: string;
-    collapsePanel: string;
-  };
 }>();
 const emit = defineEmits<{
   leftCollapsedChange: [collapsed: boolean];
 }>();
 
-const leftCollapsed = ref(false);
-const rightCollapsed = ref(false);
-const bottomCollapsed = ref(false);
-const leftWidth = ref(DEFAULT_LEFT_WIDTH);
-const rightWidth = ref(DEFAULT_RIGHT_WIDTH);
-const bottomHeight = ref(DEFAULT_BOTTOM_HEIGHT);
+const layout = useDisplayPreference(
+  'endaxis:timeline-workbench-layout:v1',
+  parseWorkbenchLayoutState,
+);
+const {
+  isLeftPanelCollapsed: leftCollapsed,
+  isRightPanelCollapsed: rightCollapsed,
+  isBottomPanelCollapsed: bottomCollapsed,
+  leftPanelWidth: leftWidth,
+  rightPanelWidth: rightWidth,
+  bottomPanelHeight: bottomHeight,
+  leftBottomTool: bottomTool,
+  rightPanelTool: rightTool,
+} = toRefs(layout.value);
 const bottomExpandAllToken = ref(0);
-const bottomTool = ref<WorkbenchBottomTool>('enemy');
-const rightTool = ref<WorkbenchRightTool>('inspector');
 const resizing = ref<'left' | 'right' | 'bottom' | null>(null);
 const workbenchRef = ref<HTMLElement | null>(null);
 const workbenchWidth = ref(0);
 const workbenchHeight = ref(0);
-let stopResize: (() => void) | null = null;
+const resize = usePointerDrag('workbench-resize', interactionSession);
 let workbenchResizeObserver: ResizeObserver | null = null;
 
 function updateWorkbenchSize(): void {
@@ -93,70 +81,13 @@ const leftStackStyle = computed(() => ({
 }));
 
 function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(maximum, Math.max(minimum, value));
-}
-
-function restoreLayout(): void {
-  let stored: unknown;
-  try {
-    const raw = window.localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY);
-    if (raw === null) return;
-    stored = JSON.parse(raw);
-  } catch {
-    return;
-  }
-  if (stored === null || typeof stored !== 'object') return;
-  const value = parseWorkbenchLayoutState(stored);
-  if (value.leftCollapsed !== undefined) leftCollapsed.value = value.leftCollapsed;
-  if (value.rightCollapsed !== undefined) rightCollapsed.value = value.rightCollapsed;
-  if (value.bottomCollapsed !== undefined) bottomCollapsed.value = value.bottomCollapsed;
-  if (value.leftWidth !== undefined) {
-    leftWidth.value = clamp(
-      value.leftWidth,
-      WORKBENCH_LEFT_PANEL_MIN_WIDTH,
-      WORKBENCH_PANEL_MAX_WIDTH,
-    );
-  }
-  if (value.rightWidth !== undefined) {
-    rightWidth.value = clamp(
-      value.rightWidth,
-      WORKBENCH_RIGHT_PANEL_MIN_WIDTH,
-      WORKBENCH_PANEL_MAX_WIDTH,
-    );
-  }
-  if (value.bottomHeight !== undefined) bottomHeight.value = Math.max(0, value.bottomHeight);
-  if (value.bottomTool !== undefined) bottomTool.value = value.bottomTool;
-  if (value.rightTool !== undefined) {
-    rightTool.value = value.rightTool;
-  }
-}
-
-function persistLayout(): void {
-  try {
-    window.localStorage.setItem(
-      WORKBENCH_LAYOUT_STORAGE_KEY,
-      JSON.stringify(
-        serializeWorkbenchLayoutState({
-          leftCollapsed: leftCollapsed.value,
-          rightCollapsed: rightCollapsed.value,
-          bottomCollapsed: bottomCollapsed.value,
-          leftWidth: leftWidth.value,
-          rightWidth: rightWidth.value,
-          bottomHeight: bottomHeight.value,
-          bottomTool: bottomTool.value,
-          rightTool: rightTool.value,
-        }),
-      ),
-    );
-  } catch {
-    // Storage may be disabled; the workbench remains fully usable for this session.
-  }
+  return Math.min(maximum, Math.max(minimum, Math.round(value)));
 }
 
 function resetPanelSize(panel: 'left' | 'right' | 'bottom'): void {
-  if (panel === 'left') leftWidth.value = DEFAULT_LEFT_WIDTH;
-  else if (panel === 'right') rightWidth.value = DEFAULT_RIGHT_WIDTH;
-  else bottomHeight.value = DEFAULT_BOTTOM_HEIGHT;
+  if (panel === 'left') leftWidth.value = WORKBENCH_LEFT_PANEL_MIN_WIDTH;
+  else if (panel === 'right') rightWidth.value = WORKBENCH_RIGHT_PANEL_MIN_WIDTH;
+  else bottomHeight.value = WORKBENCH_BOTTOM_DEFAULT_HEIGHT;
 }
 
 function toggleLeft(): void {
@@ -191,14 +122,7 @@ function showRight(tool: WorkbenchRightTool): void {
 defineExpose({ showRight });
 function beginResize(target: NonNullable<typeof resizing.value>, event: PointerEvent): void {
   if (event.button !== 0) return;
-  const lease = interactionSession.tryStart('workbench-resize', () => stopResize?.());
-  if (lease === null) {
-    event.preventDefault();
-    return;
-  }
   event.preventDefault();
-  stopResize?.();
-  resizing.value = target;
   const startX = event.clientX;
   const startY = event.clientY;
   const initialLeft = leftWidth.value;
@@ -207,7 +131,6 @@ function beginResize(target: NonNullable<typeof resizing.value>, event: PointerE
   // Drag from what the user grabbed, not from an off-screen requested height.
   const initialBottom = effectiveBottomHeight.value;
   const onMove = (moveEvent: PointerEvent) => {
-    if (moveEvent.pointerId !== event.pointerId || !lease.isCurrent()) return;
     if (target === 'left') {
       leftWidth.value = clamp(
         initialLeft + moveEvent.clientX - startX,
@@ -239,49 +162,26 @@ function beginResize(target: NonNullable<typeof resizing.value>, event: PointerE
       );
     }
   };
-  const finish = (finishEvent?: PointerEvent) => {
-    if (finishEvent !== undefined && finishEvent.pointerId !== event.pointerId) return;
-    lease.release();
-    resizing.value = null;
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', finish);
-    window.removeEventListener('pointercancel', finish);
-    stopResize = null;
-  };
-  stopResize = finish;
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', finish);
-  window.addEventListener('pointercancel', finish);
+  if (
+    resize.begin(event, onMove, () => {
+      resizing.value = null;
+    })
+  )
+    resizing.value = target;
 }
 
 onBeforeUnmount(() => {
-  stopResize?.();
   workbenchResizeObserver?.disconnect();
   workbenchResizeObserver = null;
 });
 
 onMounted(() => {
-  restoreLayout();
   updateWorkbenchSize();
   if (typeof ResizeObserver !== 'undefined' && workbenchRef.value !== null) {
     workbenchResizeObserver = new ResizeObserver(updateWorkbenchSize);
     workbenchResizeObserver.observe(workbenchRef.value);
   }
 });
-watch(
-  [
-    leftCollapsed,
-    rightCollapsed,
-    bottomCollapsed,
-    leftWidth,
-    rightWidth,
-    bottomHeight,
-    bottomTool,
-    rightTool,
-  ],
-  persistLayout,
-  { flush: 'post' },
-);
 watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
   immediate: true,
   flush: 'sync',
@@ -305,7 +205,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--library"
           side="left"
           :active="!leftCollapsed"
-          :label="props.labels.library"
+          :label="t('timeline.activityBar.library')"
           @click="toggleLeft"
           :icon="publicAssetUrl('/icons/btn_character.webp')"
         />
@@ -315,7 +215,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--global"
           side="left"
           :active="!bottomCollapsed && bottomTool === 'global'"
-          :label="props.labels.globalConfig"
+          :label="t('timeline.activityBar.globalConfig')"
           @click="selectBottom('global')"
           :icon="publicAssetUrl('/icons/global_config.webp')"
         />
@@ -323,7 +223,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--contract"
           side="left"
           :active="!bottomCollapsed && bottomTool === 'contract'"
-          :label="props.labels.contract"
+          :label="t('timeline.activityBar.contract')"
           @click="selectBottom('contract')"
           :icon="publicAssetUrl('/contingency_contract/deco_contract_0.webp')"
           :icon-size="28"
@@ -332,7 +232,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--enemy"
           side="left"
           :active="!bottomCollapsed && bottomTool === 'enemy'"
-          :label="props.labels.resourceMonitor"
+          :label="t('timeline.activityBar.resourceMonitor')"
           @click="selectBottom('enemy')"
           :icon="publicAssetUrl('/icons/icon_wiki_group_monster_hongshan.webp')"
         />
@@ -378,8 +278,8 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           v-if="bottomTool !== 'enemy'"
           type="button"
           class="bottom-panel-collapse"
-          :title="props.labels.collapsePanel"
-          :aria-label="props.labels.collapsePanel"
+          :title="t('common.close')"
+          :aria-label="t('common.close')"
           @click="collapseBottom"
         >
           <EaChevronIcon direction="down" :size="16" :stroke-width="2.5" />
@@ -410,7 +310,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--inspector"
           side="right"
           :active="!rightCollapsed && rightTool === 'inspector'"
-          :label="props.labels.inspector"
+          :label="t('timeline.activityBar.inspector')"
           @click="selectRight('inspector')"
           :icon="publicAssetUrl('/icons/btn_week_raid.webp')"
         />
@@ -418,7 +318,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--battle-log"
           side="right"
           :active="!rightCollapsed && rightTool === 'battleLog'"
-          :label="props.labels.battleLog"
+          :label="t('timeline.activityBar.battleLog')"
           @click="selectRight('battleLog')"
           :icon="publicAssetUrl('/icons/btn_manual.webp')"
         />
@@ -427,7 +327,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--recording-replay"
           side="right"
           :active="!rightCollapsed && rightTool === 'recordingReplay'"
-          :label="props.labels.recordingReplay"
+          :label="t('battleInput.replay')"
           @click="selectRight('recordingReplay')"
         >
           <template #icon>
@@ -438,7 +338,7 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
           class="activity-button activity-button--performance"
           side="right"
           :active="!rightCollapsed && rightTool === 'performance'"
-          :label="props.labels.performance"
+          :label="t('timeline.performance.title')"
           @click="selectRight('performance')"
         >
           <template #icon>

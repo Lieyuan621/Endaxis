@@ -27,10 +27,7 @@ function createDamageResult(value: number): PlayerActiveDamageResult {
 describe('executeHealthDamage', () => {
   it('存储伤害不受木桩剩余生命限制、损失为零，事件实际扣血仍保持原值', () => {
     const blackboard = new ActionBlackboard();
-    const executor = new ActionBlackboardOperationExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new ActionBlackboardOperationExecutor();
     const target = new CombatVitals({
       health: 100,
       maxHealth: 100,

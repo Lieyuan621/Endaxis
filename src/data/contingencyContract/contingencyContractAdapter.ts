@@ -6,21 +6,15 @@ import type {
 import type { MechanicContribution } from '../../core/scenarioMechanics/mechanicContribution';
 import { ActionGraphDefinitionRepository } from '../../core/compiler/actionGraphDefinitionRepository';
 import {
-  contingencyContractBlockedTagReasons as seasonOneBlocked,
-  contingencyContractOmittedTagReasons as seasonOneOmitted,
-} from './generated/contingencyContract.indie_contract001.generated';
-import {
-  contingencyContractBlockedTagReasons as seasonTwoBlocked,
-  contingencyContractOmittedTagReasons as seasonTwoOmitted,
-} from './generated/contingencyContract.indie_contract002.generated';
-import { contingencyContractInitializationPlans } from './definitions';
-import { contractInitialVariables, resolveContractInitialVariables } from './definitions';
+  contingencyContractInitializationPlans,
+  contractBlockedReasons,
+  contractOmittedReasons,
+  contractInitialVariables,
+  resolveContractInitialVariables,
+} from './definitions';
 import { withContractInitialVariables } from './initialVariables';
 
 export const CONTINGENCY_CONTRACT_MECHANIC_PREFIX = 'contingency-contract:tag:';
-
-const contingencyContractBlockedTagReasons = { ...seasonOneBlocked, ...seasonTwoBlocked };
-const contingencyContractOmittedTagReasons = { ...seasonOneOmitted, ...seasonTwoOmitted };
 
 const programs = new ActionGraphDefinitionRepository();
 
@@ -34,8 +28,8 @@ const planByMechanicId = new Map(
 const allTagIds = [
   ...new Set([
     ...contingencyContractInitializationPlans.map(plan => plan.tagId),
-    ...Object.keys(contingencyContractBlockedTagReasons).map(Number),
-    ...Object.keys(contingencyContractOmittedTagReasons).map(Number),
+    ...Object.keys(contractBlockedReasons).map(Number),
+    ...Object.keys(contractOmittedReasons).map(Number),
   ]),
 ].sort((left, right) => left - right);
 
@@ -65,8 +59,8 @@ export const contingencyContractMechanicAdapter: MechanicAdapter = Object.freeze
     if (plan === undefined) {
       const tagId = Number(input.definition.id.slice(CONTINGENCY_CONTRACT_MECHANIC_PREFIX.length));
       if (
-        Object.hasOwn(contingencyContractBlockedTagReasons, tagId) ||
-        Object.hasOwn(contingencyContractOmittedTagReasons, tagId)
+        Object.hasOwn(contractBlockedReasons, tagId) ||
+        Object.hasOwn(contractOmittedReasons, tagId)
       ) {
         return [];
       }

@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../test/combatOperations';
 import { extractGraphDataNodes } from '../../../tools/game-data-compiler/src/compiler/extractGraphDataNodes';
 import { describe, expect, it, vi } from 'vitest';
 import { parseConditionLeafSource } from '../../../tools/game-data-compiler/src/source/condition.ts';
@@ -82,16 +83,10 @@ function runtime(
     }),
   ).toEqual([]);
   const resolved = compileProjected(projected);
-  const operations = new ActionBlackboardOperationExecutor(
-    new EventContextConditionExecutor({
-      execute: () => {
-        throw new Error('unexpected operation');
-      },
-      evaluate: () => {
-        throw new Error('unexpected condition');
-      },
-    }),
-  );
+  const operations = testCombatOperations({
+    blackboard: new ActionBlackboardOperationExecutor(),
+    events: new EventContextConditionExecutor(),
+  });
   return {
     projected,
     direct,
@@ -110,7 +105,7 @@ function runtime(
         },
       })
         .createSequence(resolved)
-        .executeInstant({});
+        .executeInstant();
     },
   };
 }
@@ -216,7 +211,6 @@ describe('原生元素条件从公共编译到运行写回', () => {
           phases.push('write');
         }
       },
-      delegate: { execute: () => false, evaluate: () => false },
     });
     expect(
       infliction.execute({
@@ -246,10 +240,7 @@ describe('原生元素条件从公共编译到运行写回', () => {
   });
 
   it('缺失元素或其他事件不写黑板', () => {
-    const executor = new EventContextConditionExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new EventContextConditionExecutor();
     const blackboard = new ActionBlackboard();
     const condition = {
       kind: 'eventInflictionElementIn',
@@ -281,10 +272,7 @@ describe('原生元素条件从公共编译到运行写回', () => {
     const entity = new ActionBlackboard({ saved: 8 });
     const blackboard = new ActionBlackboard({ saved: 0 }, entity);
     const refresh = vi.fn();
-    const executor = new EventContextConditionExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new EventContextConditionExecutor();
     const condition = {
       kind: 'eventInflictionElementIn',
       elements: ['nature'],

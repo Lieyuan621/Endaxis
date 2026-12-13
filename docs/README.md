@@ -24,4 +24,5 @@
 | 转换和审计旧时间轴                   | [旧轴工具](../tools/legacy-timeline/README.md)                                  |
 | 检查定义编辑器的自动字段             | [节点描述工具](../tools/editor/README.md)                                       |
 | 测量模拟性能或检查切面一致性         | [性能工具](../tools/performance/README.md)                                      |
+| 核对模拟与时间轴重构效果             | [重构与验证报告](development/refactoring-and-verification.md)                   |
 | 修改代码或文档的组织方式             | [代码规范](development/code-style.md)、[文档维护](development/documentation.md) |

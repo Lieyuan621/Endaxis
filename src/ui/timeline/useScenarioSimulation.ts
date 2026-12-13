@@ -1,18 +1,25 @@
 /**
- * 场景一变，就重新跑一遍模拟。
+ * 战斗输入变化时重算，纯展示修改沿用已发布的结果。
  *
  * 已经开始的模拟会跑完，等待中的旧请求由新请求替换。完整结果发布后，技能位置和
  * 警告一起更新；计算期间保留上次完整结果。本文件不计算战斗数值。
  */
 import { computed, onScopeDispose, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
-import type { ScenarioSimulationRun } from '../../application/simulation/scenarioSimulationService';
-import type { ScenarioSimulationPerformanceSample } from '../../application/simulation/scenarioSimulationService';
-import type { ScenarioSimulationService } from '../../application/simulation/scenarioSimulationService';
+import type {
+  ScenarioSimulationRun,
+  ScenarioSimulationPerformanceSample,
+  ScenarioSimulationService,
+} from '../../application/simulation/scenarioSimulationService';
 import type { ScenarioDocument } from '../../core/project/schema';
-import { sameScenarioExceptGraphPresentation } from '../../core/project/graphPresentation';
-import type { SkillAvailabilityDiagnosticReason } from '../../core/projection/skillAvailabilityDiagnostics';
-import type { SkillExecutionDiagnosticReason } from '../../core/projection/skillExecutionDiagnostics';
-import type { ComboWindowDiagnosticReason } from '../../core/projection/comboWindowDiagnostics';
+import {
+  sameScenarioSimulationInputs,
+  previewEndFrame,
+} from '../../application/simulation/scenarioSimulationInputs';
+import type {
+  SkillAvailabilityDiagnosticReason,
+  SkillExecutionDiagnosticReason,
+  ComboWindowDiagnosticReason,
+} from '../../core/projection/skillDiagnostics';
 import { appendSimulationPerformanceSample } from './results/simulationPerformanceAudit';
 import { getSkillCastPlacementChains } from '../../core/project/skillCastPlacement';
 
@@ -97,11 +104,19 @@ export function useScenarioSimulation(
       );
     }) ?? (() => undefined);
 
+  function cancelPendingTimer(): void {
+    if (pendingTimer !== null) clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+
+  function hasCurrentPublication(): boolean {
+    const current = publishedState.value;
+    return (
+      current !== null && sameScenarioSimulationInputs(current.scenario, options.scenario.value)
+    );
+  }
+
   async function runSimulation(): Promise<boolean> {
-    if (pendingTimer !== null) {
-      clearTimeout(pendingTimer);
-      pendingTimer = null;
-    }
     const scenario = options.scenario.value;
     const runId = ++latestRunId;
     const epoch = publicationEpoch;
@@ -110,18 +125,13 @@ export function useScenarioSimulation(
     stale.value = true;
     error.value = null;
     try {
-      const result = await options.service.simulate(
-        scenario,
-        scenario.battle.simulationRange?.endFrame ?? scenario.battle.durationFrames,
-      );
+      const result = await options.service.simulate(scenario, previewEndFrame(scenario));
       // 拖动期间若已有更新的落点在等待，旧任务的完整结果也无需发布：
       // 保留上一份完整快照，避免每次 Worker 完成时反复重建所有监控与时间轴投影。
       // 项目切换、重置或更晚结果已发布时，旧任务同样不能覆盖界面。
       const isCurrent =
-        runId === latestRunId &&
-        sameScenarioExceptGraphPresentation(options.scenario.value, scenario);
-      const returnedToPublishedScenario =
-        !isCurrent && publishedState.value?.scenario === options.scenario.value;
+        runId === latestRunId && sameScenarioSimulationInputs(options.scenario.value, scenario);
+      const returnedToPublishedScenario = !isCurrent && hasCurrentPublication();
       const canPublish =
         epoch === publicationEpoch &&
         scenario.id === options.scenario.value.id &&
@@ -137,19 +147,16 @@ export function useScenarioSimulation(
       stale.value = !isCurrent;
       return isCurrent;
     } catch (caught) {
-      if (
-        runId !== latestRunId ||
-        !sameScenarioExceptGraphPresentation(options.scenario.value, scenario)
-      )
+      if (runId !== latestRunId || !sameScenarioSimulationInputs(options.scenario.value, scenario))
         return false;
       // Worker 缓存换代和待算位置替换都会主动结束旧请求。这属于调度流程，不能显示成模拟失败。
       if (isExpectedSimulationAbort(caught)) {
-        stale.value = publishedState.value?.scenario !== scenario;
+        stale.value = !hasCurrentPublication();
         return false;
       }
       error.value = caught instanceof Error ? caught.message : String(caught);
       // 失败不发布半成品，也不拆掉上一份完整快照。
-      stale.value = publishedState.value !== null && publishedState.value.scenario !== scenario;
+      stale.value = publishedState.value !== null && !hasCurrentPublication();
       return false;
     } finally {
       activeRunCount -= 1;
@@ -158,12 +165,7 @@ export function useScenarioSimulation(
         rerunRequested = false;
         const resolvers = queuedResolvers.splice(0);
         // 等待期间没有新的模拟输入时，本次发布已经满足请求，不再重复计算。
-        const current = publishedState.value;
-        if (
-          error.value === null &&
-          current &&
-          sameScenarioExceptGraphPresentation(current.scenario, options.scenario.value)
-        ) {
+        if (error.value === null && hasCurrentPublication()) {
           stale.value = false;
           for (const resolve of resolvers) resolve(true);
         } else {
@@ -180,7 +182,7 @@ export function useScenarioSimulation(
       scenarioId = options.scenario.value.id;
       publicationEpoch += 1;
     }
-    if (pendingTimer !== null) clearTimeout(pendingTimer);
+    cancelPendingTimer();
     error.value = null;
     // 保留旧结果仅适用于同一方案的编辑，不能跨方案展示另一条轴的曲线。
     if (publishedState.value?.scenario.id !== options.scenario.value.id) {
@@ -208,10 +210,7 @@ export function useScenarioSimulation(
   }
 
   function simulateNow(): Promise<boolean> {
-    if (pendingTimer !== null) {
-      clearTimeout(pendingTimer);
-      pendingTimer = null;
-    }
+    cancelPendingTimer();
     if (activeRunCount > 0) {
       rerunRequested = true;
       return new Promise(resolve => queuedResolvers.push(resolve));
@@ -227,7 +226,7 @@ export function useScenarioSimulation(
       pendingTimer === null &&
       !stale.value &&
       error.value === null &&
-      publishedState.value?.scenario === options.scenario.value
+      hasCurrentPublication()
     ) {
       return Promise.resolve(true);
     }
@@ -237,8 +236,7 @@ export function useScenarioSimulation(
   function resetPublication(): void {
     publicationEpoch += 1;
     latestRunId += 1;
-    if (pendingTimer !== null) clearTimeout(pendingTimer);
-    pendingTimer = null;
+    cancelPendingTimer();
     rerunRequested = false;
     for (const resolve of queuedResolvers.splice(0)) resolve(false);
     publishedState.value = null;
@@ -250,13 +248,17 @@ export function useScenarioSimulation(
   const stopWatch = watch(
     () => options.scenario.value,
     (next, previous) => {
-      if (previous && sameScenarioExceptGraphPresentation(previous, next)) {
-        const published = publishedState.value;
-        if (published && sameScenarioExceptGraphPresentation(published.scenario, next))
-          publishedState.value = Object.freeze({ scenario: next, run: published.run });
-        return;
-      }
-      scheduleSimulation();
+      const sameInputs = previous && sameScenarioSimulationInputs(previous, next);
+      if (sameInputs && previous.battle === next.battle) return;
+      const current = publishedState.value;
+      if (current && !error.value && sameScenarioSimulationInputs(current.scenario, next)) {
+        // 起始线改变统计口径，复用已有回执。撤销待运行的修改也可直接回到本次发布。
+        if (current.scenario.battle !== next.battle)
+          publishedState.value = Object.freeze({ scenario: next, run: current.run });
+        cancelPendingTimer();
+        if (activeRunCount === 0) stale.value = false;
+        else if (!sameInputs) rerunRequested = true;
+      } else if (!sameInputs) scheduleSimulation();
     },
     { immediate: true, flush: 'sync' },
   );
@@ -264,7 +266,7 @@ export function useScenarioSimulation(
   onScopeDispose(() => {
     publicationEpoch += 1;
     stopWatch();
-    if (pendingTimer !== null) clearTimeout(pendingTimer);
+    cancelPendingTimer();
     latestRunId += 1;
     rerunRequested = false;
     for (const resolve of queuedResolvers.splice(0)) resolve(false);

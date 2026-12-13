@@ -1,4 +1,10 @@
-import { requireBoolean, requireExactFields, requireInteger, requireRecord } from './primitives.ts';
+import {
+  requireBoolean,
+  requireActionRecord,
+  requireExactFields,
+  requireInteger,
+  requireRecord,
+} from './primitives.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
@@ -15,20 +21,9 @@ export function parseAiMarkerActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): AiMarkerActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'markerOwner',
-      'marker',
-      'removeByAction',
-      'duration',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['markerOwner', 'marker', 'removeByAction', 'duration'],
     path,
   );
   const marker = requireRecord(action.marker, `${path}.marker`);

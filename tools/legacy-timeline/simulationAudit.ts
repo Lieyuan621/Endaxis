@@ -1,8 +1,6 @@
 import type { CombatReceiptEntry } from '../../src/core/combat/receipt/combatReceipt';
 import type { ScenarioDocument } from '../../src/core/project/schema';
-import { projectSkillAvailabilityDiagnostics } from '../../src/core/projection/skillAvailabilityDiagnostics';
-import { projectComboWindowDiagnostics } from '../../src/core/projection/comboWindowDiagnostics';
-import { projectSkillExecutionDiagnostics } from '../../src/core/projection/skillExecutionDiagnostics';
+import { projectSkillDiagnostics } from '../../src/core/projection/skillDiagnostics';
 
 interface SimulationReader {
   simulate(
@@ -53,9 +51,11 @@ function damageEntries(entries: readonly CombatReceiptEntry[]) {
 
 /** 与正式技能块使用相同投影；保留关联回执，不在审计器另造判定规则。 */
 function summarizeDiagnostics(entries: readonly CombatReceiptEntry[]) {
-  const availability = projectSkillAvailabilityDiagnostics(entries);
-  const comboWindow = projectComboWindowDiagnostics(entries);
-  const execution = projectSkillExecutionDiagnostics(entries);
+  const {
+    availabilityDiagnostics: availability,
+    executionDiagnostics: execution,
+    comboWindowDiagnostics: comboWindow,
+  } = projectSkillDiagnostics(entries);
   const diagnostics = [...availability, ...comboWindow, ...execution];
   const sequences = new Set(diagnostics.flatMap(d => d.receiptSequences));
   const evidence = entries.filter(entry => sequences.has(entry.sequence));
@@ -178,18 +178,23 @@ export async function auditScenarioSimulation(
     configuredEndFrame === fullEndFrame
       ? configuredRun
       : await service.simulate(scenario, fullEndFrame);
-  const configuredDamage = damageEntries(configuredRun.receiptEntries);
-  const fullDamage = damageEntries(fullRun.receiptEntries);
-  const summarize = (endFrame: number, entries: ReturnType<typeof damageEntries>) => ({
-    endFrame,
-    damageRecordCount: entries.length,
-    expectedDamage: entries.reduce((sum, entry) => sum + entry.expectedDamage, 0),
-    lastDamageFrame: entries.at(-1)?.frame ?? null,
-    // 汇总值只用于定位差异；逐条回执才是核对帧、来源和施法身份的依据。
-    damageRecords: entries,
-    sources: summarizeSources(entries),
-    casts: summarizeCasts(entries),
-  });
+  const summarize = (endFrame: number, receipts: readonly CombatReceiptEntry[]) => {
+    const entries = damageEntries(receipts);
+    return {
+      endFrame,
+      damageRecordCount: entries.length,
+      expectedDamage: entries.reduce((sum, entry) => sum + entry.expectedDamage, 0),
+      lastDamageFrame: entries.at(-1)?.frame ?? null,
+      // 汇总值只用于定位差异；逐条回执才是核对帧、来源和施法身份的依据。
+      damageRecords: entries,
+      sources: summarizeSources(entries),
+      casts: summarizeCasts(entries),
+      diagnostics: summarizeDiagnostics(receipts),
+    };
+  };
+  const configured = summarize(configuredEndFrame, configuredRun.receiptEntries);
+  const fullDuration =
+    configuredRun === fullRun ? configured : summarize(fullEndFrame, fullRun.receiptEntries);
   return {
     scenarioId: scenario.id,
     name: scenario.name,
@@ -197,15 +202,11 @@ export async function auditScenarioSimulation(
       (sum, track) => sum + (track?.skillCasts.length ?? 0),
       0,
     ),
-    configured: {
-      ...summarize(configuredEndFrame, configuredDamage),
-      diagnostics: summarizeDiagnostics(configuredRun.receiptEntries),
-    },
-    fullDuration: {
-      ...summarize(fullEndFrame, fullDamage),
-      diagnostics: summarizeDiagnostics(fullRun.receiptEntries),
-    },
+    configured,
+    fullDuration,
     // 包括没有 castId 的公共伤害，不用施法身份作为计入总账的门槛。
-    damageAfterConfiguredEnd: fullDamage.filter(entry => entry.frame > configuredEndFrame),
+    damageAfterConfiguredEnd: fullDuration.damageRecords.filter(
+      entry => entry.frame > configuredEndFrame,
+    ),
   };
 }

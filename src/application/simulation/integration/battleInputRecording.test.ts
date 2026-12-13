@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
@@ -22,32 +23,14 @@ import {
   prepareRecordedInputInference,
   applyRecordedInputInference,
 } from '../../editor/recordedInputScenarioEditing';
-import {
-  projectRecordedPlayerActions,
-  replayBattleInputRecording,
-  type RecordedSkillAction,
-} from '../replayBattleInputRecording';
+import { projectRecordedPlayerActions, type RecordedSkillAction } from '../recordedPlayerActions';
+import { replayBattleInputRecording } from '../replayBattleInputRecording';
 
 function scene(operators = [perlica, rossi]) {
   const scenario = createEmptyScenario('recording', '操作输入');
   scenario.battle.durationFrames = 100;
   for (const [i, definition] of operators.entries()) {
-    scenario.tracks[i] = {
-      id: definition.slug,
-      operator: {
-        operatorSlug: definition.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[i] = createTestTrack(definition.slug, definition.slug);
   }
   return scenario;
 }

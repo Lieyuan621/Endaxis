@@ -1,8 +1,9 @@
-import { NATIVE_SKILL_TYPES, COMBAT_RESOURCES } from '../operatorDefinition';
-import { BUFF_APPLICATION_SOURCES } from '../operatorDefinition';
 import { GAMEPLAY_TAG_QUERY_TYPES } from '../../../../packages/game-data-contract/src/gameplayTags';
 import { assertGameplayTag } from '../definitionGuards.ts';
 import {
+  NATIVE_SKILL_TYPES,
+  COMBAT_RESOURCES,
+  BUFF_APPLICATION_SOURCES,
   COMBAT_TARGETS,
   DAMAGE_TAGS,
   DAMAGE_ELEMENTS,
@@ -116,15 +117,82 @@ export function requireBoolean(
   return v;
 }
 
+type AllowedValues = ReadonlySet<string> | readonly string[];
+function permits(allowed: AllowedValues, value: unknown): value is string {
+  return (
+    typeof value === 'string' && ('has' in allowed ? allowed.has(value) : allowed.includes(value))
+  );
+}
+
+type FieldValidator = (value: unknown, path: string, out: SkillDefinitionValidationIssue[]) => void;
+
+/** 一条记录只绑定一次错误路径，避免字段改名后仍把错误报到旧字段。 */
+export class DefinitionFields {
+  readonly #record: Record<string, unknown>;
+  readonly #path: string;
+  readonly #out: SkillDefinitionValidationIssue[];
+
+  constructor(
+    record: Record<string, unknown>,
+    path: string,
+    out: SkillDefinitionValidationIssue[],
+  ) {
+    this.#record = record;
+    this.#path = path;
+    this.#out = out;
+  }
+
+  check(key: string, validate: FieldValidator): void {
+    validate(this.#record[key], `${this.#path}.${key}`, this.#out);
+  }
+
+  optional(key: string, validate: FieldValidator): void {
+    if (this.#record[key] !== undefined) this.check(key, validate);
+  }
+
+  string(key: string): string | null {
+    return requireString(this.#record, key, this.#path, this.#out);
+  }
+
+  boolean(key: string): boolean | null {
+    return requireBoolean(this.#record, key, this.#path, this.#out);
+  }
+
+  optionalBooleans(...keys: string[]): void {
+    for (const key of keys) if (this.#record[key] !== undefined) this.boolean(key);
+  }
+
+  oneOf(key: string, allowed: AllowedValues): string | null {
+    return requireEnum(this.#record, key, allowed, this.#path, this.#out);
+  }
+
+  listOf(key: string, allowed: AllowedValues, length: 'any' | 'nonEmpty' = 'nonEmpty'): void {
+    const values = this.#record[key];
+    const path = `${this.#path}.${key}`;
+    if (!Array.isArray(values) || (length === 'nonEmpty' && values.length === 0)) {
+      push(
+        this.#out,
+        path,
+        length === 'nonEmpty' ? 'expected a non-empty array' : 'expected an array',
+      );
+      return;
+    }
+    values.forEach((value, index) => {
+      if (!permits(allowed, value))
+        push(this.#out, `${path}[${index}]`, `expected one of ${[...allowed].join(', ')}`);
+    });
+  }
+}
+
 export function requireEnum(
   value: Record<string, unknown>,
   key: string,
-  allowed: ReadonlySet<string>,
+  allowed: AllowedValues,
   path: string,
   out: SkillDefinitionValidationIssue[],
 ): string | null {
   const v = value[key];
-  if (typeof v !== 'string' || !allowed.has(v)) {
+  if (!permits(allowed, v)) {
     push(out, `${path}.${key}`, `expected one of ${[...allowed].join(', ')}`);
     return null;
   }
@@ -211,6 +279,44 @@ export function validateLevelValuesOrActionValueOperand(
   } else {
     validateLevelValues(value, path, out);
   }
+}
+
+/** 创建能力实体与安装 Buff 都能写数值、字符串。只有 Buff 的数值还可随技能等级变化。 */
+export function validateBlackboardAssignments(
+  record: Record<string, unknown>,
+  path: string,
+  out: SkillDefinitionValidationIssue[],
+  validateNumber: typeof validateActionValueOperand,
+): void {
+  if (record.blackboardAssignments !== undefined) {
+    const base = `${path}.blackboardAssignments`;
+    const values = asRecord(record.blackboardAssignments, base, out);
+    if (values)
+      for (const [key, value] of Object.entries(values)) {
+        if (!key) push(out, base, 'contains an empty key');
+        validateNumber(value, `${base}.${key}`, out);
+      }
+  }
+  if (record.stringBlackboardAssignments !== undefined)
+    validateStringAssignments(
+      record.stringBlackboardAssignments,
+      `${path}.stringBlackboardAssignments`,
+      out,
+    );
+}
+
+export function validateStringAssignments(
+  value: unknown,
+  path: string,
+  out: SkillDefinitionValidationIssue[],
+): void {
+  const values = asRecord(value, path, out);
+  if (values)
+    for (const [key, value] of Object.entries(values)) {
+      if (!key.trim()) push(out, path, 'contains an empty key');
+      if (typeof value !== 'string' || !value.trim())
+        push(out, `${path}.${key}`, 'expected a non-empty string');
+    }
 }
 
 /** 非空字符串数组。 */

@@ -1,3 +1,4 @@
+import { createTestTrack } from '../project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { createEmptyProject } from '../project/createProject';
 import type { EndaxisProjectDocument, TrackDocument } from '../project/schema';
@@ -77,17 +78,8 @@ function createRepository(overrides?: {
 }
 
 function createTrack(): TrackDocument {
-  return {
-    id: 'track:0',
-    operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: {},
-      talentStates: {},
-    },
+  return createTestTrack('track:0', operator.slug, {
+    operator: { skillLevels: {} },
     weapon: {
       weaponSlug: weapon.slug,
       level: 90,
@@ -101,9 +93,7 @@ function createTrack(): TrackDocument {
       accessory1: { gearSlug: accessory.slug, artificingLevels: [] },
       accessory2: null,
     },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
 }
 
 function createProject(): EndaxisProjectDocument {

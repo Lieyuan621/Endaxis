@@ -5,7 +5,7 @@ import type { CompiledAbilityEntityChildSkillProgram } from '../../compiler/comb
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { AbilityEntityChildSkillRuntime } from './abilityEntityChildSkillRuntime';
 import type { CombatOperationExecutor } from '../skills/skillRuntime';
-import { AbilityEntityChildSkillPrograms } from './abilityEntityChildSkillPrograms';
+import { CallbackSkillPrograms } from './callbackSkillPrograms';
 import { createCallbackSkillHostFactory, EntitySkillHostGroup } from './callbackSkillHost';
 import { CombatClock } from '../time/combatClock';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
@@ -55,17 +55,15 @@ const program = {
 function dependencies(
   entityBlackboard: ActionBlackboard,
   execute: CombatOperationExecutor['execute'],
-  binding = new AbilityEntityChildSkillPrograms().register(program),
+  programId = 0,
   clock = new CombatClock(),
 ) {
   return {
     entity: { kind: 'abilityEntity' as const, instanceId: 7 },
-    source: { kind: 'operator' as const, operatorId: 'launcher' },
+    controller: { source: { kind: 'operator' as const, operatorId: 'launcher' } },
     entityBlackboard,
-    ownerOperatorId: 'owner',
     operations: { execute, evaluate: () => false },
-    programId: binding.id,
-    damageSnapshotProgram: binding.damageSnapshots,
+    programId,
     createCallbackSkillHost: createCallbackSkillHostFactory({
       clock,
       receipt: new CombatReceiptCollector(),
@@ -82,12 +80,13 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
     const execute = vi.fn(() => true);
     const child = new AbilityEntityChildSkillRuntime(program, {
       ...dependencies(new ActionBlackboard(), execute),
-      source: { kind: 'enemy', enemyId: 'enemy:second' },
+      controller: { source: { kind: 'enemy', enemyId: 'enemy:second' } },
     });
     child.start();
     expect(execute).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ actionSourceId: 'enemy:second' }),
+      expect.anything(),
     );
   });
   it('子技能复制实体倍率时保留来源，但不改变倍率', () => {
@@ -133,13 +132,11 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
     const originalExecute = vi.fn(() => true);
     const clock = new CombatClock();
     const original = new AbilityEntityChildSkillRuntime(currentProgram, {
-      ...dependencies(
-        originalEntity,
-        originalExecute,
-        new AbilityEntityChildSkillPrograms().register(currentProgram),
-        clock,
-      ),
-      target: { kind: 'abilityEntity', instanceId: 19 },
+      ...dependencies(originalEntity, originalExecute, 0, clock),
+      controller: {
+        source: { kind: 'operator', operatorId: 'launcher' },
+        target: { kind: 'abilityEntity', instanceId: 19 },
+      },
     });
     original.start();
     expect(originalExecute).toHaveBeenCalledOnce();
@@ -150,6 +147,7 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
         actionSourceId: 'launcher',
         actionInputTargets: singleTargetList({ kind: 'abilityEntity', instanceId: 19 }),
       }),
+      expect.anything(),
     );
     clock.advanceFrame();
     original.advance(1 / 30);
@@ -161,14 +159,9 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
 
     const restoredEntity = ActionBlackboard.bindRuntimeState(saved.entity);
     const restoredExecute = vi.fn(() => true);
-    const restoredBinding = {
-      id: original.runtimeState.programId,
-      program: currentProgram,
-      damageSnapshots: original.damageSnapshotProgram,
-    };
     const restored = new AbilityEntityChildSkillRuntime(
       currentProgram,
-      dependencies(restoredEntity, restoredExecute, restoredBinding, clock),
+      dependencies(restoredEntity, restoredExecute, original.runtimeState.programId, clock),
       { state: saved.child },
     );
     expect(restoredExecute).not.toHaveBeenCalled();
@@ -190,6 +183,7 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
         actionSourceId: 'launcher',
         actionInputTargets: singleTargetList({ kind: 'abilityEntity', instanceId: 19 }),
       }),
+      expect.anything(),
     );
     expect(restored.runtimeState).toEqual(original.runtimeState);
     expect(restored.runtimeState).not.toBe(original.runtimeState);
@@ -199,22 +193,22 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
     const clock = new CombatClock();
     const board = new ActionBlackboard();
     const group = new EntitySkillHostGroup();
-    const programs = new AbilityEntityChildSkillPrograms();
+    const programs = new CallbackSkillPrograms();
     const firstProgram = {
       ...program,
       castResource: { ...program.castResource, cooldownSeconds: 10 },
     };
     const secondProgram = { ...program, skillId: 'second-child' };
-    const firstBinding = programs.register(firstProgram);
-    const secondBinding = programs.register(secondProgram);
+    const firstProgramId = programs.register(firstProgram);
+    const secondProgramId = programs.register(secondProgram);
     const firstExecute = vi.fn(() => true);
     const first = new AbilityEntityChildSkillRuntime(firstProgram, {
-      ...dependencies(board, firstExecute, firstBinding, clock),
+      ...dependencies(board, firstExecute, firstProgramId, clock),
       skillHostGroup: group,
     });
     first.start();
     const second = new AbilityEntityChildSkillRuntime(secondProgram, {
-      ...dependencies(board, () => true, secondBinding, clock),
+      ...dependencies(board, () => true, secondProgramId, clock),
       skillHostGroup: group,
     });
     second.start();
@@ -231,7 +225,7 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
     const restoredFirst = new AbilityEntityChildSkillRuntime(
       firstProgram,
       {
-        ...dependencies(restoredBoard, restoredExecute, firstBinding, clock),
+        ...dependencies(restoredBoard, restoredExecute, firstProgramId, clock),
         skillHostGroup: restoredGroup,
       },
       { state: saved.first },
@@ -239,7 +233,7 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
     new AbilityEntityChildSkillRuntime(
       secondProgram,
       {
-        ...dependencies(restoredBoard, () => true, secondBinding, clock),
+        ...dependencies(restoredBoard, () => true, secondProgramId, clock),
         skillHostGroup: restoredGroup,
       },
       { state: saved.second },
@@ -271,11 +265,7 @@ describe('AbilityEntityChildSkillRuntime restore', () => {
       () =>
         new AbilityEntityChildSkillRuntime(
           program,
-          dependencies(new ActionBlackboard({ parent: 1 }), () => true, {
-            id: state.programId,
-            program,
-            damageSnapshots: original.damageSnapshotProgram,
-          }),
+          dependencies(new ActionBlackboard({ parent: 1 }), () => true, state.programId),
           { state },
         ),
     ).toThrow('restored entity blackboard');

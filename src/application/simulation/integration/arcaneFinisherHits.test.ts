@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { arcane } from '../../../data/operators/arcane.generated';
@@ -6,22 +7,7 @@ import { createEditorSimulationService } from '../testSupport/editorSimulationSe
 
 it('诀处决按原生分段与目标触发间隔执行，不合并成旧版单次伤害', async () => {
   let scenario = createEmptyScenario('arcane-finisher', '诀处决');
-  scenario.tracks[0] = {
-    id: 'arcane',
-    operator: {
-      operatorSlug: arcane.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('arcane', arcane.slug);
   let id = 0;
   scenario = placeSkillGroup({
     scenario,

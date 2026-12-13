@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { perlica } from '../../../data/operators/perlica.generated';
@@ -10,17 +11,7 @@ it('汤汤法术脆弱与落草承伤按全局时钟到期，被队友终结技�
     let scenario = createEmptyScenario('debuff-clock', '法术承伤时钟');
     scenario.battle.durationFrames = 1100;
     for (const [index, operator] of [tangtang, perlica].entries()) {
-      scenario.tracks[index as 0 | 1] = {
-        id: operator.slug,
-        operator: {
-          operatorSlug: operator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
+      scenario.tracks[index as 0 | 1] = createTestTrack(operator.slug, operator.slug, {
         weapon:
           index === 0
             ? {
@@ -31,10 +22,8 @@ it('汤汤法术脆弱与落草承伤按全局时钟到期，被队友终结技�
                 traitLevels: [9, 9, 9],
               }
             : null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
         initialState: { ultimateEnergy: index === 0 ? 0 : 80 },
-        skillCasts: [],
-      };
+      });
     }
     let id = 0;
     for (const placement of [

@@ -1,6 +1,8 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireNativeEnum,
@@ -18,50 +20,18 @@ import { readActionTarget } from './targetEnums.ts';
 import { parseBuffFindSettingsSource, type BuffFindSettingsSource } from './buffFindSettings.ts';
 export { parseBuffFindSettingsSource, type BuffFindSettingsSource } from './buffFindSettings.ts';
 
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
-
 export type BuffBlackboardAssignmentSource = BlackboardAssignmentSource;
 export const DELAY_TRIGGER_INPUT_KEY = 'delay_trigger_input_target';
 
 /** 点燃是调用目标 Buff 的响应，不等同于火元素附着或伤害。 */
-export interface BuffIgniteActionSource {
-  readonly kind: 'buffIgnite';
-  readonly source: TargetReferenceSource;
-  readonly target: TargetReferenceSource;
-  readonly igniteType: string;
-  readonly successTargetContextKey: string;
-}
+export type BuffIgniteActionSource = ReturnType<typeof parseBuffIgniteActionSource>;
 
-export function parseBuffIgniteActionSource(value: unknown, path: string): BuffIgniteActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
-      'igniteSource',
-      'targetSettings',
-      'igniteType',
-      'successTargetContextKey',
-    ]),
-    path,
-  );
-  return {
-    kind: 'buffIgnite',
-    source: parseTargetReferenceSource(action.igniteSource, `${path}.igniteSource`),
-    target: parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`),
-    igniteType: requireNonEmptyString(action.igniteType, `${path}.igniteType`),
-    successTargetContextKey: requireString(
-      action.successTargetContextKey,
-      `${path}.successTargetContextKey`,
-    ),
-  };
-}
+export const parseBuffIgniteActionSource = defineActionParser('buffIgnite', {
+  source: ['igniteSource', parseTargetReferenceSource],
+  target: ['targetSettings', parseTargetReferenceSource],
+  igniteType: requireNonEmptyString,
+  successTargetContextKey: requireString,
+});
 
 /** OnPhysicalNoGuardStartAction 只发布关卡统计事件，不施加破防。 */
 export function parsePhysicalNoGuardStartedEventSource(
@@ -70,7 +40,7 @@ export function parsePhysicalNoGuardStartedEventSource(
 ): {
   readonly kind: 'physicalNoGuardStartedEvent';
 } {
-  requireExactFields(requireRecord(value, path), new Set(ACTION_META_FIELDS), path);
+  requireActionRecord(value, [], path);
   return { kind: 'physicalNoGuardStartedEvent' };
 }
 
@@ -125,17 +95,15 @@ export function parseBuffInheritanceActionSource(
   value: unknown,
   path: string,
 ): BuffInheritanceActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'buffOwner',
       'targetBuffId',
       'inheritSkillIdList',
       'finishByAction',
       'finishWithNextSkillIfNotInherited',
-    ]),
+    ],
     path,
   );
   return {
@@ -154,21 +122,12 @@ export function parseBuffInheritanceActionSource(
 }
 
 /** ExtendBuffAction：在动作区间内阻止首次解析出的既有 Buff 结束。 */
-export interface BuffHoldActionSource {
-  readonly kind: 'buffHold';
-  readonly owner: TargetReferenceSource;
-  readonly settings: BuffFindSettingsSource;
-}
+export type BuffHoldActionSource = ReturnType<typeof parseBuffHoldActionSource>;
 
-export function parseBuffHoldActionSource(value: unknown, path: string): BuffHoldActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'buffOwner', 'buffSettings']), path);
-  return {
-    kind: 'buffHold',
-    owner: parseTargetReferenceSource(action.buffOwner, `${path}.buffOwner`),
-    settings: parseBuffFindSettingsSource(action.buffSettings, `${path}.buffSettings`),
-  };
-}
+export const parseBuffHoldActionSource = defineActionParser('buffHold', {
+  owner: ['buffOwner', parseTargetReferenceSource],
+  settings: ['buffSettings', parseBuffFindSettingsSource],
+});
 
 interface BuffFinishCommonSource {
   readonly owner: TargetReferenceSource;
@@ -198,11 +157,9 @@ export function parseBuffApplicationActionSource(
   inheritedBlackboard: BlackboardLevelValues,
   lifetimeOwner: BuffApplicationActionSource['lifetimeOwner'] = 'independent',
 ): BuffApplicationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'buffs',
       'count',
       'targetSettings',
@@ -218,7 +175,7 @@ export function parseBuffApplicationActionSource(
       'passTargetGroupsToBuff',
       'overrideBuffIconDuration',
       'buffIconDurationSource',
-    ]),
+    ],
     path,
   );
   return {
@@ -271,11 +228,9 @@ export function parseAdvancedBuffFinishActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): BuffFinishActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'buffOwner',
       'buffSettings',
       'finishAll',
@@ -285,7 +240,7 @@ export function parseAdvancedBuffFinishActionSource(
       'isFinishedEarly',
       'isAbsorbed',
       'finishSource',
-    ]),
+    ],
     path,
   );
   return {
@@ -301,11 +256,9 @@ export function parseLegacyBuffFinishActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): BuffFinishActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'buffOwner',
       'buffIds',
       'finishAll',
@@ -314,7 +267,7 @@ export function parseLegacyBuffFinishActionSource(
       'buffSource',
       'isFinishedEarly',
       'finishSource',
-    ]),
+    ],
     path,
   );
   const buffIds = requireArray(action.buffIds, `${path}.buffIds`).map((rawItem, index) => {
@@ -336,11 +289,9 @@ export function parseTaggedBuffFinishActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): BuffFinishActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'buffOwner',
       'tagQuery',
       'finishAll',
@@ -349,7 +300,7 @@ export function parseTaggedBuffFinishActionSource(
       'buffSource',
       'isFinishedEarly',
       'finishSource',
-    ]),
+    ],
     path,
   );
   return {

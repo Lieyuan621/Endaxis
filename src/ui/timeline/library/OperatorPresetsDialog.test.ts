@@ -81,6 +81,19 @@ describe('预设管理', () => {
     changed.operator.level = 70;
     expect(saved.build.operator.level).toBe(80);
   });
+  it('编辑期间另一页已替换目标预设时，保留最新构筑并告知冲突', async () => {
+    const preset = { id: 'a', name: '原名', build: captureOperatorBuild(track()) };
+    saveOperatorBuildPresets([preset]);
+    const { state } = await mount();
+    state.beginRename(state.presets.value[0]);
+    state.renameName.value = '旧草稿';
+    preset.build.operator.level = 70;
+    saveOperatorBuildPresets([preset]);
+    state.commitRename();
+    expect(loadOperatorBuildPresets()).toEqual([preset]);
+    expect(state.presets.value).toEqual([preset]);
+    expect(ElMessage.error).toHaveBeenCalledOnce();
+  });
   it('存储写入失败不会更新列表或清除保存草稿', async () => {
     const { state } = await mount();
     state.search.value = '保留筛选';

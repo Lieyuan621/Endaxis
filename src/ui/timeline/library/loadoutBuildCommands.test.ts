@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { zhuangFangyi } from '../../../data/operators/zhuang-fangyi.generated';
 import { createDefaultOperatorInstance } from '../../../application/editor/loadoutBuildFactory';
@@ -12,17 +13,8 @@ import {
 function equippedScenario(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario', 'Scenario');
 
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: 'operator',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: {},
-      talentStates: {},
-    },
+  scenario.tracks[0] = createTestTrack('track:0', 'operator', {
+    operator: { skillLevels: {} },
     weapon: {
       weaponSlug: 'weapon',
       level: 90,
@@ -39,9 +31,7 @@ function equippedScenario(): ScenarioDocument {
       accessory1: null,
       accessory2: null,
     },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
   return scenario;
 }
 

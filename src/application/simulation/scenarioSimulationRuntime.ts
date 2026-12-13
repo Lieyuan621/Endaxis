@@ -1,23 +1,22 @@
-/** 标准战斗模拟共用的装配、帧推进和不可变结果收集。 */
+/** 标准战斗模拟的不可变结果与展示曲线。 */
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
 import {
   CombatResources,
   type CombatResourceSnapshot,
 } from '../../core/combat/resources/combatResources';
-import {
-  CombatRuntimeAssembly,
-  type CombatEnemyProgram,
+import type {
+  CombatEnemyProgram,
+  CombatRuntimeProgram,
 } from '../../core/combat/runtime/combatRuntimeAssembly';
+import type { snapshotStandardCombat } from '../../core/combat/runtime/combatRuntimeSession';
 import {
   projectResourceCurvesFromReceipt,
   type CombatResourceCurves,
 } from '../../core/projection/resourceCurves';
 import type { ResolvedOperatorPanel } from '../../core/compiler/resolveOperatorPanel';
-import type { CombatRuntimeAssemblyOptions } from '../../core/combat/runtime/combatRuntimeAssembly';
-import type { CombatStateGraph } from '../../core/combat/state/combatState';
 
-export interface ScenarioSimulationResult {
+interface ScenarioSimulationResult {
   readonly frame: number;
   /** 本次模拟实际交给操作执行器的敌人静态输入。 */
   readonly enemy: CombatEnemyProgram;
@@ -34,47 +33,47 @@ export interface ScenarioSimulationResult {
   readonly finalResources: CombatResourceSnapshot;
 }
 
+/** 本次模拟敌人生命账本的初始与最终快照；投影和结果收集读取同一实例。 */
+export interface EnemyVitalsSimulationResult {
+  readonly initialHealth: number;
+  readonly maxHealth: number;
+  readonly initialPoise: number;
+  readonly maxPoise: number;
+  readonly finalPoise: number;
+}
+
+export interface StandardPlayerDamageScenarioResult extends ScenarioSimulationResult {
+  readonly finalEnemyHealth: number;
+  readonly enemyVitals: EnemyVitalsSimulationResult;
+  readonly enemyVitalsById: Readonly<Record<string, EnemyVitalsSimulationResult>>;
+}
+
+/** 投影刚生成的曲线完全归本次结果所有，无需再复制各点。 */
 function freezeResourceCurves(curves: CombatResourceCurves): CombatResourceCurves {
-  return Object.freeze({
-    sp: Object.freeze({
-      ...curves.sp,
-      points: Object.freeze(curves.sp.points.map(point => Object.freeze({ ...point }))),
-    }),
-    ultimateEnergy: Object.freeze(
-      curves.ultimateEnergy.map(curve =>
-        Object.freeze({
-          ...curve,
-          points: Object.freeze(curve.points.map(point => Object.freeze({ ...point }))),
-        }),
-      ),
-    ),
-  });
-}
-
-/** 为一次性执行与检查点会话创建同一种正式装配。 */
-export function createCompiledScenarioRuntime(
-  compiled: CombatRuntimeAssemblyOptions,
-): CombatRuntimeAssembly {
-  return new CombatRuntimeAssembly(compiled);
-}
-
-/** 推进到实际战斗帧；恢复分支也必须通过同一完整帧入口继续。 */
-export function advanceCombatRuntimeToFrame(
-  assembly: CombatRuntimeAssembly,
-  endFrame: number,
-): void {
-  if (!Number.isInteger(endFrame) || endFrame < assembly.clock.frame) {
-    throw new RangeError('endFrame must be an integer at or after the current combat frame');
+  for (const curve of [curves.sp, ...curves.ultimateEnergy]) {
+    curve.points.forEach(Object.freeze);
+    Object.freeze(curve.points);
+    Object.freeze(curve);
   }
-  while (assembly.clock.frame < endFrame) assembly.advanceFrame();
+  Object.freeze(curves.ultimateEnergy);
+  return Object.freeze(curves);
 }
 
-/** 直接从会话复制出的纯数据图投影结果，结果收集无需取得活动装配对象。 */
-export function collectCombatStateGraphResult(
-  graph: CombatStateGraph,
-  compiled: CombatRuntimeAssemblyOptions,
-  history: CombatReceiptView,
-): ScenarioSimulationResult {
+/** 重算和续算都只消费快照与不可变回执。 */
+export function collectScenarioResult(
+  snapshot: ReturnType<typeof snapshotStandardCombat>,
+  compiled: Pick<CombatRuntimeProgram, 'resources' | 'initialFrame' | 'enemy' | 'operators'>,
+): StandardPlayerDamageScenarioResult {
+  const {
+    history,
+    frame,
+    finalResources,
+    finalEnemyHealth,
+    enemyVitalsById,
+    maxHealth,
+    maxPoise,
+    finalPoise,
+  } = snapshot;
   const operatorPanels = compiled.operators.flatMap(operator =>
     operator.panel === undefined ? [] : [operator.panel],
   );
@@ -82,14 +81,9 @@ export function collectCombatStateGraphResult(
   // 战斗初始资源，而不能取已经可能被准备期技能修改过的运行时快照。
   const initialResources = new CombatResources(compiled.resources).snapshot();
   const receiptEntries = history.toArray();
-  const finalResources = new CombatResources(
-    compiled.resources,
-    {},
-    graph.shared.resources,
-  ).snapshot();
 
   return Object.freeze({
-    frame: graph.shared.clock.frame,
+    frame,
     enemy: compiled.enemy,
     operatorPanels,
     initialResources,
@@ -104,5 +98,14 @@ export function collectCombatStateGraphResult(
         compiled.initialFrame ?? 0,
       ),
     ),
+    finalEnemyHealth,
+    enemyVitalsById,
+    enemyVitals: Object.freeze({
+      initialHealth: compiled.enemy.health,
+      maxHealth,
+      initialPoise: maxPoise,
+      maxPoise,
+      finalPoise,
+    }),
   });
 }

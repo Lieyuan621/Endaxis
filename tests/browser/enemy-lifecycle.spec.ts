@@ -504,8 +504,10 @@ test('关卡难度列表内部滚动，选中变种的等级与生命值在重�
   await card.click();
   await page.keyboard.press('Escape');
   await expect(page.locator('.enemy-level-badge')).toContainText(level);
-  const hp = page.locator('.stats-summary .summary-value').first(),
-    value = await hp.innerText();
+  const summary = page.locator('.stats-summary');
+  await expect(summary).toHaveAttribute('aria-busy', 'false');
+  const hp = summary.locator('.summary-value').first();
+  const value = await hp.innerText();
   expect(Number(value.replaceAll(',', ''))).toBeGreaterThan(0);
   await page.reload();
   await expect(page.locator('.enemy-level-badge')).toContainText(level);

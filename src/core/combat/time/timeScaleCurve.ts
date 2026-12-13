@@ -2,24 +2,12 @@
  * 把技能内联的 Unity AnimationCurve 编译成运行时函数。
  * 时间膨胀会使用带权关键帧，普通 Hermite 插值不能得到相同行为。
  */
-import type {
-  TimeScaleCurveDefinition,
-  TimeScaleCurveKeyDefinition,
-} from '../../game-data/operatorDefinition';
-import type { TimeScaleCurve, TimeDilationRuntime } from './timeDilationRuntime';
+import type { TimeScaleCurveKeyDefinition } from '../../game-data/operatorDefinition';
+import type { TimeScaleCurve } from './timeDilationRuntime';
 
 const WEIGHTED_IN = 1;
 const WEIGHTED_OUT = 2;
 const DEFAULT_WEIGHT = 1 / 3;
-
-export function resolveTimeScaleCurve(
-  definition: TimeScaleCurveDefinition,
-  runtime: TimeDilationRuntime,
-): TimeScaleCurve {
-  return definition.kind === 'named'
-    ? runtime.resolveCurve(definition.key)
-    : compileTimeScaleCurve(definition.keys);
-}
 
 export function compileTimeScaleCurve(
   keys: readonly TimeScaleCurveKeyDefinition[],

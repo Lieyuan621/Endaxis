@@ -15,7 +15,7 @@ import {
 import type {
   RecordedPlayerActions,
   RecordedSkillAction,
-} from '../simulation/replayBattleInputRecording';
+} from '../simulation/recordedPlayerActions';
 
 const recording = parseBattleInputRecording(fixture);
 const options = { offsetFrames: 0, fromFrame: 0 };

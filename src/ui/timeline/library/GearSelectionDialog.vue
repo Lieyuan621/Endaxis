@@ -39,7 +39,7 @@ import {
   gearMatchesAttributeFilter,
   gearMatchesOperatorAttributes,
 } from './gearSelectionFilters';
-import { getEquipmentModifierLabel } from '../../../utils/equipmentEffectDisplay';
+import { getEquipmentModifierLabel } from './equipmentModifierPresentation';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import { matchesLocalizedNameSearch } from './localizedNameSearch';
 
@@ -86,12 +86,6 @@ interface GearListItem {
   readonly gearSetSlug: string | null;
   readonly gearSetName: string;
   readonly matchesOperatorAttributes: boolean;
-  readonly legacyPreviewIdentity: {
-    readonly id: string;
-    readonly canonicalId: string;
-    readonly name: string;
-    readonly category: string;
-  };
   readonly previewRows: ReturnType<typeof getGearDefinitionSelectionAffixRows>;
 }
 
@@ -186,12 +180,6 @@ const gearItems = computed<readonly GearListItem[]>(() =>
         definition,
         props.operatorDefinition,
       ),
-      legacyPreviewIdentity: {
-        id: definition.slug,
-        canonicalId: definition.slug,
-        name: definition.displayName ?? getGearPieceGameName(definition.slug, locale.value),
-        category: gearSetSlug ?? '',
-      },
       previewRows: getGearDefinitionSelectionAffixRows(definition, t),
     };
   }),
@@ -312,8 +300,8 @@ const groups = computed<readonly GearLevelGroup[]>(() => {
     if (levelFilter.value !== 'ALL' && item.definition.levelRequirement !== levelFilter.value) {
       return false;
     }
-    if (!gearMatchesAttributeFilter(item.definition, attributeFilters.value)) return false;
-    if (!gearMatchesAffixFilter(item.definition, affixFilter.value, t)) return false;
+    if (!gearMatchesAttributeFilter(item.previewRows, attributeFilters.value)) return false;
+    if (!gearMatchesAffixFilter(item.previewRows, affixFilter.value)) return false;
     return matchesLocalizedNameSearch(item.name, searchQuery.value);
   });
   const byLevel = new Map<number, GearListItem[]>();
@@ -643,8 +631,8 @@ function clearFilter(kind: FilterKind, value?: string): void {
               >
                 <template #content>
                   <EquipmentSelectionTooltip
-                    :equipment="gear.legacyPreviewIdentity"
-                    :affix-rows="[...gear.previewRows]"
+                    :name="gear.name"
+                    :affix-rows="gear.previewRows"
                     :gear-set-name="gear.gearSetName === labels.noSet ? '' : gear.gearSetName"
                     :gear-set-description="
                       gear.gearSetSlug

@@ -1,18 +1,8 @@
 /** 使用真实调度和序列内核，验证活动区间、跳转游标及动作进度在同一切面恢复。 */
 import { describe, expect, it } from 'vitest';
-import {
-  endActionSequence,
-  executeActionSequence,
-  resetActionSequence,
-  tickActionSequence,
-  type ActionSequenceExecutionHost,
-} from '../actions/actionSequenceExecution';
+import { actionSequenceProbe } from '../../../test/actionSequenceProbe';
 import { createStateTestSession } from '../../../test/stateTestSession';
-import {
-  COMBAT_STEP_STATE,
-  createTimelineActionState,
-  type ActionStepState,
-} from '../state/actionState';
+import { createActionStepState, createTimelineActionState } from '../state/actionState';
 import {
   compileTimelineActionIntervals,
   endTimelineActions,
@@ -27,58 +17,33 @@ const program = compileTimelineActionIntervals([
   { startFrame: 4, endFrame: 6 },
 ]);
 
-/** 共享内核状态的测试夹具：与图执行器同样按 `entries()` 枚举步骤生命周期。 */
-function createActionSequenceState(stepCount: number): { entries: ActionStepState[] } {
-  return {
-    entries: Array.from({ length: stepCount }, () => ({
-      state: COMBAT_STEP_STATE.pending,
-      executeResult: false,
-      executionPermitted: false,
-    })),
-  };
-}
-
 function createSession() {
   return createStateTestSession(
     {
       timeline: createTimelineActionState(),
-      sequences: program.map(() => createActionSequenceState(2)),
+      sequences: program.schedule.map(() => [createActionStepState(), createActionStepState()]),
       calls: [] as string[],
     },
     (step, input: { frame: number; jump?: number; interrupt?: boolean }) => {
       const state = step.state;
-      const sequenceHost = (action: number): ActionSequenceExecutionHost => ({
-        canExecute: () => true,
-        executeStep: index => {
-          state.calls.push(`execute:${action}:${index}`);
-          if (input.interrupt) endTimelineActions(state.timeline, program, input.frame, host, {});
-          return true;
-        },
-        resetStep: () => {},
-        tickStep: index => {
-          state.calls.push(`tick:${action}:${index}`);
-        },
-        endStep: index => {
-          state.calls.push(`end:${action}:${index}`);
-        },
-      });
+      const sequences = state.sequences.map((steps, action) =>
+        actionSequenceProbe(steps, (phase, index) => {
+          if (phase !== 'reset') state.calls.push(`${phase}:${action}:${index}`);
+          if (phase === 'execute' && input.interrupt)
+            endTimelineActions(state.timeline, input.frame, host);
+        }),
+      );
       const host: TimelineActionExecutionHost = {
+        program,
         starting: null,
         startingJumpDestination: null,
-        execute: index => {
-          executeActionSequence(state.sequences[index]!.entries.entries(), {}, sequenceHost(index));
+        execute: index => sequences[index]!('execute'),
+        reset: index => sequences[index]!('reset'),
+        tick: (index, delta) => sequences[index]!('tick', delta),
+        end: index => {
+          state.calls.push(`closing:${index}`);
+          sequences[index]!('end');
         },
-        reset: index =>
-          resetActionSequence(state.sequences[index]!.entries.entries(), {}, sequenceHost(index)),
-        tick: (index, delta) =>
-          tickActionSequence(
-            state.sequences[index]!.entries.entries(),
-            delta,
-            {},
-            sequenceHost(index),
-          ),
-        end: index =>
-          endActionSequence(state.sequences[index]!.entries.entries(), {}, sequenceHost(index)),
         started: (index, frame) => {
           state.calls.push(`started:${index}:${frame}`);
         },
@@ -87,8 +52,8 @@ function createSession() {
         },
       };
       if (input.jump !== undefined) {
-        jumpToTimelineActions(state.timeline, program, input.jump, input.frame, host, {});
-      } else tickTimelineActions(state.timeline, program, input.frame, 1, host, {});
+        jumpToTimelineActions(state.timeline, input.jump, input.frame, host);
+      } else tickTimelineActions(state.timeline, input.frame, 1, host);
     },
   );
 }
@@ -128,7 +93,13 @@ describe('timeline and sequence data branches', () => {
     const root = session.save();
     session.step({ frame: 0, interrupt: true });
     const ended = session.save();
-    expect(session.read().calls).toEqual(['started:0:0', 'execute:0:0', 'end:0:0', 'ended:0:0']);
+    expect(session.read().calls).toEqual([
+      'started:0:0',
+      'execute:0:0',
+      'closing:0',
+      'end:0:0',
+      'ended:0:0',
+    ]);
     expect(session.read().timeline.active).toEqual([]);
     session.restore(root);
     session.step({ frame: 0 });

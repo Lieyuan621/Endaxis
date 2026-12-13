@@ -1,6 +1,7 @@
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireRecord,
@@ -145,15 +146,9 @@ function parseKeywordBuffActionSource(
   keyword: KeywordBuffActionSource['keyword'],
   carriers?: Readonly<Record<KeywordSubType, string>>,
 ): KeywordBuffActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'source',
       'target',
       'duration',
@@ -166,7 +161,7 @@ function parseKeywordBuffActionSource(
       ...(keyword === 'Shelter' || keyword === 'Slow' || keyword === 'Speedup' || keyword === 'Weak'
         ? []
         : ['subType']),
-    ]),
+    ],
     path,
   );
   const subType =

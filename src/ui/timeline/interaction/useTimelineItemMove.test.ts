@@ -59,7 +59,6 @@ function fixture(
   const scenario = shallowRef(original);
   const actionSelection = shallowRef(createEmptyTimelineActionSelection());
   const interactionSession = createInteractionSession();
-  const simulationService = { beginInteractiveSession: vi.fn(), endInteractiveSession: vi.fn() };
   const session = createScenarioEditorSession(original);
   session.subscribe(snapshot => {
     scenario.value = snapshot.scenario;
@@ -78,7 +77,6 @@ function fixture(
       items: computed(() => collectTimelineItems(scenario.value)),
       selection: actionSelection,
       interactionSession,
-      simulationService,
       viewport: shallowRef(null),
       pointerFrame,
       snapFrames: shallowRef(1),
@@ -131,7 +129,6 @@ function fixture(
     simulateNow,
     movement,
     interactionSession,
-    simulationService,
     commitScenario,
     scope,
     move,
@@ -214,7 +211,7 @@ describe('timeline item move lifecycle', () => {
   it('交互被屏障阻止时不遗留拖动状态或启动模拟', () => {
     const f = fixture(false, 0, true);
     expect(f.movement.gesture.value).toBeNull();
-    expect(f.simulationService.beginInteractiveSession).not.toHaveBeenCalled();
+    expect(f.simulateNow).not.toHaveBeenCalled();
     f.unblock();
     f.begin();
     f.move();
@@ -260,7 +257,6 @@ describe('timeline item move lifecycle', () => {
       f.finish();
       await vi.waitFor(() => expect(f.movement.gesture.value).toBeNull());
       expect(f.interactionSession.current).toBeNull();
-      expect(f.simulationService.endInteractiveSession).toHaveBeenCalledTimes(1);
       expect(error).toHaveBeenCalled();
     } finally {
       error.mockRestore();
@@ -340,7 +336,7 @@ describe('timeline item move lifecycle', () => {
     const f = fixture(true);
     expect(f.scenario.value).toBe(f.original);
     expect(f.interactionSession.current).toBeNull();
-    expect(f.simulationService.beginInteractiveSession).not.toHaveBeenCalled();
+    expect(f.simulateNow).not.toHaveBeenCalled();
     expect(f.commitScenario).not.toHaveBeenCalled();
     f.scope.stop();
   });
@@ -350,12 +346,10 @@ describe('timeline item move lifecycle', () => {
     f.movement.cancel();
     expect(f.scenario.value).toBe(f.original);
     expect(f.interactionSession.current).toBeNull();
-    expect(f.simulationService.endInteractiveSession).toHaveBeenCalledTimes(1);
     f.move();
     expect(f.scenario.value).toBe(f.original);
     expect(f.commitScenario).not.toHaveBeenCalled();
     f.scope.stop();
-    expect(f.simulationService.endInteractiveSession).toHaveBeenCalledTimes(1);
   });
 
   it('discards the old preview on project replacement without restoring the old scenario', () => {
@@ -367,7 +361,6 @@ describe('timeline item move lifecycle', () => {
     f.scope.stop();
     expect(f.scenario.value).toBe(replacement);
     expect(f.movement.gesture.value).toBeNull();
-    expect(f.simulationService.endInteractiveSession).toHaveBeenCalledTimes(1);
     expect(f.commitScenario).not.toHaveBeenCalled();
   });
 });

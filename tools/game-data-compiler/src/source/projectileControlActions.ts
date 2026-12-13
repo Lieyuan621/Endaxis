@@ -1,9 +1,8 @@
 import {
   requireArray,
   requireBoolean,
-  requireExactFields,
+  requireActionRecord,
   requireNonEmptyString,
-  requireRecord,
   requireString,
 } from './primitives.ts';
 import { parseScalarSource, type ScalarSource } from './scalar.ts';
@@ -29,15 +28,9 @@ export function parseClearProjectileActionSource(
   value: unknown,
   path: string,
 ): ClearProjectileActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'clearSource',
       'filterClearRange',
       'rangeCenter',
@@ -46,7 +39,7 @@ export function parseClearProjectileActionSource(
       'projectileIdList',
       'playFinishEffect',
       'finishAction',
-    ]),
+    ],
     path,
   );
   return {

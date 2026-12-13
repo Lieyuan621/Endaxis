@@ -4,11 +4,10 @@ import type {
   ActionGraphResourceDefinition,
 } from '../../../../packages/game-data-contract/src/actionGraph';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
-import { CombatOperationPrograms } from './combatOperationPrograms';
 import { ActionGraphExecution, type ActionGraphExecutionHost } from './actionGraphExecution';
 import { CombatStep } from './combatStep';
 import { STEP_RESULT_MODE } from '../state/actionState';
-import type { ActionStepData, ActionGraphExecutionState } from '../state/actionState';
+import type { ActionGraphExecutionState } from '../state/actionState';
 
 const hit: ActionGraphNode['action'] = {
   kind: 'dealDamage',
@@ -68,7 +67,6 @@ function definition(extracted: boolean): ActionGraphResourceDefinition {
 function fixture(extracted: boolean, behavior: 'normal' | 'fail' | 'end' | 'gate' = 'normal') {
   const compilation = createActionGraphCompilation(definition(extracted), 1);
   const entry = compilation.compileEntry({ $sequence: 'a1' }, 'skill:start');
-  const slots = new CombatOperationPrograms();
   const trace: unknown[][] = [];
   let executionCount = 0;
   let gateCount = 0;
@@ -90,22 +88,16 @@ function fixture(extracted: boolean, behavior: 'normal' | 'fail' | 'end' | 'gate
     evaluate: unsupported,
     value: unsupported,
     bindOperation: action => {
-      const identity = [slots.slot(action), action.key ?? action.kind, action.parameters];
+      const identity = [action.key ?? action.kind, action.parameters];
       const record = (phase: string) => trace.push([phase, ...identity]);
       return new (class extends CombatStep {
-        override get executionData() {
-          return { kind: 'stateless' as const };
-        }
-        override bindExecutionData(data: ActionStepData | null) {
-          if (data?.kind !== 'stateless') throw new Error('invalid probe state');
-        }
         execute() {
           this.tryExecute();
         }
         override tryExecute() {
           record('execute');
           executionCount++;
-          if (behavior === 'end' && executionCount === 1) current.end({});
+          if (behavior === 'end' && executionCount === 1) current.end();
           return behavior !== 'fail' || executionCount !== 1;
         }
         override reset() {
@@ -135,16 +127,16 @@ function fixture(extracted: boolean, behavior: 'normal' | 'fail' | 'end' | 'gate
 }
 
 describe('提取宏保留原动作身份与顺序', () => {
-  it('共用中间段后仍连接各自后续，匿名伤害身份、操作槽与完整生命周期不变', () => {
+  it('共用中间段后仍连接各自后续，匿名伤害身份与完整生命周期不变', () => {
     const run = (extracted: boolean) => {
       const test = fixture(extracted);
       const execution = test.make();
-      execution.reset({});
-      expect(execution.tryExecute({})).toBe(true);
-      execution.tick(1 / 30, {});
-      execution.end({});
-      execution.reset({});
-      expect(execution.tryExecute({})).toBe(true);
+      execution.reset();
+      expect(execution.tryExecute()).toBe(true);
+      execution.tick(1 / 30);
+      execution.end();
+      execution.reset();
+      expect(execution.tryExecute()).toBe(true);
       return { trace: test.trace, gates: test.gates() };
     };
     const before = run(false);
@@ -156,9 +148,9 @@ describe('提取宏保留原动作身份与顺序', () => {
     const run = (extracted: boolean) => {
       const test = fixture(extracted, behavior);
       const execution = test.make();
-      const result = execution.tryExecute({});
-      execution.tick(1 / 30, {});
-      execution.end({});
+      const result = execution.tryExecute();
+      execution.tick(1 / 30);
+      execution.end();
       return { result, trace: test.trace, gates: test.gates() };
     };
     expect(run(true)).toEqual(run(false));
@@ -168,14 +160,14 @@ describe('提取宏保留原动作身份与顺序', () => {
     const run = (extracted: boolean) => {
       const test = fixture(extracted);
       const execution = test.make();
-      execution.tryExecute({});
+      execution.tryExecute();
       const count = test.trace.length;
       const restored = test.make(structuredClone(execution.runtimeState));
       expect(test.trace).toHaveLength(count);
-      restored.tryExecute({});
+      restored.tryExecute();
       expect(test.trace).toHaveLength(count);
-      restored.tick(1 / 30, {});
-      restored.end({});
+      restored.tick(1 / 30);
+      restored.end();
       return test.trace;
     };
     expect(run(true)).toEqual(run(false));
@@ -185,7 +177,7 @@ describe('提取宏保留原动作身份与顺序', () => {
     const run = (extracted: boolean) => {
       const test = fixture(extracted);
       test.policy.resultMode = STEP_RESULT_MODE.invertNextResult;
-      const result = test.make().tryExecute({});
+      const result = test.make().tryExecute();
       return { result, trace: test.trace, gates: test.gates() };
     };
     expect(run(true)).toEqual(run(false));

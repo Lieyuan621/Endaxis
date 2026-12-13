@@ -1,29 +1,23 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { contingencyContractMechanicId } from '../../../data/contingencyContract/contingencyContractCatalog';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
-const makeTrack = (slug: string, skillKey: string, frames: number[]) => ({
-  id: slug,
-  operator: {
-    operatorSlug: slug,
-    level: 90,
-    promoted: true,
-    potential: 0,
-    trustLevel: 4,
-    skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-    talentStates: {},
-  },
-  weapon: null,
-  gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-  initialState: { ultimateEnergy: 0 },
-  skillCasts: frames.map((frame, index) => ({
-    id: `${slug}-${index}`,
-    source: { kind: 'operatorSkill' as const, skillGroupKey: 'battleSkill', skillKey },
-    placement: { startFrame: frame },
-  })),
-});
+const makeTrack = (
+  slug: string,
+  skillKey: string,
+  frames: number[],
+  skillGroupKey = 'battleSkill',
+) =>
+  createTestTrack(slug, slug, {
+    skillCasts: frames.map((frame, index) => ({
+      id: `${slug}-${index}`,
+      source: { kind: 'operatorSkill' as const, skillGroupKey, skillKey },
+      placement: { startFrame: frame },
+    })),
+  });
 
 it('失温叠满中断技能，冻结切面恢复后仅由对应属性的队友战技解冻', () => {
   const scenario = createEmptyScenario('cold-contract', '失温与解冻');
@@ -113,10 +107,9 @@ it('受控回血合约按敌人生命账本治疗，冻结后的切面保持治�
 it.each([0, 1])('萤石终结技按正式天赋配置驱散合约寒冷，切面恢复一致：天赋 %i', talent => {
   const scenario = createEmptyScenario('dispel-contract', '合约寒冷驱散');
   scenario.tracks[0] = makeTrack('perlica', 'chr_0004_pelica_normal_skill', [1, 95]);
-  const healer = makeTrack('xaihi', 'chr_0011_seraph_ultimate_skill', [120]);
+  const healer = makeTrack('xaihi', 'chr_0011_seraph_ultimate_skill', [120], 'ultimate');
   healer.initialState.ultimateEnergy = 80;
   healer.operator.talentStates = { '1': talent };
-  healer.skillCasts[0]!.source.skillGroupKey = 'ultimate';
   scenario.tracks[1] = healer;
   scenario.mechanics.selections = [
     {

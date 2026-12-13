@@ -1,5 +1,6 @@
 import { resolveContingencyContractBuffPresentation } from '../../ui/timeline/contingencyContractBuffPresentation';
 import { expect, it } from 'vitest';
+import { CombatAttributeSet } from '../../core/combat/attributes/combatAttributes';
 import { resolveScenarioBuildAttributes } from './scenarioBuildAttributes';
 import { gameDataRepository } from '../../data/gameDataRepository';
 import { createTimelineSampleScenario } from '../../ui/timeline/timelineSampleScenario';
@@ -10,7 +11,6 @@ import { createScenarioSimulationService } from '../simulation/createScenarioSim
 import { capturePublishedOperatorMetadata } from '../../ui/timeline/results/publishedOperatorMetadata';
 import { resolvePublishedBuffSource } from '../../ui/timeline/results/publishedBuffSource';
 import { getOperatorTalentName } from '../../ui/gameText';
-import { ensureLocaleResources } from '../../i18n';
 
 it.each([false, true])('captures opening combo cooldown multiplier with gear set=%s', withGear => {
   const scenario = createTimelineSampleScenario();
@@ -103,7 +103,6 @@ it.each([
 );
 
 it('traces Gilberta teammate charging bonus back to the localized talent', () => {
-  ensureLocaleResources('zh-CN', ['operators']);
   const scenario = createTimelineSampleScenario();
   const owner = scenario.tracks[0]!;
   owner.operator!.operatorSlug = 'gilberta';
@@ -235,11 +234,17 @@ it('applies enemy contracts without a selected operator', () => {
       parameters: {},
     },
   ];
-  expect(
-    resolveScenarioBuildAttributes(scenario, gameDataRepository).enemies.get(
-      firstScenarioEnemy(scenario).id,
-    )?.PhysicalResistance,
-  ).toBe(25);
+  const enemyId = firstScenarioEnemy(scenario).id;
+  const panel = resolveScenarioBuildAttributes(scenario, gameDataRepository);
+  expect(panel.enemies.get(enemyId)?.PhysicalResistance).toBe(25);
+  const session =
+    createScenarioSimulationService(gameDataRepository).createInputCombatSession(scenario);
+  const check = (runtime: typeof session.runtime) => {
+    const enemy = runtime.readState().enemies.get(enemyId)!;
+    expect(new CombatAttributeSet(enemy.buffs!.attributes).get('PhysicalResistance')).toBe(25);
+  };
+  check(session.runtime);
+  check(session.fork(session.runtime.save()).runtime);
 });
 
 it('retains the selected contract identity and native multiplier for panel details', () => {

@@ -59,7 +59,7 @@ export function inspectProjectInput(value: unknown): ProjectInspection {
 }
 
 /** JSON 无法直接表示无穷数；保留原生曲线切线，避免保存后变成 null。 */
-function encodeProjectNumber(_key: string, value: unknown): unknown {
+export function encodeProjectNumber(_key: string, value: unknown): unknown {
   if (value === Infinity) return { $endaxisNumber: 'Infinity' };
   if (value === -Infinity) return { $endaxisNumber: '-Infinity' };
   return value;

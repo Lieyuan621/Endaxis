@@ -2,11 +2,11 @@
  * 技能与 Buff 等 Ability 监听者共享的同步事件边界。
  * 注册动作使用整数优先级；同优先级按原生双缓冲优先队列保持注册顺序。
  */
-import type { AbilityEventSubscriptionReference } from '../state/foundationState';
 import {
   createAbilityEventState,
   type AbilityEventPhase,
   type AbilityEventState,
+  type AbilityEventSubscriptionReference,
 } from '../state/foundationState';
 import {
   dispatchAbilityEvent,
@@ -64,7 +64,13 @@ export class AbilityEventDispatcher<
   Payloads extends Record<Event, unknown> = Record<Event, unknown>,
 > {
   hasListeners(event: Event): boolean {
-    return Object.values(this.#state.phases).some(phase => (phase.get(event)?.length ?? 0) > 0);
+    const phases = this.#state.phases;
+    return (
+      phases.callback.has(event) ||
+      phases.action.has(event) ||
+      phases.skill.has(event) ||
+      phases.combo.has(event)
+    );
   }
   readonly #state: AbilityEventState<Event>;
   readonly #handlers = new Map<number, AbilityEventHandler<Event, Payloads>>();
@@ -110,21 +116,17 @@ export class AbilityEventDispatcher<
 
   dispatch(
     context: AbilityEventFromMap<Event, Payloads>,
-    skillListeners: readonly AbilityEventListener<Event, Payloads>[],
+    skillListeners?: readonly AbilityEventListener<Event, Payloads>[],
     comboListener?: AbilityEventListener<Event, Payloads>,
   ): void {
-    dispatchAbilityEvent(this.#state, context.event, {
-      resolveHandler: id => {
-        const handle = this.#handlers.get(id);
-        if (handle === undefined) throw new Error(`ability event handler ${id} is not bound`);
-        return () => handle(context);
-      },
-      dispatchSkills: () => {
-        for (const listener of skillListeners.slice()) listener.onAbilityEvent(context);
-      },
-      dispatchCombo: () => comboListener?.onAbilityEvent(context),
-    });
+    dispatchAbilityEvent(this.#state, context, this.#resolveHandler, skillListeners, comboListener);
   }
+
+  readonly #resolveHandler = (id: number) => {
+    const handler = this.#handlers.get(id);
+    if (handler === undefined) throw new Error(`ability event handler ${id} is not bound`);
+    return handler;
+  };
 
   #register(
     event: Event,

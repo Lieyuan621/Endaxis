@@ -1,7 +1,20 @@
 <script setup lang="ts">
 import { VideoPlay } from '@element-plus/icons-vue';
 import { roundHitDamage } from '../results/hitDamageDisplay';
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  toRefs,
+  watch,
+} from 'vue';
+import { useDisplayPreference } from '../../useDisplayPreference';
+import { useInteractionSession } from '../../interaction/interactionSessionContext';
+import { usePointerDrag } from '../../interaction/usePointerDrag';
+import { preferenceFields } from '../../../data/browserPreferences';
 import { useI18n } from 'vue-i18n';
 import {
   EaButton,
@@ -18,62 +31,26 @@ import {
   type EaSelectValue,
 } from '@/design-system';
 import { notifyNativeAppReady, registerBackHandler } from '@/platform/nativeBridge';
-import type { TrackIndex } from '../../../core/project/schema';
+import {
+  MAX_BATTLE_DURATION_FRAMES,
+  PROJECT_FPS,
+  type TrackIndex,
+} from '../../../core/project/schema';
 import type { TimelineDamageAnalysis } from '../results/timelineDamageAnalysis';
-import TimelineCursorGuide, {
-  type TimelineCursorEnemyEffect,
-  type TimelineCursorGaugeRow,
-} from '../components/TimelineCursorGuide.vue';
+import TimelineCursorOverlay from '../components/TimelineCursorOverlay.vue';
 import TimelineAppearanceIcon from '../components/TimelineAppearanceIcon.vue';
 import { formatTimelineFrame } from '../timeFormatting';
+import { TOUCH_DRAG_HOLD_MS, useLibraryTouchDrag } from '../../interaction/useLibraryTouchDrag';
 
-export interface MobileCast {
-  id: string;
-  label: string;
-  startFrame: number;
-  visualStartFrame: number;
-  durationFrames: number;
-  color: string;
-  isAttack: boolean;
-  disabled: boolean;
-  locked: boolean;
-  combatBadges: readonly { id: string; icon: string; title: string; layers: number }[];
-  hitMarkers: readonly {
-    hitId: string;
-    frame: number;
-    executionFrame?: number;
-    damage: number;
-  }[];
-  effectHits: readonly {
-    sequence: number;
-    frame: number;
-    damage: number;
-    hitId?: string;
-  }[];
-  durationBars: readonly {
-    id: string;
-    startFrame: number;
-    endFrame: number;
-    lane: number;
-    color: string;
-  }[];
-}
-
-export interface MobileTrack {
-  index: TrackIndex;
-  name: string;
-  avatar: string | null;
-  operatorLevel: number | null;
-  operatorPotential: number | null;
-  setBonus: string;
-  weapon: { name: string; icon: string | null; level: number } | null;
-  gears: readonly {
-    slot: 'armor' | 'gloves' | 'accessory1' | 'accessory2';
-    name: string;
-    icon: string | null;
-  }[];
-  casts: readonly MobileCast[];
-}
+import MobileCastBlock from './MobileCastBlock.vue';
+import {
+  type MobileCast,
+  type MobileTrack,
+  type MobileCastDamage,
+  formatMobileSeconds as formatFrame,
+  PX_PER_FRAME,
+  PX_PER_SECOND,
+} from './mobileCastPresentation';
 
 export interface MobileLibraryEntry {
   entryKey: string;
@@ -104,6 +81,7 @@ const props = defineProps<{
   library: readonly MobileLibraryEntry[];
   selectedTrack: TrackIndex;
   selectedCastId: string | null;
+  selectedDamage: MobileCastDamage;
   prepFrames: number;
   canCollapsePrep: boolean;
   durationFrames: number;
@@ -121,15 +99,6 @@ const props = defineProps<{
   keycapMode: 'keyboard' | 'gamepad';
   locale: 'zh-CN' | 'en';
   appearance: 'light' | 'dark';
-  guideMetrics: {
-    time: string;
-    sp: string | null;
-    poise: string | null;
-    enemyHealth: string | null;
-    gauges: readonly TimelineCursorGaugeRow[];
-  };
-  guideEnemyEffects: readonly TimelineCursorEnemyEffect[];
-  guideEnemyEffectOverflow: number;
 }>();
 
 const emit = defineEmits<{
@@ -160,6 +129,7 @@ const emit = defineEmits<{
   setPrepFrames: [frames: number];
   setDurationFrames: [frames: number];
   togglePrep: [];
+  effectDetail: [sequence: number];
   hitDetail: [index: TrackIndex, castId: string, hitId: string, executionFrame?: number];
   guideFrame: [frame: number | null];
   replayFrom: [frame: number];
@@ -203,75 +173,37 @@ function locateRecordingPress(frame: number) {
 }
 defineExpose({ openRecordingReplay });
 
-const DISPLAY_PREFS_KEY = 'endaxis:mobile-timeline-prefs:v1';
-function readDisplayPrefs(): {
-  freeze: boolean;
-  stagger: boolean;
-  duration: boolean;
-  operations: boolean;
-  anomalies: boolean;
-} {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(DISPLAY_PREFS_KEY) || '{}');
-    return {
-      freeze: stored.showFreezeEffects !== false,
-      stagger: stored.showStaggerBreaks !== false,
-      duration: stored.showDurationBars !== false,
-      operations: stored.showOperationHints !== false,
-      anomalies:
-        typeof stored.showAnomalies === 'boolean'
-          ? stored.showAnomalies
-          : stored.showBuffs !== false,
-    };
-  } catch {
-    return { freeze: true, stagger: true, duration: true, operations: true, anomalies: true };
-  }
-}
-const initialDisplayPrefs = readDisplayPrefs();
-const showFreezeEffects = ref(initialDisplayPrefs.freeze);
-const showStaggerBreaks = ref(initialDisplayPrefs.stagger);
-const showDurationBars = ref(initialDisplayPrefs.duration);
-const showOperationHints = ref(initialDisplayPrefs.operations);
-const showAnomalies = ref(initialDisplayPrefs.anomalies);
-watch(
-  [showFreezeEffects, showStaggerBreaks, showDurationBars, showOperationHints, showAnomalies],
-  ([freeze, stagger, duration, operations, anomalies]) => {
-    try {
-      const previous = JSON.parse(window.localStorage.getItem(DISPLAY_PREFS_KEY) || '{}');
-      window.localStorage.setItem(
-        DISPLAY_PREFS_KEY,
-        JSON.stringify({
-          ...previous,
-          showFreezeEffects: freeze,
-          showStaggerBreaks: stagger,
-          showDurationBars: duration,
-          showOperationHints: operations,
-          showAnomalies: anomalies,
-        }),
-      );
-    } catch {
-      // Storage may be unavailable in an embedded browser; the in-session preference still works.
-    }
-  },
-);
+const displayPrefs = useDisplayPreference('endaxis:mobile-timeline-prefs:v1', value => {
+  const stored = preferenceFields(value);
+  return {
+    ...stored,
+    showFreezeEffects: stored.showFreezeEffects !== false,
+    showStaggerBreaks: stored.showStaggerBreaks !== false,
+    showDurationBars: stored.showDurationBars !== false,
+    showOperationHints: stored.showOperationHints !== false,
+    showAnomalies:
+      typeof stored.showAnomalies === 'boolean' ? stored.showAnomalies : stored.showBuffs !== false,
+  };
+});
+const {
+  showFreezeEffects,
+  showStaggerBreaks,
+  showDurationBars,
+  showOperationHints,
+  showAnomalies,
+} = toRefs(displayPrefs.value);
+
 const renameActive = ref(false);
 const renameDraft = ref(props.scenarioName);
-const prepDraft = ref(props.prepFrames / 30);
-const durationDraft = ref(props.durationFrames / 30);
 const placement = ref<{ entryKey: string; skillKey?: string; label: string } | null>(null);
-let placementPointerStart: {
-  pointerId: number;
-  index: TrackIndex;
-  x: number;
-  y: number;
-} | null = null;
+type LibrarySelection = NonNullable<typeof placement.value>;
+const libraryDrag = ref<{ label: string; x: number; y: number; frame: number | null } | null>(null);
 const guideFrame = ref<number | null>(null);
-let guidePointerId: number | null = null;
+const timelineDrag = usePointerDrag('mobile-timeline', useInteractionSession());
 const mobileScroll = ref<HTMLElement | null>(null);
 const drag = ref<{
   id: string;
   index: TrackIndex;
-  pointerId: number;
   clientX: number;
   clientY: number;
   lastClientY: number;
@@ -279,7 +211,6 @@ const drag = ref<{
   startFrame: number;
   visualStartFrame: number;
   previewFrame: number;
-  previewVisualFrame: number;
   dragging: boolean;
   scrolling: boolean;
 } | null>(null);
@@ -288,7 +219,6 @@ let autoScrollFrame: number | null = null;
 let suppressCastClickUntil = 0;
 const trackDrag = ref<{
   index: TrackIndex;
-  pointerId: number;
   clientX: number;
   target: TrackIndex;
   moved: boolean;
@@ -300,14 +230,6 @@ watch(
   name => (renameDraft.value = name),
 );
 watch(
-  () => props.prepFrames,
-  frames => (prepDraft.value = frames / 30),
-);
-watch(
-  () => props.durationFrames,
-  frames => (durationDraft.value = frames / 30),
-);
-watch(
   () => props.selectedCastId,
   id => {
     if (id === null) inspectorOpen.value = false;
@@ -316,6 +238,8 @@ watch(
 watch(
   () => props.activeScenarioId,
   () => {
+    timelineDrag.cancel();
+    libraryTouch.cancel();
     placement.value = null;
     inspectorOpen.value = false;
     libraryOpen.value = false;
@@ -325,15 +249,37 @@ watch(
 watch(
   () => props.selectedTrack,
   () => {
+    libraryTouch.cancel();
     placement.value = null;
   },
 );
+watch(
+  () => props.readOnly,
+  () => {
+    timelineDrag.cancel();
+    libraryTouch.cancel();
+    placement.value = null;
+  },
+);
+watch(libraryOpen, open => {
+  if (!open && !libraryDrag.value) libraryTouch.cancel();
+});
 watch(view, next => {
-  if (next === 'analysis') clearGuide();
+  if (next === 'analysis') {
+    timelineDrag.cancel();
+    libraryTouch.cancel();
+    clearGuide();
+  }
 });
 
-const PX_PER_SECOND = 50;
-const PX_PER_FRAME = PX_PER_SECOND / 30;
+function setAxisSeconds(field: 'prep' | 'duration', seconds: number | undefined): void {
+  if (seconds == null) return;
+  const frames = Math.round(seconds * PROJECT_FPS);
+  if (!Number.isSafeInteger(frames)) return;
+  if (field === 'prep') emit('setPrepFrames', frames);
+  else emit('setDurationFrames', frames);
+}
+
 const COLLAPSED_PREP_PX = 18;
 const startFrame = computed(() => (props.prepExpanded ? -props.prepFrames : 0));
 const prepHeight = computed(() =>
@@ -367,25 +313,26 @@ function snapFrame(frame: number): number {
   );
 }
 
-const displayEndFrame = computed(() =>
-  Math.max(
-    props.durationFrames,
-    ...props.tracks.flatMap(track => [
-      ...track.casts.map(cast => cast.visualStartFrame + cast.durationFrames),
-      ...track.casts.flatMap(cast => cast.durationBars.map(bar => bar.endFrame)),
-    ]),
-  ),
-);
-const guidePanelBelow = computed(() => guideFrame.value !== null && frameY(guideFrame.value) < 112);
+const displayEndFrame = computed(() => {
+  let end = props.durationFrames;
+  for (const track of props.tracks) {
+    for (const cast of track.casts) {
+      end = Math.max(end, cast.visualStartFrame + cast.durationFrames);
+      for (const bar of cast.durationBars) end = Math.max(end, bar.endFrame);
+    }
+  }
+  return end;
+});
+const guidePosition = {
+  top: computed(() => (guideFrame.value === null ? null : frameY(guideFrame.value))),
+};
 const timelineHeight = computed(() => Math.max(250, frameY(displayEndFrame.value) + 40));
 const ticks = computed(() => {
   const result: { frame: number; top: number; major: boolean }[] = [];
-  for (let frame = startFrame.value; frame <= displayEndFrame.value; frame += 30) {
-    if (frame < 0 && !props.prepExpanded) continue;
-    result.push({ frame, top: frameY(frame), major: frame === 0 || frame % 150 === 0 });
+  const first = Math.ceil(startFrame.value / PROJECT_FPS) * PROJECT_FPS;
+  for (let frame = first; frame <= displayEndFrame.value; frame += PROJECT_FPS) {
+    result.push({ frame, top: frameY(frame), major: frame % (5 * PROJECT_FPS) === 0 });
   }
-  if (!result.some(tick => tick.frame === 0))
-    result.push({ frame: 0, top: frameY(0), major: true });
   return result;
 });
 const mobileRailWidth = 48;
@@ -430,65 +377,136 @@ const operationLayout = computed(() => {
 });
 
 const selectedTrackModel = computed(() => props.tracks[props.selectedTrack]);
-const selectedCast = computed(() =>
-  props.tracks.flatMap(track => track.casts).find(cast => cast.id === props.selectedCastId),
-);
 const selectedCastTrack = computed(() =>
   props.tracks.find(track => track.casts.some(cast => cast.id === props.selectedCastId)),
 );
+const selectedCast = computed(() =>
+  selectedCastTrack.value?.casts.find(cast => cast.id === props.selectedCastId),
+);
+const freezeBandsByCast = computed(() => {
+  const bands = new Map<string, (typeof props.freezeBands)[number][]>();
+  for (const band of props.freezeBands) {
+    if (band.sourceCastId === undefined) continue;
+    const group = bands.get(band.sourceCastId);
+    if (group) group.push(band);
+    else bands.set(band.sourceCastId, [band]);
+  }
+  return bands;
+});
 const activeFreezeBands = computed(() => {
   const castId = drag.value?.dragging
     ? drag.value.id
     : inspectorOpen.value
       ? props.selectedCastId
       : null;
-  return castId === null ? [] : props.freezeBands.filter(band => band.sourceCastId === castId);
+  return castId === null ? [] : (freezeBandsByCast.value.get(castId) ?? []);
 });
-const selectedCastDamage = computed(
-  () => selectedCast.value?.hitMarkers.reduce((sum, hit) => sum + hit.damage, 0) ?? 0,
+const selectedCastDamage = computed(() =>
+  props.selectedDamage.hitMarkers.reduce((sum, hit) => sum + hit.damage, 0),
 );
-const selectedEffectDamage = computed(
-  () => selectedCast.value?.effectHits.reduce((sum, hit) => sum + hit.damage, 0) ?? 0,
+const selectedEffectDamage = computed(() =>
+  props.selectedDamage.effectHits.reduce((sum, hit) => sum + hit.damage, 0),
 );
 const placementHint = computed(() => placement.value?.label ?? '');
 
 function beginPlacement(entry: MobileLibraryEntry, skillKey?: string, label = entry.label): void {
-  placementPointerStart = null;
   placement.value = { entryKey: entry.entryKey, ...(skillKey ? { skillKey } : {}), label };
   libraryOpen.value = false;
   view.value = 'timeline';
 }
 
-function beginPlacementOnTrack(event: PointerEvent, index: TrackIndex): void {
-  if (event.button !== 0 || !placement.value || props.readOnly || index !== props.selectedTrack)
-    return;
-  placementPointerStart = {
-    pointerId: event.pointerId,
-    index,
-    x: event.clientX,
-    y: event.clientY,
-  };
+function libraryFrameAt(x: number, y: number): number | null {
+  const scroll = mobileScroll.value;
+  const lane = scroll?.querySelector<HTMLElement>(`[data-drop-track="${props.selectedTrack}"]`);
+  const header = scroll?.querySelector('.mobile-tracks-header');
+  if (!scroll || !lane || !header) return null;
+  const rect = lane.getBoundingClientRect();
+  const viewport = scroll.getBoundingClientRect();
+  if (
+    x < rect.left ||
+    x >= rect.right ||
+    y < Math.max(rect.top, header.getBoundingClientRect().bottom, viewport.top) ||
+    y >= Math.min(rect.bottom, viewport.bottom)
+  )
+    return null;
+  return snapFrame(yFrame(y - rect.top));
 }
 
-function placeAt(event: PointerEvent, index: TrackIndex): void {
-  const start = placementPointerStart;
-  placementPointerStart = null;
+function clearLibraryDrag(): void {
+  libraryDrag.value = null;
+  stopAutoScroll();
+}
+
+const libraryTouch = useLibraryTouchDrag<LibrarySelection>({
+  pickup(item, point) {
+    placement.value = null;
+    libraryOpen.value = false;
+    libraryDrag.value = { label: item.label, x: point.clientX, y: point.clientY, frame: null };
+  },
+  move(item, point) {
+    libraryDrag.value = {
+      label: item.label,
+      x: point.clientX,
+      y: point.clientY,
+      frame: libraryFrameAt(point.clientX, point.clientY),
+    };
+    if (autoScrollFrame === null) autoScrollFrame = window.requestAnimationFrame(autoScroll);
+  },
+  drop(item, point) {
+    const frame = libraryFrameAt(point.clientX, point.clientY);
+    clearLibraryDrag();
+    if (!props.readOnly && frame !== null)
+      emit('placeSkill', item.entryKey, item.skillKey, props.selectedTrack, frame);
+  },
+  cancel: clearLibraryDrag,
+});
+
+function beginPlacementOnTrack(event: PointerEvent, index: TrackIndex): void {
+  const pending = placement.value;
+  const lane = event.currentTarget;
   if (
-    !start ||
-    !placement.value ||
+    event.button !== 0 ||
+    !pending ||
     props.readOnly ||
     index !== props.selectedTrack ||
-    start.index !== index ||
-    start.pointerId !== event.pointerId ||
-    Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8
+    !(lane instanceof HTMLElement)
   )
     return;
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const frame = snapFrame(yFrame(event.clientY - rect.top));
-  const pending = placement.value;
-  suppressCastClickUntil = Date.now() + 350;
-  placement.value = null;
-  emit('placeSkill', pending.entryKey, pending.skillKey, index, frame);
+  const moved = (point: PointerEvent) =>
+    Math.hypot(point.clientX - event.clientX, point.clientY - event.clientY) > 8;
+  timelineDrag.begin(
+    event,
+    point => {
+      if (moved(point)) timelineDrag.cancel();
+    },
+    release => {
+      if (
+        !release ||
+        moved(release) ||
+        pending !== placement.value ||
+        index !== props.selectedTrack ||
+        props.readOnly
+      )
+        return;
+      const rect = lane.getBoundingClientRect();
+      if (
+        release.clientX < rect.left ||
+        release.clientX >= rect.right ||
+        release.clientY < rect.top ||
+        release.clientY >= rect.bottom
+      )
+        return;
+      suppressCastClickUntil = Date.now() + 350;
+      placement.value = null;
+      emit(
+        'placeSkill',
+        pending.entryKey,
+        pending.skillKey,
+        index,
+        snapFrame(yFrame(release.clientY - rect.top)),
+      );
+    },
+  );
 }
 
 function openCast(id: string): void {
@@ -509,10 +527,10 @@ function openLoadoutDialog(action: () => void): void {
 function beginCastDrag(event: PointerEvent, cast: MobileCast, index: TrackIndex): void {
   if (event.button !== 0 || placement.value || drag.value) return;
   event.stopPropagation();
+  if (!timelineDrag.begin(event, moveCastDrag, finishCastDrag)) return;
   drag.value = {
     id: cast.id,
     index,
-    pointerId: event.pointerId,
     clientX: event.clientX,
     clientY: event.clientY,
     lastClientY: event.clientY,
@@ -520,13 +538,9 @@ function beginCastDrag(event: PointerEvent, cast: MobileCast, index: TrackIndex)
     startFrame: cast.startFrame,
     visualStartFrame: cast.visualStartFrame,
     previewFrame: cast.startFrame,
-    previewVisualFrame: cast.visualStartFrame,
     dragging: false,
     scrolling: false,
   };
-  window.addEventListener('pointermove', moveCastDrag, { passive: false });
-  window.addEventListener('pointerup', commitCastDrag);
-  window.addEventListener('pointercancel', cancelCastDrag);
   longPressTimer = window.setTimeout(() => {
     const gesture = drag.value;
     if (gesture && !gesture.scrolling && !cast.locked && !props.readOnly) {
@@ -534,12 +548,12 @@ function beginCastDrag(event: PointerEvent, cast: MobileCast, index: TrackIndex)
       suppressCastClickUntil = Date.now() + 500;
     }
     longPressTimer = null;
-  }, 280);
+  }, TOUCH_DRAG_HOLD_MS);
 }
 
 function moveCastDrag(event: PointerEvent): void {
   const gesture = drag.value;
-  if (!gesture || gesture.pointerId !== event.pointerId) return;
+  if (!gesture) return;
   gesture.lastClientY = event.clientY;
   const deltaY = event.clientY - gesture.clientY;
   if (!gesture.dragging) {
@@ -555,31 +569,25 @@ function moveCastDrag(event: PointerEvent): void {
   if (autoScrollFrame === null) autoScrollFrame = window.requestAnimationFrame(autoScroll);
 }
 
-function finishCastDrag(event: PointerEvent, commit: boolean): void {
+function finishCastDrag(release?: PointerEvent): void {
   const gesture = drag.value;
-  if (!gesture || gesture.pointerId !== event.pointerId) return;
-  if (commit && gesture.dragging && gesture.previewFrame !== gesture.startFrame) {
-    if (!props.readOnly) emit('moveCast', gesture.id, gesture.index, gesture.previewFrame);
-  }
-  if (!commit || gesture.dragging || gesture.scrolling) suppressCastClickUntil = Date.now() + 350;
-  cancelCastPointerSession();
-}
-
-function commitCastDrag(event: PointerEvent): void {
-  finishCastDrag(event, true);
-}
-
-function cancelCastDrag(event: PointerEvent): void {
-  finishCastDrag(event, false);
-}
-
-function cancelCastPointerSession(): void {
   clearLongPress();
   stopAutoScroll();
-  window.removeEventListener('pointermove', moveCastDrag);
-  window.removeEventListener('pointerup', commitCastDrag);
-  window.removeEventListener('pointercancel', cancelCastDrag);
+  if (!gesture) return;
+  if (release && gesture.dragging) {
+    gesture.lastClientY = release.clientY;
+    updateDragPreview();
+  }
   drag.value = null;
+  if (!release || gesture.dragging || gesture.scrolling) suppressCastClickUntil = Date.now() + 350;
+  if (
+    release &&
+    gesture.dragging &&
+    gesture.previewFrame !== gesture.startFrame &&
+    !props.readOnly
+  ) {
+    emit('moveCast', gesture.id, gesture.index, gesture.previewFrame);
+  }
 }
 
 function clearLongPress(): void {
@@ -601,41 +609,56 @@ function updateDragPreview(): void {
     (mobileScroll.value?.scrollTop ?? 0) -
     gesture.startScrollTop;
   const visualTarget = yFrame(frameY(gesture.visualStartFrame) + movement);
-  gesture.previewFrame = snapFrame(gesture.startFrame + visualTarget - gesture.visualStartFrame);
-  gesture.previewVisualFrame = gesture.visualStartFrame + gesture.previewFrame - gesture.startFrame;
+  gesture.previewFrame =
+    movement === 0
+      ? gesture.startFrame
+      : snapFrame(gesture.startFrame + visualTarget - gesture.visualStartFrame);
 }
 
 function autoScroll(): void {
   autoScrollFrame = null;
-  const gesture = drag.value;
+  const library = libraryDrag.value;
+  const y = library?.y ?? (drag.value?.dragging ? drag.value.lastClientY : undefined);
   const scroll = mobileScroll.value;
-  if (!gesture?.dragging || !scroll) return;
+  if (y === undefined || !scroll || (library && library.frame === null)) return;
   const bounds = scroll.getBoundingClientRect();
+  const top = library
+    ? (scroll.querySelector('.mobile-tracks-header')?.getBoundingClientRect().bottom ?? bounds.top)
+    : bounds.top;
   const edge = 48;
   const speed =
-    gesture.lastClientY < bounds.top + edge
-      ? -Math.min(12, (bounds.top + edge - gesture.lastClientY) / 4)
-      : gesture.lastClientY > bounds.bottom - edge
-        ? Math.min(12, (gesture.lastClientY - bounds.bottom + edge) / 4)
+    y < top + edge
+      ? -Math.min(12, (top + edge - y) / 4)
+      : y > bounds.bottom - edge
+        ? Math.min(12, (y - bounds.bottom + edge) / 4)
         : 0;
   if (speed === 0) return;
+  const before = scroll.scrollTop;
   scroll.scrollTop += speed;
-  updateDragPreview();
+  if (scroll.scrollTop === before) return;
+  if (library) library.frame = libraryFrameAt(library.x, y);
+  else updateDragPreview();
   autoScrollFrame = window.requestAnimationFrame(autoScroll);
 }
 
 let unregisterBackHandler: (() => void) | null = null;
 let readyFrame: number | null = null;
 onMounted(() => {
-  void nextTick().then(() => {
+  readyFrame = window.requestAnimationFrame(() => {
     readyFrame = window.requestAnimationFrame(() => {
-      readyFrame = window.requestAnimationFrame(() => {
-        readyFrame = null;
-        notifyNativeAppReady();
-      });
+      readyFrame = null;
+      notifyNativeAppReady();
     });
   });
   unregisterBackHandler = registerBackHandler(() => {
+    if (libraryDrag.value) {
+      libraryTouch.cancel();
+      return true;
+    }
+    if (drag.value || trackDrag.value) {
+      timelineDrag.cancel();
+      return true;
+    }
     const visibleDialog = Array.from(document.querySelectorAll<HTMLElement>('.el-dialog'))
       .filter(dialog => dialog.getClientRects().length > 0)
       .at(-1);
@@ -667,67 +690,41 @@ onMounted(() => {
   });
 });
 onUnmounted(() => {
-  cancelCastPointerSession();
   if (readyFrame !== null) window.cancelAnimationFrame(readyFrame);
   unregisterBackHandler?.();
   emit('guideFrame', null);
 });
 
-function castTop(cast: MobileCast): number {
-  return frameY(
-    drag.value?.id === cast.id && drag.value.dragging
-      ? drag.value.previewVisualFrame
-      : cast.visualStartFrame,
-  );
-}
-
-function castFreezeBands(cast: MobileCast) {
-  const castEndFrame = cast.visualStartFrame + cast.durationFrames;
-  return props.freezeBands.flatMap(band => {
-    if (band.sourceCastId !== cast.id) return [];
-    const startFrame = Math.max(cast.visualStartFrame, band.startFrame);
-    const endFrame = Math.min(castEndFrame, band.endFrame);
-    return endFrame <= startFrame
-      ? []
-      : [
-          {
-            top: (startFrame - cast.visualStartFrame) * PX_PER_FRAME,
-            height: Math.max(2, (endFrame - startFrame) * PX_PER_FRAME),
-          },
-        ];
-  });
-}
-
 function beginTrackDrag(event: PointerEvent, index: TrackIndex): void {
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (event.button !== 0 || !timelineDrag.begin(event, moveTrackDrag, finishTrackDrag)) return;
   trackDrag.value = {
     index,
-    pointerId: event.pointerId,
     clientX: event.clientX,
     target: index,
     moved: false,
   };
-  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
 }
 
 function moveTrackDrag(event: PointerEvent): void {
   const gesture = trackDrag.value;
-  if (!gesture || gesture.pointerId !== event.pointerId) return;
+  if (!gesture) return;
   if (Math.abs(event.clientX - gesture.clientX) > 10) gesture.moved = true;
   const target = document
     .elementFromPoint(event.clientX, event.clientY)
     ?.closest<HTMLElement>('[data-mobile-track]');
-  const index = Number(target?.dataset.mobileTrack);
-  if (Number.isInteger(index) && index >= 0 && index < 4) gesture.target = index as TrackIndex;
+  gesture.target =
+    props.tracks.find(track => track.index === Number(target?.dataset.mobileTrack))?.index ??
+    gesture.index;
 }
 
-function finishTrackDrag(event: PointerEvent, commit: boolean): void {
+function finishTrackDrag(release?: PointerEvent): void {
   const gesture = trackDrag.value;
-  if (!gesture || gesture.pointerId !== event.pointerId) return;
+  if (!gesture) return;
+  if (release) moveTrackDrag(release);
   trackDrag.value = null;
   if (gesture.moved) {
     suppressTrackClickUntil = Date.now() + 350;
-    if (commit && gesture.target !== gesture.index && !props.readOnly)
+    if (release && gesture.target !== gesture.index && !props.readOnly)
       emit('swapTracks', gesture.index, gesture.target);
   }
 }
@@ -738,40 +735,26 @@ function openTrackLoadout(index: TrackIndex): void {
   loadoutOpen.value = true;
 }
 
-function inspectTime(event: PointerEvent): void {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  guideFrame.value = Math.max(
-    startFrame.value,
-    Math.min(displayEndFrame.value, Math.round(yFrame(event.clientY - rect.top))),
-  );
-  emit('guideFrame', guideFrame.value);
-}
-
 function beginGuide(event: PointerEvent): void {
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
-  guidePointerId = event.pointerId;
-  try {
-    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
-  } catch {
-    // Embedded WebViews may not support pointer capture.
-  }
-  inspectTime(event);
-}
-
-function moveGuide(event: PointerEvent): void {
-  if (event.pointerId === guidePointerId) inspectTime(event);
-}
-
-function finishGuide(event: PointerEvent): void {
-  if (event.pointerId !== guidePointerId) return;
-  inspectTime(event);
-  const rail = event.currentTarget as HTMLElement;
-  if (rail.hasPointerCapture?.(event.pointerId)) rail.releasePointerCapture(event.pointerId);
-  guidePointerId = null;
+  const rail = event.currentTarget;
+  if (event.button !== 0 || !(rail instanceof HTMLElement)) return;
+  const inspect = (point: PointerEvent) => {
+    const frame = Math.round(yFrame(point.clientY - rail.getBoundingClientRect().top));
+    const next = Math.max(startFrame.value, Math.min(displayEndFrame.value, frame));
+    if (next === guideFrame.value) return;
+    guideFrame.value = next;
+    emit('guideFrame', next);
+  };
+  if (
+    timelineDrag.begin(event, inspect, release => {
+      if (release) inspect(release);
+    })
+  )
+    inspect(event);
 }
 
 function clearGuide(): void {
-  guidePointerId = null;
+  timelineDrag.cancel();
   guideFrame.value = null;
   emit('guideFrame', null);
 }
@@ -783,16 +766,11 @@ function commitRename(): void {
   else renameDraft.value = props.scenarioName;
 }
 
-function formatFrame(frame: number): string {
-  const seconds = frame / 30;
-  return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}s`;
-}
-
 const DEFAULT_ICON = `${import.meta.env.BASE_URL}icons/default_icon.webp`;
 
-function formatDamage(value: number): string {
-  return new Intl.NumberFormat(props.locale, { maximumFractionDigits: 0 }).format(value);
-}
+const formatDamage = computed(
+  () => new Intl.NumberFormat(props.locale, { maximumFractionDigits: 0 }).format,
+);
 
 function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   if (typeof value === 'string') emit('selectScenario', value);
@@ -1077,26 +1055,29 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ><span>{{ t('timeline.mobile.timeSettings.prepDuration') }}</span
                     ><span class="mobile-time-setting-row__control"
                       ><EaNumberInput
-                        v-model="prepDraft"
+                        :model-value="prepFrames / PROJECT_FPS"
                         size="sm"
+                        :disabled="readOnly"
                         :min="0"
                         :step="0.5"
                         :precision="2"
                         controls-position="right"
-                        @change="emit('setPrepFrames', Math.round(prepDraft * 30))"
+                        @change="setAxisSeconds('prep', $event)"
                       />{{ t('timeline.mobile.timeSettings.seconds') }}</span
                     ></label
                   ><label class="mobile-time-setting-row"
                     ><span>{{ t('timeline.mobile.timeSettings.battleDuration') }}</span
                     ><span class="mobile-time-setting-row__control"
                       ><EaNumberInput
-                        v-model="durationDraft"
+                        :model-value="durationFrames / PROJECT_FPS"
                         size="sm"
+                        :disabled="readOnly"
+                        :max="MAX_BATTLE_DURATION_FRAMES / PROJECT_FPS"
                         :min="1"
                         :step="10"
                         :precision="0"
                         controls-position="right"
-                        @change="emit('setDurationFrames', Math.round(durationDraft * 30))"
+                        @change="setAxisSeconds('duration', $event)"
                       />{{ t('timeline.mobile.timeSettings.seconds') }}</span
                     ></label
                   >
@@ -1324,9 +1305,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             class="mobile-avatar mobile-avatar-btn"
             :aria-label="t('timeline.mobile.loadout.openAria', { name: track.name })"
             @pointerdown="beginTrackDrag($event, track.index)"
-            @pointermove="moveTrackDrag"
-            @pointerup="finishTrackDrag($event, true)"
-            @pointercancel="finishTrackDrag($event, false)"
             @click.stop="openTrackLoadout(track.index)"
           >
             <img :src="track.avatar || DEFAULT_ICON" :alt="track.name" />
@@ -1341,9 +1319,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
           class="mobile-time-rail"
           :style="showOperationHints ? operationLayout.vars : { '--opw': '0px' }"
           @pointerdown.prevent="beginGuide"
-          @pointermove.prevent="moveGuide"
-          @pointerup.prevent="finishGuide"
-          @pointercancel="finishGuide"
         >
           <div v-if="showStaggerBreaks" class="mobile-stagger-layer">
             <div
@@ -1424,132 +1399,43 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             v-for="track in tracks"
             :key="track.index"
             class="mobile-track-col"
+            :data-drop-track="track.index"
             :class="{
-              'is-placement-target': placement && track.index === selectedTrack,
-              'is-placement-muted': placement && track.index !== selectedTrack,
+              'is-placement-target': (placement || libraryDrag) && track.index === selectedTrack,
+              'is-placement-muted': (placement || libraryDrag) && track.index !== selectedTrack,
             }"
             @pointerdown="beginPlacementOnTrack($event, track.index)"
-            @pointerup="placeAt($event, track.index)"
-            @pointercancel="placementPointerStart = null"
           >
-            <template v-for="cast in track.casts" :key="cast.id">
-              <div
-                v-for="bar in cast.durationBars"
-                v-show="showDurationBars"
-                :key="`${cast.id}-${bar.id}`"
-                class="mobile-duration-bar"
-                :style="{
-                  top: `${frameY(bar.startFrame)}px`,
-                  height: `${Math.max(10, frameY(bar.endFrame) - frameY(bar.startFrame))}px`,
-                  right: `${2 + bar.lane * 10}px`,
-                  color: bar.color,
-                }"
-              >
-                <span class="mobile-duration-bar__start" />
-                <span class="mobile-duration-bar__line" />
-                <span class="mobile-duration-bar__end" />
-                <span class="mobile-duration-bar__text">{{
-                  formatFrame(bar.endFrame - bar.startFrame)
-                }}</span>
-              </div>
-              <div
-                class="mobile-action-block"
-                :class="{
-                  'is-selected': inspectorOpen && cast.id === selectedCastId,
-                  'is-dragging': drag?.id === cast.id && drag.dragging,
-                  'is-disabled': cast.disabled,
-                  'is-attack': cast.isAttack,
-                  'has-multiple-badges': showAnomalies && cast.combatBadges.length > 1,
-                }"
-                :style="{
-                  top: `${castTop(cast)}px`,
-                  height: `${Math.max(16, cast.durationFrames * PX_PER_FRAME)}px`,
-                  '--mobile-cast-color': cast.color,
-                }"
-                role="button"
-                tabindex="0"
-                :aria-label="cast.label"
-                @pointerdown="beginCastDrag($event, cast, track.index)"
-                @contextmenu.prevent
-                @click.stop="handleCastClick(cast.id)"
-                @keydown.enter.prevent="openCast(cast.id)"
-                @keydown.space.prevent="openCast(cast.id)"
-              >
-                <div
-                  v-for="(band, index) in showFreezeEffects ? castFreezeBands(cast) : []"
-                  :key="`${cast.id}-freeze-${index}`"
-                  class="mobile-action-freeze"
-                  :style="{ top: `${band.top}px`, height: `${band.height}px` }"
-                >
-                  <span class="mobile-action-freeze__shimmer" />
-                </div>
-                <span class="mobile-action-text">{{ cast.label }}</span>
-                <small
-                  v-if="drag?.id === cast.id && drag.dragging"
-                  class="mobile-action-drag-time"
-                  >{{ formatFrame(drag.previewFrame) }}</small
-                >
-                <div
-                  v-if="showAnomalies && cast.combatBadges.length"
-                  class="mobile-action-icons"
-                  :class="{ 'is-multiple': cast.combatBadges.length > 1 }"
-                >
-                  <span
-                    v-for="badge in cast.combatBadges.slice(
-                      0,
-                      cast.combatBadges.length > 4 ? 3 : 4,
-                    )"
-                    :key="badge.id"
-                    class="mobile-action-icon-box"
-                    :title="badge.title"
-                    ><img class="mobile-action-icon" :src="badge.icon" :alt="badge.title" /><small
-                      v-if="badge.layers > 1"
-                      class="mobile-action-stacks"
-                      >{{ badge.layers }}</small
-                    ></span
-                  >
-                  <span
-                    v-if="cast.combatBadges.length > 4"
-                    class="mobile-action-icon-more"
-                    :title="
-                      cast.combatBadges
-                        .slice(3)
-                        .map(badge => badge.title)
-                        .join('、')
-                    "
-                    >+{{ cast.combatBadges.length - 3 }}</span
-                  >
-                </div>
-              </div>
-            </template>
-          </div>
-        </div>
-        <div
-          v-if="guideFrame !== null"
-          class="mobile-guide"
-          :style="{ top: `${frameY(guideFrame)}px` }"
-        >
-          <div class="mobile-guide__panel" :class="{ 'is-below': guidePanelBelow }">
-            <TimelineCursorGuide
-              mobile
-              :time="guideMetrics.time"
-              :sp="guideMetrics.sp"
-              :poise="guideMetrics.poise"
-              :enemy-health="guideMetrics.enemyHealth"
-              :gauges="guideMetrics.gauges"
-              :enemy-effects="guideEnemyEffects.slice(0, 8)"
-              :enemy-effect-overflow="
-                guideEnemyEffectOverflow + Math.max(0, guideEnemyEffects.length - 8)
-              "
+            <div
+              v-if="libraryDrag?.frame != null && track.index === selectedTrack"
+              class="mobile-library-drop-line"
+              :style="{ top: `${frameY(libraryDrag.frame)}px` }"
             />
-            <EaCloseButton
-              size="sm"
-              :label="t('common.close')"
-              @pointerdown.stop.prevent
-              @click.stop="clearGuide"
+            <MobileCastBlock
+              v-for="cast in track.casts"
+              :key="cast.id"
+              :cast="cast"
+              :frame-y="frameY"
+              :selected="inspectorOpen && cast.id === selectedCastId"
+              :drag="drag?.id === cast.id && drag.dragging ? drag : undefined"
+              :show-duration-bars="showDurationBars"
+              :show-anomalies="showAnomalies"
+              :freeze-bands="showFreezeEffects ? freezeBandsByCast.get(cast.id) : undefined"
+              @start="beginCastDrag($event, cast, track.index)"
+              @select="handleCastClick(cast.id)"
+              @open="openCast(cast.id)"
             />
           </div>
         </div>
+        <TimelineCursorOverlay :position="guidePosition">
+          <slot name="guide" />
+          <EaCloseButton
+            size="sm"
+            :label="t('common.close')"
+            @pointerdown.stop.prevent
+            @click.stop="clearGuide"
+          />
+        </TimelineCursorOverlay>
       </div>
     </div>
 
@@ -1588,16 +1474,28 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
       >
     </nav>
 
+    <Teleport to="body">
+      <div
+        v-if="libraryDrag"
+        class="mobile-library-drag-preview"
+        :style="{ left: `${libraryDrag.x}px`, top: `${libraryDrag.y}px` }"
+      >
+        {{ libraryDrag.label }}
+        <span v-if="libraryDrag.frame !== null">{{ formatFrame(libraryDrag.frame) }}</span>
+      </div>
+    </Teleport>
     <EaDrawer v-model="libraryOpen" size="78%">
       <div class="skill-library-shell">
         <header class="skill-library-header">
           <div class="skill-library-heading">
             <strong>{{ t('timeline.mobile.skillLibrary.title') }}</strong>
-            <span>{{
-              selectedTrackModel?.avatar
-                ? selectedTrackModel.name
-                : t('timeline.mobile.skillLibrary.selectTrack')
-            }}</span>
+            <span v-if="selectedTrackModel?.avatar"
+              >{{ selectedTrackModel.name }}
+              <template v-if="library.length && !readOnly">
+                · {{ t('timeline.mobile.skillLibrary.dragHint') }}</template
+              >
+            </span>
+            <span v-else>{{ t('timeline.mobile.skillLibrary.selectTrack') }}</span>
           </div>
           <EaButton size="lg" icon-only :aria-label="t('common.close')" @click="libraryOpen = false"
             ><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -1620,9 +1518,20 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             <EaButton
               class="skill-library-main"
               :disabled="readOnly"
+              @touchstart="
+                !readOnly &&
+                libraryTouch.start($event, { entryKey: entry.entryKey, label: entry.label })
+              "
+              @contextmenu.prevent
               @click="beginPlacement(entry)"
             >
-              <img v-if="entry.icon" :src="entry.icon" alt="" class="skill-library-icon" />
+              <img
+                v-if="entry.icon"
+                :src="entry.icon"
+                alt=""
+                draggable="false"
+                class="skill-library-icon"
+              />
               <span class="skill-library-copy"
                 ><span class="skill-library-meta"
                   >{{ entry.operationType }} · {{ formatFrame(entry.durationFrames) }}</span
@@ -1635,6 +1544,15 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 :key="skill.skillKey"
                 class="skill-segment-button"
                 :disabled="readOnly"
+                @touchstart="
+                  !readOnly &&
+                  libraryTouch.start($event, {
+                    entryKey: entry.entryKey,
+                    skillKey: skill.skillKey,
+                    label: skill.label,
+                  })
+                "
+                @contextmenu.prevent
                 @click="beginPlacement(entry, skill.skillKey, skill.label)"
                 >{{ skill.label }}</EaButton
               >
@@ -1815,17 +1733,17 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
               ><strong>{{ formatDamage(selectedCastDamage + selectedEffectDamage) }}</strong>
             </div>
             <div
-              v-if="selectedCast.hitMarkers.length || selectedCast.effectHits.length"
+              v-if="selectedDamage.hitMarkers.length || selectedDamage.effectHits.length"
               class="actioninfo-damage__groups"
             >
-              <section v-if="selectedCast.hitMarkers.length" class="actioninfo-damage__group">
+              <section v-if="selectedDamage.hitMarkers.length" class="actioninfo-damage__group">
                 <EaButton
                   class="actioninfo-damage__group-toggle"
                   :aria-expanded="skillDamageOpen"
                   @click="skillDamageOpen = !skillDamageOpen"
                   ><span class="actioninfo-damage__group-title"
                     >{{ t('battleLog.ui.skillDamage')
-                    }}<small>{{ selectedCast.hitMarkers.length }}</small></span
+                    }}<small>{{ selectedDamage.hitMarkers.length }}</small></span
                   ><span class="actioninfo-damage__group-value"
                     ><strong>{{ formatDamage(selectedCastDamage) }}</strong
                     ><svg
@@ -1846,7 +1764,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 ></EaButton>
                 <div v-show="skillDamageOpen" class="actioninfo-damage__hits">
                   <EaButton
-                    v-for="(hit, index) in selectedCast.hitMarkers"
+                    v-for="(hit, index) in selectedDamage.hitMarkers"
                     :key="`${hit.hitId}-${hit.frame}`"
                     class="actioninfo-damage-hit"
                     @click="
@@ -1867,14 +1785,14 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                   >
                 </div>
               </section>
-              <section v-if="selectedCast.effectHits.length" class="actioninfo-damage__group">
+              <section v-if="selectedDamage.effectHits.length" class="actioninfo-damage__group">
                 <EaButton
                   class="actioninfo-damage__group-toggle"
                   :aria-expanded="effectDamageOpen"
                   @click="effectDamageOpen = !effectDamageOpen"
                   ><span class="actioninfo-damage__group-title"
                     >{{ t('battleLog.ui.effectDamage')
-                    }}<small>{{ selectedCast.effectHits.length }}</small></span
+                    }}<small>{{ selectedDamage.effectHits.length }}</small></span
                   ><span class="actioninfo-damage__group-value"
                     ><strong>{{ formatDamage(selectedEffectDamage) }}</strong
                     ><svg
@@ -1895,20 +1813,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 ></EaButton>
                 <div v-show="effectDamageOpen" class="actioninfo-damage__hits">
                   <EaButton
-                    v-for="(hit, index) in selectedCast.effectHits"
+                    v-for="(hit, index) in selectedDamage.effectHits"
                     :key="hit.sequence"
                     class="actioninfo-damage-hit"
-                    :disabled="!hit.hitId"
-                    @click="
-                      hit.hitId &&
-                      emit(
-                        'hitDetail',
-                        selectedCastTrack!.index,
-                        selectedCast.id,
-                        hit.hitId,
-                        hit.frame,
-                      )
-                    "
+                    @click="emit('effectDetail', hit.sequence)"
                     ><span class="actioninfo-damage-hit__label"
                       >{{ t('timeline.mobile.actionInfo.damageHit', { index: index + 1 })
                       }}<small
@@ -2541,183 +2449,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .mobile-track-col.is-placement-muted {
   opacity: 0.48;
 }
-.mobile-action-block {
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  z-index: 4;
-  min-height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: visible;
-  box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--mobile-cast-color) 90%, transparent);
-  border-radius: 0;
-  background: color-mix(in srgb, var(--mobile-cast-color) 18%, transparent);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--mobile-cast-color) 16%, transparent);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: pointer;
-}
-.mobile-action-block.is-selected,
-.mobile-action-block.is-dragging {
-  outline: 1px solid color-mix(in srgb, var(--ea-gold) 90%, transparent);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--ea-gold) 24%, transparent);
-}
-.mobile-action-block.is-attack {
-  border-color: color-mix(in srgb, var(--mobile-cast-color) 45%, transparent);
-  background: color-mix(in srgb, var(--mobile-cast-color) 6%, transparent);
-  box-shadow: none;
-}
-.mobile-action-block.is-disabled {
-  opacity: 0.45;
-}
-.mobile-action-freeze {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  max-height: calc(100% - 1px);
-  overflow: hidden;
-  border-bottom: 1px solid color-mix(in srgb, var(--ea-fg) 30%, transparent);
-  background: color-mix(in srgb, var(--ea-fg) 6%, transparent);
-  pointer-events: none;
-}
-.mobile-action-freeze__shimmer {
-  position: absolute;
-  inset: 0;
-  width: 200%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--ea-fg) 16%, transparent),
-    transparent
-  );
-  animation: mobile-freeze-shimmer 1.5s linear infinite;
-}
-@keyframes mobile-freeze-shimmer {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(50%);
-  }
-}
-.mobile-action-icons {
-  position: absolute;
-  right: 2px;
-  top: 50%;
-  z-index: 5;
-  display: grid;
-  grid-template-columns: 14px;
-  grid-auto-rows: 14px;
-  gap: 2px;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-.mobile-action-icons.is-multiple {
-  grid-template-columns: repeat(2, 14px);
-}
-.mobile-action-icon-box {
-  position: relative;
-  width: 14px;
-  height: 14px;
-}
-.mobile-action-icon {
-  display: block;
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
-  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
-}
-.mobile-action-icon-more {
-  display: grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  box-sizing: border-box;
-  border: 1px solid color-mix(in srgb, var(--ea-fg) 28%, transparent);
-  background: color-mix(in srgb, var(--ea-panel) 88%, transparent);
-  color: var(--ea-fg-muted);
-  font-size: 8px;
-  font-weight: 800;
-}
-.mobile-action-stacks {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  min-width: 10px;
-  padding: 0 2px;
-  background: var(--ea-stack-bg);
-  color: var(--ea-gold);
-  font-size: 8px;
-  font-weight: 800;
-  text-align: center;
-}
-.mobile-action-text {
-  position: relative;
-  z-index: 2;
-  max-width: 100%;
-  padding: 0 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ea-action-fg);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 1px;
-  text-align: center;
-  text-shadow: var(--ea-action-fg-shadow);
-}
-.mobile-action-block.has-multiple-badges .mobile-action-text {
-  padding-right: 34px;
-  padding-left: 4px;
-}
-.mobile-action-drag-time {
-  position: absolute;
-  top: -17px;
-  right: 0;
-  z-index: 9;
-  padding: 2px 4px;
-  border: 1px solid color-mix(in srgb, var(--ea-gold) 48%, transparent);
-  background: var(--ea-panel-elevated);
-  color: var(--ea-gold);
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 1;
-}
-.mobile-guide {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  height: 1px;
-  border-top: 1px solid color-mix(in srgb, var(--ea-gold) 82%, transparent);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--ea-gold) 55%, transparent);
-  pointer-events: none;
-}
-.mobile-guide__panel {
-  position: absolute;
-  right: 6px;
-  bottom: 5px;
-  width: min(286px, calc(100vw - 66px));
-}
-.mobile-guide__panel.is-below {
-  top: 5px;
-  bottom: auto;
-}
-.mobile-guide__panel :deep(.timeline-cursor-guide-panel) {
-  width: 100%;
-  max-width: 100%;
-}
-.mobile-guide__panel :deep(.ea-close-button) {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  pointer-events: auto;
-}
 .mobile-bottom-nav {
   min-height: 58px;
   flex: none;
@@ -2803,39 +2534,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   background:
     repeating-linear-gradient(135deg, rgba(255, 213, 145, 0.58) 0 2px, transparent 2px 10px),
     rgba(255, 156, 110, 0.1);
-}
-.mobile-duration-bar {
-  position: absolute;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 2px;
-  pointer-events: none;
-}
-.mobile-duration-bar__line {
-  flex: 1 1 auto;
-  width: 2px;
-  background: currentColor;
-  opacity: 0.9;
-}
-.mobile-duration-bar__start,
-.mobile-duration-bar__end {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 1px;
-  background: currentColor;
-}
-.mobile-duration-bar__text {
-  position: absolute;
-  left: 6px;
-  top: 0;
-  color: currentColor;
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 1;
-  white-space: nowrap;
-  text-shadow: var(--ea-action-fg-shadow);
 }
 .mobile-replay-drawer {
   position: relative;
@@ -2933,6 +2631,27 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .skill-library-item {
   border-left: 3px solid var(--skill-accent);
   background: var(--ea-fill-soft);
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.mobile-library-drag-preview {
+  position: fixed;
+  z-index: 4000;
+  transform: translate(-50%, calc(-100% - 16px));
+  padding: 5px 9px;
+  border: 1px solid var(--ea-gold);
+  background: var(--ea-panel);
+  color: var(--ea-fg);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.mobile-library-drop-line {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 6;
+  border-top: 2px solid var(--ea-gold);
+  pointer-events: none;
 }
 .skill-library-main.ea-button {
   display: flex;

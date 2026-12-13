@@ -63,7 +63,9 @@ export function summarizeNativeBlackboardUsage(
     const record = value as Record<string, unknown>;
     // 子序列由公共控制流遍历单独枚举，摘要只描述当前调用自身。
     if (Array.isArray(record.actions) && 'onlyExecuteWhenSourceIsMainCharacter' in record) return;
-    for (const [field, child] of Object.entries(record)) {
+    for (const field in record) {
+      if (!Object.hasOwn(record, field)) continue;
+      const child = record[field];
       if (field === 'metadata' || field === 'sourcePath' || NON_VARIABLE_KEYS.has(field)) continue;
       // 关闭的实体赋值、直接赋值中残留的输入键都不会被原生动作读取。
       if (field === 'assignments' && record.assignEntityBlackboard === false) continue;

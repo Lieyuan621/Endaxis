@@ -18,10 +18,7 @@ import type {
   AbilityEventRegistration,
   TrackedAbilityEventRegistration,
 } from '../events/abilityEventDispatcher';
-import {
-  withAbilityEventResponseContext,
-  withCombatEventResponseContext,
-} from '../events/abilityEventResponseContext';
+import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
 import type { AbilityResponseEvent, CombatAbilityEvent } from '../events/combatAbilityEvent';
 import {
   CombatSemanticEventRuntime,
@@ -57,7 +54,13 @@ export interface EquipmentEventExecutionContext {
   readonly operatorId: string;
   readonly source: EquipmentContributionSource;
   readonly handlerKey: string;
-  readonly event: CombatSemanticEventContext['event'] | AbilityResponseEvent;
+}
+
+export function equipmentEventActionId({
+  source,
+  handlerKey,
+}: EquipmentEventExecutionContext): string {
+  return `equipment:${source.kind}:${source.slug}:${handlerKey}`;
 }
 
 export type CreateEquipmentEventOperationExecutor = (
@@ -128,6 +131,8 @@ export class EquipmentEventRuntime {
           const response = this.#createResponse(
             contributionIndex,
             handler,
+            () =>
+              createExecutor({ operatorId, source: contribution.source, handlerKey: handler.key }),
             savedResponse?.sequence,
           );
           let registration: AbilityEventRegistration;
@@ -141,21 +146,7 @@ export class EquipmentEventRuntime {
               operatorId,
               handler.abilityEvent,
               handler.priority ?? 0,
-              (published, actionContext) => {
-                if (!host.acceptsEvents) return;
-                const event = published;
-                response.execute(
-                  createExecutor({
-                    operatorId,
-                    source: contribution.source,
-                    handlerKey: handler.key,
-                    event,
-                  }),
-                  event,
-                  published,
-                  actionContext,
-                );
-              },
+              response.execute,
               restoring ? contributionState.host.registrations[handlerIndex] : undefined,
             );
           } else {
@@ -164,20 +155,8 @@ export class EquipmentEventRuntime {
               trigger: handler.event,
               phase: 'dataAction' as const,
               priority: handler.priority ?? 0,
-              createOperations: (context: CombatSemanticEventContext) =>
-                createExecutor({
-                  operatorId,
-                  source: contribution.source,
-                  handlerKey: handler.key,
-                  event: context.event,
-                }),
-              handle: (
-                context: CombatSemanticEventContext,
-                getOperations: () => CombatOperationExecutor,
-              ) => {
-                if (!host.acceptsEvents) return;
-                response.execute(getOperations(), context.event, undefined, context.actionContext);
-              },
+              handle: (context: CombatSemanticEventContext) =>
+                response.execute(context.event, context.actionContext),
             };
             registration = restoring
               ? semanticEvents.bindRegistration(
@@ -261,13 +240,12 @@ export class EquipmentEventRuntime {
   #createResponse(
     contributionIndex: number,
     handler: CompiledEquipmentEventHandler,
+    createOperations: () => CombatOperationExecutor,
     state?: ActionSequenceState,
   ) {
-    let activeOperations: CombatOperationExecutor | undefined;
-    const operations = () => {
-      if (activeOperations === undefined) throw new Error('equipment response is not executing');
-      return activeOperations;
-    };
+    // 执行链和响应序列同寿命。事件载荷只在本次调用中可见，重入退出后恢复外层。
+    let bound: CombatOperationExecutor | undefined;
+    const operations = () => (bound ??= createOperations());
     const operationContext = {
       blackboard: this.blackboardFor(contributionIndex),
       canExecuteAction: () => this.#hosts.get(contributionIndex)?.canExecuteAction === true,
@@ -285,39 +263,26 @@ export class EquipmentEventRuntime {
           if (!executor.queryTargets) throw new Error('equipment response requires target queries');
           return executor.queryTargets(query, context);
         },
-        prepare: (step, context) => operations().prepare?.(step, context),
-        execute: (step, context) => operations().execute(step, context),
-        end: (step, context) => operations().end?.(step, context),
+        prepare: (step, context, data) => operations().prepare?.(step, context, data),
+        execute: (step, context, data) => operations().execute(step, context, data),
+        end: (step, context, data) => operations().end?.(step, context, data),
         evaluate: (condition, context) => operations().evaluate(condition, context),
       },
       operationContext,
     ).createSequence(handler.sequence, operationContext, state);
     const execute = (
-      executor: CombatOperationExecutor,
-      event: EquipmentEventExecutionContext['event'],
-      published?: CombatAbilityEvent<EquipmentAbilityEvent>,
+      event: AbilityResponseEvent,
       actionContext?: AbilityEventRuntimeActionContext,
     ): void => {
       if (!this.#hosts.get(contributionIndex)?.acceptsEvents) return;
-      const previousOperations = activeOperations;
-      activeOperations = executor;
-      const execute = () => {
+      withAbilityEventResponseContext(operationContext, event, actionContext, () => {
         if (
           handler.condition !== undefined &&
-          !executor.evaluate(handler.condition, operationContext)
+          !operations().evaluate(handler.condition, operationContext)
         )
           return;
-        sequence.executeInstant({});
-      };
-      try {
-        if (published !== undefined)
-          withAbilityEventResponseContext(operationContext, published, actionContext, execute);
-        else if ('event' in event)
-          withAbilityEventResponseContext(operationContext, event, actionContext, execute);
-        else withCombatEventResponseContext(operationContext, { event }, execute);
-      } finally {
-        activeOperations = previousOperations;
-      }
+        sequence.executeInstant();
+      });
     };
     return { execute, state: sequence.runtimeState };
   }

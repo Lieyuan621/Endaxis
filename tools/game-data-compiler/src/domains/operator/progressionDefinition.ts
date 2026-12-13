@@ -29,23 +29,27 @@ type Progression = Pick<
   'talentNodes' | 'potential' | 'compiledEffectBundles'
 >;
 
-/** 天赋每次只启用所选等级；按原生 index/level 聚合，禁止按节点名或数组出现顺序猜级别。 */
+/** 被动程序和面板修正使用相同的原生天赋等级顺序。 */
+export function talentEffectIds(source: Progression, talentIndex: number): string[] {
+  const nodes = source.talentNodes
+    .filter(node => node.nodeType === 'passiveSkill' && node.passiveSkill.index === talentIndex)
+    .sort((left, right) => left.passiveSkill.level - right.passiveSkill.level);
+  if (!nodes.length) throw new Error(`missing passive talent index ${talentIndex}`);
+  nodes.forEach((node, index) => {
+    if (node.passiveSkill.level !== index + 1)
+      throw new Error(`${node.sourcePath}: talent levels must be unique and contiguous from 1`);
+  });
+  return nodes.map(node => node.talentEffectId);
+}
+
 export function compileOperatorTalentDefinition(
   source: Progression,
   binding: { readonly index: number },
   context: OperatorProgressionDefinitionContext,
 ): OperatorUpgradeDefinition {
-  const nodes = source.talentNodes
-    .filter(node => node.nodeType === 'passiveSkill' && node.passiveSkill.index === binding.index)
-    .sort((left, right) => left.passiveSkill.level - right.passiveSkill.level);
-  if (!nodes.length) throw new Error(`missing passive talent index ${binding.index}`);
-  nodes.forEach((node, index) => {
-    if (node.passiveSkill.level !== index + 1)
-      throw new Error(`${node.sourcePath}: talent levels must be unique and contiguous from 1`);
-  });
   return assembleUpgrade(
     `talent[${binding.index}]`,
-    nodes.map(node => node.talentEffectId),
+    talentEffectIds(source, binding.index),
     source,
     context,
   );

@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { describe, expect, it } from 'vitest';
 
@@ -569,14 +570,8 @@ async function simulateWeapon(
     initialSp: 1000,
     spRecoveryPerSecond: 100,
   };
-  const track: TrackDocument = {
-    id: 'track:weapon-owner',
+  const track: TrackDocument = createTestTrack('track:weapon-owner', operator.slug, {
     operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
       skillLevels: Object.fromEntries(operator.skillGroups.map(group => [group.key, 12])),
       talentStates: Object.fromEntries(operator.talents.map((_, index) => [index, 0])),
     },
@@ -588,10 +583,8 @@ async function simulateWeapon(
       traitLevels:
         traitLevels === undefined ? weapon.traits.map(trait => trait.levelCount) : [...traitLevels],
     },
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
     initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
-    skillCasts: [],
-  };
+  });
   scenario.tracks[0] = track;
   for (const [index, teammate] of teammates.entries()) {
     scenario.tracks[teammateTrackIndices[index]!] = {

@@ -267,6 +267,11 @@ const KNOWN_POST_PROCESSORS = new Set([
 
 /** 解析完整目标引用，但不在此阶段把它归约为 Endaxis 的 caster、enemy 或 party。 */
 export function parseTargetReferenceSource(value: unknown, path: string): TargetReferenceSource {
+  return parseTargetReferenceWithSelector(value, path).reference;
+}
+
+/** 目标组还需要选择器的完整摘要，复用同一次解析，避免重复读取嵌套选择器。 */
+export function parseTargetReferenceWithSelector(value: unknown, path: string) {
   const target = requireRecord(value, path);
   requireExactFields(target, TARGET_FIELDS, path);
 
@@ -280,7 +285,7 @@ export function parseTargetReferenceSource(value: unknown, path: string): Target
   );
   const spawnedIdentity = parseSpawnedEntitySelectorIdentitySource(selectorData, selectorPath);
 
-  return {
+  const reference: TargetReferenceSource = {
     targetSource,
     targetGroupKey: readOptionalReferenceKey(target.targetGroupKey, `${path}.targetGroupKey`),
     selectorOwner: readActionTarget(target.selectorOwner, `${path}.selectorOwner`),
@@ -335,6 +340,7 @@ export function parseTargetReferenceSource(value: unknown, path: string): Target
     finderSpawnedObjectType: spawnedIdentity.spawnedObjectType,
     validatorTagQueries: spawnedIdentity.tagQueries,
   };
+  return { reference, summary };
 }
 
 export function parseSelectorSummarySource(

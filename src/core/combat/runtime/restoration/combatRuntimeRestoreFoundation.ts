@@ -12,14 +12,14 @@ import type { BuffOperationTarget } from '../../buffs/buffOperationExecutor';
 import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
 import type { CriticalSampleSource } from '../../random/criticalSampleSource';
 import type { ProbabilitySampleSource } from '../../random/probabilitySampleSource';
-import type { SimulationRandomMode, RangeSampleSource } from '../../random/simulationRandom';
+import type { SimulationRandomMode } from '../../random/simulationRandom';
 import {
   SimulationRandomSource,
   type SimulationRandomSettings,
 } from '../../random/simulationRandom';
 import { CombatVitals } from '../../resources/combatVitals';
-import type { ProjectileRuntimeDependencies } from '../../skills/skillRuntime';
 import type {
+  CombatBattleDirectory,
   BoundCombatBattleRuntimes,
   CombatEnemyProgram,
   OperatorBuffRuntime,
@@ -45,14 +45,12 @@ type RestoredCombatEnvironmentBase = Omit<
   | 'restoredOperatorBuffs'
   | 'criticalSamples'
   | 'probabilitySamples'
-  | 'rangeSamples'
   | 'randomMode'
 >;
 
 type DirectRestoredCombatEnvironmentInput = RestoredCombatEnvironmentBase & {
   readonly criticalSamples: CriticalSampleSource;
   readonly probabilitySamples?: ProbabilitySampleSource;
-  readonly rangeSamples?: RangeSampleSource;
   readonly randomMode?: SimulationRandomMode;
   readonly simulationRandomSettings?: never;
 };
@@ -63,7 +61,6 @@ export type RestoredCombatEnvironmentInput =
       readonly simulationRandomSettings: SimulationRandomSettings;
       readonly criticalSamples?: never;
       readonly probabilitySamples?: never;
-      readonly rangeSamples?: never;
       readonly randomMode?: never;
     });
 
@@ -73,9 +70,7 @@ export interface RestoreCombatRuntimeFoundationOptions {
   readonly timeDilationPrograms?: RestoredCombatSharedRuntime['timeDilationPrograms'];
   readonly environment: RestoredCombatEnvironmentInput;
   readonly enemy: CombatEnemyProgram;
-  readonly resolveProjectileRuntimeDependencies: (
-    definitionOperatorId: string,
-  ) => ProjectileRuntimeDependencies;
+  readonly directory: CombatBattleDirectory;
 }
 
 export interface RestoredCombatRuntimeFoundation {
@@ -146,7 +141,6 @@ export function bindRestoredCombatRuntimeFoundation(
           ...environmentInput,
           criticalSamples: restoredRandomSource!,
           probabilitySamples: restoredRandomSource!,
-          rangeSamples: restoredRandomSource!,
           randomMode: simulationRandomSettings!.mode,
           randomState,
           ...restorationOptions,
@@ -160,7 +154,8 @@ export function bindRestoredCombatRuntimeFoundation(
       resources: shared.resources,
       receipt: shared.receipt,
       resolveCombatSemanticEvents: (): CombatSemanticEventRuntime => semanticEvents,
-      resolveProjectileRuntimeDependencies: options.resolveProjectileRuntimeDependencies,
+      operators: options.preparation.programs.values(),
+      ...options.directory,
     }) ?? {};
   if (boundEnvironment.environmentState !== graph.environment) {
     throw new Error('restored standard environment returned another state');

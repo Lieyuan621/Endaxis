@@ -103,7 +103,7 @@ export class OperatorUpgradeEventRuntime {
     withCombatEventResponseContext(operationContext, response, () =>
       new CombatActionSequenceRuntime(operations, operationContext)
         .createSequence(program.sequence)
-        .executeInstant({}),
+        .executeInstant(),
     );
   }
 }

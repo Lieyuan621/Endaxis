@@ -265,6 +265,12 @@ describe('timelineClipboard', () => {
     expect(() =>
       pasteTimelineActions(original, clipboard, -original.battle.prepFrames - 1, ids()),
     ).toThrow('visible timeline');
+    const shorter = scenario();
+    shorter.battle = { ...shorter.battle, prepFrames: 0, durationFrames: 14 };
+    const selection = copyTimelineActions(original, new Set(['cast:1', 'cast:2']))!;
+    const result = pasteTimelineActions(shorter, selection, 0, ids());
+    expect(result.rejection).toBe('insufficientSpace');
+    expect(result.scenario).toBe(shorter);
     expect(original.tracks[0]!.skillCasts).toHaveLength(3);
   });
 });

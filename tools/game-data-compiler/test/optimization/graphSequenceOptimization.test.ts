@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../../src/test/combatOperations';
 import { compileGraphSequence } from '../support/graphSequence.ts';
 import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
 import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard.ts';
@@ -8,8 +9,8 @@ import type {
   ActionGraphNode,
   ActionGraphReference,
   ActionGraphStep,
+  CombatCondition,
 } from '../../src/compiler/intermediateDefinitions.ts';
-import type { CombatCondition } from '../../src/compiler/intermediateDefinitions.ts';
 import {
   optimizeActionGraphDefinition,
   retainActionGraphEntries,
@@ -140,12 +141,15 @@ describe('图侧序列优化', () => {
     const execute = (graph: ActionGraphDefinition, entry: ActionGraphReference) => {
       const blackboard = new ActionBlackboard();
       const runtime = new CombatActionSequenceRuntime(
-        new ActionBlackboardOperationExecutor({ evaluate: () => false, execute: () => true }),
+        testCombatOperations(
+          { blackboard: new ActionBlackboardOperationExecutor() },
+          { evaluate: () => false, execute: () => true },
+        ),
         { blackboard },
       );
       const program = runtime.createSequence(compileGraphSequence(entry, graph));
-      program.reset({});
-      program.executeInstant({});
+      program.reset();
+      program.executeInstant();
       return blackboard.snapshot();
     };
     expect(execute(result.graph, result.entry)).toEqual(execute(graph, entry));
@@ -219,12 +223,15 @@ describe('图侧序列优化', () => {
     const execute = (graph: ActionGraphDefinition, entry: ActionGraphReference) => {
       const blackboard = new ActionBlackboard();
       const runtime = new CombatActionSequenceRuntime(
-        new ActionBlackboardOperationExecutor({ evaluate: () => false, execute: () => true }),
+        testCombatOperations(
+          { blackboard: new ActionBlackboardOperationExecutor() },
+          { evaluate: () => false, execute: () => true },
+        ),
         { blackboard },
       );
       const program = runtime.createSequence(compileGraphSequence(entry, graph));
-      program.reset({});
-      program.executeInstant({});
+      program.reset();
+      program.executeInstant();
       return blackboard.snapshot();
     };
     expect(execute(result.graph, result.entry)).toEqual(execute(graph, entry));
@@ -254,15 +261,18 @@ describe('图侧序列优化', () => {
     const execute = (graph: ActionGraphDefinition, entry: ActionGraphReference) => {
       const blackboard = new ActionBlackboard();
       const runtime = new CombatActionSequenceRuntime(
-        new ActionBlackboardOperationExecutor({
-          evaluate: () => true,
-          execute: () => true,
-        }),
+        testCombatOperations(
+          { blackboard: new ActionBlackboardOperationExecutor() },
+          {
+            evaluate: () => true,
+            execute: () => true,
+          },
+        ),
         { blackboard },
       );
       const program = runtime.createSequence(compileGraphSequence(entry, graph));
-      program.reset({});
-      program.executeInstant({});
+      program.reset();
+      program.executeInstant();
       return blackboard.snapshot();
     };
     expect(execute(result.graph, result.entry)).toEqual(execute(graph, entry));

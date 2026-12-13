@@ -524,7 +524,13 @@ it('递归投射物回调引用本次外层技能，序列化不产生对象环�
             parameters: {
               projectileId: 'test_projectile',
               inheritActionBlackboard: false,
-              schedule: { endFrame: 1, callbacks: [{ event: 'hit', triggerFrames: [1] }] },
+              schedule: {
+                endFrame: 1,
+                callbacks: [
+                  { event: 'hit', triggerFrames: [1] },
+                  { event: 'finish', triggerFrames: [] },
+                ],
+              },
             },
             callbacks: [
               { event: 'hit', skill: skill(1) },

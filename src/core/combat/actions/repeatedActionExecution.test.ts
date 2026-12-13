@@ -7,6 +7,26 @@ import {
 } from './repeatedActionExecution';
 
 describe('TickIntervalActionV2', () => {
+  it('补帧中同步结束，不把剩余轮次算到已重置的动作上', () => {
+    const state = createRepeatedActionState();
+    const parameters = {
+      nativeTickIntervalV2: {
+        executeEachFrame: true,
+        intervalSeconds: 0,
+        totalTickCount: 8,
+        totalDurationSeconds: 1,
+      },
+    };
+    let count = 0;
+    const run = () => {
+      if (++count === 2) finishRepeatedAction(state, parameters, run);
+    };
+    executeRepeatedAction(state, parameters, run);
+    tickRepeatedAction(state, parameters, 0, run, 1);
+    tickRepeatedAction(state, parameters, 0.1, run, 4);
+    expect([count, state.scanCount]).toEqual([2, 0]);
+  });
+
   it('首次 Tick 执行，周期模式每次更新最多一次，结束达到时长才补齐', () => {
     const state = createRepeatedActionState();
     const parameters = {

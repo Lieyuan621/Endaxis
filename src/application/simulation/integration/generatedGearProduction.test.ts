@@ -1,6 +1,7 @@
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { projectPhysicalStatusDisplay } from '../../../ui/timeline/results/physicalStatusDisplay';
-import { layoutEnemyDamageHits } from '../../../ui/timeline/results/enemyDamageHitLayout';
+import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
+import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
 import { describe, expect, it } from 'vitest';
 
 import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
@@ -109,7 +110,6 @@ describe('generated gear production integration', () => {
         },
         endFrame,
         criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 200 }, () => 1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
         resolveNonRandomRuntimeSnapshot: () => ({
           runtimeExtensionMultiplier: 1,
@@ -217,7 +217,6 @@ describe('generated gear production integration', () => {
       },
       endFrame: 260,
       criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 40 }, () => 1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
@@ -231,6 +230,8 @@ describe('generated gear production integration', () => {
         entry.data?.castId === 'upgrade-initialization:gear-set:suit_phy01',
     );
     expect(setProcDamage).toHaveLength(1);
+    // 由套装触发的独立伤害不能获得当前干员第一项技能的分类。
+    expect(setProcDamage[0]!.data).not.toHaveProperty('skillType');
     expect(setProcDamage[0]).toMatchObject({
       sourceId: 'track:pogranichnik',
       targetId: 'enemy',
@@ -308,7 +309,6 @@ describe('generated gear production integration', () => {
       },
       endFrame: 260,
       criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 40 }, () => 1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
@@ -317,16 +317,17 @@ describe('generated gear production integration', () => {
       }),
     });
 
-    const physical = projectPhysicalStatusDisplay(result.receiptEntries, 260, {
-      enemySuperArmor: firstScenarioEnemy(placed).enemy.editable.superArmor,
-    });
-    expect(physical.some(segment => segment.buffId === 'buff_physical_do_fracture')).toBe(true);
-    const physicalHits = layoutEnemyDamageHits(
+    const physical = projectPhysicalStatusDisplay(
       result.receiptEntries,
+      260,
+      () => firstScenarioEnemy(placed).enemy.editable.superArmor,
+    );
+    expect(physical.some(segment => segment.buffId === 'buff_physical_do_fracture')).toBe(true);
+    const physicalHits = layoutEnemyEffects(
+      projectEnemyEffectViz(result.receiptEntries, 260),
       physical,
-      [],
       new Set(),
-    ).filter(position =>
+    ).damageHits.filter(position =>
       position.group.some(hit => hit.data?.buffId === 'buff_physical_do_fracture'),
     );
     expect(physicalHits.length).toBeGreaterThan(0);
@@ -371,7 +372,6 @@ function runWithGear(gearSlug: string, damageTraitLevel: number) {
     },
     endFrame: 100,
     criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 20 }, () => 1)),
-    rangeSamples: { nextRangeSample: () => 0.5 },
     resolveNonRandomRuntimeSnapshot: () => ({
       runtimeExtensionMultiplier: 1,
       appliesIgniteDamageMultiplier: false,

@@ -1,6 +1,7 @@
+import type { OperationStepData, DamageCalculationSnapshot } from '../state/actionState';
+import { requireOperationState } from '../actions/operationStepData';
 import { isPhysicalInflictionDamage, isIgniteDamage } from './damageDecorationGroups';
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
-import type { CombatAttributeSet } from '../attributes/combatAttributes';
 
 import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';
 import {
@@ -8,9 +9,9 @@ import {
   runtimeTargetEntityId,
   runtimeTargetFromEntityId,
 } from '../../game-data/logicalAbilityEntity';
-import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
+import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import { valueInputBlackboardKey } from '../../compiler/compiledGraphData';
-import type { CompiledCondition, CompiledValueInput } from '../../compiler/compiledGraphData.ts';
+import type { CompiledValueInput } from '../../compiler/compiledGraphData';
 import type { ArtsIntensityFactor, CombatSkillCastInfo } from '../state/foundationState';
 
 import type { ActionValueCalculation } from '../state/foundationState';
@@ -26,14 +27,17 @@ import type {
   PoiseModifierSide,
   PoiseProcessTiming,
 } from '../../../../packages/game-data-contract/src/modifiers';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import type { SkillType } from '../../game-data/operatorDefinition';
 import {
   limitValueCalculation,
   resolveActionValueOperand,
   resolveSkillSettingFactor,
 } from '../actions/actionBlackboard';
-import { attributeModifierValues } from '../attributes/combatAttributes';
+import {
+  ATTRIBUTE_MODIFIER_IDENTITY,
+  attributeModifierValues,
+  type CombatAttributeSet,
+} from '../attributes/combatAttributes';
 import type { CriticalSampleSource } from '../random/criticalSampleSource';
 import type { SimulationRandomMode } from '../random/simulationRandom';
 import { operationProducer } from '../receipt/combatObjectIdentity';
@@ -47,17 +51,14 @@ import { deriveHitId } from '../timeline/deriveHitId';
 import {
   attackReceiptAttributes,
   freezeAttackReceiptDetail,
+  damageScaleReceiptDetail,
   type AttackReceiptSnapshot,
 } from './attackReceiptDetail';
 import { calculateBreakingAttackValue } from './breakingAttackDamage';
-import {
-  DAMAGE_SCALE_ZONES,
-  type AppliedDamageModifier,
-  type DamageScaleZone,
-} from './damageScale';
+import { type AppliedDamageModifier, type DamageScaleZone } from './damageScale';
 import { classifyDamageTags, injectDamageScaleAttributes } from './damageScaleAttributes';
 import { applyHealthDamageWithKillEvents, executeHealthDamage } from './healthDamage';
-import { calculatePlayerActiveDamage } from './playerActiveDamage';
+import { calculatePlayerActiveDamage, resolvePlayerDamageHit } from './playerActiveDamage';
 import {
   rawDamageFormulaInput,
   resolvePlayerActiveDamageInput,
@@ -74,10 +75,19 @@ import { executePoiseDamage, type PoiseDamageEvent, type PoiseDamageModifier } f
 import { PoiseCalculationContext } from './poiseModifiers';
 import { reactionDamageKind } from './reactionDamageCritical';
 
-type RuntimeOperation = ResolvedCombatOperationStep;
 type DamageStep = ResolvedCombatStepForKind<'dealDamage'>;
-type StaggerStep = ResolvedCombatStepForKind<'dealStagger'>;
-type PoiseStep = DamageStep | StaggerStep;
+
+/** 预检与实际执行共用生命流失能处理的计算参数。 */
+export function supportsLifeDrainCalculation(parameters: DamageStep['parameters']): boolean {
+  return (
+    !parameters.takeAttackSnapshot &&
+    parameters.calculation !== 'breakingAttack' &&
+    parameters.stagger === undefined &&
+    !parameters.instantAttributeModifiers?.length &&
+    !parameters.instantDamageScaleModifiers?.length
+  );
+}
+type DamageOperation = OperationFor<'damage'>;
 
 /** 按原来源顺序追加匹配项，不为每个属性拼接、过滤整份明细。 */
 function appendAttributeDetails(
@@ -133,7 +143,7 @@ export interface PlayerDamageOperationDependencies {
   readonly resolveTargetDependencies?: (
     targetId: string,
     current: PlayerDamageOperationDependencies,
-    step: PoiseStep,
+    step: DamageOperation,
   ) => PlayerDamageOperationDependencies;
   /** 按真实攻击者绑定整套属性、修正器和事件端口，不改变当前动作的执行身份。 */
   readonly resolveAttackerDependencies?: (sourceId: string) => PlayerDamageOperationDependencies;
@@ -174,6 +184,10 @@ export interface PlayerDamageOperationDependencies {
     step: DamageStep,
     defender?: PlayerDamageAttributeSnapshots['defender'],
   ) => PlayerDamageAttributeSnapshots;
+  readonly damageAttributes?: {
+    readonly attacker: Pick<CombatAttributeSet<string>, 'revision'>;
+    readonly defender: Pick<CombatAttributeSet<string>, 'revision'>;
+  };
   readonly criticalSamples: CriticalSampleSource;
   /** false 表示原生动作明确禁止暴击；暴击率为零不能代替这项许可。 */
   readonly canCritical?: boolean;
@@ -210,7 +224,7 @@ export interface PlayerDamageOperationDependencies {
     request: InstantAttributeModifierRequest,
   ) => void;
   readonly emitPreparationEvent: EmitDamagePreparationEvent;
-  readonly resolvePoiseMultipliers: (step: PoiseStep) => PoiseDamageMultipliers;
+  readonly resolvePoiseMultipliers: (step: DamageOperation) => PoiseDamageMultipliers;
   readonly applyPoiseModifiers?: (
     timing: PoiseProcessTiming,
     side: PoiseModifierSide,
@@ -224,21 +238,23 @@ export interface PlayerDamageOperationDependencies {
   readonly emitPoiseSourceEvent: (event: PoiseDamageEvent, modifier: PoiseDamageModifier) => void;
   readonly emitPoiseTargetEvent: (event: PoiseDamageEvent, modifier: PoiseDamageModifier) => void;
   readonly beforePoiseZero?: (modifier: PoiseDamageModifier) => void;
-  readonly delegate: CombatOperationExecutor;
 }
 
 /** 执行已确认的标准玩家伤害路径，包括两个修正阶段。 */
-export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
+export class PlayerDamageOperationExecutor {
   constructor(readonly dependencies: PlayerDamageOperationDependencies) {}
 
-  prepare(step: RuntimeOperation, operationContext: CombatOperationContext): void {
+  prepare(
+    step: DamageOperation,
+    operationContext: CombatOperationContext,
+    data?: OperationStepData,
+  ): void {
     if (step.kind !== 'dealDamage' || step.parameters.takeAttackSnapshot !== true) return;
     const attacker = this.#attackerExecutor(step, operationContext);
-    if (attacker !== this) return attacker.prepare(step, operationContext);
-    const snapshots = operationContext.damageCalculationSnapshots;
-    if (snapshots === undefined) throw new Error('attack snapshot requires a stateful action host');
-    if (snapshots.has(step)) return;
-    if (step.parameters.calculation !== undefined)
+    if (attacker !== this) return attacker.prepare(step, operationContext, data);
+    const state = requireOperationState(data, step.kind);
+    if (state.snapshot !== undefined) return;
+    if (step.parameters.calculation !== undefined && step.parameters.calculation !== 'standard')
       throw new Error('attack snapshot currently requires standard attack-scale damage');
     const attackScale = this.#resolveActionValue(
       step.parameters.attackScale,
@@ -252,7 +268,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         : operationContext.blackboard.getValueCalculation(attackScaleSourceKey);
     const attributes = this.dependencies.captureAttributeSnapshots(step).attacker;
     const attackKeys = attackReceiptAttributes(attributes.attackDetail);
-    snapshots.set(step, {
+    state.snapshot = {
       attackModifiers: structuredClone(
         (attributes.modifierDetails ?? []).filter(
           item =>
@@ -273,19 +289,25 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         operationContext.blackboard,
       ),
       baseValue: attributes.attack * attackScale,
-    });
+    };
   }
 
-  execute(step: RuntimeOperation, operationContext?: CombatOperationContext): boolean {
+  execute(
+    step: DamageOperation,
+    operationContext?: CombatOperationContext,
+    data?: OperationStepData,
+  ): boolean {
     if (step.kind === 'dealDamage' && step.parameters.damageType === 'lifeDrain')
       return this.#executeLifeDrain(step, operationContext);
-    if (step.kind === 'dealDamage' || step.kind === 'dealStagger') {
-      const attacker = this.#attackerExecutor(step, operationContext);
-      if (attacker !== this) return attacker.execute(step, operationContext);
-    }
+    const attacker = this.#attackerExecutor(step, operationContext);
+    if (attacker !== this) return attacker.execute(step, operationContext, data);
+    const attackSnapshot =
+      step.kind === 'dealDamage' && step.parameters.takeAttackSnapshot === true
+        ? requireOperationState(data, step.kind).snapshot
+        : undefined;
     if (
-      (step.kind === 'dealDamage' || step.kind === 'dealStagger') &&
-      (typeof step.parameters.target === 'object' || step.parameters.target === 'actionInputTarget')
+      typeof step.parameters.target === 'object' ||
+      step.parameters.target === 'actionInputTarget'
     ) {
       if (operationContext === undefined)
         throw new Error('damage query requires an action context');
@@ -300,20 +322,27 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         // 原生只为可锁定的能力系统创建伤害包；空间命中不消费伤害操作数。
         if (runtimeTargetEntityId(target) === undefined) continue;
         succeeded =
-          this.#executeTarget(step, {
-            ...operationContext,
-            actionInputTargets: singleTargetList(target),
-          }) || succeeded;
+          this.#executeTarget(
+            step,
+            target,
+            {
+              ...operationContext,
+              actionInputTargets: singleTargetList(target),
+            },
+            attackSnapshot,
+          ) || succeeded;
       }
       return step.parameters.alwaysNext !== false || succeeded;
     }
-    if (step.kind === 'dealDamage' || step.kind === 'dealStagger')
-      this.#emitBeforeDamageAction(step, operationContext);
-    return this.#executeTarget(step, operationContext);
+    this.#emitBeforeDamageAction(step, operationContext);
+    const target = this.#resolveDamageTarget(step, operationContext);
+    return (
+      target !== undefined && this.#executeTarget(step, target, operationContext, attackSnapshot)
+    );
   }
 
   #attackerExecutor(
-    step: PoiseStep,
+    step: DamageOperation,
     context: CombatOperationContext | undefined,
   ): PlayerDamageOperationExecutor {
     if (step.parameters.attacker === undefined) return this;
@@ -336,12 +365,33 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
       skillCastInfo: this.dependencies.skillCastInfo,
       sourceActionId: this.dependencies.sourceActionId,
       resolveHitMarks: this.dependencies.resolveHitMarks,
-      delegate: this.dependencies.delegate,
     });
   }
 
+  /** 伤害包创建、计算前和计算后都要采样。仅在本包内双方属性均未改写时复用。 */
+  #snapshotReader(step: DamageStep) {
+    const { damageAttributes } = this.dependencies;
+    let attackerRevision: number;
+    let defenderRevision: number;
+    let captured: PlayerDamageAttributeSnapshots | undefined;
+    return () => {
+      if (!damageAttributes) return this.dependencies.captureAttributeSnapshots(step);
+      const { attacker, defender } = damageAttributes;
+      if (
+        captured &&
+        attackerRevision === attacker.revision &&
+        defenderRevision === defender.revision
+      )
+        return captured;
+      attackerRevision = attacker.revision;
+      defenderRevision = defender.revision;
+      captured = this.dependencies.captureAttributeSnapshots(step);
+      return captured;
+    };
+  }
+
   #emitBeforeDamageAction(
-    step: DamageStep | StaggerStep,
+    step: DamageOperation,
     operationContext: CombatOperationContext | undefined,
     emit: EmitDamagePreparationEvent = this.dependencies.emitPreparationEvent,
     sourceId: string = this.dependencies.sourceOperatorId,
@@ -355,114 +405,114 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
     });
   }
 
-  #executeTarget(step: RuntimeOperation, operationContext?: CombatOperationContext): boolean {
-    if (step.kind === 'dealDamage' || step.kind === 'dealStagger') {
-      const receiver = this.#resolveDamageTarget(step, operationContext);
-      if (receiver === undefined) return false;
-      if (
-        runtimeTargetEntityId(receiver) === undefined ||
-        this.dependencies.targetExists?.(receiver) === false
-      )
-        return step.parameters.alwaysNext !== false;
+  // 一次命中只选一次目标。切换接收者的属性、事件端口时仍使用该目标和同一份转伤信息。
+  #executeTarget(
+    step: DamageOperation,
+    target: RuntimeTargetRef,
+    operationContext: CombatOperationContext | undefined,
+    attackSnapshot: DamageCalculationSnapshot | undefined,
+  ): boolean {
+    const targetId = runtimeTargetEntityId(target);
+    const ports = this.dependencies;
+    if (targetId === undefined || ports.targetExists?.(target) === false)
+      return step.parameters.alwaysNext !== false;
+    if (ports.isTargetAlive?.(targetId) === false) return false;
+
+    let transfer: SharedDamageTransfer | undefined;
+    if (target.kind !== 'enemy' && target.kind !== 'operator' && targetId !== ports.targetId) {
+      transfer = ports.resolveSharedDamageTransfer?.(target);
+      if (transfer === undefined)
+        throw new Error('damage target requires a supported main-body damage route');
     }
-    const target =
-      step.kind === 'dealDamage' || step.kind === 'dealStagger'
-        ? this.#resolveDamageTarget(step, operationContext)
-        : undefined;
-    if ((step.kind === 'dealDamage' || step.kind === 'dealStagger') && target === undefined)
-      return false;
-    const targetId = target === undefined ? undefined : runtimeTargetEntityId(target);
-    // 部位沿用其主体的伤害端口，而不是执行器最初绑定的敌人。
-    // 保留输入中的部位身份，让后续 SharedDamage 仍负责一次主体结算及转伤。
-    const damageReceiverId =
-      target?.kind === 'abilityEntity'
-        ? (this.dependencies.resolveSharedDamageTransfer?.(target)?.mainBodyId ?? targetId)
-        : targetId;
-    if (
-      (step.kind === 'dealDamage' || step.kind === 'dealStagger') &&
-      this.dependencies.isTargetAlive?.(targetId ?? this.dependencies.targetId) === false
-    )
-      return false;
-    if (
-      (step.kind === 'dealDamage' || step.kind === 'dealStagger') &&
-      (target?.kind === 'operator' ||
-        target?.kind === 'enemy' ||
-        (target?.kind === 'abilityEntity' && damageReceiverId !== targetId)) &&
-      damageReceiverId !== undefined &&
-      damageReceiverId !== this.dependencies.targetId
-    ) {
-      const bound = this.dependencies.resolveTargetDependencies?.(
-        damageReceiverId,
-        this.dependencies,
-        step,
-      );
-      if (bound === undefined || bound.targetId !== damageReceiverId)
-        throw new Error(`damage target '${damageReceiverId}' has no matching damage ports`);
-      return new PlayerDamageOperationExecutor(bound).#executeTarget(step, operationContext);
-    }
-    const skillCastInfo = operationContext?.skillCastInfo ?? this.dependencies.skillCastInfo;
-    // 子技能宿主可被后续 CastSkill 再次调用，归属必须读取本次执行环境。
-    const castId =
-      skillCastInfo === undefined ? this.dependencies.castId : skillCastInfo.originCastId;
-    const skillType =
-      skillCastInfo === undefined ? this.dependencies.skillType : skillCastInfo.originSkillType;
-    const transfer =
-      step.kind === 'dealDamage' || step.kind === 'dealStagger'
-        ? this.#resolveTransfer(step, operationContext)
-        : undefined;
+    const receiverId = transfer?.mainBodyId ?? targetId;
+    if (receiverId === ports.targetId)
+      return this.#applyHit(step, operationContext, transfer, attackSnapshot);
+    const bound = ports.resolveTargetDependencies?.(receiverId, ports, step);
+    if (bound === undefined || bound.targetId !== receiverId)
+      throw new Error(`damage target '${receiverId}' has no matching damage ports`);
+    return new PlayerDamageOperationExecutor(bound).#applyHit(
+      step,
+      operationContext,
+      transfer,
+      attackSnapshot,
+    );
+  }
+
+  // 子技能宿主可被后续 CastSkill 复用。已有施放信息时，不能用宿主的旧字段补缺。
+  #origin(operation: CombatOperationContext | undefined) {
+    const skillCastInfo = operation?.skillCastInfo ?? this.dependencies.skillCastInfo;
+    return {
+      skillCastInfo,
+      castId: skillCastInfo === undefined ? this.dependencies.castId : skillCastInfo.originCastId,
+      skillType:
+        skillCastInfo === undefined ? this.dependencies.skillType : skillCastInfo.originSkillType,
+    };
+  }
+
+  #identifyHit(
+    step: DamageStep,
+    operation: CombatOperationContext | undefined,
+    context: PlayerDamageContext,
+    castId: string | undefined,
+  ) {
+    const { sourceId, targetId } = context;
+    const producedBy = operationProducer(operation, {
+      ownerId: sourceId,
+      actionId: this.dependencies.sourceActionId,
+    });
+    const marks = this.dependencies.resolveHitMarks?.(
+      producedBy,
+      sourceId,
+      targetId,
+      step.parameters.tags?.includes('canBreakWeakness') === true,
+    );
+    const hitId =
+      step.hitId ??
+      (castId === undefined || step.key === undefined ? undefined : deriveHitId(castId, step.key));
+    return { producedBy, marks, hitId };
+  }
+
+  #applyHit(
+    step: DamageOperation,
+    operationContext: CombatOperationContext | undefined,
+    transfer: SharedDamageTransfer | undefined,
+    attackSnapshot: DamageCalculationSnapshot | undefined,
+  ): boolean {
     if (step.kind === 'dealStagger') {
-      const value = this.#resolveActionValue(
-        step.parameters.value,
-        operationContext,
-        'dynamic stagger value',
-      );
-      const multiplier =
-        step.parameters.valueMultiplier === undefined
-          ? 1
-          : Math.fround(
-              this.#resolveActionValue(
-                step.parameters.valueMultiplier,
-                operationContext,
-                'dynamic stagger multiplier',
-              ),
-            );
-      this.#executePoise(step, value * multiplier, transfer?.poiseRatio);
+      this.#executePoise(step, operationContext, transfer?.poiseRatio);
       return true;
     }
-    if (step.kind !== 'dealDamage') {
-      return operationContext === undefined
-        ? this.dependencies.delegate.execute(step)
-        : this.dependencies.delegate.execute(step, operationContext);
-    }
+    const { skillCastInfo, skillType, castId } = this.#origin(operationContext);
+    const { damageType, tags = [], gameplayTags = [] } = step.parameters;
     const inheritedTransfer = resolveOperationPartTransferInfo(operationContext);
     const partTransferInfo =
       transfer === undefined
         ? inheritedTransfer
         : copyEnemyPartTransferInfo(inheritedTransfer, transfer.mainBodyId, transfer.partId);
-    // 动作前通知已经发布；实际命中在逐目标结算时记录。
+    // 动作前已发通知，此处才记录实际命中。
     if (operationContext?.skillExecution !== undefined)
       operationContext.skillExecution.hasOutputDamageBattle = true;
     this.dependencies.emitPreparationEvent('beforeCalculateDamage', {
       sourceId: this.dependencies.sourceOperatorId,
       partTransferInfo,
-      damageType: step.parameters.damageType,
-      tags: step.parameters.tags ?? [],
-      gameplayTags: step.kind === 'dealDamage' ? (step.parameters.gameplayTags ?? []) : [],
+      damageType,
+      tags,
+      gameplayTags,
     });
     const context = new PlayerDamageContext({
       partTransferInfo,
       sourceId: this.dependencies.sourceOperatorId,
       targetId: this.dependencies.targetId,
-      damageType: step.parameters.damageType,
+      damageType,
       targetHealthType: 'normal',
-      tags: step.parameters.tags ?? [],
-      gameplayTags: step.parameters.gameplayTags ?? [],
-      ...(skillCastInfo === undefined ? {} : { skillCastId: skillCastInfo.skillCastId }),
+      tags,
+      gameplayTags,
+      skillCastId: skillCastInfo?.skillCastId,
       skillCastInfo: skillCastInfo ?? null,
-      ...(this.dependencies.skillId === undefined ? {} : { skillId: this.dependencies.skillId }),
-      ...(skillType === undefined ? {} : { skillType }),
+      skillId: this.dependencies.skillId,
+      skillType,
       ports: {
-        captureAttributeSnapshots: () => this.dependencies.captureAttributeSnapshots(step),
+        captureAttributeSnapshots: this.#snapshotReader(step),
         applyModifiers: (timing, side, damageContext) =>
           this.dependencies.applyDamageModifiers(timing, side, damageContext),
         addInstantAttributeModifier: this.dependencies.addInstantAttributeModifier,
@@ -484,16 +534,13 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
               },
             }),
       };
-      const instantAttributeModifiers = step.parameters.instantAttributeModifiers ?? [];
-      for (const modifier of instantAttributeModifiers) {
+      for (const modifier of step.parameters.instantAttributeModifiers ?? []) {
         const value = this.#resolveActionValue(
           modifier.value,
           operationContext,
           `instant attribute ${modifier.attribute}`,
         );
-        const neutral =
-          modifier.slot === 'finalMultiplier' || modifier.slot === 'baseFinalMultiplier' ? 1 : 0;
-        if (value !== neutral)
+        if (value !== ATTRIBUTE_MODIFIER_IDENTITY[modifier.slot])
           context.appliedDamageModifiers.push({
             kind: 'attribute',
             ...directModifierSource,
@@ -511,48 +558,38 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
       }
       context.applyModifiers('beforeCalculation');
       const calculationAttackAttributes = context.attackerAttributes;
+      const fixedDamage = damageType === 'fixed';
       const attributeDetails: AppliedDamageModifier[] = [];
-      const recordAttribute = (side: DamageModifierSide, attribute: string) => {
+      const scaleAttributeDetails: AppliedDamageModifier[] = [];
+      const recordAttribute = (
+        side: DamageModifierSide,
+        attribute: string,
+        zone?: DamageScaleZone,
+      ) => {
         const snapshot =
           side === 'attacker' ? context.attackerAttributes : context.defenderAttributes;
-        appendAttributeDetails(attributeDetails, snapshot.modifierDetails, side, attribute);
-        appendAttributeDetails(attributeDetails, context.appliedDamageModifiers, side, attribute);
+        const list = zone === undefined ? attributeDetails : scaleAttributeDetails;
+        appendAttributeDetails(list, snapshot.modifierDetails, side, attribute, zone);
+        appendAttributeDetails(list, context.appliedDamageModifiers, side, attribute, zone);
       };
       const calculation = this.#resolveCalculationResult(
         step,
         context,
         operationContext,
         recordAttribute,
+        attackSnapshot,
       );
       context.setCalculationResult(calculation.value);
-      const scaleAttributeDetails: AppliedDamageModifier[] = [];
       injectDamageScaleAttributes(
         context.damageScales,
         {
-          damageType: step.parameters.damageType,
-          classifications: classifyDamageTags(step.parameters.tags),
+          damageType,
+          classifications: classifyDamageTags(tags),
           attacker: context.attackerAttributes,
           defender: context.defenderAttributes,
           defenderStaggered: this.dependencies.targetVitals.hasPoiseBrokenTag,
         },
-        (side, zone, attribute) => {
-          const snapshot =
-            side === 'attacker' ? context.attackerAttributes : context.defenderAttributes;
-          appendAttributeDetails(
-            scaleAttributeDetails,
-            snapshot.modifierDetails,
-            side,
-            attribute,
-            zone,
-          );
-          appendAttributeDetails(
-            scaleAttributeDetails,
-            context.appliedDamageModifiers,
-            side,
-            attribute,
-            zone,
-          );
-        },
+        fixedDamage ? undefined : (side, zone, attribute) => recordAttribute(side, attribute, zone),
       );
       for (const modifier of step.parameters.instantDamageScaleModifiers ?? []) {
         const addition = this.#resolveActionValue(
@@ -572,20 +609,16 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
       }
       const finalAttackValue = context.resolveFinalAttackValue();
       const runtimeSnapshot = this.dependencies.resolveNonRandomRuntimeSnapshot(step);
-      const reactionKind = reactionDamageKind(step.parameters.tags);
-      const fixedDamage = step.parameters.damageType === 'fixed';
-      const marks = this.dependencies.resolveHitMarks?.(
-        operationProducer(operationContext, {
-          ownerId: this.dependencies.sourceOperatorId,
-          actionId: this.dependencies.sourceActionId,
-        }),
-        this.dependencies.sourceOperatorId,
-        this.dependencies.targetId,
-        step.parameters.tags?.includes('canBreakWeakness') === true,
+      const reactionKind = reactionDamageKind(tags);
+      const { producedBy, marks, hitId } = this.#identifyHit(
+        step,
+        operationContext,
+        context,
+        castId,
       );
       const canCritical = !fixedDamage && this.dependencies.canCritical !== false;
       const criticalOverride = canCritical ? marks?.hitCriticalOverride : undefined;
-      const resolvedFormulaInput = resolvePlayerActiveDamageInput(
+      const formulaInput = resolvePlayerActiveDamageInput(
         {
           step,
           finalAttackValue,
@@ -595,75 +628,39 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
             ...runtimeSnapshot,
             // DamageEnums：Shatter 属于 IgniteDamageSet，不属于 PhysicalInfliction。
             appliesIgniteDamageMultiplier:
-              runtimeSnapshot.appliesIgniteDamageMultiplier || isIgniteDamage(step.parameters.tags),
+              runtimeSnapshot.appliesIgniteDamageMultiplier || isIgniteDamage(tags),
             appliesPhysicalInflictionDamageMultiplier:
               runtimeSnapshot.appliesPhysicalInflictionDamageMultiplier ||
-              isPhysicalInflictionDamage(step.parameters.tags),
+              isPhysicalInflictionDamage(tags),
             criticalSample:
               this.dependencies.randomMode !== 'expected' &&
               canCritical &&
               context.attackerAttributes.criticalRate > 0.00001
                 ? this.dependencies.criticalSamples.nextCriticalSample({
                     expectedSequenceId: this.dependencies.sourceOperatorId,
-                    ...(this.dependencies.castId === undefined
-                      ? {}
-                      : { castId: this.dependencies.castId }),
+                    ...(castId === undefined ? {} : { castId }),
                   })
                 : 0,
           },
         },
         recordAttribute,
       );
-      const formulaInput = canCritical
-        ? resolvedFormulaInput
-        : { ...resolvedFormulaInput, criticalRate: 0, criticalSample: 0 };
-      const formulaResult = calculatePlayerActiveDamage(
-        criticalOverride === undefined
-          ? formulaInput
-          : {
-              ...formulaInput,
-              criticalRate: criticalOverride ? 1 : 0,
-              criticalSample: criticalOverride ? 0 : 1,
-            },
-      );
-      // SharedDamage 先用主体属性完成公式，再乘部位倍率；不另外对部位计算一次公式。
-      const damageResult =
-        transfer === undefined
-          ? formulaResult
-          : {
-              ...formulaResult,
-              value: formulaResult.value * transfer.damageRatio,
-            };
-      const nonCriticalDamage = damageResult.value / damageResult.criticalMultiplier;
-      const criticalDamage =
-        nonCriticalDamage *
-        (1 + (fixedDamage ? 0 : context.attackerAttributes.criticalDamageIncrease));
-      const criticalExpectationMultiplier =
-        1 +
-        Math.min(Math.max(formulaInput.criticalRate, 0), 1) *
-          context.attackerAttributes.criticalDamageIncrease;
-      const expectedDamage = nonCriticalDamage * criticalExpectationMultiplier;
-      const appliedDamageResult =
-        this.dependencies.randomMode === 'expected' && criticalOverride === undefined
-          ? {
-              ...damageResult,
-              value: expectedDamage,
-              isCritical: false,
-              criticalMultiplier: criticalExpectationMultiplier,
-            }
-          : damageResult;
-      const triggersCriticalEffects =
-        criticalOverride === true ||
-        (criticalOverride !== false &&
-          canCritical &&
-          (this.dependencies.randomMode === 'expected' || damageResult.isCritical));
+      const {
+        result: damageResult,
+        nonCriticalDamage,
+        criticalDamage,
+        criticalExpectationMultiplier,
+        expectedDamage,
+        triggersCriticalEffects,
+      } = resolvePlayerDamageHit(formulaInput, {
+        canCritical,
+        criticalOverride,
+        expected: this.dependencies.randomMode === 'expected',
+        transferRatio: transfer?.damageRatio,
+      });
       const standardCalculation =
         step.parameters.calculation === undefined || step.parameters.calculation === 'standard';
       const damageScaleMultiplier = fixedDamage ? 1 : context.damageScales.getFinalValue();
-      const attackSnapshot =
-        step.parameters.takeAttackSnapshot === true
-          ? operationContext?.damageCalculationSnapshots?.get(step)
-          : undefined;
       const skillSettingFactor =
         standardCalculation && reactionKind !== undefined
           ? calculation.skillSettingFactor
@@ -708,44 +705,33 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         attackSnapshot === undefined
           ? (calculationAttackAttributes.attackDetail ?? this.dependencies.attackDetail)
           : (attackSnapshot.attackDetail ?? this.dependencies.attackDetail);
-      const hitId =
-        step.hitId ??
-        (castId === undefined || step.key === undefined
-          ? undefined
-          : deriveHitId(castId, step.key));
       executeHealthDamage({
         partTransferInfo,
         targetCanDie: this.dependencies.canTargetDie?.(this.dependencies.targetId),
         consumeFinisherEligibility: this.dependencies.consumeFinisherEligibility,
-        ...(multiplierCalculation === undefined
-          ? {}
-          : { skillMultiplierCalculation: multiplierCalculation }),
-        producedBy: operationProducer(operationContext, {
-          ownerId: this.dependencies.sourceOperatorId,
-          actionId: this.dependencies.sourceActionId,
-        }),
+        skillMultiplierCalculation: multiplierCalculation,
+        producedBy,
         appliedDamageModifiers: [
           ...(attackSnapshot?.attackModifiers ?? []),
           // 属性来源在公式实际读取阶段收集，不把完整属性快照当成本次生效加成。
           ...context.appliedDamageModifiers.filter(item => item.kind !== 'attribute'),
           ...attributeDetails,
-          ...(fixedDamage ? [] : scaleAttributeDetails),
+          ...scaleAttributeDetails,
         ].filter(item =>
           item.kind === 'damageScale'
             ? !fixedDamage && item.addition !== 0
             : item.kind === 'multiplyValue'
               ? item.multiplier !== 1
-              : item.value !==
-                (item.slot === 'finalMultiplier' || item.slot === 'baseFinalMultiplier' ? 1 : 0),
+              : item.value !== ATTRIBUTE_MODIFIER_IDENTITY[item.slot],
         ),
         skillCastInfo: skillCastInfo ?? null,
         executingSkillId: this.dependencies.executingSkillId,
         sourceId: this.dependencies.sourceOperatorId,
         targetId: this.dependencies.targetId,
-        damageType: step.parameters.damageType,
-        tags: step.parameters.tags ?? [],
-        gameplayTags: step.parameters.gameplayTags ?? [],
-        result: appliedDamageResult,
+        damageType,
+        tags,
+        gameplayTags,
+        result: damageResult,
         triggersCriticalEffects,
         detail: {
           ...(transfer === undefined ? {} : { damageTransferMultiplier: transfer.damageRatio }),
@@ -797,20 +783,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
             : {}),
           calculationMultiplier,
           damageScaleMultiplier,
-          ...Object.fromEntries(
-            DAMAGE_SCALE_ZONES.map(zone => [
-              `damageScale:${zone}`,
-              fixedDamage ? 1 : context.damageScales.getZoneValue(zone),
-            ]),
-          ),
-          ...Object.fromEntries(
-            DAMAGE_SCALE_ZONES.flatMap(zone =>
-              (['attacker', 'defender'] as const).map(side => [
-                `damageScale:${zone}:${side}`,
-                fixedDamage ? 1 : context.damageScales.getSideValue(side, zone),
-              ]),
-            ),
-          ),
+          ...damageScaleReceiptDetail(fixedDamage ? undefined : context.damageScales),
           canCritical,
           criticalRate: canCritical ? context.attackerAttributes.criticalRate : 0,
           criticalDamageIncrease: context.attackerAttributes.criticalDamageIncrease,
@@ -839,16 +812,14 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         target: this.dependencies.targetVitals,
         clock: this.dependencies.clock,
         receipt: this.dependencies.receipt,
-        ...(castId === undefined ? {} : { castId }),
-        ...(step.key === undefined ? {} : { stepKey: step.key }),
-        ...(hitId === undefined ? {} : { hitId }),
+        castId,
+        stepKey: step.key,
+        hitId,
         weaknessBreakStagger: marks?.weaknessBreakStagger,
         onWeaknessBreak: this.dependencies.emitWeaknessBreak,
         emitSourceEvent: this.dependencies.emitHealthSourceEvent,
         emitTargetEvent: this.dependencies.emitHealthTargetEvent,
-        ...(this.dependencies.absorbHealthDamage === undefined
-          ? {}
-          : { absorbDamage: this.dependencies.absorbHealthDamage }),
+        absorbDamage: this.dependencies.absorbHealthDamage,
       });
 
       // 原生主体 Apply 完成后、下一伤害单元前同步仍存活部位。使用公式最终值，
@@ -859,10 +830,10 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
           {
             sourceId: this.dependencies.sourceOperatorId,
             targetId: transfer.partId,
-            damageType: step.parameters.damageType,
-            tags: step.parameters.tags ?? [],
-            gameplayTags: step.parameters.gameplayTags ?? [],
-            result: appliedDamageResult,
+            damageType,
+            tags,
+            gameplayTags,
+            result: damageResult,
             skillCastInfo: skillCastInfo ?? null,
             executingSkillId: this.dependencies.executingSkillId,
           },
@@ -870,28 +841,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         );
       }
 
-      if (
-        step.parameters.stagger !== undefined &&
-        (!step.parameters.staggerOnlyWhenCasterControlled ||
-          (this.dependencies.isSourceControlled?.() ?? false))
-      ) {
-        const stagger = this.#resolveActionValue(
-          step.parameters.stagger,
-          operationContext,
-          'dynamic stagger value',
-        );
-        const staggerMultiplier =
-          step.parameters.staggerMultiplier === undefined
-            ? 1
-            : Math.fround(
-                this.#resolveActionValue(
-                  step.parameters.staggerMultiplier,
-                  operationContext,
-                  'dynamic stagger multiplier',
-                ),
-              );
-        this.#executePoise(step, stagger * staggerMultiplier, transfer?.poiseRatio);
-      }
+      this.#executePoise(step, operationContext, transfer?.poiseRatio);
       return true;
     } finally {
       context.dispose();
@@ -905,13 +855,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
     const ports = this.dependencies.lifeDrain;
     if (ports === undefined || operationContext === undefined)
       throw new Error('life-drain damage requires entity and action context ports');
-    if (
-      step.parameters.takeAttackSnapshot ||
-      step.parameters.calculation === 'breakingAttack' ||
-      step.parameters.stagger !== undefined ||
-      (step.parameters.instantAttributeModifiers?.length ?? 0) > 0 ||
-      (step.parameters.instantDamageScaleModifiers?.length ?? 0) > 0
-    )
+    if (!supportsLifeDrainCalculation(step.parameters))
       throw new Error('unsupported life-drain calculation or processors');
     const sourceId =
       step.parameters.attacker === 'actionOwner'
@@ -927,11 +871,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
           ? { kind: 'inputTarget' as const }
           : { kind: 'fixed' as const, target: 'enemy' as const };
     const targets = this.#queryTargets(query, operationContext);
-    const skillCastInfo = operationContext.skillCastInfo ?? this.dependencies.skillCastInfo;
-    const castId =
-      skillCastInfo === undefined ? this.dependencies.castId : skillCastInfo.originCastId;
-    const skillType =
-      skillCastInfo === undefined ? this.dependencies.skillType : skillCastInfo.originSkillType;
+    const { skillCastInfo, skillType, castId } = this.#origin(operationContext);
     this.#emitBeforeDamageAction(step, operationContext, ports.emitPreparationEvent, sourceId);
     let succeeded = false;
     for (const target of targets) {
@@ -964,6 +904,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         context,
         operationContext,
         () => {},
+        undefined,
         attribute =>
           ports.readAttribute(
             step.parameters.calculation === 'attribute' &&
@@ -979,21 +920,15 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
       );
       if (operationContext.skillExecution !== undefined)
         operationContext.skillExecution.hasOutputDamageBattle = true;
-      const marks = this.dependencies.resolveHitMarks?.(
-        operationProducer(operationContext, {
-          ownerId: sourceId,
-          actionId: this.dependencies.sourceActionId,
-        }),
-        sourceId,
-        targetId,
-        step.parameters.tags?.includes('canBreakWeakness') === true,
+      const { producedBy, marks, hitId } = this.#identifyHit(
+        step,
+        operationContext,
+        context,
+        castId,
       );
       executeHealthDamage({
         targetCanDie: this.dependencies.canTargetDie?.(targetId),
-        producedBy: operationProducer(operationContext, {
-          ownerId: sourceId,
-          actionId: this.dependencies.sourceActionId,
-        }),
+        producedBy,
         sourceId,
         targetId,
         damageType: 'lifeDrain',
@@ -1007,11 +942,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
         receipt: this.dependencies.receipt,
         stepKey: step.key,
         castId,
-        hitId:
-          step.hitId ??
-          (castId === undefined || step.key === undefined
-            ? undefined
-            : deriveHitId(castId, step.key)),
+        hitId,
         detail: {
           ...operationContext.executingBuff,
           sourceActionId: this.dependencies.sourceActionId,
@@ -1041,6 +972,7 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
     context: PlayerDamageContext,
     operationContext: CombatOperationContext | undefined,
     recordAttribute: (side: DamageModifierSide, attribute: string) => void,
+    snapshot: DamageCalculationSnapshot | undefined,
     readRawAttribute?: (attribute: string) => number,
   ): {
     readonly value: number;
@@ -1070,7 +1002,6 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
       return { value: value * scale };
     }
     if (step.parameters.takeAttackSnapshot === true) {
-      const snapshot = operationContext?.damageCalculationSnapshots?.get(step);
       if (snapshot === undefined) throw new Error('attack snapshot was not prepared');
       return {
         value: snapshot.baseValue,
@@ -1154,22 +1085,8 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
     return targets;
   }
 
-  #resolveTransfer(
-    step: PoiseStep,
-    context: CombatOperationContext | undefined,
-  ): SharedDamageTransfer | undefined {
-    const target = this.#resolveDamageTarget(step, context);
-    if (target === undefined) return undefined;
-    if (runtimeTargetEntityId(target) === this.dependencies.targetId) return undefined;
-    if (target.kind === 'enemy') return undefined;
-    const transfer = this.dependencies.resolveSharedDamageTransfer?.(target);
-    if (transfer === undefined || transfer.mainBodyId !== this.dependencies.targetId)
-      throw new Error('damage target requires a supported main-body damage route');
-    return transfer;
-  }
-
   #resolveDamageTarget(
-    step: PoiseStep,
+    step: DamageOperation,
     context: CombatOperationContext | undefined,
   ): RuntimeTargetRef | undefined {
     if (step.parameters.target === 'enemy') {
@@ -1190,7 +1107,29 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
     return target;
   }
 
-  #executePoise(step: PoiseStep, calculationValue: number, transferRatio?: number): void {
+  #executePoise(
+    step: DamageOperation,
+    context: CombatOperationContext | undefined,
+    transferRatio?: number,
+  ): void {
+    const value = step.kind === 'dealStagger' ? step.parameters.value : step.parameters.stagger;
+    if (value === undefined) return;
+    if (
+      step.kind === 'dealDamage' &&
+      step.parameters.staggerOnlyWhenCasterControlled &&
+      !this.dependencies.isSourceControlled?.()
+    )
+      return;
+    const scale =
+      step.kind === 'dealStagger'
+        ? step.parameters.valueMultiplier
+        : step.parameters.staggerMultiplier;
+    const amount = this.#resolveActionValue(value, context, 'dynamic stagger value');
+    const calculationValue =
+      scale === undefined
+        ? amount
+        : amount *
+          Math.fround(this.#resolveActionValue(scale, context, 'dynamic stagger multiplier'));
     const multipliers = this.dependencies.resolvePoiseMultipliers(step);
     const poiseContext = new PoiseCalculationContext(
       this.dependencies.sourceOperatorId,
@@ -1230,16 +1169,6 @@ export class PlayerDamageOperationExecutor implements CombatOperationExecutor {
     if (operationContext === undefined)
       throw new Error(`${missingContextMessage} requires an action blackboard`);
     return resolveActionValueOperand(value, operationContext.blackboard);
-  }
-
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return context === undefined
-      ? this.dependencies.delegate.evaluate(condition)
-      : this.dependencies.delegate.evaluate(condition, context);
   }
 }
 

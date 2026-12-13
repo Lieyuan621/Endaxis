@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { CombatReceiptCollector } from './combatReceipt';
-import { restoreCombatReceiptView } from './combatReceiptHistory';
+import { createReceiptPrefixLookup, restoreCombatReceiptView } from './combatReceiptHistory';
 
 it('freezes nested skill multiplier provenance at the receipt boundary', () => {
   const collector = new CombatReceiptCollector();
@@ -33,6 +33,10 @@ it('preserves frozen direct bonus results through structured clone and restore',
     side: 'attacker' as const,
     zone: 'normal' as const,
     addition: 0.2,
+    panelSource: {
+      kind: 'equipment' as const,
+      contribution: { kind: 'gearSet' as const, slug: 'first' },
+    },
   };
   collector.record({
     event: 'DamageApplied',
@@ -41,10 +45,17 @@ it('preserves frozen direct bonus results through structured clone and restore',
     appliedDamageModifiers: [item],
   });
   item.addition = 0.9;
+  item.panelSource.contribution.slug = 'changed';
   const saved = collector.history.snapshot();
   expect(saved.get(0)?.appliedDamageModifiers?.[0]).toMatchObject({ addition: 0.2 });
   expect(Object.isFrozen(saved.get(0)?.appliedDamageModifiers?.[0])).toBe(true);
-  const restored = restoreCombatReceiptView(structuredClone(saved.toArray()));
+  const wire = structuredClone(saved.toArray());
+  const restored = restoreCombatReceiptView(wire, 'take');
+  expect(restored.toArray()).toBe(wire);
+  expect(restored.get(0)?.appliedDamageModifiers?.[0]?.panelSource).toMatchObject({
+    contribution: { slug: 'first' },
+  });
+  expect(Object.isFrozen(wire[0]!.appliedDamageModifiers![0]!.panelSource)).toBe(true);
   expect(restored.get(0)?.appliedDamageModifiers?.[0]).toMatchObject({ addition: 0.2 });
   expect(Object.isFrozen(restored.get(0)?.appliedDamageModifiers?.[0])).toBe(true);
 });
@@ -60,7 +71,10 @@ it('写入冻结事实，父分支继续追加不改变固定视图，分叉共�
   expect(Reflect.set(saved.get(0)!, 'event', 'changed')).toBe(false);
   const a = new CombatReceiptCollector(saved),
     b = new CombatReceiptCollector(saved);
-  parent.record({ event: 'parent', frame: 1, time: 1 / 30 });
+  const owned = { value: 3 };
+  parent.record({ event: 'parent', frame: 1, time: 1 / 30, data: owned }, 'take');
+  expect(parent.entries[1]!.data).toBe(owned);
+  expect(Reflect.set(owned, 'value', 4)).toBe(false);
   a.record({ event: 'a', frame: 1, time: 1 / 30 });
   b.record({ event: 'b', frame: 1, time: 1 / 30 });
   expect(saved.length).toBe(1);
@@ -72,6 +86,9 @@ it('写入冻结事实，父分支继续追加不改变固定视图，分叉共�
     'parent',
   ]);
   expect(a.entries[1]!.sequence).toBe(b.entries[1]!.sequence);
+  const sharedPrefix = createReceiptPrefixLookup(a.history.snapshot());
+  expect(sharedPrefix(b.history.snapshot())).toBe(1);
+  expect(sharedPrefix(restoreCombatReceiptView(a.entries))).toBe(0);
   expect(saved.toArray()).toBe(saved.toArray());
 });
 
@@ -106,6 +123,8 @@ it('从纯数据边界重建固定历史并拒绝序号缺口', () => {
   const entry = { sequence: 0, frame: 3, time: 0.1, event: 'fact', data: { value: 7 } };
   const view = restoreCombatReceiptView([entry]);
   expect(view.get(0)).toEqual(entry);
+  entry.data.value = 9;
+  expect(view.get(0)?.data?.value).toBe(7);
   expect(view.toArray()).toBe(view.toArray());
   expect(Object.isFrozen(view.get(0))).toBe(true);
   expect(() => restoreCombatReceiptView([{ ...entry, sequence: 1 }])).toThrow(

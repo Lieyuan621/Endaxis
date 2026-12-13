@@ -4,6 +4,10 @@ import { parseOperatorBuildPresets } from '../application/editor/operatorBuildPr
 
 const STORAGE_KEY = 'endaxis.operator-build-presets';
 
+export function isOperatorPresetChange(event: StorageEvent): boolean {
+  return event.key === null || event.key === STORAGE_KEY;
+}
+
 export function loadOperatorBuildPresets(): OperatorBuildPreset[] {
   const text = localStorage.getItem(STORAGE_KEY);
   if (text === null) return [];

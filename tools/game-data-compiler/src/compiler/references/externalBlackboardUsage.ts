@@ -98,7 +98,8 @@ export function inspectExternalBlackboardUsage(
 
 /** 外部 Buff 读取按变量键保守汇总；不以 ID/标签过滤排除潜在宿主。 */
 export function collectExternalBuffBlackboardReads(
-  resources: Iterable<{ readonly value: unknown; readonly sourcePath: string }>,
+  resource: unknown,
+  path: string,
 ): ReadonlySet<string> {
   const keys = new Set<string>();
   const visit = (value: unknown, sourcePath: string): void => {
@@ -117,8 +118,12 @@ export function collectExternalBuffBlackboardReads(
       // 使用正式来源解析器，新增字段或动态键不能静默变成“没有读取”。
       keys.add(parseBuffBlackboardReadActionSource(record, sourcePath).desiredKey);
     }
-    for (const [field, child] of Object.entries(record)) visit(child, `${sourcePath}.${field}`);
+    for (const field in record) {
+      const child = record[field];
+      if (child && typeof child === 'object' && Object.hasOwn(record, field))
+        visit(child, `${sourcePath}.${field}`);
+    }
   };
-  for (const resource of resources) visit(resource.value, resource.sourcePath);
+  visit(resource, path);
   return keys;
 }

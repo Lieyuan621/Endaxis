@@ -1,7 +1,8 @@
 /** 复用原生八槽公式及修正器注册规则；算法不持有属性状态。 */
-import type {
-  AttributeModifierTiming,
-  AttributeModifierValues,
+import {
+  ATTRIBUTE_MODIFIER_SLOTS,
+  type AttributeModifierTiming,
+  type AttributeModifierValues,
 } from '../../../../packages/game-data-contract/src/modifiers.ts';
 import {
   ATTRIBUTE_MODIFIER_SOURCES,
@@ -19,8 +20,9 @@ export function createCombatAttributeModifier<Key extends string>(
   source: AttributeModifierSource,
   timing: AttributeModifierTiming,
 ): CombatAttributeModifier<Key> {
-  for (const [name, value] of Object.entries(values)) {
-    if (!Number.isFinite(value)) throw new TypeError(`attribute modifier ${name} must be finite`);
+  for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
+    if (!Number.isFinite(values[slot]))
+      throw new TypeError(`attribute modifier ${slot} must be finite`);
   }
   return { attribute, values, source, timing };
 }
@@ -96,8 +98,10 @@ export function cloneCombatAttributes<Key extends string>(
   for (const [key, value] of source.rawValues) target.rawValues.set(key, value);
   target.definitions.clear();
   for (const [key, definition] of source.definitions) target.definitions.set(key, definition);
-  target.modifiers.length = 0;
-  for (const modifier of source.modifiers) target.modifiers.push(modifier);
+  target.modifiersByAttribute.clear();
+  for (const [key, modifiers] of source.modifiersByAttribute)
+    target.modifiersByAttribute.set(key, [...modifiers]);
+  target.instantModifiers = source.instantModifiers && new Set(source.instantModifiers);
 }
 
 export function readCombatAttribute<Key extends string>(
@@ -113,14 +117,10 @@ export function readCombatAttribute<Key extends string>(
     if (additionalCount > 0) throw new Error(`attribute '${attribute}' is not defined`);
     return 0;
   }
+  const modifiers = state.modifiersByAttribute.get(attribute);
   const definition = state.definitions.get(attribute);
   if (definition === undefined) {
-    if (
-      additionalCount > 0 ||
-      state.modifiers.some(
-        modifier => modifier.attribute === attribute && (modifier.source & filter) !== 0,
-      )
-    ) {
+    if (additionalCount > 0 || modifiers?.some(modifier => (modifier.source & filter) !== 0)) {
       throw new Error(`attribute '${attribute}' requires explicit native bounds`);
     }
     return rawValue;
@@ -135,12 +135,12 @@ export function readCombatAttribute<Key extends string>(
     multiplier = 0,
     finalAddition = 0,
     finalMultiplier = 1;
-  const registeredCount = state.modifiers.length;
+  const registeredCount = modifiers?.length ?? 0;
   for (let index = 0; index < registeredCount + additionalCount; index++) {
     let values: AttributeModifierValues;
     if (index < registeredCount) {
-      const modifier = state.modifiers[index]!;
-      if (modifier.attribute !== attribute || (modifier.source & filter) === 0) continue;
+      const modifier = modifiers![index]!;
+      if ((modifier.source & filter) === 0) continue;
       values = modifier.values;
     } else values = additionalValues![index - registeredCount]!;
     baseAddition += values.baseAddition;
@@ -177,27 +177,26 @@ export function addCombatAttributeModifier<Key extends string>(
   if (!state.definitions.has(modifier.attribute)) {
     throw new Error(`attribute '${modifier.attribute}' requires explicit native bounds`);
   }
-  if (!state.modifiers.includes(modifier)) state.modifiers.push(modifier);
+  const bucket = state.modifiersByAttribute.get(modifier.attribute);
+  if (!bucket) state.modifiersByAttribute.set(modifier.attribute, [modifier]);
+  else if (!bucket.includes(modifier)) bucket.push(modifier);
+  if (modifier.source === ATTRIBUTE_MODIFIER_SOURCES.instant)
+    (state.instantModifiers ??= new Set()).add(modifier);
 }
 
 export function removeCombatAttributeModifier<Key extends string>(
   state: CombatAttributeState<Key>,
   modifier: CombatAttributeModifier<Key>,
 ): boolean {
-  const index = state.modifiers.indexOf(modifier);
+  const bucket = state.modifiersByAttribute.get(modifier.attribute);
+  if (!bucket) return false;
+  const index = bucket.indexOf(modifier);
   if (index < 0) return false;
-  state.modifiers.splice(index, 1);
+  bucket.splice(index, 1);
+  if (!bucket.length) state.modifiersByAttribute.delete(modifier.attribute);
+  if (modifier.source === ATTRIBUTE_MODIFIER_SOURCES.instant)
+    state.instantModifiers?.delete(modifier);
   return true;
-}
-
-export function clearInstantAttributeModifiers<Key extends string>(
-  state: CombatAttributeState<Key>,
-): void {
-  for (let index = state.modifiers.length - 1; index >= 0; index -= 1) {
-    if (state.modifiers[index]!.source === ATTRIBUTE_MODIFIER_SOURCES.instant) {
-      state.modifiers.splice(index, 1);
-    }
-  }
 }
 
 function clamp(value: number, definition: CombatAttributeDefinition): number {

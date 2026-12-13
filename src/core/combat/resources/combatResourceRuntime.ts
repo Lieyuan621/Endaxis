@@ -5,7 +5,7 @@
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
 import { COMBAT_FRAME_INTERVAL, type CombatClock } from '../time/combatClock';
 import type { CombatResources } from './combatResources';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 
 /** 每帧推进一次战斗内共享技力自然恢复。 */
 export class CombatResourceRuntime implements FrameRuntime {

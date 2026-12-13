@@ -1,4 +1,3 @@
-import type { RuntimeTargetRef } from '../../../game-data/logicalAbilityEntity';
 /**
  * 建立投射物纯数据目录，并在回调宿主和对象 reset 处理函数齐备后提交关系。
  *
@@ -11,21 +10,21 @@ import {
   logicalAbilityEntityRuntimeId,
   runtimeTargetEntityId,
 } from '../../../game-data/logicalAbilityEntity';
-import type { ProjectileCallbackPrograms } from '../../abilities/projectileCallbackPrograms';
+import type { CallbackSkillPrograms } from '../../abilities/callbackSkillPrograms';
 import {
   bindProjectileCallbackLifecycle,
+  type ProjectileHitQueries,
   restoreProjectileCallback,
 } from '../../abilities/projectileCallbackRuntime';
 import {
   ProjectileLifecycleRuntime,
   type ProjectileBuffLifecycle,
 } from '../../abilities/projectileLifecycleRuntime';
-import type { BuffApplicationHandle } from '../../buffs/combatBuffs';
+import { createRestoredBuffResolver } from './combatBuffRestoration';
 import type {
   CombatOperationExecutor,
   ProjectileRuntimeDependencies,
 } from '../../skills/skillRuntime';
-import type { BuffReference } from '../../state/foundationState';
 import type { ProjectileCallbackState } from '../../state/instanceState';
 import { COMBAT_FRAME_INTERVAL } from '../../time/combatClock';
 import type { RestoredCombatAbilityEntityDirectory } from './combatRuntimeAbilityEntityRestoration';
@@ -41,7 +40,7 @@ export interface ProjectileCallbackRestoreBindings {
 export function createRestoredCombatProjectileDirectory(options: {
   readonly preparation: CombatRuntimeRestorePreparation;
   readonly foundation: RestoredCombatRuntimeFoundation;
-  readonly callbackPrograms: ProjectileCallbackPrograms;
+  readonly callbackPrograms: CallbackSkillPrograms;
   readonly buffLifecycle?: ProjectileBuffLifecycle;
 }): ProjectileLifecycleRuntime {
   for (const [instanceId, state] of options.preparation.graph.instances.projectiles.instances) {
@@ -64,17 +63,7 @@ export function createRestoredCombatProjectileDirectory(options: {
 }
 
 export function bindRestoredCombatProjectileRelations(options: {
-  readonly canHit?: (target: RuntimeTargetRef) => boolean;
-  readonly resolveHitTargets?: NonNullable<
-    Parameters<typeof bindProjectileCallbackLifecycle>[2]
-  >['resolveTargets'];
-  readonly hitTargetExists?: NonNullable<
-    Parameters<typeof bindProjectileCallbackLifecycle>[2]
-  >['targetExists'];
-  readonly matchesHitTags?: NonNullable<
-    Parameters<typeof bindProjectileCallbackLifecycle>[2]
-  >['matchesTags'];
-
+  readonly hitQueries?: ProjectileHitQueries;
   readonly projectiles: ProjectileLifecycleRuntime;
   readonly foundation: RestoredCombatRuntimeFoundation;
   readonly entities: RestoredCombatAbilityEntityDirectory;
@@ -85,8 +74,7 @@ export function bindRestoredCombatProjectileRelations(options: {
   }) => ProjectileCallbackRestoreBindings;
 }): void {
   if (options.projectiles.runtimeState.instances.size === 0) return;
-  const resolveAttachedBuff = (reference: BuffReference): BuffApplicationHandle | undefined =>
-    options.entities.targets.get(reference.ownerId)?.resolveHandle?.(reference);
+  const resolveAttachedBuff = createRestoredBuffResolver(options.entities.targets);
   options.projectiles.bindRestoredRelations({
     resolveHost: instanceId => {
       const resolveTickDeltaSeconds = () =>
@@ -116,17 +104,8 @@ export function bindRestoredCombatProjectileRelations(options: {
         ...bindProjectileCallbackLifecycle(
           callbacks,
           resolveTickDeltaSeconds,
-          state.hitTargets === undefined
-            ? undefined
-            : {
-                state: state.hitTargets,
-                kind: state.schedule.definition.callbacks.find(entry => entry.event === 'hit')
-                  ?.hitKind,
-                resolveTargets: options.resolveHitTargets,
-                targetExists: options.hitTargetExists,
-                matchesTags: options.matchesHitTags,
-                canHit: options.canHit,
-              },
+          state.hitTargets,
+          options.hitQueries,
         ),
         released: () =>
           options.foundation.shared.timeDilation?.releaseInheritedEntityScale(

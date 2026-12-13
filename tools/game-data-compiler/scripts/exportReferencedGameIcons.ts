@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { runConcurrent } from './downloadGameDataSources.ts';
 import { AkedbSnapshot, DEFAULT_CDN, isMissingResource } from './gameDataProviders.ts';
 import { loadLocalImageSources } from './localImageSources.ts';
+import { GAME_IMAGE_DIRECTORIES } from '../../../src/core/game-data/imageCatalog.ts';
 import { readGameIconReferences } from '../src/compiler/publication/gameIconReferences.ts';
 import { requireRecord, requireNonEmptyString } from '../src/source/primitives.ts';
 
@@ -666,15 +667,7 @@ async function pruneUnreferencedAssets(
   outputRoot: string,
 ): Promise<readonly string[]> {
   const retained = new Set(references.map(reference => reference.publicPath.toLowerCase()));
-  const managedRoots = [
-    'icons',
-    'operators',
-    'weapons',
-    'equipment',
-    'consumables',
-    'enemies',
-    'contingency_contract',
-  ].map(name => path.join(outputRoot, name));
+  const managedRoots = GAME_IMAGE_DIRECTORIES.map(name => path.join(outputRoot, name));
   const files = (await Promise.all(managedRoots.map(listFiles))).flat();
   const removed: string[] = [];
   for (const filePath of files) {

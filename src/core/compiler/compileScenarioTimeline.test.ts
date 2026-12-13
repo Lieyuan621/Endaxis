@@ -1,3 +1,4 @@
+import { createTestTrack } from '../project/fixtures/track';
 import { skillFixture } from '../../test/skillFixture';
 import type { AbilityEntityDefinition } from '../../../packages/game-data-contract/src/skills.ts';
 import type { OperatorPassiveSkillDefinition } from '../../../packages/game-data-contract/src/operators.ts';
@@ -54,22 +55,7 @@ it('展示组重命名、重排不改变技能养成、费用或原生连携条�
 function createScenario(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario:1', '佩丽卡编译样本');
 
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug);
   return scenario;
 }
 

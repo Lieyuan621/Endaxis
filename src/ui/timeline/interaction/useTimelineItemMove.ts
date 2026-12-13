@@ -1,3 +1,4 @@
+import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { nextTick, onScopeDispose, shallowRef, type Ref } from 'vue';
 import type { ScenarioDocument } from '../../../core/project/schema';
 import type { InteractionSession } from '../../interaction/interactionSession';
@@ -13,7 +14,6 @@ import { projectTimelineEdgeAutoScrollDelta } from './timelineEdgeAutoScroll';
 import { snapTimelineFrame } from './timelineSnap';
 
 interface MoveGesture {
-  readonly pointerId: number;
   readonly pointerKey: string;
   readonly baseScenario: ScenarioDocument;
   readonly plan: TimelineMovePlan;
@@ -39,7 +39,6 @@ interface Options {
   readonly headerWidth: number;
   readonly rulerHeight: number;
   readonly verticalAutoScroll: () => boolean;
-  readonly simulationService: { beginInteractiveSession(): void; endInteractiveSession(): void };
   readonly commit: (name: string, command: (s: ScenarioDocument) => ScenarioDocument) => boolean;
   readonly simulate: () => Promise<boolean>;
   readonly blocked: () => void;
@@ -50,19 +49,19 @@ interface Options {
 /** 所有可编辑对象共用一次指针会话、整体预览和一次历史提交。 */
 export function useTimelineItemMove(options: Options) {
   const gesture = shallowRef<MoveGesture | null>(null);
-  let cleanup: (() => void) | null = null;
+  const drag = usePointerDrag('timeline-item-move', options.interactionSession);
   let animation: number | null = null;
   let suppressedClick: string | null = null;
 
   function cancel() {
     const current = gesture.value;
     gesture.value = null;
-    cleanup?.();
+    drag.cancel();
     if (current && !current.committed) options.scenario.value = current.baseScenario;
   }
   function discard() {
     gesture.value = null;
-    cleanup?.();
+    drag.cancel();
     suppressedClick = null;
   }
   function update(x: number, y: number) {
@@ -81,13 +80,10 @@ export function useTimelineItemMove(options: Options) {
       current.anchorFrame + current.plan.maximumDelta,
       current.anchorFrame + current.plan.minimumDelta,
     );
-    const delta = options.resolveDelta?.(current.plan, frame - current.anchorFrame);
-    if (delta === null) return;
-    const result = moveTimelineItems(
-      current.baseScenario,
-      current.plan,
-      delta ?? frame - current.anchorFrame,
-    );
+    const requested = frame - current.anchorFrame;
+    const delta = options.resolveDelta ? options.resolveDelta(current.plan, requested) : requested;
+    if (delta === null || (current.dragStarted && delta === current.delta)) return;
+    const result = moveTimelineItems(current.baseScenario, current.plan, delta);
     gesture.value = { ...current, delta: result.delta, dragStarted: true };
     if (result.delta !== current.delta) options.scenario.value = result.scenario;
   }
@@ -120,11 +116,10 @@ export function useTimelineItemMove(options: Options) {
     if (delta.x || delta.y) animation = requestAnimationFrame(scroll);
   }
   async function finish(event: PointerEvent) {
-    if (gesture.value?.pointerId !== event.pointerId) return;
+    if (!gesture.value) return;
     update(event.clientX, event.clientY);
     const current = gesture.value!;
     const final = options.scenario.value;
-    cleanup?.();
     if (!current.dragStarted) {
       gesture.value = null;
       return;
@@ -169,11 +164,34 @@ export function useTimelineItemMove(options: Options) {
       return;
     }
     const anchor = options.items.value.get(item.moveAnchor)!;
-    const lease = options.interactionSession.tryStart('timeline-item-move', cancel);
-    if (!lease) return;
     const viewport = options.viewport.value;
+    const onCaptureLost = (lost: PointerEvent) => {
+      // 忽略触屏从技能块转交给视口时，由技能块冒泡的捕获丢失。
+      if (lost.target === viewport && lost.pointerId === event.pointerId) drag.cancel();
+    };
+    const move = (next: PointerEvent) => {
+      update(next.clientX, next.clientY);
+      if (!gesture.value?.dragStarted) return;
+      if (!viewport?.hasPointerCapture(event.pointerId))
+        viewport?.setPointerCapture(event.pointerId);
+      if (animation === null) animation = requestAnimationFrame(scroll);
+    };
+    const end = (release?: PointerEvent) => {
+      viewport?.removeEventListener('lostpointercapture', onCaptureLost);
+      if (viewport?.hasPointerCapture(event.pointerId))
+        viewport.releasePointerCapture(event.pointerId);
+      if (animation !== null) cancelAnimationFrame(animation);
+      animation = null;
+      if (!release) return cancel();
+      const ending = gesture.value;
+      void finish(release).catch(error => {
+        if (gesture.value === ending) cancel();
+        console.error(error);
+      });
+    };
+    if (!drag.begin(event, move, end)) return;
+    viewport?.addEventListener('lostpointercapture', onCaptureLost);
     gesture.value = {
-      pointerId: event.pointerId,
       pointerKey: key,
       baseScenario: options.scenario.value,
       plan,
@@ -187,58 +205,6 @@ export function useTimelineItemMove(options: Options) {
       dragStarted: false,
       committed: false,
     };
-    options.simulationService.beginInteractiveSession();
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerId !== event.pointerId) return;
-      if ((e.buttons & 1) === 0) {
-        cancel();
-        return;
-      }
-      try {
-        update(e.clientX, e.clientY);
-        if (gesture.value?.dragStarted) {
-          if (!viewport?.hasPointerCapture(event.pointerId))
-            viewport?.setPointerCapture(event.pointerId);
-          if (animation === null) animation = requestAnimationFrame(scroll);
-        }
-      } catch (error) {
-        cancel();
-        throw error;
-      }
-    };
-    const onFinish = (e: PointerEvent) => {
-      if (e.pointerId !== event.pointerId) return;
-      const ending = gesture.value;
-      void finish(e).catch(error => {
-        if (gesture.value === ending) cancel();
-        console.error(error);
-      });
-    };
-    const onCancel = (e: PointerEvent) => {
-      // 触屏按下时技能块拥有隐式捕获。转交给视口会让块的
-      // lostpointercapture 冒泡到视口，不能误判为视口自身丢失捕获。
-      if (e.type === 'lostpointercapture' && e.target !== viewport) return;
-      if (e.pointerId === event.pointerId) cancel();
-    };
-    cleanup = () => {
-      cleanup = null;
-      options.simulationService.endInteractiveSession();
-      lease.release();
-      window.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('pointerup', onFinish, true);
-      window.removeEventListener('pointercancel', onCancel, true);
-      window.removeEventListener('blur', cancel);
-      viewport?.removeEventListener('lostpointercapture', onCancel);
-      if (viewport?.hasPointerCapture(event.pointerId))
-        viewport.releasePointerCapture(event.pointerId);
-      if (animation !== null) cancelAnimationFrame(animation);
-      animation = null;
-    };
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('pointerup', onFinish, true);
-    window.addEventListener('pointercancel', onCancel, true);
-    window.addEventListener('blur', cancel);
-    viewport?.addEventListener('lostpointercapture', onCancel);
   }
   function consumeClick(key: string) {
     if (suppressedClick !== key) return false;

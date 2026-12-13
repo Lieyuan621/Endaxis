@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaInput, EaSelect } from '@/design-system';
-import { imageCatalog, resolveImage } from '../imageResources';
+import { imageChoices, resolveImage } from '../imageResources';
 
 const props = defineProps<{
   value: unknown;
@@ -17,14 +17,16 @@ const query = ref('');
 const category = ref('');
 const shown = ref(60);
 const selected = computed(() => resolveImage(props.value));
-const categories = [...new Set(imageCatalog.map(item => item.category))];
-const matches = computed(() =>
-  imageCatalog.filter(
+const catalog = computed(imageChoices);
+const categories = computed(() => [...new Set(catalog.value.map(item => item.category))]);
+const matches = computed(() => {
+  const text = query.value.trim().toLowerCase();
+  return catalog.value.filter(
     item =>
       (!category.value || item.category === category.value) &&
-      item.ref.toLowerCase().includes(query.value.trim().toLowerCase()),
-  ),
-);
+      item.ref.toLowerCase().includes(text),
+  );
+});
 function choose(id: string | undefined) {
   if (props.readonly || (id === undefined ? !props.optional : !resolveImage(id))) return;
   emit('change', id);

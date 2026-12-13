@@ -1,13 +1,12 @@
 import {
   requireArray,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireRecord,
 } from './primitives.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-
-const META = ['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex'];
 
 export interface SkillSettingReadItemSource {
   readonly dataKey: string;
@@ -26,8 +25,7 @@ export function parseSkillSettingReadActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): SkillSettingReadActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...META, 'dataList']), path);
+  const action = requireActionRecord(value, ['dataList'], path);
   return {
     kind: 'readSkillSettingData',
     items: requireArray(action.dataList, `${path}.dataList`).map((value, index) => {

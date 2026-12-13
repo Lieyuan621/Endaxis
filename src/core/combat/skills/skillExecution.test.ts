@@ -1,19 +1,9 @@
 /** 技能、调度及动作进度共同恢复，覆盖延迟扣费、自然结束及继承施法的开始状态。 */
 import { describe, expect, it } from 'vitest';
-import {
-  endActionSequence,
-  executeActionSequence,
-  resetActionSequence,
-  tickActionSequence,
-  type ActionSequenceExecutionHost,
-} from '../actions/actionSequenceExecution';
+import { actionSequenceProbe } from '../../../test/actionSequenceProbe';
 import { createStateTestSession } from '../../../test/stateTestSession';
 import { createSkillExecutionState } from '../state/abilityState';
-import {
-  COMBAT_STEP_STATE,
-  createTimelineActionState,
-  type ActionStepState,
-} from '../state/actionState';
+import { createActionStepState, createTimelineActionState } from '../state/actionState';
 import {
   compileTimelineActionIntervals,
   endTimelineActions,
@@ -29,54 +19,30 @@ import {
 
 const program = compileTimelineActionIntervals([{ startFrame: 1, endFrame: 3 }]);
 
-/** 共享内核状态的测试夹具：与图执行器同样按 `entries()` 枚举步骤生命周期。 */
-function createActionSequenceState(stepCount: number): { entries: ActionStepState[] } {
-  return {
-    entries: Array.from({ length: stepCount }, () => ({
-      state: COMBAT_STEP_STATE.pending,
-      executeResult: false,
-      executionPermitted: false,
-    })),
-  };
-}
-
 function createSession() {
   return createStateTestSession(
     {
       skill: createSkillExecutionState(),
       timeline: createTimelineActionState(),
-      sequence: createActionSequenceState(1),
+      sequence: createActionStepState(),
       nextCastId: 1,
       sp: 100,
       calls: [] as string[],
     },
     (step, input: 'start' | 'advance' | 'end') => {
       const state = step.state;
-      const actions: ActionSequenceExecutionHost = {
-        canExecute: () => true,
-        executeStep: () => {
-          state.calls.push('execute');
-          state.skill.hasOutputDamageBattle = true;
-          return true;
-        },
-        tickStep: () => {
-          state.calls.push('tick');
-        },
-        resetStep: () => {},
-        endStep: () => {
-          state.calls.push('actionEnd');
-        },
-      };
+      const run = actionSequenceProbe([state.sequence], phase => {
+        if (phase === 'execute') state.skill.hasOutputDamageBattle = true;
+        if (phase !== 'reset') state.calls.push(phase === 'end' ? 'actionEnd' : phase);
+      });
       const timeline: TimelineActionExecutionHost = {
+        program,
         starting: null,
         startingJumpDestination: null,
-        execute: () => {
-          executeActionSequence(state.sequence.entries.entries(), {}, actions);
-        },
-        tick: (_index, delta) =>
-          tickActionSequence(state.sequence.entries.entries(), delta, {}, actions),
-        end: () => endActionSequence(state.sequence.entries.entries(), {}, actions),
-        reset: () => resetActionSequence(state.sequence.entries.entries(), {}, actions),
+        execute: () => run('execute'),
+        tick: (_index, delta) => run('tick', delta),
+        end: () => run('end'),
+        reset: () => run('reset'),
         started: () => {
           state.calls.push('timelineStart');
         },
@@ -86,7 +52,7 @@ function createSession() {
       };
       const end = () =>
         endSkillExecution(state.skill, {
-          endTimeline: frame => endTimelineActions(state.timeline, program, frame, timeline, {}),
+          endTimeline: frame => endTimelineActions(state.timeline, frame, timeline),
           finishAttached: () => {
             state.calls.push('buffsEnd');
           },
@@ -110,7 +76,7 @@ function createSession() {
             state.skill.nonReturnedSpCost = 20;
           },
           tickTimeline: (frame, seconds) =>
-            tickTimelineActions(state.timeline, program, frame, seconds, timeline, {}),
+            tickTimelineActions(state.timeline, frame, seconds, timeline),
         });
       if (input === 'start') {
         beginSkillCast(state.skill, 0, () => state.nextCastId++);
@@ -122,7 +88,7 @@ function createSession() {
           cooldownReady: () => {},
           tick,
           timelineComplete: () =>
-            state.timeline.nextPendingIndex === program.length &&
+            state.timeline.nextPendingIndex === program.schedule.length &&
             state.timeline.active.length === 0,
           end,
         });

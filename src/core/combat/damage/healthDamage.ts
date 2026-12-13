@@ -12,7 +12,8 @@ import type {
 } from '../state/foundationState';
 import type { GameplayTag } from '../tags/gameplayTags';
 import type { CombatClock } from '../time/combatClock';
-import type { AppliedDamageModifier } from './damageScale';
+import type { AttributeModifierSlot } from '../attributes/combatAttributes';
+import type { AppliedDamageModifier, DamageScaleSide, DamageScaleZone } from './damageScale';
 import type { PlayerActiveDamageResult } from './playerActiveDamage';
 
 export const HEALTH_DAMAGE_EVENTS = [
@@ -53,8 +54,15 @@ export interface HealthDamageEventPayload {
   readonly triggersCriticalEffects?: boolean;
 }
 
-/** 旧版伤害详情能够直接显示、且已经由本次公式确定的冻结值。 */
-export interface HealthDamageReceiptDetail {
+type DamageFactorField =
+  | `attackDetailSlot:${AttributeModifierSlot}`
+  | `damageScale:${DamageScaleZone}`
+  | `damageScale:${DamageScaleZone}:${DamageScaleSide}`;
+
+/** 本次命中使用的公式输入和各乘区取值。 */
+export interface HealthDamageReceiptDetail extends Readonly<
+  Partial<Record<DamageFactorField, number>>
+> {
   readonly damageTransferMultiplier?: number;
   readonly reactionDamageKind?: 'spellBurst' | 'physicalInfliction';
   readonly hitIdentity?: string;
@@ -62,21 +70,11 @@ export interface HealthDamageReceiptDetail {
   readonly canBreakWeakness?: boolean;
   readonly breaksWeakness?: boolean;
   readonly weaknessBreakStagger?: number;
-  readonly 'damageScale:normal:attacker'?: number;
-  readonly 'damageScale:normal:defender'?: number;
   readonly attackDetailRawBase?: number;
   readonly attackDetailArmedBase?: number;
   readonly attackDetailActualBase?: number;
   readonly attackDetailMinimum?: number;
   readonly attackDetailMaximum?: number;
-  readonly 'attackDetailSlot:addition'?: number;
-  readonly 'attackDetailSlot:multiplier'?: number;
-  readonly 'attackDetailSlot:finalAddition'?: number;
-  readonly 'attackDetailSlot:finalMultiplier'?: number;
-  readonly 'attackDetailSlot:baseAddition'?: number;
-  readonly 'attackDetailSlot:baseMultiplier'?: number;
-  readonly 'attackDetailSlot:baseFinalAddition'?: number;
-  readonly 'attackDetailSlot:baseFinalMultiplier'?: number;
   /** 原生动作明确的暴击许可；缺省不代表禁止，不能用暴击率为零替代。 */
   readonly canCritical?: boolean;
   /** 执行伤害动作的真实 Buff 身份；所属实体不一定是伤害目标。 */
@@ -217,45 +215,48 @@ export function executeHealthDamage(input: ExecuteHealthDamageInput): HealthDama
     input.emitSourceEvent,
     input.targetCanDie,
     stateChange => {
-      input.receipt.record({
-        ...(input.producedBy === undefined ? {} : { producedBy: input.producedBy }),
-        frame: input.clock.frame,
-        time: input.clock.time,
-        event: 'DamageApplied',
-        ...(input.appliedDamageModifiers?.length
-          ? { appliedDamageModifiers: input.appliedDamageModifiers }
-          : {}),
-        sourceId: input.sourceId,
-        targetId: input.targetId,
-        ...(input.skillMultiplierCalculation === undefined
-          ? {}
-          : { skillMultiplierCalculation: input.skillMultiplierCalculation }),
-        data: {
-          ...(input.partTransferInfo === undefined
+      input.receipt.record(
+        {
+          ...(input.producedBy === undefined ? {} : { producedBy: input.producedBy }),
+          frame: input.clock.frame,
+          time: input.clock.time,
+          event: 'DamageApplied',
+          ...(input.appliedDamageModifiers?.length
+            ? { appliedDamageModifiers: input.appliedDamageModifiers }
+            : {}),
+          sourceId: input.sourceId,
+          targetId: input.targetId,
+          ...(input.skillMultiplierCalculation === undefined
             ? {}
-            : {
-                transferredSourceId: input.partTransferInfo.mainBodyToPart.get(input.targetId),
-              }),
-          damageType: input.damageType,
-          value: result.value,
-          damageBeforeAbsorption: input.result.value,
-          actualDamage: stateChange.actualDamage,
-          remainingHealth: stateChange.currentHealth,
-          isCritical: result.isCritical,
-          criticalMultiplier: result.criticalMultiplier,
-          defenseMultiplier: result.defenseMultiplier,
-          resistanceMultiplier: result.resistanceMultiplier,
-          weaknessShelterMultiplier: result.weaknessShelterMultiplier,
-          runtimeExtensionMultiplier: result.runtimeExtensionMultiplier,
-          igniteMultiplier: result.igniteMultiplier,
-          physicalInflictionMultiplier: result.physicalInflictionMultiplier,
-          ...input.detail,
-          ...(spellBurstType === undefined ? {} : { spellBurstType }),
-          ...(input.stepKey === undefined ? {} : { stepKey: input.stepKey }),
-          ...(input.castId === undefined ? {} : { castId: input.castId }),
-          ...(input.hitId === undefined ? {} : { hitId: input.hitId }),
+            : { skillMultiplierCalculation: input.skillMultiplierCalculation }),
+          data: {
+            ...(input.partTransferInfo === undefined
+              ? {}
+              : {
+                  transferredSourceId: input.partTransferInfo.mainBodyToPart.get(input.targetId),
+                }),
+            damageType: input.damageType,
+            value: result.value,
+            damageBeforeAbsorption: input.result.value,
+            actualDamage: stateChange.actualDamage,
+            remainingHealth: stateChange.currentHealth,
+            isCritical: result.isCritical,
+            criticalMultiplier: result.criticalMultiplier,
+            defenseMultiplier: result.defenseMultiplier,
+            resistanceMultiplier: result.resistanceMultiplier,
+            weaknessShelterMultiplier: result.weaknessShelterMultiplier,
+            runtimeExtensionMultiplier: result.runtimeExtensionMultiplier,
+            igniteMultiplier: result.igniteMultiplier,
+            physicalInflictionMultiplier: result.physicalInflictionMultiplier,
+            ...input.detail,
+            ...(spellBurstType === undefined ? {} : { spellBurstType }),
+            ...(input.stepKey === undefined ? {} : { stepKey: input.stepKey }),
+            ...(input.castId === undefined ? {} : { castId: input.castId }),
+            ...(input.hitId === undefined ? {} : { hitId: input.hitId }),
+          },
         },
-      });
+        'take',
+      );
     },
   );
 

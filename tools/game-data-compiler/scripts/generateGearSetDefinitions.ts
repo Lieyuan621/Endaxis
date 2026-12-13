@@ -1,6 +1,6 @@
 import type { GraphSharedEntityValueUsage } from '../src/compiler/optimization/graphValueOptimization.ts';
-import { readFile, readdir } from 'node:fs/promises';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { format, resolveConfig } from 'prettier';
 import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
@@ -11,10 +11,8 @@ import { projectEquipmentIcon } from '../src/domains/equipment/formalDefinition.
 import type { CompiledEquipmentSuitRuntimeBatchSource } from '../src/domains/equipment/suitRuntimeDefinition.ts';
 import type { DefinitionOptimizationMode } from '../src/compiler/optimization/definitionOptimization.ts';
 import { finalizeGearSetDefinition } from '../src/compiler/finalizeDefinitions.ts';
-import {
-  createNativeJsonEncodingReader,
-  type NativeJsonEncodingSchema,
-} from '../src/source/nativeJsonEncoding.ts';
+import type { NativeJsonEncodingSchema } from '../src/source/nativeJsonEncoding.ts';
+import { readEquipmentEffects } from './readEquipmentEffects.ts';
 
 import {
   checkEquipmentDefinitionFiles,
@@ -40,14 +38,19 @@ export interface GearSetGenerationArguments extends GearSetDefinitionSourceArgum
 }
 
 /** 只读取同批原始文件并编译全部套装；不优化或渲染，任何来源阻断仍完整报错。 */
-export async function compileGearSetDefinitionsFromFiles(input: GearSetDefinitionSourceArguments) {
+export async function compileGearSetDefinitionsFromFiles(
+  input: GearSetDefinitionSourceArguments,
+  { skillData, buffData } = readEquipmentEffects(
+    {
+      skillData: input.skillDataDirectory,
+      buffData: input.buffDataDirectory,
+      nativeJsonEncoding: input.nativeJsonEncoding,
+    },
+    { gearSetOnly: true },
+  ).gearSets,
+) {
   const table = async (name: string) =>
     JSON.parse(await readFile(resolve(input.tablesDirectory, `${name}.json`), 'utf8')) as unknown;
-  const readNative = input.nativeJsonEncoding
-    ? createNativeJsonEncodingReader(input.nativeJsonEncoding)
-    : undefined;
-  const skillData = await readJsonDirectory(input.skillDataDirectory, 'SkillData', readNative);
-  const buffData = await readJsonDirectory(input.buffDataDirectory, 'BuffData', readNative);
   const gameplayTagRegistry = new GameplayTagRegistry(
     readGameplayTagPaths(input.gameplayTagCatalog),
   );
@@ -190,23 +193,6 @@ export function compileAllGearSetDefinitions(
     }
   }
   return { definitions, diagnostics };
-}
-
-async function readJsonDirectory(
-  directory: string,
-  collection: 'SkillData' | 'BuffData',
-  readNative?: ReturnType<typeof createNativeJsonEncodingReader>,
-): Promise<Record<string, unknown>> {
-  const result: Record<string, unknown> = {};
-  for (const file of (await readdir(directory)).sort()) {
-    if (!file.endsWith('.json') || file.endsWith('.audit.json')) continue;
-    const sourcePath = resolve(directory, file);
-    const raw: unknown = JSON.parse(await readFile(sourcePath, 'utf8'));
-    result[basename(file, '.json')] = readNative
-      ? readNative(raw, `Beyond.Gameplay.Core.${collection}`, sourcePath)
-      : raw;
-  }
-  return result;
 }
 
 function parseArguments(values: readonly string[]): GearSetGenerationArguments {

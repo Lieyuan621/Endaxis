@@ -8,8 +8,6 @@ import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { BuffDefinitionOperationTarget } from '../../buffs/buffDefinitionOperationTarget';
 import { CombatClock } from '../../time/combatClock';
 import { bindRestoredCombatOperatorCore } from './combatOperatorCoreRestoration';
-import { createCombatOperationHostState } from '../../state/actionState';
-import { CombatOperationPrograms } from '../../actions/combatOperationPrograms';
 import { CombatSkillPrograms } from '../../skills/combatSkillPrograms';
 import { SkillCooldown } from '../../skills/skillCooldown';
 import { SkillRuntime, type CombatOperationExecutor } from '../../skills/skillRuntime';
@@ -30,9 +28,8 @@ const program: CompiledSkillProgram = {
   costFrame: 0,
 };
 
-function operations(state: ReturnType<typeof createCombatOperationHostState>) {
+function operations() {
   const executor: CombatOperationExecutor = {
-    operationHost: { state, programs: new CombatOperationPrograms() },
     execute: () => true,
     evaluate: () => true,
   };
@@ -43,31 +40,25 @@ it('单个干员核心恢复保持黑板、标记、冷却、技能和能力系�
   const clock = new CombatClock();
   const receipt = new CombatReceiptCollector();
   const blackboard = new ActionBlackboard({ phase: 2 });
-  const buffs = new CombatBuffContainer(
-    'operator',
-    new CombatAttributeSet<string>(),
-    undefined,
-    null,
-    blackboard,
-  );
+  const buffs = new CombatBuffContainer('operator', new CombatAttributeSet<string>(), {
+    entityBlackboard: blackboard,
+  });
   const markers = new TimedMarkerContainer('operator', clock);
   markers.add('window', 1);
   const scaledClock = { time: 0 };
   markers.add('scaled-window', 1, scaledClock, 'globalScaled');
   const cooldown = new SkillCooldown(30, 0);
-  const operationState = createCombatOperationHostState();
+
   const fixed = new CombatSkillPrograms().register(program);
   const skill = new SkillRuntime(program, {
     clock,
     receipt,
-    operations: operations(operationState),
+    createOperations: operations,
     resources: null,
     allocateSkillCastId: () => 1,
     entityBlackboard: blackboard,
     cooldown,
     advancesCooldown: false,
-    damageSnapshotProgram: fixed.damageSnapshots,
-    operationState,
   });
   const ability = new AbilitySystemRuntime({ skills: [skill] });
   const saved = structuredClone({
@@ -87,16 +78,10 @@ it('单个干员核心恢复保持黑板、标记、冷却、技能和能力系�
   const restoredBuffs = new CombatBuffContainer(
     'operator',
     new CombatAttributeSet<string>(saved.buffs.attributes),
-    undefined,
-    null,
-    ActionBlackboard.bindRuntimeState(saved.blackboard),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    saved.buffs,
+    {
+      entityBlackboard: ActionBlackboard.bindRuntimeState(saved.blackboard),
+      restoredState: saved.buffs,
+    },
   );
   const operator = {
     operatorId: 'operator',
@@ -113,10 +98,10 @@ it('单个干员核心恢复保持黑板、标记、冷却、技能和能力系�
     clock: restoredClock,
     receipt: restoredReceipt,
     globalScaledClock: scaledClock,
-    createSkillDependencies: (binding, context) => ({
+    createSkillDependencies: (_binding, context) => ({
       clock: restoredClock,
       receipt: restoredReceipt,
-      operations: operations(binding.state.operations),
+      createOperations: operations,
       resources: null,
       allocateSkillCastId: () => 2,
       entityBlackboard: context.blackboard,

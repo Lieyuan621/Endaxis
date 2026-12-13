@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { skillFixture } from '../../../test/skillFixture';
 import { describe, expect, it } from 'vitest';
@@ -282,17 +283,8 @@ async function simulatePair(slug: string, tier: number, plans: readonly ActorPla
     let nextId = 0;
     for (const [index, operator] of operators.entries()) {
       const trackIndex = index as TrackIndex;
-      const track: TrackDocument = {
-        id: `track:reaction:${index}`,
-        operator: {
-          operatorSlug: operator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 0,
-          skillLevels: { basicAttack: 1 },
-          talentStates: {},
-        },
+      const track: TrackDocument = createTestTrack(`track:reaction:${index}`, operator.slug, {
+        operator: { trustLevel: 0, skillLevels: { basicAttack: 1 } },
         weapon: plans[index]!.holder
           ? {
               weaponSlug: slug,
@@ -302,10 +294,8 @@ async function simulatePair(slug: string, tier: number, plans: readonly ActorPla
               traitLevels: definition.traits.map(() => tier),
             }
           : null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
         initialState: { ultimateEnergy: 0, maxUltimateEnergyOverride: 100 },
-        skillCasts: [],
-      };
+      });
       scenario.tracks[trackIndex] = track;
       scenario = placeSkillGroup({
         scenario,

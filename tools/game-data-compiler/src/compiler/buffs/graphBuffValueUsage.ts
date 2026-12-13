@@ -1,4 +1,4 @@
-import { GameplayTagRegistry } from '../../../../../src/core/combat/tags/gameplayTags.ts';
+import { queryGameplayTags } from '../../../../../src/core/combat/tags/gameplayTags.ts';
 import type { DefinitionExternalValueRead } from '../optimization/definitionUsageAnalysis.ts';
 import type {
   ActionGraphStep,
@@ -153,7 +153,6 @@ export function externalBuffValueKeys(
   id: string | undefined,
   reads: readonly DefinitionExternalValueRead[],
 ): ReadonlySet<string> {
-  const tags = new GameplayTagRegistry();
   return new Set(
     reads.flatMap(read => {
       if (read.kind === 'abilityEntity') return [];
@@ -162,7 +161,7 @@ export function externalBuffValueKeys(
       const matches =
         query.kind === 'id'
           ? id === undefined || query.buffIds.includes(id)
-          : tags.query(definition.applyTags ?? [], query.buffTags, query.tagQueryType);
+          : queryGameplayTags(definition.applyTags ?? [], query.buffTags, query.tagQueryType);
       return matches ? [read.key] : [];
     }),
   );

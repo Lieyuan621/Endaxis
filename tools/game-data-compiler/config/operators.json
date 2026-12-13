@@ -11,15 +11,6 @@
         "chr_0036_jsspsi_normal_skill_1",
         "chr_0036_jsspsi_normal_skill_2"
       ],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -66,27 +57,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0036_jsspsi_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0036_jsspsi_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0036_jsspsi_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0036_jsspsi_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0036_jsspsi_attack5.json"
+          "sources": [
+            "chr_0036_jsspsi_attack1.json",
+            "chr_0036_jsspsi_attack2.json",
+            "chr_0036_jsspsi_attack3.json",
+            "chr_0036_jsspsi_attack4.json",
+            "chr_0036_jsspsi_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -101,17 +78,11 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0036_jsspsi_normal_skill.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0036_jsspsi_normal_skill_1.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0036_jsspsi_normal_skill_2.json"
+          "sources": [
+            "chr_0036_jsspsi_normal_skill.json",
+            "chr_0036_jsspsi_normal_skill_1.json",
+            "chr_0036_jsspsi_normal_skill_2.json"
+          ]
         },
         {
           "skillType": "comboSkill",
@@ -136,15 +107,6 @@
       "exportName": "purrchenaGeneratedSource",
       "gameId": "PURRCHENA",
       "charId": "chr_0038_purrche",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -199,17 +161,11 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0038_purrche_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0038_purrche_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0038_purrche_attack3.json"
+          "sources": [
+            "chr_0038_purrche_attack1.json",
+            "chr_0038_purrche_attack2.json",
+            "chr_0038_purrche_attack3.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -230,27 +186,13 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0038_purrche_normal_skill_counter.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0038_purrche_normal_skill_block_1.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0038_purrche_normal_skill_block_2.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0038_purrche_normal_skill_loop_1.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0038_purrche_normal_skill_loop_2.json"
+          "sources": [
+            "chr_0038_purrche_normal_skill_counter.json",
+            "chr_0038_purrche_normal_skill_block_1.json",
+            "chr_0038_purrche_normal_skill_block_2.json",
+            "chr_0038_purrche_normal_skill_loop_1.json",
+            "chr_0038_purrche_normal_skill_loop_2.json"
+          ]
         },
         {
           "skillType": "comboSkill",
@@ -282,15 +224,6 @@
       "exportName": "perlicaGeneratedSource",
       "gameId": "PERLICA",
       "charId": "chr_0004_pelica",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -332,22 +265,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0004_pelica_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0004_pelica_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0004_pelica_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0004_pelica_attack4.json"
+          "sources": [
+            "chr_0004_pelica_attack1.json",
+            "chr_0004_pelica_attack2.json",
+            "chr_0004_pelica_attack3.json",
+            "chr_0004_pelica_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -388,15 +311,6 @@
       "gameId": "EMBER",
       "charId": "chr_0009_azrila",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -443,22 +357,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0009_azrila_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0009_azrila_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0009_azrila_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0009_azrila_attack4.json"
+          "sources": [
+            "chr_0009_azrila_attack1.json",
+            "chr_0009_azrila_attack2.json",
+            "chr_0009_azrila_attack3.json",
+            "chr_0009_azrila_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -494,15 +398,6 @@
       "gameId": "WULFGARD",
       "charId": "chr_0006_wolfgd",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -549,22 +444,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0006_wolfgd_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0006_wolfgd_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0006_wolfgd_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0006_wolfgd_attack4.json"
+          "sources": [
+            "chr_0006_wolfgd_attack1.json",
+            "chr_0006_wolfgd_attack2.json",
+            "chr_0006_wolfgd_attack3.json",
+            "chr_0006_wolfgd_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -600,15 +485,6 @@
       "gameId": "ANTAL",
       "charId": "chr_0023_antal",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -655,22 +531,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0023_antal_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0023_antal_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0023_antal_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0023_antal_attack4.json"
+          "sources": [
+            "chr_0023_antal_attack1.json",
+            "chr_0023_antal_attack2.json",
+            "chr_0023_antal_attack3.json",
+            "chr_0023_antal_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -706,15 +572,6 @@
       "gameId": "ALESH",
       "charId": "chr_0024_deepfin",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -762,27 +619,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0024_deepfin_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0024_deepfin_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0024_deepfin_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0024_deepfin_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0024_deepfin_attack5.json"
+          "sources": [
+            "chr_0024_deepfin_attack1.json",
+            "chr_0024_deepfin_attack2.json",
+            "chr_0024_deepfin_attack3.json",
+            "chr_0024_deepfin_attack4.json",
+            "chr_0024_deepfin_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -824,15 +667,6 @@
       "gameId": "XAIHI",
       "charId": "chr_0011_seraph",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -880,27 +714,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0011_seraph_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0011_seraph_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0011_seraph_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0011_seraph_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0011_seraph_attack5.json"
+          "sources": [
+            "chr_0011_seraph_attack1.json",
+            "chr_0011_seraph_attack2.json",
+            "chr_0011_seraph_attack3.json",
+            "chr_0011_seraph_attack4.json",
+            "chr_0011_seraph_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -936,15 +756,6 @@
       "gameId": "AVYWENNA",
       "charId": "chr_0012_avywen",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -992,27 +803,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0012_avywen_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0012_avywen_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0012_avywen_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0012_avywen_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0012_avywen_attack5.json"
+          "sources": [
+            "chr_0012_avywen_attack1.json",
+            "chr_0012_avywen_attack2.json",
+            "chr_0012_avywen_attack3.json",
+            "chr_0012_avywen_attack4.json",
+            "chr_0012_avywen_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1048,15 +845,6 @@
       "gameId": "CATCHER",
       "charId": "chr_0020_meurs",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1098,22 +886,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0020_meurs_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0020_meurs_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0020_meurs_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0020_meurs_attack4.json"
+          "sources": [
+            "chr_0020_meurs_attack1.json",
+            "chr_0020_meurs_attack2.json",
+            "chr_0020_meurs_attack3.json",
+            "chr_0020_meurs_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1154,15 +932,6 @@
       "gameId": "ARDELIA",
       "charId": "chr_0025_ardelia",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1204,22 +973,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0025_ardelia_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0025_ardelia_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0025_ardelia_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0025_ardelia_attack4.json"
+          "sources": [
+            "chr_0025_ardelia_attack1.json",
+            "chr_0025_ardelia_attack2.json",
+            "chr_0025_ardelia_attack3.json",
+            "chr_0025_ardelia_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1259,15 +1018,6 @@
       "exportName": "chenQianyuGeneratedSource",
       "gameId": "CHENQIANYU",
       "charId": "chr_0005_chen",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1310,27 +1060,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0005_chen_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0005_chen_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0005_chen_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0005_chen_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0005_chen_attack5.json"
+          "sources": [
+            "chr_0005_chen_attack1.json",
+            "chr_0005_chen_attack2.json",
+            "chr_0005_chen_attack3.json",
+            "chr_0005_chen_attack4.json",
+            "chr_0005_chen_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1371,15 +1107,6 @@
       "exportName": "rossiGeneratedSource",
       "gameId": "ROSSI",
       "charId": "chr_0028_wulfa",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1425,27 +1152,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0028_wulfa_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0028_wulfa_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0028_wulfa_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0028_wulfa_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0028_wulfa_attack5.json"
+          "sources": [
+            "chr_0028_wulfa_attack1.json",
+            "chr_0028_wulfa_attack2.json",
+            "chr_0028_wulfa_attack3.json",
+            "chr_0028_wulfa_attack4.json",
+            "chr_0028_wulfa_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1465,12 +1178,7 @@
         {
           "skillType": "comboSkill",
           "levelSource": "comboSkill",
-          "source": "chr_0028_wulfa_combo_2_skill.json"
-        },
-        {
-          "skillType": "comboSkill",
-          "levelSource": "comboSkill",
-          "source": "chr_0028_wulfa_combo_3_skill.json"
+          "sources": ["chr_0028_wulfa_combo_2_skill.json", "chr_0028_wulfa_combo_3_skill.json"]
         },
         {
           "skillType": "ultimate",
@@ -1498,15 +1206,6 @@
       ],
       "routedSkillKeys": ["chr_0033_camille_normal_skill_2"],
       "routingOnlyNativeSkillIds": ["chr_0033_camille_normal_skill_2"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1558,27 +1257,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0033_camille_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0033_camille_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0033_camille_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0033_camille_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0033_camille_attack5.json"
+          "sources": [
+            "chr_0033_camille_attack1.json",
+            "chr_0033_camille_attack2.json",
+            "chr_0033_camille_attack3.json",
+            "chr_0033_camille_attack4.json",
+            "chr_0033_camille_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1598,12 +1283,7 @@
         {
           "skillType": "comboSkill",
           "levelSource": "comboSkill",
-          "source": "chr_0033_camille_combo_skill.json"
-        },
-        {
-          "skillType": "comboSkill",
-          "levelSource": "comboSkill",
-          "source": "chr_0033_camille_combo_skill_2.json"
+          "sources": ["chr_0033_camille_combo_skill.json", "chr_0033_camille_combo_skill_2.json"]
         },
         {
           "skillType": "battleSkill",
@@ -1633,15 +1313,6 @@
       "gameId": "POGRANICHNK",
       "charId": "chr_0029_pograni",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1684,27 +1355,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0029_pograni_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0029_pograni_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0029_pograni_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0029_pograni_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0029_pograni_attack5.json"
+          "sources": [
+            "chr_0029_pograni_attack1.json",
+            "chr_0029_pograni_attack2.json",
+            "chr_0029_pograni_attack3.json",
+            "chr_0029_pograni_attack4.json",
+            "chr_0029_pograni_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1751,15 +1408,6 @@
         "chr_0030_zhuangfy_ultimate_skill_end"
       ],
       "basePassiveSkillIds": ["chr_0030_zhuangfy_check_sword_passive"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -1827,42 +1475,22 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0030_zhuangfy_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0030_zhuangfy_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0030_zhuangfy_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0030_zhuangfy_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0030_zhuangfy_attack5.json"
+          "sources": [
+            "chr_0030_zhuangfy_attack1.json",
+            "chr_0030_zhuangfy_attack2.json",
+            "chr_0030_zhuangfy_attack3.json",
+            "chr_0030_zhuangfy_attack4.json",
+            "chr_0030_zhuangfy_attack5.json"
+          ]
         },
         {
           "skillType": "basicAttack",
           "levelSource": "ultimate",
-          "source": "chr_0030_zhuangfy_attack1_ult.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0030_zhuangfy_attack2_ult.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0030_zhuangfy_attack3_ult.json"
+          "sources": [
+            "chr_0030_zhuangfy_attack1_ult.json",
+            "chr_0030_zhuangfy_attack2_ult.json",
+            "chr_0030_zhuangfy_attack3_ult.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -1877,22 +1505,18 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0030_zhuangfy_normal_skill.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0030_zhuangfy_normal_skill_ult.json"
-        },
-        {
-          "skillType": "comboSkill",
-          "levelSource": "comboSkill",
-          "source": "chr_0030_zhuangfy_combo_skill.json"
+          "sources": [
+            "chr_0030_zhuangfy_normal_skill.json",
+            "chr_0030_zhuangfy_normal_skill_ult.json"
+          ]
         },
         {
           "skillType": "comboSkill",
           "levelSource": "comboSkill",
-          "source": "chr_0030_zhuangfy_combo_skill_ult.json"
+          "sources": [
+            "chr_0030_zhuangfy_combo_skill.json",
+            "chr_0030_zhuangfy_combo_skill_ult.json"
+          ]
         },
         {
           "skillType": "ultimate",
@@ -1920,15 +1544,6 @@
       "charId": "chr_0032_lizhiyan",
       "outputStage": "complete",
       "runtimeReplacementSkillKeys": ["chr_0032_lizhiyan_ultimate_skill2"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2011,27 +1626,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0032_lizhiyan_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0032_lizhiyan_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0032_lizhiyan_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0032_lizhiyan_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0032_lizhiyan_attack5.json"
+          "sources": [
+            "chr_0032_lizhiyan_attack1.json",
+            "chr_0032_lizhiyan_attack2.json",
+            "chr_0032_lizhiyan_attack3.json",
+            "chr_0032_lizhiyan_attack4.json",
+            "chr_0032_lizhiyan_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2066,15 +1667,6 @@
       "exportName": "arclightGeneratedSource",
       "gameId": "ARCLIGHT",
       "charId": "chr_0007_ikut",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2117,27 +1709,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0007_ikut_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0007_ikut_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0007_ikut_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0007_ikut_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0007_ikut_attack5.json"
+          "sources": [
+            "chr_0007_ikut_attack1.json",
+            "chr_0007_ikut_attack2.json",
+            "chr_0007_ikut_attack3.json",
+            "chr_0007_ikut_attack4.json",
+            "chr_0007_ikut_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2177,15 +1755,6 @@
       "exportName": "gilbertaGeneratedSource",
       "gameId": "GILBERTA",
       "charId": "chr_0013_aglina",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2227,22 +1796,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0013_aglina_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0013_aglina_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0013_aglina_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0013_aglina_attack4.json"
+          "sources": [
+            "chr_0013_aglina_attack1.json",
+            "chr_0013_aglina_attack2.json",
+            "chr_0013_aglina_attack3.json",
+            "chr_0013_aglina_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2284,15 +1843,6 @@
       "charId": "chr_0015_lifeng",
       "outputStage": "complete",
       "basePassiveSkillIds": ["chr_0015_lifeng_passive"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2334,22 +1884,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0015_lifeng_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0015_lifeng_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0015_lifeng_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0015_lifeng_attack5.json"
+          "sources": [
+            "chr_0015_lifeng_attack1.json",
+            "chr_0015_lifeng_attack2.json",
+            "chr_0015_lifeng_attack3.json",
+            "chr_0015_lifeng_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2389,15 +1929,6 @@
       "exportName": "estellaGeneratedSource",
       "gameId": "ESTELLA",
       "charId": "chr_0021_whiten",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2439,22 +1970,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0021_whiten_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0021_whiten_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0021_whiten_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0021_whiten_attack4.json"
+          "sources": [
+            "chr_0021_whiten_attack1.json",
+            "chr_0021_whiten_attack2.json",
+            "chr_0021_whiten_attack3.json",
+            "chr_0021_whiten_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2494,15 +2015,6 @@
       "exportName": "daPanGeneratedSource",
       "gameId": "DAPAN",
       "charId": "chr_0018_dapan",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2544,22 +2056,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0018_dapan_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0018_dapan_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0018_dapan_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0018_dapan_attack4.json"
+          "sources": [
+            "chr_0018_dapan_attack1.json",
+            "chr_0018_dapan_attack2.json",
+            "chr_0018_dapan_attack3.json",
+            "chr_0018_dapan_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2599,15 +2101,6 @@
       "exportName": "akekuriGeneratedSource",
       "gameId": "AKEKURI",
       "charId": "chr_0019_karin",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2649,22 +2142,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0019_karin_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0019_karin_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0019_karin_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0019_karin_attack4.json"
+          "sources": [
+            "chr_0019_karin_attack1.json",
+            "chr_0019_karin_attack2.json",
+            "chr_0019_karin_attack3.json",
+            "chr_0019_karin_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2717,15 +2200,6 @@
         "chr_0027_tangtang_ultimate_skill_1": ["potential3"]
       },
       "presentationOnlyPassiveBuffIds": ["buff_chr_0027_tangtang_water_passiveui"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2768,27 +2242,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0027_tangtang_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0027_tangtang_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0027_tangtang_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0027_tangtang_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0027_tangtang_attack5.json"
+          "sources": [
+            "chr_0027_tangtang_attack1.json",
+            "chr_0027_tangtang_attack2.json",
+            "chr_0027_tangtang_attack3.json",
+            "chr_0027_tangtang_attack4.json",
+            "chr_0027_tangtang_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -2828,15 +2288,6 @@
       "exportName": "fluoriteGeneratedSource",
       "gameId": "FLUORITE",
       "charId": "chr_0022_bounda",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -2879,27 +2330,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0022_bounda_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0022_bounda_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0022_bounda_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0022_bounda_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0022_bounda_attack4_1.json"
+          "sources": [
+            "chr_0022_bounda_attack1.json",
+            "chr_0022_bounda_attack2.json",
+            "chr_0022_bounda_attack3.json",
+            "chr_0022_bounda_attack4.json",
+            "chr_0022_bounda_attack4_1.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3026,23 +2463,6 @@
           "to": ["comboSkill", "chr_0003_endminf_combo_skill"]
         }
       ],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [
-        {},
-        {},
-        {},
-        {
-          "simulationNoEffectAttributeTypes": [60]
-        },
-        {}
-      ],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -3090,27 +2510,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0003_endminf_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0003_endminf_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0003_endminf_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0003_endminf_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0003_endminf_attack5.json"
+          "sources": [
+            "chr_0003_endminf_attack1.json",
+            "chr_0003_endminf_attack2.json",
+            "chr_0003_endminf_attack3.json",
+            "chr_0003_endminf_attack4.json",
+            "chr_0003_endminf_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3146,15 +2552,6 @@
       "gameId": "LASTRITE",
       "charId": "chr_0026_lastrite",
       "basePassiveSkillIds": ["chr_0026_lastrite_passive"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -3196,22 +2593,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0026_lastrite_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0026_lastrite_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0026_lastrite_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0026_lastrite_attack4.json"
+          "sources": [
+            "chr_0026_lastrite_attack1.json",
+            "chr_0026_lastrite_attack2.json",
+            "chr_0026_lastrite_attack3.json",
+            "chr_0026_lastrite_attack4.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3276,15 +2663,6 @@
       "gameId": "LAEVATAIN",
       "charId": "chr_0016_laevat",
       "runtimeReplacementSkillKeys": ["chr_0016_laevat_normal_skill_during_ult"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -3349,27 +2727,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0016_laevat_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0016_laevat_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0016_laevat_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0016_laevat_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0016_laevat_attack5.json"
+          "sources": [
+            "chr_0016_laevat_attack1.json",
+            "chr_0016_laevat_attack2.json",
+            "chr_0016_laevat_attack3.json",
+            "chr_0016_laevat_attack4.json",
+            "chr_0016_laevat_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3384,12 +2748,10 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0016_laevat_normal_skill.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0016_laevat_normal_skill_during_ult.json"
+          "sources": [
+            "chr_0016_laevat_normal_skill.json",
+            "chr_0016_laevat_normal_skill_during_ult.json"
+          ]
         },
         {
           "skillType": "ultimate",
@@ -3400,22 +2762,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "ultimate",
-          "source": "chr_0016_laevat_ult_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0016_laevat_ult_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0016_laevat_ult_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0016_laevat_ult_attack4.json"
+          "sources": [
+            "chr_0016_laevat_ult_attack1.json",
+            "chr_0016_laevat_ult_attack2.json",
+            "chr_0016_laevat_ult_attack3.json",
+            "chr_0016_laevat_ult_attack4.json"
+          ]
         }
       ],
       "runtimeTemplate": {
@@ -3431,15 +2783,6 @@
       "gameId": "YVONNE",
       "charId": "chr_0017_yvonne",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -3520,27 +2863,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0017_yvonne_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0017_yvonne_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0017_yvonne_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0017_yvonne_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0017_yvonne_attack5.json"
+          "sources": [
+            "chr_0017_yvonne_attack1.json",
+            "chr_0017_yvonne_attack2.json",
+            "chr_0017_yvonne_attack3.json",
+            "chr_0017_yvonne_attack4.json",
+            "chr_0017_yvonne_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3566,32 +2895,14 @@
         {
           "skillType": "basicAttack",
           "levelSource": "ultimate",
-          "source": "chr_0017_yvonne_ult_attack1_1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0017_yvonne_ult_attack2_1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0017_yvonne_ult_attack2_2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0017_yvonne_ult_attack3_1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0017_yvonne_ult_attack3_2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "ultimate",
-          "source": "chr_0017_yvonne_ult_attack_end.json"
+          "sources": [
+            "chr_0017_yvonne_ult_attack1_1.json",
+            "chr_0017_yvonne_ult_attack2_1.json",
+            "chr_0017_yvonne_ult_attack2_2.json",
+            "chr_0017_yvonne_ult_attack3_1.json",
+            "chr_0017_yvonne_ult_attack3_2.json",
+            "chr_0017_yvonne_ult_attack_end.json"
+          ]
         }
       ],
       "runtimeTemplate": {
@@ -3608,15 +2919,6 @@
       "charId": "chr_0031_mifu",
       "outputStage": "complete",
       "runtimeReplacementSkillKeys": ["chr_0031_mifu_normalskill_2", "chr_0031_mifu_normalskill_3"],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -3671,22 +2973,12 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0031_mifu_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0031_mifu_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0031_mifu_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0031_mifu_attack4.json"
+          "sources": [
+            "chr_0031_mifu_attack1.json",
+            "chr_0031_mifu_attack2.json",
+            "chr_0031_mifu_attack3.json",
+            "chr_0031_mifu_attack4.json"
+          ]
         },
         {
           "skillType": "plungingAttack",
@@ -3701,17 +2993,11 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0031_mifu_normalskill_1.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0031_mifu_normalskill_2.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0031_mifu_normalskill_3.json"
+          "sources": [
+            "chr_0031_mifu_normalskill_1.json",
+            "chr_0031_mifu_normalskill_2.json",
+            "chr_0031_mifu_normalskill_3.json"
+          ]
         },
         {
           "skillType": "ultimate",
@@ -3732,15 +3018,6 @@
       "gameId": "SNOWSHINE",
       "charId": "chr_0014_aurora",
       "outputStage": "complete",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -3781,17 +3058,11 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0014_aurora_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0014_aurora_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0014_aurora_attack3.json"
+          "sources": [
+            "chr_0014_aurora_attack1.json",
+            "chr_0014_aurora_attack2.json",
+            "chr_0014_aurora_attack3.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3835,15 +3106,6 @@
         "chr_0035_liino_normal_skill_end",
         "chr_0035_liino_normal_skill_combo"
       ],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "comboSkill",
@@ -3900,27 +3162,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0035_liino_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0035_liino_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0035_liino_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0035_liino_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0035_liino_attack5.json"
+          "sources": [
+            "chr_0035_liino_attack1.json",
+            "chr_0035_liino_attack2.json",
+            "chr_0035_liino_attack3.json",
+            "chr_0035_liino_attack4.json",
+            "chr_0035_liino_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -3977,15 +3225,6 @@
         "chr_0034_typhoea_normal_skill_floating_end",
         "chr_0034_typhoea_combo_skillfloating"
       ],
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -4054,52 +3293,24 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0034_typhoea_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0034_typhoea_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0034_typhoea_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0034_typhoea_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0034_typhoea_attack5.json"
+          "sources": [
+            "chr_0034_typhoea_attack1.json",
+            "chr_0034_typhoea_attack2.json",
+            "chr_0034_typhoea_attack3.json",
+            "chr_0034_typhoea_attack4.json",
+            "chr_0034_typhoea_attack5.json"
+          ]
         },
         {
           "skillType": "basicAttack",
           "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_floating_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_floating_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_floating_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_floating_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_floating_attack5.json"
+          "sources": [
+            "chr_0034_typhoea_floating_attack1.json",
+            "chr_0034_typhoea_floating_attack2.json",
+            "chr_0034_typhoea_floating_attack3.json",
+            "chr_0034_typhoea_floating_attack4.json",
+            "chr_0034_typhoea_floating_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -4114,27 +3325,19 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_normal_skill_floating_start.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_normal_skill_floating_loop.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0034_typhoea_normal_skill_floating_end.json"
+          "sources": [
+            "chr_0034_typhoea_normal_skill_floating_start.json",
+            "chr_0034_typhoea_normal_skill_floating_loop.json",
+            "chr_0034_typhoea_normal_skill_floating_end.json"
+          ]
         },
         {
           "skillType": "comboSkill",
           "levelSource": "comboSkill",
-          "source": "chr_0034_typhoea_combo_skill.json"
-        },
-        {
-          "skillType": "comboSkill",
-          "levelSource": "comboSkill",
-          "source": "chr_0034_typhoea_combo_skillfloating.json"
+          "sources": [
+            "chr_0034_typhoea_combo_skill.json",
+            "chr_0034_typhoea_combo_skillfloating.json"
+          ]
         },
         {
           "skillType": "ultimate",
@@ -4154,15 +3357,6 @@
       "exportName": "mingheGeneratedSource",
       "gameId": "MINGHE",
       "charId": "chr_0037_minghe",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "skillGroups": [
         {
           "key": "basicAttack",
@@ -4208,27 +3402,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0037_minghe_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0037_minghe_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0037_minghe_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0037_minghe_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0037_minghe_attack5.json"
+          "sources": [
+            "chr_0037_minghe_attack1.json",
+            "chr_0037_minghe_attack2.json",
+            "chr_0037_minghe_attack3.json",
+            "chr_0037_minghe_attack4.json",
+            "chr_0037_minghe_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",
@@ -4243,12 +3423,7 @@
         {
           "skillType": "battleSkill",
           "levelSource": "battleSkill",
-          "source": "chr_0037_minghe_normalskill_1.json"
-        },
-        {
-          "skillType": "battleSkill",
-          "levelSource": "battleSkill",
-          "source": "chr_0037_minghe_normalskill_2.json"
+          "sources": ["chr_0037_minghe_normalskill_1.json", "chr_0037_minghe_normalskill_2.json"]
         },
         {
           "skillType": "comboSkill",
@@ -4274,15 +3449,6 @@
       "exportName": "kayGeneratedSource",
       "gameId": "KAY",
       "charId": "chr_0040_sweetpie",
-      "talents": [
-        {
-          "index": 0
-        },
-        {
-          "index": 1
-        }
-      ],
-      "potentials": [{}, {}, {}, {}, {}],
       "basePassiveSkillIds": ["chr_0040_sweetpie_passive_talent2"],
       "skillGroups": [
         {
@@ -4326,27 +3492,13 @@
         {
           "skillType": "basicAttack",
           "levelSource": "basicAttack",
-          "source": "chr_0040_sweetpie_attack1.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0040_sweetpie_attack2.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0040_sweetpie_attack3.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0040_sweetpie_attack4.json"
-        },
-        {
-          "skillType": "basicAttack",
-          "levelSource": "basicAttack",
-          "source": "chr_0040_sweetpie_attack5.json"
+          "sources": [
+            "chr_0040_sweetpie_attack1.json",
+            "chr_0040_sweetpie_attack2.json",
+            "chr_0040_sweetpie_attack3.json",
+            "chr_0040_sweetpie_attack4.json",
+            "chr_0040_sweetpie_attack5.json"
+          ]
         },
         {
           "skillType": "finisher",

@@ -1,3 +1,4 @@
+import { createTestTrack } from '../project/fixtures/track';
 import type { ScenarioDocument } from '../project/schema';
 import { describe, expect, it, vi } from 'vitest';
 import { perlica } from '../../data/operators/perlica.generated';
@@ -35,17 +36,7 @@ const gearSet: GearSetDefinition = { slug: 'resolver-set' };
 
 function scenario() {
   const value = createEmptyScenario('scenario:resolver', '构筑解析样本');
-  value.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
+  value.tracks[0] = createTestTrack('track:0', perlica.slug, {
     weapon: {
       weaponSlug: weapon.slug,
       level: 90,
@@ -59,9 +50,7 @@ function scenario() {
       accessory1: { gearSlug: accessory.slug, artificingLevels: [] },
       accessory2: null,
     },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
   return value;
 }
 

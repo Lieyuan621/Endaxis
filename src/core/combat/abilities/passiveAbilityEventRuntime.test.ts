@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { createTestBuffReference } from '../buffs/buffTestFixtures';
 import { expect, it, vi } from 'vitest';
@@ -131,7 +132,7 @@ it('技力与治疗原生响应写入各自的请求量和实际量，不合并�
   const dispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>();
   const blackboard = new ActionBlackboard();
   const host = new PassiveAbilityEventRuntime(
-    new ActionBlackboardOperationExecutor({ execute: () => false, evaluate: () => false }),
+    testCombatOperations({ blackboard: new ActionBlackboardOperationExecutor() }),
     { blackboard },
     [
       {

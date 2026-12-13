@@ -1,17 +1,12 @@
+import { createOperationData } from '../actions/operationStepData';
 import { describe, expect, it } from 'vitest';
 import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import { ActionBlackboard } from '../actions/actionBlackboard';
-import type { CombatOperationExecutor } from './skillRuntime';
 import {
   BasicAttackSkillCastInheritanceRegistry,
   SkillCastInheritanceOperationExecutor,
 } from './skillCastInheritanceOperationExecutor';
 import { createStateTestSession } from '../../../test/stateTestSession';
-
-const terminal: CombatOperationExecutor = {
-  execute: () => true,
-  evaluate: () => true,
-};
 
 const step = {
   kind: 'inheritSkillCastInfoForBasicAttack',
@@ -58,12 +53,13 @@ describe('普通攻击施法身份继承槽', () => {
 
   it('Buff enable 动作在 end 时撤销来源施法身份', () => {
     const registry = new BasicAttackSkillCastInheritanceRegistry();
-    const executor = new SkillCastInheritanceOperationExecutor('typhoeus', registry, terminal);
+    const executor = new SkillCastInheritanceOperationExecutor('typhoeus', registry);
     const context = { blackboard: new ActionBlackboard(), skillCastInfo: firstCast };
 
-    expect(executor.execute(step, context)).toBe(true);
+    const data = createOperationData(step);
+    expect(executor.execute(step, context, data)).toBe(true);
     expect(registry.get('typhoeus')).toBe(firstCast);
-    executor.end(step, context);
+    executor.end(step, undefined, data);
     expect(registry.get('typhoeus')).toBeUndefined();
   });
 
@@ -72,23 +68,21 @@ describe('普通攻击施法身份继承槽', () => {
     const originalExecutor = new SkillCastInheritanceOperationExecutor(
       'typhoeus',
       originalRegistry,
-      terminal,
     );
     const context = { blackboard: new ActionBlackboard(), skillCastInfo: firstCast };
-    originalExecutor.execute(step, context);
+    const data = createOperationData(step);
+    originalExecutor.execute(step, context, data);
     const copied = createStateTestSession(
-      { registry: originalRegistry.runtimeState, actions: originalExecutor.runtimeState },
+      { registry: originalRegistry.runtimeState, actions: data },
       () => undefined,
     ).read();
     const restoredRegistry = new BasicAttackSkillCastInheritanceRegistry(copied.registry);
     const restoredExecutor = new SkillCastInheritanceOperationExecutor(
       'typhoeus',
       restoredRegistry,
-      terminal,
-      { state: copied.actions, programs: originalExecutor.programs },
     );
 
-    restoredExecutor.end(step, context);
+    restoredExecutor.end(step, undefined, copied.actions);
 
     expect(restoredRegistry.get('typhoeus')).toBeUndefined();
     expect(originalRegistry.get('typhoeus')).toBe(firstCast);
@@ -98,10 +92,9 @@ describe('普通攻击施法身份继承槽', () => {
     const executor = new SkillCastInheritanceOperationExecutor(
       'typhoeus',
       new BasicAttackSkillCastInheritanceRegistry(),
-      terminal,
     );
-    expect(() => executor.execute(step, { blackboard: new ActionBlackboard() })).toThrow(
-      'requires a source SkillCastInfo',
-    );
+    expect(() =>
+      executor.execute(step, { blackboard: new ActionBlackboard() }, createOperationData(step)),
+    ).toThrow('requires a source SkillCastInfo');
   });
 });

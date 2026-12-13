@@ -1,3 +1,4 @@
+import { createTestResources } from '../resources/fixtures/resources';
 import { expect, it, vi } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -10,9 +11,6 @@ import type {
   ResolvedSkillBuffDefinition,
 } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
-import { AbilityEntityChildSkillPrograms } from '../abilities/abilityEntityChildSkillPrograms';
-import { ProjectileCallbackPrograms } from '../abilities/projectileCallbackPrograms';
-import { CombatOperationPrograms } from '../actions/combatOperationPrograms';
 import type { CombatReceiptView } from '../receipt/combatReceiptHistory';
 import { CombatVitals } from '../resources/combatVitals';
 import { createEnemyCombatVitals } from '../resources/combatVitalsFactory';
@@ -84,24 +82,11 @@ const enemy = {
   },
 };
 
-const resources = {
-  sp: 0,
-  maxSp: 300,
-  returnedSp: 0,
-  sharedSpGain: { baseGainEfficiency: 1 },
+const resources = createTestResources({
   spRecovery: { valuePerSecond: 3, pauseDuration: 0, pauseRemaining: 0 },
   ultimateEnergySystemUnlocked: false,
-  normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-  squad: [
-    {
-      operatorId: 'operator',
-      ultimateEnergy: 0,
-      maxUltimateEnergy: 0,
-      ultimateEnergyGainMultiplier: 1,
-      allowedUltimateEnergyRecoveryTags: null,
-    },
-  ],
-};
+  squad: [{ operatorId: 'operator', maxUltimateEnergy: 0 }],
+});
 
 function environmentInput(isOperatorControlled?: (operatorId: string, frame: number) => boolean) {
   return {
@@ -137,10 +122,7 @@ function createFixture(
       poiseImmune: false,
     }),
   });
-  const childPrograms = new AbilityEntityChildSkillPrograms();
-  const operationPrograms = new CombatOperationPrograms();
   const skillPrograms = new CombatSkillPrograms();
-  const callbackPrograms = new ProjectileCallbackPrograms();
   const skillProgramsInput: CompiledSkillProgram[] = [
     {
       operatorId: 'operator',
@@ -293,8 +275,6 @@ function createFixture(
     operators,
     ...(operatorControl === undefined ? {} : { operatorControl }),
     inputs: live ? [] : inputs,
-    abilityEntityChildSkillPrograms: childPrograms,
-    combatOperationPrograms: operationPrograms,
     combatSkillPrograms: skillPrograms,
     externalEvents: live ? [] : externalEvents,
   });
@@ -319,10 +299,8 @@ function createFixture(
         operators: candidateOperators,
         inputs: candidateInputs,
         environment: environmentInput(isOperatorControlled),
-        abilityEntityChildSkillPrograms: childPrograms,
-        combatOperationPrograms: operationPrograms,
+        fixedPrograms: original.fixedPrograms,
         combatSkillPrograms: branchSkillPrograms,
-        projectileCallbackPrograms: callbackPrograms,
         externalEvents: candidateExternalEvents,
       });
   const restore = vi.fn(createRestore());
@@ -458,10 +436,8 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
     operators,
     inputs,
     environment: environmentInput(),
-    abilityEntityChildSkillPrograms: original.abilityEntityChildSkillPrograms,
-    combatOperationPrograms: original.combatOperationPrograms,
+    fixedPrograms: original.fixedPrograms,
     combatSkillPrograms: original.combatSkillPrograms,
-    projectileCallbackPrograms: original.projectileLifetimes.callbackPrograms,
   });
   original.advanceFrames(12 - saveFrame);
   restored.advanceFrames(12 - saveFrame);
@@ -529,10 +505,8 @@ it('恢复后群体 GlobalBuff 仍按原生队伍逆序应用子 Buff', () => {
     enemy,
     operators,
     environment: environmentInput(),
-    abilityEntityChildSkillPrograms: original.abilityEntityChildSkillPrograms,
-    combatOperationPrograms: original.combatOperationPrograms,
+    fixedPrograms: original.fixedPrograms,
     combatSkillPrograms: original.combatSkillPrograms,
-    projectileCallbackPrograms: original.projectileLifetimes.callbackPrograms,
   });
   const definition = {
     stackingType: 'unlimited' as const,

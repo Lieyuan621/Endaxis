@@ -1,8 +1,12 @@
 import type { HealthDamageReceiptDetail } from './healthDamage';
+import { DAMAGE_SCALE_ZONES, type DamageScaleAccumulator } from './damageScale';
 import type { OperatorAttribute } from '../../game-data/operatorDefinition';
 import type { ResolvedOperatorPanel } from '../../compiler/resolveOperatorPanel';
 import type { CombatAttributeSet } from '../attributes/combatAttributes';
-import { ATTRIBUTE_MODIFIER_SLOTS, attributeModifierValues } from '../attributes/combatAttributes';
+import {
+  ATTRIBUTE_MODIFIER_SLOTS,
+  ATTRIBUTE_MODIFIER_IDENTITY,
+} from '../attributes/combatAttributes';
 import {
   ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE,
   type resolveOperatorAttack,
@@ -32,12 +36,10 @@ export function captureAttackReceiptSnapshot(
   attack: ReturnType<typeof resolveOperatorAttack>,
 ): AttackReceiptSnapshot | undefined {
   if (panel.attackDetail === undefined) return undefined;
-  const totals = { ...attributeModifierValues('addition', 0) };
-  for (const modifier of attributes.runtimeState.modifiers) {
-    if (modifier.attribute !== 'Atk') continue;
+  const totals = { ...ATTRIBUTE_MODIFIER_IDENTITY };
+  for (const modifier of attributes.runtimeState.modifiersByAttribute.get('Atk') ?? []) {
     for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
-      if (slot === 'baseFinalMultiplier' || slot === 'finalMultiplier')
-        totals[slot] *= modifier.values[slot];
+      if (ATTRIBUTE_MODIFIER_IDENTITY[slot] === 1) totals[slot] *= modifier.values[slot];
       else totals[slot] += modifier.values[slot];
     }
   }
@@ -65,32 +67,48 @@ export function captureAttackReceiptSnapshot(
   };
 }
 
+const attackSlots = ATTRIBUTE_MODIFIER_SLOTS.map(slot => ({
+  slot,
+  key: `attackDetailSlot:${slot}` as const,
+}));
+const scaleKeys = DAMAGE_SCALE_ZONES.map(zone => ({
+  zone,
+  total: `damageScale:${zone}` as const,
+  attacker: `damageScale:${zone}:attacker` as const,
+  defender: `damageScale:${zone}:defender` as const,
+}));
+
+/** 固定伤害不经过乘区。先记录各区合计，再按相同顺序记录双方明细。 */
+export function damageScaleReceiptDetail(
+  scales?: DamageScaleAccumulator,
+): HealthDamageReceiptDetail {
+  const result: Record<string, number> = {};
+  for (const field of scaleKeys) result[field.total] = scales?.getZoneValue(field.zone) ?? 1;
+  for (const field of scaleKeys) {
+    result[field.attacker] = scales?.getSideValue('attacker', field.zone) ?? 1;
+    result[field.defender] = scales?.getSideValue('defender', field.zone) ?? 1;
+  }
+  return result;
+}
+
 /** 仅当明细与本次实际攻击完全对应时冻结，不能拿静态构筑冒充动态属性。 */
 export function freezeAttackReceiptDetail(
   attack: number,
   detail: AttackReceiptSnapshot | undefined,
 ): HealthDamageReceiptDetail {
   if (detail === undefined || Math.abs(detail.panelAttack - attack) > Number.EPSILON) return {};
+  const base = detail.runtimeBase;
+  const fields: Record<string, number> = {};
+  if (base) {
+    fields.attackDetailRawBase = base.raw;
+    fields.attackDetailArmedBase = base.armed;
+    fields.attackDetailActualBase = base.value;
+    if (base.minimum !== undefined) fields.attackDetailMinimum = base.minimum;
+    if (base.maximum !== undefined) fields.attackDetailMaximum = base.maximum;
+    for (const { key, slot } of attackSlots) fields[key] = base.modifiers[slot];
+  }
   return {
-    ...(detail.runtimeBase === undefined
-      ? {}
-      : {
-          attackDetailRawBase: detail.runtimeBase.raw,
-          attackDetailArmedBase: detail.runtimeBase.armed,
-          attackDetailActualBase: detail.runtimeBase.value,
-          ...(detail.runtimeBase.minimum === undefined
-            ? {}
-            : { attackDetailMinimum: detail.runtimeBase.minimum }),
-          ...(detail.runtimeBase.maximum === undefined
-            ? {}
-            : { attackDetailMaximum: detail.runtimeBase.maximum }),
-          ...Object.fromEntries(
-            ATTRIBUTE_MODIFIER_SLOTS.map(slot => [
-              `attackDetailSlot:${slot}`,
-              detail.runtimeBase!.modifiers[slot],
-            ]),
-          ),
-        }),
+    ...fields,
     attackDetailOperatorBase: detail.operatorBaseAttack,
     attackDetailWeaponBase: detail.weaponBaseAttack,
     attackDetailAttackPercent: detail.attackPercent,

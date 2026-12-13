@@ -9,6 +9,7 @@ import {
 } from '../../../data/contingencyContract/contingencyContractCatalog';
 import { contingencyContractShareLayouts } from '../../../data/contingencyContract/shareLayouts.generated';
 import {
+  checkContractSelection,
   decodeContractShareCode,
   encodeContractShareCode,
   replaceContractSeasonSelection,
@@ -16,6 +17,7 @@ import {
 
 const props = defineProps<{
   season: number;
+  score: number;
   selectedTagIds: readonly number[];
   readOnly?: boolean;
 }>();
@@ -39,21 +41,19 @@ const ids = computed(() => new Set(tags.value.map(tag => tag.tagId)));
 const decoded = computed(() =>
   layout.value ? decodeContractShareCode(layout.value, tags.value, input.value) : undefined,
 );
+const current = computed(() =>
+  checkContractSelection(
+    tags.value,
+    props.selectedTagIds.filter(id => ids.value.has(id)),
+  ),
+);
 const shareCode = computed(() =>
-  layout.value
-    ? encodeContractShareCode(
-        layout.value,
-        props.selectedTagIds.filter(id => ids.value.has(id)),
-      )
+  layout.value && current.value.ok
+    ? encodeContractShareCode(layout.value, current.value.tagIds)
     : '',
 );
-const score = computed(() =>
-  tags.value
-    .filter(tag => props.selectedTagIds.includes(tag.tagId))
-    .reduce((sum, tag) => sum + tag.score, 0),
-);
 async function copy(): Promise<void> {
-  if (!layout.value || copyPending.value) return;
+  if (!shareCode.value || copyPending.value) return;
   copyPending.value = true;
   try {
     await navigator.clipboard.writeText(`<${shareCode.value}>`);
@@ -97,13 +97,16 @@ function importCode(): void {
             <strong>{{ score }}</strong
             ><span>{{ t('contingencyContract.share.total') }}</span>
           </div>
-          <div class="cc-share-row">
+          <p v-if="!current.ok" class="cc-share-error" role="alert">
+            {{ t(`contingencyContract.share.generationErrors.${current.error}`) }}
+          </p>
+          <div v-else class="cc-share-row">
             <EaInput
               :model-value="shareCode"
               readonly
               :aria-label="t('contingencyContract.share.generate')"
             />
-            <EaButton :disabled="!layout || copyPending" @click="copy">{{
+            <EaButton :disabled="!shareCode || copyPending" @click="copy">{{
               t('contingencyContract.share.copy')
             }}</EaButton>
           </div>

@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
 import type { CompiledOperatorUpgradeEventProgram } from '../../../compiler/combatProgram';
 import { chainEntry } from '../../../../test/compiledGraphEntry';
-import { bindRestoredCombatOperatorUpgradeEvents } from './combatOperatorSourceRestoration';
 import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
 import { AbilityEventDispatcher } from '../../events/abilityEventDispatcher';
 import type { AbilityEventPayloadMap } from '../../events/combatAbilityEvent';
@@ -56,19 +55,19 @@ it('恢复潜能事件时复用原订阅身份且只由当前分支处理函数�
       ),
   });
   let restoredExecutions = 0;
-  const restored = bindRestoredCombatOperatorUpgradeEvents({
-    operatorId: 'operator',
-    programs: [program],
-    state: copied.upgrade,
-    semanticEvents: restoredEvents,
-    createExecutor: () => ({
+  const restored = new OperatorUpgradeEventRuntime(
+    restoredEvents,
+    'operator',
+    [program],
+    () => ({
       execute: () => {
         restoredExecutions += 1;
         return true;
       },
       evaluate: () => true,
     }),
-  });
+    copied.upgrade,
+  );
   restoredDispatcher.dispatch(
     {
       event: 'skillSpGained',

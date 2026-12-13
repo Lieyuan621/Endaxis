@@ -2,14 +2,9 @@ import { expect, it, vi } from 'vitest';
 import { createEmptyProject } from '../core/project/createProject';
 
 vi.mock('vue-router', () => ({
-  createRouter: () => ({ beforeEach: vi.fn() }),
+  createRouter: () => ({}),
   createWebHistory: vi.fn(),
   createWebHashHistory: vi.fn(),
-}));
-vi.mock('../i18n', () => ({
-  ALL_GAME_TEXT_FAMILIES: [],
-  ensureLocaleResources: vi.fn(),
-  i18n: { global: { locale: { value: 'zh-CN' } } },
 }));
 
 import { timelineRouteProps } from './index';

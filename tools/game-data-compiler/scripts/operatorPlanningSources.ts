@@ -14,6 +14,7 @@ import {
   createNativeJsonEncodingReader,
   type NativeJsonEncodingSchema,
 } from '../src/source/nativeJsonEncoding.ts';
+import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import type { CompiledAbilityEntityTemplateCatalogSource } from '../src/compiler/abilities/abilityEntityCatalog.ts';
 import {
   parseGlobalBuffTemplateCatalogSource,
@@ -54,7 +55,7 @@ export class OperatorPlanningSources {
   private readonly entities = new Map<string, CompiledAbilityEntityTemplateCatalogSource>();
   private readonly globals = new Map<string, GlobalBuffTemplateCatalogSource>();
   private readonly settings = new Map<string, SkillSettingCatalogSource>();
-  private readonly tags = new Map<string, readonly string[]>();
+  private readonly tags = new Map<string, GameplayTagRegistry>();
   private readonly priorities = new Map<string, ReadonlyMap<number, number>>();
   private readonly predefinedTags = new Map<string, GameplayTagPredefineTableSource>();
   private readonly readEncoding: (value: unknown, file: string) => unknown;
@@ -130,23 +131,26 @@ export class OperatorPlanningSources {
     this.buffReads.clear();
   }
 
-  externalBuffReads(sourceRoot: string): ReadonlySet<string> {
+  externalBuffReads(
+    sourceRoot: string,
+    scanned?: ReadonlyMap<string, ReadonlySet<string>>,
+  ): ReadonlySet<string> {
     const root = path.resolve(sourceRoot);
     let result = this.buffReads.get(root);
     if (result === undefined) {
-      const readEncoding = this.readEncoding;
-      function* resources() {
-        for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-          if (!file.endsWith('.json')) continue;
-          const sourcePath = path.join(root, file);
-          // 扫描和正式编译使用相同的编码视图，但不把整个资源库塞进单干员缓存。
-          yield {
+      const keys = new Set<string>();
+      for (const file of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+        if (!file.endsWith('.json')) continue;
+        const sourcePath = path.join(root, file);
+        const reads =
+          scanned?.get(sourcePath) ??
+          collectExternalBuffBlackboardReads(
+            this.readEncoding(JSON.parse(readFileSync(sourcePath, 'utf8')), sourcePath),
             sourcePath,
-            value: readEncoding(JSON.parse(readFileSync(sourcePath, 'utf8')), sourcePath),
-          };
-        }
+          );
+        for (const key of reads) keys.add(key);
       }
-      result = collectExternalBuffBlackboardReads(resources());
+      result = keys;
       this.buffReads.set(root, result);
     }
     return result;
@@ -182,11 +186,11 @@ export class OperatorPlanningSources {
     return value;
   }
 
-  gameplayTags(file: string): readonly string[] {
+  gameplayTagRegistry(file: string): GameplayTagRegistry {
     const key = path.resolve(file);
     let value = this.tags.get(key);
     if (value === undefined) {
-      value = Object.freeze(readGameplayTagPaths(key, this.readText(key)));
+      value = new GameplayTagRegistry(readGameplayTagPaths(key, this.readText(key)));
       this.tags.set(key, value);
     }
     return value;

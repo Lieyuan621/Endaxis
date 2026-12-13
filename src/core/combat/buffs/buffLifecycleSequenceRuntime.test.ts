@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -11,7 +12,10 @@ import { createActionGraphCompilation } from '../../compiler/compileActionGraph'
 import type { DamageTag } from '../../game-data/operatorDefinition';
 import { LogicalAbilityEntityRuntime } from '../abilities/logicalAbilityEntityRuntime';
 import { ProjectileLifecycleRuntime } from '../abilities/projectileLifecycleRuntime';
-import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';
+import {
+  resolveDirectActionTargets,
+  TargetContextOperationExecutor,
+} from '../abilities/targetContextOperationExecutor';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
@@ -108,12 +112,15 @@ describe('attachBuffLifecycleSequences', () => {
           enable: [{ graph, entry: 'apply', callSite: 'enable' }],
         },
         () =>
-          new BuffOperationExecutor({
-            sourceId: 'owner',
-            queryTargets: (query, context) => resolveDirectActionTargets(query, context, 'owner')!,
-            resolveTarget: () => target,
-            resolveEventTarget: () => target,
-            delegate: { execute: () => false, evaluate: () => false },
+          testCombatOperations({
+            buffs: new BuffOperationExecutor({
+              sourceId: 'owner',
+              queryTargets: (query, context) =>
+                resolveDirectActionTargets(query, context, 'owner')!,
+              resolveTarget: () => target,
+              resolveEventTarget: () => target,
+              resolveBuffReference: reference => target.resolveHandle(reference),
+            }),
           }),
         undefined,
         [],
@@ -132,20 +139,10 @@ describe('attachBuffLifecycleSequences', () => {
 
     const restoredAttributes = new CombatAttributeSet(saved.attributes);
     const restoredBlackboard = ActionBlackboard.bindRuntimeState(saved.entityBlackboard);
-    const restored = new CombatBuffContainer<never>(
-      'owner',
-      restoredAttributes,
-      undefined,
-      null,
-      restoredBlackboard,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
-    );
+    const restored = new CombatBuffContainer<never>('owner', restoredAttributes, {
+      entityBlackboard: restoredBlackboard,
+      restoredState: saved,
+    });
     const restoredParentDefinition = createParentDefinition(restored);
     restored.bindRestoredInstances(state =>
       state.identity.definitionId === restoredParentDefinition.id
@@ -255,16 +252,10 @@ describe('attachBuffLifecycleSequences', () => {
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.container.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.container.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved.container,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.container.entityBlackboard),
+        restoredState: saved.container,
+      },
     );
     const restoredDefinition = createDefinition(restoredDispatcher, restoredReached);
     const nextRegistrationId = restoredDispatcher.runtimeState.nextRegistrationId;
@@ -295,11 +286,12 @@ describe('attachBuffLifecycleSequences', () => {
           enable: [chainEntry('affix-enable', [{ kind: 'skillAffix', parameters: {} }])],
         },
         () =>
-          new BuffOperationExecutor({
-            sourceId: 'owner',
-            resolveTarget: () => container,
-            readProcessingSkillCastId: () => 42,
-            delegate: { execute: () => false, evaluate: () => false },
+          testCombatOperations({
+            buffs: new BuffOperationExecutor({
+              sourceId: 'owner',
+              resolveTarget: () => container,
+              readProcessingSkillCastId: () => 42,
+            }),
           }),
         undefined,
         [],
@@ -394,11 +386,12 @@ describe('attachBuffLifecycleSequences', () => {
         { id: 'restored-affix', stackingType: 'unique' },
         { enable: [enableSequence] },
         () =>
-          new BuffOperationExecutor({
-            sourceId: 'owner',
-            resolveTarget: () => container,
-            readProcessingSkillCastId: () => 42,
-            delegate: { execute: () => false, evaluate: () => false },
+          testCombatOperations({
+            buffs: new BuffOperationExecutor({
+              sourceId: 'owner',
+              resolveTarget: () => container,
+              readProcessingSkillCastId: () => 42,
+            }),
           }),
         undefined,
         [],
@@ -504,16 +497,10 @@ describe('attachBuffLifecycleSequences', () => {
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.container.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.container.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved.container,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.container.entityBlackboard),
+        restoredState: saved.container,
+      },
     );
     const restoredDefinition = createDefinition(
       restored,
@@ -584,14 +571,10 @@ describe('attachBuffLifecycleSequences', () => {
   it('父结束动作先执行并可新增子实例，标记父已结束后再以空施法清理全部子实例', () => {
     const seen: unknown[] = [];
     let parent: CombatBuff<never>;
-    const container = new CombatBuffContainer<never>(
-      'owner',
-      new CombatAttributeSet<never>(),
-      undefined,
-      null,
-      undefined,
-      (buff, _reason, source) => seen.push([buff.definition.id, parent.isFinished, source]),
-    );
+    const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>(), {
+      onBuffFinished: (buff, _reason, source) =>
+        seen.push([buff.definition.id, parent.isFinished, source]),
+    });
     const cast = {
       skillCastId: 7,
       originSkillId: 'origin',
@@ -707,14 +690,15 @@ describe('attachBuffLifecycleSequences', () => {
           enable: [chainEntry('affix-lifetime-enable', [{ kind: 'skillAffix', parameters: {} }])],
         },
         () =>
-          new BuffOperationExecutor({
-            sourceId: 'source',
-            resolveTarget: () => container,
-            readProcessingSkillCastId: owner => {
-              expect(owner).toBe('owner');
-              return processing;
-            },
-            delegate: { execute: () => false, evaluate: () => false },
+          testCombatOperations({
+            buffs: new BuffOperationExecutor({
+              sourceId: 'source',
+              resolveTarget: () => container,
+              readProcessingSkillCastId: owner => {
+                expect(owner).toBe('owner');
+                return processing;
+              },
+            }),
           }),
         undefined,
         [],
@@ -917,14 +901,18 @@ describe('attachBuffLifecycleSequences', () => {
         ],
       },
       () =>
-        new BuffOperationExecutor({
-          sourceId: 'owner',
-          resolveTarget: () => container,
-          readProcessingSkillCastId: () => {
-            throw new Error('must not read');
+        testCombatOperations(
+          {
+            buffs: new BuffOperationExecutor({
+              sourceId: 'owner',
+              resolveTarget: () => container,
+              readProcessingSkillCastId: () => {
+                throw new Error('must not read');
+              },
+            }),
           },
-          delegate: { execute: () => false, evaluate: () => false },
-        }),
+          { execute: () => false, evaluate: () => false },
+        ),
     );
     expect(container.add(definition, 'owner')!.affixSkillCastId).toBe(0);
   });
@@ -948,23 +936,24 @@ describe('attachBuffLifecycleSequences', () => {
       { id: 'listener', stackingType: 'unique' },
       {},
       () =>
-        new BuffOperationExecutor({
-          sourceId: 'operator',
-          resolveTarget: () => container,
-          resolveEventTarget: () => container,
-          queryTargets: (query, context) =>
-            new TargetContextOperationExecutor('operator', {
-              execute: () => false,
-              evaluate: () => false,
-            }).queryTargets(query, context),
-          delegate: {
+        testCombatOperations(
+          {
+            buffs: new BuffOperationExecutor({
+              sourceId: 'operator',
+              resolveTarget: () => container,
+              resolveEventTarget: () => container,
+              queryTargets: (query, context) =>
+                new TargetContextOperationExecutor('operator').queryTargets(query, context),
+            }),
+          },
+          {
             execute: () => {
               reached++;
               return true;
             },
             evaluate: () => false,
           },
-        }),
+        ),
       undefined,
       [
         {
@@ -1027,6 +1016,59 @@ describe('attachBuffLifecycleSequences', () => {
     matching.finish('other');
     handle!({ event: 'beforeCastSkill', payload: event });
     expect(reached).toBe(1);
+  });
+
+  it('同一个事件响应切换来源后，后续动作绑定当次施法', () => {
+    const castIds: (number | undefined)[] = [];
+    let dispatch!: Parameters<RegisterBuffAbilityEventAction>[2];
+    const definition = attachBuffLifecycleSequences<never>(
+      { id: 'follow-cast', stackingType: 'unique' },
+      {},
+      (buff, _source, cast = buff.skillCastInfo) =>
+        testCombatOperations(
+          { events: new EventContextConditionExecutor() },
+          {
+            execute: () => {
+              castIds.push(cast?.skillCastId);
+              return true;
+            },
+            evaluate: () => false,
+          },
+        ),
+      undefined,
+      [
+        {
+          event: 'afterSkillApplyCost',
+          priority: 0,
+          sequence: chainEntry('follow-event-cast', [
+            { kind: 'changeOriginSkillToEventContextSkill', parameters: {} },
+            {
+              kind: 'triggerCustomAbilityEvent',
+              parameters: { eventName: 'after', eventParam: 0, target: 'caster' },
+            },
+          ]),
+        },
+      ],
+      (_event, _priority, handler) => {
+        dispatch = handler;
+        return { dispose() {} };
+      },
+    );
+    const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
+    container.add(definition, 'owner');
+    for (const skillCastId of [7, 8]) {
+      dispatch({
+        event: 'afterSkillApplyCost',
+        payload: {
+          sourceId: 'owner',
+          targetId: 'enemy',
+          skillId: 'battle',
+          skillCastId,
+          skillCastInfo: { skillCastId, originSkillId: 'battle', nonReturnedSpCost: 10 },
+        },
+      });
+    }
+    expect(castIds).toEqual([7, 8]);
   });
 
   it('自定义事件保留原始对象，不虚构施法来源', () => {
@@ -1179,16 +1221,10 @@ describe('attachBuffLifecycleSequences', () => {
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     const restoredDefinition = createDefinition(restoredChanges);
     restored.bindRestoredInstances(state =>
@@ -1485,16 +1521,10 @@ describe('attachBuffLifecycleSequences', () => {
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     const restoredDefinition = createDefinition(restoredReached);
     restored.bindRestoredInstances(state =>
@@ -1563,7 +1593,13 @@ describe('attachBuffLifecycleSequences', () => {
       { id: 'damage-listener', stackingType: 'unique' },
       {},
       () =>
-        new EventContextConditionExecutor(new TargetContextOperationExecutor('enemy', terminal)),
+        testCombatOperations(
+          {
+            events: new EventContextConditionExecutor(),
+            targets: new TargetContextOperationExecutor('enemy'),
+          },
+          terminal,
+        ),
       undefined,
       [
         {
@@ -1679,7 +1715,13 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'poise-listener', stackingType: 'unique' },
       {},
-      () => new EventContextConditionExecutor(terminal, sourceId => sourceId === 'operator'),
+      () =>
+        testCombatOperations(
+          {
+            events: new EventContextConditionExecutor(),
+          },
+          terminal,
+        ),
       undefined,
       [
         {
@@ -1912,7 +1954,7 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'combo-timer', stackingType: 'unique', durationSeconds: 1 },
       {},
-      () => new EventContextConditionExecutor(terminal),
+      () => testCombatOperations({ events: new EventContextConditionExecutor() }, terminal),
       undefined,
       [
         {
@@ -2268,16 +2310,10 @@ describe('attachBuffLifecycleSequences', () => {
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     restored.bindRestoredInstances(() => definition);
     reached.length = 0;
@@ -2353,16 +2389,10 @@ describe('attachBuffLifecycleSequences', () => {
     const restored = new CombatBuffContainer<never>(
       'enemy',
       new CombatAttributeSet(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     restored.bindRestoredInstances(() => definition);
     const before = reached.length;
@@ -2536,4 +2566,3 @@ it('物理后置 Buff 监听使用原始注册口并随启停注销，保留挂�
   expect(received[0]).toBe(published);
   expect(received[1]).toBe(published);
 });
-import { TargetContextOperationExecutor } from '../abilities/targetContextOperationExecutor';

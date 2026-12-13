@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../src/test/combatOperations';
 import { singleTargetList } from '../../../src/core/game-data/logicalAbilityEntity.ts';
 import { TargetContextOperationExecutor } from '../../../src/core/combat/abilities/targetContextOperationExecutor';
 import { RuntimeTargetContext } from '../../../src/core/combat/abilities/runtimeTargetContext';
@@ -339,21 +340,10 @@ describe('公共条件叶子 IR', () => {
   });
   it('查找主目标：缺宿主保留旧组，空结果覆盖旧组，敌方宿主仍查询全局主目标', () => {
     let hasTarget = true;
-    const executor = new TargetContextOperationExecutor(
-      'operator',
-      {
-        execute: () => true,
-        evaluate: () => false,
-      },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        mainTarget: () => (hasTarget ? { kind: 'enemy', enemyId: 'enemy' } : undefined),
-        ownerSpawned: () => [],
-      },
-    );
+    const executor = new TargetContextOperationExecutor('operator', {
+      mainTarget: () => (hasTarget ? { kind: 'enemy', enemyId: 'enemy' } : undefined),
+      ownerSpawned: () => [],
+    });
     const targets = new RuntimeTargetContext();
     targets.set('result', [{ kind: 'operator', operatorId: 'old' }]);
     const step = {
@@ -374,20 +364,15 @@ describe('公共条件叶子 IR', () => {
     expect(targets.get('result')).toEqual([]);
   });
   it('队伍查询保留原生倒序并按动作宿主排除，而不是按定义干员排除', () => {
-    const executor = new TargetContextOperationExecutor(
-      'first',
-      {
-        execute: () => true,
-        evaluate: () => false,
-      },
-      {
+    const executor = new TargetContextOperationExecutor('first', {
+      characterTeam: {
         listOperatorIds: () => ['first', 'second', 'third'],
         isOperatorControlled: () => false,
         resolveVitals: () => {
           throw new Error('unexpected vitals query');
         },
       },
-    );
+    });
     const context = { blackboard: new ActionBlackboard(), actionOwnerId: 'second' };
     expect(executor.queryTargets({ kind: 'characterTeam', excludeOwner: false }, context)).toEqual(
       ['third', 'second', 'first'].map(operatorId => ({ kind: 'operator', operatorId })),
@@ -409,18 +394,10 @@ describe('公共条件叶子 IR', () => {
       },
       'target',
     );
-    const executor = new TargetContextOperationExecutor(
-      'operator',
-      {
-        execute: () => true,
-        evaluate: () => false,
-      },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-    );
+    const executor = new TargetContextOperationExecutor('operator', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: () => [],
+    });
     if (query.kind !== 'battleMainTarget')
       throw new Error('MainTarget must resolve to the battle target');
     expect(
@@ -715,27 +692,21 @@ it('原生角色类型读取和字符串比较保留两次调用，角色表身�
   let type = 'Pulse';
   const board = new ActionBlackboard();
   const sequence = new CombatActionSequenceRuntime(
-    new ActionBlackboardOperationExecutor(
-      {
-        execute: () => false,
-        evaluate: () => false,
-      },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        sourceId: 'caster',
-        resolve: () => 'electric',
-        readTypeId: () => type,
-      },
-    ),
+    testCombatOperations({
+      blackboard: new ActionBlackboardOperationExecutor({
+        characterTypes: {
+          sourceId: 'caster',
+          resolve: () => 'electric',
+          readTypeId: () => type,
+        },
+      }),
+    }),
     { blackboard: board },
   ).createSequence(compiled);
-  expect(sequence.executeInstant({})).toBe(true);
+  expect(sequence.executeInstant()).toBe(true);
   expect(board.getString('type')).toBe('Pulse');
   type = 'Natural';
-  expect(sequence.executeInstant({})).toBe(false);
+  expect(sequence.executeInstant()).toBe(false);
   expect(board.getString('type')).toBe('Natural');
 });
 
@@ -832,36 +803,24 @@ it('原生队伍遍历在已编译图中实时排除Owner与保护组，并把�
       .sort(),
   ).toEqual(['forEachContextTarget', 'storeCharacterTypeCode']);
   const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'loop');
-  const targets = new TargetContextOperationExecutor(
-    'owner',
-    { execute: () => false, evaluate: () => false },
-    {
+  const targets = new TargetContextOperationExecutor('owner', {
+    characterTeam: {
       listOperatorIds: () => ['owner', 'second', 'protected', 'last'],
       isOperatorControlled: () => false,
       resolveVitals: () => {
         throw new Error('identity lookup must not query health');
       },
     },
-    undefined,
-    undefined,
-    undefined,
-    {
-      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
-      ownerSpawned: () => [],
-      exclusionTarget: target => target,
-    },
-  );
+    mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+    ownerSpawned: () => [],
+    exclusionTarget: target => target,
+  });
   const visited: string[] = [];
   const board = new ActionBlackboard({ code: -1 });
   const targetContext = new RuntimeTargetContext();
   targetContext.set('protected', [{ kind: 'operator', operatorId: 'protected' }]);
-  const blackboard = new ActionBlackboardOperationExecutor(
-    targets,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
+  const blackboard = new ActionBlackboardOperationExecutor({
+    characterTypes: {
       sourceId: 'owner',
       queryTargets: (query, context) => targets.queryTargets(query, context),
       resolve: id => {
@@ -869,21 +828,20 @@ it('原生队伍遍历在已编译图中实时排除Owner与保护组，并把�
         return id === 'second' ? 'nature' : 'heat';
       },
     },
-  );
+  });
   const runtime = new CombatActionSequenceRuntime(
     {
-      execute: (step, context) => blackboard.execute(step, context),
-      evaluate: (condition, context) => blackboard.evaluate(condition, context),
-      queryTargets: (query, context) => targets.queryTargets(query, context),
+      ...testCombatOperations({ blackboard, targets }),
+      queryTargets: targets.queryTargets.bind(targets),
     },
     { blackboard: board, targetContext, actionOwnerId: 'owner' },
   ).createSequence(compiled);
-  expect(runtime.executeInstant({})).toBe(true);
+  expect(runtime.executeInstant()).toBe(true);
   expect(visited).toEqual(['last', 'second']);
   expect(board.getNumber('code')).toBe(3);
   visited.length = 0;
   targetContext.set('protected', [{ kind: 'operator', operatorId: 'last' }]);
-  expect(runtime.executeInstant({})).toBe(true);
+  expect(runtime.executeInstant()).toBe(true);
   expect(visited).toEqual(['protected', 'second']);
 });
 
@@ -990,19 +948,14 @@ it('距离检查保留一个原生调用，查询在每次执行时读取，空�
   const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'distance');
   const targets = new RuntimeTargetContext();
   const runtime = new CombatActionSequenceRuntime(
-    new TargetContextOperationExecutor('owner', {
-      execute: () => true,
-      evaluate: () => {
-        throw new Error('unhandled condition');
-      },
-    }),
+    testCombatOperations({ targets: new TargetContextOperationExecutor('owner') }),
     { blackboard: new ActionBlackboard(), targetContext: targets, actionOwnerId: 'owner' },
   ).createSequence(compiled);
-  expect(runtime.executeInstant({})).toBe(false);
+  expect(runtime.executeInstant()).toBe(false);
   targets.set('target', [{ kind: 'enemy', enemyId: 'enemy' }]);
-  expect(runtime.executeInstant({})).toBe(true);
+  expect(runtime.executeInstant()).toBe(true);
   targets.set('target', []);
-  expect(runtime.executeInstant({})).toBe(false);
+  expect(runtime.executeInstant()).toBe(false);
 });
 
 it('方向夹角保留为分析动作，未经用途裁剪不得进入正式图', () => {
@@ -1098,19 +1051,16 @@ it.each([false, true])(
     ]);
     const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'fixedPoint');
     const targets = new RuntimeTargetContext();
-    const executor = new TargetContextOperationExecutor('owner', {
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = testCombatOperations({ targets: new TargetContextOperationExecutor('owner') });
     const create = (actionOwnerId?: string) =>
       new CombatActionSequenceRuntime(executor, {
         blackboard: new ActionBlackboard(),
         targetContext: targets,
         actionOwnerId,
       }).createSequence(compiled);
-    expect(create('owner').executeInstant({})).toBe(true);
+    expect(create('owner').executeInstant()).toBe(true);
     expect(targets.get('tar')).toEqual([{ kind: 'spatialPoint', pointId: 1 }]);
-    expect(create().executeInstant({})).toBe(true);
+    expect(create().executeInstant()).toBe(true);
     expect(targets.get('tar')).toEqual([]);
   },
 );
@@ -1155,25 +1105,19 @@ it('原生实体计数每次重新查询，比较失败不写值，保留一个�
   let alive = false;
   const board = new ActionBlackboard({ count: 7 });
   const runtime = new CombatActionSequenceRuntime(
-    new TargetContextOperationExecutor(
-      'owner',
-      { execute: () => false, evaluate: () => false },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
+    testCombatOperations({
+      targets: new TargetContextOperationExecutor('owner', {
         mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
         ownerSpawned: () => [],
         entityLifeState: () => (alive ? 'alive' : 'dead'),
-      },
-    ),
+      }),
+    }),
     { blackboard: board, targetContext: new RuntimeTargetContext(), actionOwnerId: 'owner' },
   ).createSequence(compiled);
-  expect(runtime.executeInstant({})).toBe(false);
+  expect(runtime.executeInstant()).toBe(false);
   expect(board.getNumber('count')).toBe(7);
   alive = true;
-  expect(runtime.executeInstant({})).toBe(true);
+  expect(runtime.executeInstant()).toBe(true);
   expect(board.getNumber('count')).toBe(1);
 });
 
@@ -1323,23 +1267,14 @@ it('武器类型条件动态读取查询首目标，掩码不与武器编号混�
     { kind: 'operator', operatorId: 'first' },
     { kind: 'operator', operatorId: 'second' },
   ]);
-  const queryRuntime = new TargetContextOperationExecutor('owner', {
-    execute: () => false,
-    evaluate: () => false,
-  });
-  const executor = new ActionBlackboardOperationExecutor(
-    queryRuntime,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
+  const queryRuntime = new TargetContextOperationExecutor('owner');
+  const executor = new ActionBlackboardOperationExecutor({
+    operatorIdentity: {
       queryTargets: (query, context) => queryRuntime.queryTargets(query, context),
       resolve: () => undefined,
       readWeaponType: id => (id === 'first' ? 'funnel' : 'sword'),
     },
-  );
+  });
   const context = { blackboard: new ActionBlackboard(), targetContext: targets };
   const runtimeCondition = { ...projected, target: { kind: 'context', key: 'picked' } } as const;
   expect(executor.evaluate(runtimeCondition, context)).toBe(false);

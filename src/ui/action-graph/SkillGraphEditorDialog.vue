@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { ReferenceChoices } from '../definition-editor/fieldInputConfig';
 /** 技能块单独编辑时的宿主；图操作和各面板与资产工作区共用。 */
-import { computed, reactive, ref, watch, toRaw, shallowRef, onBeforeUnmount } from 'vue';
-import { editorPanelWidth } from './editorPanelGeometry';
+import { computed, reactive, ref, watch, toRaw, shallowRef } from 'vue';
+import { useEditorPanelResize } from '../editor/useEditorPanelResize';
 import type { ActionGraphDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import { EaButton, EaDialog } from '@/design-system';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
@@ -96,50 +96,12 @@ const editor = reactive(
   }),
 );
 if (props.executionView) editor.closeTimeline();
-const navigationOpen = ref(true);
-const inspectorOpen = ref(true);
 const panelsElement = ref<HTMLElement>();
-const panelWidths = reactive({ left: 214, right: 270 });
-const resizingSide = ref<'left' | 'right' | null>(null);
-let stopPanelResize: (() => void) | undefined;
-function setPanelWidth(side: 'left' | 'right', width: number) {
-  const other =
-    side === 'left'
-      ? inspectorOpen.value
-        ? panelWidths.right
-        : 0
-      : navigationOpen.value
-        ? panelWidths.left
-        : 0;
-  panelWidths[side] = editorPanelWidth(width, panelsElement.value?.clientWidth ?? 1200, other);
-}
-function resizePanel(side: 'left' | 'right', event: PointerEvent) {
-  if (event.button !== 0) return;
-  event.preventDefault();
-  stopPanelResize?.();
-  const start = event.clientX,
-    width = panelWidths[side],
-    pointerId = event.pointerId;
-  resizingSide.value = side;
-  const move = (next: PointerEvent) => {
-    if (next.pointerId === pointerId)
-      setPanelWidth(side, width + (next.clientX - start) * (side === 'left' ? 1 : -1));
-  };
-  const end = () => {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', end);
-    window.removeEventListener('pointercancel', end);
-    window.removeEventListener('blur', end);
-    resizingSide.value = null;
-    stopPanelResize = undefined;
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', end);
-  window.addEventListener('pointercancel', end);
-  window.addEventListener('blur', end);
-  stopPanelResize = end;
-}
-onBeforeUnmount(() => stopPanelResize?.());
+const panels = reactive({ left: 214, right: 270, leftOpen: true, rightOpen: true });
+const { resizingPanel, resizePanel, setPanelWidth } = useEditorPanelResize(
+  panelsElement,
+  () => panels,
+);
 watch(
   () => [editor.graphKey, editor.selectedId] as const,
   () => {
@@ -249,14 +211,14 @@ async function save() {
           <template v-if="executionView">
             <EaButton
               size="sm"
-              :aria-pressed="navigationOpen"
-              @click="navigationOpen = !navigationOpen"
+              :aria-pressed="panels.leftOpen"
+              @click="panels.leftOpen = !panels.leftOpen"
               >调用与历史</EaButton
             >
             <EaButton
               size="sm"
-              :aria-pressed="inspectorOpen"
-              @click="inspectorOpen = !inspectorOpen"
+              :aria-pressed="panels.rightOpen"
+              @click="panels.rightOpen = !panels.rightOpen"
               >执行详情</EaButton
             >
           </template>
@@ -302,29 +264,29 @@ async function save() {
           ref="panelsElement"
           class="editor-panels"
           :style="{
-            gridTemplateColumns: `${navigationOpen ? `${panelWidths.left}px 1px ` : ''}minmax(0, 1fr)${inspectorOpen ? ` 1px ${panelWidths.right}px` : ''}`,
+            gridTemplateColumns: `${panels.leftOpen ? `${panels.left}px 1px ` : ''}minmax(0, 1fr)${panels.rightOpen ? ` 1px ${panels.right}px` : ''}`,
           }"
           :inert="editor.timelineGesture || Boolean(editor.resizeGesture) || saving"
         >
-          <div v-show="navigationOpen" class="editor-navigation">
+          <div v-show="panels.leftOpen" class="editor-navigation">
             <slot name="navigation">
               <SkillGraphPanels area="tools" :editor="editor" />
             </slot>
           </div>
           <div
-            v-show="navigationOpen"
+            v-show="panels.leftOpen"
             class="panel-splitter ea-resize-handle ea-resize-handle--vertical"
-            :class="{ 'is-active': resizingSide === 'left' }"
+            :class="{ 'is-active': resizingPanel === 'left' }"
             role="separator"
             aria-orientation="vertical"
             aria-label="调整左侧面板宽度"
-            :aria-valuenow="panelWidths.left"
+            :aria-valuenow="panels.left"
             :aria-valuemin="160"
             :aria-valuemax="360"
             tabindex="0"
             @pointerdown.stop="resizePanel('left', $event)"
-            @keydown.left.stop.prevent="setPanelWidth('left', panelWidths.left - 10)"
-            @keydown.right.stop.prevent="setPanelWidth('left', panelWidths.left + 10)"
+            @keydown.left.stop.prevent="setPanelWidth('left', panels.left - 10)"
+            @keydown.right.stop.prevent="setPanelWidth('left', panels.left + 10)"
           />
           <div v-show="!alternateGraph" style="display: contents">
             <SkillGraphPanels
@@ -336,21 +298,21 @@ async function save() {
           </div>
           <slot v-if="alternateGraph" name="alternate-graph" />
           <div
-            v-show="inspectorOpen"
+            v-show="panels.rightOpen"
             class="panel-splitter ea-resize-handle ea-resize-handle--vertical"
-            :class="{ 'is-active': resizingSide === 'right' }"
+            :class="{ 'is-active': resizingPanel === 'right' }"
             role="separator"
             aria-orientation="vertical"
             aria-label="调整右侧面板宽度"
-            :aria-valuenow="panelWidths.right"
+            :aria-valuenow="panels.right"
             :aria-valuemin="160"
             :aria-valuemax="360"
             tabindex="0"
             @pointerdown.stop="resizePanel('right', $event)"
-            @keydown.left.stop.prevent="setPanelWidth('right', panelWidths.right + 10)"
-            @keydown.right.stop.prevent="setPanelWidth('right', panelWidths.right - 10)"
+            @keydown.left.stop.prevent="setPanelWidth('right', panels.right + 10)"
+            @keydown.right.stop.prevent="setPanelWidth('right', panels.right - 10)"
           />
-          <div v-show="inspectorOpen" class="editor-inspector">
+          <div v-show="panels.rightOpen" class="editor-inspector">
             <slot name="inspector-before" />
             <details :open="!executionView">
               <summary v-if="executionView" class="definition-heading">节点定义</summary>

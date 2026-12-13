@@ -63,6 +63,13 @@ function source() {
 
 it('复制完整构筑及历史，边界输入不继承，连续组保持历史内部关系且无共享可变引用', () => {
   const original = source();
+  const hit = (castId: string) =>
+    JSON.stringify([
+      ['action', 'track', castId],
+      ['hit', 'track', firstScenarioEnemy(original).id, 0],
+    ]);
+  original.battle.hitCriticalOverrides = { [hit('b')]: false, [hit('c')]: true };
+  original.battle.hitWeaknessBreaks = { [hit('c')]: { stagger: 20 } };
   const inherited = createInheritedScenario(original, {
     id: 'copy',
     name: 'Copy',
@@ -78,6 +85,9 @@ it('复制完整构筑及历史，边界输入不继承，连续组保持历史�
   expect(controlSwitchInputs(inherited)).toHaveLength(1);
   expect(inherited.battle.prepFrames).toBe(original.battle.prepFrames);
   expect(inherited.battle.simulationRange?.startFrame).toBe(20);
+  expect(inherited.battle.hitCriticalOverrides).toEqual({ [hit('b')]: false });
+  expect(inherited.battle.hitWeaknessBreaks).toBeUndefined();
+  expect(original.battle.hitWeaknessBreaks[hit('c')]).toEqual({ stagger: 20 });
   original.tracks[0]!.initialState.ultimateEnergy = 0;
   original.tracks[0]!.skillCasts.length = 0;
   expect(inherited.tracks[0]!.initialState.ultimateEnergy).toBe(50);

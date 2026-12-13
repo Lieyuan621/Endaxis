@@ -9,6 +9,7 @@ import type {
   SkillCastDocument,
   TrackIndex,
 } from '../../../core/project/schema';
+import { appendScenarioMarkers } from '../../../core/project/scenarioMarkers';
 import type { TimelineDocumentIdAllocator } from './placeSkillGroup';
 import {
   clipboardSource,
@@ -19,7 +20,7 @@ import {
 } from './hitOverrideClipboard';
 import {
   cloneTimelineDocument,
-  pasteTimelinePoint,
+  instantiateTimelinePoint,
   type TimelineItem,
   type TimelineItemRef,
   type TimelinePointCopy,
@@ -41,7 +42,7 @@ export interface TimelineActionClipboard {
 
 export interface PasteTimelineActionsResult {
   readonly skippedHitOverrides?: number;
-  readonly unmatchedTracks?: true;
+  readonly rejection?: 'unmatchedTracks' | 'insufficientSpace';
   readonly scenario: ScenarioDocument;
   readonly skillCastIds: readonly string[];
   readonly itemRefs: readonly TimelineItemRef[];
@@ -148,25 +149,19 @@ export function pasteTimelineActions(
       point => point.trackIndex !== undefined && !destinations.has(point.trackIndex),
     )
   ) {
-    return { scenario, skillCastIds: [], itemRefs: [], unmatchedTracks: true };
+    return { scenario, skillCastIds: [], itemRefs: [], rejection: 'unmatchedTracks' };
   }
-  const minimum = Math.max(
-    scenario.inheritance?.frame ?? -scenario.battle.prepFrames,
-    ...(clipboard.points ?? []).map(
-      point => point.minimumFrame - (point.marker.frame - clipboard.originFrame),
-    ),
-  );
-  const maximumOffset = Math.max(
-    0,
-    ...clipboard.casts.flatMap(entry =>
-      entry.cast.placement.startFrame === undefined
-        ? []
-        : [entry.cast.placement.startFrame - clipboard.originFrame],
-    ),
-    ...(clipboard.points ?? []).map(point => point.marker.frame - clipboard.originFrame),
-  );
-  const maximum = scenario.battle.durationFrames - maximumOffset;
-  if (maximum < minimum) throw new RangeError('Clipboard selection does not fit the timeline');
+  let minimum = scenario.inheritance?.frame ?? -scenario.battle.prepFrames;
+  let lastFrame = clipboard.originFrame;
+  for (const { cast } of clipboard.casts)
+    lastFrame = Math.max(lastFrame, cast.placement.startFrame ?? lastFrame);
+  for (const { marker, minimumFrame } of clipboard.points ?? []) {
+    minimum = Math.max(minimum, minimumFrame - (marker.frame - clipboard.originFrame));
+    lastFrame = Math.max(lastFrame, marker.frame);
+  }
+  const maximum = scenario.battle.durationFrames - (lastFrame - clipboard.originFrame);
+  if (maximum < minimum)
+    return { scenario, skillCastIds: [], itemRefs: [], rejection: 'insufficientSpace' };
   startFrame = Math.max(minimum, Math.min(maximum, startFrame));
 
   const castIds = new Map<string, string>();
@@ -197,7 +192,10 @@ export function pasteTimelineActions(
       id: skillCastId,
       placement,
     };
-    tracks[destination] = { ...track, skillCasts: [...track.skillCasts, cast] };
+    // 每个目标轨道只复制一次，原文档仍可用于撤销。
+    if (track === scenario.tracks[destination])
+      tracks[destination] = { ...track, skillCasts: [...track.skillCasts] };
+    tracks[destination]!.skillCasts.push(cast);
     createdIds.push(skillCastId);
   }
 
@@ -208,19 +206,20 @@ export function pasteTimelineActions(
     if (from === null || to === null) continue;
     connections.push({ ...connection, id: ids.allocate('connection'), from, to });
   }
-  let next = { ...scenario, tracks, connections };
+  const pasted = { ...scenario, tracks, connections };
   const itemRefs: TimelineItemRef[] = createdIds.map(id => ({ kind: 'skill', id }));
-  for (const point of clipboard.points ?? []) {
+  const markers = (clipboard.points ?? []).map(point => {
     const id = ids.allocate(point.marker.kind);
-    next = pasteTimelinePoint(
-      next,
+    itemRefs.push({ kind: point.marker.kind, id });
+    return instantiateTimelinePoint(
+      pasted,
       point,
       id,
-      startFrame + point.marker.frame - clipboard.originFrame,
+      startFrame + (point.marker.frame - clipboard.originFrame),
       point.trackIndex === undefined ? undefined : destinations.get(point.trackIndex),
     );
-    itemRefs.push({ kind: point.marker.kind, id });
-  }
+  });
+  const next = appendScenarioMarkers(pasted, markers);
   const mapped =
     clipboard.hitOverrides &&
     pasteHitOverrides(next, clipboard.source, clipboard.hitOverrides, castIds, destinations);

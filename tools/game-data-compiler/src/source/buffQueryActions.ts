@@ -1,8 +1,10 @@
+import { defineActionParser } from './actionParser.ts';
 import { parseBuffFindSettings } from './condition.ts';
 import { parseBuffFindSettingsSource } from './buffActions.ts';
 import { readBuffStackNumType } from './buffFindSettings.ts';
 import {
   nativeActionName,
+  requireActionRecord,
   requireExactFields,
   requireBoolean,
   requireNonEmptyString,
@@ -11,7 +13,7 @@ import {
 } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 import { parseTagQuerySource, type TagQueryType } from './tagQuery.ts';
-import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
+import { parseScalarSource } from './scalar.ts';
 
 /** SaveBuffStackNumAdvanced 的完整查询事实；运行投影只开放已证明的目标和计数类型。 */
 export interface BuffStackReadActionSource {
@@ -36,21 +38,7 @@ export function parseSimpleBuffStackReadActionSource(
   value: unknown,
   path: string,
 ): BuffStackReadActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'checkTarget',
-      'buffId',
-      'key',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['checkTarget', 'buffId', 'key'], path);
   const sourceType = nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`));
   if (sourceType !== 'SaveBuffStackNum')
     throw new Error(`${path}.$type: expected SaveBuffStackNum`);
@@ -75,20 +63,9 @@ export function parseStoreBuffCountActionSource(
   value: unknown,
   path: string,
 ): BuffStackReadActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'useCurrentBuff',
-      'buffOwners',
-      'buffId',
-      'blackboardKey',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['useCurrentBuff', 'buffOwners', 'buffId', 'blackboardKey'],
     path,
   );
   const useCurrentBuff = requireBoolean(action.useCurrentBuff, `${path}.useCurrentBuff`);
@@ -118,80 +95,25 @@ export interface BuffBlackboardReadActionSource {
 }
 
 /** SaveBuffLifeTime 的已恢复 Environment 查询；结果是当前有限时长 Buff 的剩余秒数。 */
-export interface BuffLifeTimeReadActionSource {
-  readonly kind: 'buffLifeTimeRead';
-  readonly owner: TargetReferenceSource;
-  readonly settings: ReturnType<typeof parseBuffFindSettingsSource>;
-  readonly outputKey: string;
-}
+export type BuffLifeTimeReadActionSource = ReturnType<typeof parseBuffLifeTimeReadActionSource>;
 
-export interface BuffDurationMutationActionSource {
-  readonly kind: 'buffDurationMutation';
-  readonly target: TargetReferenceSource;
-  readonly settings: ReturnType<typeof parseBuffFindSettingsSource>;
-  readonly operation: string;
-  readonly value: ScalarSource;
-  readonly isFinishedEarly: boolean;
-}
+export type BuffDurationMutationActionSource = ReturnType<
+  typeof parseBuffDurationMutationActionSource
+>;
 
-export function parseBuffDurationMutationActionSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): BuffDurationMutationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'targetSettings',
-      'buffSettings',
-      'operationType',
-      'value',
-      'isFinishedEarly',
-    ]),
-    path,
-  );
-  return {
-    kind: 'buffDurationMutation',
-    target: parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`),
-    settings: parseBuffFindSettingsSource(action.buffSettings, `${path}.buffSettings`),
-    operation: requireNonEmptyString(action.operationType, `${path}.operationType`),
-    value: parseScalarSource(action.value, `${path}.value`, inheritedBlackboard),
-    isFinishedEarly: requireBoolean(action.isFinishedEarly, `${path}.isFinishedEarly`),
-  };
-}
+export const parseBuffDurationMutationActionSource = defineActionParser('buffDurationMutation', {
+  target: ['targetSettings', parseTargetReferenceSource],
+  settings: ['buffSettings', parseBuffFindSettingsSource],
+  operation: ['operationType', requireNonEmptyString],
+  value: parseScalarSource,
+  isFinishedEarly: requireBoolean,
+});
 
-export function parseBuffLifeTimeReadActionSource(
-  value: unknown,
-  path: string,
-): BuffLifeTimeReadActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'buffOwner',
-      'buffSettings',
-      'key',
-    ]),
-    path,
-  );
-  return {
-    kind: 'buffLifeTimeRead',
-    owner: parseTargetReferenceSource(action.buffOwner, `${path}.buffOwner`),
-    settings: parseBuffFindSettingsSource(action.buffSettings, `${path}.buffSettings`),
-    outputKey: requireNonEmptyString(action.key, `${path}.key`),
-  };
-}
+export const parseBuffLifeTimeReadActionSource = defineActionParser('buffLifeTimeRead', {
+  owner: ['buffOwner', parseTargetReferenceSource],
+  settings: ['buffSettings', parseBuffFindSettingsSource],
+  outputKey: ['key', requireNonEmptyString],
+});
 
 export function parseBuffBlackboardReadActionSource(
   value: unknown,
@@ -201,19 +123,9 @@ export function parseBuffBlackboardReadActionSource(
   const byId =
     nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`)) ===
     'GetTargetBuffBBAction';
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'targetSettings',
-      byId ? 'buffId' : 'buffSettings',
-      'desiredKey',
-      'blackboardKey',
-    ]),
+    ['targetSettings', byId ? 'buffId' : 'buffSettings', 'desiredKey', 'blackboardKey'],
     path,
   );
   return {
@@ -260,20 +172,9 @@ export function parseTaggedBuffStackReadActionSource(
   value: unknown,
   path: string,
 ): BuffStackReadActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'checkTarget',
-      'tagQuery',
-      'key',
-      'buffStackNumType',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['checkTarget', 'tagQuery', 'key', 'buffStackNumType'],
     path,
   );
   const sourceType = nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`));

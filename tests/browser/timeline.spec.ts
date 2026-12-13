@@ -1,6 +1,51 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, box, openPerlica, startPlacement, placeBasicGroup } from './helpers';
 
+test('刷新能补存尚未写入的改名，同时保留其他标签页已经提交的新版本', async ({ page, context }) => {
+  await page.goto('/timeline');
+  const title = page.locator('.ts-title-text').first();
+  await expect(title).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/timeline');
+  await expect(other.locator('.ts-title-text').first()).toBeVisible();
+
+  for (const conflict of [false, true]) {
+    // 让自动保存排在一个未完成的事务后面，避免依赖刷新与磁盘写入的快慢。
+    const release = await other.evaluateHandle(async () => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('endaxis-timeline');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const store = database.transaction('projects', 'readwrite').objectStore('projects');
+      let held = true;
+      function read() {
+        if (held) store.get('current').onsuccess = read;
+      }
+      read();
+      return () => {
+        held = false;
+        database.close();
+      };
+    });
+    const rename = async (tab: typeof page, name: string) => {
+      await tab.locator('.ts-rename-icon').first().click();
+      const input = tab.locator('.ts-title-wrapper input');
+      await input.fill(name);
+      await input.press('Enter');
+      await expect(tab.locator('.ts-title-text').first()).toHaveText(name);
+    };
+    try {
+      await rename(page, conflict ? '本页旧版本' : '未完成的改名');
+      if (conflict) await rename(other, '另一页的新版本');
+      await page.reload({ waitUntil: 'commit' });
+    } finally {
+      await release.evaluate(unlock => unlock());
+    }
+    await expect(title).toHaveText(conflict ? '另一页的新版本' : '未完成的改名');
+  }
+});
+
 test('暴击方框保留标签并同步三态的原生勾选状态', async ({ page }) => {
   await openPerlica(page);
   await startPlacement(page, page.locator('.skill-card').filter({ hasText: '战技' }).first());
@@ -636,7 +681,7 @@ test('技能库整组和单段放置、取消及横向滚动', async ({ page, br
   await expect(page.locator('#custom-drag-ghost')).toHaveCount(0);
   await expect(page.locator('.timeline-action-block')).toHaveCount(4);
 
-  await startPlacement(page, page.locator('.attack-segment-chip[draggable="true"]').first());
+  await startPlacement(page, page.locator('.attack-segment-chip[aria-disabled="false"]').first());
   const lane = await box(page.locator('.track-lane').first());
   await page.mouse.move(lane.x + 400, lane.y + 25, { steps: 20 });
   await page.mouse.up();

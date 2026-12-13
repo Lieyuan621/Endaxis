@@ -1,15 +1,21 @@
+import { CombatAttributeSet } from '../attributes/combatAttributes';
+import { BuffDefinitionOperationTarget } from './buffDefinitionOperationTarget';
+import { CombatBuffContainer } from './combatBuffs';
+import { createOperationData, requireOperationState } from '../actions/operationStepData';
+import { testCombatOperations } from '../../../test/combatOperations';
 import { numberInput } from '../../../test/compiledGraphInputs';
 import type { ActionGraphResourceDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { describe, expect, it } from 'vitest';
-import type { CompiledGlobalBuffDefinition } from '../../compiler/combatProgram';
-import type { ResolvedSkillBuffDefinition } from '../../compiler/combatProgram';
+import type {
+  CompiledGlobalBuffDefinition,
+  ResolvedSkillBuffDefinition,
+} from '../../compiler/combatProgram';
 import type { BuffApplicationRequest, BuffOperationTarget } from './buffOperationExecutor';
 import { GlobalBuffOperationExecutor, GlobalBuffRuntime } from './globalBuffRuntime';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { createStateTestSession } from '../../../test/stateTestSession';
-import { finishGlobalBuffInstance } from './globalBuffRuntime';
 import {
   SharedSpGainModifierSet,
   SharedSpRecoveryModifierSet,
@@ -46,11 +52,82 @@ function target(ownerId: string) {
         },
       };
     },
-  } as unknown as BuffOperationTarget;
+  } satisfies Pick<BuffOperationTarget, 'ownerId' | 'applyScoped'>;
   return { value, requests, finished };
 }
 
 describe('GlobalBuffRuntime', () => {
+  it('子 Buff 提前回收后，父实例不把无效引用带入切面', () => {
+    const party = new CombatBuffContainer('member', new CombatAttributeSet());
+    const receiver = new BuffDefinitionOperationTarget(party, {
+      get: () => undefined,
+      compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
+    });
+    const runtime: GlobalBuffRuntime = new GlobalBuffRuntime(
+      () => [receiver],
+      () => childDefinition,
+    );
+    runtime.add({ id: 'global', definition, sourceId: 'member', blackboardValues: {} });
+    const child = party.buffs[0]!;
+    child.finish('lifetime', null);
+    party.recycleFinishedBuffs();
+    const saved = structuredClone(runtime.runtimeState);
+    expect(saved.instances.get(1)!.children).toHaveLength(0);
+    expect(runtime.getCount('global')).toBe(1);
+  });
+  it('子 Buff 启用时同步结束父实例，刚创建的子 Buff 不会遗留给下一帧', () => {
+    const member = target('member');
+    const next = target('next');
+    const receiver: Pick<BuffOperationTarget, 'ownerId' | 'applyScoped'> = {
+      ...member.value,
+      applyScoped: request => {
+        const handle = member.value.applyScoped(request);
+        request.finishParentGlobalBuff!('early');
+        return handle;
+      },
+    };
+    const runtime = new GlobalBuffRuntime(
+      () => [receiver, next.value],
+      () => childDefinition,
+    );
+    runtime.add({ id: 'global', definition, sourceId: 'source', blackboardValues: {} });
+    expect(runtime.getCount('global')).toBe(0);
+    expect(member.finished).toEqual(['other']);
+    expect(next.requests).toHaveLength(0);
+  });
+  it.each(['tick', 'finish'] as const)('同步创建的新全局层不参与本次%s', phase => {
+    const member = target('member');
+    const request = {
+      id: 'global',
+      definition,
+      sourceId: 'source',
+      blackboardValues: { duration: 1 },
+    };
+    const receiver = {
+      ...member.value,
+      applyScoped: (input: BuffApplicationRequest) => {
+        const child = member.value.applyScoped(input)!;
+        return {
+          ...child,
+          finish: (): boolean => {
+            if (member.requests.length === 1) runtime.add(request);
+            return child.finish('other', null);
+          },
+        };
+      },
+    };
+    const runtime: GlobalBuffRuntime = new GlobalBuffRuntime(
+      () => [receiver],
+      () => childDefinition,
+    );
+    runtime.add(request);
+    if (phase === 'tick') runtime.advance(1);
+    else runtime.finishAllByIds(['global'], 'early');
+    expect(runtime.getCount('global')).toBe(1);
+    runtime.advance(1);
+    expect(runtime.getCount('global')).toBe(0);
+    expect(member.finished).toEqual(['other', 'other']);
+  });
   it('enemy 来源通过目标查询绑定当前敌人，无目标时不创建全局 Buff', () => {
     const member = target('member');
     const runtime = new GlobalBuffRuntime(
@@ -61,7 +138,6 @@ describe('GlobalBuffRuntime', () => {
     const executor = new GlobalBuffOperationExecutor({
       sourceId: 'operator',
       runtime,
-      delegate: { execute: () => false, evaluate: () => false },
       queryTargets: query => {
         expect(query).toEqual({ kind: 'fixed', target: 'enemy' });
         return enemyId === undefined ? [] : [{ kind: 'enemy', enemyId }];
@@ -90,7 +166,6 @@ describe('GlobalBuffRuntime', () => {
     const executor = new GlobalBuffOperationExecutor({
       sourceId: 'operator',
       runtime,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     executor.execute(
       {
@@ -122,7 +197,6 @@ describe('GlobalBuffRuntime', () => {
     const executor = new GlobalBuffOperationExecutor({
       sourceId: 'source',
       runtime,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const first = {
       kind: 'createGlobalBuff' as const,
@@ -133,63 +207,28 @@ describe('GlobalBuffRuntime', () => {
         definition: { ...definition, stackingType: 'unlimited' as const },
       },
     };
-    const second = { ...first };
+    const actionA = createOperationData(first),
+      actionB = createOperationData(first);
     const context = { blackboard: new ActionBlackboard() };
-    executor.execute(first, context);
-    executor.execute(second, context);
-    expect(() => executor.execute(first, context)).toThrow('already active');
+    executor.execute(first, context, actionA);
+    executor.execute(first, context, actionB);
+    expect(() => executor.execute(first, context, actionA)).toThrow('already active');
     const session = createStateTestSession(
-      { actions: executor.runtimeState, global: runtime.runtimeState },
+      { actionA, actionB, global: runtime.runtimeState },
       () => undefined,
     );
     const copied = session.read();
-    const held = [...copied.actions.active.values()];
-    expect(held[0]![0]).toBe(copied.global.groups.get('global')![0]);
-    expect(held[1]![0]).toBe(copied.global.groups.get('global')![1]);
-    executor.end(first, context);
+    const held = [copied.actionA, copied.actionB].map(
+      data => requireOperationState(data, first.kind).active,
+    );
+    expect(held).toEqual([[1], [2]]);
+    expect([...copied.global.instances.keys()]).toEqual([1, 2]);
+    executor.end(first, context, actionA);
     expect(member.finished).toEqual(['other']);
-    expect(executor.runtimeState.active.size).toBe(1);
-    executor.end(second, context);
+    executor.end(first, context, actionB);
     expect(member.finished).toEqual(['other', 'other']);
-    expect(executor.runtimeState.active.size).toBe(0);
-  });
-  it('copies real global Buff data and restores child finishing on a separate branch', () => {
-    const member = target('member');
-    const runtime = new GlobalBuffRuntime(
-      () => [member.value],
-      () => childDefinition,
-    );
-    runtime.add({
-      id: 'global',
-      definition,
-      sourceId: 'source',
-      blackboardValues: { duration: 10 },
-    });
-    const session = createStateTestSession(
-      { global: runtime.runtimeState, ended: [] as string[] },
-      step => {
-        const instance = step.state.global.groups.get('global')![0]!;
-        return finishGlobalBuffInstance(instance, {
-          removeGain: () => undefined,
-          removeRecovery: () => undefined,
-          resolveChild: reference => ({
-            finish: () => {
-              expect(instance.finished).toBe(true);
-              step.state.ended.push(reference.ownerId);
-              return true;
-            },
-          }),
-        });
-      },
-    );
-    const root = session.save();
-    expect(session.step(undefined)).toBe(true);
-    expect(session.step(undefined)).toBe(false);
-    expect(session.read().ended).toEqual(['member']);
-    session.restore(root);
-    expect(session.step(undefined)).toBe(true);
-    expect(session.read().ended).toEqual(['member']);
-    expect(runtime.runtimeState.groups.get('global')![0]!.finished).toBe(false);
+    executor.end(first, context, actionB);
+    expect(member.finished).toEqual(['other', 'other']);
   });
   it('keeps an exact parent layer and removes every squad mirror through one child', () => {
     const first = target('first');
@@ -328,26 +367,23 @@ describe('GlobalBuffRuntime', () => {
       copied.global,
     );
 
-    restored.bindRestoredInstances({
-      resolveDefinition: () => restorableDefinition,
-      resolveChild: reference => ({
-        isRecycled: false,
-        reference,
-        finish: reason => {
-          childFinished.push(reason);
-          return true;
-        },
-      }),
-    });
+    restored.bindRestoredInstances(reference => ({
+      isRecycled: false,
+      reference,
+      finish: reason => {
+        childFinished.push(reason);
+        return true;
+      },
+    }));
 
     expect(restoredGain.resolve('skill', 'gain').totalEfficiency).toBe(1.2);
     restored.advanceFrame();
     expect(childFinished).toEqual(['other']);
     expect(restoredGain.resolve('skill', 'gain').totalEfficiency).toBe(1);
-    expect(runtime.runtimeState.groups.get('global')![0]!.finished).toBe(false);
+    expect(runtime.getCount('global')).toBe(1);
   });
 
-  it('恢复动作宿主后由同一程序槽结束恢复分支的父实例', () => {
+  it('恢复动作宿主后只结束当前分支的父实例', () => {
     const originalTarget = target('member');
     const originalRuntime = new GlobalBuffRuntime(
       () => [originalTarget.value],
@@ -357,7 +393,6 @@ describe('GlobalBuffRuntime', () => {
       sourceId: 'source',
       sourceActionId: 'skill',
       runtime: originalRuntime,
-      delegate: { execute: () => false, evaluate: () => false },
     };
     const originalExecutor = new GlobalBuffOperationExecutor(dependencies);
     const step = {
@@ -370,14 +405,10 @@ describe('GlobalBuffRuntime', () => {
       },
     };
     const context = { blackboard: new ActionBlackboard() };
-    const definitionProgramId = originalExecutor.programs.slot(step);
-    originalExecutor.execute(step, context);
-    expect(originalRuntime.runtimeState.groups.get('global')![0]!.definitionProgramId).toBe(
-      definitionProgramId,
-    );
-    expect(originalExecutor.programs.resolve(definitionProgramId)).toBe(step);
+    const actions = createOperationData(step);
+    originalExecutor.execute(step, context, actions);
     const copied = createStateTestSession(
-      { global: originalRuntime.runtimeState, actions: originalExecutor.runtimeState },
+      { global: originalRuntime.runtimeState, actions },
       () => undefined,
     ).read();
     const restoredChildFinishes: string[] = [];
@@ -388,32 +419,24 @@ describe('GlobalBuffRuntime', () => {
       null,
       copied.global,
     );
-    const resolvedDefinitionProgramIds: (number | null)[] = [];
-    restoredRuntime.bindRestoredInstances({
-      resolveDefinition: (_sourceId, _id, _sourceActionOwnerId, _sourceActionId, programId) => {
-        resolvedDefinitionProgramIds.push(programId);
-        return step.parameters.definition;
+    restoredRuntime.bindRestoredInstances(reference => ({
+      isRecycled: false,
+      reference,
+      finish: reason => {
+        restoredChildFinishes.push(reason);
+        return true;
       },
-      resolveChild: reference => ({
-        isRecycled: false,
-        reference,
-        finish: reason => {
-          restoredChildFinishes.push(reason);
-          return true;
-        },
-      }),
+    }));
+    const restoredExecutor = new GlobalBuffOperationExecutor({
+      ...dependencies,
+      runtime: restoredRuntime,
     });
-    const restoredExecutor = new GlobalBuffOperationExecutor(
-      { ...dependencies, runtime: restoredRuntime },
-      { state: copied.actions, programs: originalExecutor.programs },
-    );
 
-    restoredExecutor.end(step, context);
+    restoredExecutor.end(step, context, copied.actions);
 
-    expect(copied.global.groups.get('global')![0]!.finished).toBe(true);
-    expect(resolvedDefinitionProgramIds).toEqual([definitionProgramId]);
+    expect(restoredRuntime.getCount('global')).toBe(0);
     expect(restoredChildFinishes).toEqual(['other']);
-    expect(originalRuntime.runtimeState.groups.get('global')![0]!.finished).toBe(false);
+    expect(originalRuntime.getCount('global')).toBe(1);
   });
 
   it('finishes every active parent instance for each explicitly named GlobalBuff ID', () => {
@@ -449,7 +472,6 @@ describe('GlobalBuffRuntime', () => {
     const executor = new GlobalBuffOperationExecutor({
       sourceId: 'akekuri',
       runtime,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const context = { blackboard: new ActionBlackboard({ ratio: -1 }) };
 
@@ -507,10 +529,11 @@ it.each([false, true])(
       null,
       recovery,
     );
-    const executor = new GlobalBuffOperationExecutor({
-      sourceId: 'owner',
-      runtime: global,
-      delegate: { execute: () => false, evaluate: () => false },
+    const executor = testCombatOperations({
+      globalBuffs: new GlobalBuffOperationExecutor({
+        sourceId: 'owner',
+        runtime: global,
+      }),
     });
     const resource: ActionGraphResourceDefinition = {
       main: {
@@ -598,7 +621,7 @@ it.each([false, true])(
     );
     const actions = new CombatActionSequenceRuntime(executor, { blackboard: creator });
     const running = actions.createSequence(entry);
-    running.tryExecute({});
+    running.tryExecute();
     // count reads creator 2; each parameter/data-node expression reads local 3, or override 2.
     const local = override ? 2 : 3;
     expect(member.requests).toHaveLength(2);
@@ -608,7 +631,7 @@ it.each([false, true])(
         sameNode: local,
         fallback: 5,
       });
-    expect(global.runtimeState.groups.get('global')).toHaveLength(2);
+    expect(global.getCount('global')).toBe(2);
     expect(recovery.resolve(10)).toBe(10 + local * 2);
     creator.assign({ ratio: 50, creatorOnly: 100 });
     const snapshot = structuredClone(running.runtimeState);
@@ -628,7 +651,6 @@ it('全局层数按父实例跨来源统计，叠层替换和恢复后仍从同�
   const executor = new GlobalBuffOperationExecutor({
     runtime,
     sourceId: 'source',
-    delegate: { execute: () => false, evaluate: () => false },
   });
   const board = new ActionBlackboard({ minimum: 2 });
   const condition = {

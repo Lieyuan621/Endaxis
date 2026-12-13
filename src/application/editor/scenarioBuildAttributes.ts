@@ -4,13 +4,12 @@ import {
 } from '../../../packages/game-data-contract/src/modifiers';
 import { resolveScenarioBuilds } from '../../core/compiler/resolveScenarioBuilds';
 import { resolveOperatorPanel } from '../../core/compiler/resolveOperatorPanel';
-/** 构筑属性在独立初始化环境中结算，不消费时间轴输入或推进战斗时间。 */
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
 import type { ScenarioDocument } from '../../core/project/schema';
 import { mapLevelEnemies } from '../../core/project/level';
 import { CombatAttributeSet } from '../../core/combat/attributes/combatAttributes';
 import { resolveOperatorAttack } from '../../core/combat/attributes/operatorAttackAttributes';
-import { resolveCombatSkillCooldownMultiplier } from '../../core/combat/runtime/restoration/combatSkillCooldownRestoration';
+import { resolveCombatSkillCooldownMultiplier } from '../../core/combat/runtime/operatorSkillCooldowns';
 import { createScenarioSimulationService } from '../simulation/createScenarioSimulationService';
 
 export interface BuildAttributeModifier {
@@ -27,9 +26,11 @@ export interface ScenarioBuildAttributes {
   readonly operators: ReadonlyMap<string, Readonly<Record<string, number>>>;
 }
 
+/** 构筑属性在独立初始化环境中结算，不消费时间轴输入或推进战斗时间。 */
 export function resolveScenarioBuildAttributes(
   scenario: ScenarioDocument,
   repository: GameDataRepository,
+  service = createScenarioSimulationService(repository),
 ): ScenarioBuildAttributes {
   const build: ScenarioDocument = {
     ...scenario,
@@ -44,7 +45,7 @@ export function resolveScenarioBuildAttributes(
       enemyAutomaticDeath: false,
     },
   };
-  const runtime = createScenarioSimulationService(repository).createBuildAttributeRuntime(build);
+  const runtime = service.createBuildAttributeRuntime(build);
   const graph = runtime.stateGraph;
   const capture = (attributes: CombatAttributeSet<string>) =>
     Object.fromEntries(

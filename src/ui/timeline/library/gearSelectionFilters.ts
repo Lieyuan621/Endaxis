@@ -1,7 +1,6 @@
 import type { GearDefinition } from '../../../core/game-data/equipmentDefinition';
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
-import { normalizeEquipmentAttributeId } from '../../../utils/equipmentEffectDisplay';
-import { getGearDefinitionSelectionAffixRows } from './gearAffixPresentation';
+import type { GearAffixPresentationRow } from './gearAffixPresentation';
 
 export interface GearAffixFilterOption {
   readonly value: string;
@@ -72,46 +71,25 @@ export const GEAR_AFFIX_FILTER_GROUPS = Object.freeze([
   },
 ] satisfies readonly GearAffixFilterGroup[]);
 
-export function getGearAffixModifierIds(
-  definition: GearDefinition,
-  t: (key: string, named?: Record<string, unknown>) => string,
-): ReadonlySet<string> {
-  return new Set(getGearDefinitionSelectionAffixRows(definition, t).map(row => row.modifierId));
-}
-
-function hasDisplayedAttribute(
-  definition: GearDefinition,
-  filterId: string,
-  operation: 'flat' | 'percent',
-): boolean {
-  return definition.traits.some(trait => {
-    const display = trait.display;
-    return (
-      display.kind === 'modifier' &&
-      display.modifier.kind === 'attribute' &&
-      display.modifier.operation === operation &&
-      normalizeEquipmentAttributeId(display.modifier.attribute) === filterId
-    );
-  });
-}
-
+/** 基础属性筛选的是固定值，词条中的主副属性筛选的是百分比。 */
 export function gearMatchesAttributeFilter(
-  definition: GearDefinition,
+  rows: readonly GearAffixPresentationRow[],
   filterIds: readonly string[],
 ): boolean {
-  return filterIds.every(filterId => hasDisplayedAttribute(definition, filterId, 'flat'));
+  return filterIds.every(id =>
+    rows.some(row => row.attributeOperation === 'flat' && row.modifierId === id),
+  );
 }
 
 export function gearMatchesAffixFilter(
-  definition: GearDefinition,
+  rows: readonly GearAffixPresentationRow[],
   filterId: string,
-  t: (key: string, named?: Record<string, unknown>) => string,
 ): boolean {
   if (filterId === 'ALL') return true;
-  if (filterId === 'primary_ability' || filterId === 'secondary_ability') {
-    return hasDisplayedAttribute(definition, filterId, 'percent');
-  }
-  return getGearAffixModifierIds(definition, t).has(filterId);
+  const attribute = filterId === 'primary_ability' || filterId === 'secondary_ability';
+  return rows.some(
+    row => row.modifierId === filterId && (!attribute || row.attributeOperation === 'percent'),
+  );
 }
 
 export function gearMatchesOperatorAttributes(

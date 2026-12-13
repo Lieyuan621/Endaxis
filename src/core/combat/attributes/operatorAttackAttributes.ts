@@ -20,6 +20,7 @@ import {
   DAMAGE_SCALE_ATTRIBUTE_KEYS,
   type DamageScaleAttributeKey,
 } from '../damage/damageScaleAttributes';
+import { DAMAGE_RESISTANCES } from '../damage/damageResistance';
 
 export const ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE = {
   strength: 'AtkIncreaseFactorFromStr',
@@ -30,24 +31,6 @@ export const ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE = {
 
 export type AttackFactorAttribute =
   (typeof ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE)[OperatorAttribute];
-const PLAYER_DAMAGE_TAKEN_ATTRIBUTES = [
-  'PhysicalDamageTakenScalar',
-  'FireDamageTakenScalar',
-  'PulseDamageTakenScalar',
-  'CrystDamageTakenScalar',
-  'NaturalDamageTakenScalar',
-  'EtherDamageTakenScalar',
-] as const;
-const PLAYER_RESISTANCE_ATTRIBUTES = [
-  'PhysicalResistance',
-  'FireResistance',
-  'PulseResistance',
-  'CrystResistance',
-  'NaturalResistance',
-  'EtherResistance',
-] as const;
-type PlayerResistanceAttribute = (typeof PLAYER_RESISTANCE_ATTRIBUTES)[number];
-type PlayerDamageTakenAttribute = (typeof PLAYER_DAMAGE_TAKEN_ATTRIBUTES)[number];
 export type OperatorRuntimeAttribute =
   | OperatorAttribute
   | AttackFactorAttribute
@@ -74,8 +57,7 @@ export type OperatorRuntimeAttribute =
   | 'criticalDamageIncrease'
   | 'healOutputIncrease'
   | 'healTakenIncrease'
-  | PlayerDamageTakenAttribute
-  | PlayerResistanceAttribute;
+  | (typeof DAMAGE_RESISTANCES)[number]['damageTaken' | 'resistance'];
 
 export interface OperatorAttackDerivationInput {
   readonly level: number;
@@ -150,7 +132,7 @@ export function createOperatorAttackAttributes(
   }
   // AttributeMetaTable[4-7,48,60]：六种受伤倍率默认值均为 1，且没有原生上下限。
   // 治疗套装及不可避免的合约自伤共用这些属性，完整承载原生修正槽。
-  for (const attribute of PLAYER_DAMAGE_TAKEN_ATTRIBUTES) result.define(attribute, 1, {});
+  for (const { damageTaken } of DAMAGE_RESISTANCES) result.define(damageTaken, 1, {});
   for (const modifier of input.combatModifiers ?? []) {
     if (
       modifier.kind !== 'damageScale' ||
@@ -222,7 +204,7 @@ export function createOperatorAttackAttributes(
   result.define('UltimateSpGainScalar', input.ultimateEnergyGainEfficiency ?? 1, {
     minimum: 0,
   });
-  for (const attribute of PLAYER_RESISTANCE_ATTRIBUTES) result.define(attribute, 0, {});
+  for (const { resistance } of DAMAGE_RESISTANCES) result.define(resistance, 0, {});
   bindOperatorResistanceDerivation(result);
   return result;
 }
@@ -278,7 +260,7 @@ export function bindOperatorResistanceDerivation(attributes: CombatAttributeSet<
       const value =
         (1 - 1 / (Math.floor(attributes.get(source)) * RESISTANCE_EFFICIENCY_PER_ATTRIBUTE + 1)) *
         100;
-      for (const attribute of PLAYER_RESISTANCE_ATTRIBUTES) {
+      for (const { resistance: attribute } of DAMAGE_RESISTANCES) {
         if ((attribute === 'PhysicalResistance') !== (source === 'agility')) continue;
         attributes.setOtherAttributeBaseAddition(attribute, value);
       }

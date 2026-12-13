@@ -6,7 +6,10 @@
  * 的完整数据，而不必在十个只有少量字段的文件之间跳转。
  */
 import {
-  type GlobalBuffInstanceState,
+  type ActionValueCalculation,
+  type AppliedDamageModifier,
+  type ArtsIntensityFactor,
+  type AttackReceiptSnapshot,
   type BuffReference,
   type AbilityEventSubscriptionReference,
 } from './foundationState';
@@ -36,15 +39,6 @@ export function createActionSequenceHostState(): ActionSequenceHostState {
     nextGraphInvocationId: 1,
     executionPolicy: { resultMode: 'normal' },
   };
-}
-
-/** 分支动作当前选中的程序下标；null 表示尚未选择。 */
-export interface BranchActionState {
-  activeBranch: number | null;
-}
-
-export function createBranchActionState(): BranchActionState {
-  return { activeBranch: null };
 }
 
 /** 重复动作的计时和触发次数。 */
@@ -99,82 +93,6 @@ export function createTimelineJumpState(): TimelineJumpState {
   return { jumped: false, skipInitialTick: false };
 }
 
-/** 动作结束时要停止的膨胀实例，以及要恢复的实体忽略设置。 */
-export interface TimeDilationActionState {
-  readonly instanceIds: Map<number, readonly number[]>;
-  readonly ignoredEntityIds: Map<number, readonly string[]>;
-}
-
-export function createTimeDilationActionState(): TimeDilationActionState {
-  return { instanceIds: new Map(), ignoredEntityIds: new Map() };
-}
-
-/** 动作持续期内创建的全局 Buff。 */
-export interface GlobalBuffActionState {
-  readonly active: Map<number, readonly GlobalBuffInstanceState[]>;
-}
-
-export function createGlobalBuffActionState(): GlobalBuffActionState {
-  return { active: new Map() };
-}
-
-export interface AbilityEntityActionState {
-  readonly actionDurationEntities: Map<number, readonly RuntimeTargetRef[]>;
-}
-
-export interface SkillResourceActionState {
-  readonly ultimateRecoveryRestrictionHandles: Map<number, number[]>;
-}
-
-export interface TimedMarkerActionReference {
-  readonly ownerId: string;
-  readonly sourceTargetId: string;
-}
-
-export interface TimedMarkerActionState {
-  readonly markers: Map<number, readonly TimedMarkerActionReference[]>;
-}
-
-export interface HealthFloorActionReference {
-  readonly entityId: string;
-  readonly handle: number;
-}
-
-export interface ActionBlackboardActionState {
-  readonly healthFloors: Map<number, HealthFloorActionReference>;
-  readonly rawAttributeOverrides: Map<
-    number,
-    readonly { entityId: string; attribute: string; token: number }[]
-  >;
-}
-
-export interface SkillCastInheritanceActionState {
-  readonly registrations: Map<number, SkillCastInheritanceRegistration>;
-}
-
-/** 一个动作宿主在步骤开始与结束之间持有的全部句柄和实例账本。 */
-export interface CombatOperationHostState {
-  readonly abilityEntities: AbilityEntityActionState;
-  readonly resources: SkillResourceActionState;
-  readonly timedMarkers: TimedMarkerActionState;
-  readonly actionBlackboard: ActionBlackboardActionState;
-  readonly skillCastInheritance: SkillCastInheritanceActionState;
-  readonly timeDilation: TimeDilationActionState;
-  readonly globalBuffs: GlobalBuffActionState;
-}
-
-export function createCombatOperationHostState(): CombatOperationHostState {
-  return {
-    abilityEntities: { actionDurationEntities: new Map() },
-    resources: { ultimateRecoveryRestrictionHandles: new Map() },
-    timedMarkers: { markers: new Map() },
-    actionBlackboard: { healthFloors: new Map(), rawAttributeOverrides: new Map() },
-    skillCastInheritance: { registrations: new Map() },
-    timeDilation: createTimeDilationActionState(),
-    globalBuffs: createGlobalBuffActionState(),
-  };
-}
-
 export const COMBAT_STEP_STATE = {
   pending: 'pending',
   started: 'started',
@@ -192,6 +110,15 @@ export interface ActionStepState {
   executionPermitted: boolean;
 }
 
+export function createActionStepState(): ActionStepState {
+  return { state: COMBAT_STEP_STATE.pending, executeResult: false, executionPermitted: false };
+}
+
+export interface ActionGraphNodeState extends ActionStepState {
+  readonly id: string;
+  readonly data: ActionGraphNodeData;
+}
+
 export type ActionSequenceState = ActionGraphExecutionState;
 
 /** 一个图入口的执行数据；程序在切面外共享，节点数据只在到达或 Reset 时建立。 */
@@ -205,13 +132,8 @@ export interface ActionGraphExecutionState {
   closed: boolean;
   /** 按消费节点和数据节点隔离的即时行为调用；只保存实际建立的调用状态。 */
   evaluations?: Map<string, ActionGraphExecutionState>;
-  readonly nodes: Map<
-    string,
-    {
-      readonly lifecycle: ActionStepState;
-      readonly data: ActionGraphNodeData;
-    }
-  >;
+  /** 沿 next 访问过的节点，顺序与运行时绑定一致。 */
+  readonly nodes: ActionGraphNodeState[];
 }
 
 /** 图控制状态中的子项是实际调用帧，不包含子程序定义或执行器。 */
@@ -250,7 +172,7 @@ export type ActionGraphNodeData =
       readonly kind: 'graphAura';
       active: boolean;
       readonly influences: AuraInfluenceState[];
-      influenceCounts?: { target: RuntimeTargetRef; count: number }[];
+      readonly influenceCounts: { target: RuntimeTargetRef; count: number }[];
     }
   | { readonly kind: 'graphMacro'; body: ActionGraphExecutionState | null }
   | {
@@ -271,7 +193,8 @@ export type ActionGraphNodeData =
   | { readonly kind: 'repeat'; readonly repetition: RepeatedActionState }
   | {
       readonly kind: 'graphBranch';
-      readonly selection: BranchActionState;
+      /** 当前分支的端口序号，尚未选择或未命中时为空。 */
+      activeBranch: number | null;
       readonly branches: Map<number, ActionGraphExecutionState>;
     }
   | { readonly kind: 'graphGuard'; body: ActionGraphExecutionState | null };
@@ -297,27 +220,58 @@ export interface ActionBuffReferencesState {
   readonly references: BuffReference[];
 }
 
-/** 叶子操作的登记与句柄数据，图执行器按调用实例持有，不含子程序状态。 */
+/** 首次 Reset 时读取的攻击和倍率，随伤害动作实例恢复。 */
+export interface DamageCalculationSnapshot {
+  readonly attackModifiers?: readonly AppliedDamageModifier[];
+  readonly attackDetail?: AttackReceiptSnapshot;
+  readonly attack: number;
+  readonly attackScale: number;
+  readonly attackScaleSourceKey?: string;
+  readonly attackScaleCalculation?: ActionValueCalculation;
+  readonly skillSettingFactor?: ArtsIntensityFactor;
+  readonly baseValue: number;
+}
+
+/** 只有跨调用持有数据的动作需要登记。每个节点实例独立保存，不以共享程序为键。 */
+export interface OperationStateByKind {
+  dealDamage: { snapshot?: DamageCalculationSnapshot };
+  addEntityTags: ActionEntityTagsState;
+  boneAttach: BoneAttachState;
+  changePlayerActionMode: ActionRegistrationState;
+  overrideBasicAttackMapping: ActionRegistrationState;
+  overrideMultiDashLimit: ActionRegistrationState;
+  changeSkillSlot: ActionRegistrationState;
+  disableNormalSkill: ActionRegistrationState;
+  limitMovementGait: ActionRegistrationState;
+  skillAffix: ActionRegistrationState;
+  startTyphoeaArchery: ActionRegistrationState;
+  applyBuff: ActionBuffReferencesState;
+  inheritBuffById: ActionBuffReferencesState;
+  holdBuffsById: ActionBuffReferencesState;
+  spawnAbilityEntity: { entities: RuntimeTargetRef[] };
+  restrictUltimateEnergyRecovery: { handles: number[] };
+  createTimedMarker: { markers: { ownerId: string; sourceTargetId: string }[] };
+  setHealthFloor: {
+    floor?: { entityId: string; handle: number };
+    body: ActionGraphExecutionState | null;
+  };
+  overrideRawAttributes: { overrides: { entityId: string; attribute: string; token: number }[] };
+  inheritSkillCastInfoForBasicAttack: { registration?: SkillCastInheritanceRegistration };
+  startTimeDilation: { instanceIds: number[] };
+  startUltimateTimeDilation: { instanceIds: number[] };
+  setIgnoreGlobalTimeScale: { entityIds: readonly string[] };
+  createGlobalBuff: { active?: readonly number[] };
+}
+
 export type OperationStepData =
-  | { readonly kind: 'entityTags'; readonly entityTags: ActionEntityTagsState }
-  | { readonly kind: 'allowedNextSkills'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'playerActionMode'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'basicAttackMapping'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'multiDashLimit'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'skillSlotReplacement'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'normalSkillRestriction'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'movementGait'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'skillAffix'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'typhoeaArchery'; readonly activation: ActionRegistrationState }
-  | { readonly kind: 'actionDurationBuffs'; readonly buffs: ActionBuffReferencesState }
-  | { readonly kind: 'inheritedBuff'; readonly buffs: ActionBuffReferencesState }
-  | { readonly kind: 'buffHold'; readonly buffs: ActionBuffReferencesState }
-  | { readonly kind: 'boneAttach'; readonly attachment: BoneAttachState }
-  | { readonly kind: 'stateless' };
+  | { readonly kind: 'stateless' }
+  | {
+      [K in keyof OperationStateByKind]: { readonly kind: K } & OperationStateByKind[K];
+    }[keyof OperationStateByKind];
 
 export type GraphLeafStepData =
   | OperationStepData
-  | { readonly kind: 'healthFloor'; body: ActionGraphExecutionState | null }
+  | { readonly kind: 'allowedNextSkills'; readonly activation: ActionRegistrationState }
   | {
       readonly kind: 'continuousTargetQuery';
       timer: number;
@@ -325,10 +279,7 @@ export type GraphLeafStepData =
       inputTarget: RuntimeTargetRef | null;
     };
 
-export type ActionStepData =
-  | GraphLeafStepData
-  | { readonly kind: 'graph'; readonly graph: ActionGraphExecutionState }
-  | { readonly kind: 'repeat'; readonly repetition: RepeatedActionState };
+export const STATELESS_ACTION_DATA = Object.freeze({ kind: 'stateless' } as const);
 
 /**
  * 时间轴调度进度。活动项与进入中的项只保存程序数组下标，不保存动作对象。

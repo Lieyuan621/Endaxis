@@ -1,4 +1,4 @@
-import { requireExactFields, requireRecord, requireString } from './primitives.ts';
+import { requireActionRecord, requireString } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
 export interface SaveAtbObtainValueActionSource {
@@ -28,21 +28,7 @@ export function parseSaveShieldValueActionSource(
   value: unknown,
   path: string,
 ): SaveShieldValueActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'shieldValue',
-      'valueType',
-      'bbKey',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['shieldValue', 'valueType', 'bbKey'], path);
   const valueType = requireString(action.valueType, `${path}.valueType`);
   if (valueType !== 'GainedValue' && valueType !== 'CurValue') {
     throw new TypeError(`${path}.valueType: unsupported shield value ${JSON.stringify(valueType)}`);
@@ -59,20 +45,7 @@ export function parseSaveHealValueActionSource(
   value: unknown,
   path: string,
 ): SaveHealValueActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'finalHealKey',
-      'realHealKey',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['finalHealKey', 'realHealKey'], path);
   return {
     kind: 'saveHealValue',
     finalHealKey: requireString(action.finalHealKey, `${path}.finalHealKey`),
@@ -85,20 +58,7 @@ export function parseSaveAtbObtainValueActionSource(
   value: unknown,
   path: string,
 ): SaveAtbObtainValueActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'valueKey',
-      'realDeltaKey',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['valueKey', 'realDeltaKey'], path);
   return {
     kind: 'saveAtbObtainValue',
     valueKey: requireString(action.valueKey, `${path}.valueKey`),

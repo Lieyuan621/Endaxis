@@ -1,10 +1,14 @@
 import { commonBuffDefinitions } from '../buffs/commonDefinitions';
 import {
   contingencyContractBuffDefinitions as generatedBuffs,
+  contingencyContractBlockedTagReasons as seasonOneBlocked,
+  contingencyContractOmittedTagReasons as seasonOneOmitted,
   contingencyContractInitializationPlans as generatedPlans,
 } from './generated/contingencyContract.indie_contract001.generated';
 import {
   contingencyContractBuffDefinitions as seasonTwoBuffs,
+  contingencyContractBlockedTagReasons as seasonTwoBlocked,
+  contingencyContractOmittedTagReasons as seasonTwoOmitted,
   contingencyContractInitializationPlans as seasonTwoPlans,
 } from './generated/contingencyContract.indie_contract002.generated';
 import {
@@ -20,6 +24,8 @@ export const contingencyContractBuffDefinitions = Object.fromEntries(
   ),
 );
 export const contingencyContractInitializationPlans = [...generatedPlans, ...seasonTwoPlans];
+export const contractBlockedReasons = { ...seasonOneBlocked, ...seasonTwoBlocked };
+export const contractOmittedReasons = { ...seasonOneOmitted, ...seasonTwoOmitted };
 
 // 各期定义在此装配；通用变量读取和覆盖逻辑不依赖任何具体期数。
 const variables = new Map<number, readonly ContractInitialVariable[]>(
@@ -38,13 +44,4 @@ export function resolveContractInitialVariables(
   overrides: Readonly<Record<string, unknown>>,
 ) {
   return resolveInitialVariableOverrides(contractInitialVariables(tagId), overrides);
-}
-
-export function contractDisplayBlackboard(
-  _tagId: number,
-  defaults: Readonly<Record<string, number>>,
-  values: Readonly<Record<string, number>>,
-) {
-  const merged = { ...defaults, ...values };
-  return merged;
 }

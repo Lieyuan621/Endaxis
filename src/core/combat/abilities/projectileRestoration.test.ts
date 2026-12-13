@@ -1,7 +1,7 @@
 /** 联合验证投射物寿命、回调技能和回执恢复；保存点覆盖命中前后。 */
 import { expect, it, vi } from 'vitest';
 import { ProjectileLifecycleRuntime } from './projectileLifecycleRuntime';
-import { ProjectileCallbackPrograms } from './projectileCallbackPrograms';
+import { CallbackSkillPrograms } from './callbackSkillPrograms';
 import {
   restoreProjectileCallback,
   bindProjectileCallbackLifecycle,
@@ -114,7 +114,7 @@ it.each(
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
     const original = new ProjectileLifecycleRuntime(() => 1);
-    const programs: ProjectileCallbackPrograms = original.callbackPrograms;
+    const programs: CallbackSkillPrograms = original.callbackPrograms;
     const data: ProjectileCallbackState = {
       event,
       programId: programs.register(program),
@@ -141,7 +141,6 @@ it.each(
         clock: branchClock,
         receipt: branchReceipt,
         definitionOperatorId: 'owner',
-        callbackPrograms: programs,
         allocateSkillCastId: () => {
           if (!inheritCast) return 42;
           throw new Error('callback must inherit its cast identity');

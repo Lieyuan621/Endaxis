@@ -6,21 +6,25 @@ import type { ScenarioDocument, SkillCastDocument } from './schema';
 
 /** 作者输入确定的初始化帧；准备区的显示长度不会凭空增加战斗历史。 */
 export function resolveScenarioInitialFrame(scenario: ScenarioDocument): number {
-  return Math.min(
-    0,
-    ...scenario.tracks.flatMap(track =>
-      track === null
-        ? []
-        : [
-            ...getSkillCastPlacementChains(track.skillCasts)
-              .filter(chain => chain.casts.some(cast => !cast.presentation?.disabled))
-              .map(chain => chain.anchor.placement.startFrame!),
-          ],
-    ),
-    ...scenario.markers
-      .filter(m => m.kind === 'controlSwitch' || m.kind === 'dodge' || m.kind === 'consumableUse')
-      .map(m => m.frame),
-  );
+  let firstFrame = 0;
+  for (const track of scenario.tracks) {
+    if (track === null) continue;
+    for (const { anchor, casts } of getSkillCastPlacementChains(track.skillCasts)) {
+      if (casts.some(cast => !cast.presentation?.disabled)) {
+        firstFrame = Math.min(firstFrame, anchor.placement.startFrame!);
+      }
+    }
+  }
+  for (const marker of scenario.markers) {
+    if (
+      marker.kind === 'controlSwitch' ||
+      marker.kind === 'dodge' ||
+      marker.kind === 'consumableUse'
+    ) {
+      firstFrame = Math.min(firstFrame, marker.frame);
+    }
+  }
+  return firstFrame;
 }
 
 export interface SkillCastPlacementChain<
@@ -43,7 +47,7 @@ export function getSkillCastPlacementChains<
   for (const cast of casts) {
     const previous = cast.placement.afterCastId;
     if (previous === undefined) {
-      if (!Number.isInteger(cast.placement.startFrame))
+      if (!Number.isSafeInteger(cast.placement.startFrame))
         throw new Error(`skill cast '${cast.id}' must have an integer start frame`);
       continue;
     }

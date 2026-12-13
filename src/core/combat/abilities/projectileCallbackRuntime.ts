@@ -1,4 +1,3 @@
-import type { ProjectileCallbackSchedule } from '../../../../packages/game-data-contract/src/projectileSchedule';
 import { singleTargetList, runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { ProjectileHitTargets } from '../state/instanceState';
@@ -12,15 +11,12 @@ import type { CallbackSkillHostState } from '../state/abilityState';
 import type { BuffReference } from '../state/foundationState';
 import type { ProjectileCallbackState } from '../state/instanceState';
 import type { CallbackSkillHost } from './callbackSkillHost';
-import type { ProjectileCallbackPrograms } from './projectileCallbackPrograms';
+import type { CallbackSkillPrograms } from './callbackSkillPrograms';
 import type { ProjectileHostPorts } from './projectileLifecycleRuntime';
 
-export interface ProjectileHitBinding {
-  readonly kind?: ProjectileCallbackSchedule['hitKind'];
-  readonly state: ProjectileHitTargets;
+export interface ProjectileHitQueries {
   readonly canHit?: (target: RuntimeTargetRef) => boolean;
   readonly resolveTargets?: () => readonly RuntimeTargetRef[];
-  readonly targetExists?: (target: RuntimeTargetRef) => boolean;
   readonly matchesTags?: (
     target: RuntimeTargetRef,
     query: NonNullable<ProjectileHitTargets['hitTagFilter']>,
@@ -31,7 +27,8 @@ export interface ProjectileHitBinding {
 export function bindProjectileCallbackLifecycle(
   callbacks: readonly ProjectileCallbackRuntime[],
   resolveTickDeltaSeconds: () => number | null,
-  hit?: ProjectileHitBinding,
+  hit?: ProjectileHitTargets,
+  queries?: ProjectileHitQueries,
 ): ProjectileHostPorts {
   return {
     resolveTickDeltaSeconds,
@@ -43,24 +40,22 @@ export function bindProjectileCallbackLifecycle(
         return;
       }
       if (!hit) throw new Error('scheduled hit requires target binding');
-      const targets = hit.state.resolveOnHit ? hit.resolveTargets?.() : hit.state.targets;
+      const targets = hit.targets ?? queries?.resolveTargets?.();
       if (!targets) throw new Error('projectile collision requires target resolution');
       for (const target of targets) {
-        if (target.kind !== 'spatialPoint' && hit.canHit?.(target) === false) continue;
-        if (target.kind !== 'spatialPoint' && hit.targetExists?.(target) === false) continue;
-        if (
-          hit.kind !== 'arrival' &&
-          hit.state.onlyHitTargets !== undefined &&
-          !hit.state.onlyHitTargets.some(
-            allowed =>
-              runtimeTargetEntityId(allowed) !== undefined &&
-              runtimeTargetEntityId(allowed) === runtimeTargetEntityId(target),
+        if (target.kind !== 'spatialPoint' && queries?.canHit?.(target) === false) continue;
+        if (hit.onlyHitTargets !== undefined) {
+          const id = runtimeTargetEntityId(target);
+          if (
+            id === undefined ||
+            !hit.onlyHitTargets.some(allowed => runtimeTargetEntityId(allowed) === id)
           )
-        )
-          continue;
-        if (hit.kind !== 'arrival' && hit.state.hitTagFilter) {
-          if (!hit.matchesTags) throw new Error('projectile hit filtering requires target tags');
-          if (!hit.matchesTags(target, hit.state.hitTagFilter)) continue;
+            continue;
+        }
+        if (hit.hitTagFilter) {
+          if (!queries?.matchesTags)
+            throw new Error('projectile hit filtering requires target tags');
+          if (!queries.matchesTags(target, hit.hitTagFilter)) continue;
         }
         callback.invoke(target);
       }
@@ -79,7 +74,7 @@ export function bindProjectileCallbackLifecycle(
 export function restoreProjectileCallback(
   state: ProjectileCallbackState,
   instanceId: number,
-  programs: ProjectileCallbackPrograms,
+  programs: CallbackSkillPrograms,
   operations: CombatOperationExecutor,
   dependencies: ProjectileRuntimeDependencies,
   resolveAttachedBuff: (reference: BuffReference) => BuffApplicationHandle | undefined,
@@ -88,9 +83,7 @@ export function restoreProjectileCallback(
   if (state.programId === null) throw new Error('projectile callback has no fixed program');
   if (state.definitionOperatorId.length === 0)
     throw new Error('projectile callback has no definition operator');
-  const program = programs.resolve(state.programId);
-  if (program.skillId !== state.skillId)
-    throw new Error('projectile callback program identity mismatch');
+  const program = programs.resolve(state.programId, state.skillId);
   if (!Number.isSafeInteger(instanceId) || instanceId <= 0)
     throw new Error('invalid projectile identity');
   const context = {
@@ -111,7 +104,6 @@ export function restoreProjectileCallback(
         ? undefined
         : {
             state: saved,
-            damageSnapshotProgram: programs.resolveDamageSnapshots(state.programId!),
             resolveAttachedBuff,
           },
     ),

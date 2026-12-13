@@ -6,6 +6,7 @@ import {
   readOptionalReferenceKey,
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireNonNegativeInteger,
@@ -18,6 +19,8 @@ import {
   parseSelectorSummarySource,
   parseSpawnedEntitySelectorIdentitySource,
   parseTargetReferenceSource,
+  parseTargetReferenceWithSelector,
+  type SelectorSummarySource,
   type HpRatioValidatorSource,
   type BuffValidatorSource,
   type ShapeFinderSource,
@@ -47,31 +50,27 @@ import {
 } from './selectorFacts.ts';
 
 export interface TargetGroupInputSource extends TargetReferenceSource {
-  readonly targetSource: string;
-  readonly targetGroupKey: string;
-  readonly finderType: string | null;
   readonly finderFactionTarget: string | null;
   readonly finderTargetObjectType: string | null;
   readonly finderCheckAlive: boolean | null;
-  readonly finderContainsUnMarkable?: boolean;
-  readonly finderAutoSetTargetFaction?: boolean | null;
-  readonly finderTargetFactionType?: string | number | null;
-  readonly finderShape: ShapeFinderSource | null;
-  readonly finderProjectileShape?: ColliderShapeSource;
-  readonly finderOwnerPartsQuery: TagQuerySource | null;
-  readonly finderPointBlackboardKeys?: readonly string[];
-  readonly finderRandomPoint?: RandomPointFinderSource;
-  readonly validatorTypes: readonly string[];
-  readonly postProcessorTypes: readonly string[];
-  readonly priorityFilters: readonly PriorityFilterSource[];
-  readonly shuffleTargets: readonly ShuffleTargetSource[];
-  readonly distanceValidators: readonly DistanceValidatorSource[];
-  readonly hpRatioValidators?: readonly HpRatioValidatorSource[];
-  readonly buffValidators?: readonly BuffValidatorSource[];
-  readonly finderSpawnedObjectType: string | null;
-  readonly validatorTagQueries: ReadonlyArray<readonly [string, readonly number[]]>;
   readonly targetContainsParents?: readonly TargetReferenceSource[];
-  readonly excludeTargets?: readonly TargetReferenceSource[];
+}
+
+function targetGroupInput(
+  target: TargetReferenceSource,
+  summary: SelectorSummarySource,
+): TargetGroupInputSource {
+  return {
+    ...target,
+    finderFactionTarget: summary.finderFactionTarget,
+    finderTargetObjectType: summary.finderTargetObjectType,
+    finderCheckAlive: summary.finderCheckAlive,
+    finderAutoSetTargetFaction: summary.finderAutoSetTargetFaction,
+    finderTargetFactionType: summary.finderTargetFactionType,
+    ...(summary.targetContainsParents.length === 0
+      ? {}
+      : { targetContainsParents: summary.targetContainsParents }),
+  };
 }
 
 export interface TargetGroupWriteSource {
@@ -205,31 +204,9 @@ export interface TargetGroupScheduleContext {
   readonly actionPath: readonly string[];
 }
 
-const MERGE_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-  'targetGroupKey',
-  'targets',
-]);
-const PICK_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-  'target',
-  'index',
-  'contextKey',
-]);
-const TARGET_POST_PROCESSOR_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
+const MERGE_FIELDS = ['targetGroupKey', 'targets'];
+const PICK_FIELDS = ['target', 'index', 'contextKey'];
+const TARGET_POST_PROCESSOR_FIELDS = [
   'target',
   'centerPos',
   'source',
@@ -237,34 +214,24 @@ const TARGET_POST_PROCESSOR_FIELDS = new Set([
   'validatorData',
   'postProcessorData',
   'targetGroupKey',
-]);
-const FIND_FIELDS = new Set([
-  '$type',
+];
+const FIND_FIELDS = [
   'advancedSelectorDirection',
   'center',
   'centerContextKey',
   'centerMountPoint',
   'centerToGround',
   'contextKey',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
   'selectorData',
   'selectorDirection',
   'selectorOwner',
   'selectorOwnerContextKey',
-  'serverActionIndex',
   'target',
   'targetGroupKey',
   'useAdvancedDirectionSetting',
   'useCenterEntityMountPoint',
-]);
-const CONVERT_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
+];
+const CONVERT_FIELDS = [
   'convertFrom',
   'targetGroupKey',
   'operationType',
@@ -273,7 +240,7 @@ const CONVERT_FIELDS = new Set([
   'translationDeg',
   'excludeTarget',
   'blackboardVector3',
-]);
+];
 
 /**
  * 解析单个目标组写入动作。树遍历和“该写入是否能证明唯一敌人”等场景判断由后续阶段处理。
@@ -352,7 +319,7 @@ function parseTargetPostProcessorAction(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): TargetGroupActionSource {
-  requireExactFields(action, TARGET_POST_PROCESSOR_FIELDS, path);
+  requireActionRecord(action, TARGET_POST_PROCESSOR_FIELDS, path);
   const target = parseTargetReferenceSource(action.target, `${path}.target`);
   const center = parseTargetReferenceSource(action.centerPos, `${path}.centerPos`);
   const source = parseTargetReferenceSource(action.source, `${path}.source`);
@@ -369,29 +336,9 @@ function parseTargetPostProcessorAction(
   const direction = parseAdvancedDirectionSource(action.direction, `${path}.direction`);
   const input: TargetGroupInputSource = {
     ...target,
-    targetSource: target.targetSource,
-    targetGroupKey: target.targetGroupKey,
-    finderType: target.finderType,
     finderFactionTarget: null,
     finderTargetObjectType: null,
     finderCheckAlive: null,
-    finderShape: target.finderShape,
-    ...(target.finderProjectileShape
-      ? { finderProjectileShape: target.finderProjectileShape }
-      : {}),
-    finderOwnerPartsQuery: target.finderOwnerPartsQuery,
-    ...(target.finderPointBlackboardKeys === undefined
-      ? {}
-      : { finderPointBlackboardKeys: target.finderPointBlackboardKeys }),
-    validatorTypes: target.validatorTypes,
-    postProcessorTypes: target.postProcessorTypes,
-    priorityFilters: target.priorityFilters,
-    shuffleTargets: target.shuffleTargets,
-    distanceValidators: target.distanceValidators,
-    ...(target.hpRatioValidators ? { hpRatioValidators: target.hpRatioValidators } : {}),
-    ...(target.buffValidators ? { buffValidators: target.buffValidators } : {}),
-    finderSpawnedObjectType: target.finderSpawnedObjectType,
-    validatorTagQueries: target.validatorTagQueries,
   };
   return {
     ...createBaseAction(
@@ -441,7 +388,7 @@ function parseConvertToTargetContextAction(
   action: Record<string, unknown>,
   path: string,
 ): TargetGroupActionSource {
-  requireExactFields(action, CONVERT_FIELDS, path);
+  requireActionRecord(action, CONVERT_FIELDS, path);
   const operation = requireNativeEnum(
     action.operationType,
     CONTEXT_OPERATIONS,
@@ -462,52 +409,11 @@ function parseConvertToTargetContextAction(
   const translationRef = readActionTarget(action.translationRef, `${path}.translationRef`);
   const excludeTarget = readActionTarget(action.excludeTarget, `${path}.excludeTarget`);
 
-  const sourcePath = `${path}.convertFrom`;
-  const source = parseTargetReferenceSource(action.convertFrom, sourcePath);
-  const sourceRecord = requireRecord(action.convertFrom, sourcePath);
-  const summary = parseSelectorSummarySource(
-    sourceRecord.selectorData,
-    `${sourcePath}.selectorData`,
-    source.targetSource === 'InstantSearch',
+  const { reference: source, summary } = parseTargetReferenceWithSelector(
+    action.convertFrom,
+    `${path}.convertFrom`,
   );
-  const input: TargetGroupInputSource = {
-    ...source,
-    targetSource: source.targetSource,
-    targetGroupKey: source.targetGroupKey,
-    finderType: summary.finderType,
-    finderFactionTarget: summary.finderFactionTarget,
-    finderTargetObjectType: summary.finderTargetObjectType,
-    finderCheckAlive: summary.finderCheckAlive,
-    ...(summary.finderContainsUnMarkable === undefined
-      ? {}
-      : { finderContainsUnMarkable: summary.finderContainsUnMarkable }),
-    finderAutoSetTargetFaction: summary.finderAutoSetTargetFaction,
-    finderTargetFactionType: summary.finderTargetFactionType,
-    finderShape: summary.finderShape,
-    ...(summary.finderProjectileShape
-      ? { finderProjectileShape: summary.finderProjectileShape }
-      : {}),
-    finderOwnerPartsQuery: summary.finderOwnerPartsQuery,
-    ...(summary.finderPointBlackboardKeys.length === 0
-      ? {}
-      : { finderPointBlackboardKeys: summary.finderPointBlackboardKeys }),
-    ...(summary.finderRandomPoint === null ? {} : { finderRandomPoint: summary.finderRandomPoint }),
-    ...(summary.finderSpatialPoint ? { finderSpatialPoint: summary.finderSpatialPoint } : {}),
-    ...(summary.finderPointOffset ? { finderPointOffset: summary.finderPointOffset } : {}),
-    validatorTypes: summary.validatorTypes,
-    postProcessorTypes: summary.postProcessorTypes,
-    priorityFilters: summary.priorityFilters,
-    shuffleTargets: summary.shuffleTargets,
-    distanceValidators: summary.distanceValidators,
-    ...(summary.hpRatioValidators ? { hpRatioValidators: summary.hpRatioValidators } : {}),
-    ...(summary.buffValidators ? { buffValidators: summary.buffValidators } : {}),
-    finderSpawnedObjectType: source.finderSpawnedObjectType,
-    validatorTagQueries: source.validatorTagQueries,
-    ...(summary.targetContainsParents.length === 0
-      ? {}
-      : { targetContainsParents: summary.targetContainsParents }),
-    ...(summary.excludeTargets.length === 0 ? {} : { excludeTargets: summary.excludeTargets }),
-  };
+  const input = targetGroupInput(source, summary);
   const vector = requireRecord(action.blackboardVector3, `${path}.blackboardVector3`);
   requireExactFields(vector, new Set(['x', 'y', 'z']), `${path}.blackboardVector3`);
   const parseComponent = (key: 'x' | 'y' | 'z'): SerializedBlackboardNumberSource => {
@@ -584,9 +490,11 @@ function parseFindTargetAction(
   producerType: 'FindTargetAction' | 'ContinuousFindTargetAction',
   inheritedBlackboard: BlackboardLevelValues,
 ): TargetGroupActionSource {
-  const expectedFields = new Set(FIND_FIELDS);
-  if (producerType === 'ContinuousFindTargetAction') expectedFields.add('findInterval');
-  requireExactFields(action, expectedFields, path);
+  requireActionRecord(
+    action,
+    producerType === 'ContinuousFindTargetAction' ? [...FIND_FIELDS, 'findInterval'] : FIND_FIELDS,
+    path,
+  );
 
   const selectorPath = `${path}.selectorData`;
   const selector = requireRecord(action.selectorData, selectorPath);
@@ -704,12 +612,9 @@ function parseMergeTargetAction(
   action: Record<string, unknown>,
   path: string,
 ): TargetGroupActionSource {
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...MERGE_FIELDS,
-      ...('mergeHittableTargets' in action ? ['mergeHittableTargets'] : []),
-    ]),
+    [...MERGE_FIELDS, ...('mergeHittableTargets' in action ? ['mergeHittableTargets'] : [])],
     path,
   );
   // 新开关额外合入可受击对象通道；关闭时仍是已有的普通目标去重合并。
@@ -721,45 +626,11 @@ function parseMergeTargetAction(
     throw new Error(`${path}.mergeHittableTargets: hittable target merging is not projected`);
   const targetGroupKey = requireNonEmptyString(action.targetGroupKey, `${path}.targetGroupKey`);
   const inputTargets = requireArray(action.targets, `${path}.targets`).map((rawTarget, index) => {
-    const targetPath = `${path}.targets[${index}]`;
-    const target = parseTargetReferenceSource(rawTarget, targetPath);
-    const targetRecord = requireRecord(rawTarget, targetPath);
-    const summary = parseSelectorSummarySource(
-      targetRecord.selectorData,
-      `${targetPath}.selectorData`,
-      target.targetSource === 'InstantSearch',
+    const { reference, summary } = parseTargetReferenceWithSelector(
+      rawTarget,
+      `${path}.targets[${index}]`,
     );
-    return {
-      ...target,
-      targetSource: target.targetSource,
-      targetGroupKey: target.targetGroupKey,
-      finderType: summary.finderType,
-      finderFactionTarget: summary.finderFactionTarget,
-      finderTargetObjectType: summary.finderTargetObjectType,
-      finderCheckAlive: summary.finderCheckAlive,
-      ...(summary.finderContainsUnMarkable === undefined
-        ? {}
-        : { finderContainsUnMarkable: summary.finderContainsUnMarkable }),
-      finderAutoSetTargetFaction: summary.finderAutoSetTargetFaction,
-      finderTargetFactionType: summary.finderTargetFactionType,
-      finderShape: summary.finderShape,
-      ...(summary.finderProjectileShape
-        ? { finderProjectileShape: summary.finderProjectileShape }
-        : {}),
-      finderOwnerPartsQuery: summary.finderOwnerPartsQuery,
-      validatorTypes: summary.validatorTypes,
-      postProcessorTypes: summary.postProcessorTypes,
-      priorityFilters: summary.priorityFilters,
-      shuffleTargets: summary.shuffleTargets,
-      distanceValidators: summary.distanceValidators,
-      ...(summary.hpRatioValidators ? { hpRatioValidators: summary.hpRatioValidators } : {}),
-      ...(summary.buffValidators ? { buffValidators: summary.buffValidators } : {}),
-      finderSpawnedObjectType: target.finderSpawnedObjectType,
-      validatorTagQueries: target.validatorTagQueries,
-      ...(summary.targetContainsParents.length === 0
-        ? {}
-        : { targetContainsParents: summary.targetContainsParents }),
-    } satisfies TargetGroupInputSource;
+    return targetGroupInput(reference, summary);
   });
   return createBaseAction('MergeTargetAction', targetGroupKey, inputTargets);
 }
@@ -768,7 +639,7 @@ function parsePickTargetAction(
   action: Record<string, unknown>,
   path: string,
 ): TargetGroupActionSource {
-  requireExactFields(action, PICK_FIELDS, path);
+  requireActionRecord(action, PICK_FIELDS, path);
   const target = parseTargetReferenceSource(action.target, `${path}.target`);
   const index = requireRecord(action.index, `${path}.index`);
   requireExactFields(
@@ -781,24 +652,9 @@ function parsePickTargetAction(
   if (useKey && !indexKey) throw new Error(`${path}.index.blackboardKey: invalid key`);
   const input: TargetGroupInputSource = {
     ...target,
-    targetSource: target.targetSource,
-    targetGroupKey: target.targetGroupKey,
-    finderType: target.finderType,
     finderFactionTarget: null,
     finderTargetObjectType: null,
     finderCheckAlive: null,
-    finderShape: target.finderShape,
-    ...(target.finderProjectileShape
-      ? { finderProjectileShape: target.finderProjectileShape }
-      : {}),
-    finderOwnerPartsQuery: target.finderOwnerPartsQuery,
-    validatorTypes: target.validatorTypes,
-    postProcessorTypes: target.postProcessorTypes,
-    priorityFilters: target.priorityFilters,
-    shuffleTargets: target.shuffleTargets,
-    distanceValidators: target.distanceValidators,
-    ...(target.hpRatioValidators ? { hpRatioValidators: target.hpRatioValidators } : {}),
-    ...(target.buffValidators ? { buffValidators: target.buffValidators } : {}),
     finderSpawnedObjectType: null,
     validatorTagQueries: [],
   };

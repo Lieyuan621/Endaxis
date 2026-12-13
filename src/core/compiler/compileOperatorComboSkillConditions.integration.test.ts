@@ -20,7 +20,7 @@ import { timeDilationRuntimeConfig } from '../../data/combat/timeDilationConfig'
 import { createEmptyProject } from '../project/createProject';
 import {
   getProjectDefinitionLibrary,
-  createProjectGameDataRepository,
+  withProjectDefinitions,
 } from '../project/projectDefinitionLibrary';
 import { withProjectOperatorTemplate } from '../../test/projectOperatorTemplateFixture';
 import { serializeProjectDocument, parseProjectDocument } from '../project/serialization';
@@ -266,10 +266,7 @@ describe('原生条件经正式项目定义进入实际附着', () => {
         const loaded = parseProjectDocument(serializeProjectDocument(project));
         if (!loaded.ok) throw new Error(JSON.stringify(loaded));
         const restoredScenario = loaded.value.scenarios[0]!;
-        const repository = createProjectGameDataRepository(
-          base,
-          getProjectDefinitionLibrary(loaded.value),
-        );
+        const repository = withProjectDefinitions(base, getProjectDefinitionLibrary(loaded.value));
         const restoredDefinition = repository.getOperator('project:operator:native-combo')!;
         expect(restoredDefinition.entityBlackboard?.EntityBB_wisd_greater_will).toBe(deckGate);
         expect(restoredDefinition.entityBlackboardInitializers).toEqual([]);

@@ -1,5 +1,5 @@
 import { numberInput } from '../../../test/compiledGraphInputs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatClock } from '../time/combatClock';
 import { CharacterPassiveUiOperationExecutor } from './characterPassiveUiOperationExecutor';
@@ -8,10 +8,6 @@ import { ActionBlackboard } from '../actions/actionBlackboard';
 describe('CharacterPassiveUiOperationExecutor', () => {
   it('records the evaluated character passive UI value without creating combat state', () => {
     const receipt = new CombatReceiptCollector();
-    const delegate = {
-      execute: vi.fn(() => true),
-      evaluate: vi.fn(() => false),
-    };
     const executor = new CharacterPassiveUiOperationExecutor({
       sourceOperatorId: 'operator',
       queryTargets: () => [
@@ -20,7 +16,6 @@ describe('CharacterPassiveUiOperationExecutor', () => {
       ],
       clock: new CombatClock(),
       receipt,
-      delegate,
     });
 
     expect(
@@ -35,7 +30,6 @@ describe('CharacterPassiveUiOperationExecutor', () => {
         { blackboard: new ActionBlackboard({ layers: 3 }) },
       ),
     ).toBe(true);
-    expect(delegate.execute).not.toHaveBeenCalled();
     expect(receipt.entries).toHaveLength(1);
     expect(receipt.entries).toContainEqual(
       expect.objectContaining({
@@ -53,7 +47,6 @@ describe('CharacterPassiveUiOperationExecutor', () => {
       queryTargets: () => [],
       clock: new CombatClock(),
       receipt,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     expect(
       executor.execute(

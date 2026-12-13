@@ -50,6 +50,11 @@ describe('scenario reset', () => {
     const inherited = createEmptyScenario('inherited', 'Inherited');
     inherited.inheritance = { sourceScenarioId: project.scenarios[0]!.id, frame: 30 };
     inherited.battle.simulationRange = { startFrame: 30, endFrame: 1800 };
+    const futureHit = JSON.stringify([
+      ['action', 'track', 'future'],
+      ['hit', 'track', 'enemy', 0],
+    ]);
+    inherited.battle.hitCriticalOverrides = { [futureHit]: false };
     inherited.tracks[0] = {
       id: 'track',
       operator: null,
@@ -129,6 +134,7 @@ describe('scenario reset', () => {
     const reset = session.snapshot.project.scenarios[1]!;
     expect(reset.inheritance).toEqual(inherited.inheritance);
     expect(reset.battle.simulationRange).toEqual(inherited.battle.simulationRange);
+    expect(reset.battle.hitCriticalOverrides).toBeUndefined();
     expect(reset.tracks[0]!.initialState).toEqual({ ultimateEnergy: 50 });
     expect(reset.tracks[0]!.skillCasts.map(cast => cast.id)).toEqual(['history']);
     expect(consumableInputs(reset, reset.tracks[0]?.id)?.map(use => use.id)).toEqual([

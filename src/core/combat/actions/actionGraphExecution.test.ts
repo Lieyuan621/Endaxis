@@ -1,7 +1,28 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { describe, expect, it, vi } from 'vitest';
 import { CombatActionTagQueryListener } from './combatActionEventListener';
 import type { TagQueryListenerState } from '../state/actionState';
+
+import type {
+  ActionGraphDefinition,
+  ActionGraphNode,
+  ActionGraphResourceDefinition,
+} from '../../../../packages/game-data-contract/src/actionGraph';
+import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
+import { createProgramDefinitionCompiler } from '../../compiler/compileProgramDefinitions';
+import { ActionBlackboard, resolveActionValueOperand } from './actionBlackboard';
+import { CombatActionSequenceRuntime } from './combatActionSequenceRuntime';
+import type { CombatOperationExecutor } from '../skills/skillRuntime';
+import { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
+import { SkillSlotOperationExecutor } from '../skills/skillSlotOperationExecutor';
+import { ActionBlackboardOperationExecutor } from './actionBlackboardOperationExecutor';
+import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
+import { createNativeEventFixture } from '../events/nativeEventTestFixture';
+import { ActionExecutionTrace } from './actionExecutionTrace';
+import { ComboWindowRuntime } from '../skills/comboWindowRuntime';
+import { CombatClock } from '../time/combatClock';
+import { CombatReceiptCollector } from '../receipt/combatReceipt';
 
 it('标签监听恢复不重放首次回调，匹配跃迁先保存再允许同步重入', () => {
   let matched = true;
@@ -45,26 +66,6 @@ it('标签监听恢复不重放首次回调，匹配跃迁先保存再允许同�
   expect(saved.body?.executions).toBe(2);
   restored.end();
 });
-import type {
-  ActionGraphDefinition,
-  ActionGraphNode,
-  ActionGraphResourceDefinition,
-} from '../../../../packages/game-data-contract/src/actionGraph';
-import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
-import { createProgramDefinitionCompiler } from '../../compiler/compileProgramDefinitions';
-import { ActionBlackboard, resolveActionValueOperand } from './actionBlackboard';
-import { CombatActionSequenceRuntime } from './combatActionSequenceRuntime';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
-import { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
-import { SkillSlotOperationExecutor } from '../skills/skillSlotOperationExecutor';
-import { ActionBlackboardOperationExecutor } from './actionBlackboardOperationExecutor';
-import { CombatOperationPrograms } from './combatOperationPrograms';
-import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
-import { createNativeEventFixture } from '../events/nativeEventTestFixture';
-import { ActionExecutionTrace } from './actionExecutionTrace';
-import { ComboWindowRuntime } from '../skills/comboWindowRuntime';
-import { CombatClock } from '../time/combatClock';
-import { CombatReceiptCollector } from '../receipt/combatReceipt';
 
 const graph: ActionGraphDefinition = {
   nodes: {
@@ -149,7 +150,7 @@ describe('直接图执行', () => {
     const sequence = runtime.createSequence(
       compilation.compileEntry({ $sequence: 'listen' }, 'tags'),
     );
-    sequence.execute({});
+    sequence.execute();
     expect(execute).toHaveBeenCalledTimes(1);
     notify?.();
     expect(execute).toHaveBeenCalledTimes(1);
@@ -158,7 +159,7 @@ describe('直接图执行', () => {
     matched = true;
     notify?.();
     expect(execute).toHaveBeenCalledTimes(2);
-    sequence.end({});
+    sequence.end();
     expect(notify).toBeUndefined();
   });
   it('不同子技能的局部调用路径相同时，匿名命中仍分别归属各自技能', () => {
@@ -187,7 +188,7 @@ describe('直接图执行', () => {
         'graph.launch.callbacks[0].skill',
       );
       const runtime = fixture();
-      runtime.runtime.createSequence(child.timelineActions[0]!.sequence).execute({});
+      runtime.runtime.createSequence(child.timelineActions[0]!.sequence).execute();
       return vi.mocked(runtime.operations.execute).mock.calls[0]![0].key;
     });
     expect(keys.every(key => typeof key === 'string')).toBe(true);
@@ -240,8 +241,8 @@ describe('直接图执行', () => {
           context,
         );
       let action = makeRuntime().createGraphSequence(program, 'animation', 'root');
-      action.tryExecute({});
-      action.tick(0.5, {});
+      action.tryExecute();
+      action.tick(0.5);
       expect(calls).toEqual([]);
       context.actionInputTargets = [{ kind: 'operator', operatorId: 'later' }];
       if (mode === 'restored')
@@ -253,11 +254,11 @@ describe('直接图执行', () => {
           structuredClone(action.runtimeState),
         );
       if (mode === 'natural' || mode === 'restored') {
-        action.tick(1, {});
+        action.tick(1);
         expect(calls).toEqual([{ kind: 'operator', operatorId: 'saved' }]);
       }
-      action.end({});
-      action.end({});
+      action.end();
+      action.end();
       expect(calls).toEqual(
         mode === 'normalOnly' ? [] : [{ kind: 'operator', operatorId: 'saved' }],
       );
@@ -312,7 +313,7 @@ describe('直接图执行', () => {
         context,
       );
     let action = makeRuntime().createGraphSequence(program, 'qte', 'root');
-    action.tryExecute({});
+    action.tryExecute();
     context.actionInputTargets = [{ kind: 'operator', operatorId: 'later' }];
     if (restore) {
       windows = new ComboWindowRuntime(
@@ -332,7 +333,7 @@ describe('直接图执行', () => {
     }
     windows.consume('rossi', 'combo', result => result);
     expect(calls).toEqual([{ kind: 'operator', operatorId: 'saved' }]);
-    action.end({});
+    action.end();
     expect(windows.runtimeState.ringQtes.size).toBe(0);
   });
   it.each([undefined, 0, 1, 2])('Aura 限次 %s 在退出与切面恢复后保留，新执行清零', maximum => {
@@ -369,9 +370,9 @@ describe('直接图执行', () => {
       { blackboard: new ActionBlackboard() },
     );
     const action = runtime.createGraphSequence(program, 'aura', 'root');
-    action.tryExecute({});
+    action.tryExecute();
     targets = [];
-    action.tick(1 / 30, {});
+    action.tick(1 / 30);
     const restored = runtime.createGraphSequence(
       program,
       'aura',
@@ -381,12 +382,12 @@ describe('直接图执行', () => {
     );
     expect(apply).toHaveBeenCalledTimes(1);
     targets = [first, second];
-    restored.tick(1 / 30, {});
+    restored.tick(1 / 30);
     expect(apply).toHaveBeenCalledTimes(maximum === 0 || maximum === 1 ? 2 : 3);
-    restored.end({});
-    restored.reset({});
+    restored.end();
+    restored.reset();
     apply.mockClear();
-    restored.tryExecute({});
+    restored.tryExecute();
     expect(apply).toHaveBeenCalledTimes(2);
   });
   it.each(['restore', 'apply', 'enter', 'exit', 'empty'] as const)('Aura 生命周期：%s', mode => {
@@ -454,8 +455,8 @@ describe('直接图执行', () => {
       blackboard: new ActionBlackboard(),
     });
     const action = runtime.createGraphSequence(program, 'aura', 'root');
-    stop = () => action.end({});
-    action.tryExecute({});
+    stop = () => action.end();
+    action.tryExecute();
     if (mode === 'empty') {
       expect(events).toEqual(['apply:a', 'apply:b']);
       const restored = runtime.createGraphSequence(
@@ -465,9 +466,9 @@ describe('直接图执行', () => {
         undefined,
         structuredClone(action.runtimeState),
       );
-      restored.tick(1 / 30, {});
+      restored.tick(1 / 30);
       expect(events).toEqual(['apply:a', 'apply:b']);
-      restored.end({});
+      restored.end();
       expect(events).toEqual(['apply:a', 'apply:b', 'finish:b', 'finish:a']);
       return;
     }
@@ -476,8 +477,8 @@ describe('直接图执行', () => {
       expect(events.filter(event => event.startsWith('finish:'))).toEqual(['finish:a']);
       expect(events.filter(event => event.startsWith('exit:'))).toEqual(['exit:a']);
       const ended = [...events];
-      action.tick(1 / 30, {});
-      action.end({});
+      action.tick(1 / 30);
+      action.end();
       expect(events).toEqual(ended);
       return;
     }
@@ -489,24 +490,24 @@ describe('直接图执行', () => {
       undefined,
       structuredClone(action.runtimeState),
     );
-    stop = () => restored.end({});
+    stop = () => restored.end();
     if (mode === 'exit') {
-      restored.end({});
+      restored.end();
       expect(events.slice(4)).toEqual(['finish:b', 'exit:b', 'finish:a', 'exit:a']);
-      restored.end({});
+      restored.end();
       expect(events).toHaveLength(8);
       return;
     }
-    restored.tick(1 / 30, {});
+    restored.tick(1 / 30);
     expect(events).toHaveLength(4);
     // 离场后重新进入是新的影响实例；恢复不能复用已经结束的回调状态。
     const departed = targets.pop()!;
-    restored.tick(1 / 30, {});
+    restored.tick(1 / 30);
     expect(events.slice(4)).toEqual(['finish:b', 'exit:b']);
     targets.push(departed);
-    restored.tick(1 / 30, {});
+    restored.tick(1 / 30);
     expect(events.slice(6)).toEqual(['apply:b', 'enter:b']);
-    restored.end({});
+    restored.end();
     expect(events.slice(8)).toEqual(['finish:b', 'exit:b', 'finish:a', 'exit:a']);
   });
 
@@ -528,8 +529,8 @@ describe('直接图执行', () => {
       blackboard: board,
       executionActionId: 'cast',
     });
-    runtime.createGraphSequence(program, 'first', 'first-call').executeInstant({});
-    runtime.createGraphSequence(program, 'first', 'second-call').executeInstant({});
+    runtime.createGraphSequence(program, 'first', 'first-call').executeInstant();
+    runtime.createGraphSequence(program, 'first', 'second-call').executeInstant();
     const executed = trace.records.filter(r => r.phase === 'execute');
     expect(executions).toBe(4);
     expect(executed.map(r => r.invocation)).toEqual([
@@ -551,14 +552,14 @@ describe('直接图执行', () => {
       },
       { blackboard: board, executionActionId: 'cast' },
     );
-    expect(() => broken.createGraphSequence(program, 'first', 'broken').tryExecute({})).toThrow(
+    expect(() => broken.createGraphSequence(program, 'first', 'broken').tryExecute()).toThrow(
       'stop',
     );
     expect(trace.records.at(-1)?.failed).toBe(true);
     const count = trace.records.length;
     new CombatActionSequenceRuntime(operations, { blackboard: board, executionActionId: 'other' })
       .createGraphSequence(program, 'first', 'other')
-      .executeInstant({});
+      .executeInstant();
     expect(trace.records).toHaveLength(count);
   });
   it('外部资源使用自己的同名节点，执行和恢复均不借用调用方图', () => {
@@ -595,7 +596,7 @@ describe('直接图执行', () => {
     expect(entry.graph.nodes.size).toBe(1);
     const original = fixture();
     const running = original.runtime.createSequence(entry);
-    running.tryExecute({});
+    running.tryExecute();
     expect(original.operations.execute).toHaveBeenCalledTimes(1);
     expect(vi.mocked(original.operations.execute).mock.calls[0]![0]).toMatchObject({
       kind: 'dealDamage',
@@ -608,7 +609,7 @@ describe('直接图执行', () => {
       structuredClone(running.runtimeState),
     );
     expect(restored.operations.execute).not.toHaveBeenCalled();
-    resumed.end({});
+    resumed.end();
     expect(restored.operations.end).toHaveBeenCalledTimes(1);
   });
   it('两处宏调用共用内部程序，但执行状态、伤害身份和恢复分别绑定', () => {
@@ -643,12 +644,12 @@ describe('直接图执行', () => {
     expect(Object.keys(resource.macros.hit!.graph.nodes)).toEqual(['first']);
     const original = fixture();
     const running = original.runtime.createSequence(entry);
-    running.tryExecute({});
+    running.tryExecute();
     const hits = vi.mocked(original.operations.execute).mock.calls.map(([action]) => action);
     expect(hits).toHaveLength(2);
     expect(hits[0]!.key).not.toBe(hits[1]!.key);
     if (!('nodes' in running.runtimeState)) throw new Error('expected graph execution state');
-    const states = [...running.runtimeState.nodes.values()].map(node => node.data);
+    const states = running.runtimeState.nodes.map(node => node.data);
     expect(states).toHaveLength(2);
     expect(states.every(state => state.kind === 'graphMacro')).toBe(true);
     if (states[0]?.kind !== 'graphMacro' || states[1]?.kind !== 'graphMacro')
@@ -661,7 +662,7 @@ describe('直接图执行', () => {
       structuredClone(running.runtimeState),
     );
     expect(restored.operations.execute).not.toHaveBeenCalled();
-    resumed.end({});
+    resumed.end();
     expect(restored.operations.end).toHaveBeenCalledTimes(2);
   });
 
@@ -673,11 +674,10 @@ describe('直接图执行', () => {
     const secondEntry = { graph: program, entry: 'damage', callSite: 'skill-b:start' };
     const firstCall = first.runtime.createSequence(firstEntry);
     const secondCall = second.runtime.createSequence(secondEntry);
-    firstCall.execute({});
-    secondCall.execute({});
+    firstCall.execute();
+    secondCall.execute();
     const firstOperation = vi.mocked(first.operations.execute).mock.calls[0]![0];
     const secondOperation = vi.mocked(second.operations.execute).mock.calls[0]![0];
-    expect(firstOperation).not.toBe(secondOperation);
     expect(firstOperation.key).not.toBe(secondOperation.key);
     const restored = fixture();
     const restoredCall = restored.runtime.createSequence(
@@ -686,8 +686,8 @@ describe('直接图执行', () => {
       structuredClone(firstCall.runtimeState),
     );
     expect(restored.operations.execute).not.toHaveBeenCalled();
-    restoredCall.end({});
-    expect(vi.mocked(restored.operations.end!).mock.calls[0]![0]).toBe(firstOperation);
+    restoredCall.end();
+    expect(vi.mocked(restored.operations.end!).mock.calls[0]![0].key).toBe(firstOperation.key);
   });
 
   it('正式区间调度器直接消费图入口，恢复乱序调度表不重放已执行节点', () => {
@@ -706,8 +706,8 @@ describe('直接图执行', () => {
     ];
     const original = fixture();
     const timeline = original.runtime.createTimeline(actions);
-    timeline.reset({});
-    timeline.tick(0, 1 / 30, {});
+    timeline.reset();
+    timeline.tick(0, 1 / 30);
     expect(original.operations.execute).toHaveBeenCalledTimes(2);
     const saved = structuredClone(timeline.runtimeState);
     expect(
@@ -721,13 +721,13 @@ describe('直接图执行', () => {
     expect(restored.operations.execute).not.toHaveBeenCalled();
     expect(restored.operations.prepare).not.toHaveBeenCalled();
     expect(restored.operations.end).not.toHaveBeenCalled();
-    resumed.tick(2, 1 / 30, {});
+    resumed.tick(2, 1 / 30);
     expect(restored.operations.execute).not.toHaveBeenCalled();
     expect(restored.operations.end).toHaveBeenCalledTimes(2);
-    resumed.tick(5, 1 / 30, {});
+    resumed.tick(5, 1 / 30);
     expect(restored.operations.execute).toHaveBeenCalledTimes(2);
     expect(original.operations.execute).toHaveBeenCalledTimes(2);
-    resumed.tick(8, 1 / 30, {});
+    resumed.tick(8, 1 / 30);
     expect(resumed.isComplete).toBe(true);
     expect(timeline.isComplete).toBe(false);
   });
@@ -754,7 +754,7 @@ describe('直接图执行', () => {
     };
     const runtime = new CombatActionSequenceRuntime({ execute, evaluate: () => true }, context);
     const jumping = runtime.createGraphSequence(program, 'jump', 'jump-root');
-    jumping.tryExecute({});
+    jumping.tryExecute();
     expect(jump).toHaveBeenCalledExactlyOnceWith(30);
     const resumed = runtime.createGraphSequence(
       program,
@@ -763,8 +763,8 @@ describe('直接图执行', () => {
       context,
       structuredClone(jumping.runtimeState),
     );
-    resumed.tick(1 / 30, {});
-    resumed.tick(1 / 30, {});
+    resumed.tick(1 / 30);
+    resumed.tick(1 / 30);
     expect(jump).toHaveBeenCalledTimes(1);
   });
   it('逐目标调用共享子序列与 once 位置，即时结束后恢复不重复清理', () => {
@@ -817,7 +817,7 @@ describe('直接图执行', () => {
     };
     const first = make();
     const execution = first.runtime.createGraphSequence(program, 'loop', 'root');
-    execution.tryExecute({});
+    execution.tryExecute();
     expect(first.seen).toEqual([
       'execute:first:1',
       'end:first:1',
@@ -826,7 +826,7 @@ describe('直接图执行', () => {
       'execute:second:2',
       'end:second:2',
     ]);
-    const loop = execution.runtimeState.nodes.get('loop')!.data;
+    const loop = execution.runtimeState.nodes.find(node => node.id === 'loop')!.data;
     if (loop.kind !== 'graphTargets') throw new Error('expected target loop');
     expect(loop.body).not.toBeNull();
     targets.set('items', []);
@@ -839,10 +839,10 @@ describe('直接图执行', () => {
       structuredClone(execution.runtimeState),
     );
     expect(restored.seen).toEqual([]);
-    resumed.end({});
+    resumed.end();
     expect(restored.seen).toEqual([]);
-    execution.end({});
-    expect(resumed.runtimeState.nodes.get('loop')!.data).toEqual(loop);
+    execution.end();
+    expect(resumed.runtimeState.nodes.find(node => node.id === 'loop')!.data).toEqual(loop);
   });
 
   it('多目标循环内匿名伤害共享静态身份，目标由回执目标区分而非 stepKey', () => {
@@ -890,7 +890,7 @@ describe('直接图执行', () => {
       blackboard: new ActionBlackboard(),
       targetContext: targets,
     });
-    runtime.createGraphSequence(program, 'loop', 'root').tryExecute({});
+    runtime.createGraphSequence(program, 'loop', 'root').tryExecute();
     const calls = vi.mocked(operations.execute).mock.calls.map(([step, context]) => ({
       key: (step as { key?: string }).key,
       target:
@@ -976,57 +976,53 @@ describe('直接图执行', () => {
       'listener',
       'root',
     );
-    execution.tryExecute({});
+    execution.tryExecute();
     emit('first');
     emit('second');
     expect(seen).toEqual(['emit:first', 'tail:first', 'emit:second', 'tail:second']);
-    execution.end({});
+    execution.end();
     emit('after-end');
     expect(seen).toHaveLength(4);
   });
-  it('共享节点的操作登记按调用隔离，恢复后不改变槽位', () => {
-    const program = createActionGraphCompilation(graph, 1, 'slots').compileAll();
-    const directory = new CombatOperationPrograms();
-    const slots: number[] = [];
-    const make = () =>
-      new CombatActionSequenceRuntime(
-        {
-          execute: step => {
-            slots.push(directory.slot(step));
-            return true;
-          },
-          end: step => {
-            slots.push(directory.slot(step));
-          },
-          evaluate: () => true,
+  it('一个节点的两次调用分别持有登记，恢复依赖节点进度和程序修订', () => {
+    const definition: ActionGraphDefinition = {
+      nodes: {
+        skill: {
+          action: { kind: 'disableNormalSkill', parameters: { normalOnly: true } },
+          next: null,
         },
-        { blackboard: new ActionBlackboard() },
-      );
-    const runtime = make();
-    const first = runtime.createGraphSequence(program, 'damage', 'first');
-    const second = runtime.createGraphSequence(program, 'damage', 'second');
-    first.tryExecute({});
-    second.tryExecute({});
-    expect(slots[0]).not.toBe(slots[1]);
-    const resumed = make().createGraphSequence(
-      program,
-      'damage',
-      'first',
-      undefined,
-      structuredClone(first.runtimeState),
-    );
-    resumed.end({});
-    expect(slots[2]).toBe(slots[0]);
-    expect(program.nodes.size).toBe(3);
-    expect(() =>
-      make().createGraphSequence(
-        createActionGraphCompilation(graph, 1, 'slots').compileAll(),
-        'damage',
+      },
+    };
+    const compile = () => createActionGraphCompilation(definition, 1, 'registration').compileAll();
+    const program = compile();
+    let next = 1;
+    const initial = fixture((_action, _context, data) => {
+      if (data?.kind !== 'disableNormalSkill') throw new Error('missing registration');
+      data.registrationIds.push(next++);
+      return true;
+    });
+    const first = initial.runtime.createGraphSequence(program, 'skill', 'first');
+    const second = initial.runtime.createGraphSequence(program, 'skill', 'second');
+    first.execute();
+    second.execute();
+    const restored = fixture();
+    restored.runtime
+      .createGraphSequence(
+        compile(),
+        'skill',
         'first',
         undefined,
         structuredClone(first.runtimeState),
-      ),
-    ).toThrow('binding is missing');
+      )
+      .end();
+    second.end();
+    expect(restored.operations.execute).not.toHaveBeenCalled();
+    expect(vi.mocked(restored.operations.end!).mock.calls[0]![2]).toMatchObject({
+      registrationIds: [1],
+    });
+    expect(vi.mocked(initial.operations.end!).mock.calls[0]![2]).toMatchObject({
+      registrationIds: [2],
+    });
   });
 
   it('once 的状态属于调用实例，相同图入口的不同实例互不抑制', () => {
@@ -1048,9 +1044,9 @@ describe('直接图执行', () => {
     for (const entry of ['shared', 'local']) {
       for (const call of ['first', 'second']) {
         const execution = runtime.createGraphSequence(program, entry, call);
-        execution.reset({});
-        execution.tryExecute({});
-        execution.end({});
+        execution.reset();
+        execution.tryExecute();
+        execution.end();
       }
     }
     expect(operations.execute).toHaveBeenCalledTimes(4);
@@ -1073,9 +1069,9 @@ describe('直接图执行', () => {
     const program = createActionGraphCompilation(source, 1, 'repeat').compileAll();
     const first = fixture();
     const execution = first.runtime.createGraphSequence(program, 'repeat', 'root');
-    execution.reset({});
-    execution.tryExecute({});
-    execution.tick(1 / 30, {});
+    execution.reset();
+    execution.tryExecute();
+    execution.tick(1 / 30);
     const restored = fixture();
     const resumed = restored.runtime.createGraphSequence(
       program,
@@ -1087,8 +1083,8 @@ describe('直接图执行', () => {
     expect(restored.operations.execute).not.toHaveBeenCalled();
     const before = vi.mocked(first.operations.execute).mock.calls.length;
     for (let frame = 0; frame < 12; frame++) {
-      execution.tick(1 / 30, {});
-      resumed.tick(1 / 30, {});
+      execution.tick(1 / 30);
+      resumed.tick(1 / 30);
     }
     expect(vi.mocked(first.operations.execute).mock.calls.length - before).toBe(
       vi.mocked(restored.operations.execute).mock.calls.length,
@@ -1162,14 +1158,12 @@ describe('直接图执行', () => {
         'entry',
         'root',
       );
-      execution.reset({});
-      events.push(`result:${execution.tryExecute({})}`);
-      execution.tick(1 / 30, {});
-      execution.end({});
-      execution.reset({});
-      // 期望按共享生命周期算法推导，只锁定图分派行为，不重算原生语义：
-      // executeActionSequence 逐项短路、branchActionExecution 选择与未选分支 Reset、
-      // endActionSequence/序列 Reset 的 End 与 Reset 顺序。
+      execution.reset();
+      events.push(`result:${execution.tryExecute()}`);
+      execution.tick(1 / 30);
+      execution.end();
+      execution.reset();
+      // 同步短路、未选分支的准备，以及 End 与 Reset 先后顺序。
       const reset = ['reset:first', 'reset:stop', 'reset:second', 'reset:first'];
       const branchBody = ['execute:first', 'execute:stop', 'execute:first'];
       const expected =
@@ -1214,43 +1208,68 @@ describe('直接图执行', () => {
     }
   });
 
-  it('不同分支引用同一子程序时分别绑定状态，恢复不重选分支', () => {
-    const source: ActionGraphDefinition = {
-      nodes: {
-        entry: {
-          action: {
-            kind: 'conditional',
-            parameters: { condition: { kind: 'constant', value: true }, alwaysNext: true },
-            whenTrue: { $sequence: 'damage' },
-            whenFalse: { $sequence: 'damage' },
+  it.each(['conditional', 'switch'] as const)(
+    '%s 分支各自保存进度，恢复后推进原分支并遵守各自复位规则',
+    kind => {
+      const source: ActionGraphDefinition = {
+        nodes: {
+          entry: {
+            action:
+              kind === 'switch'
+                ? {
+                    kind,
+                    parameters: { choice: { kind: 'constant', value: 0 }, alwaysNext: true },
+                    options: [0, 1].map(value => ({
+                      value: { kind: 'constant', value },
+                      sequence: { $sequence: 'damage' },
+                    })),
+                  }
+                : {
+                    kind,
+                    parameters: { condition: { kind: 'constant', value: true }, alwaysNext: true },
+                    whenTrue: { $sequence: 'damage' },
+                    whenFalse: { $sequence: 'damage' },
+                  },
+            next: null,
           },
-          next: null,
+          damage: graph.nodes.damage!,
         },
-        damage: graph.nodes.damage!,
-      },
-    };
-    const program = createActionGraphCompilation(source, 1, 'branches').compileAll();
-    const original = fixture();
-    const first = original.runtime.createGraphSequence(program, 'entry', 'root');
-    first.reset({});
-    first.tryExecute({});
-    const branch = first.runtimeState.nodes.get('entry')!.data;
-    if (branch.kind !== 'graphBranch') throw new Error('expected graph branch');
-    expect(branch.branches.get(0)).not.toBe(branch.branches.get(1));
-    expect(branch.branches.get(0)!.nodes.get('damage')!.lifecycle.state).toBe('started');
-    expect(branch.branches.get(1)!.nodes.get('damage')!.lifecycle.state).toBe('pending');
-    const restored = fixture();
-    const resumed = restored.runtime.createGraphSequence(
-      program,
-      'entry',
-      'root',
-      undefined,
-      structuredClone(first.runtimeState),
-    );
-    expect(restored.operations.execute).not.toHaveBeenCalled();
-    resumed.end({});
-    expect(restored.operations.end).toHaveBeenCalledTimes(1);
-  });
+      };
+      const program = createActionGraphCompilation(source, 1, 'branches').compileAll();
+      const original = fixture();
+      const first = original.runtime.createGraphSequence(program, 'entry', 'root');
+      first.reset();
+      first.tryExecute();
+      const branch = first.runtimeState.nodes.find(node => node.id === 'entry')!.data;
+      if (branch.kind !== 'graphBranch') throw new Error('expected graph branch');
+      expect(branch.branches.get(0)).not.toBe(branch.branches.get(1));
+      expect(branch.branches.get(0)!.nodes.find(node => node.id === 'damage')!.state).toBe(
+        'started',
+      );
+      expect(branch.branches.get(1)!.nodes.find(node => node.id === 'damage')!.state).toBe(
+        'pending',
+      );
+      const restored = fixture();
+      const resumed = restored.runtime.createGraphSequence(
+        program,
+        'entry',
+        'root',
+        undefined,
+        structuredClone(first.runtimeState),
+      );
+      expect(restored.operations.execute).not.toHaveBeenCalled();
+      const saved = resumed.runtimeState.nodes[0]!.data;
+      if (saved.kind !== 'graphBranch') throw new Error('expected graph branch');
+      resumed.tick(1 / 30);
+      expect(saved.branches.get(0)!.nodes[0]!.state).toBe('ticking');
+      expect(saved.branches.get(1)!.nodes[0]!.state).toBe('pending');
+      resumed.end();
+      expect(restored.operations.end).toHaveBeenCalledTimes(1);
+      resumed.reset();
+      expect(saved.activeBranch).toBe(kind === 'switch' ? 0 : null);
+      expect(restored.operations.prepare).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('共享程序的黑板读取仍在本次执行时求值，恢复不重复修改变量', () => {
     const program = createActionGraphCompilation(
@@ -1274,15 +1293,15 @@ describe('直接图执行', () => {
     ).compileAll();
     const create = (blackboard: ActionBlackboard) =>
       new CombatActionSequenceRuntime(
-        new ActionBlackboardOperationExecutor({ execute: () => false, evaluate: () => false }),
+        testCombatOperations({ blackboard: new ActionBlackboardOperationExecutor() }),
         { blackboard },
       );
     const firstBoard = new ActionBlackboard({ count: 1 });
     const secondBoard = new ActionBlackboard({ count: 10 });
     const first = create(firstBoard).createGraphSequence(program, 'add', 'first');
     const second = create(secondBoard).createGraphSequence(program, 'add', 'second');
-    first.tryExecute({});
-    second.tryExecute({});
+    first.tryExecute();
+    second.tryExecute();
     expect(firstBoard.getNumber('count')).toBe(2);
     expect(secondBoard.getNumber('count')).toBe(11);
     const saved = structuredClone({
@@ -1298,9 +1317,9 @@ describe('直接图执行', () => {
       saved.execution,
     );
     expect(restoredBoard.getNumber('count')).toBe(2);
-    restored.end({});
-    restored.reset({});
-    restored.tryExecute({});
+    restored.end();
+    restored.reset();
+    restored.tryExecute();
     expect(restoredBoard.getNumber('count')).toBe(3);
     expect(firstBoard.getNumber('count')).toBe(2);
   });
@@ -1312,10 +1331,10 @@ describe('直接图执行', () => {
     const { runtime, operations } = fixture();
     const first = runtime.createGraphSequence(program, 'first', 'interval-1');
     const second = runtime.createGraphSequence(program, 'second', 'interval-2');
-    expect(first.runtimeState.nodes.size).toBe(0);
-    first.tryExecute({});
-    expect(second.runtimeState.nodes.size).toBe(0);
-    second.tryExecute({});
+    expect(first.runtimeState.nodes.length).toBe(0);
+    first.tryExecute();
+    expect(second.runtimeState.nodes.length).toBe(0);
+    second.tryExecute();
     const hits = vi
       .mocked(operations.execute)
       .mock.calls.map(([step]) => step)
@@ -1323,8 +1342,8 @@ describe('直接图执行', () => {
     expect(hits).toHaveLength(2);
     expect(hits[0]!.key).not.toBe(hits[1]!.key);
     expect(program.nodes.get('damage')!.action.key).toBeUndefined();
-    expect(first.runtimeState.nodes.get('damage')).not.toBe(
-      second.runtimeState.nodes.get('damage'),
+    expect(first.runtimeState.nodes.find(node => node.id === 'damage')).not.toBe(
+      second.runtimeState.nodes.find(node => node.id === 'damage'),
     );
   });
 
@@ -1332,7 +1351,7 @@ describe('直接图执行', () => {
     const program = createActionGraphCompilation(graph, 1, 'revision-1').compileAll();
     const original = fixture();
     const running = original.runtime.createGraphSequence(program, 'first', 'interval');
-    running.tryExecute({});
+    running.tryExecute();
     const saved = structuredClone(running.runtimeState);
     const restored = fixture();
     const resumed = restored.runtime.createGraphSequence(
@@ -1344,12 +1363,12 @@ describe('直接图执行', () => {
     );
     expect(restored.operations.execute).not.toHaveBeenCalled();
     expect(restored.operations.prepare).not.toHaveBeenCalled();
-    resumed.end({});
-    resumed.end({});
+    resumed.end();
+    resumed.end();
     expect(restored.operations.end).toHaveBeenCalledTimes(2);
     expect(original.operations.end).not.toHaveBeenCalled();
     expect(running.runtimeState.closed).toBe(false);
-    resumed.tryExecute({});
+    resumed.tryExecute();
     expect(restored.operations.execute).not.toHaveBeenCalled();
   });
 
@@ -1361,30 +1380,30 @@ describe('直接图执行', () => {
       return true;
     });
     const running = runtime.createGraphSequence(program, 'first', 'interval');
-    finish = () => running.end({});
-    running.tryExecute({});
+    finish = () => running.end();
+    running.tryExecute();
     expect(operations.execute).toHaveBeenCalledTimes(1);
     expect(operations.end).toHaveBeenCalledTimes(1);
-    expect(running.runtimeState.nodes.has('damage')).toBe(false);
-    running.reset({});
+    expect(running.runtimeState.nodes.some(node => node.id === 'damage')).toBe(false);
+    running.reset();
     expect(operations.prepare).toHaveBeenCalledTimes(2);
-    expect(running.runtimeState.nodes.get('damage')!.lifecycle.state).toBe('pending');
+    expect(running.runtimeState.nodes.find(node => node.id === 'damage')!.state).toBe('pending');
   });
 
   it('逐节点读取许可，未获许可的节点不执行 End，短路不创建尾部', () => {
     const { runtime, operations } = fixture(() => false);
     const program = createActionGraphCompilation(graph, 1, 'revision-1').compileAll();
     const running = runtime.createGraphSequence(program, 'first', 'interval');
-    expect(running.tryExecute({})).toBe(false);
-    expect(running.runtimeState.nodes.size).toBe(1);
-    running.end({});
+    expect(running.tryExecute()).toBe(false);
+    expect(running.runtimeState.nodes.length).toBe(1);
+    running.end();
     expect(operations.end).toHaveBeenCalledTimes(1);
     const blocked = runtime.createGraphSequence(program, 'first', 'blocked', {
       blackboard: new ActionBlackboard(),
       canExecuteAction: () => false,
     });
-    expect(blocked.tryExecute({})).toBe(false);
-    blocked.end({});
+    expect(blocked.tryExecute()).toBe(false);
+    blocked.end();
     expect(operations.execute).toHaveBeenCalledTimes(1);
     expect(operations.end).toHaveBeenCalledTimes(1);
   });
@@ -1423,14 +1442,13 @@ describe('直接图执行', () => {
     const program = createActionGraphCompilation(graph, 1, 'revision-1').compileAll();
     const { runtime, operations } = fixture();
     const running = runtime.createGraphSequence(program, 'first', 'interval');
-    running.tryExecute({});
-    vi.mocked(operations.prepare!).mockImplementationOnce(() => running.end({}));
-    running.reset({});
+    running.tryExecute();
+    vi.mocked(operations.prepare!).mockImplementationOnce(() => running.end());
+    running.reset();
     expect(operations.prepare).toHaveBeenCalledTimes(2);
     expect(running.runtimeState.closed).toBe(false);
-    for (const state of running.runtimeState.nodes.values())
-      expect(state.lifecycle.state).toBe('pending');
-    expect(running.tryExecute({})).toBe(true);
+    for (const state of running.runtimeState.nodes) expect(state.state).toBe('pending');
+    expect(running.tryExecute()).toBe(true);
     expect(operations.execute).toHaveBeenCalledTimes(4);
   });
 
@@ -1445,11 +1463,12 @@ describe('直接图执行', () => {
     const bind = (ability: AbilitySystemRuntime) => {
       const activate = vi.fn((id: string) => ability.activatePlayerActionMode(id).registrationId);
       const runtime = new CombatActionSequenceRuntime(
-        new SkillSlotOperationExecutor({
-          changeSkillSlot: vi.fn(),
-          activatePlayerActionMode: activate,
-          finishPlayerActionMode: id => ability.finishPlayerActionModeActivation(id),
-          delegate: { execute: () => false, evaluate: () => false },
+        testCombatOperations({
+          skillSlots: new SkillSlotOperationExecutor({
+            changeSkillSlot: vi.fn(),
+            activatePlayerActionMode: activate,
+            finishPlayerActionMode: id => ability.finishPlayerActionModeActivation(id),
+          }),
         }),
         { blackboard: new ActionBlackboard() },
       );
@@ -1473,7 +1492,7 @@ describe('直接图执行', () => {
     const ability = new AbilitySystemRuntime(options);
     const original = bind(ability);
     const execution = original.runtime.createGraphSequence(program, 'mode', 'interval');
-    execution.tryExecute({});
+    execution.tryExecute();
     const saved = structuredClone({
       ability: ability.runtimeState,
       execution: execution.runtimeState,
@@ -1487,11 +1506,11 @@ describe('直接图执行', () => {
       saved.execution,
     );
     expect(restored.activate).not.toHaveBeenCalled();
-    resumed.end({});
-    resumed.end({});
+    resumed.end();
+    resumed.end();
     expect(saved.ability.activePlayerActionModeByLayer.get('mode')).toBe('base');
     expect(ability.runtimeState.activePlayerActionModeByLayer.get('mode')).toBe('special');
-    execution.end({});
+    execution.end();
     expect(ability.runtimeState.activePlayerActionModeByLayer.get('mode')).toBe('base');
   });
 
@@ -1552,11 +1571,11 @@ describe('直接图执行', () => {
       'unsupported-host',
     ).compileAll();
     const runtime = fixture().runtime;
-    expect(runtime.createGraphSequence(program, 'spawn', 'root').tryExecute({})).toBe(true);
+    expect(runtime.createGraphSequence(program, 'spawn', 'root').tryExecute()).toBe(true);
   });
 });
 
-it('宏参数绑定保留独立子技能的可执行图，子技能仍能单独执行', () => {
+it('宏参数绑定保留子技能图，恢复后结束创建实体的同一动作', () => {
   const resource: ActionGraphResourceDefinition = {
     main: {
       nodes: {
@@ -1587,6 +1606,7 @@ it('宏参数绑定保留独立子技能的可执行图，子技能仍能单独�
                   bornAt: { kind: 'owner' as const },
                   abilityEntityId: 'child',
                   dieWhenSourceDies: false,
+                  finishByAction: true,
                   overrideDurationSeconds: { kind: 'valueNode', nodeId: 'duration' },
                   definition: {
                     lifetime: { kind: 'infinite' },
@@ -1630,13 +1650,15 @@ it('宏参数绑定保留独立子技能的可执行图，子技能仍能单独�
     },
   };
   const flags: string[] = [];
-  const host = fixture((step, context) => {
+  const host = fixture((step, context, data) => {
     if (step.kind === 'spawnAbilityEntity') {
+      if (data?.kind !== 'spawnAbilityEntity') throw new Error('missing spawn state');
+      data.entities.push({ kind: 'abilityEntity', instanceId: 31 });
       expect(
         resolveActionValueOperand(step.parameters.overrideDurationSeconds!, context!.blackboard),
       ).toBe(3);
       const entry = step.parameters.definition!.childSkill!.timelineActions[0]!.sequence;
-      host.runtime.createSequence(entry).executeInstant({});
+      host.runtime.createSequence(entry).executeInstant();
     } else if (step.kind === 'triggerCustomAbilityEvent') flags.push(step.parameters.eventName);
     return true;
   });
@@ -1644,6 +1666,17 @@ it('宏参数绑定保留独立子技能的可执行图，子技能仍能单独�
     { $sequence: 'call' },
     'call',
   );
-  host.runtime.createSequence(compiled).executeInstant({});
+  const original = host.runtime.createSequence(compiled);
+  original.tryExecute();
   expect(flags).toEqual(['child-executed']);
+  const restored = fixture();
+  const resumed = restored.runtime.createSequence(
+    compiled,
+    undefined,
+    structuredClone(original.runtimeState),
+  );
+  resumed.end();
+  expect(vi.mocked(restored.operations.end!).mock.calls[0]![2]).toMatchObject({
+    entities: [{ kind: 'abilityEntity', instanceId: 31 }],
+  });
 });

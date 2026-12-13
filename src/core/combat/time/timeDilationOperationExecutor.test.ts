@@ -1,9 +1,9 @@
+import { createOperationData } from '../actions/operationStepData';
 import { numberInput } from '../../../test/compiledGraphInputs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import { logicalAbilityEntityRuntimeId } from '../../game-data/logicalAbilityEntity';
 import { ActionBlackboard } from '../actions/actionBlackboard';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import { TimeDilationOperationExecutor } from './timeDilationOperationExecutor';
 import { TimeDilationRuntime } from './timeDilationRuntime';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
@@ -11,11 +11,6 @@ import { resolveDirectActionTargets } from '../abilities/targetContextOperationE
 import { createStateTestSession } from '../../../test/stateTestSession';
 
 const PRIORITY = 20;
-const delegate: CombatOperationExecutor = {
-  execute: () => false,
-  evaluate: () => false,
-};
-
 function runtime() {
   return new TimeDilationRuntime({
     curves: new Map([['constant-half', () => 0.5]]),
@@ -40,7 +35,6 @@ describe('TimeDilationOperationExecutor', () => {
     for (const id of ['enemy:second', 'other']) timeDilation.setIgnoreGlobalTimeScale(id, ignore);
     const executor = new TimeDilationOperationExecutor({
       runtime: timeDilation,
-      delegate,
       sourceId: 'owner',
       sourceActionId: 'skill',
       resolveTargetIds: () => {
@@ -53,11 +47,12 @@ describe('TimeDilationOperationExecutor', () => {
       parameters: { targets: { kind: 'context', key: 'selected' }, ignore, revertOnEnd: true },
     };
     const context = { blackboard: new ActionBlackboard(), targetContext };
-    executor.execute(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
     for (const id of ['enemy:second', 'other'])
       expect(timeDilation.getOperatorScale(id)).toBe(ignore ? 1 : 0.5);
     targetContext.set('selected', [{ kind: 'enemy', enemyId: 'enemy' }]);
-    executor.end(step, context);
+    executor.end(step, undefined, data);
     for (const id of ['enemy:second', 'other'])
       expect(timeDilation.getOperatorScale(id)).toBe(ignore ? 0.5 : 1);
     expect(timeDilation.getOperatorScale('enemy')).toBe(0.5);
@@ -75,7 +70,6 @@ describe('TimeDilationOperationExecutor', () => {
       ]);
       const executor = new TimeDilationOperationExecutor({
         runtime: timeDilation,
-        delegate,
         sourceId: 'operator',
         sourceActionId: 'skill',
         resolveTargetIds: () => ['operator'],
@@ -110,14 +104,15 @@ describe('TimeDilationOperationExecutor', () => {
         targetContext,
         actionSourceId: 'actual-source',
       };
-      executor.execute(step, context);
+      const data = createOperationData(step);
+      executor.execute(step, context, data);
       targetContext.set('ignored', []);
       expect(timeDilation.getOperatorScale('enemy:second')).toBe(1);
       expect(timeDilation.getOperatorScale('ability-entity:9')).toBe(1);
       expect(timeDilation.getOperatorScale('enemy')).toBe(0.5);
       expect(timeDilation.getOperatorScale('operator')).toBe(0.5);
       expect(timeDilation.getOperatorScale('actual-source')).toBe(ultimate ? 1 : 0.5);
-      executor.end(step, context);
+      executor.end(step, undefined, data);
       expect(timeDilation.currentGlobalScale).toBe(1);
     },
   );
@@ -129,7 +124,6 @@ describe('TimeDilationOperationExecutor', () => {
       let attackerPresent = false;
       const executor = new TimeDilationOperationExecutor({
         runtime: timeDilation,
-        delegate,
         sourceId: 'owner',
         sourceActionId: 'skill',
         resolveTargetIds: () => {
@@ -171,7 +165,7 @@ describe('TimeDilationOperationExecutor', () => {
       attackerPresent = true;
       expect(executor.execute(step, context)).toBe(true);
       expect(targetQueries).toBe(1);
-      executor.end(step, context);
+      executor.end(step);
       expect(timeDilation.getOperatorScale('first')).toBe(affectType === 'OnlyTarget' ? 1 : 0.5);
       expect(timeDilation.getOperatorScale('second')).toBe(1);
       expect(timeDilation.getOperatorScale('enemy')).toBe(1);
@@ -183,7 +177,6 @@ describe('TimeDilationOperationExecutor', () => {
     const timeDilation = runtime();
     const executor = new TimeDilationOperationExecutor({
       runtime: timeDilation,
-      delegate,
       sourceId: 'definition-owner',
       sourceActionId: 'skill',
       resolveTargetIds: target => [target],
@@ -221,7 +214,6 @@ describe('TimeDilationOperationExecutor', () => {
     const timeDilation = runtime();
     const executor = new TimeDilationOperationExecutor({
       runtime: timeDilation,
-      delegate,
       sourceId: 'operator',
       sourceActionId: 'skill',
       resolveTargetIds: target => [target],
@@ -258,7 +250,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveTargetIds: target => [target === 'caster' ? 'operator' : 'enemy'],
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const step: ResolvedCombatStepForKind<'startTimeDilation'> = {
       kind: 'startTimeDilation',
@@ -293,7 +284,6 @@ describe('TimeDilationOperationExecutor', () => {
       },
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const step: ResolvedCombatStepForKind<'startTimeDilation'> = {
       kind: 'startTimeDilation',
@@ -322,7 +312,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveTargetIds: target => [target === 'caster' ? 'operator' : 'enemy'],
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const step: ResolvedCombatStepForKind<'startTimeDilation'> = {
       kind: 'startTimeDilation',
@@ -351,13 +340,25 @@ describe('TimeDilationOperationExecutor', () => {
     };
     const context = { blackboard: new ActionBlackboard() };
 
-    executor.execute(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
     expect(timeDilation.entityInstances.map(instance => instance.entityId)).toEqual([
       'operator',
       'enemy',
     ]);
-    executor.end(step, context);
+    const stop = vi.spyOn(timeDilation, 'stop').mockImplementationOnce(() => {
+      throw new Error('stop failed');
+    });
+    expect(() => executor.end(step, context, data)).toThrow('stop failed');
+    executor.end(step, context, data);
+    expect(stop.mock.calls.map(([id]) => id)).toEqual([1, 1, 2]);
     expect(timeDilation.entityInstances).toEqual([]);
+    // 反复施放和恢复重用这一份不可变定义，目录大小不应随施放次数增长。
+    for (let i = 0; i < 50; i++) {
+      executor.execute(step, context, data);
+      executor.end(step, context, data);
+    }
+    expect(timeDilation.programs.values).toHaveLength(1);
   });
 
   it('resolves an entity effect against the current Buff owner', () => {
@@ -367,7 +368,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveTargetIds: target => [target === 'caster' ? 'operator' : 'enemy'],
       sourceId: 'operator',
       sourceActionId: 'buff-lifecycle',
-      delegate,
     });
     const step: ResolvedCombatStepForKind<'startTimeDilation'> = {
       kind: 'startTimeDilation',
@@ -405,7 +405,6 @@ describe('TimeDilationOperationExecutor', () => {
       },
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const context = { blackboard: new ActionBlackboard() };
     executor.execute(
@@ -456,7 +455,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveContextAbilityEntityId: instanceId => logicalAbilityEntityRuntimeId(instanceId),
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const targetContext = new RuntimeTargetContext();
     targetContext.setSingle('mirror', { kind: 'abilityEntity', instanceId: 7 });
@@ -472,6 +470,7 @@ describe('TimeDilationOperationExecutor', () => {
         },
       },
       { blackboard: new ActionBlackboard(), targetContext },
+      { kind: 'startUltimateTimeDilation', instanceIds: [] },
     );
 
     expect(timeDilation.getEntityScale('ability-entity:7')).toBe(1);
@@ -492,7 +491,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveContextAbilityEntityId: instanceId => logicalAbilityEntityRuntimeId(instanceId),
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const targetContext = new RuntimeTargetContext();
     targetContext.setSingle('soldier', { kind: 'abilityEntity', instanceId: 9 });
@@ -506,11 +504,12 @@ describe('TimeDilationOperationExecutor', () => {
     };
 
     expect(timeDilation.getEntityScale('ability-entity:9')).toBe(0.5);
-    expect(executor.execute(step, { blackboard: new ActionBlackboard(), targetContext })).toBe(
-      true,
-    );
+    const data = createOperationData(step);
+    expect(
+      executor.execute(step, { blackboard: new ActionBlackboard(), targetContext }, data),
+    ).toBe(true);
     expect(timeDilation.getEntityScale('ability-entity:9')).toBe(1);
-    executor.end(step, { blackboard: new ActionBlackboard(), targetContext });
+    executor.end(step, undefined, data);
     expect(timeDilation.getEntityScale('ability-entity:9')).toBe(0.5);
   });
 
@@ -522,7 +521,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveContextAbilityEntityId: instanceId => logicalAbilityEntityRuntimeId(instanceId),
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
 
     expect(() =>
@@ -537,6 +535,7 @@ describe('TimeDilationOperationExecutor', () => {
           },
         },
         { blackboard: new ActionBlackboard(), targetContext: new RuntimeTargetContext() },
+        { kind: 'startUltimateTimeDilation', instanceIds: [] },
       ),
     ).not.toThrow();
     expect(timeDilation.getEntityScale('enemy')).toBe(0);
@@ -549,7 +548,6 @@ describe('TimeDilationOperationExecutor', () => {
       resolveTargetIds: target => [target === 'caster' ? 'operator' : 'enemy'],
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     });
     const step: ResolvedCombatStepForKind<'startUltimateTimeDilation'> = {
       kind: 'startUltimateTimeDilation',
@@ -561,32 +559,31 @@ describe('TimeDilationOperationExecutor', () => {
     };
     const context = { blackboard: new ActionBlackboard() };
 
-    executor.execute(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
     expect(timeDilation.currentGlobalScale).toBe(0);
     expect(timeDilation.getOperatorScale('operator')).toBe(1);
     expect(timeDilation.getOperatorScale('enemy')).toBe(0);
-    executor.end(step, context);
+    executor.end(step, undefined, data);
     expect(timeDilation.currentGlobalScale).toBe(1);
-    // 同内容的两个程序节点必须持有不同关系；被替换的旧动作不能停止新实例。
-    const otherStep = structuredClone(step);
-    executor.execute(step, context);
-    executor.execute(otherStep, context);
-    expect(executor.runtimeState.instanceIds.size).toBe(2);
-    executor.end(step, context);
+    // 同一节点再次调用后，结束旧动作不能停止新实例。
+    const other = createOperationData(step);
+    executor.execute(step, context, data);
+    executor.execute(step, context, other);
+
+    executor.end(step, undefined, data);
     expect(timeDilation.currentGlobalScale).toBe(0);
-    executor.end(otherStep, context);
+    executor.end(step, context, other);
     expect(timeDilation.currentGlobalScale).toBe(1);
-    expect(executor.runtimeState.instanceIds.size).toBe(0);
   });
 
-  it('恢复动作宿主后由同一程序槽停止恢复分支的膨胀实例', () => {
+  it('恢复后只停止该动作在当前分支启动的膨胀', () => {
     const originalRuntime = runtime();
     const dependencies = {
       runtime: originalRuntime,
       resolveTargetIds: (target: string) => [target === 'caster' ? 'operator' : 'enemy'],
       sourceId: 'operator',
       sourceActionId: 'skill',
-      delegate,
     };
     const originalExecutor = new TimeDilationOperationExecutor(dependencies);
     const step: ResolvedCombatStepForKind<'startUltimateTimeDilation'> = {
@@ -598,9 +595,10 @@ describe('TimeDilationOperationExecutor', () => {
       },
     };
     const context = { blackboard: new ActionBlackboard() };
-    originalExecutor.execute(step, context);
+    const data = createOperationData(step);
+    originalExecutor.execute(step, context, data);
     const copied = createStateTestSession(
-      { time: originalRuntime.runtimeState, actions: originalExecutor.runtimeState },
+      { time: originalRuntime.runtimeState, actions: data },
       () => undefined,
     ).read();
     const restoredRuntime = new TimeDilationRuntime(
@@ -608,12 +606,12 @@ describe('TimeDilationOperationExecutor', () => {
       {},
       { state: copied.time, programs: originalRuntime.programs },
     );
-    const restoredExecutor = new TimeDilationOperationExecutor(
-      { ...dependencies, runtime: restoredRuntime },
-      { state: copied.actions, programs: originalExecutor.programs },
-    );
+    const restoredExecutor = new TimeDilationOperationExecutor({
+      ...dependencies,
+      runtime: restoredRuntime,
+    });
 
-    restoredExecutor.end(step, context);
+    restoredExecutor.end(step, undefined, copied.actions);
 
     expect(restoredRuntime.currentGlobalScale).toBe(1);
     expect(originalRuntime.currentGlobalScale).toBe(0);

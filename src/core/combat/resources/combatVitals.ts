@@ -158,36 +158,31 @@ export class CombatVitals {
   }
   /** 原生 OnAttributeDirty(MaxHp)：保留生命比例，不作为伤害或治疗结算。 */
   synchronizeMaxHealth(maxHealth: number, previousMaxHealth: number): void {
-    if (
-      !Number.isFinite(maxHealth) ||
-      maxHealth < 0 ||
-      !Number.isFinite(previousMaxHealth) ||
-      previousMaxHealth < 0
-    )
-      throw new RangeError('maximum health must be finite and non-negative');
+    checkMaxima('health', maxHealth, previousMaxHealth);
     const previous = this.runtimeState.health;
-    this.runtimeState.maxHealth = maxHealth;
     // 模拟允许最大生命降至零且不销毁实体；此后保持零生命，不以 0/0 污染账本。
     let health =
-      previousMaxHealth === 0
+      previousMaxHealth === 0 || maxHealth === 0
         ? 0
         : Math.min(maxHealth, Math.max(0, (previous / previousMaxHealth) * maxHealth));
     const floor = Math.min(maxHealth, Math.max(0, ...this.runtimeState.healthFloors.values()));
     if (health < previous) health = Math.min(previous, Math.max(health, floor));
+    this.runtimeState.maxHealth = maxHealth;
     this.runtimeState.health = health;
     // 原生即使生命数值未变，只要最大生命改变且仍存活，也发布 OnHpChange。
     this.healthChanged?.({ previousHealth: previous, previousMaxHealth });
   }
   synchronizeMaxPoise(maxPoise: number, previousMaxPoise: number): void {
-    if (!Number.isFinite(maxPoise) || maxPoise < 0)
-      throw new RangeError('maximum poise must be finite and non-negative');
-    const ratio =
-      previousMaxPoise === 0 ? 0 : Math.fround(this.poise / Math.fround(previousMaxPoise));
+    const current = Math.fround(maxPoise);
+    const previous = Math.fround(previousMaxPoise);
+    checkMaxima('poise', maxPoise, previousMaxPoise);
+    const scaled =
+      previous === 0 || current === 0
+        ? 0
+        : Math.fround(Math.fround(this.poise / previous) * current);
+    if (!Number.isFinite(scaled)) throw new RangeError('scaled poise must be finite');
     this.runtimeState.maxPoise = maxPoise;
-    this.runtimeState.poise = Math.min(
-      maxPoise,
-      Math.max(0, Math.fround(ratio * Math.fround(maxPoise))),
-    );
+    this.runtimeState.poise = Math.min(maxPoise, Math.max(0, scaled));
   }
   applyPoiseDelta(delta: number): number {
     return applyVitalsPoiseDelta(this.runtimeState, delta);
@@ -219,6 +214,11 @@ export class CombatVitals {
   removeHealthFloor(id: number): void {
     removeVitalsHealthFloor(this.runtimeState, id);
   }
+}
+
+function checkMaxima(name: string, current: number, previous: number): void {
+  if (!Number.isFinite(current) || current < 0 || !Number.isFinite(previous) || previous < 0)
+    throw new RangeError(`maximum ${name} must be finite and non-negative`);
 }
 
 function createCombatVitalsState(snapshot: CombatVitalsSnapshot): CombatVitalsState {

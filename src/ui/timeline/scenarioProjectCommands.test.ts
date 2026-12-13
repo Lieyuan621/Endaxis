@@ -155,7 +155,9 @@ describe('scenario project commands', () => {
     child.inheritance = { sourceScenarioId: source.id, frame: 30 };
     const withChild = { ...original, scenarios: [source, child] };
 
-    expect(deleteActiveScenario(withChild).scenarios).toEqual([child]);
+    const orphan = deleteActiveScenario(withChild);
+    expect(orphan.scenarios).toEqual([child]);
+    expect(addProjectScenario(orphan, '新方案').activeScenarioId).not.toBe(source.id);
     const childActive = { ...withChild, activeScenarioId: child.id };
     const deleted = deleteActiveScenario(childActive);
     expect(deleted.scenarios).toEqual([source]);

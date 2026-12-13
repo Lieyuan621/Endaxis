@@ -6133,7 +6133,7 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
       {
         valueSchema: schema_c5280b4ef04f,
         path: ['parameters', 'targets'],
-        description: '每个目标各发射一枚；count 用于已折算为数量的零空间目标。省略时发射一枚。',
+        description: '每个逻辑目标各发射一枚。省略时发射一枚。',
         control: 'json',
       },
       {
@@ -6186,7 +6186,7 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
           optional: true,
         },
         path: ['parameters', 'entityInitialValues'],
-        description: '到达时绑定的角色目标；省略时使用资源的碰撞阵营。',
+        description: '发射时载入的投射物实体黑板初值。',
         control: 'json',
       },
       {
@@ -6208,7 +6208,7 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
           optional: true,
         },
         path: ['parameters', 'hit'],
-        description: '',
+        description: '显式目标或碰撞筛选；未指定角色时按该次命中事件选取目标。',
         control: 'json',
       },
       {

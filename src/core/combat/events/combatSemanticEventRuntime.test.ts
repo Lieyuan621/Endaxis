@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { describe, expect, it } from 'vitest';
 import { CombatSemanticEventRuntime } from './combatSemanticEventRuntime';
@@ -62,7 +63,7 @@ describe('CombatSemanticEventRuntime', () => {
         phase: 'dataAction',
         condition: { kind: 'eventBuffIdMatch', buffIds: ['signal'] },
         createOperations: () =>
-          new EventContextConditionExecutor({ execute: () => false, evaluate: () => false }),
+          testCombatOperations({ events: new EventContextConditionExecutor() }),
         handle: context => {
           expect(context.event).toBe(native);
           expect('payload' in context.event && context.event.payload).toBe(payload);
@@ -703,8 +704,7 @@ describe('CombatSemanticEventRuntime', () => {
       trigger: { kind: 'buffOutput' },
       phase: 'dataAction',
       condition: { kind: 'eventBuffIdMatch', buffIds: ['buff:test'] },
-      createOperations: () =>
-        new EventContextConditionExecutor({ execute: () => false, evaluate: () => false }),
+      createOperations: () => testCombatOperations({ events: new EventContextConditionExecutor() }),
       handle: context => {
         expect(context.event).toBe(event);
         expect('kind' in context.event).toBe(false);
@@ -720,10 +720,7 @@ describe('CombatSemanticEventRuntime', () => {
     dispatcher.registerListener('outputBuff', 'skill', () => calls.push('skill'));
     dispatcher.dispatch(event, []);
     expect(calls).toEqual(['callback', 'definition', 'skill']);
-    const conditions = new EventContextConditionExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const conditions = new EventContextConditionExecutor();
     const blackboard = new ActionBlackboard();
     expect(
       conditions.evaluate(

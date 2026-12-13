@@ -34,14 +34,13 @@ import { resolveBasePassiveLevelSource } from '../src/domains/operator/skillLeve
 import { compileOperatorFoundationSource } from '../src/domains/operator/sourceClosure.ts';
 import type { NativeConditionSource } from '../src/source/condition.ts';
 import { collectNativeActionNodes } from '../src/source/controlFlow.ts';
-import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
+import type { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { parseOperatorRuntimeTemplateSource } from '../src/source/operatorRuntimeTemplate.ts';
 import type { SkillTypeMutationActionSource } from '../src/source/presentationActions.ts';
 import {
   requireArray,
   requireExactFields,
   requireNonEmptyString,
-  requireNonNegativeInteger,
   requireRecord,
 } from '../src/source/primitives.ts';
 import { parseKnownSkillActionGraphSource } from '../src/source/skillActionGraph.ts';
@@ -221,9 +220,7 @@ export function projectOperatorDefinition(
   });
   const routedSkills = planRoutedSkills(row, entries, activeSkills, args.slug);
   const timeDilationPriorities = args.sources.timeDilationPriorities(args.timeDilationCatalog);
-  const gameplayTagRegistry = new GameplayTagRegistry(
-    args.sources.gameplayTags(args.gameplayTagCatalog),
-  );
+  const gameplayTagRegistry = args.sources.gameplayTagRegistry(args.gameplayTagCatalog);
   const predefinedTagQueries =
     args.gameplayTagPredefineTable === undefined
       ? undefined
@@ -336,16 +333,6 @@ export function projectOperatorDefinition(
     entityCatalog,
     loadAbilityEntity: id => read(path.join(args.sourceRoot, 'AbilityEntityData', `${id}.json`)),
     gameplayTagRegistry,
-    talentBindings: requireArray(row.talents, 'talents').map(value => {
-      const binding = requireRecord(value, 'talent');
-      return {
-        index: requireNonNegativeInteger(binding.index, 'talent.index'),
-      };
-    }),
-    // 固定槽位顺序绑定原生潜能等级，无额外展示身份。
-    potentialBindings: requireArray(row.potentials, 'potentials').map((_, index) => ({
-      level: index + 1,
-    })),
     loadSkill: id => read(path.join(args.sourceRoot, 'SkillData', `${id}.json`)),
     loadBuff: id => read(path.join(args.buffDataRoot, `${id}.json`)),
     globalBuffCatalog: read(args.globalBuffCatalog),

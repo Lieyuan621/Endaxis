@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import { expect, it, vi } from 'vitest';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills.ts';
 import { skillFixture } from '../../test/skillFixture';
@@ -20,9 +21,9 @@ import {
 import { toSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
 import { WorkerScenarioSimulationService } from './workerScenarioSimulationService';
 
-function harness() {
+function harness(buildPreview?: ConstructorParameters<typeof WorkerScenarioSimulationService>[2]) {
   const worker = {
-    postMessage: vi.fn(),
+    postMessage: vi.fn(message => structuredClone(message)),
     terminate: vi.fn(),
     onmessage: null as any,
     onerror: null as any,
@@ -41,7 +42,11 @@ function harness() {
     globalEffects: [],
   };
   const captureGameData = vi.fn(() => gameData);
-  const service = new WorkerScenarioSimulationService(worker as unknown as Worker, captureGameData);
+  const service = new WorkerScenarioSimulationService(
+    worker as unknown as Worker,
+    captureGameData,
+    buildPreview,
+  );
   const reply = (id: number) =>
     worker.onmessage({ data: { id, ok: true, result: { frame: id }, samples: [] } });
   return { worker, service, reply, captureGameData };
@@ -66,6 +71,23 @@ it('录制推演只返回受理的操作，后续普通模拟沿用场景定义'
   expect(captureGameData).toHaveBeenCalledOnce();
   reply(2);
   await simulation;
+  service.dispose();
+});
+
+it('普通预览和技能规划不传原始录制，规划结果保留录制', async () => {
+  const { worker, service, reply } = harness();
+  const scenario = createEmptyScenario('recording', '录制方案');
+  const inputRecording = { startFrame: 3, recording: parseBattleInputRecording(recordingFile) };
+  const source = { ...scenario, inputRecording };
+  const run = service.simulate(source, 60);
+  expect(worker.postMessage.mock.lastCall![0].scenario).not.toHaveProperty('inputRecording');
+  reply(1);
+  await run;
+  const plan = service.planSkillChain(source, [], 60);
+  expect(worker.postMessage.mock.lastCall![0].scenario).not.toHaveProperty('inputRecording');
+  const result = { status: 'incomplete', scenario, unresolvedCastIds: [] };
+  worker.onmessage({ data: { id: 2, ok: true, result, samples: [] } });
+  expect((await plan).scenario?.inputRecording).toBe(inputRecording);
   service.dispose();
 });
 
@@ -96,22 +118,9 @@ it('图场景通过 Worker 数据包往返后仍执行技能', async () => {
     ],
   };
   const source = createEmptyScenario('worker-graph', 'Worker graph');
-  source.tracks[0] = {
-    id: 'track:graph',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  source.tracks[0] = createTestTrack('track:graph', perlica.slug, {
     initialState: { ultimateEnergy: 0, maxUltimateEnergyOverride: 100 },
-    skillCasts: [],
-  };
+  });
   const scenario = placeSkillGroup({
     scenario: source,
     trackIndex: 0,
@@ -153,6 +162,32 @@ it('图场景通过 Worker 数据包往返后仍执行技能', async () => {
   expect(result.enemyVitals.finalPoise).toBeLessThan(result.enemyVitals.initialPoise);
   bridge.dispose();
 });
+it('开场属性先返回时仍等待同一请求的战斗结果，切换定义后不接收旧属性', async () => {
+  const preview = { needsUpdate: () => true, publish: vi.fn(), clear: vi.fn() };
+  const { worker, service, reply } = harness(preview);
+  const scenario = createEmptyScenario('build', '构筑');
+  const buildAttributes = {
+    enemies: new Map(),
+    operators: new Map(),
+    operatorModifiers: new Map(),
+  };
+  const first = service.simulate(scenario, 30);
+  const second = service.simulate(scenario, 60);
+  expect(worker.postMessage.mock.lastCall![0].previewBuild).toBe(true);
+  worker.onmessage({ data: { id: 1, buildAttributes } });
+  expect(preview.publish).toHaveBeenCalledWith(scenario, buildAttributes);
+  expect(worker.postMessage).toHaveBeenCalledOnce();
+  reply(1);
+  await first;
+  service.clearCache();
+  expect(preview.clear).toHaveBeenCalledOnce();
+  worker.onmessage({ data: { id: 2, buildAttributes } });
+  expect(preview.publish).toHaveBeenCalledOnce();
+  reply(2);
+  await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+  service.dispose();
+});
+
 it('首次请求携带当前场景数据，引用集合不变时由后台复用', async () => {
   const { worker, service, reply, captureGameData } = harness();
   const scenario = createEmptyScenario('definitions', 'definitions');
@@ -214,6 +249,7 @@ it('在主线程从纯回执数据重建固定历史视图', async () => {
     frame: 1,
     receiptEntries: [
       { sequence: 0, frame: 1, time: 1 / 30, event: 'SkillStarted', data: { castId: 'cast' } },
+      { sequence: 1, frame: 1, time: 1 / 30, event: 'old' },
     ],
   };
   worker.onmessage({
@@ -224,6 +260,24 @@ it('在主线程从纯回执数据重建固定历史视图', async () => {
   expect(received.receiptHistory.toArray()).toEqual(result.receiptEntries);
   expect(received.receiptHistory.toArray()).toBe(received.receiptEntries);
   expect(Object.isFrozen(received.receiptEntries)).toBe(true);
+
+  const next = service.simulate(scenario, 2);
+  expect(worker.postMessage.mock.lastCall![0].receiptBaseId).toBe(1);
+  const tail = [{ sequence: 1, frame: 2, time: 2 / 30, event: 'new' }];
+  worker.onmessage({
+    data: {
+      id: 2,
+      ok: true,
+      receiptPrefix: 1,
+      result: { frame: 2, receiptEntries: tail },
+      samples: [],
+    },
+  });
+  const continued = await next;
+  expect(continued.receiptEntries[0]).toBe(received.receiptEntries[0]);
+  expect(continued.receiptHistory.get(1)?.event).toBe('new');
+  expect(received.receiptHistory.get(1)?.event).toBe('old');
+  expect(continued.receiptHistory.toArray()).toBe(continued.receiptEntries);
   service.dispose();
 });
 it('后台规划携带递归停止条件与预留身份，原场景不预先展开', async () => {
@@ -282,6 +336,17 @@ it('定义版本变更使旧结果作废，新请求重新传当前场景数据'
   await next;
   service.dispose();
 });
+it('性能回调同步切换方案时丢弃旧结果', async () => {
+  const { worker, service } = harness();
+  const invalidate = vi.fn(() => service.clearCache());
+  service.subscribePerformance(invalidate);
+  const old = service.simulate(createEmptyScenario('a', 'a'), 10);
+  worker.onmessage({ data: { id: 1, ok: true, result: { frame: 10 }, samples: [{}, {}] } });
+  await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  expect(invalidate).toHaveBeenCalledOnce();
+  service.dispose();
+});
+
 it('线程故障拒绝在途及等待请求，不让页面永久运行中', async () => {
   const { worker, service } = harness();
   const scenario = createEmptyScenario('qa', 'qa');
@@ -291,4 +356,32 @@ it('线程故障拒绝在途及等待请求，不让页面永久运行中', asyn
   expect(await first).toBe('broken');
   expect(await second).toBe('broken');
   expect(worker.terminate).toHaveBeenCalledOnce();
+});
+
+it('非法消息不阻塞后续请求，下次重新传递游戏定义', async () => {
+  const { worker, service, reply } = harness();
+  const scenario = createEmptyScenario('recovery', '恢复');
+  const first = service.simulate(scenario, 10);
+  const next = service.simulate(scenario, 11);
+  worker.onmessage({ data: null });
+  await expect(first).rejects.toThrow('Invalid simulation worker response');
+  expect(worker.postMessage.mock.lastCall![0]).toHaveProperty('gameData');
+  reply(2);
+  await next;
+  service.dispose();
+});
+
+it('损坏的回执只拒绝本次模拟，下一次请求仍能完成', async () => {
+  const { worker, service, reply } = harness();
+  const scenario = createEmptyScenario('history', 'history');
+  const first = service.simulate(scenario, 10);
+  const second = service.simulate(scenario, 11);
+  worker.onmessage({
+    data: { id: 1, ok: true, result: { receiptEntries: [{ sequence: 5 }] }, samples: [] },
+  });
+  await expect(first).rejects.toThrow('expected sequence 0');
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  reply(2);
+  await expect(second).resolves.toMatchObject({ frame: 2 });
+  service.dispose();
 });

@@ -1,22 +1,20 @@
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
-import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
+import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 
 import {
   firstRuntimeEntityTarget,
   runtimeTargetEntityId,
   type RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
 
 /**
  * 元素附着步骤与目标 Buff 容器、关卡事件之间的装配点。
  * 必须在操作序列给定的位置同步执行，不能由投影层根据伤害结果事后补算。
  */
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { CombatOperationContext } from '../skills/skillRuntime';
 import type { CombatSkillCastInfo } from '../state/foundationState';
 import type { CombatClock } from '../time/combatClock';
 import {
@@ -27,7 +25,6 @@ import {
 } from './elementalInfliction';
 import type { ElementalInflictionBuffIdentity } from './elementalInflictionBuffAdapter';
 
-type RuntimeOperation = ResolvedCombatOperationStep;
 type InflictionStep = ResolvedCombatStepForKind<'applyElementalInfliction'>;
 
 export const ELEMENTAL_INFLICTION_EVENTS = [
@@ -90,18 +87,13 @@ export interface ElementalInflictionOperationDependencies {
     event: ElementalInflictionEvent,
     payload: ElementalInflictionEventPayload,
   ) => void;
-  readonly delegate: CombatOperationExecutor;
 }
 
 /** 在目标解析后、后续命中步骤前执行一次附着。 */
-export class ElementalInflictionOperationExecutor implements CombatOperationExecutor {
+export class ElementalInflictionOperationExecutor {
   constructor(readonly dependencies: ElementalInflictionOperationDependencies) {}
 
-  prepare(step: ResolvedCombatOperationStep, context: CombatOperationContext): void {
-    this.dependencies.delegate.prepare?.(step, context);
-  }
-
-  execute(step: RuntimeOperation, context?: CombatOperationContext): boolean {
+  execute(step: OperationFor<'infliction'>, context?: CombatOperationContext): boolean {
     if (step.kind === 'triggerSpellBurst') {
       if (this.dependencies.triggerSpellBurst === undefined)
         throw new Error(`spell burst '${step.parameters.burstType}' has no runtime port`);
@@ -112,11 +104,6 @@ export class ElementalInflictionOperationExecutor implements CombatOperationExec
         ...(context?.skillCastInfo === undefined ? {} : { skillCastInfo: context.skillCastInfo }),
       });
       return true;
-    }
-    if (step.kind !== 'applyElementalInfliction') {
-      return context === undefined
-        ? this.dependencies.delegate.execute(step)
-        : this.dependencies.delegate.execute(step, context);
     }
     let sourceId = this.dependencies.sourceOperatorId;
     if (step.parameters.source !== undefined) {
@@ -270,15 +257,5 @@ export class ElementalInflictionOperationExecutor implements CombatOperationExec
       },
     });
     return true;
-  }
-
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return context === undefined
-      ? this.dependencies.delegate.evaluate(condition)
-      : this.dependencies.delegate.evaluate(condition, context);
   }
 }

@@ -28,6 +28,15 @@ interface ProjectHistoryEntry {
   readonly replacedScenarioId?: string;
 }
 
+/** 发布前确认活动方案存在且唯一，避免订阅者取不到方案时历史已经被修改。 */
+function indexScenarios(project: EndaxisProjectDocument) {
+  const byId = new Map(project.scenarios.map(scenario => [scenario.id, scenario]));
+  if (byId.size !== project.scenarios.length) throw new Error('Duplicate scenario ID');
+  if (!byId.has(project.activeScenarioId))
+    throw new Error(`active scenario '${project.activeScenarioId}' does not exist`);
+  return byId;
+}
+
 export class ProjectEditorSession {
   #snapshot: ProjectEditorSnapshot;
   readonly #subscribers = new Set<ProjectEditorSubscriber>();
@@ -42,6 +51,7 @@ export class ProjectEditorSession {
     if (!Number.isInteger(historyLimit) || historyLimit < 1) {
       throw new RangeError('historyLimit must be a positive integer');
     }
+    indexScenarios(initialProject);
     this.#snapshot = { revision: 0, project: initialProject, lastCommand: null };
   }
 
@@ -71,12 +81,7 @@ export class ProjectEditorSession {
     const before = this.#snapshot.project;
     const after = command(before);
     if (after === before) return false;
-    // 项目命令与活动方案命令共用约束；删除整个方案是文档管理，不属于移动输入。
-    for (const previous of before.scenarios) {
-      const next = after.scenarios.find(scenario => scenario.id === previous.id);
-      if (next !== undefined && previous.id !== replacedScenarioId)
-        assertScenarioEditAllowed(previous, next, this.editPolicy(previous.id));
-    }
+    this.#checkScenarios(after, assertScenarioEditAllowed, replacedScenarioId);
     this.#undoStack.push({ commandName, before, after, replacedScenarioId });
     if (this.#undoStack.length > this.historyLimit) this.#undoStack.shift();
     this.#redoStack.length = 0;
@@ -87,7 +92,7 @@ export class ProjectEditorSession {
   undo(): boolean {
     const entry = this.#undoStack.at(-1);
     if (entry === undefined) return false;
-    this.#checkHistoryPolicy(entry.before, entry.replacedScenarioId);
+    this.#checkScenarios(entry.before, assertScenarioPolicy, entry.replacedScenarioId);
     this.#undoStack.pop();
     this.#redoStack.push(entry);
     this.#publish(entry.before, `undo:${entry.commandName}`);
@@ -97,24 +102,34 @@ export class ProjectEditorSession {
   redo(): boolean {
     const entry = this.#redoStack.at(-1);
     if (entry === undefined) return false;
-    this.#checkHistoryPolicy(entry.after, entry.replacedScenarioId);
+    this.#checkScenarios(entry.after, assertScenarioPolicy, entry.replacedScenarioId);
     this.#redoStack.pop();
     this.#undoStack.push(entry);
     this.#publish(entry.after, `redo:${entry.commandName}`);
     return true;
   }
 
-  #checkHistoryPolicy(next: EndaxisProjectDocument, replacedScenarioId?: string): void {
-    for (const previous of this.#snapshot.project.scenarios) {
-      const target = next.scenarios.find(scenario => scenario.id === previous.id);
-      if (target !== undefined && previous.id !== replacedScenarioId)
-        assertScenarioPolicy(previous, target, this.editPolicy(previous.id));
+  /** 删除整个方案属于文档管理；只有保留原身份的方案编辑需要检查。 */
+  #checkScenarios(
+    next: EndaxisProjectDocument,
+    check: typeof assertScenarioPolicy,
+    replacedScenarioId?: string,
+  ): void {
+    const current = this.#snapshot.project;
+    if (current.scenarios === next.scenarios && current.activeScenarioId === next.activeScenarioId)
+      return;
+    const byId = indexScenarios(next);
+    for (const previous of current.scenarios) {
+      const target = byId.get(previous.id);
+      if (target && target !== previous && previous.id !== replacedScenarioId)
+        check(previous, target, this.editPolicy(previous.id));
     }
   }
 
   /** Replace the opened document and start a fresh history boundary. */
   replaceProject(project: EndaxisProjectDocument, commandName = 'openProject'): void {
     if (commandName.length === 0) throw new Error('project command name must not be empty');
+    indexScenarios(project);
     this.#undoStack.length = 0;
     this.#redoStack.length = 0;
     this.#publish(project, commandName);

@@ -1,33 +1,53 @@
-import type { EnemyInstanceDocument } from '../../../core/project/schema';
+import { placeScenarioEnemy } from '../../../application/editor/enemyEditorCommands';
+import { appendScenarioMarkers, markersOfKind } from '../../../core/project/scenarioMarkers';
+import type { EnemyInstanceDocument, ScenarioDocument } from '../../../core/project/schema';
 import type { TimelineDocumentIdAllocator } from './placeSkillGroup';
 
 export interface EnemyTrackClipboard {
   enemy: EnemyInstanceDocument;
-  switches: {id:string; frame:number; targetId:string}[];
+  targetFrames: number[];
 }
 
-/** 输入为文档快照；剪贴板不保存运行时对象。 */
 export function copyEnemyTrack(
+  scenario: ScenarioDocument,
   enemy: EnemyInstanceDocument,
-  switches: EnemyTrackClipboard['switches'],
 ): EnemyTrackClipboard {
-  return structuredClone({
-    enemy,
-    switches: switches.filter(marker => marker.targetId === enemy.id),
-  });
+  return {
+    enemy: structuredClone(enemy),
+    targetFrames: markersOfKind(scenario, 'enemyTargetSwitch')
+      .filter(marker => marker.enemyId === enemy.id)
+      .map(marker => marker.frame),
+  };
 }
 
-export function instantiateEnemyTrack(
+/** 主目标每帧只有一个，粘贴保留目标方案已安排的切换。 */
+export function pasteEnemyTrack(
+  scenario: ScenarioDocument,
   clipboard: EnemyTrackClipboard,
   ids: TimelineDocumentIdAllocator,
-): EnemyTrackClipboard {
-  const result = structuredClone(clipboard);
-  result.enemy.id = ids.allocate('enemy');
-  for (const marker of result.enemy.enemy.lifecycle?.presenceChanges ?? [])
-    marker.id = ids.allocate('enemyPresence');
-  for (const marker of result.switches) {
-    marker.id = ids.allocate('enemyTarget');
-    marker.targetId = result.enemy.id;
-  }
-  return result;
+  beforeId?: string,
+) {
+  const enemy = structuredClone(clipboard.enemy);
+  enemy.id = ids.allocate('enemy');
+  for (const change of enemy.enemy.lifecycle?.presenceChanges ?? [])
+    change.id = ids.allocate('enemyPresence');
+  const next = placeScenarioEnemy(scenario, enemy, beforeId);
+  if (next === scenario) return null;
+  const occupied = new Set(
+    markersOfKind(scenario, 'enemyTargetSwitch').map(marker => marker.frame),
+  );
+  const { prepFrames, durationFrames } = scenario.battle;
+  const targets = clipboard.targetFrames
+    .filter(frame => frame >= -prepFrames && frame <= durationFrames && !occupied.has(frame))
+    .map(frame => ({
+      kind: 'enemyTargetSwitch' as const,
+      id: ids.allocate('enemyTarget'),
+      frame,
+      enemyId: enemy.id,
+    }));
+  return {
+    scenario: appendScenarioMarkers(next, targets),
+    enemyId: enemy.id,
+    skipped: clipboard.targetFrames.length - targets.length,
+  };
 }

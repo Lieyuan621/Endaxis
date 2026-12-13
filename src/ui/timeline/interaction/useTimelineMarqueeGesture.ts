@@ -4,6 +4,7 @@
  * 选择语义仍由 `timelineMarqueeSelection` 决定；本模块只负责把浏览器指针事件转换为
  * 同一屏幕坐标系中的矩形，并确保全局监听器随组件作用域释放。
  */
+import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { computed, onScopeDispose, ref, type Ref } from 'vue';
 import {
   applyTimelineMarqueeSelection,
@@ -16,7 +17,6 @@ import type { InteractionSession } from '../../interaction/interactionSession';
 const MARQUEE_DRAG_THRESHOLD_PX = 4;
 
 interface TimelineMarqueeGesture {
-  readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
   readonly ctrlKey: boolean;
@@ -58,7 +58,7 @@ export function useTimelineMarqueeGesture(options: UseTimelineMarqueeGestureOpti
   const gesture = ref<TimelineMarqueeGesture | null>(null);
   let suppressNextLaneClick = false;
   let clearLaneClickSuppression: ReturnType<typeof setTimeout> | null = null;
-  let stopGesture: (() => void) | null = null;
+  const drag = usePointerDrag('marquee', options.interactionSession);
 
   const marqueeStyle = computed(() => {
     const current = gesture.value;
@@ -71,13 +71,10 @@ export function useTimelineMarqueeGesture(options: UseTimelineMarqueeGestureOpti
     };
   });
 
-  function stop(): void {
-    stopGesture?.();
-  }
-
-  function finish(event: PointerEvent): void {
+  function finish(event?: PointerEvent): void {
     const current = gesture.value;
-    if (current === null || current.pointerId !== event.pointerId) return;
+    gesture.value = null;
+    if (current === null || !event) return;
     current.currentX = event.clientX;
     current.currentY = event.clientY;
     if (isMarqueeDrag(current)) {
@@ -102,7 +99,6 @@ export function useTimelineMarqueeGesture(options: UseTimelineMarqueeGestureOpti
         clearLaneClickSuppression = null;
       }, 0);
     }
-    stop();
   }
 
   function begin(event: PointerEvent, toggleSelection = event.ctrlKey || event.metaKey): void {
@@ -114,10 +110,20 @@ export function useTimelineMarqueeGesture(options: UseTimelineMarqueeGestureOpti
     ) {
       return;
     }
-    const lease = options.interactionSession.tryStart('marquee', stop);
-    if (lease === null) return;
+    if (
+      !drag.begin(
+        event,
+        moveEvent => {
+          const current = gesture.value;
+          if (!current) return;
+          current.currentX = moveEvent.clientX;
+          current.currentY = moveEvent.clientY;
+        },
+        finish,
+      )
+    )
+      return;
     gesture.value = {
-      pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       currentX: event.clientX,
@@ -125,27 +131,6 @@ export function useTimelineMarqueeGesture(options: UseTimelineMarqueeGestureOpti
       ctrlKey: toggleSelection,
       metaKey: false,
     };
-    const onMove = (moveEvent: PointerEvent) => {
-      const current = gesture.value;
-      if (current === null || current.pointerId !== moveEvent.pointerId) return;
-      current.currentX = moveEvent.clientX;
-      current.currentY = moveEvent.clientY;
-    };
-    const onFinish = (finishEvent: PointerEvent) => finish(finishEvent);
-    const onCancel = (cancelEvent: PointerEvent) => {
-      if (cancelEvent.pointerId === event.pointerId) stop();
-    };
-    stopGesture = () => {
-      lease.release();
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onFinish);
-      window.removeEventListener('pointercancel', onCancel);
-      gesture.value = null;
-      stopGesture = null;
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onFinish);
-    window.addEventListener('pointercancel', onCancel);
   }
 
   function consumeLaneClickSuppression(): boolean {
@@ -160,7 +145,6 @@ export function useTimelineMarqueeGesture(options: UseTimelineMarqueeGestureOpti
 
   onScopeDispose(() => {
     if (clearLaneClickSuppression !== null) clearTimeout(clearLaneClickSuppression);
-    stop();
   });
 
   return {

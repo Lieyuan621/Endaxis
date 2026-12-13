@@ -1,24 +1,7 @@
 /** 连续组的选择资格和拖动范围；只整理释放实例，不解释技能的接续边界。 */
 import type { ScenarioDocument } from '../../../core/project/schema';
 import { getSkillCastPlacementChains } from '../../../core/project/skillCastPlacement';
-import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-
-/** 输入被处理与技能成功开始分开记录，被拒绝的输入也已有确定的尝试时刻。 */
-export function projectSkillCastInputFacts(entries: readonly CombatReceiptEntry[]): {
-  readonly frames: ReadonlyMap<string, number>;
-  readonly switchedToBuff: ReadonlySet<string>;
-} {
-  const frames = new Map<string, number>();
-  const switchedToBuff = new Set<string>();
-  for (const entry of entries) {
-    const castId = entry.data?.castId;
-    if (typeof castId !== 'string') continue;
-    if (entry.event === 'SkillInputProcessed' && !frames.has(castId))
-      frames.set(castId, entry.frame);
-    if (entry.event === 'SkillSwitchedToBuff') switchedToBuff.add(castId);
-  }
-  return { frames, switchedToBuff };
-}
+import type { TimelineMovePlan } from './timelineItems';
 
 /** 命中连线也必须核对所属释放，不能把旧固定排列的命中帧套到新组的预计位置。 */
 export function projectCompatibleHitFrames(
@@ -64,8 +47,8 @@ export function findSkillCastGroupInsertion(
     isReadOnly(castId)
   )
     return;
-  const frame = startFrames.get(castId);
-  if (frame === undefined) return;
+  // 松手后新模拟可能还没返回。独立块的落点已经提交，只有目标组的接续间距需要参考回执。
+  const frame = source.anchor.placement.startFrame!;
   const candidates = chains.flatMap(chain => {
     if (
       chain.casts.length < 2 ||
@@ -118,34 +101,38 @@ export function resolveSkillCastGroupSelection(
 /** 组标记和成员共同使用这个位置；快模拟发布后立即采用新间距，只补尚未发布的整体位移。 */
 export function projectMovingSkillCastStartFrames(
   starts: ReadonlyMap<string, number>,
-  move: {
-    readonly anchorId: string;
-    readonly castIds: readonly string[];
-    readonly baseStartFrames: ReadonlyMap<string, number>;
-    readonly previewActualFrame: number;
-  } | null,
+  move: { readonly plan: TimelineMovePlan; readonly delta: number } | null,
 ): ReadonlyMap<string, number> {
   if (move === null) return starts;
-  const anchor = starts.get(move.anchorId) ?? move.baseStartFrames.get(move.anchorId)!;
-  const delta = move.previewActualFrame - anchor;
+  const offsets = new Map<string, number>();
+  for (const anchor of move.plan.anchors) {
+    if (anchor.ref.kind !== 'skill') continue;
+    const start = starts.get(anchor.ref.id);
+    if (start === undefined) continue;
+    const offset = anchor.frame! + move.delta - start;
+    if (offset !== 0) offsets.set(anchor.key, offset);
+  }
+  if (!offsets.size) return starts;
   const result = new Map(starts);
-  for (const id of move.castIds) {
-    const frame = starts.get(id) ?? move.baseStartFrames.get(id);
-    if (frame !== undefined) result.set(id, frame + delta);
+  for (const item of move.plan.items) {
+    const offset = offsets.get(item.moveAnchor);
+    if (offset === undefined) continue;
+    const frame = starts.get(item.ref.id);
+    if (frame !== undefined) result.set(item.ref.id, frame + offset);
   }
   return result;
 }
 
 /** 建组、拆组、改成员后，旧固定排轴的同 ID 回执不能充当新连续组的执行事实。 */
 export function matchingPublishedSkillCastIds(
-  current: ScenarioDocument,
-  published: ScenarioDocument | undefined,
+  current: ScenarioDocument['tracks'],
+  published: ScenarioDocument['tracks'] | undefined,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
   if (published === undefined) return ids;
-  current.tracks.forEach((track, trackIndex) => {
+  current.forEach((track, trackIndex) => {
     const previousChains = new Map(
-      getSkillCastPlacementChains(published.tracks[trackIndex]?.skillCasts ?? []).map(
+      getSkillCastPlacementChains(published[trackIndex]?.skillCasts ?? []).map(
         chain => [chain.anchor.id, chain] as const,
       ),
     );

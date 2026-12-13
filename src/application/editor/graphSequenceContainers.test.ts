@@ -387,8 +387,8 @@ it('edited switch rows execute the first float32 match and preserve an empty mat
       'source',
       'root',
     );
-    sequence.reset({});
-    sequence.tryExecute({});
+    sequence.reset();
+    sequence.tryExecute();
     return calls;
   }
   expect(run(first.actionGraph.main)).toEqual(['triggerCustomAbilityEvent']);

@@ -10,7 +10,6 @@ import { generateGameplayTagPredefine } from '../../scripts/generateGameplayTagP
 import { GameplayTagPredefine } from '../../../../src/core/combat/tags/gameplayTagPredefine';
 import { CombatBuffContainer } from '../../../../src/core/combat/buffs/combatBuffs';
 import { CombatAttributeSet } from '../../../../src/core/combat/attributes/combatAttributes';
-import { GameplayTagRegistry } from '../../../../src/core/combat/tags/gameplayTags';
 
 const statusPath = 'Skill/Character/Common/PhysicalStatus/KnockdownStatus';
 // 原生物理异常使用的免疫路径与 ID；不是完整生产配置。
@@ -137,7 +136,6 @@ describe('GameplayTagPredefine 公共转换', () => {
   });
 
   it('免疫查询复用非精确层级匹配，不把子标签当作未免疫', () => {
-    const registry = new GameplayTagRegistry(['Immune/Physical', 'Immune/Physical/Boss']);
     const definition = compileGameplayTagPredefine(
       parseGameplayTagPredefineTableSource(
         {
@@ -150,7 +148,7 @@ describe('GameplayTagPredefine 公共转换', () => {
       ),
       fixtureGameplayTagRegistry,
     );
-    const target = new CombatBuffContainer('enemy', new CombatAttributeSet<string>(), registry);
+    const target = new CombatBuffContainer('enemy', new CombatAttributeSet<string>());
     target.addEntityTags(['Immune/Physical/Boss']);
     expect(new GameplayTagPredefine(definition).canAddTag(target, statusPath)).toBe(false);
   });

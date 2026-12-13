@@ -2,7 +2,6 @@ import type { ScenarioDocument, TrackIndex } from '../../../core/project/schema'
 import {
   type ScenarioMarkerDocument,
   operatorOwner,
-  appendScenarioMarker,
   markerSupportsPreparation,
   hasOperatorOwner,
   resolveScenarioMarkerTrack,
@@ -55,8 +54,6 @@ export interface TimelineItem {
   readonly blocked: boolean;
   /** 接续成员与组首共用移动锚点，不把接续位置物化为绝对帧。 */
   readonly moveAnchor: string;
-  readonly move: (scenario: ScenarioDocument, frame: number) => ScenarioDocument;
-  readonly remove: (scenario: ScenarioDocument) => ScenarioDocument;
   readonly copy?: () => TimelinePointCopy;
 }
 
@@ -87,8 +84,6 @@ function pointItem(scenario: ScenarioDocument, marker: TimelinePoint): TimelineI
     : undefined;
   const preparation = markerSupportsPreparation(kind);
   const input = kind !== 'cycleBoundary';
-  const matches = (candidate: ScenarioMarkerDocument) =>
-    candidate.kind === kind && candidate.id === id;
   return {
     ref,
     key,
@@ -102,16 +97,6 @@ function pointItem(scenario: ScenarioDocument, marker: TimelinePoint): TimelineI
     maximumFrame: scenario.battle.durationFrames,
     blocked: input && frame < (scenario.inheritance?.frame ?? -Infinity),
     moveAnchor: key,
-    move: (current, nextFrame) => ({
-      ...current,
-      markers: current.markers.map(candidate =>
-        matches(candidate) ? { ...candidate, frame: nextFrame } : candidate,
-      ),
-    }),
-    remove: current => ({
-      ...current,
-      markers: current.markers.filter(candidate => !matches(candidate)),
-    }),
     copy: () => ({
       marker: cloneTimelineDocument(marker),
       trackIndex,
@@ -120,19 +105,19 @@ function pointItem(scenario: ScenarioDocument, marker: TimelinePoint): TimelineI
   };
 }
 
-export function pasteTimelinePoint(
+export function instantiateTimelinePoint(
   scenario: ScenarioDocument,
   point: TimelinePointCopy,
   id: string,
   frame: number,
   destination?: TrackIndex,
-): ScenarioDocument {
+): TimelinePoint {
   let marker = { ...cloneTimelineDocument(point.marker), id, frame };
   if (hasOperatorOwner(marker)) {
     if (destination === undefined) throw new Error('missing destination track');
     marker = { ...marker, owner: operatorOwner(scenario, destination) };
   }
-  return appendScenarioMarker(scenario, marker);
+  return marker;
 }
 
 export function collectTimelineItems(
@@ -160,20 +145,6 @@ export function collectTimelineItems(
           blocked:
             !!cast.presentation?.locked || anchorFrame < (scenario.inheritance?.frame ?? -Infinity),
           moveAnchor,
-          move: (s, frame) => ({
-            ...s,
-            tracks: s.tracks.map((t, i) =>
-              i !== index || t === null
-                ? t
-                : {
-                    ...t,
-                    skillCasts: t.skillCasts.map(c =>
-                      c.id === chain.anchor.id ? { ...c, placement: { startFrame: frame } } : c,
-                    ),
-                  },
-            ) as ScenarioDocument['tracks'],
-          }),
-          remove: s => removeSkillCasts(s, new Set([cast.id])),
         });
       }
     }
@@ -196,8 +167,6 @@ export function collectTimelineItems(
           : scenario.battle.durationFrames,
       blocked: boundary === 'start' && scenario.inheritance !== undefined,
       moveAnchor: key,
-      move: (s, frame) => setSimulationRangeBoundary(s, boundary, frame),
-      remove: s => clearSimulationRangeBoundary(s, boundary),
     });
   }
   return new Map(items.map(item => [item.key, item]));
@@ -224,8 +193,12 @@ export function planTimelineItemMove(
     (keys.size > 1 && selected.some(item => !item!.multiple))
   )
     return null;
-  const minimumDelta = Math.max(...anchors.map(item => item.minimumFrame - item.frame!));
-  const maximumDelta = Math.min(...anchors.map(item => item.maximumFrame - item.frame!));
+  let minimumDelta = -Infinity;
+  let maximumDelta = Infinity;
+  for (const anchor of anchors) {
+    minimumDelta = Math.max(minimumDelta, anchor.minimumFrame - anchor.frame!);
+    maximumDelta = Math.min(maximumDelta, anchor.maximumFrame - anchor.frame!);
+  }
   if (minimumDelta > maximumDelta) return null;
   return { items: affected, anchors, minimumDelta, maximumDelta };
 }
@@ -238,10 +211,42 @@ export function moveTimelineItems(
     throw new Error('Timeline movement requires integer frames');
   const delta = Math.max(plan.minimumDelta, Math.min(plan.maximumDelta, requestedDelta));
   if (!delta) return { scenario, delta };
-  const next = plan.anchors.reduce(
-    (current, item) => item.move(current, item.frame! + delta),
-    scenario,
-  );
+  // 只改组首，每条受影响的轨道和标记列表各复制一次。
+  const skills = new Map<string, number>();
+  const tracks = new Set<TrackIndex>();
+  const markers = new Map<string, number>();
+  let next = scenario;
+  for (const item of plan.anchors) {
+    const frame = item.frame! + delta;
+    const { kind, id } = item.ref;
+    if (kind === 'skill') {
+      skills.set(id, frame);
+      tracks.add(item.trackIndex!);
+    } else if (kind === 'simulationStart' || kind === 'simulationEnd') {
+      next = setSimulationRangeBoundary(next, kind === 'simulationStart' ? 'start' : 'end', frame);
+    } else markers.set(item.key, frame);
+  }
+  if (tracks.size) {
+    next = { ...next, tracks: [...next.tracks] };
+    for (const index of tracks) {
+      const track = next.tracks[index]!;
+      const skillCasts = track.skillCasts.map(cast => {
+        const startFrame = skills.get(cast.id);
+        return startFrame === undefined ? cast : { ...cast, placement: { startFrame } };
+      });
+      next.tracks[index] = { ...track, skillCasts };
+    }
+  }
+  if (markers.size) {
+    next = {
+      ...next,
+      markers: next.markers.map(marker => {
+        if (marker.kind === 'enemyTargetSwitch') return marker;
+        const frame = markers.get(timelineItemKey(marker));
+        return frame === undefined ? marker : { ...marker, frame };
+      }),
+    };
+  }
   assertScenarioEditAllowed(scenario, next, {});
   return { scenario: next, delta };
 }
@@ -252,9 +257,21 @@ export function removeTimelineItems(
   if (!items.length || items.some(item => item.blocked)) return scenario;
   // 一次删除整个技能集合，避免逐段重接连续组造成不同结果。
   const skills = new Set(items.filter(item => item.ref.kind === 'skill').map(item => item.ref.id));
-  const next = items
-    .filter(item => item.ref.kind !== 'skill')
-    .reduce((s, item) => item.remove(s), removeSkillCasts(scenario, skills));
+  let next = removeSkillCasts(scenario, skills);
+  const markers = new Set<string>();
+  for (const { ref, key } of items) {
+    if (ref.kind === 'simulationStart' || ref.kind === 'simulationEnd')
+      next = clearSimulationRangeBoundary(next, ref.kind === 'simulationStart' ? 'start' : 'end');
+    else if (ref.kind !== 'skill') markers.add(key);
+  }
+  if (markers.size) {
+    next = {
+      ...next,
+      markers: next.markers.filter(
+        marker => marker.kind === 'enemyTargetSwitch' || !markers.has(timelineItemKey(marker)),
+      ),
+    };
+  }
   assertScenarioEditAllowed(scenario, next, {});
   return next;
 }

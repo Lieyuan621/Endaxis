@@ -26,7 +26,7 @@
 
 所有定义的图片字段使用 `icon?: ImageRef`，`ImageRef` 是资源 ID 字符串，例如 `endaxis:operators/arcane/ultimate_02`。ID 不含扩展名，消费端不将其当作文件路径。可选字段省略时沿用所属对象的默认展示规则。
 
-统一图片导出生成 `src/imageCatalog.generated.ts`，保存 ID 到实际 WebP 路径的映射。UI 通过资源目录解析图片；模拟回执保留 ID。生成与候选校验使用同一资源引用收集逻辑，检查显式图片和默认技能图标。目录生成检测重复 ID。
+统一图片导出把实际 WebP 路径写入 `src/imageCatalog.generated.ts`。导出器和 UI 共用 `indexGameImages` 从清单建立 ID 到路径的索引，并拒绝重复 ID。文件名中的空格和下划线可能对应同一个 ID，因此显示时必须查表。模拟回执只保留 ID。生成与候选校验共用资源引用收集逻辑，检查显式图片和默认技能图标。
 
 定义编辑器及节点检查器根据 `ImageRef` 类型语义显示图片选择器，支持预览、分类和搜索；只读模式不能修改。当前仅支持内置资源，不支持上传或外部 URL。
 
@@ -38,6 +38,7 @@
 | ---------------------------------------------------- | -------------------------------------------------------------- |
 | `src/core/action-graph`                              | 数据节点提取、表达式引用绑定、图和宏的结构校验；不读取战斗状态 |
 | `src/core/game-data/definitionGuards.ts`             | 标签、被动事件名、技能资源参数的输入校验                       |
+| `src/core/game-data/imageCatalog.ts`                 | 从已发布的路径建立图片 ID 索引并检查冲突                       |
 | `src/core/math/combatNumbers.ts`                     | 生成器静态计算和运行时共用的数值比较规则                       |
 | `tools/game-data-compiler/src/compiler/optimization` | 来源转换后的分支去重、宏提取、裁剪和代码输出                   |
 | `src/core/compiler`                                  | 把定义编译成模拟器执行程序                                     |

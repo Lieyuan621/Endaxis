@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScenarioDocument } from '../../core/project/schema';
@@ -13,7 +14,7 @@ import {
   snapSkillPlacementDelta,
 } from './interaction/hideUiPlacement';
 import { matchingPublishedSkillCastIds } from './interaction/skillCastGroupInteraction';
-import { projectSkillCastActualDurationFrames } from '../../core/projection/timelineDisplayTime';
+import { projectSkillCastTiming } from '../../core/projection/timelineDisplayTime';
 import {
   ScenarioSimulationService,
   type ScenarioSimulationRun,
@@ -76,27 +77,16 @@ function createPerlicaScenario(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario:composable', '组合式函数样本');
   scenario.battle.durationFrames = 300;
 
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug);
   return scenario;
 }
 
+function withDuration(scenario: ScenarioDocument, durationFrames: number): ScenarioDocument {
+  return { ...scenario, battle: { ...scenario.battle, durationFrames } };
+}
+
 describe('useScenarioSimulation', () => {
-  it('运行中或完成后只改节点坐标，不重算也不使结果过期', async () => {
+  it('改名、连线、折叠准备区、锁定和布局只更新展示，禁用技能必须重算', async () => {
     const initial = createPerlicaScenario();
     initial.tracks[0]!.skillCasts = [
       {
@@ -121,7 +111,7 @@ describe('useScenarioSimulation', () => {
     scope.run(() => {
       result = useScenarioSimulation({ scenario, service: fakeService, debounceMs: 10_000 });
     });
-    const move = (x: number) => {
+    const move = (x: number, disabled = false) => {
       const track = scenario.value.tracks[0]!;
       scenario.value = {
         ...scenario.value,
@@ -131,6 +121,9 @@ describe('useScenarioSimulation', () => {
             skillCasts: track.skillCasts.map(cast => ({
               ...cast,
               presentation: {
+                disabled,
+                locked: true,
+                color: '#ffcc00',
                 graph: { main: { nodePositions: { a: { x, y: 0 } }, entryPositions: {} } },
               },
             })),
@@ -148,23 +141,46 @@ describe('useScenarioSimulation', () => {
       await pending;
       expect(result.stale.value).toBe(false);
       expect(result.published.value?.scenario).toBe(scenario.value);
-      const run = result.run.value;
+      const published = result.published.value;
       move(200);
-      await nextTick();
+      scenario.value = {
+        ...scenario.value,
+        name: '演练',
+        connections: [...scenario.value.connections],
+        editor: { ...scenario.value.editor, prepExpanded: !scenario.value.editor.prepExpanded },
+      };
+      expect(await result.ensureCurrentSimulation()).toBe(true);
       expect(calls).toBe(1);
       expect(result.stale.value).toBe(false);
-      expect(result.run.value).toBe(run);
+      expect(result.published.value).toBe(published);
+      const withRange = (startFrame: number, endFrame?: number) => {
+        scenario.value = {
+          ...scenario.value,
+          battle: { ...scenario.value.battle, simulationRange: { startFrame, endFrame } },
+        };
+      };
+      withRange(5);
+      expect(result.stale.value).toBe(false);
       expect(result.published.value?.scenario).toBe(scenario.value);
+      expect(result.run.value).toBe(published?.run);
+      expect(await result.ensureCurrentSimulation()).toBe(true);
+      expect(calls).toBe(1);
+      withRange(5, 90);
+      expect(result.stale.value).toBe(true);
+      withRange(5);
+      expect(result.stale.value).toBe(false);
+      move(200, true);
+      expect(result.stale.value).toBe(true);
     } finally {
       scope.stop();
     }
   });
   it('publishes immediate results without waiting for a timer', async () => {
     const scenario = shallowRef(createPerlicaScenario());
-    const names: string[] = [];
+    const frames: number[] = [];
     const fakeService = {
       simulate: async (current: ScenarioDocument) => {
-        names.push(current.name);
+        frames.push(current.battle.durationFrames);
         return {};
       },
     } as unknown as ScenarioSimulationService;
@@ -177,14 +193,14 @@ describe('useScenarioSimulation', () => {
     )!;
     try {
       await Promise.resolve();
-      scenario.value = { ...scenario.value, name: 'first move' };
-      expect(names.at(-1)).toBe('first move');
+      scenario.value = withDuration(scenario.value, 301);
+      expect(frames.at(-1)).toBe(301);
       // 同一事件循环内密集到达的位置也不能在上一轮完成后重新进入定时器。
-      scenario.value = { ...scenario.value, name: 'latest move' };
+      scenario.value = withDuration(scenario.value, 302);
       await Promise.resolve();
       await Promise.resolve();
       expect(result.published.value?.scenario).toBe(scenario.value);
-      expect(names.at(-1)).toBe('latest move');
+      expect(frames.at(-1)).toBe(302);
     } finally {
       scope.stop();
     }
@@ -198,11 +214,11 @@ describe('useScenarioSimulation', () => {
       comboWindowDiagnostics: [],
     };
     let resolveFirst!: (value: typeof run) => void;
-    const names: string[] = [];
+    const frames: number[] = [];
     const fakeService = {
       simulate: (current: ScenarioDocument) => {
-        names.push(current.name);
-        if (names.length === 1)
+        frames.push(current.battle.durationFrames);
+        if (frames.length === 1)
           return new Promise<typeof run>(resolve => {
             resolveFirst = resolve;
           });
@@ -217,13 +233,13 @@ describe('useScenarioSimulation', () => {
       }),
     );
     try {
-      scenario.value = { ...scenario.value, name: 'intermediate' };
-      scenario.value = { ...scenario.value, name: 'latest' };
-      expect(names).toHaveLength(1);
+      scenario.value = withDuration(scenario.value, 301);
+      scenario.value = withDuration(scenario.value, 302);
+      expect(frames).toHaveLength(1);
       resolveFirst(run);
       await Promise.resolve();
-      expect(names).toHaveLength(2);
-      expect(names[1]).toBe('latest');
+      expect(frames).toHaveLength(2);
+      expect(frames[1]).toBe(302);
     } finally {
       scope.stop();
     }
@@ -320,7 +336,7 @@ describe('useScenarioSimulation', () => {
       }),
     )!;
     const first = result.simulateNow();
-    scenario.value = { ...scenario.value, name: 'moving' };
+    scenario.value = withDuration(scenario.value, 301);
     const latest = result.simulateNow();
     requests[0]!({ frame: 1 });
     expect(await first).toBe(false);
@@ -396,8 +412,8 @@ describe('useScenarioSimulation', () => {
     try {
       await result.simulateNow();
       const inFlight = result.simulateNow();
-      const finalScenario = { ...initial, name: 'edited twice' };
-      scenario.value = { ...initial, name: 'edited once' };
+      const finalScenario = withDuration(initial, 302);
+      scenario.value = withDuration(initial, 301);
       scenario.value = finalScenario;
       expect(result.running.value).toBe(true);
       expect(result.stale.value).toBe(true);
@@ -440,9 +456,9 @@ describe('useScenarioSimulation', () => {
     try {
       await waitFor(() => result.published.value !== null);
       const initialPublication = result.published.value;
-      scenario.value = { ...initial, name: 'old position' };
+      scenario.value = withDuration(initial, 301);
       await waitFor(() => calls === 2);
-      const latest = { ...initial, name: 'latest position' };
+      const latest = withDuration(initial, 302);
       scenario.value = latest;
       resolveOld(run);
       await waitFor(() => calls === 3);
@@ -479,7 +495,7 @@ describe('useScenarioSimulation', () => {
     const result = scope.run(() => useScenarioSimulation({ scenario, service: fakeService }))!;
     try {
       await waitFor(() => calls === 1 && result.running.value === false);
-      const derivedScenario = { ...initial, name: '自定义干员场景' };
+      const derivedScenario = withDuration(initial, 301);
       scenario.value = derivedScenario;
       await waitFor(() => calls === 2);
       const refreshed = result.simulateNow();
@@ -491,33 +507,6 @@ describe('useScenarioSimulation', () => {
       expect(calls).toBe(3);
       expect(result.error.value).toBeNull();
       expect(result.published.value).toEqual({ scenario: derivedScenario, run });
-    } finally {
-      scope.stop();
-    }
-  });
-
-  it('空闲时立即计算新的拖动位置，不额外等待防抖时间', async () => {
-    const initial = createPerlicaScenario();
-    const scenario = shallowRef(initial);
-    let calls = 0;
-    const fakeService = {
-      simulate: async () => {
-        calls += 1;
-        return {
-          availabilityDiagnostics: [],
-          executionDiagnostics: [],
-          comboWindowDiagnostics: [],
-        };
-      },
-    } as unknown as ScenarioSimulationService;
-    const scope = effectScope();
-    const result = scope.run(() => useScenarioSimulation({ scenario, service: fakeService }))!;
-    try {
-      await waitFor(() => calls === 1 && result.running.value === false);
-      scenario.value = { ...initial, name: 'next drag position' };
-      expect(calls).toBe(2);
-      await waitFor(() => result.running.value === false);
-      expect(result.published.value?.scenario).toBe(scenario.value);
     } finally {
       scope.stop();
     }
@@ -544,10 +533,10 @@ describe('useScenarioSimulation', () => {
       await result.simulateNow();
       const previous = result.published.value;
       fail = true;
-      scenario.value = { ...scenario.value, name: 'invalid' };
+      scenario.value = withDuration(scenario.value, 301);
       await result.simulateNow();
       expect(result.error.value).toBe('old failure');
-      scenario.value = { ...scenario.value, name: 'correcting' };
+      scenario.value = withDuration(scenario.value, 302);
       expect(result.error.value).toBeNull();
       expect(result.stale.value).toBe(true);
       expect(result.running.value).toBe(false);
@@ -586,9 +575,7 @@ describe('useScenarioSimulation', () => {
           startFrame,
         );
         const casts = placed.scenario.tracks[0]!.skillCasts;
-        const durations = projectSkillCastActualDurationFrames(
-          harness.result.run.value!.receiptEntries,
-        );
+        const { durations } = projectSkillCastTiming(harness.result.run.value!.receiptEntries);
         for (let index = 0; index < casts.length - 1; index++) {
           expect(casts[index]!.placement.startFrame! + durations.get(casts[index]!.id)!).toBe(
             casts[index + 1]!.placement.startFrame,
@@ -685,7 +672,7 @@ describe('useScenarioSimulation', () => {
         expect(firstPresentationEnd[0]!.data?.sourceCastId).toBe(first.skillCastIds[0]);
         const presentationReceipts = filterHideUiPlacementReceipts(
           entries,
-          matchingPublishedSkillCastIds(initial, initial),
+          matchingPublishedSkillCastIds(initial.tracks, initial.tracks),
         );
         const intervals = projectHideUiPlacementIntervals(presentationReceipts);
         expect(intervals[0]?.startFrame).toBe(1);
@@ -745,7 +732,7 @@ describe('useScenarioSimulation', () => {
     });
     try {
       await result.simulateNow();
-      scenario.value = { ...initial, name: '拖动预览' };
+      scenario.value = withDuration(initial, 301);
       await nextTick();
       const preview = result.simulateNow();
       scenario.value = initial;
@@ -814,7 +801,7 @@ describe('useScenarioSimulation', () => {
       await waitFor(() => result.run.value !== null);
       expect(result.stale.value).toBe(false);
 
-      scenario.value = { ...initial, name: '拖动预览' };
+      scenario.value = withDuration(initial, 301);
       await nextTick();
 
       expect(result.run.value).not.toBeNull();
@@ -940,7 +927,7 @@ describe('useScenarioSimulation', () => {
       await result.simulateNow();
       expect(calls).toBe(1);
 
-      scenario.value = { ...initial, name: '定义与实例已原子替换' };
+      scenario.value = withDuration(initial, 301);
       await nextTick();
       await result.simulateNow();
       await nextTick();
@@ -1039,7 +1026,7 @@ describe('useScenarioSimulation', () => {
       await waitFor(() => result.published.value !== null);
       const firstSnapshot = result.published.value;
 
-      scenario.value = { ...initial, name: '后台构造的新场景' };
+      scenario.value = withDuration(initial, 301);
       await waitFor(() => calls === 2);
       expect(result.running.value).toBe(true);
       expect(result.stale.value).toBe(true);
@@ -1105,7 +1092,7 @@ describe('useScenarioSimulation', () => {
       const castId = cast?.id ?? 'missing';
       expect(result.diagnosticsByCastId.value.get(castId)).toEqual(['resourceUnavailable']);
       const previous = result.published.value;
-      scenario.value = { ...scenario.value, name: 'edited' };
+      scenario.value = withDuration(scenario.value, 301);
       // 警告与其他模拟组件一起保留，避免等待期间消失后又出现。
       expect(result.stale.value).toBe(true);
       expect(result.diagnosticsByCastId.value.get(castId)).toEqual(['resourceUnavailable']);

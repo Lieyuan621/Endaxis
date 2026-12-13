@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
@@ -8,19 +9,8 @@ it.each([0, 3])(
   '艾尔黛拉潜能%i终结技独立伤害不被治疗概率阻止，双路弹体共享敌方标记',
   async potential => {
     const scenario = createEmptyScenario('ardelia-callbacks', '独立弹体回调');
-    scenario.tracks[0] = {
-      id: 'ardelia',
-      operator: {
-        operatorSlug: 'ardelia',
-        level: 90,
-        promoted: true,
-        potential,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('ardelia', 'ardelia', {
+      operator: { potential },
       initialState: { ultimateEnergy: 90 },
       skillCasts: [
         {
@@ -33,7 +23,7 @@ it.each([0, 3])(
           placement: { startFrame: 1 },
         },
       ],
-    };
+    });
     // 正式编辑器随机样本为1，10%留羊分支不触发，不篡改随机结果来补命中。
     const inputBefore = JSON.stringify(scenario);
     const run = await createEditorSimulationService().simulate(scenario, 400);

@@ -14,7 +14,12 @@ defineProps({
   segments: { type: Array, default: () => [] },
 });
 
-defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
+defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment', 'touch-skill']);
+
+// 在浏览器处理本次按下之前确定拖动方式，也支持在 iPad 上交替使用手指和鼠标。
+function prepareDrag(event, enabled = true) {
+  event.currentTarget.draggable = enabled && event.pointerType !== 'touch';
+}
 </script>
 
 <template>
@@ -26,7 +31,9 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
       role="button"
       tabindex="0"
       :aria-pressed="selected"
-      draggable="true"
+      draggable="false"
+      @pointerdown="prepareDrag"
+      @touchstart.passive="$emit('touch-skill', $event)"
       @dragstart="$emit('dragstart', $event)"
       @click="$emit('select')"
       @keydown.enter.prevent="$emit('select')"
@@ -53,12 +60,14 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
         :key="segment.id"
         class="attack-segment-chip"
         :class="{ 'is-selected': segment.selected, 'is-last': index === segments.length - 1 }"
-        :draggable="!segment.disabled"
+        draggable="false"
+        @pointerdown="prepareDrag($event, !segment.disabled)"
         role="button"
         :tabindex="segment.disabled ? -1 : 0"
         :aria-pressed="Boolean(segment.selected)"
         :aria-disabled="Boolean(segment.disabled)"
         @dragstart="$emit('dragstart-segment', { event: $event, skillKey: segment.id })"
+        @touchstart.passive="!segment.disabled && $emit('touch-skill', $event, segment.id)"
         @click.stop="!segment.disabled && $emit('select-segment', segment.id)"
         @keydown.enter.stop.prevent="!segment.disabled && $emit('select-segment', segment.id)"
         @keydown.space.stop.prevent="!segment.disabled && $emit('select-segment', segment.id)"
@@ -81,9 +90,15 @@ defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment']);
 .skill-item,
 .skill-item * {
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   user-select: none;
 }
 .skill-card,
+.attack-segment-chip {
+  touch-action: pan-y pinch-zoom;
+  -webkit-user-drag: none;
+}
+.skill-card[draggable='true'],
 .attack-segment-chip[draggable='true'] {
   -webkit-user-drag: element;
 }

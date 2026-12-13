@@ -1,14 +1,19 @@
+import { indexGameImages } from '../core/game-data/imageCatalog';
+import { imagePaths } from '../imageCatalog.generated';
 import { publicAssetUrl } from '../utils/publicAssetUrl';
-import { imageCatalog as sourceImageCatalog } from '../imageCatalog.generated';
-import { isImageRef } from '../core/game-data/definitionGuards';
 
-const imageCatalog = sourceImageCatalog.map(entry => ({
-  ...entry,
-  path: publicAssetUrl(entry.path),
-}));
+const paths = indexGameImages(imagePaths);
 
-const paths = new Map(imageCatalog.map(entry => [entry.ref, entry.path]));
 export function resolveImage(ref: unknown): string | undefined {
-  return isImageRef(ref) ? paths.get(ref) : undefined;
+  const path = typeof ref === 'string' ? paths.get(ref) : undefined;
+  return path && publicAssetUrl(path);
 }
-export { imageCatalog, isImageRef };
+
+/** 图片选择器打开时才需要展示分类和全部 URL。 */
+export function imageChoices() {
+  return Array.from(paths, ([ref, path]) => ({
+    ref,
+    category: path.split('/')[1]!,
+    path: publicAssetUrl(path),
+  }));
+}

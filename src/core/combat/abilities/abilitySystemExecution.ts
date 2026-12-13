@@ -62,6 +62,7 @@ export function advanceAbilitySkillSlotReplacements(
   deltaSeconds: number,
   host: SkillSlotReplacementHost,
 ): void {
+  if (state.skillSlotReplacements.size === 0) return;
   const epsilon = Math.fround(1e-5);
   for (const [slot, replacement] of [...state.skillSlotReplacements].reverse()) {
     if (replacement.remainingSeconds === undefined || replacement.remainingSeconds <= epsilon)

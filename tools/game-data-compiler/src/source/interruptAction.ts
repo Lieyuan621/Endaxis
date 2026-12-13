@@ -1,4 +1,4 @@
-import { requireExactFields, requireInteger, requireNumber, requireRecord } from './primitives.ts';
+import { requireActionRecord, requireInteger, requireNumber } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
 export interface InterruptActionSource {
@@ -11,20 +11,9 @@ export interface InterruptActionSource {
 
 /** 保留完整原生载荷；Endaxis 在静态木桩目标上显式省略控制结果。 */
 export function parseInterruptActionSource(value: unknown, path: string): InterruptActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'attacker',
-      'defender',
-      'overrideSuperArmorLimit',
-      'immobilizedTime',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['attacker', 'defender', 'overrideSuperArmorLimit', 'immobilizedTime'],
     path,
   );
   const immobilizedTime = requireNumber(action.immobilizedTime, `${path}.immobilizedTime`);

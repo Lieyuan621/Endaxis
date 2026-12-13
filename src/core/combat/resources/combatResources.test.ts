@@ -1,3 +1,4 @@
+import { createTestResources } from './fixtures/resources';
 import { describe, expect, it } from 'vitest';
 import { CombatResources } from './combatResources';
 import { createStateTestSession } from '../../../test/stateTestSession';
@@ -13,31 +14,18 @@ import {
 } from './sharedSpGainModifiers';
 
 function createResources() {
-  return new CombatResources({
-    sp: 100,
-    maxSp: 300,
-    returnedSp: 10,
-    sharedSpGain: { baseGainEfficiency: 1 },
-    spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
-    ultimateEnergySystemUnlocked: true,
-    normalSkillUltimateEnergy: { selfGainPerSp: 0.1, otherGainPerSp: 0.2 },
-    squad: [
-      {
-        operatorId: 'source',
-        ultimateEnergy: 0,
-        maxUltimateEnergy: 100,
-        ultimateEnergyGainMultiplier: 1.5,
-        allowedUltimateEnergyRecoveryTags: null,
-      },
-      {
-        operatorId: 'other',
-        ultimateEnergy: 0,
-        maxUltimateEnergy: 100,
-        ultimateEnergyGainMultiplier: 0.5,
-        allowedUltimateEnergyRecoveryTags: null,
-      },
-    ],
-  });
+  return new CombatResources(
+    createTestResources({
+      sp: 100,
+      returnedSp: 10,
+      spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
+      normalSkillUltimateEnergy: { selfGainPerSp: 0.1, otherGainPerSp: 0.2 },
+      squad: [
+        { operatorId: 'source', ultimateEnergyGainMultiplier: 1.5 },
+        { operatorId: 'other', ultimateEnergyGainMultiplier: 0.5 },
+      ],
+    }),
+  );
 }
 
 describe('CombatResources', () => {
@@ -517,31 +505,21 @@ describe('CombatResources', () => {
   });
 
   it('applies the unlock, gain-permission, maximum, and epsilon gates', () => {
-    const resources = new CombatResources({
-      sp: 100,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 1, otherGainPerSp: 1 },
-      squad: [
-        {
-          operatorId: 'source',
-          ultimateEnergy: 99,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-        {
-          operatorId: 'blocked',
-          ultimateEnergy: 20,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: new Set(),
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({
+        sp: 100,
+        spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
+        normalSkillUltimateEnergy: { selfGainPerSp: 1, otherGainPerSp: 1 },
+        squad: [
+          { operatorId: 'source', ultimateEnergy: 99 },
+          {
+            operatorId: 'blocked',
+            ultimateEnergy: 20,
+            allowedUltimateEnergyRecoveryTags: new Set(),
+          },
+        ],
+      }),
+    );
 
     const changes = resources.gainSquadUltimateEnergyFromSkillCost('source', 10, 1);
 
@@ -551,24 +529,17 @@ describe('CombatResources', () => {
 
   it('applies the native ultimate-energy scaling order and first-tag permission', () => {
     const allowedTag = 'Skill/Character/chr_0026_lastrite';
-    const resources = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'source',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1.5,
-          allowedUltimateEnergyRecoveryTags: new Set([allowedTag]),
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({
+        squad: [
+          {
+            operatorId: 'source',
+            ultimateEnergyGainMultiplier: 1.5,
+            allowedUltimateEnergyRecoveryTags: new Set([allowedTag]),
+          },
+        ],
+      }),
+    );
 
     const blocked = resources.changeUltimateEnergy('source', 0.1, {
       coefficient: 2,
@@ -595,24 +566,13 @@ describe('CombatResources', () => {
   });
 
   it('marks ultimate-energy cost as paid when the locked setter rejects the write', () => {
-    const resources = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: false,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'source',
-          ultimateEnergy: 80,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({
+        spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
+        ultimateEnergySystemUnlocked: false,
+        squad: [{ operatorId: 'source', ultimateEnergy: 80 }],
+      }),
+    );
 
     expect(resources.pay('source', [{ resource: 'ultimateEnergy', value: 80 }])).toEqual({
       paid: true,
@@ -636,24 +596,9 @@ describe('CombatResources', () => {
   it('unions active ultimate-energy recovery restrictions and restores the base policy', () => {
     const firstTag = 'Test/Tag11';
     const secondTag = 'Test/Tag12';
-    const resources = new CombatResources({
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'source',
-          ultimateEnergy: 20,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    });
+    const resources = new CombatResources(
+      createTestResources({ squad: [{ operatorId: 'source', ultimateEnergy: 20 }] }),
+    );
     const first = resources.requestUltimateEnergyRecoveryRestriction('source', new Set([firstTag]));
     const second = resources.requestUltimateEnergyRecoveryRestriction(
       'source',

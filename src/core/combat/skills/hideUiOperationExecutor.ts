@@ -1,37 +1,22 @@
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
+import type { OperationFor } from '../../compiler/combatProgram';
 
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
-import type { CombatOperationContext, CombatOperationExecutor } from './skillRuntime';
+import type { CombatOperationContext } from './skillRuntime';
 import type { UltimatePresentationRuntime } from './ultimatePresentationRuntime';
 
-export class HideUiOperationExecutor implements CombatOperationExecutor {
+export class HideUiOperationExecutor {
   constructor(
     readonly runtime: UltimatePresentationRuntime,
     readonly sourceId: string,
     readonly sourceActionId: string,
-    readonly delegate: CombatOperationExecutor,
   ) {}
 
-  prepare(step: ResolvedCombatOperationStep, context: CombatOperationContext): void {
-    if (step.kind !== 'hideUi') this.delegate.prepare?.(step, context);
-  }
-
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
-    if (step.kind !== 'hideUi') return this.delegate.execute(step, context);
+  execute(step: OperationFor<'hideUi'>, context?: CombatOperationContext): boolean {
     this.#set(step.parameters.onlyBlockInput, true, context);
     return true;
   }
 
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind !== 'hideUi') {
-      this.delegate.end?.(step, context);
-      return;
-    }
+  end(step: OperationFor<'hideUi'>, context?: CombatOperationContext): void {
     this.#set(step.parameters.onlyBlockInput, false, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return this.delegate.evaluate(condition, context);
   }
 
   #set(onlyBlockInput: boolean, active: boolean, context?: CombatOperationContext): void {

@@ -6,20 +6,17 @@ import type { BuffApplicationHandle } from '../../buffs/buffOperationExecutor';
 import { SkillRuntime } from '../../skills/skillRuntime';
 import type { BuffReference } from '../../state/foundationState';
 import type { PreparedCombatSkillRestoreBinding } from './combatRuntimeRestorePreparation';
-import type { RestoredCombatSkillCooldownBinding } from './combatSkillCooldownRestoration';
+import type { SkillCooldownBinding } from '../operatorSkillCooldowns';
 
 type SkillDependencies = ConstructorParameters<typeof SkillRuntime>[1];
 
 export interface RestoreCombatOperatorSkillsOptions {
   readonly operatorId: string;
   readonly skills: readonly PreparedCombatSkillRestoreBinding[];
-  readonly cooldowns: ReadonlyMap<string, RestoredCombatSkillCooldownBinding>;
+  readonly cooldowns: ReadonlyMap<string, SkillCooldownBinding>;
   readonly createDependencies: (
     binding: PreparedCombatSkillRestoreBinding,
-  ) => Omit<
-    SkillDependencies,
-    'cooldown' | 'advancesCooldown' | 'damageSnapshotProgram' | 'operationState'
-  >;
+  ) => Omit<SkillDependencies, 'cooldown' | 'advancesCooldown'>;
   readonly resolveAttachedBuff: (reference: BuffReference) => BuffApplicationHandle | undefined;
 }
 
@@ -50,11 +47,6 @@ export function bindRestoredCombatOperatorSkills(
       );
     }
     const dependencies = options.createDependencies(binding);
-    if (dependencies.operations.operationHost?.state !== binding.state.operations) {
-      throw new Error(
-        `restored skill '${options.operatorId}:${stateKey}' has no matching operation host`,
-      );
-    }
     const runtime = new SkillRuntime(
       binding.program,
       {
@@ -62,19 +54,13 @@ export function bindRestoredCombatOperatorSkills(
         castId: binding.state.castId,
         cooldown: cooldown.cooldown,
         advancesCooldown: false,
-        damageSnapshotProgram: binding.fixed.damageSnapshots,
-        operationState: binding.state.operations,
       },
       {
         state: binding.state,
-        damageSnapshotProgram: binding.fixed.damageSnapshots,
         resolveAttachedBuff: options.resolveAttachedBuff,
       },
     );
-    if (
-      runtime.runtimeState !== binding.state ||
-      runtime.damageSnapshotProgram !== binding.fixed.damageSnapshots
-    ) {
+    if (runtime.runtimeState !== binding.state) {
       throw new Error(`restored skill '${options.operatorId}:${stateKey}' did not bind its data`);
     }
     runtimes.set(stateKey, runtime);

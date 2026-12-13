@@ -18,65 +18,51 @@ import {
   type TimelineHitMarkerView,
 } from '../results/timelineHitProjection';
 
-const props = defineProps<{
-  actionId: string;
-  label: string;
-  operationType: OperationType | null;
-  left: number;
-  width: number;
-  /** 同轨文档顺序投影出的稳定叠放序号；只参与 paint，不进入项目模型。 */
-  stackOrder?: number;
-  selected?: boolean;
-  /** 原生成功分支回执确认的完美连携，不从时间邻接猜测。 */
-  perfect?: boolean;
-  disabled?: boolean;
-  locked?: boolean;
-  edited?: boolean;
-  showDecorations?: boolean;
-  lockedText?: string;
-  disabledText?: string;
-  editedText?: string;
-  moving?: boolean;
-  /**
-   * 技能已经开始，但模拟结果还不能确定技能块的结束时间。
-   * 此时块宽暂用技能定义中的时长，右侧显示虚线，表示这不是已算出的终点。
-   * 例如模拟只算到第 10 秒，而技能块应在第 12 秒结束。
-   */
-  durationPending?: boolean;
-  color?: string | null;
-  connectionToolEnabled?: boolean;
-  connectionDragging?: boolean;
-  connectionSourceActionId?: string | null;
-  connectionTargetValid?: boolean;
-  /** 合法性诊断归约到该技能块的警告标记。 */
-  warning?: boolean;
-  warningText?: string;
-  warningFallbackText?: string;
-  /** 技能块上的独立命中点标记，点击后打开命中详情。 */
-  hits?: readonly TimelineHitMarkerView[];
-  /** 轨道世界坐标的缓冲视窗；导出时留空以显示全部命中。 */
-  visibleLeftPx?: number;
-  visibleRightPx?: number;
-  /** 由该技能产生的时间膨胀流光，沿用旧版从技能块左侧开始并裁剪到块内。 */
-  timeDilationSegments?: readonly { readonly left: number; readonly width: number }[];
-  /** 由运行时冷却回执投影出的现实时间持续条；不预测模拟终点外的结束帧。 */
-  cooldownBars?: readonly {
-    readonly offsetFrames: number;
-    readonly durationFrames: number;
-    readonly completed: boolean;
-  }[];
-  /** 由该次释放创建的精确强化 Buff 实例生命周期。 */
-  enhancementBars?: readonly {
-    readonly offsetFrames: number;
-    readonly durationFrames: number;
-    readonly completed: boolean;
-  }[];
-  pxPerFrame: number;
-}>();
+import type { TimelineBlockDisplay, TimelineDurationBar } from '../results/timelineBlockDisplay';
+
+const props = defineProps<
+  TimelineBlockDisplay & {
+    actionId: string;
+    operationType: OperationType | null;
+    width: number;
+    /** 同轨文档顺序投影出的稳定叠放序号；只参与 paint，不进入项目模型。 */
+    stackOrder?: number;
+    selected?: boolean;
+    /** 原生成功分支回执确认的完美连携，不从时间邻接猜测。 */
+    perfect?: boolean;
+    disabled?: boolean;
+    locked?: boolean;
+    edited?: boolean;
+    lockedText?: string;
+    disabledText?: string;
+    editedText?: string;
+    moving?: boolean;
+    /**
+     * 技能已经开始，但模拟结果还不能确定技能块的结束时间。
+     * 此时块宽暂用技能定义中的时长，右侧显示虚线，表示这不是已算出的终点。
+     * 例如模拟只算到第 10 秒，而技能块应在第 12 秒结束。
+     */
+    durationPending?: boolean;
+    color?: string | null;
+    connectionToolEnabled?: boolean;
+    connectionDragging?: boolean;
+    connectionSourceActionId?: string | null;
+    connectionTargetValid?: boolean;
+    /** 合法性诊断归约到该技能块的警告标记。 */
+    warning?: boolean;
+    warningFallbackText?: string;
+    /** 技能块上的独立命中点标记，点击后打开命中详情。 */
+    hits?: readonly TimelineHitMarkerView[];
+    /** 由该技能产生的时间膨胀流光，沿用旧版从技能块左侧开始并裁剪到块内。 */
+    timeDilationSegments?: readonly { readonly left: number; readonly width: number }[];
+    pxPerFrame: number;
+  }
+>();
 
 const emit = defineEmits<{
   select: [event: MouseEvent];
   movePointerDown: [event: PointerEvent];
+  pointermove: [event: PointerEvent, actionId: string];
   contextmenu: [event: MouseEvent];
   connectionPointerDown: [event: PointerEvent, port: TimelineConnectionPort];
   hitClick: [hitId: string, executionFrame?: number];
@@ -87,17 +73,6 @@ const connectionPorts: readonly TimelineConnectionPort[] = ['top', 'right', 'bot
 const hovered = ref(false);
 const { appearance } = useAppearance();
 const isLightAppearance = computed(() => appearance.value === 'light');
-const decorationsVisible = computed(() => props.showDecorations !== false);
-const visibleHits = computed(() => {
-  const hits = props.hits ?? [];
-  const left = props.visibleLeftPx;
-  const right = props.visibleRightPx;
-  if (left === undefined || right === undefined) return hits;
-  return hits.filter(hit => {
-    const x = props.left + projectTimelineHitMarkerLeftPx(hit.leftPx);
-    return x >= left && x <= right;
-  });
-});
 
 const TYPE_SHORTHAND: Readonly<Partial<Record<OperationType, string>>> = {
   basicAttack: 'A',
@@ -161,9 +136,8 @@ const blockStyle = computed<Record<string, string>>(() => {
   const light = isLightAppearance.value;
   const surface = 'var(--ea-workbench-main, #18181c)';
   const warningOffset = props.warning ? 14 : 0;
-  const disabledOffset = decorationsVisible.value && props.disabled ? 14 : 0;
+  const disabledOffset = props.showDecorations && props.disabled ? 14 : 0;
   return {
-    left: `${props.left}px`,
     width: `${Math.max(2, props.width)}px`,
     zIndex: `calc(${props.moving ? 20000 : props.selected ? 10000 : 10} + ${props.stackOrder ?? 0})`,
     '--action-accent': accent,
@@ -226,24 +200,10 @@ function markerStyle(marker: TimelineHitMarkerView): Record<string, string> {
   };
 }
 
-function cooldownBarStyle(index: number): Record<string, string> {
-  const bar = props.cooldownBars?.[index];
-  if (bar === undefined) return {};
+function durationBarStyle(bar: TimelineDurationBar) {
   return {
     left: `${bar.offsetFrames * props.pxPerFrame}px`,
-    // 同一技能块的冷却区间先后发生，清零后重新计时仍使用同一行。
-    top: `${56 + (props.operationType === 'ultimate' ? 1 : 0) * 8}px`,
-    width: `${Math.max(1, bar.durationFrames * props.pxPerFrame)}px`,
-  };
-}
-
-function enhancementBarStyle(index: number): Record<string, string> {
-  const bar = props.enhancementBars?.[index];
-  if (bar === undefined) return {};
-  const firstRow = props.operationType === 'ultimate' ? 2 : props.cooldownBars?.length ? 1 : 0;
-  return {
-    left: `${bar.offsetFrames * props.pxPerFrame}px`,
-    top: `${56 + (firstRow + index) * 8}px`,
+    top: `${56 + bar.row * 8}px`,
     width: `${Math.max(1, bar.durationFrames * props.pxPerFrame)}px`,
   };
 }
@@ -272,13 +232,14 @@ function formatDurationFrames(frames: number): string {
     :style="blockStyle"
     :draggable="false"
     @pointerdown="beginMove"
+    @pointermove="emit('pointermove', $event, actionId)"
     @click.stop="$emit('select', $event)"
     @contextmenu.prevent.stop="$emit('contextmenu', $event)"
     @mouseenter="setHovered(true)"
     @mouseleave="setHovered(false)"
     :data-selected="selected"
   >
-    <template v-if="decorationsVisible">
+    <template v-if="showDecorations">
       <span
         v-for="(segment, index) in timeDilationSegments ?? []"
         :key="index"
@@ -290,7 +251,7 @@ function formatDurationFrames(frames: number): string {
       </span>
     </template>
     <span class="action-label">{{ displayLabel }}</span>
-    <template v-if="decorationsVisible && operationType === 'ultimate' && !disabled">
+    <template v-if="showDecorations && operationType === 'ultimate' && !disabled">
       <span class="ultimate-side-bar ultimate-side-bar--left" aria-hidden="true"></span>
       <span
         v-if="!durationPending"
@@ -300,7 +261,7 @@ function formatDurationFrames(frames: number): string {
     </template>
     <span v-if="durationPending" class="duration-pending-mark" aria-hidden="true"></span>
     <span
-      v-for="hit in visibleHits"
+      v-for="hit in hits"
       :key="`${hit.hitId}:${hit.executionFrame ?? 'preview'}`"
       class="hit-marker"
       :class="{
@@ -343,13 +304,13 @@ function formatDurationFrames(frames: number): string {
       </span>
     </EaTooltip>
     <EditPen
-      v-if="decorationsVisible && edited"
+      v-if="showDecorations && edited"
       class="edited-mark"
       :aria-label="editedText"
       :title="editedText"
     />
     <span
-      v-if="decorationsVisible && locked"
+      v-if="showDecorations && locked"
       class="status-mark lock-mark"
       :aria-label="lockedText"
       :title="lockedText"
@@ -370,7 +331,7 @@ function formatDurationFrames(frames: number): string {
       </svg>
     </span>
     <span
-      v-if="decorationsVisible && disabled"
+      v-if="showDecorations && disabled"
       class="status-mark disabled-mark"
       :aria-label="disabledText"
       :title="disabledText"
@@ -391,32 +352,14 @@ function formatDurationFrames(frames: number): string {
       </svg>
     </span>
     <span
-      v-if="decorationsVisible"
-      v-for="(bar, index) in cooldownBars ?? []"
-      :key="`cooldown:${index}`"
-      class="cooldown-timeline-bar"
-      :class="{ 'is-pending': !bar.completed }"
-      :style="cooldownBarStyle(index)"
+      v-for="(bar, index) in durationBars"
+      :key="`${bar.kind}:${index}`"
+      :class="[`${bar.kind}-timeline-bar`, { 'is-pending': !bar.completed }]"
+      :style="durationBarStyle(bar)"
       aria-hidden="true"
     >
-      <span class="cooldown-timeline-bar__duration">{{
-        formatDurationFrames(bar.durationFrames)
-      }}</span>
-      <span v-if="bar.completed" class="cooldown-timeline-bar__end"></span>
-    </span>
-    <span
-      v-if="decorationsVisible"
-      v-for="(bar, index) in enhancementBars ?? []"
-      :key="`enhancement:${index}`"
-      class="enhancement-timeline-bar"
-      :class="{ 'is-pending': !bar.completed }"
-      :style="enhancementBarStyle(index)"
-      aria-hidden="true"
-    >
-      <span class="enhancement-timeline-bar__duration">{{
-        formatDurationFrames(bar.durationFrames)
-      }}</span>
-      <span v-if="bar.completed" class="enhancement-timeline-bar__end"></span>
+      <span class="duration-bar__duration">{{ formatDurationFrames(bar.durationFrames) }}</span>
+      <span v-if="bar.completed" class="duration-bar__end"></span>
     </span>
     <span
       v-for="port in connectionPorts"
@@ -440,6 +383,7 @@ function formatDurationFrames(frames: number): string {
   --action-surface: var(--ea-workbench-main, #18181c);
   --action-fill: color-mix(in srgb, var(--action-accent) 15%, transparent);
   position: absolute;
+  left: 0;
   /* 与旧版 actions-container 一致：技能块盖住挤入技能区域的 Buff 效果条。 */
   z-index: 10;
   top: var(--timeline-action-top, 55px);
@@ -755,82 +699,47 @@ function formatDurationFrames(frames: number): string {
   border-radius: 0 2px 2px 0;
 }
 
-.cooldown-timeline-bar {
-  position: absolute;
-  z-index: 2;
-  height: 2px;
-  background: var(--cooldown-accent, #ff6fae);
-  opacity: 0.6;
-  pointer-events: none;
-}
-
-.cooldown-timeline-bar__duration {
-  position: absolute;
-  top: 3px;
-  left: 0;
-  color: var(--cooldown-accent, #ff6fae);
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.cooldown-timeline-bar__end {
-  position: absolute;
-  top: -3px;
-  width: 1px;
-  height: 8px;
-  background: var(--cooldown-accent, #ff6fae);
-}
-
-.cooldown-timeline-bar__end {
-  right: 0;
-}
-
+.cooldown-timeline-bar,
 .enhancement-timeline-bar {
   position: absolute;
   z-index: 2;
   height: 2px;
-  background: var(--enhancement-accent, #b37feb);
-  opacity: 0.8;
+  background: var(--bar-color);
   pointer-events: none;
 }
 
-.enhancement-timeline-bar__duration {
+.cooldown-timeline-bar {
+  --bar-color: var(--cooldown-accent, #ff6fae);
+  opacity: 0.6;
+}
+
+.enhancement-timeline-bar {
+  --bar-color: var(--enhancement-accent, #b37feb);
+  opacity: 0.8;
+}
+
+.duration-bar__duration {
+  color: var(--bar-color);
   position: absolute;
   top: 3px;
   left: 0;
-  color: var(--enhancement-accent, #b37feb);
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
 }
 
-.enhancement-timeline-bar__end {
+.duration-bar__end {
   position: absolute;
   top: -3px;
+  right: 0;
   width: 1px;
   height: 8px;
-  background: var(--enhancement-accent, #b37feb);
+  background: var(--bar-color);
 }
 
-.enhancement-timeline-bar__end {
-  right: 0;
-}
-
-.cooldown-timeline-bar.is-pending {
-  background: repeating-linear-gradient(
-    90deg,
-    var(--cooldown-accent, #ff6fae) 0 5px,
-    transparent 5px 8px
-  );
-}
-
+.cooldown-timeline-bar.is-pending,
 .enhancement-timeline-bar.is-pending {
-  background: repeating-linear-gradient(
-    90deg,
-    var(--enhancement-accent, #b37feb) 0 5px,
-    transparent 5px 8px
-  );
+  background: repeating-linear-gradient(90deg, var(--bar-color) 0 5px, transparent 5px 8px);
 }
 
 .time-dilation-segment {

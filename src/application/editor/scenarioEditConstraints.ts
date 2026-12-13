@@ -1,5 +1,6 @@
 import type { ScenarioDocument, SkillCastDocument } from '../../core/project/schema';
 import { getSkillCastPlacementChains } from '../../core/project/skillCastPlacement';
+import { sameDocumentValue } from './sameDocumentValue';
 
 /** 编辑约束只检查作者输入，不把模拟结果或界面状态作为可编辑文档保存。 */
 export class ScenarioEditConstraintError extends Error {
@@ -37,33 +38,30 @@ interface EditableInput {
   value: unknown;
 }
 
-/** 存档为普通数据；按字段比较，不依赖对象属性的插入顺序。 */
 function equal(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
-    return false;
-  if (Array.isArray(left) !== Array.isArray(right)) return false;
-  const a = Object.entries(left),
-    b = Object.entries(right);
-  return (
-    a.length === b.length &&
-    a.every(
-      ([key, value]) =>
-        Object.prototype.hasOwnProperty.call(right, key) && equal(value, Reflect.get(right, key)),
-    )
-  );
+  return sameDocumentValue(left, right, Object.is);
 }
 
 function inputs(scenario: ScenarioDocument, policy: ScenarioEditPolicy): EditableInput[] {
   const result: EditableInput[] = [];
   for (const [trackIndex, track] of scenario.tracks.entries()) {
     if (track === null) continue;
+    // 继承时已截断跨越边界的连续组。按组锚点区分历史和未来，比较时仍按文档顺序。
+    const anchors = new Map<SkillCastDocument, number>();
+    if (scenario.inheritance && !policy.resolveSkillFrame) {
+      for (const { anchor, casts } of getSkillCastPlacementChains(track.skillCasts)) {
+        for (const cast of casts) anchors.set(cast, anchor.placement.startFrame!);
+      }
+    }
     for (const cast of track.skillCasts) {
       const { presentation, ...input } = cast;
       result.push({
         kind: 'skill',
         id: cast.id,
-        frame: cast.placement.startFrame ?? policy.resolveSkillFrame?.(scenario, cast.id),
+        frame:
+          cast.placement.startFrame ??
+          anchors.get(cast) ??
+          policy.resolveSkillFrame?.(scenario, cast.id),
         value: {
           trackIndex,
           trackId: track.id,
@@ -113,6 +111,10 @@ function configuration(scenario: ScenarioDocument) {
     prepFrames: scenario.battle.prepFrames,
     resources: scenario.battle.resourceRules,
     random: scenario.battle.random,
+    automaticPickup: scenario.battle.automaticPickup,
+    automaticControlSwitches: scenario.battle.automaticControlSwitches,
+    enemyAutomaticDeath: scenario.battle.enemyAutomaticDeath,
+    comboSkillPriority: scenario.battle.comboSkillPriority,
   };
 }
 
@@ -135,20 +137,6 @@ export function assertScenarioPolicy(
         before.inheritance.frame,
         policy.inputBeforeFrame ?? before.inheritance.frame,
       ),
-      // 创建时已将历史组截成完整历史前缀。其后禁止改写整条历史组；
-      // 新组锚点在边界后时，接续输入也不可能先于锚点，不需要为编辑重新模拟。
-      resolveSkillFrame:
-        policy.resolveSkillFrame ??
-        ((document, id) => {
-          for (const track of document.tracks) {
-            if (track === null) continue;
-            const chain = getSkillCastPlacementChains(track.skillCasts).find(group =>
-              group.casts.some(cast => cast.id === id),
-            );
-            if (chain !== undefined) return chain.anchor.placement.startFrame;
-          }
-          return undefined;
-        }),
     };
   }
   if (policy.configurationLocked && !equal(configuration(before), configuration(after)))
@@ -197,6 +185,7 @@ export function assertScenarioEditAllowed(
 ): void {
   if (before === after) return;
   assertScenarioPolicy(before, after, policy);
+  if (before.tracks === after.tracks) return;
   const locked = before.tracks.flatMap(track =>
     (track?.skillCasts ?? []).filter(cast => cast.presentation?.locked),
   );
@@ -214,12 +203,15 @@ export function assertScenarioEditAllowed(
   };
   const oldInputs = index(before);
   const newInputs = index(after);
+  // 同一连续组的多个锁块共用前驱。只有本轮回到已检查的成员才是环。
+  const checkedBy = new Map<string, string>();
   for (const lockedCast of locked) {
     let id: string | undefined = lockedCast.id;
-    const visited = new Set<string>();
     while (id !== undefined) {
-      if (visited.has(id)) throw new ScenarioEditConstraintError(lockedCast.id);
-      visited.add(id);
+      const checked = checkedBy.get(id);
+      if (checked === lockedCast.id) throw new ScenarioEditConstraintError(lockedCast.id);
+      if (checked !== undefined) break;
+      checkedBy.set(id, lockedCast.id);
       const oldInput = oldInputs.get(id);
       const newInput = newInputs.get(id);
       if (

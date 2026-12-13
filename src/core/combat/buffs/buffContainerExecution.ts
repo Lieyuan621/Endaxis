@@ -2,23 +2,22 @@
 import type { BuffContainerState } from '../state/instanceState';
 import type { GameplayTag } from '../tags/gameplayTags';
 
-export function addBuffEntityTags(state: BuffContainerState, tags: readonly GameplayTag[]): void {
-  for (const tag of tags) state.entityTagCounts.set(tag, (state.entityTagCounts.get(tag) ?? 0) + 1);
-}
-
-export function removeBuffEntityTags(
+/** 返回实体是否获得第一个或失去最后一个同名标签，供容器逐项通知。 */
+export function updateBuffEntityTag(
   state: BuffContainerState,
-  tags: readonly GameplayTag[],
-): void {
-  for (const tag of tags) {
-    const next = (state.entityTagCounts.get(tag) ?? 0) - 1;
-    if (next > 0) state.entityTagCounts.set(tag, next);
-    else state.entityTagCounts.delete(tag);
-  }
+  tag: GameplayTag,
+  change: 1 | -1,
+): boolean {
+  const counts = state.entityTagCounts;
+  const next = (counts.get(tag) ?? 0) + change;
+  if (next <= 0) return counts.delete(tag);
+  counts.set(tag, next);
+  return next === 1 && change === 1;
 }
 
 export function advanceBuffAddingCooldowns(state: BuffContainerState, deltaTime: number): void {
   if (!Number.isFinite(deltaTime)) throw new TypeError('buff delta time must be finite');
+  if (state.addingCooldowns.size === 0) return;
   const delta = Math.max(0, deltaTime);
   for (const [stackingKey, values] of state.addingCooldowns) {
     // 冷却数组由容器独占；原地保留未到期项，避免每帧创建两份数组。

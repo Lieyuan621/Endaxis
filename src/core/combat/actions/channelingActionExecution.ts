@@ -32,7 +32,8 @@ export function tickChanneling(
         Math.fround(state.scanCount) * Math.fround(parameters.triggerIntervalSeconds),
       );
       while (state.timerSeconds >= logicalTime) {
-        scanChannelingTargets(state, parameters, logicalTime, query, execute, countTarget);
+        if (!scanChannelingTargets(state, parameters, logicalTime, query, execute, countTarget))
+          return;
         logicalTime = Math.fround(
           Math.fround(state.scanCount) * Math.fround(parameters.triggerIntervalSeconds),
         );
@@ -50,7 +51,8 @@ export function tickChanneling(
       const logicalTime = Math.fround(
         state.timerSeconds - Math.fround(Math.fround(remaining) * interval),
       );
-      scanChannelingTargets(state, parameters, logicalTime, query, execute, countTarget);
+      if (!scanChannelingTargets(state, parameters, logicalTime, query, execute, countTarget))
+        return;
     }
     return;
   }
@@ -72,12 +74,16 @@ function scanChannelingTargets(
   query: () => RuntimeTargetGroup,
   execute: (target: RuntimeTargetRef) => void,
   countTarget: (target: RuntimeTargetRef) => RuntimeTargetRef = target => target,
-): void {
-  state.scanCount++;
-  for (const target of query()) {
+): boolean {
+  // 目标回调可能同步结束引导。End 会清空计数，旧轮次不能写回命中或继续补帧。
+  const scan = ++state.scanCount;
+  const targets = query();
+  if (state.scanCount !== scan) return false;
+  for (const target of targets) {
     // 空间点没有原生 AbilitySystem 或 IHittableObject 身份。
     if (target.kind === 'spatialPoint') continue;
     const counted = countTarget(target);
+    if (state.scanCount !== scan) return false;
     const key =
       counted.kind === 'operator'
         ? `operator:${counted.operatorId}`
@@ -95,6 +101,8 @@ function scanChannelingTargets(
     )
       continue;
     execute(target);
+    if (state.scanCount !== scan) return false;
     state.targets.set(key, { count: record.count + 1, lastTriggerTime: logicalTime });
   }
+  return true;
 }

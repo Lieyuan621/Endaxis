@@ -5,7 +5,7 @@
  */
 import { CombatObjectOrigins, type CombatObjectNode } from './combatObjectOrigins';
 import type { CombatObjectRef } from '../combat/receipt/combatReceipt';
-import { ENEMY_RESISTANCE_ATTRIBUTES } from '../combat/damage/playerActiveDamageInput';
+import { DAMAGE_RESISTANCES } from '../combat/damage/damageResistance';
 
 export interface HitDamageContribution {
   readonly self: number;
@@ -171,12 +171,10 @@ export function projectHitDamageContribution(
     if (
       modifier.kind === 'attribute' &&
       modifier.side === 'defender' &&
-      Object.values(ENEMY_RESISTANCE_ATTRIBUTES).some(attribute => attribute === modifier.attribute)
+      DAMAGE_RESISTANCES.some(({ resistance }) => resistance === modifier.attribute)
     ) {
-      const expectedAttribute = Object.entries(ENEMY_RESISTANCE_ATTRIBUTES).find(
-        ([damageType]) => damageType === hit.fact?.data?.damageType,
-      )?.[1];
-      if (modifier.attribute !== expectedAttribute) {
+      const expected = DAMAGE_RESISTANCES.find(item => item.type === hit.fact?.data?.damageType);
+      if (modifier.attribute !== expected?.resistance) {
         diagnostics.add('resistance-type-mismatch');
         continue;
       }

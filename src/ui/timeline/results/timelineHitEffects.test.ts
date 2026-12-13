@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
+import { projectHitDamageReceipts } from '../../../core/projection/hitEffectProjection';
+import { mobileCastDamage } from '../mobile/mobileCastPresentation';
 import { deriveHitId } from '../../../core/combat/timeline/deriveHitId';
 import {
   projectTimelineHitOccurrences,
+  projectTimelineHitReceipts,
   projectTimelineHitDetailEntries,
 } from './timelineHitEffects';
 
@@ -64,13 +68,17 @@ it('shows delayed child damage through its entity origin without inherited cast 
     },
   ];
   const hitId = deriveHitId('cast:2', 'finish-damage');
-  expect(projectTimelineHitOccurrences(entries).get('cast:2')).toEqual([
+  expect(projectTimelineHitOccurrences(projectTimelineHitReceipts(entries)).get('cast:2')).toEqual([
     expect.objectContaining({ hitId, frame: 617, entityInstanceId: 4 }),
   ]);
-  expect(projectTimelineHitDetailEntries(entries, 'cast:2', hitId, 617)).toEqual([entries[3]]);
+  expect(
+    projectTimelineHitDetailEntries(projectTimelineHitReceipts(entries), 'cast:2', hitId, 617),
+  ).toEqual([entries[3]]);
   expect(entries[3]!.data).not.toHaveProperty('castId');
   // 缺少产生链时，不能用同干员最近一次技能猜测归属。
-  expect(projectTimelineHitOccurrences([entries[0]!, entries[3]!]).size).toBe(0);
+  expect(
+    projectTimelineHitOccurrences(projectTimelineHitReceipts([entries[0]!, entries[3]!])).size,
+  ).toBe(0);
 });
 
 it('keeps target-owned Buff receipts out of skill markers while retaining delegated Buff hits', () => {
@@ -112,26 +120,32 @@ it('keeps target-owned Buff receipts out of skill markers while retaining delega
   };
   const entries = [buffApplied, direct, buff, delegated];
   const entityHit = { ...direct, producedBy: { kind: 'abilityEntity' as const, instanceId: 7 } };
-  expect(projectTimelineHitOccurrences([entityHit]).get('cast')?.[0]?.entityInstanceId).toBe(7);
+  expect(
+    projectTimelineHitOccurrences(projectTimelineHitReceipts([entityHit])).get('cast')?.[0]
+      ?.entityInstanceId,
+  ).toBe(7);
   // 派生 Buff 即使归属实体，也不是该实体直接执行的伤害。
   expect(
-    projectTimelineHitOccurrences([
-      { ...entityHit, producedBy: { kind: 'buff', ownerId: 'ability-entity:7', instanceId: 1 } },
-    ]).get('cast')?.[0]?.entityInstanceId,
+    projectTimelineHitOccurrences(
+      projectTimelineHitReceipts([
+        { ...entityHit, producedBy: { kind: 'buff', ownerId: 'ability-entity:7', instanceId: 1 } },
+      ]),
+    ).get('cast')?.[0]?.entityInstanceId,
   ).toBeUndefined();
   // 没有可见 Buff 段时也由敌人伤害入口展示，不能重复挂回技能块。
   expect(
-    projectTimelineHitOccurrences([direct, buff, delegated])
+    projectTimelineHitOccurrences(projectTimelineHitReceipts([direct, buff, delegated]))
+      .get('cast')
+      ?.map(hit => hit.hitId),
+  ).toEqual(['direct', 'sword']);
+  const projection = projectTimelineHitReceipts(entries);
+  expect(
+    projectTimelineHitOccurrences(projection)
       .get('cast')
       ?.map(hit => hit.hitId),
   ).toEqual(['direct', 'sword']);
   expect(
-    projectTimelineHitOccurrences(entries)
-      .get('cast')
-      ?.map(hit => hit.hitId),
-  ).toEqual(['direct', 'sword']);
-  expect(
-    projectTimelineHitOccurrences(entries)
+    projectTimelineHitOccurrences(projection)
       .get('cast')
       ?.map(hit => hit.triggered),
   ).toEqual([false, false]);
@@ -141,29 +155,32 @@ it('keeps target-owned Buff receipts out of skill markers while retaining delega
     data: { ...delegated.data, hitId: 'extra', stepKey: 'extra' },
   };
   expect(
-    projectTimelineHitOccurrences([
-      ...entries.map(entry =>
-        entry === delegated
-          ? {
-              ...entry,
-              producedBy: { kind: 'buff' as const, ownerId: 'operator', instanceId: 1 },
-            }
-          : entry,
-      ),
-      { ...secondTriggered, producedBy: { kind: 'buff', ownerId: 'operator', instanceId: 1 } },
-    ])
+    projectTimelineHitOccurrences(
+      projectTimelineHitReceipts([
+        ...entries.map(entry =>
+          entry === delegated
+            ? {
+                ...entry,
+                producedBy: { kind: 'buff' as const, ownerId: 'operator', instanceId: 1 },
+              }
+            : entry,
+        ),
+        { ...secondTriggered, producedBy: { kind: 'buff', ownerId: 'operator', instanceId: 1 } },
+      ]),
+    )
       .get('cast')
       ?.map(hit => hit.stackIndex),
   ).toEqual([0, 1, 2]);
   // 执行者是投射物并不意味着追加触发；普通伤害仍保持红色。
   expect(
-    projectTimelineHitOccurrences([{ ...direct, sourceId: 'ability-entity:99' }]).get('cast')?.[0]
-      ?.triggered,
+    projectTimelineHitOccurrences(
+      projectTimelineHitReceipts([{ ...direct, sourceId: 'ability-entity:99' }]),
+    ).get('cast')?.[0]?.triggered,
   ).toBe(false);
-  expect(projectTimelineHitDetailEntries(entries, 'cast', 'bleed')).toEqual([]);
-  expect(projectTimelineHitDetailEntries(entries, 'cast', 'bleed', 30)).toEqual([]);
-  expect(projectTimelineHitDetailEntries(entries, 'cast', 'direct')).toEqual([direct]);
-  expect(projectTimelineHitDetailEntries(entries, 'cast', 'sword')).toEqual([delegated]);
+  expect(projectTimelineHitDetailEntries(projection, 'cast', 'bleed')).toEqual([]);
+  expect(projectTimelineHitDetailEntries(projection, 'cast', 'bleed', 30)).toEqual([]);
+  expect(projectTimelineHitDetailEntries(projection, 'cast', 'direct')).toEqual([direct]);
+  expect(projectTimelineHitDetailEntries(projection, 'cast', 'sword')).toEqual([delegated]);
 });
 
 it('keeps spell-burst damage exclusively under its enemy effect marker', () => {
@@ -187,7 +204,11 @@ it('keeps spell-burst damage exclusively under its enemy effect marker', () => {
     },
   };
 
-  expect(projectTimelineHitOccurrences([ordinary, burst]).get('cast')).toEqual([
+  const entries = [ordinary, burst];
+  const effects = projectTimelineEffects(entries, 30);
+  const projection = projectTimelineHitReceipts(entries, undefined, effects.skillDamages);
+  const markers = projectTimelineHitOccurrences(projection).get('cast')!;
+  expect(markers).toEqual([
     expect.objectContaining({
       hitId: 'hit',
       label: expect.objectContaining({
@@ -195,8 +216,17 @@ it('keeps spell-burst damage exclusively under its enemy effect marker', () => {
       }),
     }),
   ]);
-  expect(projectTimelineHitDetailEntries([ordinary, burst], 'cast', 'hit')).toEqual([ordinary]);
-  expect(projectTimelineHitOccurrences([burst])).toEqual(new Map());
+  expect(projectTimelineHitDetailEntries(projection, 'cast', 'hit')).toEqual([ordinary]);
+  const mobile = mobileCastDamage(
+    'cast',
+    'enemy',
+    markers,
+    projection.damages,
+    projectHitDamageReceipts(effects.standaloneDamages, projection.origins),
+  );
+  expect(mobile.effectHits).toEqual([{ sequence: 2, damage: 160, frame: 30 }]);
+  expect(mobile.hitMarkers.map(hit => hit.damage)).toEqual([100]);
+  expect(projectTimelineHitOccurrences(projectTimelineHitReceipts([burst]))).toEqual(new Map());
 });
 
 function damageEntry(
@@ -256,7 +286,9 @@ describe('skill hit occurrences and details', () => {
       { ...first, sequence: 2, targetId: 'other', data: { ...first.data, ...mark } },
     ];
     const marker = (targetId?: string) =>
-      projectTimelineHitOccurrences(entries, undefined, targetId).get('cast:1')?.[0];
+      projectTimelineHitOccurrences(projectTimelineHitReceipts(entries), targetId).get(
+        'cast:1',
+      )?.[0];
     expect(marker()?.hasOverride).toBe(true);
     expect(marker('other')?.hasOverride).toBe(true);
     expect(marker('enemy')?.hasOverride).toBe(false);
@@ -279,10 +311,14 @@ describe('skill hit occurrences and details', () => {
     const otherDamage = damageEntry(2, 60, 'step:damage', 'cast:2');
 
     expect(
-      projectTimelineHitOccurrences([ownDamage, otherDamage]).get('cast:1')?.[0],
+      projectTimelineHitOccurrences(projectTimelineHitReceipts([ownDamage, otherDamage])).get(
+        'cast:1',
+      )?.[0],
     ).toMatchObject({ linkBuffed: true });
     expect(
-      projectTimelineHitOccurrences([ownDamage, otherDamage]).get('cast:2')?.[0],
+      projectTimelineHitOccurrences(projectTimelineHitReceipts([ownDamage, otherDamage])).get(
+        'cast:2',
+      )?.[0],
     ).toMatchObject({ linkBuffed: false });
   });
 
@@ -295,17 +331,23 @@ describe('skill hit occurrences and details', () => {
       damageEntry(5, 90, 'step:damage', 'other'),
     ];
     const hitId = deriveHitId('cast:1', 'step:damage');
-    const occurrences = projectTimelineHitOccurrences(entries);
+    const occurrences = projectTimelineHitOccurrences(projectTimelineHitReceipts(entries));
     expect(occurrences.get('cast:1')?.map(hit => [hit.frame, hit.label.damage.length])).toEqual([
       [60, 1],
       [90, 2],
     ]);
     expect(
-      projectTimelineHitDetailEntries(entries, 'cast:1', hitId, 90).map(entry => entry.sequence),
+      projectTimelineHitDetailEntries(projectTimelineHitReceipts(entries), 'cast:1', hitId, 90).map(
+        entry => entry.sequence,
+      ),
     ).toEqual([2, 3, 4]);
-    expect(projectTimelineHitDetailEntries(entries, 'cast:1', hitId, 89)).toEqual([]);
     expect(
-      projectTimelineHitDetailEntries(entries, 'cast:1', hitId).map(entry => entry.sequence),
+      projectTimelineHitDetailEntries(projectTimelineHitReceipts(entries), 'cast:1', hitId, 89),
+    ).toEqual([]);
+    expect(
+      projectTimelineHitDetailEntries(projectTimelineHitReceipts(entries), 'cast:1', hitId).map(
+        entry => entry.sequence,
+      ),
     ).toEqual([1]);
   });
   it('selects detail receipts by stable hit identity without requiring the operator source id', () => {
@@ -319,7 +361,12 @@ describe('skill hit occurrences and details', () => {
 
     expect(
       projectTimelineHitDetailEntries(
-        [damage, infliction, damageEntry(3, 90), damageEntry(4, 60, 'step:unknown')],
+        projectTimelineHitReceipts([
+          damage,
+          infliction,
+          damageEntry(3, 90),
+          damageEntry(4, 60, 'step:unknown'),
+        ]),
         'cast:1',
         hitId,
       ).map(entry => entry.sequence),
@@ -339,13 +386,14 @@ it('选中敌人时仅聚合其命中，详情也不混入同帧其他敌人的�
       data: { ...baseDamage(), castId: 'cast', hitId: 'hit', stepKey: 'hit' },
     }),
   );
-  const selected = projectTimelineHitOccurrences(entries, undefined, 'enemy:a').get('cast')!;
+  const projection = projectTimelineHitReceipts(entries);
+  const selected = projectTimelineHitOccurrences(projection, 'enemy:a').get('cast')!;
   expect(selected).toHaveLength(1);
   expect(selected[0]!.frame).toBe(30);
   expect(selected[0]!.label.damage.map(hit => hit.targetId)).toEqual(['enemy:a']);
-  expect(projectTimelineHitDetailEntries(entries, 'cast', 'hit', 30, 'enemy:a')).toEqual([
+  expect(projectTimelineHitDetailEntries(projection, 'cast', 'hit', 30, 'enemy:a')).toEqual([
     entries[0],
   ]);
-  expect(projectTimelineHitOccurrences(entries, undefined, 'enemy:absent').size).toBe(0);
-  expect(projectTimelineHitOccurrences(entries).get('cast')).toHaveLength(2);
+  expect(projectTimelineHitOccurrences(projection, 'enemy:absent').size).toBe(0);
+  expect(projectTimelineHitOccurrences(projection).get('cast')).toHaveLength(2);
 });

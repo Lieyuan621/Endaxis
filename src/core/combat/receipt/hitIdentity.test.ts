@@ -93,13 +93,21 @@ it('投射物按资源各自计数，局部序号在切面恢复后连续', () =
     });
     return collector.nextHitIdentity(subject, 'operator', 'enemy')!;
   };
-  const first = launch(receipt, 1, 'spear');
+  // 定义名包含引号和链的分隔符时仍保持同一层级。
+  const spear = 'spear",2]]';
+  const first = launch(receipt, 1, spear);
   launch(receipt, 2, 'arrow');
   const saved = new CombatReceiptCollector(receipt.history.snapshot());
-  const next = launch(saved, 3, 'spear');
-  expect(JSON.parse(first)[1]).toEqual(['abilityEntity', 'spear', 'operator', 0]);
-  expect(JSON.parse(next)[1]).toEqual(['abilityEntity', 'spear', 'operator', 1]);
-  expect(launch(receipt, 3, 'spear')).toBe(next);
+  const next = launch(saved, 3, spear);
+  expect(first).toEqual(
+    JSON.stringify([
+      ['action', 'operator', 'cast'],
+      ['abilityEntity', spear, 'operator', 0],
+      ['hit', 'operator', 'enemy', 0],
+    ]),
+  );
+  expect(JSON.parse(next)[1]).toEqual(['abilityEntity', spear, 'operator', 1]);
+  expect(launch(receipt, 3, spear)).toBe(next);
 });
 
 it('状态更新不重排创建序号，无法追溯的实体宿主不分配身份', () => {

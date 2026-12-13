@@ -6,8 +6,7 @@ import { useI18n } from 'vue-i18n';
 import { EaButton, EaInput, EaSelect } from '@/design-system';
 import { generatedEnemyStages } from '../../../data/enemies/generated/stages.generated';
 import { getEnemyHpAtLevel, type EnemyDefinition } from '../../../core/game-data/enemyDefinition';
-import zhStages from '../../../i18n/game-locales/zh/stages.json';
-import enStages from '../../../i18n/game-locales/en/stages.json';
+import { getStageName as stageName } from '../../../data/gameText';
 
 const props = defineProps<{
   enemies: readonly EnemyDefinition[];
@@ -18,10 +17,6 @@ const emit = defineEmits<{
   selectAll: [entries: StageEnemySelection[]];
 }>();
 const { t } = useI18n();
-const { t: stageName } = useI18n({
-  useScope: 'local',
-  messages: { 'zh-CN': zhStages, en: enStages },
-});
 const query = ref('');
 const seriesId = ref('__all__');
 const stageId = ref('');

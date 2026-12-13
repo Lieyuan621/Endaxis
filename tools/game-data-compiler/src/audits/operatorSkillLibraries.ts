@@ -1,8 +1,10 @@
 import { requireArray, requireNonEmptyString, requireRecord } from '../source/primitives.ts';
 import { compileOperatorSkillLibrarySource } from '../domains/operator/skillLibrary.ts';
 import { parseOperatorSkillGroupValidationOptions } from '../domains/operator/skillGroups.ts';
-import { compileOperatorSourceClosure } from '../domains/operator/sourceClosure.ts';
-import { resolveOperatorSourceClosure } from '../domains/operator/sourceClosure.ts';
+import {
+  compileOperatorSourceClosure,
+  resolveOperatorSourceClosure,
+} from '../domains/operator/sourceClosure.ts';
 import { parseOperatorProductIdentitySource } from '../domains/operator/productIdentity.ts';
 import {
   createAbilityEntityDefinitionReferenceNodes,
@@ -94,7 +96,16 @@ export interface OperatorUnityTemplateReferencePlanSource {
   readonly abilityEntities: readonly OperatorUnityTemplateReferencePlanEntrySource[];
 }
 
-/** 批量审计所有 Operator 主动 SkillData 与原生等级组闭包；单项失败不会吞掉其余结果。 */
+/** 配置校验失败时也按实际声明的文件数报告，不能把一组普攻记成一个技能。 */
+function declaredSkillCount(value: unknown): number {
+  if (!Array.isArray(value)) return 0;
+  return value.reduce(
+    (count, row) => count + (Array.isArray(row?.sources) ? row.sources.length : 1),
+    0,
+  );
+}
+
+/** 逐个干员核对主动技能与原生等级组，单项失败不阻断其他干员。 */
 export function auditOperatorSkillLibraries(
   manifestValue: unknown,
   skillDataBySourceFile: unknown,
@@ -132,7 +143,7 @@ export function auditOperatorSkillLibraries(
           slug,
           characterId,
           status: 'blocked',
-          skillCount: Array.isArray(operator.skills) ? operator.skills.length : 0,
+          skillCount: declaredSkillCount(operator.skills),
           definitionCount: 0,
           groupCount: Array.isArray(operator.skillGroups) ? operator.skillGroups.length : 0,
           error: error instanceof Error ? error.message : String(error),
@@ -207,7 +218,7 @@ export function auditOperatorSourceClosures(
           slug,
           characterId,
           status: 'blocked',
-          activeSkillCount: Array.isArray(operator.skills) ? operator.skills.length : 0,
+          activeSkillCount: declaredSkillCount(operator.skills),
           passiveSkillRequestCount: 0,
           passiveSkillDefinitionCount: 0,
           talentNodeCount: 0,

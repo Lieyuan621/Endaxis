@@ -7,11 +7,8 @@ import {
   PHYSICAL_NO_GUARD_BUFF as NO_GUARD,
   PHYSICAL_INFLICTION_BUFFS,
 } from './physicalInfliction';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
-import type {
-  ResolvedCombatOperationStep,
-  ResolvedSkillBuffDefinition,
-} from '../../compiler/combatProgram';
+import type { KnockDownAction } from '../actions/combatOperationDispatch';
+import type { ResolvedSkillBuffDefinition } from '../../compiler/combatProgram';
 
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import type { BuffDefinitionOperationTarget } from '../buffs/buffDefinitionOperationTarget';
@@ -58,7 +55,6 @@ export interface KnockDownOperationDependencies {
   readonly onNoGuard: (payload: KnockDownEventPayload) => void;
   readonly onControlApplied: (payload: KnockDownEventPayload) => void;
   readonly onPhysicalInflictionApplied: (payload: KnockDownEventPayload) => void;
-  readonly delegate: CombatOperationExecutor;
 }
 
 const KNOCK_DOWN = PHYSICAL_INFLICTION_BUFFS.knockDown;
@@ -67,20 +63,18 @@ const PHYSICAL_STATUS_TAG = 'Skill/Character/Common/PhysicalStatus/KnockdownStat
 /**
  * 普通根 KnockDownAction 的单敌人执行链。固定木桩省略动作中断和朝向变化；
  * 不删除破防门、状态 Buff、两层免疫、干员事件或原生返回策略。
- * 标准环境可显式装配实体时钟；正式入口的消费者门禁验收前，能力预检继续拒绝该步骤。
  */
-export class KnockDownOperationExecutor implements CombatOperationExecutor {
+export class KnockDownOperationExecutor {
   constructor(readonly dependencies: KnockDownOperationDependencies) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
+  execute(step: KnockDownAction, context?: CombatOperationContext): boolean {
     if (step.kind === 'exitControlledState') {
       if (!context?.actionOwnerId || !this.dependencies.exitOwnerControl)
         throw new Error('controlled-state exit requires an owner control binding');
       this.dependencies.exitOwnerControl(context.actionOwnerId);
       return true;
     }
-    if (step.kind !== 'applyPhysicalInfliction' || step.parameters.type !== 'knockDown')
-      return this.dependencies.delegate.execute(step, context);
+    if (step.parameters.type !== 'knockDown') throw new Error('expected knockDown infliction');
     const d = this.dependencies;
     if (context === undefined) throw new Error('physical knockDown requires an action context');
     const source = firstRuntimeEntityTarget(d.queryTargets(step.parameters.source, context));
@@ -176,15 +170,5 @@ export class KnockDownOperationExecutor implements CombatOperationExecutor {
       blackboardValues: {},
       skillCastInfo: payload.skillCastInfo,
     });
-  }
-
-  prepare(step: ResolvedCombatOperationStep, context: CombatOperationContext): void {
-    this.dependencies.delegate.prepare?.(step, context);
-  }
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    this.dependencies.delegate.end?.(step, context);
-  }
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return this.dependencies.delegate.evaluate(condition, context);
   }
 }

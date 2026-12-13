@@ -1,24 +1,10 @@
+import { createTestTrack } from './fixtures/track';
 import { describe, expect, it } from 'vitest';
 import type { TrackDocument, TrackListDocument } from './schema';
 import { resolveControlTimeline } from './resolveControlTimeline';
 
 function track(id: string): TrackDocument {
-  return {
-    id,
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: {},
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  return createTestTrack(id, 'perlica', { operator: { skillLevels: {} } });
 }
 
 describe('resolveControlTimeline', () => {

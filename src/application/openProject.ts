@@ -5,7 +5,7 @@
 import type { GameDataRepository } from '../core/game-data/gameDataRepository';
 import type { EndaxisProjectDocument } from '../core/project/schema';
 import { parseProjectDocument, type ParseProjectResult } from '../core/project/serialization';
-import { validateProjectWithGameData } from '../core/project/definitionValidation';
+import { validateProjectDefinitionReferences } from '../core/project/definitionValidation';
 import type { ValidationIssue } from '../core/project/validation';
 
 type ParseProjectFailure = Exclude<ParseProjectResult, { ok: true }>;
@@ -44,23 +44,19 @@ export function openProject(
   input: string | unknown,
   options: OpenProjectOptions,
 ): OpenProjectResult {
-  const parsed = parseProjectDocument(input);
+  return openParsedProject(parseProjectDocument(input), options);
+}
+
+/** 按需加载可以在存档升级、结构校验之后取得资源，再用原解析结果校验引用。 */
+export function openParsedProject(
+  parsed: ParseProjectResult,
+  options: OpenProjectOptions,
+): OpenProjectResult {
   if (!parsed.ok) return { ok: false, kind: 'parse-failed', cause: parsed };
 
   const project = parsed.value;
-  const definitionValidation = validateProjectWithGameData(project, options.gameDataRepository);
-  if (!definitionValidation.ok) {
-    return {
-      ok: false,
-      kind: 'definition-validation-failed',
-      project,
-      issues: definitionValidation.issues,
-    };
-  }
-
-  return {
-    ok: true,
-    kind: 'opened',
-    project,
-  };
+  const issues = validateProjectDefinitionReferences(project, options.gameDataRepository);
+  return issues.length
+    ? { ok: false, kind: 'definition-validation-failed', project, issues }
+    : { ok: true, kind: 'opened', project };
 }

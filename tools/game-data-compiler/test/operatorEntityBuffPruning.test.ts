@@ -174,8 +174,6 @@ function input(consumerActions: unknown[] = []): OperatorDefinitionAssemblyInput
       ],
     },
     dashBuffs: [{ buffId: 'external_consumer', blackboard: {} }],
-    talentBindings: [],
-    potentialBindings: [],
     passiveSkills: { requests: [], definitions: [] },
     entityCatalog: compileAbilityEntityTemplateCatalogSource({
       abilityentity_fixture: {

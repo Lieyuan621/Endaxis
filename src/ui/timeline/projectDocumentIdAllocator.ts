@@ -22,27 +22,23 @@ function normalizedDocumentScope(activeScenarioId: string): string {
   return normalized.length > 0 ? normalized : 'project';
 }
 
-/**
- * Allocate editor identities against the currently opened document. The cursor
- * is only an optimization: every candidate is checked against persisted IDs,
- * so replacing the project cannot make a page-local counter collide.
- */
-export function createProjectDocumentIdAllocator(
-  getProject: () => EndaxisProjectDocument,
-): TimelineDocumentIdAllocator {
+/** 一次批量编辑共用同一份项目快照。下一次编辑重新取项目，避免打开存档后复用旧索引。 */
+export function createProjectDocumentIdAllocator(getProject: () => EndaxisProjectDocument) {
   const cursors = new Map<TimelineDocumentIdKind, number>();
-  return {
-    allocate(kind): string {
-      const project = getProject();
-      const used = new Set<string>();
-      collectPersistedIds(project, used);
-      const prefix = `${kind}:${normalizedDocumentScope(project.activeScenarioId)}:`;
-      let cursor = cursors.get(kind) ?? 0;
-      let candidate = '';
-      do candidate = `${prefix}${++cursor}`;
-      while (used.has(candidate));
-      cursors.set(kind, cursor);
-      return candidate;
-    },
-  };
+  function batch(): TimelineDocumentIdAllocator {
+    const project = getProject();
+    const used = new Set<string>();
+    collectPersistedIds(project, used);
+    const scope = normalizedDocumentScope(project.activeScenarioId);
+    return {
+      allocate(kind) {
+        const prefix = `${kind}:${scope}:`;
+        let cursor = (cursors.get(kind) ?? 0) + 1;
+        while (used.has(prefix + cursor)) cursor++;
+        cursors.set(kind, cursor);
+        return prefix + cursor;
+      },
+    };
+  }
+  return { batch, allocate: (kind: TimelineDocumentIdKind) => batch().allocate(kind) };
 }

@@ -7,6 +7,7 @@ export function useSimulationReceiptSelection(run: WatchSource<ScenarioSimulatio
   watch(
     run,
     (next, previous) => {
+      if (sequence.value === null) return;
       const key = previous?.receiptEntries.find(entry => entry.sequence === sequence.value)?.data
         ?.hitIdentity;
       sequence.value =

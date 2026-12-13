@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { resolveScenarioBuilds } from '../../../core/compiler/resolveScenarioBuilds';
@@ -9,17 +10,8 @@ import { createEditorSimulationService } from '../testSupport/editorSimulationSe
 
 it('佩丽卡潜能的攻击 Buff 与武器攻击词条按同槽加算，而非在成品面板上相乘', async () => {
   let scenario = createEmptyScenario('perlica-attack-slots', '攻击槽位');
-  scenario.tracks[0] = {
-    id: 'perlica',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 3,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
+  scenario.tracks[0] = createTestTrack('perlica', perlica.slug, {
+    operator: { potential: 3 },
     weapon: {
       weaponSlug: 'wpn_funnel_0005',
       level: 90,
@@ -27,10 +19,7 @@ it('佩丽卡潜能的攻击 Buff 与武器攻击词条按同槽加算，而非�
       potential: 5,
       traitLevels: [9, 9, 9],
     },
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
   let id = 0;
   scenario = placeSkillGroup({
     scenario,

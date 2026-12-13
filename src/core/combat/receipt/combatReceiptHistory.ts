@@ -1,16 +1,46 @@
-import type { CombatReceiptEntry } from './combatReceipt';
-import type { ActionValueCalculation } from '../state/foundationState';
+import type { CombatReceiptEntry, ReceiptDataOwnership } from './combatReceipt';
 
-function freezeValueCalculation(calculation: ActionValueCalculation): ActionValueCalculation {
-  return Object.freeze({
-    ...calculation,
-    ...(calculation.leftCalculation === undefined
-      ? {}
-      : { leftCalculation: freezeValueCalculation(calculation.leftCalculation) }),
-    ...(calculation.rightCalculation === undefined
-      ? {}
-      : { rightCalculation: freezeValueCalculation(calculation.rightCalculation) }),
-  });
+/** 倍率链、来源和条件摘要都是纯数据。普通回执的标量字典无需递归。 */
+function freezeDetail<T>(value: T, copy: boolean): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    if (copy) return Object.freeze(value.map(item => freezeDetail(item, true))) as T;
+    for (const item of value) freezeDetail(item, false);
+  } else {
+    const target = copy ? { ...value } : value;
+    for (const key in target) {
+      const child = target[key];
+      if (child !== null && typeof child === 'object' && Object.hasOwn(target, key)) {
+        const frozen = freezeDetail(child, copy);
+        if (copy) target[key] = frozen;
+      }
+    }
+    return Object.freeze(target);
+  }
+  return Object.freeze(value);
+}
+
+/** 标量字段浅拷贝，嵌套计算和来源也必须与调用方隔离。 */
+function snapshotReceipt(
+  entry: Omit<CombatReceiptEntry, 'sequence'>,
+  sequence: number,
+  dataOwnership: ReceiptDataOwnership,
+): CombatReceiptEntry {
+  const record = { ...entry, sequence };
+  if (entry.subject) record.subject = Object.freeze({ ...entry.subject });
+  if (entry.producedBy) record.producedBy = Object.freeze({ ...entry.producedBy });
+  if (entry.runtimeSource) record.runtimeSource = Object.freeze({ ...entry.runtimeSource });
+  if (entry.data)
+    record.data = Object.freeze(dataOwnership === 'take' ? entry.data : { ...entry.data });
+  if (entry.buffDamageEffects)
+    record.buffDamageEffects = freezeDetail(entry.buffDamageEffects, true);
+  if (entry.buffAttributeEffects)
+    record.buffAttributeEffects = freezeDetail(entry.buffAttributeEffects, true);
+  if (entry.skillMultiplierCalculation)
+    record.skillMultiplierCalculation = freezeDetail(entry.skillMultiplierCalculation, true);
+  if (entry.appliedDamageModifiers)
+    record.appliedDamageModifiers = freezeDetail(entry.appliedDamageModifiers, true);
+  return Object.freeze(record);
 }
 
 interface Segment {
@@ -66,6 +96,7 @@ export class CombatReceiptView {
   get(sequence: number): CombatReceiptEntry | undefined {
     if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence >= this.length)
       return undefined;
+    if (this.#array) return this.#array[sequence];
     if (this.#segments === undefined) {
       const segments: Segment[] = [];
       for (let segment = roots.get(this)!.head; segment !== null; segment = segment.previous)
@@ -85,7 +116,15 @@ export class CombatReceiptView {
   }
 
   toArray(): readonly CombatReceiptEntry[] {
-    return (this.#array ??= Object.freeze([...this.entries()]));
+    if (this.#array) return this.#array;
+    const head = roots.get(this)!.head;
+    if (head && !head.previous) return (this.#array = head.entries);
+    const entries = new Array<CombatReceiptEntry>(this.length);
+    for (let segment = head; segment !== null; segment = segment.previous) {
+      const { start, entries: batch } = segment;
+      for (let i = 0; i < batch.length; i++) entries[start + i] = batch[i]!;
+    }
+    return (this.#array = Object.freeze(entries));
   }
 
   /** 从固定视图创建独立写端；不会暴露内部段给调用方。 */
@@ -103,6 +142,18 @@ function validateRange(from: number, to: number, length: number): void {
     to > length
   )
     throw new RangeError('receipt range must be within this history');
+}
+
+/** 按封存段的身份识别同一条历史，弱引用不延长旧分支的寿命。 */
+export function createReceiptPrefixLookup(history: CombatReceiptView) {
+  const segments = new WeakSet<Segment>();
+  for (let node = roots.get(history)!.head; node; node = node.previous) segments.add(node);
+  return (next: CombatReceiptView): number => {
+    for (let node = roots.get(next)!.head; node; node = node.previous) {
+      if (segments.has(node)) return node.start + node.entries.length;
+    }
+    return 0;
+  };
 }
 
 /** 已封存前缀共享，当前分支只拥有自己的追加尾部。 */
@@ -125,59 +176,11 @@ export class CombatReceiptHistory {
     return this.#count;
   }
 
-  append(entry: Omit<CombatReceiptEntry, 'sequence'>): void {
-    const record: CombatReceiptEntry = Object.freeze({
-      ...entry,
-      sequence: this.#count,
-      ...(entry.subject === undefined ? {} : { subject: Object.freeze({ ...entry.subject }) }),
-      ...(entry.producedBy === undefined
-        ? {}
-        : { producedBy: Object.freeze({ ...entry.producedBy }) }),
-      ...(entry.runtimeSource === undefined
-        ? {}
-        : { runtimeSource: Object.freeze({ ...entry.runtimeSource }) }),
-      ...(entry.data === undefined ? {} : { data: Object.freeze({ ...entry.data }) }),
-      ...(entry.buffDamageEffects === undefined
-        ? {}
-        : {
-            buffDamageEffects: Object.freeze(
-              entry.buffDamageEffects.map(effect =>
-                Object.freeze({
-                  ...effect,
-                  ...(effect.attributeEffect === undefined
-                    ? {}
-                    : { attributeEffect: Object.freeze({ ...effect.attributeEffect }) }),
-                  ...(effect.damageTypes === undefined
-                    ? {}
-                    : { damageTypes: Object.freeze([...effect.damageTypes]) }),
-                }),
-              ),
-            ),
-          }),
-      ...(entry.buffAttributeEffects === undefined
-        ? {}
-        : {
-            buffAttributeEffects: Object.freeze(
-              entry.buffAttributeEffects.map(effect => Object.freeze({ ...effect })),
-            ),
-          }),
-      ...(entry.skillMultiplierCalculation === undefined
-        ? {}
-        : { skillMultiplierCalculation: freezeValueCalculation(entry.skillMultiplierCalculation) }),
-      ...(entry.appliedDamageModifiers === undefined
-        ? {}
-        : {
-            appliedDamageModifiers: Object.freeze(
-              entry.appliedDamageModifiers.map(item =>
-                Object.freeze({
-                  ...item,
-                  ...(item.buff === undefined ? {} : { buff: Object.freeze({ ...item.buff }) }),
-                }),
-              ),
-            ),
-          }),
-    });
-    this.#tail.push(record);
+  append(
+    entry: Omit<CombatReceiptEntry, 'sequence'>,
+    dataOwnership: ReceiptDataOwnership = 'copy',
+  ): void {
+    this.#tail.push(snapshotReceipt(entry, this.#count, dataOwnership));
     this.#count += 1;
     this.#view = undefined;
     if (this.#tail.length >= 256) this.#seal();
@@ -235,21 +238,31 @@ export class CombatReceiptHistory {
   }
 }
 
+export interface CombatReceiptPrefix {
+  readonly source: CombatReceiptView;
+  readonly length: number;
+}
+
 /**
- * 从线程或存盘边界返回的纯数据重建固定历史。
- * sequence 必须从零连续递增；不能静默重排或接受缺口。
+ * 从纯数据重建单段历史。Worker 收到的独占副本可直接接管，其他调用方保留原数据。
+ * 增量消息从已经验证过的前缀接续，新的历史不保留上一分支的尾部。
  */
 export function restoreCombatReceiptView(
   entries: readonly CombatReceiptEntry[],
+  ownership: 'copy' | 'take' = 'copy',
+  prefix?: CombatReceiptPrefix,
 ): CombatReceiptView {
-  const history = new CombatReceiptHistory();
-  for (let sequence = 0; sequence < entries.length; sequence += 1) {
-    const entry = entries[sequence]!;
+  const start = prefix?.length ?? 0;
+  if (prefix) validateRange(0, start, prefix.source.length);
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!;
+    const sequence = start + index;
     if (entry.sequence !== sequence) {
       throw new Error(`receipt history expected sequence ${sequence}, received ${entry.sequence}`);
     }
-    const { sequence: _sequence, ...record } = entry;
-    history.append(record);
   }
-  return history.snapshot();
+  const tail = freezeDetail(entries, ownership === 'copy');
+  const batch = prefix ? Object.freeze(prefix.source.toArray().slice(0, start).concat(tail)) : tail;
+  const head = Object.freeze({ previous: null, start: 0, entries: batch });
+  return viewOf(head, batch.length);
 }

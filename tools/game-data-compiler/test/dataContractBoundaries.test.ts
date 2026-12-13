@@ -182,6 +182,7 @@ describe('独立游戏数据契约边界', () => {
     const sharedDirectories = [join(productRoot, 'core/action-graph')];
     const sharedFiles = [
       join(productRoot, 'core/game-data/definitionGuards.ts'),
+      join(productRoot, 'core/game-data/imageCatalog.ts'),
       join(productRoot, 'core/math/combatNumbers.ts'),
       join(productRoot, 'core/combat/infliction/forcedSpellStatus.ts'),
       join(productRoot, 'core/combat/status/physicalInfliction.ts'),

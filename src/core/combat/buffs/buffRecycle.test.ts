@@ -7,14 +7,9 @@ import { ActionBlackboard } from '../actions/actionBlackboard';
 describe('Buff instance recycling', () => {
   it('宿主释放逐个回收，即便Buff不可结束，也不发布普通结束通知', () => {
     let finished = 0;
-    const owner = new CombatBuffContainer<string>(
-      'owner',
-      new CombatAttributeSet<string>(),
-      undefined,
-      null,
-      undefined,
-      () => finished++,
-    );
+    const owner = new CombatBuffContainer<string>('owner', new CombatAttributeSet<string>(), {
+      onBuffFinished: () => finished++,
+    });
     const first = owner.add({ id: 'first', stackingType: 'unique' }, 'owner')!;
     const second = owner.add({ id: 'second', stackingType: 'unique' }, 'owner')!;
     first.setFinishable(false);
@@ -82,16 +77,10 @@ describe('Buff instance recycling', () => {
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     restored.bindRestoredInstances(state =>
       state.identity.definitionId === definition.id ? definition : undefined,
@@ -109,14 +98,9 @@ describe('Buff instance recycling', () => {
 
   it('结束和tick不回收；独立回收幂等且不重复结束', () => {
     let finishes = 0;
-    const owner = new CombatBuffContainer<never>(
-      'owner',
-      new CombatAttributeSet<never>(),
-      undefined,
-      null,
-      undefined,
-      () => finishes++,
-    );
+    const owner = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>(), {
+      onBuffFinished: () => finishes++,
+    });
     const definition = { id: 'buff', stackingType: 'unique' as const };
     const buff = owner.add(definition, 'owner')!;
     let calls = 0;

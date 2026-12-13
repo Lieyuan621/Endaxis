@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../../src/test/combatOperations';
 import type * as Contract from '../../../../packages/game-data-contract/src/equipment.ts';
 import { extractDefinitionDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
 /** 用实际装备宿主、事件分发和动作执行器验证运行入口的黑板初值裁剪。 */
@@ -64,20 +65,23 @@ function executeContribution(definition: GearSetDefinition) {
   );
   const native = createNativeEventFixture();
   const amounts: number[] = [];
-  const operations = new ActionBlackboardOperationExecutor({
-    execute(step, context) {
-      if (step.kind !== 'changeResource') throw new Error(`unexpected test action ${step.kind}`);
-      amounts.push(
-        typeof step.parameters.amount === 'number'
-          ? step.parameters.amount
-          : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-      );
-      return true;
+  const operations = testCombatOperations(
+    { blackboard: new ActionBlackboardOperationExecutor() },
+    {
+      execute(step, context) {
+        if (step.kind !== 'changeResource') throw new Error(`unexpected test action ${step.kind}`);
+        amounts.push(
+          typeof step.parameters.amount === 'number'
+            ? step.parameters.amount
+            : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
+        );
+        return true;
+      },
+      evaluate: () => {
+        throw new Error('unexpected test condition');
+      },
     },
-    evaluate: () => {
-      throw new Error('unexpected test condition');
-    },
-  });
+  );
   const host = new EquipmentEventRuntime(
     native.semanticEvents,
     'operator_fixture',
@@ -90,8 +94,8 @@ function executeContribution(definition: GearSetDefinition) {
     for (const program of [compiled.enableSequence, compiled.initializationSequence]) {
       if (program === undefined) continue;
       const action = initialization.createSequence(program);
-      action.reset({});
-      action.executeInstant({});
+      action.reset();
+      action.executeInstant();
     }
     host.enable(0);
     native.emitOutputDamage({ sourceId: 'operator_fixture', tags: ['normalSkill'] });

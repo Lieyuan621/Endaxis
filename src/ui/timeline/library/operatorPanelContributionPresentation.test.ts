@@ -1,5 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
-import { ensureLocaleResources } from '../../../i18n';
+import { describe, expect, it } from 'vitest';
 import { capturePublishedEquipmentSources } from '../results/publishedBuffSource';
 import { resolveOperatorPanelContributionSourceLabel } from './operatorPanelContributionPresentation';
 
@@ -11,8 +10,6 @@ const context = {
 };
 
 describe('operator panel contribution presentation', () => {
-  beforeAll(() => ensureLocaleResources('zh-CN', ['weapons']));
-
   it('uses the published weapon display identity for both base stats and traits', () => {
     const weapons = capturePublishedEquipmentSources([
       { slug: 'wpn_funnel_0016', assetSlug: 'wpn_funnel_0016' },

@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { describe, expect, it } from 'vitest';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import { ActionBlackboard } from './actionBlackboard';
@@ -119,12 +120,7 @@ describe('修正条件的公共动作宿主', () => {
         'modifier',
       ).compileAll();
       let observed: CombatOperationContext | undefined;
-      const events = new EventContextConditionExecutor({
-        execute: () => true,
-        evaluate: () => {
-          throw new Error('unexpected condition');
-        },
-      });
+      const events = testCombatOperations({ events: new EventContextConditionExecutor() });
       const runtime = new CombatActionSequenceRuntime(
         {
           execute: () => true,

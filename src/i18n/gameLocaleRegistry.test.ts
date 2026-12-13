@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { SupportedLocale } from './elementPlusLocale';
 import { GameLocaleRegistry, GameTextResourceNotLoadedError } from './gameLocaleRegistry';
-import type { GameTextFamily, GameTextFamilyTables, LocaleTable } from './localeResourceLoaders';
-
-function table(id: string): LocaleTable {
-  return { id };
-}
+import type { GameTextFamilyTables } from './localeResourceLoaders';
 
 describe('GameLocaleRegistry', () => {
   it('throws a specific error when a synchronous read precedes loading', () => {
@@ -18,33 +13,21 @@ describe('GameLocaleRegistry', () => {
   });
 
   it('deduplicates concurrent family loads and exposes the committed table synchronously', async () => {
-    let resolveLoad!: (value: LocaleTable) => void;
-    let loadCalls = 0;
-    const loadFamily = <Family extends GameTextFamily>(
-      _locale: SupportedLocale,
-      _family: Family,
-    ) => {
-      loadCalls += 1;
-      return new Promise<GameTextFamilyTables[Family]>(resolve => {
-        resolveLoad = value => resolve(value as GameTextFamilyTables[Family]);
-      });
-    };
+    const stages: GameTextFamilyTables['stages'] = { arena: '训练场' };
+    const loadFamily = vi.fn().mockResolvedValue(stages);
     const registry = new GameLocaleRegistry(loadFamily);
-
-    const first = registry.ensureFamily('zh-CN', 'operators');
-    const second = registry.ensureFamily('zh-CN', 'operators');
-
+    const first = registry.ensureFamily('zh-CN', 'stages');
+    const second = registry.ensureFamily('zh-CN', 'stages');
     expect(second).toBe(first);
-    expect(loadCalls).toBe(1);
-    resolveLoad(table('operators:zh'));
-    await expect(first).resolves.toEqual({ id: 'operators:zh' });
-    expect(registry.getFamily('zh-CN', 'operators')).toEqual({ id: 'operators:zh' });
+    expect(loadFamily).toHaveBeenCalledTimes(1);
+    await expect(first).resolves.toBe(stages);
+    expect(registry.getFamily('zh-CN', 'stages')).toBe(stages);
   });
 
   it('does not commit a failed gears load and permits a complete retry', async () => {
     const gears: GameTextFamilyTables['gears'] = {
-      gearpieces: table('gearpieces'),
-      gearsets: table('gearsets'),
+      gearpieces: { armor: { name: 'Armor' } },
+      gearsets: { set: { setName: 'Set', description: 'Effect' } },
     };
     const loadFamily = vi
       .fn()

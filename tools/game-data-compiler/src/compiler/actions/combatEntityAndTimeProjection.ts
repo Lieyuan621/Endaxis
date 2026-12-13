@@ -1,11 +1,6 @@
 import type { ActionTargetQuery } from '../../../../../packages/game-data-contract/src/conditions.ts';
 import { projectActionTargetQuery } from '../conditions/combatConditionProjection.ts';
 import { projectSelectorBuffValidators } from '../conditions/selectorBuffProjection.ts';
-import {
-  isPartyHitBoxTargetGroup,
-  isDynamicSingleEnemyTagTargetGroup,
-  projectGameplayTags,
-} from '../combatProjectionCommon.ts';
 import type { NativeActionNodeSource } from '../../source/controlFlow.ts';
 import type { KnownNativeActionLeafSource } from '../../source/actionLeaf.ts';
 import type { CompiledBuffStepSource } from './combatActionProjectionTypes.ts';
@@ -27,7 +22,11 @@ import {
   requireActionOwnerProjection,
   actionValueOperand,
   COMPARISON_OPERATORS,
-  isPlainOwnerTarget,
+  hasNoTargetSelection,
+  isPlainTargetReference,
+  isPartyHitBoxTargetGroup,
+  isDynamicSingleEnemyTagTargetGroup,
+  projectGameplayTags,
 } from '../combatProjectionCommon.ts';
 import {
   compileActionNode,
@@ -1455,14 +1454,7 @@ export function compileBuffLeafNode(
       (partyTargetGroups.get(write.inputTargets[0].targetGroupKey) === 'enemy' ||
         partyTargetGroups.get(write.inputTargets[0].targetGroupKey) === 'dynamicEnemy' ||
         context.enemyTargetGroupKeys?.has(write.inputTargets[0].targetGroupKey) === true) &&
-      write.inputTargets[0].finderType === null &&
-      write.inputTargets[0].validatorTypes.length === 0 &&
-      write.inputTargets[0].postProcessorTypes.length === 0 &&
-      write.inputTargets[0].priorityFilters.length === 0 &&
-      write.inputTargets[0].shuffleTargets.length === 0 &&
-      write.inputTargets[0].distanceValidators.length === 0 &&
-      write.inputTargets[0].finderSpawnedObjectType === null &&
-      write.inputTargets[0].validatorTagQueries.length === 0 &&
+      hasNoTargetSelection(write.inputTargets[0]) &&
       write.conversionTransform?.excludeTarget === 'InputTarget' &&
       context.actionTargetTarget === 'enemy'
     ) {
@@ -2341,33 +2333,24 @@ function projectCharacterTeamQuery(
     if (write.postProcessorTypes.length !== 1) return null;
     return { selection: { kind: 'lowestHealthRatioOperator' } };
   }
-  if (write.postProcessorTypes.length !== 2 || !isPlainContextTarget(excluded)) {
-    if (
-      write.postProcessorTypes.length === 2 &&
-      isPlainInputTarget(excluded) &&
-      context.actionTargetTarget === 'currentOperator'
-    ) {
-      return {
-        selection: {
-          kind: 'lowestHealthRatioOperator',
-          excludeCurrentTarget: true,
-        },
-      };
-    }
-    if (
-      write.postProcessorTypes.length === 2 &&
-      isPlainOwnerTarget(excluded) &&
-      (context.actionOwnerTarget === 'caster' || context.fixedBuffOwnerTarget === 'caster')
-    ) {
-      return {
-        selection: {
-          kind: 'lowestHealthRatioOperator',
-          excludeCaster: true,
-        },
-      };
-    }
-    return null;
+  if (write.postProcessorTypes.length !== 2) return null;
+  if (
+    isPlainTargetReference(excluded, 'Target') &&
+    context.actionTargetTarget === 'currentOperator'
+  ) {
+    return { selection: { kind: 'lowestHealthRatioOperator', excludeCurrentTarget: true } };
   }
+  if (
+    isPlainTargetReference(excluded, 'Owner') &&
+    (context.actionOwnerTarget === 'caster' || context.fixedBuffOwnerTarget === 'caster')
+  ) {
+    return { selection: { kind: 'lowestHealthRatioOperator', excludeCaster: true } };
+  }
+  if (
+    excluded.targetGroupKey === '' ||
+    !isPlainTargetReference(excluded, 'Context', excluded.targetGroupKey)
+  )
+    return null;
   return {
     selection: {
       kind: 'lowestHealthRatioOperator',
@@ -2376,34 +2359,8 @@ function projectCharacterTeamQuery(
   };
 }
 
-function isPlainInputTarget(target: TargetReferenceSource): boolean {
-  return (
-    target.targetSource === 'Target' &&
-    target.targetGroupKey === '' &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
-    target.finderType === null &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
-  );
-}
-
 function isPlainTargetGroupInput(
-  target: TargetGroupActionSource['inputTargets'][number] | TargetReferenceSource,
+  target: TargetReferenceSource,
   targetSource: 'Context' | 'Owner' | 'Target' | 'Source',
 ): boolean {
   return (
@@ -2411,40 +2368,7 @@ function isPlainTargetGroupInput(
     (targetSource !== 'Context' || target.targetGroupKey !== '') &&
     (targetSource !== 'Owner' || target.targetGroupKey === '') &&
     (targetSource !== 'Source' || target.targetGroupKey === '') &&
-    target.finderType === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
-  );
-}
-
-function isPlainContextTarget(target: TargetReferenceSource): boolean {
-  return (
-    target.targetSource === 'Context' &&
-    target.targetGroupKey !== '' &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
-    target.finderType === null &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
+    hasNoTargetSelection(target)
   );
 }
 

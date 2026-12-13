@@ -3,6 +3,18 @@ import { CombatClock } from '../time/combatClock';
 import { TimedMarkerContainer } from './timedMarkers';
 
 describe('TimedMarkerContainer', () => {
+  it('结束回调抛错不留下失效标记，也不会占用下一次合法创建的编号', () => {
+    const markers = new TimedMarkerContainer('object', new CombatClock(), {
+      finished() {
+        throw new Error('listener');
+      },
+    });
+    const handle = markers.add('marker', 1);
+    expect(() => markers.add('marker', 1, new CombatClock())).toThrow('already bound');
+    expect(() => handle.remove()).toThrow('listener');
+    expect(markers.runtimeState.entries).toHaveLength(0);
+    expect(markers.add('marker', 1).sourceTargetId).toBe('object:timed-marker:2');
+  });
   it('keeps duplicate ids independent and filters expired entries by the shared clock', () => {
     const clock = new CombatClock();
     const markers = new TimedMarkerContainer('operator', clock);

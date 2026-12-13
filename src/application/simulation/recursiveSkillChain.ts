@@ -1,6 +1,7 @@
-import type { ScenarioDocument, SkillCastDocument } from '../../core/project/schema';
-
-import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
+import { skillInputIssues } from '../../core/combat/skills/combatInputExecution';
+import type { ScenarioDocument } from '../../core/project/schema';
+import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
+import type { ContinuationPlan } from '../../core/combat/runtime/combatInputRuntime';
 
 /** 编辑建议使用预留的文档身份；不进入存档，不改技能定义。 */
 export interface RecursiveSkillChain {
@@ -18,10 +19,8 @@ export function planRecursiveSkillChain(input: {
   readonly run: (
     scenario: ScenarioDocument,
     endFrame: number,
-  ) => {
-    readonly receiptEntries: readonly CombatReceiptEntry[];
-  };
-  readonly checkCancelled: () => void;
+    plan?: ContinuationPlan,
+  ) => CombatReceiptView;
 }) {
   const scenario = structuredClone(input.scenario);
   const track = scenario.tracks.find(track =>
@@ -51,66 +50,41 @@ export function planRecursiveSkillChain(input: {
     ),
   );
   const finish = (complete: boolean) => ({ scenario, skillCastIds: castIds, complete });
-  const diagnostics = (entries: readonly CombatReceiptEntry[], id: string) =>
-    entries.filter(
-      entry =>
-        entry.data?.castId === id &&
-        entry.event.startsWith('SkillInput') &&
-        entry.event !== 'SkillInputProcessed',
-    );
-  let last: SkillCastDocument = seed;
-  for (let index = 0; ; index++) {
-    input.checkCancelled();
-    const lastFrame = last.placement.startFrame;
-    if (lastFrame === undefined || lastFrame > stopFrame) return finish(false);
-    const run = input.run(scenario, Math.max(0, stopFrame));
-    if (
-      diagnostics(run.receiptEntries, last.id).length > 0 ||
-      !run.receiptEntries.some(
-        entry =>
-          entry.event === 'SkillInputProcessed' &&
-          entry.data?.castId === last.id &&
-          entry.data.accepted === true,
-      )
-    ) {
-      if (last.id !== seed.id) {
-        track.skillCasts.pop();
-        castIds.pop();
-      }
-      return finish(false);
+  if (seedFrame > stopFrame || seed.presentation?.disabled) return finish(false);
+  const { terminalSkillKey, allowedSkillKeys } = input.extension;
+  const planIds = [seed.id, ...reserved];
+  const run = input.run(
+    scenario,
+    Math.max(0, stopFrame),
+    reserved.length === 0
+      ? undefined
+      : {
+          mode: 'recursive',
+          castIds: planIds,
+          allowedSkillKeys,
+          terminalSkillKey,
+        },
+  );
+  // 只写回真实受理且没有输入诊断的连续前缀，失败也保留原来的首段。
+  let next = 0;
+  for (const entry of run.entries()) {
+    const id = planIds[next];
+    if (id === undefined || entry.data?.castId !== id) continue;
+    // 预备阶段仍要模拟至第 0 帧，不能把停止点之后的输入写回。
+    if (entry.frame > stopFrame || skillInputIssues.has(entry.event)) return finish(false);
+    if (entry.event !== 'SkillInputProcessed') continue;
+    const key = entry.data.skillId;
+    if (entry.data.accepted !== true || typeof key !== 'string') return finish(false);
+    if (next > 0) {
+      track.skillCasts.push({
+        id,
+        source: { ...seed.source, skillKey: key },
+        placement: { startFrame: entry.frame },
+      });
+      castIds.push(id);
     }
-    if (last.source.kind !== 'operatorSkill') return finish(false);
-    if (last.source.skillKey === input.extension.terminalSkillKey) return finish(true);
-    const id = reserved[index];
-    if (id === undefined) return finish(false);
-    const boundary = run.receiptEntries.find(
-      entry => entry.event === 'SkillOperableBoundaryReached' && entry.data?.castId === last.id,
-    );
-    if (!boundary) return finish(false);
-    const frame = boundary.frame + 1;
-    if (frame <= lastFrame || frame > stopFrame) return finish(false);
-    // 临时输入只用于读取正式路由诊断；其执行结果和回执不会发布或缓存。
-    const probe: SkillCastDocument = {
-      id,
-      source: { ...last.source },
-      placement: { startFrame: frame },
-    };
-    track.skillCasts.push(probe);
-    let entries: readonly CombatReceiptEntry[];
-    try {
-      entries = input.run(scenario, Math.max(0, frame)).receiptEntries;
-    } finally {
-      track.skillCasts.pop();
-    }
-    const warnings = diagnostics(entries, id);
-    if (warnings.some(entry => entry.event !== 'SkillInputResolvedToDifferentSkill'))
-      return finish(false);
-    const mismatch = warnings.find(entry => entry.event === 'SkillInputResolvedToDifferentSkill');
-    const key = mismatch?.data?.actualSkillId ?? last.source.skillKey;
-    if (typeof key !== 'string' || !input.extension.allowedSkillKeys.includes(key))
-      return finish(false);
-    last = { ...probe, source: { ...last.source, skillKey: key } };
-    track.skillCasts.push(last);
-    castIds.push(id);
+    if (key === terminalSkillKey) return finish(true);
+    if (++next === planIds.length) break;
   }
+  return finish(false);
 }

@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type {
   ActionGraphStep,
   CombatCondition,
+  CombatStepForKind,
+  SkillDefinition,
 } from '../../src/compiler/intermediateDefinitions.ts';
-import type { CombatStepForKind } from '../../src/compiler/intermediateDefinitions.ts';
-import type { SkillDefinition } from '../../src/compiler/intermediateDefinitions.ts';
 import type { CombatOperationContext } from '../../../../src/core/combat/skills/skillRuntime.ts';
 import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard.ts';
 import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
@@ -366,10 +366,7 @@ describe('黑板用途的读取对象', () => {
   });
 
   it('距离与方向检查的目标查询可分配位置身份，不能当成纯比较删除', () => {
-    const executor = new TargetContextOperationExecutor('ally', {
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new TargetContextOperationExecutor('ally');
     const owner = { kind: 'owner' } as const;
     for (const query of [
       owner,
@@ -491,10 +488,7 @@ describe('黑板用途的读取对象', () => {
       } satisfies CombatOperationContext['event'],
     },
   ])('$condition.kind 在保存前读取旧值，缺声明仍报错', ({ condition, event }) => {
-    const executor = new EventContextConditionExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new EventContextConditionExecutor();
     expect(() =>
       executor.evaluate(condition, { blackboard: new ActionBlackboard(), event }),
     ).toThrow("action blackboard value 'saved' is missing");
@@ -520,10 +514,7 @@ describe('黑板用途的读取对象', () => {
       kind: 'storeCurrentTimelineFrame',
       parameters: { outputKey: 'saved' },
     };
-    const executor = new ActionBlackboardOperationExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new ActionBlackboardOperationExecutor();
     const run = (blackboard: ActionBlackboard) => {
       expect(executor.execute(step, { blackboard, getCurrentTimelineFrame: () => 7 })).toBe(true);
       return blackboard.getNumber('saved');
@@ -557,10 +548,7 @@ describe('黑板用途的读取对象', () => {
     expect(analyzeStepUsage(strict).mayThrow).toBe(true);
     expect(analyzeStepUsage(fallback).mayThrow).toBe(false);
     expect(analyzeStepUsage(fallback).reads).toEqual(new Set(['input', 'saved']));
-    const executor = new ActionBlackboardOperationExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new ActionBlackboardOperationExecutor();
     expect(() =>
       executor.execute(
         {
@@ -582,10 +570,7 @@ describe('黑板用途的读取对象', () => {
   });
 
   it('数值事件参数保留旧值依赖，字符串 Buff ID 则直接覆盖', () => {
-    const executor = new EventContextConditionExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const executor = new EventContextConditionExecutor();
     const numeric: CombatCondition = {
       kind: 'eventCustomAbilityNameMatch',
       eventName: 'fixture',
@@ -714,10 +699,7 @@ describe('黑板用途的读取对象', () => {
         blackboardAssignments: { slot },
       });
     }
-    const operations = new TargetContextOperationExecutor('caster', {
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const operations = new TargetContextOperationExecutor('caster');
     const executor = new AbilityEntityOperationExecutor('caster', entities, operations);
     const run = (blackboard: ActionBlackboard) => {
       const targetContext = new RuntimeTargetContext();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ENEMY_RESISTANCE_ATTRIBUTES } from '../../../core/combat/damage/playerActiveDamageInput';
+import { DAMAGE_RESISTANCE_ATTRIBUTES } from '../../../core/combat/damage/damageResistance';
 import '../library/armoryDialog.css';
 import '../library/armoryDialogTheme.css';
 import type { EnemyBirthBuffOption } from '../../../../packages/game-data-contract/src/enemies';
@@ -8,10 +8,7 @@ import type { StageEnemyIdentity } from '../../../core/project/schema';
 import { resolveImage } from '../../imageResources';
 import { generatedEnemyStages } from '../../../data/enemies/generated/stages.generated';
 import EnemyStagePicker from './EnemyStagePicker.vue';
-import zhCategories from '../../../i18n/game-locales/zh/enemies.json';
-import enCategories from '../../../i18n/game-locales/en/enemies.json';
-import zhStages from '../../../i18n/game-locales/zh/stages.json';
-import enStages from '../../../i18n/game-locales/en/stages.json';
+import { getStageName, getEnemyGameName } from '../../../data/gameText';
 import type { StageEnemySelection } from '../../../application/editor/enemyEditorCommands';
 import { ElIcon, ElMessageBox } from 'element-plus';
 /**
@@ -52,14 +49,12 @@ import {
 
 const EDITABLE_RESISTANCE_DAMAGE_TYPES = DAMAGE_ELEMENTS;
 const { t, te, locale } = useI18n();
-function formatAttribute(value: number): string {
-  return new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }).format(value);
+const numberFormat = computed(
+  () => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }),
+);
+function formatAttribute(value: number | undefined): string {
+  return value === undefined ? '—' : numberFormat.value.format(value);
 }
-const { t: categoryName } = useI18n({
-  useScope: 'local',
-  messages: { 'zh-CN': { ...zhCategories, ...zhStages }, en: { ...enCategories, ...enStages } },
-});
-
 const TIERS: readonly { value: EnemyTier; color: string }[] = [
   { value: 'leader', color: '#ff4d4f' },
   { value: 'boss', color: '#ffd700' },
@@ -87,34 +82,47 @@ const props = defineProps<{
   enemies: readonly EnemyDefinition[];
   fps: number;
   nameOf: (enemyId: string) => string;
-  labels: {
-    all: string;
-    close: string;
-    confirm: string;
-    custom: string;
-    customDescription: string;
-    unknown: string;
-    clickToChange: string;
-    selectTitle: string;
-    searchPlaceholder: string;
-    level: string;
-    empty: string;
-    editStats: string;
-    editStatsTitle: string;
-    enemyHp: string;
-    defense: string;
-    finisherMultiplier: string;
-    maximumStagger: string;
-    staggerNodes: string;
-    nodeDuration: string;
-    brokenDuration: string;
-    finisherRecovery: string;
-    superArmor: string;
-    resistances: string;
-    resistance: Record<(typeof EDITABLE_RESISTANCE_DAMAGE_TYPES)[number], string>;
-    tier: Record<EnemyTier, string>;
-  };
 }>();
+
+const labels = computed(() => ({
+  all: t('common.all'),
+  close: t('common.close'),
+  confirm: t('common.confirm'),
+  custom: t('resourceMonitor.enemy.custom'),
+  customDescription: t('resourceMonitor.enemy.customDesc'),
+  unknown: t('resourceMonitor.enemy.unknown'),
+  clickToChange: t('resourceMonitor.enemy.clickToChange'),
+  selectTitle: t('resourceMonitor.enemy.dialogTitle'),
+  searchPlaceholder: t('resourceMonitor.enemy.searchPlaceholder'),
+  level: t('resourceMonitor.enemy.level'),
+  empty: t('resourceMonitor.enemy.empty'),
+  editStats: t('resourceMonitor.enemy.editStats'),
+  editStatsTitle: t('resourceMonitor.enemy.editStatsTitle'),
+  enemyHp: t('resourceMonitor.labels.enemyHp'),
+  defense: t('statDetail.defense'),
+  finisherMultiplier: `${t('skillType.execution')}${t('hitDetail.multipliers')}`,
+  maximumStagger: t('resourceMonitor.labels.maxStagger'),
+  staggerNodes: t('resourceMonitor.labels.staggerNodes'),
+  nodeDuration: t('resourceMonitor.labels.nodeDuration'),
+  brokenDuration: t('resourceMonitor.labels.breakDuration'),
+  finisherRecovery: t('resourceMonitor.labels.executionRecovery'),
+  superArmor: t('resourceMonitor.labels.superArmor'),
+  resistances: t('resourceMonitor.labels.resistanceTitle'),
+  resistance: {
+    physical: t('resourceMonitor.resistance.physical'),
+    heat: t('resourceMonitor.resistance.heat'),
+    cryo: t('resourceMonitor.resistance.cryo'),
+    electric: t('resourceMonitor.resistance.electric'),
+    nature: t('resourceMonitor.resistance.nature'),
+  },
+  tier: {
+    normal: t('enemyTier.normal'),
+    advanced: t('enemyTier.advanced'),
+    elite: t('enemyTier.elite'),
+    boss: t('enemyTier.boss'),
+    leader: t('enemyTier.leader'),
+  },
+}));
 
 const emit = defineEmits<{
   selectDefinition: [enemyId: string, level: number, stage?: StageEnemyIdentity];
@@ -169,8 +177,8 @@ const sourceStage = computed(() =>
 const sourceStageName = computed(() => {
   const stage = sourceStage.value;
   if (!stage) return '';
-  const name = categoryName(stage.nameKey);
-  const difficulty = categoryName(stage.difficultyNameKey);
+  const name = getStageName(stage.nameKey, locale.value);
+  const difficulty = getStageName(stage.difficultyNameKey, locale.value);
   return difficulty && difficulty !== name ? `${name} · ${difficulty}` : name;
 });
 const spawnDefinition = computed(() =>
@@ -179,20 +187,6 @@ const spawnDefinition = computed(() =>
 const birthOptions = computed(() =>
   enemyBirthOptions(birthDefinition.value, spawnDefinition.value),
 );
-const resolvedValues = computed(() => {
-  const attributes = props.buildAttributes;
-  if (!attributes) throw new Error('missing enemy build attributes');
-  return {
-    hp: attributes.MaxHp!,
-    stagger: { ...props.enemy.editable.stagger, maximum: attributes.MaxPoise! },
-    resistances: Object.fromEntries(
-      Object.entries(ENEMY_RESISTANCE_ATTRIBUTES).map(([element, key]) => [
-        element,
-        attributes[key]!,
-      ]),
-    ),
-  };
-});
 function toggleBirthBuff(key: string, enabled: boolean) {
   enabledBirthBuffs.value = enabled
     ? [...new Set([...enabledBirthBuffs.value, key])]
@@ -207,12 +201,12 @@ function birthName(buff: EnemyBirthBuffOption): string {
   if (summary) return summary;
   if (buff.nameKey) return t(buff.nameKey, buff.nameParams ?? {});
   const fields: Partial<Record<string, string>> = {
-    MaxHp: props.labels.enemyHp,
-    Def: props.labels.defense,
-    MaxPoise: props.labels.maximumStagger,
-    PoiseRecTime: props.labels.brokenDuration,
-    BreakingAttackDamageTakenScalar: props.labels.finisherMultiplier,
-    PoiseRecTimeScalar: props.labels.brokenDuration,
+    MaxHp: labels.value.enemyHp,
+    Def: labels.value.defense,
+    MaxPoise: labels.value.maximumStagger,
+    PoiseRecTime: labels.value.brokenDuration,
+    BreakingAttackDamageTakenScalar: labels.value.finisherMultiplier,
+    PoiseRecTimeScalar: labels.value.brokenDuration,
   };
   return buff.supported
     ? [
@@ -224,17 +218,17 @@ function birthName(buff: EnemyBirthBuffOption): string {
 }
 const activeName = computed(() =>
   props.enemy.source.kind === 'custom'
-    ? props.labels.custom
+    ? labels.value.custom
     : props.enemy.source.kind === 'stage'
       ? props.nameOf(props.enemy.source.enemyId.replaceAll('_', '-'))
       : props.definition === null
-        ? props.labels.unknown
+        ? labels.value.unknown
         : props.nameOf(props.definition.id),
 );
 const resistanceSummary = computed(() =>
   EDITABLE_RESISTANCE_DAMAGE_TYPES.map(type => ({
     type,
-    value: resolvedValues.value.resistances[type] ?? 0,
+    value: props.buildAttributes?.[DAMAGE_RESISTANCE_ATTRIBUTES[type].resistance],
     color: elementColors[type] ?? '#aaaaaa',
   })),
 );
@@ -385,18 +379,18 @@ function removeKnotThreshold(index: number): void {
       </span>
     </EaButton>
 
-    <div class="stats-summary">
+    <div class="stats-summary" :aria-busy="!buildAttributes">
       <div class="summary-row">
         <span class="summary-label">{{ labels.enemyHp }}</span
-        ><span class="summary-value">{{ formatAttribute(resolvedValues.hp) }}</span>
+        ><span class="summary-value">{{ formatAttribute(buildAttributes?.MaxHp) }}</span>
       </div>
       <div class="summary-row">
         <span class="summary-label">{{ labels.maximumStagger }}</span
-        ><span class="summary-value">{{ formatAttribute(resolvedValues.stagger.maximum) }}</span>
+        ><span class="summary-value">{{ formatAttribute(buildAttributes?.MaxPoise) }}</span>
       </div>
       <div class="summary-row">
         <span class="summary-label">{{ labels.staggerNodes }}</span
-        ><span class="summary-value">{{ resolvedValues.stagger.knotThresholds.length }}</span>
+        ><span class="summary-value">{{ enemy.editable.stagger.knotThresholds.length }}</span>
       </div>
       <div class="summary-row summary-row--resistance">
         <span class="summary-label">{{ labels.resistances }}</span>
@@ -522,7 +516,7 @@ function removeKnotThreshold(index: number): void {
                 accent="var(--ea-gold)"
                 @click="categoryFilter = category"
               >
-                {{ categoryName(`${category}.name`) }}
+                {{ getEnemyGameName(category, locale) }}
               </EaFilterChip>
             </div>
             <div class="tier-filters">
@@ -576,7 +570,7 @@ function removeKnotThreshold(index: number): void {
                 {{
                   group.category === CATEGORY_UNCATEGORIZED
                     ? t('common.uncategorized')
-                    : categoryName(`${group.category}.name`)
+                    : getEnemyGameName(group.category, locale)
                 }}
                 <span>({{ group.enemies.length }})</span>
               </div>

@@ -7,7 +7,8 @@ import type {
 } from '../../core/project/schema';
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
 import { resolveScenarioBuilds } from '../../core/compiler/resolveScenarioBuilds';
-import { resolveOperatorMaxUltimateEnergy } from '../../core/compiler/resolveScenarioResourceRules';
+import { reconcileBuildEnergy } from './initialUltimateEnergy';
+import { sameDocumentValue } from './sameDocumentValue';
 
 export interface OperatorBuildPreset {
   id: string;
@@ -15,11 +16,14 @@ export interface OperatorBuildPreset {
   build: Pick<TrackDocument, 'weapon' | 'gears'> & { operator: OperatorInstanceDocument };
 }
 
+/** 预设按浏览器实际保存的 JSON 内容处理，含响应式对象和省略的可选字段。 */
+function copyBuild(build: OperatorBuildPreset['build']): OperatorBuildPreset['build'] {
+  return JSON.parse(JSON.stringify(build));
+}
+
 export function captureOperatorBuild(track: TrackDocument): OperatorBuildPreset['build'] {
   if (!track.operator) throw new Error('No operator selected');
-  return JSON.parse(
-    JSON.stringify({ operator: track.operator, weapon: track.weapon, gears: track.gears }),
-  );
+  return copyBuild({ operator: track.operator, weapon: track.weapon, gears: track.gears });
 }
 
 /** 整套替换构筑；复制输入保证预设、当前方案和撤销快照互不影响。 */
@@ -34,26 +38,20 @@ export function applyOperatorBuildPreset(
     throw new Error('Preset operator does not match the selected track');
   }
   if (scenario.inheritance !== undefined) throw new Error('Inherited configuration is read-only');
-  const build: OperatorBuildPreset['build'] = JSON.parse(JSON.stringify(preset.build));
+  const build = copyBuild(preset.build);
   const definition = gameData.getOperator(build.operator.operatorSlug);
   if (!definition) throw new Error(`Missing operator: ${build.operator.operatorSlug}`);
-  const maximum =
-    track.initialState.maxUltimateEnergyOverride ??
-    resolveOperatorMaxUltimateEnergy(definition, build.operator);
   const tracks = [...scenario.tracks] as ScenarioDocument['tracks'];
-  tracks[trackIndex] = {
-    ...track,
-    operator: build.operator,
-    weapon: build.weapon,
-    gears: build.gears,
-    initialState: {
-      ...track.initialState,
-      ultimateEnergy:
-        maximum === undefined
-          ? track.initialState.ultimateEnergy
-          : Math.min(track.initialState.ultimateEnergy, maximum),
+  tracks[trackIndex] = reconcileBuildEnergy(
+    scenario,
+    {
+      ...track,
+      operator: build.operator,
+      weapon: build.weapon,
+      gears: build.gears,
     },
-  };
+    definition,
+  );
   const result = { ...scenario, tracks };
   // 复用正式构筑解析，缺失资源或不兼容装备不能部分应用。
   resolveScenarioBuilds(result, gameData);
@@ -65,15 +63,7 @@ export function sameOperatorBuild(
   a: OperatorBuildPreset['build'],
   b: OperatorBuildPreset['build'],
 ): boolean {
-  const normalize = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(normalize);
-    if (value !== null && typeof value === 'object')
-      return Object.fromEntries(
-        Object.entries(value)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([key, item]) => [key, normalize(item)]),
-      );
-    return value;
-  };
-  return JSON.stringify(normalize(a)) === JSON.stringify(normalize(b));
+  if (a === b) return true;
+  if (a.operator.operatorSlug !== b.operator.operatorSlug) return false;
+  return sameDocumentValue(copyBuild(a), copyBuild(b));
 }

@@ -10,7 +10,7 @@ import type {
 } from '../../../core/project/schema';
 import type { TrackGearSlot } from '../interaction/timelineDocumentCommands';
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
-import { resolveOperatorMaxUltimateEnergy } from '../../../core/compiler/resolveScenarioResourceRules';
+import { reconcileBuildEnergy } from '../../../application/editor/initialUltimateEnergy';
 
 export type OperatorInstanceChanges = Partial<
   Pick<
@@ -69,17 +69,7 @@ export function updateTrackOperatorInstance(
     ...(changes.talentStates === undefined ? {} : { talentStates: { ...changes.talentStates } }),
   };
   const tracks = [...scenario.tracks] as ScenarioDocument['tracks'];
-  const maximum =
-    track.initialState.maxUltimateEnergyOverride ??
-    (definition === undefined ? undefined : resolveOperatorMaxUltimateEnergy(definition, updated));
-  tracks[trackIndex] = {
-    ...track,
-    operator: updated,
-    initialState:
-      maximum !== undefined && track.initialState.ultimateEnergy > maximum
-        ? { ...track.initialState, ultimateEnergy: maximum }
-        : track.initialState,
-  };
+  tracks[trackIndex] = reconcileBuildEnergy(scenario, { ...track, operator: updated }, definition);
   return { ...scenario, tracks };
 }
 

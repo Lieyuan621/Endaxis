@@ -1,21 +1,16 @@
+import { matchesGameplayTag } from '../../core/combat/tags/gameplayTags';
 import { describe, expect, it } from 'vitest';
-import {
-  gameplayTagRegistry,
-  parseGameplayTagReference,
-  requireGameplayTag,
-} from './gameplayTagCatalog';
+import { parseGameplayTagReference, requireGameplayTag } from './gameplayTagCatalog';
 
 describe('可读 GameplayTag 目录', () => {
   it('子路径匹配父标签，但不能误匹配同名前缀', () => {
     expect(
-      gameplayTagRegistry.matches(
+      matchesGameplayTag(
         requireGameplayTag('Status/Immobilized/Frozen'),
         requireGameplayTag('Status/Immobilized'),
       ),
     ).toBe(true);
-    expect(gameplayTagRegistry.matches('Status/ImmobilizedOther', 'Status/Immobilized')).toBe(
-      false,
-    );
+    expect(matchesGameplayTag('Status/ImmobilizedOther', 'Status/Immobilized')).toBe(false);
   });
   it('编辑器支持可读自定义路径，拒绝数字串和占位符', () => {
     expect(parseGameplayTagReference('TimeDilation/Layer/Entity/HitStop')).toBe(

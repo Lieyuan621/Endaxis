@@ -1,12 +1,6 @@
 /** Buff 寿命推进与 MarkFinish 的无状态算法，保留同步动作和状态赋值的原有顺序。 */
 import type { BuffFinishReason } from '../state/foundationState';
-import { type BuffReference } from '../state/foundationState';
-import type {
-  BuffChildrenState,
-  BuffLifecycleState,
-  BuffTriggerState,
-} from '../state/instanceState';
-import { buffReferenceKey } from './buffReference';
+import type { BuffLifecycleState, BuffTriggerState } from '../state/instanceState';
 
 export function refreshBuffDuration(state: BuffLifecycleState, incoming: number | null): void {
   if (state.remainingDuration === null || incoming === null) state.remainingDuration = null;
@@ -109,8 +103,8 @@ export function tickBuffLifecycle(
 ): void {
   if (state.finished) return;
   if (!Number.isFinite(delta)) throw new TypeError('buff delta time must be finite');
-  if (state.timePaused) return;
-  const elapsed = Math.max(0, delta);
+  // PauseBuffTime 仍驱动启用中的动作，只把本次时间增量置零。
+  const elapsed = state.timePaused ? 0 : Math.max(0, delta);
   state.passedTime += elapsed;
   if (state.enabled) {
     host.trigger?.(elapsed);
@@ -135,20 +129,6 @@ export function tickBuffLifecycle(
   if (state.remainingDuration === null) return;
   state.remainingDuration -= elapsed;
   if (state.remainingDuration <= 0.00001) host.finishLifetime();
-}
-
-/** 父子关系算法。结束时沿用实时遍历，结束回调中新添的子实例也在本轮处理。 */
-
-export function attachBuffChild(state: BuffChildrenState, reference: BuffReference): void {
-  state.members.set(buffReferenceKey(reference), reference);
-}
-
-export function finishBuffChildren(
-  state: BuffChildrenState,
-  finish: (reference: BuffReference) => void,
-): void {
-  for (const reference of state.members.values()) finish(reference);
-  state.members.clear();
 }
 
 /**

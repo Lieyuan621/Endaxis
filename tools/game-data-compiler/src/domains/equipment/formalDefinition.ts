@@ -1,4 +1,4 @@
-import { imageRefFromPath } from '../../compiler/publication/imageResources.ts';
+import { imageRefFromPath } from '../../../../../src/core/game-data/imageCatalog.ts';
 import type {
   GearDefinition,
   GearSlotType,

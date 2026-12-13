@@ -83,9 +83,10 @@ describe('mixed timeline objects', () => {
     ];
     const items = collectTimelineItems(scenario);
     const pickup = items.get(key('pickup', 'same'))!;
-    const moved = pickup.move(scenario, 30);
+    const plan = planTimelineItemMove(items, new Set([pickup.key]))!;
+    const moved = moveTimelineItems(scenario, plan, 10).scenario;
     expect(moved.markers.map(marker => marker.frame)).toEqual([20, 30]);
-    expect(pickup.remove(moved).markers).toEqual([scenario.markers[0]]);
+    expect(removeTimelineItems(moved, [pickup]).markers).toEqual([scenario.markers[0]]);
   });
   it('keeps dragged inputs out of a collapsed preparation area and allows them when expanded', () => {
     const scenario = fixture();

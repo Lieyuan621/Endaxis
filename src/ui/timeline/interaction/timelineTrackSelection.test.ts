@@ -1,25 +1,11 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { TrackDocument } from '../../../core/project/schema';
 import { findAdjacentOccupiedTrack } from './timelineTrackSelection';
 
 function occupiedTrack(trackId: string): TrackDocument {
-  return {
-    id: trackId,
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: {},
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  return createTestTrack(trackId, 'perlica', { operator: { skillLevels: {} } });
 }
 
 describe('findAdjacentOccupiedTrack', () => {

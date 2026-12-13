@@ -1,9 +1,7 @@
-import type { CompiledCondition } from '../../compiler/compiledGraphData';
-import type {
-  ResolvedCombatOperationStep,
-  ResolvedCombatStepForKind,
-} from '../../compiler/combatProgram';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { OperationStepData } from '../state/actionState';
+import { requireOperationState } from '../actions/operationStepData';
+import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
+import type { CombatOperationContext } from '../skills/skillRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 type Parameters = ResolvedCombatStepForKind<'startTyphoeaArchery'>['parameters'];
@@ -12,9 +10,8 @@ export interface TyphoeaArcheryRegistrationRequest extends Omit<Parameters, 'tar
 }
 
 /** 注册句柄随每次动作调用恢复；不会通过重新执行动作来重建瞄准系统。 */
-export class TyphoeaArcheryOperationExecutor implements CombatOperationExecutor {
+export class TyphoeaArcheryOperationExecutor {
   constructor(
-    readonly delegate: CombatOperationExecutor,
     readonly register: (
       request: TyphoeaArcheryRegistrationRequest,
       context: CombatOperationContext,
@@ -22,11 +19,13 @@ export class TyphoeaArcheryOperationExecutor implements CombatOperationExecutor 
     readonly unregister: (id: number) => void,
   ) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
-    if (step.kind !== 'startTyphoeaArchery') return this.delegate.execute(step, context);
+  execute(
+    step: OperationFor<'archery'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): boolean {
     if (!context) throw new Error('archery registration requires an action context');
-    const state = context.actionRegistrationState;
-    if (!state) throw new Error('archery registration requires activation state');
+    const state = requireOperationState(data, step.kind);
     if (state.registrationIds.length > 0) return true;
     const targetCount = resolveActionValueOperand(step.parameters.targetCount, context.blackboard);
     if (!Number.isSafeInteger(targetCount) || targetCount < 0)
@@ -36,18 +35,13 @@ export class TyphoeaArcheryOperationExecutor implements CombatOperationExecutor 
     return true;
   }
 
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind !== 'startTyphoeaArchery') {
-      this.delegate.end?.(step, context);
-      return;
-    }
-    const state = context?.actionRegistrationState;
-    if (!state) throw new Error('archery registration requires activation state');
+  end(
+    step: OperationFor<'archery'>,
+    _context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): void {
+    const state = requireOperationState(data, step.kind);
     const ids = state.registrationIds.splice(0);
     for (const id of ids) this.unregister(id);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return this.delegate.evaluate(condition, context);
   }
 }

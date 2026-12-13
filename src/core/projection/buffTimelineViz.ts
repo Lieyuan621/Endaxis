@@ -105,8 +105,8 @@ export interface PositionedDisplayBuffTimelineSegment extends DisplayBuffTimelin
 
 interface BuffInstanceRun {
   readonly startFrame: number;
-  readonly endFrame: number;
-  readonly segments: readonly BuffTimelineSegment[];
+  endFrame: number;
+  readonly segments: BuffTimelineSegment[];
 }
 
 function buildContinuousInstanceRuns(
@@ -121,22 +121,15 @@ function buildContinuousInstanceRuns(
 
   const runs: BuffInstanceRun[] = [];
   for (const values of byInstance.values()) {
-    const sorted = [...values].sort((a, b) => a.startFrame - b.startFrame);
-    let current: BuffTimelineSegment[] = [];
-    let endFrame = -1;
-    const flush = () => {
-      if (current.length === 0) return;
-      runs.push({ startFrame: current[0]!.startFrame, endFrame, segments: current });
-    };
-    for (const segment of sorted) {
-      if (current.length > 0 && segment.startFrame > endFrame) {
-        flush();
-        current = [];
+    let current: BuffInstanceRun | undefined;
+    for (const segment of values.sort((a, b) => a.startFrame - b.startFrame)) {
+      if (!current || segment.startFrame > current.endFrame) {
+        current = { startFrame: segment.startFrame, endFrame: segment.endFrame, segments: [] };
+        runs.push(current);
       }
-      current.push(segment);
-      endFrame = Math.max(endFrame, segment.endFrame);
+      current.segments.push(segment);
+      current.endFrame = Math.max(current.endFrame, segment.endFrame);
     }
-    flush();
   }
   return runs.sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame);
 }
@@ -151,7 +144,7 @@ export function mergeOverlappingBuffTimelineSegments(
 ): readonly DisplayBuffTimelineSegment[] {
   const groups = new Map<string, BuffTimelineSegment[]>();
   for (const segment of segments) {
-    const key = `${segment.targetId}\u0000${segment.buffId}`;
+    const key = `${segment.targetId.length}:${segment.targetId}${segment.buffId}`;
     const values = groups.get(key) ?? [];
     values.push(segment);
     groups.set(key, values);
@@ -159,57 +152,35 @@ export function mergeOverlappingBuffTimelineSegments(
 
   const result: DisplayBuffTimelineSegment[] = [];
   for (const values of groups.values()) {
-    const components: BuffInstanceRun[][] = [];
-    for (const run of buildContinuousInstanceRuns(values)) {
-      const current = components.at(-1);
-      const componentEnd =
-        current === undefined ? -1 : Math.max(...current.map(item => item.endFrame));
-      if (current === undefined || run.startFrame >= componentEnd) components.push([run]);
-      else current.push(run);
+    if (values.length === 1) {
+      appendInstance(result, values);
+      continue;
     }
-
-    for (const component of components) {
-      const componentSegments = component.flatMap(run => run.segments);
-      if (component.length === 1) {
-        // 同帧连续改值只画最后的状态；中间事实仍保留在详情窗口，不能产生重叠旧图标。
-        const superseded = componentSegments.filter(
-          segment => segment.startFrame === segment.endFrame,
-        );
-        result.push(
-          ...componentSegments
-            .filter(
-              segment => segment.enabled && segment.layers > 0 && !superseded.includes(segment),
-            )
-            .map(segment => ({
-              ...segment,
-              members: [segment],
-              windows: [
-                segment,
-                ...componentSegments.filter(
-                  previous =>
-                    previous !== segment &&
-                    (!previous.enabled ||
-                      (superseded.includes(previous) &&
-                        previous.startFrame === segment.startFrame)),
-                ),
-              ],
-            })),
-        );
+    const runs = buildContinuousInstanceRuns(values);
+    for (let i = 0; i < runs.length;) {
+      const start = i;
+      const first = runs[i++]!;
+      let end = first.endFrame;
+      while (i < runs.length && runs[i]!.startFrame < end) end = Math.max(end, runs[i++]!.endFrame);
+      if (i === start + 1) {
+        appendInstance(result, first.segments);
         continue;
       }
-      const boundaries = [
-        ...new Set(componentSegments.flatMap(s => [s.startFrame, s.endFrame])),
-      ].sort((a, b) => a - b);
-      for (let index = 0; index < boundaries.length - 1; index++) {
-        const startFrame = boundaries[index]!;
-        const endFrame = boundaries[index + 1]!;
-        if (endFrame <= startFrame) continue;
-        const members = componentSegments.filter(
-          segment =>
-            segment.enabled && segment.startFrame <= startFrame && segment.endFrame >= endFrame,
-        );
+      const componentSegments = runs.slice(start, i).flatMap(run => run.segments);
+      const events = buffBoundaries(componentSegments);
+      const active = new Set<number>();
+      for (let index = 0; index < events.length - 1; index++) {
+        const left = events[index]!,
+          right = events[index + 1]!;
+        for (const offset of left.removed) active.delete(offset);
+        for (const offset of left.added) active.add(offset);
+        if (!active.size) continue;
+        // 修正器、详情和代表图标都沿用实例顺序，不能按最近一次叠层的先后排列。
+        const members = Array.from(active)
+          .sort((a, b) => a - b)
+          .map(offset => componentSegments[offset]!);
         const layers = members.reduce((sum, segment) => sum + segment.layers, 0);
-        if (layers <= 0 || members.length === 0) continue;
+        if (layers <= 0) continue;
         const representative = members.at(-1)!;
         const {
           simpleModifierAttribute: _attribute,
@@ -221,8 +192,6 @@ export function mergeOverlappingBuffTimelineSegments(
           ...presentation
         } = representative;
         const modifier = unambiguousModifierFact(members);
-        const startSequences = boundarySequences(componentSegments, startFrame);
-        const endSequences = boundarySequences(componentSegments, endFrame);
         result.push({
           ...presentation,
           attributeEffects: members.flatMap(member => member.attributeEffects ?? []),
@@ -232,11 +201,11 @@ export function mergeOverlappingBuffTimelineSegments(
             ? { displayCount: layers }
             : {}),
           enhanceCount: members.reduce((sum, member) => sum + member.enhanceCount, 0),
-          startFrame,
-          ...(startSequences.length === 0 ? {} : { startSequence: Math.max(...startSequences) }),
-          endFrame,
-          ...(endSequences.length === 0 ? {} : { endSequence: Math.min(...endSequences) }),
-          durationEndFrame: endFrame,
+          startFrame: left.frame,
+          ...(left.lastSequence === undefined ? {} : { startSequence: left.lastSequence }),
+          endFrame: right.frame,
+          ...(right.firstSequence === undefined ? {} : { endSequence: right.firstSequence }),
+          durationEndFrame: right.frame,
           layers,
           members,
           windows: componentSegments,
@@ -265,21 +234,68 @@ export function mergeOverlappingBuffTimelineSegments(
       },
     ];
   });
-  return displayed.sort(
-    (left, right) => left.startFrame - right.startFrame || left.instanceId - right.instanceId,
-  );
+  return displayed.sort(byStart);
 }
 
-/** 合并阶段开始于同帧最后一次状态变化；结束于该帧第一次切段。 */
-function boundarySequences(segments: readonly BuffTimelineSegment[], frame: number): number[] {
-  return segments.flatMap(segment => [
-    ...(segment.startFrame === frame && segment.startSequence !== undefined
-      ? [segment.startSequence]
-      : []),
-    ...(segment.endFrame === frame && segment.endSequence !== undefined
-      ? [segment.endSequence]
-      : []),
-  ]);
+/** 同帧改值后的末段负责展示，禁用和瞬时的中间状态仅供查看历史。 */
+function appendInstance(
+  result: DisplayBuffTimelineSegment[],
+  segments: readonly BuffTimelineSegment[],
+) {
+  if (segments.length === 1) {
+    const segment = segments[0]!;
+    if (segment.enabled && segment.layers > 0 && segment.startFrame !== segment.endFrame)
+      result.push({ ...segment, members: [segment], windows: [segment] });
+    return;
+  }
+  const disabled = segments.filter(s => !s.enabled);
+  for (let i = 0; i < segments.length;) {
+    const start = i;
+    const frame = segments[start]!.startFrame;
+    while (i < segments.length && segments[i]!.startFrame === frame) i++;
+    const group = segments.slice(start, i);
+    const visible = group.filter(s => s.enabled && s.layers > 0 && s.endFrame !== frame);
+    if (!visible.length) continue;
+    const previous = disabled.filter(s => s.startFrame < frame);
+    for (const s of group) if (!s.enabled || s.endFrame === frame) previous.push(s);
+    for (const s of disabled) if (s.startFrame > frame) previous.push(s);
+    for (const segment of visible)
+      result.push({ ...segment, members: [segment], windows: [segment, ...previous] });
+  }
+}
+
+interface BuffBoundary {
+  frame: number;
+  added: number[];
+  removed: number[];
+  firstSequence?: number;
+  lastSequence?: number;
+}
+
+/** 合并段按帧拆分。同一帧最早的变化结束前段，最后的变化开启后段。 */
+function buffBoundaries(segments: readonly BuffTimelineSegment[]) {
+  const events = new Map<number, BuffBoundary>();
+  function at(frame: number, sequence?: number) {
+    let event = events.get(frame);
+    if (!event) {
+      event = { frame, added: [], removed: [] };
+      events.set(frame, event);
+    }
+    if (sequence !== undefined) {
+      event.firstSequence = Math.min(event.firstSequence ?? sequence, sequence);
+      event.lastSequence = Math.max(event.lastSequence ?? sequence, sequence);
+    }
+    return event;
+  }
+  segments.forEach((s, index) => {
+    const start = at(s.startFrame, s.startSequence);
+    const end = at(s.endFrame, s.endSequence);
+    if (s.enabled && s.startFrame < s.endFrame) {
+      start.added.push(index);
+      end.removed.push(index);
+    }
+  });
+  return Array.from(events.values()).sort((a, b) => a.frame - b.frame);
 }
 
 /** 原生修正槽可以非加算；摘要只保留各生效实例完全一致的事实，不推测合并公式。 */
@@ -333,35 +349,35 @@ export function findBuffTimelineSegmentForDamage<T extends BuffTimelineSegment>(
       candidate.startSequence === undefined ||
       candidate.startSequence <= entry.sequence ||
       isInitialStart(candidate));
-  return segments
-    .filter(segment => {
-      if (segment.startFrame > entry.frame || segment.endFrame < entry.frame) return false;
-      const candidates =
-        'members' in segment && Array.isArray(segment.members)
-          ? (segment.members as readonly BuffTimelineSegment[])
-          : [segment];
-      if (
-        segment.startFrame === entry.frame &&
-        segment.startSequence !== undefined &&
-        segment.startSequence > entry.sequence
-      )
-        return [
-          ...candidates,
-          ...('windows' in segment && Array.isArray(segment.windows)
-            ? (segment.windows as readonly BuffTimelineSegment[])
-            : []),
-        ].some(candidate => matchesInstance(candidate) && isInitialStart(candidate));
-      if (candidates.some(matchesInstance)) return true;
-      // 同帧终结伤害的来源可能已从最终生效成员中移除，仍可用原始窗口追溯。
-      return (
-        'windows' in segment &&
-        Array.isArray(segment.windows) &&
-        (segment.windows as readonly BuffTimelineSegment[]).some(matchesInstance)
-      );
-    })
-    .sort(
-      (a, b) => b.startFrame - a.startFrame || (b.startSequence ?? -1) - (a.startSequence ?? -1),
-    )[0];
+  const matchesInitialStart = (candidate: BuffTimelineSegment) =>
+    matchesInstance(candidate) && isInitialStart(candidate);
+  let best: T | undefined;
+  for (const segment of segments) {
+    if (segment.startFrame > entry.frame || segment.endFrame < entry.frame) continue;
+    const matches =
+      segment.startFrame === entry.frame && (segment.startSequence ?? -1) > entry.sequence
+        ? matchesInitialStart
+        : matchesInstance;
+    const member =
+      'members' in segment && Array.isArray(segment.members)
+        ? segment.members.some(matches)
+        : matches(segment);
+    // 同帧终结伤害的来源可能已从最终生效成员中移除，仍可用原始窗口追溯。
+    if (
+      !member &&
+      !('windows' in segment && Array.isArray(segment.windows) && segment.windows.some(matches))
+    )
+      continue;
+    if (
+      !best ||
+      segment.startFrame > best.startFrame ||
+      (segment.startFrame === best.startFrame &&
+        (segment.startSequence ?? -1) > (best.startSequence ?? -1))
+    ) {
+      best = segment;
+    }
+  }
+  return best;
 }
 
 function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
@@ -414,18 +430,6 @@ function optionalString(
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-function optionalBoolean(
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): boolean | undefined {
-  const value = data[key];
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-function instanceKey(targetId: string, buffId: string, instanceId: number): string {
-  return `${targetId}\u0000${buffId}\u0000${instanceId}`;
-}
-
 interface SimpleModifierFact {
   readonly simpleModifierAttribute: string;
   readonly simpleModifierSlot: string;
@@ -450,7 +454,7 @@ function sourceFrameKey(entry: CombatReceiptEntry): string | undefined {
   const sourceActionId = optionalString(entry.data, 'sourceActionId');
   return sourceActionId === undefined
     ? undefined
-    : `${entry.targetId}\u0000${sourceActionId}\u0000${entry.frame}`;
+    : `${entry.targetId.length}:${entry.targetId}${sourceActionId}\u0000${entry.frame}`;
 }
 
 /**
@@ -459,47 +463,72 @@ function sourceFrameKey(entry: CombatReceiptEntry): string | undefined {
  */
 interface InheritedModifierFact {
   readonly fact: SimpleModifierFact;
-  readonly sourceInstances: ReadonlySet<string>;
+  readonly sourceInstances: Set<string>;
 }
 
 function buffOwnerInstanceKey(ownerId: string, instanceId: number): string {
   return `${ownerId}\u0000${instanceId}`;
 }
 
-function collectUnambiguousModifierFacts(
-  entries: readonly CombatReceiptEntry[],
-): ReadonlyMap<string, InheritedModifierFact> {
-  const candidates = new Map<
-    string,
-    Map<string, { fact: SimpleModifierFact; sourceInstances: Set<string> }>
-  >();
+function collectBuffFacts(entries: readonly CombatReceiptEntry[], includeTimeline: boolean) {
+  const changes: CombatReceiptEntry[] = [];
+  const parents = new Map<string, string>();
+  const hidden = new Set<string>();
+  const iconEnds = new Map<string, number>();
+  // null 表示同一来源同一帧存在多种修正，之后再遇到同值也不能恢复单一归属。
+  const modifiers = new Map<string, InheritedModifierFact | null>();
   for (const entry of entries) {
-    if (entry.event !== 'BuffApplied' || entry.data === undefined) continue;
-    const key = sourceFrameKey(entry);
+    if (entry.event === 'AbilityEntityFinished' || entry.event === 'TimedMarkerFinished') {
+      if (entry.targetId !== undefined) iconEnds.set(entry.targetId, entry.frame);
+      continue;
+    }
+    if (!entry.event.startsWith('Buff')) continue;
+    changes.push(entry);
+    if (entry.event !== 'BuffApplied' || !entry.data) continue;
+    if (includeTimeline && entry.targetId) {
+      const instanceId = optionalNumber(entry.data, 'instanceId');
+      if (instanceId !== undefined) {
+        const key = buffOwnerInstanceKey(entry.targetId, instanceId);
+        if (!isVisibleBuff(entry.data)) hidden.add(key);
+        if (entry.producedBy?.kind === 'buff')
+          parents.set(
+            key,
+            buffOwnerInstanceKey(entry.producedBy.ownerId, entry.producedBy.instanceId),
+          );
+      }
+    }
     const fact = simpleModifierFact(entry.data);
-    if (key === undefined || fact === undefined) continue;
-    const identity = `${fact.simpleModifierAttribute}\u0000${fact.simpleModifierSlot}\u0000${fact.simpleModifierValue}`;
-    const values =
-      candidates.get(key) ??
-      new Map<string, { fact: SimpleModifierFact; sourceInstances: Set<string> }>();
-    const candidate = values.get(identity) ?? { fact, sourceInstances: new Set<string>() };
+    if (!fact) continue;
+    const key = sourceFrameKey(entry);
+    if (key === undefined) continue;
+    let previous = modifiers.get(key);
+    if (previous === null) continue;
+    if (previous === undefined) {
+      previous = { fact, sourceInstances: new Set() };
+      modifiers.set(key, previous);
+    } else if (
+      previous.fact.simpleModifierAttribute !== fact.simpleModifierAttribute ||
+      previous.fact.simpleModifierSlot !== fact.simpleModifierSlot ||
+      previous.fact.simpleModifierValue !== fact.simpleModifierValue
+    ) {
+      modifiers.set(key, null);
+      continue;
+    }
     const instanceId = optionalNumber(entry.data, 'instanceId');
     if (entry.targetId !== undefined && instanceId !== undefined)
-      candidate.sourceInstances.add(buffOwnerInstanceKey(entry.targetId, instanceId));
-    values.set(identity, candidate);
-    candidates.set(key, values);
+      previous.sourceInstances.add(buffOwnerInstanceKey(entry.targetId, instanceId));
   }
-  return new Map(
-    [...candidates].flatMap(([key, values]) =>
-      values.size === 1 ? [[key, [...values.values()][0]!] as const] : [],
-    ),
-  );
+  // 隐藏的直接父实例可为子图标提供修正。其余无图标宿主不需要生成窗口。
+  const parentWindows = new Map<string, BuffTimelineSegment[]>();
+  for (const parent of parents.values()) {
+    if (hidden.has(parent)) parentWindows.set(parent, []);
+  }
+  return { changes, modifiers, iconEnds, parents, parentWindows };
 }
 
 function presentationPlacement(
-  data: Readonly<Record<string, CombatReceiptValue>>,
+  sourceActionId: string | undefined,
 ): BuffTimelineSegment['placement'] {
-  const sourceActionId = optionalString(data, 'sourceActionId');
   const equipmentInitialization =
     sourceActionId?.startsWith('upgrade-initialization:weapon-trait:') === true ||
     sourceActionId?.startsWith('upgrade-initialization:gear-trait:') === true ||
@@ -519,54 +548,18 @@ function isVisibleBuff(data: Readonly<Record<string, CombatReceiptValue>>): bool
   );
 }
 
-export function projectBuffTimelineViz(
-  entries: readonly CombatReceiptEntry[],
-  endFrame: number,
+function inheritParentEffects(
+  visible: readonly BuffTimelineSegment[],
+  { parents, parentWindows }: ReturnType<typeof collectBuffFacts>,
 ): readonly BuffTimelineSegment[] {
-  const visible = [
-    ...projectBuffSegments(entries, endFrame, isVisibleBuff),
-    ...projectCountShieldTimeline(entries, endFrame),
-  ];
-  const parents = new Map<string, string>();
-  const hidden = new Set<string>();
-  for (const entry of entries) {
-    if (entry.event !== 'BuffApplied' || !entry.data || !entry.targetId) continue;
-    const instanceId = optionalNumber(entry.data, 'instanceId');
-    if (instanceId === undefined) continue;
-    const key = buffOwnerInstanceKey(entry.targetId, instanceId);
-    if (!isVisibleBuff(entry.data)) hidden.add(key);
-    if (entry.producedBy?.kind === 'buff')
-      parents.set(key, buffOwnerInstanceKey(entry.producedBy.ownerId, entry.producedBy.instanceId));
-  }
-  const needed = new Set(
-    visible.flatMap(segment => {
-      const parent = parents.get(buffOwnerInstanceKey(segment.targetId, segment.instanceId));
-      return parent &&
-        hidden.has(parent) &&
-        !segment.attributeEffects?.length &&
-        !segment.damageEffects?.length
-        ? [parent]
-        : [];
-    }),
-  );
-  if (!needed.size) return visible;
-  const parentWindows = new Map<string, BuffTimelineSegment[]>();
-  for (const segment of projectBuffSegments(entries, endFrame, () => true)) {
-    const key = buffOwnerInstanceKey(segment.targetId, segment.instanceId);
-    if (!needed.has(key)) continue;
-    const windows = parentWindows.get(key) ?? [];
-    windows.push(segment);
-    parentWindows.set(key, windows);
-  }
-  // 展示层经验规则，不是原生保证：无自身修正的图标借用未实际显示图标的直接产生者的修正。
-  // 是否显示取决于显示位置开关，不以是否配置图标资源判断。
-  // producedBy 只证明创建关系，不保证图标代表父效果；因此仅追一层，不按同帧/同来源猜测。
-  // 按父实例的历史窗口取值，禁用或结束后不借用；不改变战斗属性，也不把子层数再次相乘。
+  if (!parentWindows.size) return visible;
+  // 仅用于展示。无自身修正的图标借用隐藏直接父实例在同一时段的修正。
+  // 创建关系只能证明来源，故只追一层，且不再乘以子层数。
   return visible.flatMap(segment => {
     if (segment.attributeEffects?.length || segment.damageEffects?.length || !segment.enabled)
       return [segment];
     const parent = parents.get(buffOwnerInstanceKey(segment.targetId, segment.instanceId));
-    const windows = parent && hidden.has(parent) ? parentWindows.get(parent) : undefined;
+    const windows = parent ? parentWindows.get(parent) : undefined;
     if (!windows?.length || segment.startFrame === segment.endFrame) return [segment];
     const boundaries = [
       ...new Set([
@@ -596,43 +589,77 @@ export function projectBuffTimelineViz(
   });
 }
 
-/** 伤害图标和物理异常仍需内部 Buff 身份，即使它不在轴上显示。 */
+/** 仅显示头顶或队伍栏状态。伤害图标还需要额外的内部 Buff 身份。 */
+export function projectBuffTimelineViz(entries: readonly CombatReceiptEntry[], endFrame: number) {
+  return projectBuffSegments(entries, endFrame, 'timeline').visible;
+}
+
 export function projectBuffIconTimelineMetadata(
   entries: readonly CombatReceiptEntry[],
   endFrame: number,
-): readonly BuffTimelineSegment[] {
-  return projectBuffSegments(
-    entries,
-    endFrame,
-    data =>
-      data.visible !== false &&
-      (data.visible === true || optionalString(data, 'icon') !== undefined),
-  );
+) {
+  return projectBuffSegments(entries, endFrame, 'icons').icons;
+}
+
+/** 同一份回执同时用于技能伤害归属与状态条时，共用实例生命周期和切段边界。 */
+export function projectBuffPresentation(entries: readonly CombatReceiptEntry[], endFrame: number) {
+  return projectBuffSegments(entries, endFrame, 'both');
+}
+
+function closeBuffWindow(
+  active: BuffTimelineSegment,
+  entry: CombatReceiptEntry,
+  endReason: NonNullable<BuffTimelineSegment['endReason']>,
+): BuffTimelineSegment {
+  return {
+    ...active,
+    endFrame: entry.frame,
+    endSequence: entry.sequence,
+    endReason,
+    ...(active.durationEndFrame === undefined
+      ? {}
+      : { durationEndFrame: Math.min(active.durationEndFrame, entry.frame) }),
+  };
+}
+
+type SegmentDraft = { -readonly [K in keyof BuffTimelineSegment]: BuffTimelineSegment[K] };
+
+interface ActiveBuffWindow {
+  segment: BuffTimelineSegment;
+  visible: boolean;
+  icon: boolean;
+  parentWindows?: BuffTimelineSegment[];
+  modifierSource?: string;
+}
+
+function byStart(a: BuffTimelineSegment, b: BuffTimelineSegment): number {
+  return a.startFrame - b.startFrame || a.instanceId - b.instanceId;
 }
 
 function projectBuffSegments(
   entries: readonly CombatReceiptEntry[],
   endFrame: number,
-  include: (data: Readonly<Record<string, CombatReceiptValue>>) => boolean,
-): readonly BuffTimelineSegment[] {
+  view: 'timeline' | 'icons' | 'both',
+): {
+  readonly visible: readonly BuffTimelineSegment[];
+  readonly icons: readonly BuffTimelineSegment[];
+} {
   if (!Number.isInteger(endFrame) || endFrame < 0) {
     throw new RangeError('endFrame must be a non-negative integer');
   }
-  const open = new Map<string, BuffTimelineSegment>();
-  const closed: BuffTimelineSegment[] = [];
-  const inheritedModifierFacts = collectUnambiguousModifierFacts(entries);
-  const modifierSourceByInstance = new Map<string, string>();
-  const iconDurationSourceFinishFrames = new Map<string, number>();
-  for (const entry of entries) {
-    if (
-      (entry.event === 'AbilityEntityFinished' || entry.event === 'TimedMarkerFinished') &&
-      entry.targetId !== undefined
-    ) {
-      iconDurationSourceFinishFrames.set(entry.targetId, entry.frame);
-    }
+  const facts = collectBuffFacts(entries, view !== 'icons');
+  // 同一实例可以有多个展示图标。按实例找状态变化的接收者，收尾时保留各图标的打开顺序。
+  const open = new Set<ActiveBuffWindow>();
+  const byInstance = new Map<string, ActiveBuffWindow[]>();
+  const visible: BuffTimelineSegment[] = [];
+  const icons: BuffTimelineSegment[] = [];
+  function emit(window: ActiveBuffWindow, segment: BuffTimelineSegment) {
+    if (window.visible) visible.push(segment);
+    if (window.icon) icons.push(segment);
+    window.parentWindows?.push(segment);
   }
 
-  for (const entry of entries) {
+  for (const entry of facts.changes) {
     const isApplied = entry.event === 'BuffApplied' || entry.event === 'BuffPresentationStarted';
     const isFinished =
       entry.event === 'BuffFinished' ||
@@ -649,36 +676,24 @@ function projectBuffSegments(
     const data = requireData(entry);
     const buffId = requireString(entry, data, 'buffId');
     const instanceId = requireNumber(entry, data, 'instanceId');
-    const key = instanceKey(entry.targetId, buffId, instanceId);
-
+    const key = buffOwnerInstanceKey(entry.targetId, instanceId);
+    const group = byInstance.get(key);
     if (isEnabledChanged || isStackChanged) {
       const enabled = isEnabledChanged ? requireBoolean(entry, data, 'enabled') : undefined;
       const enhanceCount = isStackChanged ? requireNumber(entry, data, 'layers') : undefined;
       // 只有同一实例的虚拟子图标沿用父状态；真正创建的子 Buff 拥有自己的启用与叠层事实。
       // 首次 Applied 前的启用通知没有旧展示段，后续 Applied 会给出完整状态。
-      for (const [activeKey, active] of open) {
-        if (
-          active.targetId !== entry.targetId ||
-          active.instanceId !== instanceId ||
-          (active.buffId !== buffId && active.parentBuffId !== buffId)
-        )
-          continue;
+      for (const window of group ?? []) {
+        const active = window.segment;
+        if (active.buffId !== buffId && active.parentBuffId !== buffId) continue;
         if (
           (isEnabledChanged && active.enabled === enabled) ||
           (isStackChanged && active.enhanceCount === enhanceCount)
         )
           continue;
         const reason = isEnabledChanged ? 'enabledChanged' : 'stackChanged';
-        closed.push({
-          ...active,
-          endFrame: entry.frame,
-          endSequence: entry.sequence,
-          endReason: reason,
-          ...(active.durationEndFrame === undefined
-            ? {}
-            : { durationEndFrame: Math.min(active.durationEndFrame, entry.frame) }),
-        });
-        open.set(activeKey, {
+        emit(window, closeBuffWindow(active, entry, reason));
+        window.segment = {
           ...active,
           ...(enabled === undefined ? {} : { enabled }),
           ...(enhanceCount === undefined
@@ -687,23 +702,22 @@ function projectBuffSegments(
           startFrame: entry.frame,
           startSequence: entry.sequence,
           startReason: reason,
-        });
+        };
       }
       continue;
     }
 
     if (isModifierChanged) {
       // 子图标沿用真实父实例的属性摘要；不改变层数、来源或生命周期。
-      for (const [activeKey, active] of open) {
+      const fact = simpleModifierFact(data);
+      for (const window of open) {
+        const active = window.segment;
         const isOwnOrPresentation =
           active.targetId === entry.targetId &&
           active.instanceId === instanceId &&
           (active.buffId === buffId || active.parentBuffId === buffId);
-        const isProducedChild =
-          modifierSourceByInstance.get(activeKey) ===
-          buffOwnerInstanceKey(entry.targetId, instanceId);
+        const isProducedChild = window.modifierSource === key;
         if (!isOwnOrPresentation && !isProducedChild) continue;
-        const fact = simpleModifierFact(data);
         if (
           active.simpleModifierAttribute === fact?.simpleModifierAttribute &&
           active.simpleModifierSlot === fact?.simpleModifierSlot &&
@@ -716,22 +730,14 @@ function projectBuffSegments(
               JSON.stringify(entry.buffDamageEffects ?? []))
         )
           continue;
-        closed.push({
-          ...active,
-          endFrame: entry.frame,
-          endSequence: entry.sequence,
-          endReason: 'modifierChanged',
-          ...(active.durationEndFrame === undefined
-            ? {}
-            : { durationEndFrame: Math.min(active.durationEndFrame, entry.frame) }),
-        });
+        emit(window, closeBuffWindow(active, entry, 'modifierChanged'));
         const {
           simpleModifierAttribute: _attribute,
           simpleModifierSlot: _slot,
           simpleModifierValue: _value,
           ...unchanged
         } = active;
-        open.set(activeKey, {
+        window.segment = {
           ...unchanged,
           attributeEffects: isOwnOrPresentation
             ? (entry.buffAttributeEffects ?? [])
@@ -743,21 +749,23 @@ function projectBuffSegments(
           startFrame: entry.frame,
           startSequence: entry.sequence,
           startReason: 'modifierChanged',
-        });
+        };
       }
       continue;
     }
 
+    const window = group?.find(item => item.segment.buffId === buffId);
     if (isFinished) {
-      const active = open.get(key);
-      if (active !== undefined) {
-        open.delete(key);
+      if (group && window) {
+        open.delete(window);
+        if (group.length === 1) byInstance.delete(key);
+        else group.splice(group.indexOf(window), 1);
         const finishReason = optionalString(data, 'reason');
-        closed.push({
-          ...active,
-          endFrame: entry.frame,
-          endSequence: entry.sequence,
-          endReason:
+        emit(
+          window,
+          closeBuffWindow(
+            window.segment,
+            entry,
             entry.event === 'BuffReleased'
               ? 'released'
               : finishReason === 'lifetime' ||
@@ -768,54 +776,43 @@ function projectBuffSegments(
                   finishReason === 'other'
                 ? finishReason
                 : 'other',
-          ...(active.durationEndFrame === undefined
-            ? {}
-            : { durationEndFrame: Math.min(active.durationEndFrame, entry.frame) }),
-        });
+          ),
+        );
       }
       continue;
     }
-    if (
-      !include(data) &&
-      !(
-        entry.event === 'BuffPresentationStarted' &&
-        data.visible !== false &&
-        optionalString(data, 'icon') !== undefined
-      )
-    )
-      continue;
+    const iconId = optionalString(data, 'icon');
+    const hasIcon = data.visible !== false && iconId !== undefined;
+    const child = hasIcon && entry.event === 'BuffPresentationStarted';
+    const show = view !== 'icons' && (child || isVisibleBuff(data));
+    const icon = view !== 'timeline' && (hasIcon || data.visible === true);
+    const parentWindows = facts.parentWindows.get(key);
+    if (!show && !icon && !parentWindows) continue;
     const ownModifierFact = simpleModifierFact(data);
-    const inheritedFact =
-      sourceFrameKey(entry) === undefined
-        ? undefined
-        : inheritedModifierFacts.get(sourceFrameKey(entry)!);
+    const frameKey = ownModifierFact === undefined ? sourceFrameKey(entry) : undefined;
+    const inheritedFact = frameKey === undefined ? undefined : facts.modifiers.get(frameKey);
     const modifierFact = ownModifierFact ?? inheritedFact?.fact;
-    modifierSourceByInstance.delete(key);
+    let modifierSource: string | undefined;
     // 真正创建出的子 Buff 与父 Buff 的实例号不同。只有摘要来自明确的产生者时才跟随其更新，
     // 同帧同来源的旧回退本身不构成父子关系，也不能把相同数值的其他实例误连起来。
-    if (ownModifierFact === undefined && entry.producedBy?.kind === 'buff') {
+    if (inheritedFact && entry.producedBy?.kind === 'buff') {
       const sourceKey = buffOwnerInstanceKey(entry.producedBy.ownerId, entry.producedBy.instanceId);
-      if (inheritedFact?.sourceInstances.has(sourceKey))
-        modifierSourceByInstance.set(key, sourceKey);
+      if (inheritedFact.sourceInstances.has(sourceKey)) modifierSource = sourceKey;
     }
-    const previous = open.get(key);
-    if (previous !== undefined) {
-      closed.push({
-        ...previous,
+    if (window !== undefined) {
+      emit(window, {
+        ...window.segment,
         endFrame: entry.frame,
         endSequence: entry.sequence,
         endReason: 'reapplied',
       });
     }
-    open.set(key, {
-      ...(entry.buffAttributeEffects === undefined
-        ? {}
-        : { attributeEffects: entry.buffAttributeEffects }),
-      ...(entry.buffDamageEffects === undefined ? {} : { damageEffects: entry.buffDamageEffects }),
-      ...(entry.sourceId === undefined ? {} : { sourceId: entry.sourceId }),
-      ...(optionalString(data, 'sourceActionId') === undefined
-        ? {}
-        : { sourceActionId: optionalString(data, 'sourceActionId') }),
+    const enhanceCount = requireNumber(entry, data, 'layers');
+    const displayCount = optionalNumber(data, 'displayCount');
+    const maxStackCount = optionalNumber(data, 'maxStackCount');
+    const durationSource = optionalString(data, 'iconDurationSourceTargetId');
+    const sourceActionId = optionalString(data, 'sourceActionId');
+    const segment: SegmentDraft = {
       targetId: entry.targetId,
       buffId,
       instanceId,
@@ -825,51 +822,58 @@ function projectBuffSegments(
       startReason:
         entry.event === 'BuffPresentationStarted'
           ? 'presentationStarted'
-          : previous === undefined
-            ? 'applied'
-            : 'reapplied',
+          : window
+            ? 'reapplied'
+            : 'applied',
       endReason: 'simulationEnd',
-      ...(optionalString(data, 'stackingType') === undefined
-        ? {}
-        : { stackingType: optionalString(data, 'stackingType') }),
-      ...(optionalString(data, 'parentBuffId') === undefined
-        ? {}
-        : { parentBuffId: optionalString(data, 'parentBuffId') }),
-      ...(optionalString(data, 'iconDurationSourceTargetId') === undefined
-        ? {}
-        : {
-            durationEndFrame:
-              iconDurationSourceFinishFrames.get(
-                optionalString(data, 'iconDurationSourceTargetId')!,
-              ) ?? endFrame,
-          }),
       enabled: requireBoolean(entry, data, 'enabled'),
-      enhanceCount: requireNumber(entry, data, 'layers'),
-      ...(optionalNumber(data, 'maxStackCount') === undefined
-        ? {}
-        : { maxStackCount: optionalNumber(data, 'maxStackCount') }),
-      ...(optionalNumber(data, 'displayCount') === undefined
-        ? {}
-        : { displayCount: optionalNumber(data, 'displayCount') }),
-      layers: optionalNumber(data, 'displayCount') ?? requireNumber(entry, data, 'layers'),
-      ...copyOptionalBoolean(data, 'hasFiniteLifetime'),
-      placement: presentationPlacement(data),
-      ...(modifierFact ?? {}),
-      ...(optionalString(data, 'icon') === undefined ? {} : { icon: optionalString(data, 'icon') }),
-      ...copyOptionalBoolean(data, 'showInHeadBarCommon'),
-      ...copyOptionalBoolean(data, 'showInHeadBarAttached'),
-      ...copyOptionalBoolean(data, 'showInSquadIcon'),
-      ...(optionalString(data, 'iconStyleInSquad') === undefined
-        ? {}
-        : { iconStyleInSquad: optionalString(data, 'iconStyleInSquad') }),
-      ...(optionalString(data, 'abnormalColorType') === undefined
-        ? {}
-        : { abnormalColorType: optionalString(data, 'abnormalColorType') }),
-    });
+      enhanceCount,
+      layers: displayCount ?? enhanceCount,
+      placement: presentationPlacement(sourceActionId),
+    };
+    if (entry.buffAttributeEffects) segment.attributeEffects = entry.buffAttributeEffects;
+    if (entry.buffDamageEffects) segment.damageEffects = entry.buffDamageEffects;
+    if (entry.sourceId !== undefined) segment.sourceId = entry.sourceId;
+    if (sourceActionId !== undefined) segment.sourceActionId = sourceActionId;
+    if (iconId !== undefined) segment.icon = iconId;
+    if (durationSource !== undefined)
+      segment.durationEndFrame = facts.iconEnds.get(durationSource) ?? endFrame;
+    if (maxStackCount !== undefined) segment.maxStackCount = maxStackCount;
+    if (displayCount !== undefined) segment.displayCount = displayCount;
+    if (modifierFact) Object.assign(segment, modifierFact);
+    for (const field of [
+      'stackingType',
+      'parentBuffId',
+      'iconStyleInSquad',
+      'abnormalColorType',
+    ] as const) {
+      const value = optionalString(data, field);
+      if (value !== undefined) segment[field] = value;
+    }
+    for (const field of [
+      'hasFiniteLifetime',
+      'showInHeadBarCommon',
+      'showInHeadBarAttached',
+      'showInSquadIcon',
+    ] as const) {
+      const value = data[field];
+      if (typeof value === 'boolean') segment[field] = value;
+    }
+    const current = { visible: show, icon, parentWindows, modifierSource, segment };
+    if (window) Object.assign(window, current);
+    else {
+      open.add(current);
+      if (group) group.push(current);
+      else byInstance.set(key, [current]);
+    }
   }
-  return [...closed, ...open.values()].sort(
-    (left, right) => left.startFrame - right.startFrame || left.instanceId - right.instanceId,
-  );
+  for (const window of open) emit(window, window.segment);
+  for (const windows of facts.parentWindows.values()) windows.sort(byStart);
+  if (view !== 'icons') {
+    visible.sort(byStart);
+    visible.push(...projectCountShieldTimeline(entries, endFrame));
+  }
+  return { visible: inheritParentEffects(visible, facts), icons: icons.sort(byStart) };
 }
 
 function optionalNumber(
@@ -880,23 +884,24 @@ function optionalNumber(
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function copyOptionalBoolean(
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): Readonly<Record<string, boolean>> {
-  const value = optionalBoolean(data, key);
-  return value === undefined ? {} : { [key]: value };
-}
-
 /** 数值历史保持独立，只把同一组生效实例的连续数值段作为整体占位。 */
 export function groupBuffTimelineRuns<T extends BuffTimelineSegment>(
   segments: readonly T[],
 ): readonly T[][] {
+  const ordered = [...segments].sort((a, b) => a.startFrame - b.startFrame);
+  function membersOf(segment: T) {
+    return 'members' in segment ? (segment as T & DisplayBuffTimelineSegment).members : [segment];
+  }
+  if (
+    !ordered.some(segment =>
+      membersOf(segment).some(member => member.startReason === 'modifierChanged'),
+    )
+  )
+    return ordered.map(segment => [segment]);
   const runs: T[][] = [];
   const lastByIdentity = new Map<string, T[]>();
-  for (const segment of [...segments].sort((a, b) => a.startFrame - b.startFrame)) {
-    const members =
-      'members' in segment ? (segment as T & DisplayBuffTimelineSegment).members : [segment];
+  for (const segment of ordered) {
+    const members = membersOf(segment);
     const signature = JSON.stringify([
       segment.targetId,
       segment.buffId,

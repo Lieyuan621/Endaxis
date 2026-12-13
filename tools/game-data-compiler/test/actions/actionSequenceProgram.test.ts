@@ -140,6 +140,7 @@ function run(source: NativeSequenceSource<string>, resultIsConsumed = false) {
   const graph = builder.finish();
   return {
     entry,
+    nodes: graph.nodes,
     read: (reference: ActionGraphReference) => readActionGraphChain(graph, reference),
   };
 }
@@ -326,6 +327,26 @@ it('两支裁空后不要求无副作用条件的运行支持，但反转其返�
       ]),
     ),
   ).toThrow('unsupported action');
+});
+
+it('无读取查询后接子序列时只生成一份可达节点，保留查询的短路顺序', () => {
+  const result = run(
+    sequence([
+      leaf('unused-query'),
+      leaf('unused-query'),
+      {
+        metadata,
+        sourcePath: 'or',
+        body: { kind: 'anyCondition', conditions: [sequence([leaf('hit')])] },
+      },
+    ]),
+  );
+  const steps = result.read(result.entry);
+  expect(steps.map(step => step.kind)).toEqual(['leaf', 'leaf', 'anyCondition']);
+  const last = steps.at(-1);
+  if (last?.kind !== 'anyCondition') throw new Error('missing OR action');
+  expect(last.conditions.map(result.read)).toEqual([[{ kind: 'leaf', value: 'hit[]' }]]);
+  expect(Object.keys(result.nodes)).toHaveLength(4);
 });
 
 it('无读取查询只在没有有效后继且返回值不被使用时删除', () => {

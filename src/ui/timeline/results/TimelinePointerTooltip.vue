@@ -63,9 +63,8 @@ const events = {
 </script>
 <template>
   <slot :events="events" />
-  <Teleport to="body">
+  <Teleport v-if="tooltipVisible && text" to="body">
     <span
-      v-if="text && tooltipVisible"
       class="ea-floating-surface ea-tooltip-surface timeline-status-pointer-tooltip"
       :style="tooltipStyle"
       role="tooltip"

@@ -4,10 +4,10 @@ import {
   createWebHistory,
   type RouteRecordRaw,
 } from 'vue-router';
-import { ALL_GAME_TEXT_FAMILIES, ensureLocaleResources, i18n } from '../i18n';
-import type { GameTextFamily } from '../i18n/localeResourceLoaders';
+import { ALL_GAME_TEXT_FAMILIES, setLocale, i18n } from '../i18n';
 import { loadBrowserProject } from '../data/browserProjectStorage';
-import { openProject } from '../application/openProject';
+import { openParsedProject } from '../application/openProject';
+import { parseProjectDocument } from '../core/project/serialization';
 import type { EndaxisProjectDocument } from '../core/project/schema';
 import {
   createProjectGameDataRepository,
@@ -56,24 +56,17 @@ async function prepareSavedTimelineRoute(to: {
     await prepareTimelineRoute(to, undefined);
     return;
   }
-  let input: unknown;
   try {
-    input = JSON.parse(saved) as unknown;
-  } catch {
-    to.meta.timelineBrowserRestoreError = '浏览器保存的项目不是有效的 JSON';
-    to.meta.timelineBrowserRestoreRaw = saved;
-    await prepareTimelineRoute(to, undefined);
-    return;
-  }
-  try {
-    const gameDataRepository = await createProjectGameDataRepository(input);
-    const result = openProject(input, { gameDataRepository });
-    if (!result.ok) {
-      to.meta.timelineBrowserRestoreError = '浏览器保存的项目无法通过校验，请重新导入项目文件';
-      to.meta.timelineBrowserRestoreRaw = saved;
-      await prepareTimelineRoute(to, undefined);
-      return;
-    }
+    const parsed = parseProjectDocument(saved);
+    if (!parsed.ok)
+      throw new Error(
+        parsed.kind === 'invalid-json'
+          ? '浏览器保存的项目不是有效的 JSON'
+          : '浏览器保存的项目无法通过校验，请重新导入项目文件',
+      );
+    const gameDataRepository = await createProjectGameDataRepository(parsed.value);
+    const result = openParsedProject(parsed, { gameDataRepository });
+    if (!result.ok) throw new Error('浏览器保存的项目无法通过校验，请重新导入项目文件');
     to.meta.timelineInitialProject = result.project;
     to.meta.timelineGameDataRepository = gameDataRepository;
   } catch (error) {
@@ -84,18 +77,25 @@ async function prepareSavedTimelineRoute(to: {
   }
 }
 
+const loadTimeline = () => import('../ui/timeline/TimelineEditor.vue');
+
 const routes: RouteRecordRaw[] = [
-  { path: '/', redirect: '/timeline' },
   {
     path: '/timeline',
     name: 'Timeline',
-    component: () => import('../ui/timeline/TimelineEditor.vue'),
+    component: loadTimeline,
     props: timelineRouteProps,
-    beforeEnter: prepareSavedTimelineRoute,
-    meta: {
-      gameTextFamilies: ALL_GAME_TEXT_FAMILIES,
+    async beforeEnter(to) {
+      // 路由器默认在守卫完成后才解析页面模块。提前发起同一 import，避免首屏串行下载。
+      await Promise.all([
+        loadTimeline(),
+        setLocale(i18n.global.locale.value, ALL_GAME_TEXT_FAMILIES),
+        prepareSavedTimelineRoute(to),
+      ]);
     },
   },
+  // 旧书签也要进入能移除启动遮罩的页面。重定向会保留查询参数和锚点。
+  { path: '/:pathMatch(.*)*', redirect: '/timeline' },
 ];
 
 const router = createRouter({
@@ -105,11 +105,6 @@ const router = createRouter({
       ? createWebHashHistory(import.meta.env.BASE_URL)
       : createWebHistory(import.meta.env.BASE_URL),
   routes,
-});
-
-router.beforeEach(async to => {
-  const families = (to.meta.gameTextFamilies ?? []) as readonly GameTextFamily[];
-  await ensureLocaleResources(i18n.global.locale.value, families);
 });
 
 export default router;

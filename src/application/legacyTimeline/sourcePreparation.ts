@@ -20,6 +20,18 @@ export interface LegacySkillSequenceTarget {
 
 export type LegacySkillMappingTarget = SkillCastDocument['source'] | LegacySkillSequenceTarget;
 
+interface LegacySkillMapping {
+  readonly source: LegacySkillIdentity;
+  readonly target: LegacySkillMappingTarget;
+}
+
+/** 三个旧身份字段相同、没有变体时，可以按旧版段号顺序列出当前技能。 */
+type LegacySkillRule =
+  | LegacySkillMapping
+  | ({ readonly legacyKey: string; readonly skillGroupKey?: string } & (
+      { readonly skillKey: string } | { readonly segments: readonly string[] }
+    ));
+
 export interface ConversionMappings {
   /** 历史 gamedata.json 中的完整技能块身份；同时校验所属干员、类别和段号。 */
   historicalSkills?: readonly {
@@ -36,13 +48,7 @@ export interface ConversionMappings {
   gears?: Record<string, string>;
   enemies?: Record<string, string>;
   /** 按旧干员 ID 分组；匹配完整技能身份，段号和变体缺省表示源字段也缺省。 */
-  skills?: Record<
-    string,
-    readonly {
-      source: LegacySkillIdentity;
-      target: LegacySkillMappingTarget;
-    }[]
-  >;
+  skills?: Record<string, readonly LegacySkillRule[]>;
   /** 精确旧坐标：方案 ID / 轨道下标 / 动作下标，不按名称猜变体。 */
   actions?: Record<string, LegacySkillMappingTarget>;
   /** 通用方案ID的已验证例外：坐标、源干员、实例及技能身份必须同时匹配。 */
@@ -61,15 +67,36 @@ export interface LegacySkillIdentity {
   segmentIndex?: number;
   variantKey?: string;
 }
-export function legacySkillIdentity(action: LegacySkillIdentity): LegacySkillIdentity {
-  return {
-    skillId: action.skillId,
-    sourceSkillKey: action.sourceSkillKey,
-    type: action.type,
-    segmentIndex: action.segmentIndex,
-    variantKey: action.variantKey,
-  };
+
+export function sameLegacySkill(a: LegacySkillIdentity, b: LegacySkillIdentity): boolean {
+  return (
+    a.skillId === b.skillId &&
+    a.sourceSkillKey === b.sourceSkillKey &&
+    a.type === b.type &&
+    a.segmentIndex === b.segmentIndex &&
+    a.variantKey === b.variantKey
+  );
 }
+
+/** 单段没有段号。多段从 1 开始，即使只有一个分段也保留其段号。 */
+export function expandLegacySkillRules(rules: readonly LegacySkillRule[]): LegacySkillMapping[] {
+  return rules.flatMap((rule): LegacySkillMapping | LegacySkillMapping[] => {
+    if ('source' in rule) return rule;
+    const { legacyKey, skillGroupKey = legacyKey } = rule;
+    const source = { skillId: legacyKey, sourceSkillKey: legacyKey, type: legacyKey };
+    const target = (skillKey: string) => ({
+      kind: 'operatorSkill' as const,
+      skillGroupKey,
+      skillKey,
+    });
+    if ('skillKey' in rule) return { source, target: target(rule.skillKey) };
+    return rule.segments.map((key, index) => ({
+      source: { ...source, segmentIndex: index + 1 },
+      target: target(key),
+    }));
+  });
+}
+
 export interface ConversionIssue {
   path: string;
   message: string;
@@ -314,6 +341,7 @@ export function prepareLegacySource(input: unknown, mappings: ConversionMappings
         t.id = mappedOperator;
       }
       if (!Array.isArray(t.actions)) throw new Error('轨道缺少 actions 数组');
+      const rules = expandLegacySkillRules(mappings.skills?.[oldOperator] ?? []);
       for (const [ai, action] of t.actions.entries()) {
         object(action);
         delete action.convertedSource;
@@ -325,10 +353,8 @@ export function prepareLegacySource(input: unknown, mappings: ConversionMappings
           action.convertedDodge = { direction: 'forward' };
           continue;
         }
-        const identity = legacySkillIdentity(normalizeLegacySkill(oldOperator, action));
-        const candidates = (mappings.skills?.[oldOperator] ?? []).filter(
-          rule => JSON.stringify(legacySkillIdentity(rule.source)) === JSON.stringify(identity),
-        );
+        const identity = normalizeLegacySkill(oldOperator, action);
+        const candidates = rules.filter(rule => sameLegacySkill(rule.source, identity));
         const historical =
           action.skillId === undefined && action.sourceSkillKey === undefined
             ? (mappings.historicalSkills ?? []).filter(
@@ -349,7 +375,7 @@ export function prepareLegacySource(input: unknown, mappings: ConversionMappings
             rule.path === path &&
             rule.operator === oldOperator &&
             rule.instanceId === action.instanceId &&
-            JSON.stringify(legacySkillIdentity(rule.source)) === JSON.stringify(identity),
+            sameLegacySkill(rule.source, identity),
         );
         if (guarded.length > 1 || (guarded.length && mappings.actions?.[path])) {
           issues.push({ path, message: '单动作映射不唯一' });
@@ -367,7 +393,12 @@ export function prepareLegacySource(input: unknown, mappings: ConversionMappings
               ? '技能映射不唯一'
               : `缺少显式技能映射${action.id ? `：${action.id}` : ''}`,
           });
-          unresolvedSkills.push({ path, operator: oldOperator, source: identity });
+          const { skillId, sourceSkillKey, type, segmentIndex, variantKey } = identity;
+          unresolvedSkills.push({
+            path,
+            operator: oldOperator,
+            source: { skillId, sourceSkillKey, type, segmentIndex, variantKey },
+          });
         }
       }
     }

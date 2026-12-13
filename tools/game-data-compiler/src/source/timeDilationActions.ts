@@ -1,6 +1,8 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNumber,
@@ -9,14 +11,6 @@ import {
 } from './primitives.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 export interface TimeDilationCurveKeySource {
   readonly time: number;
@@ -45,19 +39,11 @@ export interface TimeDilationActionSource {
   readonly influenceSkillCooldownTime: ScalarSource;
 }
 
-export interface UltimateTimeActionSource {
-  readonly kind: 'ultimateTimeDilation';
-  readonly timeScale: number;
-  readonly priorityTagId: number;
-  readonly ignoreTargets: readonly TargetReferenceSource[];
-}
+export type UltimateTimeActionSource = ReturnType<typeof parseUltimateTimeActionSource>;
 
-export interface SetIgnoreGlobalTimeScaleActionSource {
-  readonly kind: 'setIgnoreGlobalTimeScale';
-  readonly target: TargetReferenceSource;
-  readonly ignoreGlobalTimeScale: boolean;
-  readonly revertOnEnd: boolean;
-}
+export type SetIgnoreGlobalTimeScaleActionSource = ReturnType<
+  typeof parseSetIgnoreGlobalTimeScaleActionSource
+>;
 
 /** SealAction 是固定 Seal 槽位/优先级的敌方实体局部时间膨胀。 */
 export interface SealTimeDilationActionSource {
@@ -76,11 +62,9 @@ export function parseSealTimeDilationActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): SealTimeDilationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'attacker',
       'target',
       'curveKey',
@@ -88,7 +72,7 @@ export function parseSealTimeDilationActionSource(
       'directCurve',
       'duration',
       'finishByAction',
-    ]),
+    ],
     path,
   );
   const useDirectCurve = requireBoolean(action.useDirectCurve, `${path}.useDirectCurve`);
@@ -120,10 +104,9 @@ export function parseTimeDilationActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): TimeDilationActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'layer',
       'slot',
       'timeDilationPriority',
@@ -137,7 +120,7 @@ export function parseTimeDilationActionSource(
       'useTimeScaleForSkillCdTick',
       'influenceSkillCdTime',
       ...('countAsControlled' in action ? ['countAsControlled'] : []),
-    ]),
+    ],
     path,
   );
   const layer = requireString(action.layer, `${path}.layer`);
@@ -174,44 +157,20 @@ export function parseTimeDilationActionSource(
   };
 }
 
-export function parseUltimateTimeActionSource(
-  value: unknown,
-  path: string,
-): UltimateTimeActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([...ACTION_META_FIELDS, 'timeScale', 'timeDilationPriority', 'ignoreTargets']),
-    path,
-  );
-  return {
-    kind: 'ultimateTimeDilation',
-    timeScale: requireNumber(action.timeScale, `${path}.timeScale`),
-    priorityTagId: parseTagId(action.timeDilationPriority, `${path}.timeDilationPriority`),
-    ignoreTargets: parseTargets(action.ignoreTargets, `${path}.ignoreTargets`),
-  };
-}
+export const parseUltimateTimeActionSource = defineActionParser('ultimateTimeDilation', {
+  timeScale: requireNumber,
+  priorityTagId: ['timeDilationPriority', parseTagId],
+  ignoreTargets: parseTargets,
+});
 
-export function parseSetIgnoreGlobalTimeScaleActionSource(
-  value: unknown,
-  path: string,
-): SetIgnoreGlobalTimeScaleActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([...ACTION_META_FIELDS, 'targetSettings', 'ignoreGlobalTimeScale', 'revertOnEnd']),
-    path,
-  );
-  return {
-    kind: 'setIgnoreGlobalTimeScale',
-    target: parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`),
-    ignoreGlobalTimeScale: requireBoolean(
-      action.ignoreGlobalTimeScale,
-      `${path}.ignoreGlobalTimeScale`,
-    ),
-    revertOnEnd: requireBoolean(action.revertOnEnd, `${path}.revertOnEnd`),
-  };
-}
+export const parseSetIgnoreGlobalTimeScaleActionSource = defineActionParser(
+  'setIgnoreGlobalTimeScale',
+  {
+    target: ['targetSettings', parseTargetReferenceSource],
+    ignoreGlobalTimeScale: requireBoolean,
+    revertOnEnd: requireBoolean,
+  },
+);
 
 export function parseTimeDilationCurveKeys(
   value: unknown,
@@ -297,7 +256,7 @@ function parseTagId(value: unknown, path: string): number {
   return requireInteger(tag.tagId, `${path}.tagId`);
 }
 
-function parseTargets(value: unknown, path: string): TargetReferenceSource[] {
+function parseTargets(value: unknown, path: string): readonly TargetReferenceSource[] {
   return requireArray(value, path).map((target, index) =>
     parseTargetReferenceSource(target, `${path}[${index}]`),
   );

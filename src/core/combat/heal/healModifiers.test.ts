@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { chainEntry } from '../../../test/compiledGraphEntry';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { createModifierConditionRuntime } from '../actions/modifierConditionRuntime';
@@ -57,12 +58,15 @@ describe('heal modifiers', () => {
                   },
                 ),
                 new CombatActionSequenceRuntime(
-                  new EventContextConditionExecutor({
-                    execute: () => true,
-                    evaluate: () => {
-                      throw new Error('unexpected condition');
+                  testCombatOperations(
+                    { events: new EventContextConditionExecutor() },
+                    {
+                      execute: () => true,
+                      evaluate: () => {
+                        throw new Error('unexpected condition');
+                      },
                     },
-                  }),
+                  ),
                   { blackboard: buff.blackboard },
                 ),
                 input => ({
@@ -140,23 +144,27 @@ describe('heal modifiers', () => {
                   },
                 ),
                 new CombatActionSequenceRuntime(
-                  new CombatVitalsConditionExecutor({
-                    resolveTarget: () => {
-                      throw new Error('expected explicit target');
+                  testCombatOperations(
+                    {
+                      vitals: new CombatVitalsConditionExecutor({
+                        resolveTarget: () => {
+                          throw new Error('expected explicit target');
+                        },
+                        queryTargets: (_query, context) =>
+                          context.actionInputTargets?.[0] ? [context.actionInputTargets?.[0]] : [],
+                        resolveVitals: target => {
+                          expect(target).toEqual({ kind: 'operator', operatorId: 'ally' });
+                          return allyVitals;
+                        },
+                      }),
                     },
-                    queryTargets: (_query, context) =>
-                      context.actionInputTargets?.[0] ? [context.actionInputTargets?.[0]] : [],
-                    resolveVitals: target => {
-                      expect(target).toEqual({ kind: 'operator', operatorId: 'ally' });
-                      return allyVitals;
-                    },
-                    delegate: {
+                    {
                       execute: () => true,
                       evaluate: () => {
                         throw new Error('unexpected condition');
                       },
                     },
-                  }),
+                  ),
                   { blackboard: buff.blackboard },
                 ),
                 input => ({

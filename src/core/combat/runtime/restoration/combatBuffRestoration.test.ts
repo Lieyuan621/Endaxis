@@ -25,16 +25,10 @@ function restoreTarget(ownerId: string, state: BuffContainerState<string>) {
   const container = new CombatBuffContainer(
     ownerId,
     new CombatAttributeSet<string>(state.attributes),
-    undefined,
-    null,
-    ActionBlackboard.bindRuntimeState(state.entityBlackboard),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    state,
+    {
+      entityBlackboard: ActionBlackboard.bindRuntimeState(state.entityBlackboard),
+      restoredState: state,
+    },
   );
   return new BuffDefinitionOperationTarget(container, { get: () => undefined, compile });
 }
@@ -83,7 +77,6 @@ it('整场 Buff 恢复按定义所有者绑定同名实例，并从当前实体�
           ? secondDefinition
           : undefined;
     },
-    resolveGlobalDefinition: () => undefined,
   });
 
   restoration.bindInstances();
@@ -122,7 +115,6 @@ it('来源属性实体缺失时使整个候选进入失败状态', () => {
       createGlobalBuffState(),
     ),
     resolveDefinition: () => definition,
-    resolveGlobalDefinition: () => undefined,
   });
 
   expect(() => restoration.bindInstances()).toThrow("source attribute owner 'missing' is missing");
@@ -172,16 +164,15 @@ it('普通实例完成后接回全局父实例，结束父层只清理恢复分�
     globalBuffs: restoredGlobal,
     resolveDefinition: (ownerId, id) =>
       ownerId === 'member' && id === 'child' ? childDefinition : undefined,
-    resolveGlobalDefinition: (_sourceId, id) => (id === 'global' ? globalDefinition : undefined),
   });
 
   restoration.bindInstances();
   restoration.bindRelations();
-  restoredGlobal.finishInstance(saved.global.groups.get('global')![0]!, 'early');
+  restoredGlobal.finishInstance(1, 'early');
 
-  expect(saved.global.groups.get('global')![0]!.finished).toBe(true);
+  expect(restoredGlobal.getCount('global')).toBe(0);
   expect(restoredTarget.getCountByIds(['child'])).toBe(0);
-  expect(originalGlobal.runtimeState.groups.get('global')![0]!.finished).toBe(false);
+  expect(originalGlobal.getCount('global')).toBe(1);
 });
 
 it('按能力实体目录重建已存在的 Buff 目标，并绑定同一实体黑板', () => {
@@ -200,9 +191,9 @@ it('按能力实体目录重建已存在的 Buff 目标，并绑定同一实体�
   const originalContainer = new CombatBuffContainer(
     `ability-entity:${target.instanceId}`,
     new CombatAttributeSet<string>(),
-    undefined,
-    null,
-    originalEntities.entityBlackboard(target),
+    {
+      entityBlackboard: originalEntities.entityBlackboard(target),
+    },
   );
   originalContainer.addEntityTags(originalState.definition.bornTags ?? []);
   originalState.buffContainerCreated = true;
@@ -219,16 +210,10 @@ it('按能力实体目录重建已存在的 Buff 目标，并绑定同一实体�
       const container = new CombatBuffContainer(
         entityId,
         new CombatAttributeSet<string>(state.attributes),
-        undefined,
-        null,
-        blackboard,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        state,
+        {
+          entityBlackboard: blackboard,
+          restoredState: state,
+        },
       );
       return new BuffDefinitionOperationTarget(container, {
         get: () => undefined,
@@ -276,9 +261,9 @@ it('完整目标目录只接受直接绑定候选数据的敌人、干员和能�
   const entityContainer = new CombatBuffContainer(
     `ability-entity:${entityTarget.instanceId}`,
     new CombatAttributeSet<string>(),
-    undefined,
-    null,
-    originalEntities.entityBlackboard(entityTarget),
+    {
+      entityBlackboard: originalEntities.entityBlackboard(entityTarget),
+    },
   );
   entityState.buffContainerCreated = true;
   entityState.buffs = entityContainer.runtimeState;

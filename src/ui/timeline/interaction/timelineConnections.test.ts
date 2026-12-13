@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { ScenarioDocument, SkillCastDocument } from '../../../core/project/schema';
@@ -19,22 +20,10 @@ function cast(id: string): SkillCastDocument {
 
 function scenarioWithCasts(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario:1', 'test');
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: {},
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('track:0', 'perlica', {
+    operator: { skillLevels: {} },
     skillCasts: [cast('cast:1'), cast('cast:2')],
-  };
+  });
   return scenario;
 }
 

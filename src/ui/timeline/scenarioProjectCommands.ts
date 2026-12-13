@@ -1,41 +1,13 @@
 import { createEmptyScenario } from '../../core/project/createProject';
-import { getSkillCastPlacementChains } from '../../core/project/skillCastPlacement';
-import { markerHistory } from '../../core/project/scenarioMarkers';
+import {
+  reservedScenarioIds,
+  retainScenarioHistory,
+} from '../../application/editor/scenarioInheritance';
 import type { EndaxisProjectDocument, ScenarioDocument } from '../../core/project/schema';
 
 export const MAX_PROJECT_SCENARIOS = 14;
 
 export type TimelineResetMode = 'currentKeepLoadout' | 'current' | 'all';
-
-/** 保留继承关系时只清除边界之后的安排；历史和运行配置仍属于这个方案。 */
-function resetInheritedFuture(current: ScenarioDocument, boundary: number): ScenarioDocument {
-  const historicalCastIds = new Set(
-    current.tracks.flatMap(track =>
-      track === null
-        ? []
-        : getSkillCastPlacementChains(track.skillCasts)
-            .filter(chain => chain.anchor.placement.startFrame! < boundary)
-            .flatMap(chain => chain.casts.map(cast => cast.id)),
-    ),
-  );
-  return {
-    ...current,
-    tracks: current.tracks.map(track =>
-      track === null
-        ? null
-        : {
-            ...track,
-            skillCasts: track.skillCasts.filter(cast => historicalCastIds.has(cast.id)),
-          },
-    ) as ScenarioDocument['tracks'],
-    connections: current.connections.filter(
-      connection =>
-        historicalCastIds.has(connection.from.skillCastId) &&
-        historicalCastIds.has(connection.to.skillCastId),
-    ),
-    markers: markerHistory(current, boundary),
-  };
-}
 
 /** Reset timeline data as one undoable project command; project templates remain in the library. */
 export function resetProjectScenarios(
@@ -47,7 +19,7 @@ export function resetProjectScenarios(
   if (current === undefined) return project;
   const reset =
     mode === 'currentKeepLoadout' && current.inheritance !== undefined
-      ? resetInheritedFuture(current, current.inheritance.frame)
+      ? retainScenarioHistory(current, current.inheritance.frame)
       : createEmptyScenario(
           current.id,
           mode === 'all' ? (resetAllScenarioName ?? current.name) : current.name,
@@ -78,7 +50,7 @@ function scenarioIdPrefix(project: EndaxisProjectDocument): string {
 }
 
 export function allocateScenarioId(project: EndaxisProjectDocument): string {
-  const used = new Set(project.scenarios.map(scenario => scenario.id));
+  const used = reservedScenarioIds(project);
   const prefix = `${scenarioIdPrefix(project)}:scenario:`;
   for (let index = 1; ; index += 1) {
     const candidate = `${prefix}${index}`;

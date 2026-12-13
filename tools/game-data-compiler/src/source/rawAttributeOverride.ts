@@ -5,7 +5,12 @@ import {
 } from './attributeModifiers.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-import { requireArray, requireExactFields, requireRecord } from './primitives.ts';
+import {
+  requireArray,
+  requireActionRecord,
+  requireExactFields,
+  requireRecord,
+} from './primitives.ts';
 
 export interface RawAttributeOverrideSource {
   readonly target: TargetReferenceSource;
@@ -20,20 +25,7 @@ export function parseRawAttributeOverrideSource(
   path: string,
   blackboard: BlackboardLevelValues,
 ): RawAttributeOverrideSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'targetSettings',
-      'attributeOverrides',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['targetSettings', 'attributeOverrides'], path);
   return {
     target: parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`),
     attributes: requireArray(action.attributeOverrides, `${path}.attributeOverrides`).map(

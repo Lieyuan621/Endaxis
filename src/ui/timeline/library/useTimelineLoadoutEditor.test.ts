@@ -5,7 +5,8 @@ import { createEmptyScenario } from '../../../core/project/createProject';
 import type { ScenarioDocument, TrackIndex } from '../../../core/project/schema';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { captureOperatorBuild } from '../../../application/editor/operatorBuildPreset';
-import { perlica } from '../../../data/operators/index';
+import { perlica, zhuangFangyi } from '../../../data/operators/index';
+import { applyInitialUltimateEnergyPreset } from '../../../application/editor/initialUltimateEnergy';
 import {
   projectOperatorProgressionChange,
   projectWeaponPotentialChange,
@@ -39,6 +40,45 @@ function createEditor() {
 }
 
 describe('useTimelineLoadoutEditor', () => {
+  it('满充能跟随换人、养成和应用预设后的实际能量上限', () => {
+    const { session, scenario, editor } = createEditor();
+    session.commit('full', current =>
+      applyInitialUltimateEnergyPreset(current, 'full', [null, null, null, null]),
+    );
+    editor.openOperatorDialog(0);
+    editor.selectOperator(zhuangFangyi.slug);
+    const track = () => scenario.value.tracks[0]!;
+    const build = captureOperatorBuild(track());
+    build.operator.potential = 0;
+    expect(track().initialState.ultimateEnergy).toBeGreaterThan(0);
+    editor.updateOperatorBuild({ potential: 4 });
+    expect(track().initialState.ultimateEnergy).toBe(204);
+    editor.updateOperatorBuild({ potential: 0 });
+    expect(track().initialState.ultimateEnergy).toBe(240);
+    editor.updateOperatorBuild({ potential: 4 });
+    editor.applyBuildPreset({ id: 'full', name: 'full', build });
+    expect(track().initialState.ultimateEnergy).toBe(240);
+    session.undo();
+    expect(track().initialState.ultimateEnergy).toBe(204);
+  });
+  it('换装后旧构筑不可见，迟到的开场属性不能覆盖新构筑', () => {
+    const { editor, scenario } = createEditor();
+    const previous = scenario.value;
+    const earlier = { enemies: new Map(), operators: new Map(), operatorModifiers: new Map() };
+    const current = { ...earlier, operators: new Map([['caster', { Atk: 100 }]]) };
+    const { buildPreview, buildAttributes } = editor;
+    buildPreview.publish(previous, earlier);
+    expect(buildPreview.needsUpdate({ ...previous, name: '另一个名称' })).toBe(false);
+    editor.openOperatorDialog(0);
+    editor.selectOperator(perlica.slug);
+    expect(buildAttributes.value).toBeUndefined();
+    buildPreview.publish(scenario.value, current);
+    buildPreview.publish(previous, earlier);
+    expect(buildAttributes.value).toBe(current);
+    buildPreview.clear();
+    expect(buildPreview.needsUpdate(scenario.value)).toBe(true);
+  });
+
   it('预设直接填充空轨道，统一选择干员与配装，并可一次撤销', () => {
     const { editor, scenario, session } = createEditor();
     editor.openOperatorDialog(0);

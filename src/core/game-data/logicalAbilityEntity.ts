@@ -16,7 +16,7 @@ export interface LogicalAbilityEntityDefinition {
   readonly childSkill?: { readonly skillId: string };
 }
 
-/** 运行时目标身份；空间点保存生成时的位置，不因此变成可受击实体。 */
+/** 运行时目标身份；逻辑点只有身份，不是可受击实体。 */
 export type RuntimeTargetRef =
   | { readonly kind: 'operator'; readonly operatorId: string }
   | {

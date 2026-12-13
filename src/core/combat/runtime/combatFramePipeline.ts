@@ -1,9 +1,21 @@
-/** 新战斗和恢复战斗使用同一份帧内顺序，不在两处分别维护游戏推进规则。 */
 import type { EnemyBuffRuntime } from './combatRuntimeAssembly';
-import type { CombatSimulation, FrameRuntime } from './combatSimulation';
 import type { TimeDilationRuntime } from '../time/timeDilationRuntime';
 import type { ProjectileLifecycleRuntime } from '../abilities/projectileLifecycleRuntime';
-import { COMBAT_FRAME_INTERVAL } from '../time/combatClock';
+import { COMBAT_FRAME_INTERVAL, type CombatClock } from '../time/combatClock';
+
+/** 按战斗帧推进的运行时子系统。 */
+export interface FrameRuntime {
+  advanceFrame(): void;
+}
+
+/** 本次步进的外部输入入口；驱动器不保存入口，也不读取未来帧。 */
+export interface CombatFrameInputs {
+  readonly controlInputs?: () => void;
+  readonly skillInputs: () => void;
+  readonly externalEvents: () => void;
+}
+
+type GlobalFrameRuntime = FrameRuntime & { advance?(deltaSeconds: number): void };
 
 export interface EnemyFrameRuntimes {
   readonly ownerId: string;
@@ -12,10 +24,10 @@ export interface EnemyFrameRuntimes {
     'advanceFrame' | 'advanceWithDeltas' | 'recycleFinishedBuffs'
   >;
   readonly control?: { advance(deltaSeconds: number): void } | null;
-  readonly vitals?: (FrameRuntime & { advance?(deltaSeconds: number): void }) | null;
+  readonly vitals?: GlobalFrameRuntime | null;
 }
 
-export interface CombatFramePipeline {
+interface CombatFrameSystems {
   readonly primaryEnemyId: string;
   /** 切出仍存活；未出生或死亡后不推进生命和失衡恢复。 */
   readonly isEnemyAlive?: (ownerId: string) => boolean;
@@ -26,90 +38,101 @@ export interface CombatFramePipeline {
   readonly timeDilation: TimeDilationRuntime | null;
   readonly control: FrameRuntime;
   readonly enemyControl?: { advance(deltaSeconds: number): void } | null;
-  readonly resources: FrameRuntime & { advance?(deltaSeconds: number): void };
-  readonly globalBuffs: FrameRuntime & { advance?(deltaSeconds: number): void };
+  readonly resources: GlobalFrameRuntime;
+  readonly globalBuffs: GlobalFrameRuntime;
   readonly abilityEntities: FrameRuntime;
   readonly projectiles: Pick<
     ProjectileLifecycleRuntime,
     'advanceFrame' | 'beginAbilityFrame' | 'advanceAbilityFrame'
   >;
   readonly enemyBuffs: EnemyFrameRuntimes['buffs'];
-  readonly enemyVitals?: (FrameRuntime & { advance?(deltaSeconds: number): void }) | null;
-  readonly comboWindows: FrameRuntime & { advance?(deltaSeconds: number): void };
+  readonly enemyVitals?: GlobalFrameRuntime | null;
+  readonly comboWindows: GlobalFrameRuntime;
   /** PlayerController 的连续闪避窗口，每帧只推进一次。 */
   readonly playerMultiDash: FrameRuntime;
   readonly operatorCenters: readonly FrameRuntime[];
   readonly abilities: readonly FrameRuntime[];
-  readonly bindInputPhases: boolean;
 }
 
-export function bindCombatFramePipeline(
-  simulation: CombatSimulation,
-  systems: CombatFramePipeline,
-): void {
-  const { timeDilation, enemyBuffs, enemyControl, enemyVitals, projectiles } = systems;
-  const enemies: readonly EnemyFrameRuntimes[] = [
-    {
-      ownerId: systems.primaryEnemyId,
-      buffs: enemyBuffs,
-      control: enemyControl,
-      vitals: enemyVitals,
-    },
-    ...(systems.additionalEnemies ?? []),
-  ];
-  if (systems.enemyLifecycle !== undefined) simulation.add(systems.enemyLifecycle);
-  if (systems.typhoeaArchery !== undefined) simulation.add(systems.typhoeaArchery);
-  if (timeDilation !== null) simulation.add(timeDilation);
-  simulation.addInputPhase('controlInputs', systems.control);
-  // 控制组件 FixedTick 早于 AbilitySystem 的 Buff PreLateTick。
-  for (const enemy of enemies) {
-    if (enemy.control == null) continue;
-    simulation.add({
-      advanceFrame: () =>
-        enemy.control!.advance(
-          COMBAT_FRAME_INTERVAL * (timeDilation?.getEntityScale(enemy.ownerId) ?? 1),
-        ),
-    });
-  }
-  const advanceGlobal = (runtime: FrameRuntime & { advance?(deltaSeconds: number): void }) => {
-    if (runtime.advance === undefined) runtime.advanceFrame();
-    else runtime.advance(COMBAT_FRAME_INTERVAL * (timeDilation?.currentGlobalScale ?? 1));
-  };
-  simulation.add({ advanceFrame: () => advanceGlobal(systems.resources) });
-  // 父 Buff、实体与投射物寿命先于输入和技能动作推进。
-  simulation.add({ advanceFrame: () => advanceGlobal(systems.globalBuffs) });
-  simulation.add(systems.abilityEntities);
-  simulation.add(projectiles);
-  simulation.add({ advanceFrame: () => projectiles.beginAbilityFrame() });
-  for (const enemy of enemies)
-    simulation.add({
-      advanceFrame: () => {
-        if (timeDilation !== null && enemy.buffs.advanceWithDeltas !== undefined)
-          enemy.buffs.advanceWithDeltas(
-            timeDilation.getAbilityTickDeltas(enemy.ownerId, COMBAT_FRAME_INTERVAL),
-          );
-        else enemy.buffs.advanceFrame();
+/** 新建和恢复战斗走同一顺序。输入随帧传入，不能在恢复时沿用旧分支的入口。 */
+export class CombatFramePipeline {
+  readonly #systems: CombatFrameSystems;
+  readonly #enemies: readonly EnemyFrameRuntimes[];
+
+  constructor(
+    readonly clock: CombatClock,
+    systems: CombatFrameSystems,
+  ) {
+    this.#systems = systems;
+    this.#enemies = [
+      {
+        ownerId: systems.primaryEnemyId,
+        buffs: systems.enemyBuffs,
+        control: systems.enemyControl,
+        vitals: systems.enemyVitals,
       },
-    });
-  for (const enemy of enemies) {
-    const vitals = enemy.vitals;
-    if (vitals != null)
-      simulation.add({
-        advanceFrame: () => {
-          if (systems.isEnemyAlive?.(enemy.ownerId) !== false) advanceGlobal(vitals);
-        },
-      });
+      ...(systems.additionalEnemies ?? []),
+    ];
   }
-  for (const enemy of enemies)
-    simulation.add({ advanceFrame: () => enemy.buffs.recycleFinishedBuffs?.() });
-  // 本帧归零的连携窗口不能再被同帧输入消费。
-  simulation.add({ advanceFrame: () => advanceGlobal(systems.comboWindows) });
-  simulation.add(systems.playerMultiDash);
-  for (const center of systems.operatorCenters) simulation.add(center);
-  if (systems.bindInputPhases) simulation.addInputPhase('skillInputs');
-  for (const ability of systems.abilities) simulation.add(ability);
-  simulation.add({ advanceFrame: () => projectiles.advanceAbilityFrame() });
-  // 外部事实晚于技能，允许本帧刚创建的监听器接收。
-  if (systems.bindInputPhases) simulation.addInputPhase('externalEvents');
-  if (systems.frameEndEvents !== undefined) simulation.add(systems.frameEndEvents);
+
+  #advanceGlobal(runtime: GlobalFrameRuntime): void {
+    if (runtime.advance === undefined) runtime.advanceFrame();
+    else
+      runtime.advance(
+        COMBAT_FRAME_INTERVAL * (this.#systems.timeDilation?.currentGlobalScale ?? 1),
+      );
+  }
+
+  advanceFrame(inputs: CombatFrameInputs): void {
+    const systems = this.#systems;
+    const { timeDilation, projectiles } = systems;
+    this.clock.advanceFrame();
+    systems.enemyLifecycle?.advanceFrame();
+    systems.typhoeaArchery?.advanceFrame();
+    timeDilation?.advanceFrame();
+    if (inputs.controlInputs) inputs.controlInputs();
+    else systems.control.advanceFrame();
+
+    // 所有敌人的控制先于任何一名敌人的 Buff 更新。
+    for (const enemy of this.#enemies)
+      enemy.control?.advance(
+        COMBAT_FRAME_INTERVAL * (timeDilation?.getEntityScale(enemy.ownerId) ?? 1),
+      );
+    this.#advanceGlobal(systems.resources);
+    this.#advanceGlobal(systems.globalBuffs);
+    systems.abilityEntities.advanceFrame();
+    projectiles.advanceFrame();
+    projectiles.beginAbilityFrame();
+
+    for (const enemy of this.#enemies) {
+      if (timeDilation && enemy.buffs.advanceWithDeltas)
+        enemy.buffs.advanceWithDeltas(
+          timeDilation.getAbilityTickDeltas(enemy.ownerId, COMBAT_FRAME_INTERVAL),
+        );
+      else enemy.buffs.advanceFrame();
+    }
+    for (const enemy of this.#enemies) {
+      if (enemy.vitals && systems.isEnemyAlive?.(enemy.ownerId) !== false)
+        this.#advanceGlobal(enemy.vitals);
+    }
+    for (const enemy of this.#enemies) enemy.buffs.recycleFinishedBuffs?.();
+
+    // 本帧归零的连携窗口不能再被同帧输入消费。
+    this.#advanceGlobal(systems.comboWindows);
+    systems.playerMultiDash.advanceFrame();
+    for (const center of systems.operatorCenters) center.advanceFrame();
+    inputs.skillInputs();
+    for (const ability of systems.abilities) ability.advanceFrame();
+    projectiles.advanceAbilityFrame();
+
+    // 技能刚创建的监听器可以收到同帧外部事件。
+    inputs.externalEvents();
+    systems.frameEndEvents?.advanceFrame();
+  }
+
+  advanceFrames(count: number, inputs: CombatFrameInputs): void {
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new RangeError('frame count must be a non-negative integer');
+    for (let i = 0; i < count; i++) this.advanceFrame(inputs);
+  }
 }

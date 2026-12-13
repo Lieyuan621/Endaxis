@@ -200,11 +200,10 @@ it('外部 Buff 读取保守保护同名键，非法读取配置不能当作无�
     desiredKey: 'shared',
     blackboardKey: 'result',
   };
-  const resources = [{ sourcePath: 'external', value: { actions: [read] } }];
-  expect(collectExternalBuffBlackboardReads(resources)).toEqual(new Set(['shared']));
+  expect(collectExternalBuffBlackboardReads({ actions: [read] }, 'external')).toEqual(
+    new Set(['shared']),
+  );
   expect(() =>
-    collectExternalBuffBlackboardReads([
-      { sourcePath: 'invalid', value: { ...read, desiredKey: '' } },
-    ]),
+    collectExternalBuffBlackboardReads({ ...read, desiredKey: '' }, 'invalid'),
   ).toThrow();
 });

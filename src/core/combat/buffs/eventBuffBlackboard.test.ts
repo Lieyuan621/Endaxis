@@ -16,7 +16,6 @@ it('事件目标和 Buff 存在，也不能代替缺失的动作输入目标', (
     resolveTarget: () => {
       throw new Error('must not query another Buff');
     },
-    delegate: { execute: () => false, evaluate: () => false },
   });
   const succeeded = executor.execute(
     {
@@ -58,7 +57,6 @@ it.each([
     resolveTarget: () => {
       throw new Error('must not query');
     },
-    delegate: { execute: () => false, evaluate: () => false },
   });
   expect(
     executor.execute(
@@ -87,7 +85,6 @@ it('输出 Buff 事件读取新施加实例的黑板', () => {
     resolveTarget: () => {
       throw new Error('must not query another Buff');
     },
-    delegate: { execute: () => false, evaluate: () => false },
   });
   expect(
     executor.execute(
@@ -138,7 +135,6 @@ it.each(['finishedBuff', 'buffEndsEarly', 'buffConsumed', 'buffAbsorbed'] as con
       resolveTarget: () => {
         throw new Error('must not query another Buff');
       },
-      delegate: { execute: () => false, evaluate: () => false },
     });
     dispatcher.registerAction(event, 10, published => {
       expect(published.payload.buff).toBe(buff);

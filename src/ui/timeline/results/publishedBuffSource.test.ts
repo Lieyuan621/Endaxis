@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { PublishedOperatorMetadata } from './publishedOperatorMetadata';
@@ -84,20 +85,13 @@ it('captures native weapon presentation identity and custom names without retain
 });
 
 const scenario = createEmptyScenario('test', 'test');
-scenario.tracks[0] = {
-  id: 'track',
+scenario.tracks[0] = createTestTrack('track', 'custom', {
   operator: {
-    operatorSlug: 'custom',
     level: 1,
     promoted: false,
-    potential: 0,
     trustLevel: 0,
     skillLevels: { basicAttack: 1, battleSkill: 1, comboSkill: 1, ultimate: 1 },
-    talentStates: {},
   },
-  weapon: null,
-  gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-  initialState: { ultimateEnergy: 0 },
   skillCasts: [
     {
       id: 'cast',
@@ -105,7 +99,7 @@ scenario.tracks[0] = {
       placement: { startFrame: 0 },
     },
   ],
-};
+});
 const metadata: PublishedOperatorMetadata = {
   slug: 'custom',
   assetSlug: 'native',

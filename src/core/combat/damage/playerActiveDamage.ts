@@ -3,31 +3,11 @@
  * 调用方必须传入已完全解析的数据；为便于与运行时轨迹比对，不得改写乘法顺序或精度边界。
  */
 import type { DamageType } from '../../game-data/operatorDefinition';
+import { usesDamageResistance } from './damageResistance';
 
 /** 1.6.3 BattleFormula.UsesRawDamageValue：LifeDrain(5)与Fixed(8)。 */
 export function usesRawDamageValue(type: DamageType): boolean {
   return type === 'lifeDrain' || type === 'fixed';
-}
-
-/** 抗性公式准入；新增伤害类型必须明确归属，不自动套用现有抗性公式。 */
-const DAMAGE_TYPE_USES_RESISTANCE = {
-  physical: true,
-  heat: true,
-  electric: true,
-  cryo: true,
-  nature: true,
-  ether: true,
-  true: false,
-  lifeDrain: false,
-  fixed: false,
-} as const satisfies Record<DamageType, boolean>;
-
-export type ResistibleDamageType = {
-  [K in DamageType]: (typeof DAMAGE_TYPE_USES_RESISTANCE)[K] extends true ? K : never;
-}[DamageType];
-
-export function usesDamageResistance(damageType: DamageType): damageType is ResistibleDamageType {
-  return DAMAGE_TYPE_USES_RESISTANCE[damageType];
 }
 
 const DEFAULT_DEFENSE_EFFICIENCY = 0.01;
@@ -67,6 +47,7 @@ export interface PlayerActiveDamageResult {
 
 export function calculatePlayerActiveDamage(
   input: PlayerActiveDamageInput,
+  criticalOverride?: boolean,
 ): PlayerActiveDamageResult {
   // 1.6.3 BattleFormula.CalculateDamage 的原始值提前返回路径。
   if (usesRawDamageValue(input.damageType))
@@ -82,7 +63,7 @@ export function calculatePlayerActiveDamage(
       physicalInflictionMultiplier: 1,
     };
 
-  const isCritical = isCriticalHit(input.criticalRate, input.criticalSample);
+  const isCritical = criticalOverride ?? isCriticalHit(input.criticalRate, input.criticalSample);
   const criticalMultiplier = isCritical ? 1 + input.criticalDamageIncrease : 1;
   const defenseMultiplier = getDefenseMultiplier(input.damageType, input.defense);
   const resistanceMultiplier = getResistanceMultiplier(
@@ -117,6 +98,54 @@ export function calculatePlayerActiveDamage(
     runtimeExtensionMultiplier: input.runtimeExtensionMultiplier,
     igniteMultiplier,
     physicalInflictionMultiplier,
+  };
+}
+
+/** 结算一次实际命中。部位分摊在主体公式之后，强制结果优先于期望模式。 */
+export function resolvePlayerDamageHit(
+  input: PlayerActiveDamageInput,
+  {
+    canCritical,
+    criticalOverride,
+    expected,
+    transferRatio,
+  }: {
+    canCritical: boolean;
+    criticalOverride?: boolean;
+    expected: boolean;
+    transferRatio?: number;
+  },
+) {
+  const forced = canCritical ? criticalOverride : false;
+  const formula = calculatePlayerActiveDamage(input, forced);
+  const value = transferRatio === undefined ? formula.value : formula.value * transferRatio;
+  // 自定义暴击伤害可让暴击倍率恰好为零。用相同快照重算非暴击值，不重新采样。
+  const nonCriticalDamage =
+    formula.criticalMultiplier === 0
+      ? calculatePlayerActiveDamage(input, false).value * (transferRatio ?? 1)
+      : value / formula.criticalMultiplier;
+  const criticalDamage = nonCriticalDamage * (1 + input.criticalDamageIncrease);
+  const rate = canCritical ? Math.min(Math.max(input.criticalRate, 0), 1) : 0;
+  const criticalExpectationMultiplier = 1 + rate * input.criticalDamageIncrease;
+  const expectedDamage = nonCriticalDamage * criticalExpectationMultiplier;
+  const result =
+    expected && forced === undefined
+      ? {
+          ...formula,
+          value: expectedDamage,
+          isCritical: false,
+          criticalMultiplier: criticalExpectationMultiplier,
+        }
+      : transferRatio === undefined
+        ? formula
+        : { ...formula, value };
+  return {
+    result,
+    nonCriticalDamage,
+    criticalDamage,
+    criticalExpectationMultiplier,
+    expectedDamage,
+    triggersCriticalEffects: forced ?? (expected || formula.isCritical),
   };
 }
 
