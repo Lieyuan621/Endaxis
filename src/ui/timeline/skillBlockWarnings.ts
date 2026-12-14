@@ -1,11 +1,11 @@
 /** 把模拟告警转换成玩家能读懂的技能块提示；技能名称由时间轴提供，内部诊断保留在回执中。 */
 import type { TimelineSkillDiagnosticReason } from './useScenarioSimulation';
-import type { SkillAvailabilityDiagnosticReason } from '../../core/projection/skillAvailabilityDiagnostics';
 import {
   readSkillExecutionDiagnosticReason,
+  type SkillAvailabilityDiagnosticReason,
   type SkillExecutionDiagnosticReason,
-} from '../../core/projection/skillExecutionDiagnostics';
-import type { ComboWindowDiagnosticReason } from '../../core/projection/comboWindowDiagnostics';
+  type ComboWindowDiagnosticReason,
+} from '../../core/projection/skillDiagnostics';
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 
 type ResourceWarningReason = 'resourceUnavailable' | 'costPaymentRejected';

@@ -61,6 +61,26 @@ function skillWithSteps(
 }
 
 describe('validateSkillDefinition', () => {
+  it('在模拟前定位调度表与回调子技能错位及越过结束帧的命中', () => {
+    const step = {
+      kind: 'launchProjectile',
+      parameters: {
+        projectileId: 'test',
+        inheritActionBlackboard: false,
+        schedule: {
+          endFrame: 3,
+          callbacks: [{ event: 'hit', triggerFrames: [1, 4] }],
+        },
+      },
+      callbacks: [{ event: 'reach', skill: { $skill: 'parent' } }],
+    };
+    const paths = validateSkillDefinition(skillWithSteps([step])).map(issue => issue.path);
+    const timing = nodeActionPath('step-0') + '.parameters.schedule.callbacks[0]';
+    expect(paths).toEqual(
+      expect.arrayContaining([timing + '.event', timing + '.triggerFrames[1]']),
+    );
+  });
+
   it('rejects a Buff definition directory owned by a skill', () => {
     expect(validateSkillDefinition({ ...baseSkill(), buffDefinitions: {} })).toContainEqual({
       path: '$.buffDefinitions',
@@ -270,7 +290,9 @@ describe('validateSkillDefinition', () => {
 
     condition.ranks = ['advanced'];
     expect(validateSkillDefinition(definition)).toContainEqual(
-      expect.objectContaining({ message: 'unknown enemy rank' }),
+      expect.objectContaining({
+        path: `${nodeActionPath('step-0')}.parameters.condition.ranks[0]`,
+      }),
     );
     condition.ranks = [];
     expect(validateSkillDefinition(definition)).toEqual([]);
@@ -416,6 +438,7 @@ describe('validateSkillDefinition', () => {
     const definition: Record<string, unknown> = {
       stackingType: 'refresh',
       presentation: {
+        nameKey: 'buff.example.name',
         icon: 'endaxis:icons/buffs/example',
         visible: true,
         showInHeadBarCommon: false,

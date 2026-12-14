@@ -28,7 +28,8 @@ export function graphDataNode(
   id: string,
   type: ActionGraphDataNode['type'],
 ): ActionGraphDataNode {
-  const node = graph.dataNodes?.[id];
+  const node =
+    graph.dataNodes && Object.hasOwn(graph.dataNodes, id) ? graph.dataNodes[id] : undefined;
   if (!node) throw new Error(`missing ${type} data node: ${id}`);
   if (node.type !== type) throw new Error(`data node ${id}: expected ${type}, got ${node.type}`);
   return node;
@@ -61,29 +62,4 @@ export function visitGraphDataReferences(
     return;
   }
   for (const child of Object.values(value)) visitGraphDataReferences(child, visit);
-}
-export function validateGraphDataReferences(graph: ActionGraphDefinition): void {
-  const visiting = new Set<string>();
-  const complete = new Set<string>();
-  const visit = (reference: GraphDataReference): void => {
-    const node = graphDataNode(graph, reference.nodeId, graphDataReferenceType(reference));
-    if (complete.has(reference.nodeId)) return;
-    if (visiting.has(reference.nodeId))
-      throw new Error(`recursive data graph: ${reference.nodeId}`);
-    visiting.add(reference.nodeId);
-    visitGraphDataReferences(node.expression, visit);
-    visiting.delete(reference.nodeId);
-    complete.add(reference.nodeId);
-  };
-  for (const node of Object.values(graph.nodes)) visitGraphDataReferences(node.action, visit);
-  for (const [nodeId, node] of Object.entries(graph.dataNodes ?? {}))
-    visit({
-      kind:
-        node.type === 'boolean'
-          ? 'conditionNode'
-          : node.type === 'string'
-            ? 'stringNode'
-            : 'valueNode',
-      nodeId,
-    });
 }

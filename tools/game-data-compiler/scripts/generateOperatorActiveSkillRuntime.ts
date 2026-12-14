@@ -13,7 +13,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { collectNativeActionNodes } from '../src/source/controlFlow.ts';
 import { collectBuffRuntimeClosure } from '../src/compiler/buffs/buffReferenceClosure.ts';
 import { inspectExternalBlackboardUsage } from '../src/compiler/references/externalBlackboardUsage.ts';
@@ -308,7 +307,7 @@ export function planOperatorActiveSkillRuntime(
   );
   const templateCatalog = collectDecodedProjectileBlackboards(runtimeCatalog);
   const abilityCatalog = sources.abilityEntities(path.join(args.sourceRoot, 'AbilityEntityData'));
-  const registry = new GameplayTagRegistry(sources.gameplayTags(args.gameplayTagCatalog));
+  const registry = sources.gameplayTagRegistry(args.gameplayTagCatalog);
   const predefinedTagQueries =
     args.gameplayTagPredefineTable === undefined
       ? undefined

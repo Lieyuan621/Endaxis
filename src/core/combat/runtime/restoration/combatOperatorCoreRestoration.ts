@@ -14,12 +14,12 @@ import {
 } from '../../status/timedMarkers';
 import type { CombatClock } from '../../time/combatClock';
 import type { CombatOperatorProgram } from '../combatRuntimeAssembly';
-import type { RestoreCombatOperatorAbilitySystemOptions } from './combatOperatorAbilitySystemRestoration';
-import { bindRestoredCombatOperatorAbilitySystem } from './combatOperatorAbilitySystemRestoration';
+import type { OperatorAbilitySystemOptions } from '../operatorAbilitySystem';
+import { bindOperatorAbilitySystem } from '../operatorAbilitySystem';
 import type { RestoreCombatOperatorSkillsOptions } from './combatOperatorSkillRestoration';
 import { bindRestoredCombatOperatorSkills } from './combatOperatorSkillRestoration';
 import type { PreparedCombatSkillRestoreBinding } from './combatRuntimeRestorePreparation';
-import { bindRestoredCombatSkillCooldowns } from './combatSkillCooldownRestoration';
+import { bindOperatorSkillCooldowns } from '../operatorSkillCooldowns';
 
 export interface RestoreCombatOperatorCoreOptions {
   readonly operator: CombatOperatorProgram;
@@ -40,16 +40,16 @@ export interface RestoreCombatOperatorCoreOptions {
     },
   ) => ReturnType<RestoreCombatOperatorSkillsOptions['createDependencies']>;
   readonly resolveAttachedBuff: (reference: BuffReference) => BuffApplicationHandle | undefined;
-  readonly abilityRuntime: RestoreCombatOperatorAbilitySystemOptions['runtime'];
+  readonly abilityRuntime: OperatorAbilitySystemOptions['runtime'];
   readonly onCooldownReady?: (skillId: string) => void;
 }
 
 export interface RestoredCombatOperatorCore {
   readonly blackboard: ActionBlackboard;
   readonly timedMarkers: TimedMarkerContainer;
-  readonly cooldowns: ReturnType<typeof bindRestoredCombatSkillCooldowns>;
+  readonly cooldowns: ReturnType<typeof bindOperatorSkillCooldowns>;
   readonly skills: ReturnType<typeof bindRestoredCombatOperatorSkills>;
-  readonly ability: ReturnType<typeof bindRestoredCombatOperatorAbilitySystem>;
+  readonly ability: ReturnType<typeof bindOperatorAbilitySystem>;
 }
 
 export function bindRestoredCombatOperatorCore(
@@ -76,7 +76,7 @@ export function bindRestoredCombatOperatorCore(
       globalScaled: options.globalScaledClock ?? options.clock,
     },
   );
-  const cooldowns = bindRestoredCombatSkillCooldowns(options.operator, options.state.cooldowns);
+  const cooldowns = bindOperatorSkillCooldowns(options.operator, options.state.cooldowns);
   const context = { blackboard, timedMarkers };
   const skills = bindRestoredCombatOperatorSkills({
     operatorId: ownerId,
@@ -85,10 +85,10 @@ export function bindRestoredCombatOperatorCore(
     createDependencies: binding => options.createSkillDependencies(binding, context),
     resolveAttachedBuff: options.resolveAttachedBuff,
   });
-  const ability = bindRestoredCombatOperatorAbilitySystem({
+  const ability = bindOperatorAbilitySystem({
     operator: options.operator,
     state: options.state.ability,
-    skills,
+    skills: [...skills.values()],
     cooldowns,
     runtime: options.abilityRuntime,
     onCooldownReady: options.onCooldownReady,

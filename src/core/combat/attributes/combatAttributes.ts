@@ -13,7 +13,6 @@ import {
 } from '../state/foundationState';
 import {
   addCombatAttributeModifier,
-  clearInstantAttributeModifiers,
   defineCombatAttribute,
   readCombatAttribute,
   removeCombatAttributeModifier,
@@ -33,7 +32,8 @@ export {
  * 调用方必须按已确认的原生槽位注册修正，并显式管理启停，不能预先合并而丢失来源身份。
  */
 export { createCombatAttributeModifier } from './combatAttributeExecution';
-const IDENTITY_VALUES: AttributeModifierValues = {
+/** 八个槽位的单位值，聚合和来源明细共用。 */
+export const ATTRIBUTE_MODIFIER_IDENTITY: AttributeModifierValues = Object.freeze({
   addition: 0,
   multiplier: 0,
   finalAddition: 0,
@@ -42,14 +42,14 @@ const IDENTITY_VALUES: AttributeModifierValues = {
   baseMultiplier: 0,
   baseFinalAddition: 0,
   baseFinalMultiplier: 1,
-};
+});
 
 export function attributeModifierValues(
   slot: AttributeModifierSlot,
   value: number,
 ): AttributeModifierValues {
   if (!Number.isFinite(value)) throw new TypeError('attribute modifier value must be finite');
-  return { ...IDENTITY_VALUES, [slot]: value };
+  return { ...ATTRIBUTE_MODIFIER_IDENTITY, [slot]: value };
 }
 
 /** 属性集合的现有调用接口，状态与算法由独立模块提供。 */
@@ -57,6 +57,7 @@ export class CombatAttributeSet<Key extends string> {
   readonly #state: CombatAttributeState<Key>;
   readonly #observers = new Map<Key, (value: number, previous: number) => void>();
   #batching = false;
+  #revision = 0;
   constructor(state = createCombatAttributeState<Key>()) {
     this.#state = state;
   }
@@ -64,8 +65,14 @@ export class CombatAttributeSet<Key extends string> {
   get runtimeState(): CombatAttributeState<Key> {
     return this.#state;
   }
+  /** 仅供一次命中的各阶段检查属性是否写过，不跨实例或切面比较。 */
+  get revision(): number {
+    return this.#revision;
+  }
   get modifierCount(): number {
-    return this.#state.modifiers.length;
+    let count = 0;
+    for (const bucket of this.#state.modifiersByAttribute.values()) count += bucket.length;
+    return count;
   }
   /** 分支装配时绑定；回调不进入切面，绑定本身不重放属性变化。 */
   bindChangeObserver(attribute: Key, observer: (value: number, previous: number) => void): void {
@@ -91,6 +98,7 @@ export class CombatAttributeSet<Key extends string> {
     }
   }
   #afterChange(attribute: Key, previous: number | undefined): void {
+    this.#revision++;
     if (previous === undefined) return;
     const value = this.get(attribute);
     if (value !== previous) this.#observers.get(attribute)?.(value, previous);
@@ -166,10 +174,11 @@ export class CombatAttributeSet<Key extends string> {
     return removed;
   }
   clearInstantModifiers(): void {
-    const previous = [...this.#observers.keys()].map(
-      key => [key, this.#beforeChange(key)] as const,
-    );
-    clearInstantAttributeModifiers(this.#state);
-    for (const [key, value] of previous) this.#afterChange(key, value);
+    const instant = this.#state.instantModifiers;
+    if (!instant?.size) return;
+    this.batchChanges(() => {
+      // removeModifier 同步移除当前登记，不影响尚未遍历的修正。
+      for (const modifier of instant) this.removeModifier(modifier);
+    });
   }
 }

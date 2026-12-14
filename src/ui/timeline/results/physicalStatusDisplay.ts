@@ -25,19 +25,15 @@ const actionIcons: Readonly<Record<PhysicalInflictionType, ImageRef>> = {
   crush: 'endaxis:icons/icon_term_ba_crush',
   fracture: 'endaxis:icons/icon_term_ba_fracture',
 };
-const physicalActions: Readonly<Record<string, PhysicalInflictionType>> = {
-  buff_physical_airborne: 'airborne',
-  buff_physical_knockdown: 'knockDown',
-  buff_physical_crushed: 'crush',
-  buff_physical_do_fracture: 'fracture',
-};
+const physicalActions = new Map<string, PhysicalInflictionType>([
+  ['buff_physical_airborne', 'airborne'],
+  ['buff_physical_knockdown', 'knockDown'],
+  ['buff_physical_crushed', 'crush'],
+  ['buff_physical_do_fracture', 'fracture'],
+]);
 const consumingActions = new Set<PhysicalInflictionType>(['crush', 'fracture']);
 const controlActions = new Set<PhysicalInflictionType>(['airborne', 'knockDown']);
 const PHYSICAL_CONTROL_SUPER_ARMOR_THRESHOLD = 30;
-
-interface PhysicalStatusDisplayOptions {
-  readonly enemySuperArmor: number;
-}
 
 interface ConsumedGuard {
   readonly entry: CombatReceiptEntry;
@@ -45,13 +41,13 @@ interface ConsumedGuard {
 }
 
 export function physicalStatusIconPath(buffId: string): string | undefined {
-  const action = physicalActions[buffId];
+  const action = physicalActions.get(buffId);
   return action === undefined ? undefined : resolveImage(actionIcons[action]);
 }
 
 /** 这一行仅包含四种物理异常和破防；不按颜色、图标或头顶栏位置判断。 */
 export function isPhysicalStatusRowBuff(buff: Pick<BuffTimelineSegment, 'buffId'>): boolean {
-  return buff.buffId === NO_GUARD || physicalActions[buff.buffId] !== undefined;
+  return buff.buffId === NO_GUARD || physicalActions.has(buff.buffId);
 }
 
 function instanceKey(targetId: string, instanceId: number): string {
@@ -107,35 +103,33 @@ function relatedGuardSegments(
 export function projectPhysicalStatusDisplay(
   entries: readonly CombatReceiptEntry[],
   endFrame: number,
-  options: PhysicalStatusDisplayOptions,
+  superArmorFor: (targetId: string) => number | undefined,
+  origins = new CombatObjectOrigins(entries),
 ): readonly DisplayBuffTimelineSegment[] {
-  const origins = new CombatObjectOrigins(entries);
-  // 出生身份记录在 BuffCreated，物理异常输入类型记录在随后发布的 BuffApplied。
-  const appliedEntries = new Map(
-    entries
-      .filter(
-        entry =>
-          entry.event === 'BuffApplied' &&
-          entry.targetId !== undefined &&
-          typeof entry.data?.instanceId === 'number',
-      )
-      .map(entry => [instanceKey(entry.targetId!, Number(entry.data!.instanceId)), entry]),
-  );
-  const damageSegments = projectBuffIconTimelineMetadata(
-    entries.filter(entry => entry.data?.buffId === 'buff_physical_do_crushed'),
-    endFrame,
-  );
-  const physicalEntries = [...entries]
-    .filter(
-      entry =>
-        typeof entry.data?.buffId === 'string' &&
-        (entry.data.buffId === NO_GUARD || physicalActions[entry.data.buffId] !== undefined),
+  // 碎甲的产生者可以是中间 Buff。只需保留碎甲的施加事实来回溯输入类型。
+  const appliedEntries = new Map<string, CombatReceiptEntry>();
+  const damageEntries: CombatReceiptEntry[] = [];
+  const physicalEntries: CombatReceiptEntry[] = [];
+  for (const entry of entries) {
+    const buffId = entry.data?.buffId;
+    if (typeof buffId !== 'string') continue;
+    if (buffId === NO_GUARD || physicalActions.has(buffId)) physicalEntries.push(entry);
+    else if (buffId === 'buff_physical_do_crushed') damageEntries.push(entry);
+    else if (
+      buffId === 'buff_physical_fracture' &&
+      entry.event === 'BuffApplied' &&
+      entry.targetId !== undefined &&
+      typeof entry.data?.instanceId === 'number'
     )
-    .sort((left, right) => left.sequence - right.sequence);
+      appliedEntries.set(instanceKey(entry.targetId, entry.data.instanceId), entry);
+  }
+  if (physicalEntries.length === 0) return [];
+  physicalEntries.sort((left, right) => left.sequence - right.sequence);
+  const damageSegments = projectBuffIconTimelineMetadata(damageEntries, endFrame);
 
   const segments = projectBuffIconTimelineMetadata(
     physicalEntries.map(entry => {
-      const action = physicalActions[String(entry.data?.buffId)];
+      const action = physicalActions.get(String(entry.data?.buffId));
       return action === undefined || entry.event !== 'BuffApplied'
         ? entry
         : {
@@ -173,6 +167,8 @@ export function projectPhysicalStatusDisplay(
     const instanceId = receiptNumber(entry, 'instanceId');
     const targetId = entry.targetId;
     if (buffId === undefined || instanceId === undefined || targetId === undefined) continue;
+    const superArmor = superArmorFor(targetId);
+    if (superArmor === undefined) continue;
 
     if (buffId === NO_GUARD) {
       const key = instanceKey(targetId, instanceId);
@@ -198,21 +194,13 @@ export function projectPhysicalStatusDisplay(
       origins.findAncestor(
         origins.get({ kind: 'buff', ownerId: targetId, instanceId }),
         node => {
-          const applied =
-            node.ref.kind === 'buff'
-              ? appliedEntries.get(instanceKey(node.ref.ownerId, node.ref.instanceId))
-              : undefined;
-          if (
-            node.ref.kind !== 'buff' ||
-            node.ref.ownerId !== targetId ||
-            applied?.data?.buffId !== 'buff_physical_fracture' ||
-            applied.data.physicalInflictionType !== 'fracture'
-          )
-            return false;
+          if (node.ref.kind !== 'buff' || node.ref.ownerId !== targetId) return false;
+          const applied = appliedEntries.get(instanceKey(targetId, node.ref.instanceId));
+          if (applied?.data?.physicalInflictionType !== 'fracture') return false;
           inputEntry = applied;
           return true;
         },
-        { relations: ['producedBy'], throughSequence: Infinity },
+        { throughSequence: Infinity },
       );
     }
     const inputType = receiptString(inputEntry, 'physicalInflictionType') as
@@ -222,7 +210,7 @@ export function projectPhysicalStatusDisplay(
 
     const primary = segmentsByStartSequence.get(entry.sequence);
     if (primary === undefined) continue;
-    const actualAction = physicalActions[buffId];
+    const actualAction = physicalActions.get(buffId);
     const isGuardOnly = buffId === NO_GUARD;
     const consumed =
       inputType !== undefined && consumingActions.has(inputType)
@@ -250,7 +238,7 @@ export function projectPhysicalStatusDisplay(
                   node.ref.kind === 'buff' &&
                   node.ref.ownerId === targetId &&
                   node.ref.instanceId === instanceId,
-                { relations: ['producedBy'], throughSequence: Infinity },
+                { throughSequence: Infinity },
               ).status === 'found',
           )
         : [];
@@ -259,7 +247,7 @@ export function projectPhysicalStatusDisplay(
       actualAction === 'fracture' ||
       (actualAction !== undefined &&
         controlActions.has(actualAction) &&
-        options.enemySuperArmor < PHYSICAL_CONTROL_SUPER_ARMOR_THRESHOLD);
+        superArmor < PHYSICAL_CONTROL_SUPER_ARMOR_THRESHOLD);
 
     result.push({
       ...primary,
@@ -274,7 +262,7 @@ export function projectPhysicalStatusDisplay(
 
   return result
     .map(segment => {
-      const action = physicalActions[segment.buffId];
+      const action = physicalActions.get(segment.buffId);
       if (segment.buffId !== NO_GUARD && (action === undefined || !controlActions.has(action))) {
         return segment;
       }

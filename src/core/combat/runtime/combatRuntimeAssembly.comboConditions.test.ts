@@ -1,3 +1,5 @@
+import { testCombatEffects } from '../../../test/combatOperations';
+import { createTestResources } from '../resources/fixtures/resources';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -130,24 +132,10 @@ function setup() {
         finisherSpRecovery: 0,
       },
     },
-    resources: {
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
+    resources: createTestResources({
       ultimateEnergySystemUnlocked: false,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [
-        {
-          operatorId: 'owner',
-          ultimateEnergy: 0,
-          maxUltimateEnergy: 100,
-          ultimateEnergyGainMultiplier: 1,
-          allowedUltimateEnergyRecoveryTags: null,
-        },
-      ],
-    },
+      squad: [{ operatorId: 'owner' }],
+    }),
     enemyBuffRuntime: {
       ownerId: 'enemy',
       advanceFrame: () => {},
@@ -162,14 +150,10 @@ function setup() {
       finishByTags: () => 0,
     },
     operators: [owner],
-    createOperationExecutor: () => ({
-      execute: () => {
+    createOperatorEffects: () =>
+      testCombatEffects(() => {
         throw new Error('unexpected operation');
-      },
-      evaluate: () => {
-        throw new Error('unexpected condition');
-      },
-    }),
+      }),
     registerComboSkillCondition: registration => hub.registerPendingCondition(registration),
     comboConditionEligibility: eligibility,
     onPendingComboCondition: (operatorId, program, value) => {
@@ -284,17 +268,15 @@ describe('assembly 原生常驻连携条件', () => {
     const assembly = new CombatRuntimeAssembly({
       ...f.options,
       onPendingComboCondition: undefined,
-      createOperationExecutor: () => ({
-        execute: (_step, context) => {
+      createOperatorEffects: () =>
+        testCombatEffects((_step, context) => {
           frames.push({
             local: context!.blackboard.snapshot(),
             trigger: context!.targetContext!.getOptional('trigger'),
             smart: context!.targetContext!.getOptional('smart_target'),
           });
           return true;
-        },
-        evaluate: () => true,
-      }),
+        }),
     });
     f.emit();
     expect(assembly.comboWindows.first?.nativeCondition?.assignPairs).toEqual({
@@ -344,13 +326,11 @@ describe('assembly 原生常驻连携条件', () => {
     ];
     const assembly = new CombatRuntimeAssembly({
       ...f.options,
-      createOperationExecutor: () => ({
-        execute: (_step, context) => {
+      createOperatorEffects: () =>
+        testCombatEffects((_step, context) => {
           observed = context!.blackboard.getNumber('local')!;
           return true;
-        },
-        evaluate: () => true,
-      }),
+        }),
     });
     f.emit();
     assembly.advanceFrames(151);
@@ -395,13 +375,11 @@ describe('assembly 原生常驻连携条件', () => {
     );
     const assembly = new CombatRuntimeAssembly({
       ...f.options,
-      createOperationExecutor: () => ({
-        execute: (_step, context) => {
+      createOperatorEffects: () =>
+        testCombatEffects((_step, context) => {
           observed = context!.blackboard.getNumber('local')!;
           return true;
-        },
-        evaluate: () => true,
-      }),
+        }),
     });
     f.emit();
     assembly.tryStartSkill('owner', 'switch');

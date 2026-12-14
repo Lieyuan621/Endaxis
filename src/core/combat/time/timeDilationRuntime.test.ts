@@ -149,7 +149,7 @@ describe('TimeDilationRuntime', () => {
           {},
           { state: restoredState, programs: new TimeDilationPrograms() },
         ),
-    ).toThrow("unknown time-dilation curve program '0'");
+    ).toThrow('missing time-dilation curve program 0');
   });
 
   it('lets the source ignore a global curve while other operators use it', () => {

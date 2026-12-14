@@ -4,6 +4,7 @@ import {
   nativeActionName,
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNamedOrInteger,
@@ -25,13 +26,6 @@ import { parseTargetReferenceSource, type TargetReferenceSource } from './target
 import { parseTagIdsSource } from './tagQuery.ts';
 import { parseSkillCostSource, type SkillCostSource } from './skillCost.ts';
 
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 const DAMAGE_UNIT_BASE_FIELDS = [
   'damageType',
   'damageAttributeType',
@@ -78,8 +72,7 @@ export function parseSaveDamageContextSource(
   value: unknown,
   path: string,
 ): SaveDamageContextSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'valueType', 'saveTo']), path);
+  const action = requireActionRecord(value, ['valueType', 'saveTo'], path);
   return {
     kind: 'saveDamageContext',
     valueType: requireNativeEnum(
@@ -238,11 +231,9 @@ export function parseDamageActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): DamageActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'alwaysNext',
       'attacker',
       'targetSettings',
@@ -250,7 +241,7 @@ export function parseDamageActionSource(
       'damageUnits',
       'hitEnvironment',
       'hitEnvData',
-    ]),
+    ],
     path,
   );
   // hitEnvData 只描述环境命中特效；确认对象存在，但不复制进战斗 IR。

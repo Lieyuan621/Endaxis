@@ -6,7 +6,7 @@ import { CombatClock, COMBAT_FRAME_INTERVAL } from '../time/combatClock';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { restoreProjectileCallback, ProjectileCallbackRuntime } from './projectileCallbackRuntime';
-import { ProjectileCallbackPrograms } from './projectileCallbackPrograms';
+import { CallbackSkillPrograms } from './callbackSkillPrograms';
 import type { CompiledAbilityEntityChildSkillProgram } from '../../compiler/combatProgram';
 import { chainEntry } from '../../../test/compiledGraphEntry';
 
@@ -63,6 +63,7 @@ it('回调重复命中不能越过自身冷却，冷却结束后才再次执行'
       actionOwnerId: 'ability-entity:1',
       actionSourceId: 'launcher',
     }),
+    expect.anything(),
   );
   host.start();
   expect(execute).toHaveBeenCalledOnce();
@@ -77,7 +78,6 @@ it('回调重复命中不能越过自身冷却，冷却结束后才再次执行'
     { execute: restoredExecute, evaluate: () => true },
     {
       state: structuredClone(host.runtimeState),
-      damageSnapshotProgram: host.skill.damageSnapshotProgram,
       resolveAttachedBuff: () => undefined,
     },
   );
@@ -95,6 +95,7 @@ it('回调重复命中不能越过自身冷却，冷却结束后才再次执行'
       actionOwnerId: 'ability-entity:1',
       actionSourceId: 'launcher',
     }),
+    expect.anything(),
   );
 });
 
@@ -217,25 +218,16 @@ it('恢复回调宿主后逐帧状态和回执一致，绑定不分配编号或�
     },
   };
   const clock = new CombatClock();
-  const programs = new ProjectileCallbackPrograms();
+  const programs = new CallbackSkillPrograms();
   const receipt = new CombatReceiptCollector();
   const execute = vi.fn(() => true);
   const create = createCallbackSkillHostFactory({
-    callbackPrograms: programs,
     clock,
     receipt,
     definitionOperatorId: 'owner',
     allocateSkillCastId: () => 1,
   });
   const original = create(program, context, { execute, evaluate: () => true });
-  const other = create(program, context, { execute, evaluate: () => true });
-  expect(other.skill.damageSnapshotProgram).toBe(original.skill.damageSnapshotProgram);
-  expect(other.runtimeState.skill.damageSnapshots).not.toBe(
-    original.runtimeState.skill.damageSnapshots,
-  );
-  expect(original.skill.damageSnapshotProgram).toBe(
-    programs.resolveDamageSnapshots(programs.register(program)),
-  );
   original.start();
   expect(original.runtimeState.skill.execution.inputTargets?.[0]).toEqual(
     context.actionInputTargets?.[0],
@@ -251,7 +243,6 @@ it('恢复回调宿主后逐帧状态和回执一致，绑定不分配编号或�
   const nextExecute = vi.fn(() => true);
   const allocate = vi.fn(() => 2);
   const restore = createCallbackSkillHostFactory({
-    callbackPrograms: programs,
     clock: nextClock,
     receipt: nextReceipt,
     definitionOperatorId: 'owner',

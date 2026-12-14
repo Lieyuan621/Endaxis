@@ -71,18 +71,16 @@ function executeFrame(step: StateTestContext<BranchState>, input: BranchInput): 
     advanceBuffTriggers(state.trigger, DELTA, {
       isEnabled: () => state.enabled,
       trigger: () =>
-        dispatchAbilityEvent(state.events, 'buffTrigger', {
-          resolveHandler: () => () => {
-            const id = state.nextEntityId++;
-            launchProjectile(state.projectiles, id, {
-              schedule: {
-                endFrame: 2,
-                callbacks: [{ event: 'finish', triggerFrames: [2] }],
-              },
-              recycleDelaySeconds: 0,
-            });
-            registerProjectileReset(state.projectiles, id, id);
-          },
+        dispatchAbilityEvent(state.events, { event: 'buffTrigger' }, () => () => {
+          const id = state.nextEntityId++;
+          launchProjectile(state.projectiles, id, {
+            schedule: {
+              endFrame: 2,
+              callbacks: [{ event: 'finish', triggerFrames: [2] }],
+            },
+            recycleDelaySeconds: 0,
+          });
+          registerProjectileReset(state.projectiles, id, id);
         }),
     });
   }

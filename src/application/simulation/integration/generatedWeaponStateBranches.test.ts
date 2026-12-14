@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { skillFixture } from '../../../test/skillFixture';
 import type { SkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
@@ -269,17 +270,8 @@ async function simulate(slug: string, tier: number, sequences: readonly ProbeSeq
   let scenario = createEmptyScenario('weapon-state', '武器目标状态生产回归');
   scenario.battle.durationFrames = 1100;
   firstScenarioEnemy(scenario).enemy.editable.hp = 1_000_000_000;
-  scenario.tracks[0] = {
-    id: 'track:state-owner',
-    operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 0,
-      skillLevels: { basicAttack: 1 },
-      talentStates: {},
-    },
+  scenario.tracks[0] = createTestTrack('track:state-owner', operator.slug, {
+    operator: { trustLevel: 0, skillLevels: { basicAttack: 1 } },
     weapon: {
       weaponSlug: slug,
       level: 90,
@@ -287,10 +279,8 @@ async function simulate(slug: string, tier: number, sequences: readonly ProbeSeq
       potential: 5,
       traitLevels: weapon.traits.map(() => tier),
     },
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
     initialState: { ultimateEnergy: 0, maxUltimateEnergyOverride: 100 },
-    skillCasts: [],
-  };
+  });
   let id = 0;
   scenario = placeSkillGroup({
     scenario,

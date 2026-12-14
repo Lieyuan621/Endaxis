@@ -6,6 +6,7 @@ import type {
 } from '../../application/editor/referenceResolver';
 import { operatorReferenceChoices } from '../../application/editor/operatorReferenceChoices';
 import type { WorkspaceAssetSource } from './workspaceSession';
+import { sharedBuffAssetId } from './workspaceAssetDefinition';
 import { describeWorkspaceResources } from './workspaceResources';
 
 /** Draft documents have their own navigation identity before publication. Their eventual
@@ -13,11 +14,6 @@ import { describeWorkspaceResources } from './workspaceResources';
 export interface WorkspaceReferenceAsset extends WorkspaceAssetSource {
   readonly catalogId?: string;
   readonly published?: boolean;
-}
-
-/** Common resources retain their source even if a malformed directory repeats a raw ID. */
-export function sharedBuffAssetId(sourceId: string, id: string): string {
-  return `buff:${JSON.stringify([sourceId, id])}`;
 }
 
 /** A selected project asset is not a license to flatten all project owners into one namespace.

@@ -1,3 +1,4 @@
+import { readBuffPresentation } from '../definitionGuards';
 import { BUFF_ABILITY_EVENTS } from '../../../../packages/game-data-contract/src/buffs';
 import { parseCombatBuffDefinitionEntry } from '../../combat/buffs/combatBuffDefinitions';
 import { validateTargetQuery } from './combatConditions';
@@ -11,7 +12,10 @@ import {
   requireString,
   requireBoolean,
   requireEnum,
-  validateLevelValues,
+  validateBlackboardAssignments,
+  validateStringAssignments,
+  validateNonEmptyStringArray,
+  validateLevelValuesOrActionValueOperand,
   validateActionValueOperand,
   validateActionStringOperand,
   requireInteger,
@@ -47,60 +51,32 @@ export function validateBuffApplication(
       if (entry === null) return;
       validateActionStringOperand(entry.buffId, `${itemPath}.buffId`, out);
 
-      if (entry.blackboardAssignments !== undefined) {
-        const assignments = asRecord(
-          entry.blackboardAssignments,
-          `${itemPath}.blackboardAssignments`,
-          out,
-        );
-        if (assignments !== null) {
-          for (const [key, operand] of Object.entries(assignments)) {
-            const assignmentPath = `${itemPath}.blackboardAssignments.${key}`;
-            if (typeof operand === 'number' || Array.isArray(operand))
-              validateLevelValues(operand, assignmentPath, out);
-            else validateActionValueOperand(operand, assignmentPath, out);
-          }
-        }
-      }
-      if (entry.stringBlackboardAssignments !== undefined) {
-        const assignments = asRecord(
-          entry.stringBlackboardAssignments,
-          `${itemPath}.stringBlackboardAssignments`,
-          out,
-        );
-        if (assignments !== null) {
-          for (const [key, value] of Object.entries(assignments)) {
-            if (key.trim().length === 0)
-              push(out, `${itemPath}.stringBlackboardAssignments`, 'contains an empty key');
-            if (typeof value !== 'string' || value.trim().length === 0) {
-              push(
-                out,
-                `${itemPath}.stringBlackboardAssignments.${key}`,
-                'expected a non-empty string',
-              );
-            }
-          }
-        }
-      }
-      if (entry.copiedBlackboardAssignments !== undefined) {
-        const assignments = asRecord(
+      validateBlackboardAssignments(entry, itemPath, out, validateLevelValuesOrActionValueOperand);
+      if (entry.copiedBlackboardAssignments !== undefined)
+        validateStringAssignments(
           entry.copiedBlackboardAssignments,
           `${itemPath}.copiedBlackboardAssignments`,
           out,
         );
-        if (assignments !== null) {
-          for (const [key, value] of Object.entries(assignments)) {
-            if (key.trim().length === 0)
-              push(out, `${itemPath}.copiedBlackboardAssignments`, 'contains an empty key');
-            if (typeof value !== 'string' || value.trim().length === 0) {
-              push(
-                out,
-                `${itemPath}.copiedBlackboardAssignments.${key}`,
-                'expected a non-empty source key',
-              );
-            }
-          }
-        }
+      if (entry.keywordEnhancements !== undefined) {
+        const enhancementsPath = `${itemPath}.keywordEnhancements`;
+        if (!Array.isArray(entry.keywordEnhancements))
+          push(out, enhancementsPath, 'expected an array');
+        else
+          entry.keywordEnhancements.forEach((value, index) => {
+            const path = `${enhancementsPath}[${index}]`;
+            const enhancement = asRecord(value, path, out);
+            if (!enhancement) return;
+            validateNonEmptyStringArray(enhancement.triggerBuffIds, `${path}.triggerBuffIds`, out);
+            requireEnum(
+              enhancement,
+              'operation',
+              new Set(['assign', 'add', 'multiply']),
+              path,
+              out,
+            );
+            validateActionValueOperand(enhancement.value, `${path}.value`, out);
+          });
       }
     });
   }
@@ -430,41 +406,10 @@ export function validateBuffDefinition(
       }
       if (presentation !== undefined) {
         const presentationRecord = asRecord(presentation, `${path}.presentation`, out);
-        if (presentationRecord !== null) {
-          for (const key of Object.keys(presentationRecord)) {
-            if (
-              ![
-                'icon',
-                'visible',
-                'showInHeadBarCommon',
-                'showInHeadBarAttached',
-                'showInSquadIcon',
-                'iconStyleInSquad',
-                'abnormalColorType',
-              ].includes(key)
-            ) {
-              push(out, `${path}.presentation.${key}`, 'unknown Buff presentation field');
-            }
-          }
-          if (presentationRecord.icon !== undefined) {
-            requireString(presentationRecord, 'icon', `${path}.presentation`, out);
-          }
-          for (const key of ['iconStyleInSquad', 'abnormalColorType']) {
-            if (presentationRecord[key] !== undefined) {
-              requireString(presentationRecord, key, `${path}.presentation`, out);
-            }
-          }
-          for (const key of [
-            'visible',
-            'showInHeadBarCommon',
-            'showInHeadBarAttached',
-            'showInSquadIcon',
-          ]) {
-            if (presentationRecord[key] !== undefined) {
-              requireBoolean(presentationRecord, key, `${path}.presentation`, out);
-            }
-          }
-        }
+        if (presentationRecord !== null)
+          readBuffPresentation(presentationRecord, `${path}.presentation`, (field, message) =>
+            push(out, field, message),
+          );
       }
     } catch (error) {
       push(out, `${path}`, error instanceof Error ? error.message : 'invalid Buff definition');

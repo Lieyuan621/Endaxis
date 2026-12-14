@@ -3,7 +3,7 @@ import type {
   TrackedAbilityEventRegistration,
 } from '../events/abilityEventDispatcher';
 import type { BuffApplicationHandle } from '../buffs/combatBuffs';
-import { buffReferenceKey } from '../buffs/buffReference';
+import { BuffChildren } from '../buffs/buffChildren';
 import { createAbilityEventHostState, type AbilityEventHostState } from '../state/abilityState';
 
 /** Adapter failure handling, not native gameplay behavior: finish cleanup, then report all errors. */
@@ -33,10 +33,7 @@ export function failAfterAbilityHostCleanup(error: unknown, actions: Iterable<()
 export class AbilityEventHostLifecycle {
   readonly #state: AbilityEventHostState;
   readonly #registrations: AbilityEventRegistration[] = [];
-  readonly #children: Array<{
-    readonly child: BuffApplicationHandle;
-    readonly finished?: { dispose(): void };
-  }> = [];
+  #children?: BuffChildren;
   readonly #cleanup: (() => void)[] = [];
   #disposing = false;
 
@@ -96,31 +93,7 @@ export class AbilityEventHostLifecycle {
 
   addChildBuff(child: BuffApplicationHandle): void {
     if (this.#state.disposed) throw new Error('cannot attach a child to a disposed Ability host');
-    if (child.isFinished === true) return;
-    if (
-      this.#state.childBuffs.some(
-        reference => buffReferenceKey(reference) === buffReferenceKey(child.reference),
-      )
-    )
-      return;
-    this.#state.childBuffs.push(child.reference);
-    this.#bindChild(child);
-  }
-
-  #bindChild(child: BuffApplicationHandle): void {
-    const key = buffReferenceKey(child.reference);
-    const finished = child.bindFinishedCallback?.(() => {
-      if (this.#disposing) return;
-      const stateIndex = this.#state.childBuffs.findIndex(
-        reference => buffReferenceKey(reference) === key,
-      );
-      if (stateIndex >= 0) this.#state.childBuffs.splice(stateIndex, 1);
-      const runtimeIndex = this.#children.findIndex(
-        binding => buffReferenceKey(binding.child.reference) === key,
-      );
-      if (runtimeIndex >= 0) this.#children.splice(runtimeIndex, 1);
-    });
-    this.#children.push({ child, ...(finished === undefined ? {} : { finished }) });
+    (this.#children ??= new BuffChildren(this.#state.childBuffs)).attach(child);
   }
 
   /** 所有 Buff 容器恢复后，按保存身份接回当前分支对象；不再次附着或启动 Buff。 */
@@ -132,17 +105,9 @@ export class AbilityEventHostLifecycle {
         throw new Error('disposed Ability host still owns child Buffs');
       return;
     }
-    if (this.#children.length !== 0)
-      throw new Error('restored Ability host child Buffs are already bound');
-    for (const reference of this.#state.childBuffs) {
-      const child = resolve(reference);
-      if (child === undefined) {
-        throw new Error(
-          `restored Ability host child Buff '${buffReferenceKey(reference)}' is missing`,
-        );
-      }
-      this.#bindChild(child);
-    }
+    if (this.#children) throw new Error('restored Ability host child Buffs are already bound');
+    if (this.#state.childBuffs.length)
+      this.#children = BuffChildren.restore(this.#state.childBuffs, resolve);
   }
 
   onDisable(cleanup: () => void): void {
@@ -157,9 +122,7 @@ export class AbilityEventHostLifecycle {
     try {
       runAbilityHostCleanup(this.#cleanupActions());
     } finally {
-      for (const binding of this.#children) binding.finished?.dispose();
-      this.#children.length = 0;
-      this.#state.childBuffs.length = 0;
+      this.#children?.release();
       this.#state.enabled = false;
       this.#disposing = false;
       this.#state.disposed = true;
@@ -171,13 +134,8 @@ export class AbilityEventHostLifecycle {
     this.#state.registrations.length = 0;
     for (const registration of registrations) yield () => registration.dispose();
     yield* this.#cleanup.splice(0);
-    // Keep the native live-list traversal even when an earlier adapter callback failed.
-    for (let index = 0; index < this.#children.length; index++) {
-      const child = this.#children[index]!.child;
-      yield () => {
-        child.finish('other', null);
-      };
-    }
+    if (this.#children)
+      for (const { child } of this.#children.values()) yield () => child.finish('other', null);
   }
 }
 

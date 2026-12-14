@@ -1,3 +1,5 @@
+import { readPreference, writePreference } from '../../data/browserPreferences';
+
 export type Appearance = 'dark' | 'light';
 
 export const APPEARANCE_STORAGE_KEY = 'endaxis:appearance:v1';
@@ -7,19 +9,11 @@ export function normalizeAppearance(value: unknown): Appearance {
 }
 
 export function readStoredAppearance(): Appearance {
-  try {
-    return normalizeAppearance(localStorage.getItem(APPEARANCE_STORAGE_KEY));
-  } catch {
-    return 'dark';
-  }
+  return normalizeAppearance(readPreference(APPEARANCE_STORAGE_KEY));
 }
 
 export function writeStoredAppearance(appearance: Appearance): void {
-  try {
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, normalizeAppearance(appearance));
-  } catch {
-    // ignore quota / private mode
-  }
+  writePreference(APPEARANCE_STORAGE_KEY, normalizeAppearance(appearance));
 }
 
 /** Apply theme to <html>: data-theme + Element Plus dark class. */

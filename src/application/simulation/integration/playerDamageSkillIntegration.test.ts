@@ -1,23 +1,11 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it('佩丽卡战技先扣费，再依次附着、造成伤害和失衡、回复终结技能量', async () => {
   const scenario = createEmptyScenario('perlica-order', 'perlica');
-  scenario.tracks[0] = {
-    id: 'perlica',
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('perlica', 'perlica', {
     skillCasts: [
       {
         id: 'battle',
@@ -29,7 +17,7 @@ it('佩丽卡战技先扣费，再依次附着、造成伤害和失衡、回复�
         placement: { startFrame: 0 },
       },
     ],
-  };
+  });
   const run = await createEditorSimulationService().simulate(scenario, 20);
   expect(
     run.receiptEntries.filter(

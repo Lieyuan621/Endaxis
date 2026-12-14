@@ -4,28 +4,11 @@ import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineV
  * Buff 详情面板只消费已经投影出的展示事实，不回查运行时，也不承担游戏规则解释。
  * 时间轴状态段、敌人状态段和光标 HUD 共用这一份稳定的 UI 数据契约。
  */
-export interface BuffDetailTarget {
+export interface BuffDetailTarget extends BuffDetailInstance {
   readonly title: string;
   readonly buffId: string;
   readonly targetId: string;
-  /** 点击的聚合段所采用的代表实例，优先打开其当前生效窗口。 */
-  readonly instanceId?: number;
-  readonly startSequence?: number;
-  readonly sourceName?: string;
-  readonly startFrame: number;
-  readonly endFrame: number;
-  /** 点击阶段的生效状态与有效强化层数；各候选原始数量保存在 instances。 */
-  readonly enabled: boolean;
-  readonly enhanceCount: number;
-  /** 法术异常显式显示等级，与原始强化层数分开。 */
-  readonly displayCount?: number;
-  readonly layers: number;
-  readonly startReason?: BuffDetailStartReason;
-  readonly endReason?: BuffDetailEndReason;
-  readonly stackingType?: string;
-  readonly parentBuffId?: string;
-  readonly icon?: string | null;
-  readonly modifierSummary?: string;
+  /** 点击阶段为代表实例，切换窗口时使用各自的真实状态。 */
   readonly instances?: readonly BuffDetailInstance[];
 }
 

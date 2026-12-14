@@ -1,6 +1,8 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -56,36 +58,28 @@ export interface AllowNextSkillActionSource {
   readonly skillIds: readonly string[];
 }
 
-export interface MarkCanInterruptActionSource {
-  readonly kind: 'markCanInterrupt';
-}
+export type MarkCanInterruptActionSource = ReturnType<typeof parseMarkCanInterruptActionSource>;
 
 /** 把当前技能的本次施放标为可由 Dash 输入打断。 */
-export interface MarkCanDashActionSource {
-  readonly kind: 'markCanDash';
-}
+export type MarkCanDashActionSource = ReturnType<typeof parseMarkCanDashActionSource>;
 
 /** 动作寿命内覆盖目标角色允许的连续 Dash 次数；负数在原生运行时表示无限。 */
-export interface OverrideMultiDashLimitActionSource {
-  readonly kind: 'overrideMultiDashLimit';
-  readonly target: TargetReferenceSource;
-  readonly dashCount: ScalarSource;
-}
+export type OverrideMultiDashLimitActionSource = ReturnType<
+  typeof parseOverrideMultiDashLimitActionSource
+>;
 
 /**
  * 动作寿命内阻止移动技能打断当前技能，OnEnd 时移除对应句柄。
  * Endaxis 时间轴直接指定施法时刻，不模拟客户端移动输入与技能打断仲裁。
  */
-export interface BlockMoveInterruptSkillActionSource {
-  readonly kind: 'blockMoveInterruptSkill';
-}
+export type BlockMoveInterruptSkillActionSource = ReturnType<
+  typeof parseBlockMoveInterruptSkillActionSource
+>;
 
 /** 动作寿命内暂停 BattleManager 的自动连携候选计时；Endaxis 由现实时间轴显式放置连携。 */
-export interface PauseComboSkillTimeActionSource {
-  readonly kind: 'pauseComboSkillTime';
-  readonly allCharacters: boolean;
-  readonly character: TargetReferenceSource;
-}
+export type PauseComboSkillTimeActionSource = ReturnType<
+  typeof parsePauseComboSkillTimeActionSource
+>;
 
 /** 动作区间内安装、OnEnd 时由 MultiTagHandle 对称移除的实体控制标签。 */
 export interface AddEntityControlTagsActionSource {
@@ -102,19 +96,7 @@ export function parseComboCacheActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): ComboCacheActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'mappingDataList',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['mappingDataList'], path);
   return {
     kind: 'comboCache',
     mappings: requireArray(action.mappingDataList, `${path}.mappingDataList`).map((raw, index) => {
@@ -152,19 +134,7 @@ export function parseAllowNextSkillActionSource(
   value: unknown,
   path: string,
 ): AllowNextSkillActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'allowedSkillIdList',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['allowedSkillIdList'], path);
   return {
     kind: 'allowNextSkill',
     skillIds: requireArray(action.allowedSkillIdList, `${path}.allowedSkillIdList`).map(
@@ -174,116 +144,30 @@ export function parseAllowNextSkillActionSource(
 }
 
 /** 标记执行该动作的技能可被后续输入中断。 */
-export function parseMarkCanInterruptActionSource(
-  value: unknown,
-  path: string,
-): MarkCanInterruptActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-    path,
-  );
-  return { kind: 'markCanInterrupt' };
-}
+export const parseMarkCanInterruptActionSource = defineActionParser('markCanInterrupt', {});
 
-export function parseMarkCanDashActionSource(
-  value: unknown,
-  path: string,
-): MarkCanDashActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-    path,
-  );
-  return { kind: 'markCanDash' };
-}
+export const parseMarkCanDashActionSource = defineActionParser('markCanDash', {});
 
-export function parseOverrideMultiDashLimitActionSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): OverrideMultiDashLimitActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'targetSetting',
-      'dashCount',
-    ]),
-    path,
-  );
-  return {
-    kind: 'overrideMultiDashLimit',
-    target: parseTargetReferenceSource(action.targetSetting, `${path}.targetSetting`),
-    dashCount: parseScalarSource(action.dashCount, `${path}.dashCount`, inheritedBlackboard),
-  };
-}
+export const parseOverrideMultiDashLimitActionSource = defineActionParser(
+  'overrideMultiDashLimit',
+  { target: ['targetSetting', parseTargetReferenceSource], dashCount: parseScalarSource },
+);
 
-export function parseBlockMoveInterruptSkillActionSource(
-  value: unknown,
-  path: string,
-): BlockMoveInterruptSkillActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-    path,
-  );
-  return { kind: 'blockMoveInterruptSkill' };
-}
+export const parseBlockMoveInterruptSkillActionSource = defineActionParser(
+  'blockMoveInterruptSkill',
+  {},
+);
 
-export function parsePauseComboSkillTimeActionSource(
-  value: unknown,
-  path: string,
-): PauseComboSkillTimeActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'isAll',
-      'characterSettings',
-    ]),
-    path,
-  );
-  return {
-    kind: 'pauseComboSkillTime',
-    allCharacters: requireBoolean(action.isAll, `${path}.isAll`),
-    character: parseTargetReferenceSource(action.characterSettings, `${path}.characterSettings`),
-  };
-}
+export const parsePauseComboSkillTimeActionSource = defineActionParser('pauseComboSkillTime', {
+  allCharacters: ['isAll', requireBoolean],
+  character: ['characterSettings', parseTargetReferenceSource],
+});
 
 export function parseAddEntityControlTagsActionSource(
   value: unknown,
   path: string,
 ): AddEntityControlTagsActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'tagOwner',
-      'useBlackboard',
-      'tags',
-      'tag',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['tagOwner', 'useBlackboard', 'tags', 'tag'], path);
   return {
     kind: 'addEntityControlTags',
     owner: parseTargetReferenceSource(action.tagOwner, `${path}.tagOwner`),

@@ -1,3 +1,4 @@
+import { createOperationData } from '../actions/operationStepData';
 /** 验证替换登记与真实冷却账本共同恢复，覆盖旧编号失效和分支独立推进。 */
 import { describe, expect, it } from 'vitest';
 import { createAbilitySystemState } from '../state/abilityState';
@@ -30,7 +31,6 @@ describe('技能槽替换恢复', () => {
       replaceSkillSlot: parameters => replaceAbilitySkillSlot(state, parameters, host),
       finishSkillSlotReplacement: (slot, id) =>
         finishAbilitySkillSlotReplacement(state, slot, id, host),
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
@@ -43,10 +43,10 @@ describe('技能槽替换恢复', () => {
     };
     const context = {
       blackboard: new ActionBlackboard({ duration: 1 }),
-      actionRegistrationState: { registrationIds: [] as number[] },
     };
-    executor.execute(step, context);
-    executor.end(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
+    executor.end(step, context, data);
     context.blackboard.assign({ duration: 99 });
     advanceAbilitySkillSlotReplacements(state, 0.25, host);
     expect(selected).toBe('second');

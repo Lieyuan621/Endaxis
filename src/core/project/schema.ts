@@ -161,7 +161,7 @@ export interface SkillCastDocument {
   /** 用于找到游戏数据中的技能模板。 */
   source: SkillCastSource;
   placement: SkillCastPlacementDocument;
-  /** 纯展示覆盖（颜色、锁定等），不包含技能逻辑。 */
+  /** 编辑器展示与禁用状态。只有 disabled 会改变参与模拟的技能块。 */
   presentation?: {
     graph?: SkillGraphPresentation;
     locked?: boolean;

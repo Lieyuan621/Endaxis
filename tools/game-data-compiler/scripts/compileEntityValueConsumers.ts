@@ -5,7 +5,9 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
+import type { OperatorPlanningSources } from './operatorPlanningSources.ts';
 import { compileConsumableDefinitionsFromFiles } from './generateConsumableDefinitions.ts';
+import { readEquipmentEffects } from './readEquipmentEffects.ts';
 import { compileWeaponDefinitionsFromFiles } from './generateWeaponDefinitions.ts';
 import { compileGearSetDefinitionsFromFiles } from './generateGearSetDefinitions.ts';
 import { compileGearDefinitionsFromFiles } from './generateGearDefinitions.ts';
@@ -57,13 +59,12 @@ export interface EntityValueConsumerRendering {
 /** 每次调用重新编译外部领域；无渲染回调时只收集用途，供正式单人生成使用。 */
 export async function compileEntityValueConsumers(
   args: EntityValueConsumerSourceArguments,
+  sources: OperatorPlanningSources,
   rendering?: EntityValueConsumerRendering,
 ) {
   // 默认仓库没有共享实体定义；游戏实体随所属干员收集。
   const usage = createGraphSharedEntityValueUsageCollector({});
-  await weapons(args, usage, rendering);
-  await gears(args, usage, rendering);
-  await gearSets(args, usage, rendering);
+  await equipment(args, sources, usage, rendering);
   if (!args.skipContingencyContract) await mechanics(args, usage, rendering);
   const consumables = compileConsumableDefinitionsFromFiles(args);
   usage.addBuffDefinitions(consumables.buffDefinitions);
@@ -73,44 +74,37 @@ export async function compileEntityValueConsumers(
   return args.skipContingencyContract ? { ...result, unknownAccess: true } : result;
 }
 
-async function weapons(
+async function equipment(
   args: EntityValueConsumerSourceArguments,
+  sources: OperatorPlanningSources,
   usage: GraphSharedEntityValueUsageCollector,
   rendering: EntityValueConsumerRendering | undefined,
 ) {
-  const weapons = compileWeaponDefinitionsFromFiles({
+  const input = {
     tables: args.tableRoot,
     skillData: path.join(args.sourceRoot, 'SkillData'),
     buffData: args.buffDataRoot,
     gameplayTagCatalog: args.gameplayTagCatalog,
     nativeJsonEncoding: args.nativeJsonEncoding,
-  });
+  };
+  const effects = readEquipmentEffects(input, { sourceRoot: args.sourceRoot });
+  sources.externalBuffReads(args.sourceRoot, effects.readsByPath);
+  const weapons = compileWeaponDefinitionsFromFiles(input, effects.weapons);
   weapons.definitions.forEach(weapon => usage.addWeapon(weapon));
   await rendering?.weapons(weapons);
-}
-
-async function gears(
-  args: EntityValueConsumerSourceArguments,
-  usage: GraphSharedEntityValueUsageCollector,
-  rendering: EntityValueConsumerRendering | undefined,
-) {
   const gears = await compileGearDefinitionsFromFiles(args.tableRoot);
   gears.definitions.forEach(gear => usage.addGear(gear));
   await rendering?.gears(gears);
-}
-
-async function gearSets(
-  args: EntityValueConsumerSourceArguments,
-  usage: GraphSharedEntityValueUsageCollector,
-  rendering: EntityValueConsumerRendering | undefined,
-) {
-  const gearSets = await compileGearSetDefinitionsFromFiles({
-    tablesDirectory: args.tableRoot,
-    skillDataDirectory: path.join(args.sourceRoot, 'SkillData'),
-    buffDataDirectory: args.buffDataRoot,
-    gameplayTagCatalog: args.gameplayTagCatalog,
-    nativeJsonEncoding: args.nativeJsonEncoding,
-  });
+  const gearSets = await compileGearSetDefinitionsFromFiles(
+    {
+      tablesDirectory: args.tableRoot,
+      skillDataDirectory: input.skillData,
+      buffDataDirectory: args.buffDataRoot,
+      gameplayTagCatalog: args.gameplayTagCatalog,
+      nativeJsonEncoding: args.nativeJsonEncoding,
+    },
+    effects.gearSets,
+  );
   gearSets.definitions.forEach(gearSet => usage.addGearSet(gearSet));
   await rendering?.gearSets(gearSets);
 }

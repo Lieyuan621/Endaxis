@@ -14,7 +14,7 @@ import {
   projectAuraParameters,
   projectAuraTargets,
 } from '../actions/combatActionLeafProjection.ts';
-import { imageRefFromPath } from '../publication/imageResources.ts';
+import { imageRefFromPath } from '../../../../../src/core/game-data/imageCatalog.ts';
 import { isPresentationOnlyActionSequence } from '../skills/skillPresentationTargets.ts';
 import { simplifyNativeSequences } from '../optimization/nativeSequenceOptimization.ts';
 import { projectGameplayTags } from '../combatProjectionCommon.ts';
@@ -89,7 +89,7 @@ import {
   compareKnownNumbers,
   isStaticControlledOperatorWrite,
   isStaticZeroSpacePointWrite,
-  propagateGuaranteedSingletonZeroSpaceFacts,
+  singletonTargetsBeforeTimeline,
 } from '../optimization/targetGroupCardinalityAnalysis.ts';
 
 // Start/Enable 没有外部能力事件，Source 是创建者，Target/InputTarget 是持有者。
@@ -283,66 +283,16 @@ export function compileBuffRuntimeDefinitionSource(
       )
       .map(([key]) => key),
   ]);
-  const guaranteedSingletonZeroSpaceTargetGroupKeysByTimeline = timelineActions.map(
-    () => new Set<string>(),
-  );
-  let guaranteedSingletonZeroSpaceTargetGroupKeys = new Set(
+  const singletonTargetsByTimeline = singletonTargetsBeforeTimeline(
+    timelineActions,
     contextOverrides.guaranteedSingletonZeroSpaceTargetGroupKeys ?? [],
+    {
+      atMostOneZeroSpaceKeys: atMostOneZeroSpaceTargetGroupKeys,
+      isSingleEnemyWrite: isStaticSingleEnemyTargetGroup,
+    },
   );
-  const orderedTimelineIndexes = timelineActions
-    .map((timeline, timelineIndex) => ({ timeline, timelineIndex }))
-    .sort(
-      (left, right) =>
-        left.timeline.startFrame - right.timeline.startFrame ||
-        left.timelineIndex - right.timelineIndex,
-    );
-  for (const { timeline, timelineIndex } of orderedTimelineIndexes) {
-    guaranteedSingletonZeroSpaceTargetGroupKeysByTimeline[timelineIndex] = new Set(
-      guaranteedSingletonZeroSpaceTargetGroupKeys,
-    );
-    if (timeline.sequence.onlyExecuteWhenSourceIsGuard) continue;
-    const sequence = timeline.sequence.onlyExecuteWhenSourceIsMainCharacter
-      ? { ...timeline.sequence, onlyExecuteWhenSourceIsMainCharacter: false }
-      : timeline.sequence;
-    guaranteedSingletonZeroSpaceTargetGroupKeys = propagateGuaranteedSingletonZeroSpaceFacts(
-      sequence,
-      guaranteedSingletonZeroSpaceTargetGroupKeys,
-      {
-        atMostOneZeroSpaceKeys: atMostOneZeroSpaceTargetGroupKeys,
-        compareKnownNumbers,
-        writeProducesSingleton: (write, state) => {
-          if (
-            isStaticSingleEnemyTargetGroup(write) ||
-            isStaticZeroSpacePointWrite(write) ||
-            isStaticControlledOperatorWrite(write)
-          ) {
-            return true;
-          }
-          const input = write.inputTargets[0];
-          return (
-            write.producerType === 'PickTargetAction' &&
-            write.inputTargets.length === 1 &&
-            input?.targetSource === 'Context' &&
-            state.has(input.targetGroupKey) &&
-            input.finderType === null &&
-            input.validatorTypes.length === 0 &&
-            input.postProcessorTypes.length === 0 &&
-            input.priorityFilters.length === 0 &&
-            input.shuffleTargets.length === 0 &&
-            input.distanceValidators.length === 0 &&
-            input.finderSpawnedObjectType === null &&
-            input.validatorTagQueries.length === 0 &&
-            write.pickIndexBlackboardKey === null &&
-            write.pickIndexValue === 0
-          );
-        },
-      },
-    );
-  }
   const combatInvisibleRandomBlackboardKeys = collectCombatInvisibleRandomKeys(
-    allSequences.map(sequence =>
-      simplifyNativeSequences(sequence, contextOverrides.isBlackboardKeyUnusedByExternalResources),
-    ),
+    allSequences,
     key => contextOverrides.isBlackboardKeyUnusedByExternalResources?.(key) === true,
   );
   const combatInvisiblePresentationBlackboardKeys =
@@ -430,8 +380,7 @@ export function compileBuffRuntimeDefinitionSource(
       ...BUFF_LIFECYCLE_CONTEXT,
       abilityEntityQueries,
       ...projectionContextOverrides,
-      guaranteedSingletonZeroSpaceTargetGroupKeys:
-        guaranteedSingletonZeroSpaceTargetGroupKeysByTimeline[timelineIndex],
+      guaranteedSingletonZeroSpaceTargetGroupKeys: singletonTargetsByTimeline[timelineIndex],
       timelineRange: { startFrame: timeline.startFrame, endFrame: timeline.endFrame },
     };
     const sequence = compileLinearSequence(
@@ -1021,7 +970,11 @@ export function compileCombatActionSequenceSource(
   visualOnlyIds: ReadonlySet<string> = new Set(),
   extensions: CombatActionProjectionExtensionsSource = {},
 ): CompiledBuffSequenceSource {
-  return compileLinearSequence(source, visualOnlyIds, context, extensions);
+  const simplified = simplifyNativeSequences(
+    source,
+    context.isBlackboardKeyUnusedByExternalResources,
+  );
+  return compileLinearSequence(simplified, visualOnlyIds, context, extensions);
 }
 
 /** 连携等调用方消费整个序列的布尔结果；即使尾条件不写黑板，也不能删除。 */
@@ -1037,15 +990,11 @@ export function compileCombatConditionSequenceSource(
 }
 
 function compileLinearSequence(
-  inputSource: NativeSequenceSource<KnownNativeActionLeafSource>,
+  source: NativeSequenceSource<KnownNativeActionLeafSource>,
   visualOnlyIds: ReadonlySet<string>,
   context: CombatActionProjectionContextSource,
   extensions: CombatActionProjectionExtensionsSource = {},
 ): CompiledBuffSequenceSource {
-  const source = simplifyNativeSequences(
-    inputSource,
-    context.isBlackboardKeyUnusedByExternalResources,
-  );
   assertSpatialContextWriteIsolation(source);
   if (
     (source.onlyExecuteWhenSourceIsMainCharacter || source.onlyExecuteWhenSourceIsGuard) &&

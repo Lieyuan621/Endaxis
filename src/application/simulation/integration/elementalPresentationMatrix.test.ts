@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { skillFixture } from '../../../test/skillFixture';
 import { expect, it } from 'vitest';
 import type {
@@ -196,19 +197,8 @@ async function run(
   };
   const scenario = createEmptyScenario('matrix', 'matrix');
   scenario.battle.durationFrames = 1800;
-  scenario.tracks[0] = {
-    id: 'track:probe',
-    operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 0,
-      skillLevels: { basicAttack: 1 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  scenario.tracks[0] = createTestTrack('track:probe', operator.slug, {
+    operator: { trustLevel: 0, skillLevels: { basicAttack: 1 } },
     initialState: { ultimateEnergy: 0, maxUltimateEnergyOverride: 100 },
     skillCasts: [
       {
@@ -217,7 +207,7 @@ async function run(
         placement: { startFrame: 1 },
       },
     ],
-  };
+  });
   const result = await new ScenarioSimulationService({
     index: {
       ...gameDataRepository,

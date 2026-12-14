@@ -1,5 +1,7 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -65,12 +67,9 @@ export interface TimedMarkerApplicationSource {
   readonly useTimeDilationDeltaTime: boolean;
 }
 
-export interface GlobalCooldownApplicationSource {
-  readonly kind: 'globalCooldownApplication';
-  readonly target: TargetReferenceSource;
-  readonly buffId: string;
-  readonly duration: ScalarSource;
-}
+export type GlobalCooldownApplicationSource = ReturnType<
+  typeof parseGlobalCooldownApplicationSource
+>;
 
 export interface SkillCooldownMutationActionSource {
   readonly kind: 'skillCooldownMutation';
@@ -86,14 +85,6 @@ export interface SkillCooldownMutationActionSource {
   readonly value: ScalarSource;
 }
 
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
-
 /** 读取 ObtainCostAction 的完整公共载荷，不在来源层判断当前场景是否拥有该资源。 */
 export function parseResourceGainActionSource(
   value: unknown,
@@ -101,10 +92,9 @@ export function parseResourceGainActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): ResourceGainActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'costType',
       'isPercentValue',
       'useUspRecoverTag',
@@ -122,7 +112,7 @@ export function parseResourceGainActionSource(
       'atbOnlyMainChar',
       'source',
       'target',
-    ]),
+    ],
     path,
   );
   // 新版开关关闭时 GainAtb 不读取配置标签；仅接入这一有证据的旧行为等价分支。
@@ -174,14 +164,13 @@ export function parseDashEnergyRecoveryActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): DashEnergyRecoveryActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'energyNum',
       'canRecoverWhenOverdraft',
       ...(Object.hasOwn(action, 'recoverTag') ? ['recoverTag'] : []),
-    ]),
+    ],
     path,
   );
   let recoverTagId: number | undefined;
@@ -205,8 +194,7 @@ export function parseBattleDetailRecordActionSource(
   value: unknown,
   path: string,
 ): BattleDetailRecordActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'recordType']), path);
+  const action = requireActionRecord(value, ['recordType'], path);
   const recordType = action.recordType;
   if (recordType !== 'Dodge' && recordType !== 1)
     throw new Error(`${path}.recordType: unsupported value ${JSON.stringify(recordType)}`);
@@ -219,8 +207,7 @@ export function parseFinisherSpGainActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): FinisherSpGainActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'source', 'target', 'factor']), path);
+  const action = requireActionRecord(value, ['source', 'target', 'factor'], path);
   const factor = requireRecord(action.factor, `${path}.factor`);
   requireExactFields(
     factor,
@@ -241,17 +228,9 @@ export function parseTimedMarkerApplicationSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): TimedMarkerApplicationSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
-      'targetSettings',
-      'markerId',
-      'duration',
-      'autoFinishByAction',
-      'useTimeDilationDt',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['targetSettings', 'markerId', 'duration', 'autoFinishByAction', 'useTimeDilationDt'],
     path,
   );
   return {
@@ -264,20 +243,14 @@ export function parseTimedMarkerApplicationSource(
   };
 }
 
-export function parseGlobalCooldownApplicationSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): GlobalCooldownApplicationSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'target', 'buffId', 'cdTime']), path);
-  return {
-    kind: 'globalCooldownApplication',
-    target: parseTargetReferenceSource(action.target, `${path}.target`),
-    buffId: requireNonEmptyString(action.buffId, `${path}.buffId`),
-    duration: parseScalarSource(action.cdTime, `${path}.cdTime`, inheritedBlackboard),
-  };
-}
+export const parseGlobalCooldownApplicationSource = defineActionParser(
+  'globalCooldownApplication',
+  {
+    target: parseTargetReferenceSource,
+    buffId: requireNonEmptyString,
+    duration: ['cdTime', parseScalarSource],
+  },
+);
 
 export function parseSkillCooldownMutationActionSource(
   value: unknown,
@@ -285,10 +258,9 @@ export function parseSkillCooldownMutationActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): SkillCooldownMutationActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'target',
       'useSkillType',
       'skillTypeMask',
@@ -297,7 +269,7 @@ export function parseSkillCooldownMutationActionSource(
       'isPercentage',
       'value',
       ...('triggerEvent' in action ? ['triggerEvent'] : []),
-    ]),
+    ],
     path,
   );
   // OnSetSkillCdAtOnce is read by the stage double-cast Buffs. The cooldown

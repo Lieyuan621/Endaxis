@@ -24,7 +24,6 @@ import {
   type BuffDuringEnableAction,
   type CombatBuffDefinition,
 } from './combatBuffs';
-import { GameplayTagRegistry } from '../tags/gameplayTags';
 import { SharedSpGainModifierSet } from '../resources/sharedSpGainModifiers';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { createStateTestSession } from '../../../test/stateTestSession';
@@ -81,6 +80,19 @@ it('标签查询订阅只观察集合变化，支持同步退订且注册不重�
   container.removeEntityTags(['SelectCategory/Unmarkable']);
   expect(seen).toEqual([false, true]);
   stopFirst();
+
+  const record = () => seen.push(true);
+  const replace = container.observeEntityTags(() => {
+    replace();
+    remove();
+    container.observeEntityTags(record);
+  });
+  const remove = container.observeEntityTags(record);
+  container.addEntityTags(['Other']);
+  expect(seen).toEqual([false, true]);
+  remove();
+  container.removeEntityTags(['Other']);
+  expect(seen).toEqual([false, true, true]);
 });
 
 it('驱散按配置、等级和实例标签筛选，先执行驱散回调再结束', () => {
@@ -149,20 +161,10 @@ it('空叠层组的类型约束在切面恢复后保持一致，同类型仍能�
   original.recycleFinishedBuffs();
   const saved = structuredClone(original.runtimeState);
   expect(saved.stackingGroups.get('shared')?.members).toEqual([]);
-  const restored = new CombatBuffContainer(
-    'owner',
-    new CombatAttributeSet(saved.attributes),
-    undefined,
-    null,
-    ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    saved,
-  );
+  const restored = new CombatBuffContainer('owner', new CombatAttributeSet(saved.attributes), {
+    entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+    restoredState: saved,
+  });
   restored.bindRestoredInstances(() => {
     throw new Error('空组不应恢复或执行实例');
   });
@@ -178,10 +180,13 @@ it('空叠层组的类型约束在切面恢复后保持一致，同类型仍能�
 it('引用在回收回调中仍有效，回收后失效；错误编号和宿主仍拒绝', () => {
   const container = new CombatBuffContainer('owner', new CombatAttributeSet<Attribute>());
   const definition: CombatBuffDefinition<Attribute> = { id: 'same', stackingType: 'unlimited' };
+  const first = requireAddedBuff(container.add(definition, 'first'));
   const buff = requireAddedBuff(container.add(definition, 'source'));
   let callbacks = 0;
   buff.onRecycled(() => {
     callbacks++;
+    container.releaseAll();
+    expect(first.isRecycled).toBe(true);
     expect(buff.isRecycled).toBe(false);
     expect(container.resolveHandle(buff.reference)).toBe(buff);
     buff.recycleFinished();
@@ -200,6 +205,20 @@ it('引用在回收回调中仍有效，回收后失效；错误编号和宿主�
   expect(() => container.resolveHandle({ ownerId: 'other', instanceId: next.instanceId })).toThrow(
     'does not match',
   );
+});
+
+it('回收回调抛错时仍移除已回收的实例，并保留原始错误', () => {
+  const container = new CombatBuffContainer('owner', new CombatAttributeSet<Attribute>());
+  const buff = requireAddedBuff(
+    container.add({ id: 'release', stackingType: 'unlimited' }, 'owner'),
+  );
+  buff.onRecycled(() => {
+    throw new Error('callback failed');
+  });
+  expect(() => container.releaseAll()).toThrow('callback failed');
+  expect(container.resolveHandle(buff.reference)).toBeUndefined();
+  expect(container.runtimeState.instances.size).toBe(0);
+  expect(container.runtimeState.releasing).toBe(false);
 });
 
 it('恢复护盾保留余额和创建时参数，耗尽只结束新分支的 Buff', () => {
@@ -246,7 +265,9 @@ it('正式容器数据图保留 Buff 黑板与属性修正的共享关系', () =
   const attributes = new CombatAttributeSet<Attribute>();
   attributes.define('attack', 100, {});
   const sharedSp = new SharedSpGainModifierSet({ baseGainEfficiency: 1 });
-  const container = new CombatBuffContainer('owner', attributes, undefined, sharedSp);
+  const container = new CombatBuffContainer('owner', attributes, {
+    sharedSpGainModifiers: sharedSp,
+  });
   const sourceBlackboard = new ActionBlackboard({ EntityBB_count: 7 });
   container.resolveSourceEntityBlackboard = id => (id === 'source' ? sourceBlackboard : undefined);
   const buff = requireAddedBuff(
@@ -323,7 +344,9 @@ it('正式容器数据图保留 Buff 黑板与属性修正的共享关系', () =
   expect(instance.blackboard.entity).toBe(saved.source);
   expect(instance.blackboard.entity).not.toBe(copied.entityBlackboard);
   expect(buff.blackboard.getNumber('EntityBB_count')).toBe(7);
-  expect(instance.attributes.modifiers[0]).toBe(copied.attributes.modifiers[0]);
+  expect(instance.attributes.modifiers[0]).toBe(
+    copied.attributes.modifiersByAttribute.get('attack')![0],
+  );
   expect(instance.damageModifiers[0]).toBe(copied.damageModifiers[0]);
   expect(copied.damageModifiers[0]!.condition).not.toBeNull();
   expect(copied.damageModifiers[0]!.numberSource!.blackboard).toBe(instance.blackboard);
@@ -390,20 +413,10 @@ it('容器从复制数据重绑实例、叠层、修正器和护盾且不重放�
   const saved = structuredClone(original.runtimeState);
   const restoredAttributes = new CombatAttributeSet(saved.attributes);
   const restoredBlackboard = ActionBlackboard.bindRuntimeState(saved.entityBlackboard);
-  const restored = new CombatBuffContainer(
-    'owner',
-    restoredAttributes,
-    undefined,
-    null,
-    restoredBlackboard,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    saved,
-  );
+  const restored = new CombatBuffContainer('owner', restoredAttributes, {
+    entityBlackboard: restoredBlackboard,
+    restoredState: saved,
+  });
   restored.bindRestoredInstances(state =>
     state.identity.definitionId === definition.id
       ? definition
@@ -510,22 +523,17 @@ it('子 Buff 独立结束后从仍存续的父 Buff 关系中移除', () => {
   child.finish('lifetime', null);
   container.recycleFinishedBuffs();
 
-  expect(parent.runtimeState.children.members.size).toBe(0);
+  expect(parent.runtimeState.children).toHaveLength(0);
   expect(parent.isFinished).toBe(false);
 });
 
 it('宿主释放清理实例，但不执行普通结束动作或发布结束/减层通知', () => {
   const seen: string[] = [];
   const attributes = new CombatAttributeSet<Attribute>();
-  const container = new CombatBuffContainer(
-    'owner',
-    attributes,
-    undefined,
-    null,
-    undefined,
-    () => seen.push('finished'),
-    () => seen.push('layers'),
-  );
+  const container = new CombatBuffContainer('owner', attributes, {
+    onBuffFinished: () => seen.push('finished'),
+    onBuffEnhanceChanged: () => seen.push('layers'),
+  });
   const buff = requireAddedBuff(
     container.add(
       {
@@ -559,17 +567,12 @@ it.each(['expiry', 'release', 'replacement', 'shieldValue', 'shieldCount'] as co
   '%s 结束传递已知空来源，不继承施加技能',
   path => {
     const observations: unknown[] = [];
-    const container = new CombatBuffContainer(
-      'owner',
-      new CombatAttributeSet<Attribute>(),
-      undefined,
-      null,
-      undefined,
-      (_buff, _reason, source) => observations.push(source),
-      (_buff, layers, _reason, source) => {
+    const container = new CombatBuffContainer('owner', new CombatAttributeSet<Attribute>(), {
+      onBuffFinished: (_buff, _reason, source) => observations.push(source),
+      onBuffEnhanceChanged: (_buff, layers, _reason, source) => {
         if (layers < 0) observations.push(source);
       },
-    );
+    });
     const cast = {
       skillCastId: 12,
       originSkillId: 'original',
@@ -645,11 +648,7 @@ it.each([false, true])('增强内部动作先看新层数旧属性，再刷新�
 
 it.each(['id', 'tag'] as const)('全量 %s 提前消费同步发布来源和原层数，结束/吸收不混用', query => {
   const tag = 'Skill/Fire';
-  const container = new CombatBuffContainer(
-    'enemy',
-    new CombatAttributeSet<Attribute>(),
-    new GameplayTagRegistry([tag]),
-  );
+  const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
   const consumed: string[] = [];
   const absorbed: string[] = [];
   container.configureConsumedObserver((buff, source, layers) => {
@@ -722,17 +721,12 @@ it('输出黑板收集发生在赋值后、寿命求值前，刷新旧实例不�
   const container = new CombatBuffContainer<Attribute>(
     'enemy',
     new CombatAttributeSet<Attribute>(),
-    undefined,
-    null,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    (_definition, source, blackboard) => {
-      expect(source).toBe('source');
-      calls++;
-      blackboard.assignDynamic('duration', blackboard.getNumber('duration')! + 5);
+    {
+      collectBlackboard: (_definition, source, blackboard) => {
+        expect(source).toBe('source');
+        calls++;
+        blackboard.assignDynamic('duration', blackboard.getNumber('duration')! + 5);
+      },
     },
   );
   const definition: CombatBuffDefinition<Attribute> = {
@@ -1049,8 +1043,7 @@ describe('CombatBuffContainer', () => {
   it('按 applyTags 的原生层级语义查询 Buff', () => {
     const attributes = new CombatAttributeSet<Attribute>();
     attributes.define('attack', 100, { minimum: 0, maximum: 1000 });
-    const registry = new GameplayTagRegistry(['Combat/Buff/Pulse/Triggered']);
-    const container = new CombatBuffContainer('operator', attributes, registry);
+    const container = new CombatBuffContainer('operator', attributes);
     const definition: CombatBuffDefinition<Attribute> = {
       id: 'pulse-triggered',
       applyTags: ['Combat/Buff/Pulse/Triggered'],
@@ -1068,11 +1061,7 @@ describe('CombatBuffContainer', () => {
 
   it('按原生 m_tagHandle 生命周期将启用 Buff 的 applyTags 注册到实体', () => {
     const tag = 'Skill/Character/Common/SpellInflict/FireInflict';
-    const container = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([tag]),
-    );
+    const container = new CombatBuffContainer('enemy', new CombatAttributeSet());
     const definition = { id: 'heat', applyTags: [tag], stackingType: 'unlimited' as const };
 
     const first = requireAddedBuff(container.add(definition, 'operator'));
@@ -1093,11 +1082,7 @@ describe('CombatBuffContainer', () => {
 
   it('separates matching Buff instance count from accumulated enhance layers', () => {
     const path = 'Combat/Buff/Poise';
-    const container = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path]),
-    );
+    const container = new CombatBuffContainer('enemy', new CombatAttributeSet());
     const tag = path;
     const enhanced = { id: 'enhanced', applyTags: [tag], stackingType: 'enhance' as const };
     const unlimited = { id: 'unlimited', applyTags: [tag], stackingType: 'unlimited' as const };
@@ -1179,6 +1164,9 @@ describe('CombatBuffContainer', () => {
     );
 
     container.tick(0.25);
+    buff.setTimePaused(true);
+    container.tick(1);
+    buff.setTimePaused(false);
     buff.disable();
     container.tick(0.5);
     buff.enable();
@@ -1189,6 +1177,7 @@ describe('CombatBuffContainer', () => {
       'enable',
       'during-execute:125',
       'during-tick:0.25',
+      'during-tick:0',
       'disable',
       'during-end:125',
       'during-reset:125',
@@ -1262,17 +1251,12 @@ describe('CombatBuffContainer', () => {
 
   it('publishes layered Buff changes after finish state refresh with the native signed count', () => {
     const order: string[] = [];
-    const container = new CombatBuffContainer(
-      'operator',
-      new CombatAttributeSet<Attribute>(),
-      undefined,
-      null,
-      undefined,
-      buff =>
+    const container = new CombatBuffContainer('operator', new CombatAttributeSet<Attribute>(), {
+      onBuffFinished: buff =>
         order.push(`finished:${buff.isFinished}:${container.getCountById(buff.definition.id)}`),
-      (buff, layerCount, reason) =>
+      onBuffEnhanceChanged: (buff, layerCount, reason) =>
         order.push(`changed:${buff.definition.stackingType}:${layerCount}:${reason ?? 'enhance'}`),
-    );
+    });
     const definition: CombatBuffDefinition<Attribute> = {
       id: 'buff.layered-expiry',
       stackingType: 'highPriorityWithMaxStack',
@@ -2345,13 +2329,9 @@ describe('CombatBuffContainer', () => {
 
   it('routes EntityBB writes from a buff to its owner entity blackboard', () => {
     const entityBlackboard = new ActionBlackboard({ EntityBB_SwordNum: 0 });
-    const container = new CombatBuffContainer(
-      'operator',
-      new CombatAttributeSet<Attribute>(),
-      undefined,
-      null,
+    const container = new CombatBuffContainer('operator', new CombatAttributeSet<Attribute>(), {
       entityBlackboard,
-    );
+    });
     const buff = requireAddedBuff(
       container.add(
         {
@@ -2691,12 +2671,9 @@ describe('CombatBuffContainer', () => {
   it('registers and unregisters shared SP gain modifiers with the buff lifecycle', () => {
     const attributes = new CombatAttributeSet<Attribute>();
     const sharedSpGainModifiers = new SharedSpGainModifierSet({ baseGainEfficiency: 1 });
-    const container = new CombatBuffContainer(
-      'operator',
-      attributes,
-      new GameplayTagRegistry([]),
+    const container = new CombatBuffContainer('operator', attributes, {
       sharedSpGainModifiers,
-    );
+    });
     const buff = requireAddedBuff(
       container.add(
         {
@@ -2734,12 +2711,9 @@ describe('CombatBuffContainer', () => {
   it('keeps equal shared SP modifiers isolated by buff instance identity', () => {
     const attributes = new CombatAttributeSet<Attribute>();
     const sharedSpGainModifiers = new SharedSpGainModifierSet({ baseGainEfficiency: 1 });
-    const container = new CombatBuffContainer(
-      'operator',
-      attributes,
-      new GameplayTagRegistry([]),
+    const container = new CombatBuffContainer('operator', attributes, {
       sharedSpGainModifiers,
-    );
+    });
     const definition: CombatBuffDefinition<Attribute> = {
       id: 'buff.shared-sp.instances',
       stackingType: 'unlimited',
@@ -2790,11 +2764,7 @@ describe('CombatBuffContainer', () => {
   it('holds only the Buff instances matched at start and follows native delayed-finish semantics', () => {
     const extendTagPath = 'buff/operator/ultimate/extended';
     const extendTag = extendTagPath;
-    const container = new CombatBuffContainer(
-      'operator',
-      new CombatAttributeSet<Attribute>(),
-      new GameplayTagRegistry([extendTagPath]),
-    );
+    const container = new CombatBuffContainer('operator', new CombatAttributeSet<Attribute>());
     const definition: CombatBuffDefinition<Attribute> = {
       id: 'buff.ultimate.base',
       stackingType: 'unlimited',
@@ -2839,9 +2809,9 @@ describe('CombatBuffContainer', () => {
     const selfBuff = add('buff.self', 'self');
 
     container.tick({
-      globalDeltaSeconds: 1,
-      entityDeltaSeconds: 0.5,
-      globalAndSelfDeltaSeconds: 0.25,
+      globalScaledDeltaSeconds: 1,
+      selfScaledDeltaSeconds: 0.5,
+      globalAndSelfScaledDeltaSeconds: 0.25,
     });
 
     expect(defaultBuff.passedTime).toBe(1);
@@ -2851,14 +2821,9 @@ describe('CombatBuffContainer', () => {
 
   it('finishes a limited number of matching Buff instances in insertion order', () => {
     const finished: number[] = [];
-    const container = new CombatBuffContainer(
-      'operator',
-      new CombatAttributeSet<Attribute>(),
-      undefined,
-      null,
-      undefined,
-      buff => finished.push(buff.instanceId),
-    );
+    const container = new CombatBuffContainer('operator', new CombatAttributeSet<Attribute>(), {
+      onBuffFinished: buff => finished.push(buff.instanceId),
+    });
     const definition: CombatBuffDefinition<Attribute> = {
       id: 'buff.stack',
       stackingType: 'stack',
@@ -2876,11 +2841,7 @@ describe('CombatBuffContainer', () => {
   it('decreases one enhance layer through a limited tag finish', () => {
     const tagPath = 'buff/status/fire';
     const tag = tagPath;
-    const container = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet<Attribute>(),
-      new GameplayTagRegistry([tagPath]),
-    );
+    const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
     const definition: CombatBuffDefinition<Attribute> = {
       id: 'fire-infliction',
       stackingType: 'enhance',
@@ -2899,11 +2860,7 @@ describe('CombatBuffContainer', () => {
   it('publishes absorbed Buff identity with absorber and owner kept separate', () => {
     const observed: string[] = [];
     const tag = 'Skill/Character/Common/SpellInflict/FireInflict';
-    const container = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet<Attribute>(),
-      new GameplayTagRegistry([tag]),
-    );
+    const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
     container.configureAbsorbedObserver((buff, sourceId, layers) => {
       observed.push(`${sourceId}:${container.ownerId}:${buff.definition.id}:${layers}`);
     });
@@ -3015,17 +2972,9 @@ describe('CombatBuffContainer', () => {
 
   it('reports each added shield group after registration with gained and current finite values', () => {
     const added: Array<readonly [number, number]> = [];
-    const container = new CombatBuffContainer(
-      'operator',
-      new CombatAttributeSet<Attribute>(),
-      undefined,
-      null,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      (gained, current) => added.push([gained, current]),
-    );
+    const container = new CombatBuffContainer('operator', new CombatAttributeSet<Attribute>(), {
+      onShieldsAdded: (gained, current) => added.push([gained, current]),
+    });
     const shield = (id: string, value: number) =>
       container.add(
         {
@@ -3245,16 +3194,10 @@ describe('CombatBuffContainer', () => {
     const attributes = new CombatAttributeSet<Primary>();
     attributes.define('strength', 100, { minimum: 0, maximum: 1000 });
     attributes.define('agility', 80, { minimum: 0, maximum: 1000 });
-    const container = new CombatBuffContainer(
-      'operator',
-      attributes,
-      undefined,
-      null,
-      undefined,
-      undefined,
-      undefined,
-      selector => (selector.kind === 'main' ? ['agility'] : ['strength', 'agility']),
-    );
+    const container = new CombatBuffContainer('operator', attributes, {
+      resolveAttributeSelector: selector =>
+        selector.kind === 'main' ? ['agility'] : ['strength', 'agility'],
+    });
     const buff = requireAddedBuff(
       container.add(
         {
@@ -3287,25 +3230,9 @@ it('标签免疫在添加冷却和前置事件之前拒绝 Buff，显式忽略�
       { tag: 'Status/Frozen', query: { tags: ['Immune/Frozen'], queryType: 'hasAny' } },
     ],
   });
-  const container = new CombatBuffContainer(
-    'owner',
-    new CombatAttributeSet<string>(),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    rules,
-  );
+  const container = new CombatBuffContainer('owner', new CombatAttributeSet<string>(), {
+    tagPredefine: rules,
+  });
   container.addEntityTags(['Immune/Frozen']);
   const definition: CombatBuffDefinition<string> = {
     id: 'frozen',
@@ -3334,10 +3261,7 @@ it.each(['early', 'lifetime'] as const)(
   'Buff %s 结束动作读取本次原因和层数，不依赖事件广播',
   reason => {
     const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
-    const executor = new EventContextConditionExecutor({
-      execute: () => true,
-      evaluate: () => false,
-    });
+    const executor = new EventContextConditionExecutor();
     const finishSource =
       reason === 'early'
         ? {

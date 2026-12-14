@@ -45,10 +45,7 @@ function compile(types: string[], methods: string[], checkType = true, checkMeth
 }
 
 describe('技力事件公共条件的转换与执行', () => {
-  const executor = new EventContextConditionExecutor({
-    execute: () => true,
-    evaluate: () => false,
-  });
+  const executor = new EventContextConditionExecutor();
   it('完整来源/方式集合沿公共协议进入运行时，而不是只准入 Skill/Gain', () => {
     const all = compile(['Default', 'NormalAttack', 'PowerAttack', 'Skill'], ['Gain', 'Return']);
     expect(all.sources).toEqual(['default', 'normalAttack', 'powerAttack', 'skill']);

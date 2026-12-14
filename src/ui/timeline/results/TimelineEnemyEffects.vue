@@ -6,7 +6,11 @@ import TimelineEnemyEffectMarkers from './TimelineEnemyEffectMarkers.vue';
 import TimelineStatusDuration from './TimelineStatusDuration.vue';
 import { roundHitDamage } from './hitDamageDisplay';
 import { resolveImage } from '../../imageResources';
-import type { BuffDisplayName } from './buffDisplayName';
+import {
+  createBuffSegmentKey,
+  useBuffPresentation,
+  type BuffPresentationProps,
+} from './useBuffPresentation';
 import {
   type OperatorPassiveUiTimelineSegment,
   type PositionedOperatorPassiveUiTimelineSegment,
@@ -33,21 +37,15 @@ import type { PositionedDisplayBuffTimelineSegment } from '../../../core/project
 import type { EnemyCombatHudSnapshot as EnemyCombatHudSnapshotModel } from '../../../core/projection/combatHudSnapshot';
 import EnemyCombatHudSnapshot from './EnemyCombatHudSnapshot.vue';
 import { resolveBuffDisplayName } from './buffDisplayName';
-import {
-  corrosionTooltipAtOffset,
-  resolveBuffEffectSummary,
-  showBuffLayerBadge,
-} from './buffDisplayName';
+import { corrosionTooltipAtOffset, showBuffLayerBadge } from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import { frameToCondensedTimelinePx } from '../timelineGeometry';
 import TimelineMonitorGrid from './TimelineMonitorGrid.vue';
 import { summarizeLastHitBuffs } from './lastHitBuffSummary';
-import { layoutEnemyStatusRows } from './enemyStatusRows';
 import { hasHitOverride } from '../../../core/projection/hitEffectProjection';
-import { layoutEnemyDamageHits } from './enemyDamageHitLayout';
+import type { layoutEnemyEffects } from './enemyDamageHitLayout';
 import { findBuffDamageSegment } from './enemyBuffDamageHits';
-import { isPhysicalStatusRowBuff } from './physicalStatusDisplay';
 import { ENEMY_STATUS_CONTENT_TOP, enemyStatusRowSize } from './monitorSectionMinimums';
 import { projectBuffTimelineColors } from './buffTimelineColors';
 import TimelineAttachmentContinuation from './TimelineAttachmentContinuation.vue';
@@ -55,57 +53,52 @@ import { ArrowLeft } from '@element-plus/icons-vue';
 
 const { t, te } = useI18n();
 
-const props = defineProps<{
-  viz: EnemyEffectViz;
-  entitySegments?: readonly OperatorPassiveUiTimelineSegment[];
-  entityHits?: readonly EntityHit[];
-  buffs: readonly PositionedDisplayBuffTimelineSegment[];
-  attachmentBuffIds?: ReadonlySet<string>;
-  timelineWidth: number;
-  durationFrames: number;
-  prepFrames: number;
-  pxPerFrame: number;
-  trackHeaderWidth: number;
-  scrollLeft?: number;
-  scrollState?: { readonly left: { readonly value: number } };
-  /** 分桶后的可见世界坐标；导出时留空以绘制全部效果。 */
-  visibleLeftPx?: number;
-  visibleRightPx?: number;
+const props = defineProps<
+  BuffPresentationProps & {
+    viz: EnemyEffectViz;
+    statusRows: ReturnType<
+      typeof layoutEnemyEffects<
+        PositionedDisplayBuffTimelineSegment,
+        OperatorPassiveUiTimelineSegment
+      >
+    >;
+    entitySegments?: readonly OperatorPassiveUiTimelineSegment[];
+    entityHits?: readonly EntityHit[];
+    buffs: readonly PositionedDisplayBuffTimelineSegment[];
+    attachmentBuffIds?: ReadonlySet<string>;
+    timelineWidth: number;
+    durationFrames: number;
+    prepFrames: number;
+    pxPerFrame: number;
+    trackHeaderWidth: number;
+    scrollLeft?: number;
+    scrollState?: { readonly left: { readonly value: number } };
+    /** 分桶后的可见世界坐标；导出时留空以绘制全部效果。 */
+    visibleLeftPx?: number;
+    visibleRightPx?: number;
 
-  prepExpanded: boolean;
-  labels: {
-    burst: string;
-  };
-  snapshotFrame: number | null;
-  hudSnapshot: EnemyCombatHudSnapshotModel;
-  enemyName: string;
-  targetName: (targetId: string) => string;
-  enemyLevel: number;
-  compact?: boolean;
-  showOverviewReturn?: boolean;
-  poiseKnotThresholds: readonly number[];
-  hudLabels: {
-    status: string;
-    compactStatus: string;
-    hp: string;
-    poise: string;
-    recovering: string;
-    brokenEndWindow: string;
-  };
-  sourceName?: (source: {
-    readonly sourceId?: string;
-    readonly sourceActionId?: string;
-  }) => string | undefined;
-  displayName?: (source: {
-    readonly sourceId?: string;
-    readonly sourceActionId?: string;
-  }) => string | undefined;
-  operatorBuffNameKeys?: ReadonlyMap<string, BuffDisplayName>;
-  icon?: (source: {
-    readonly sourceId?: string;
-    readonly sourceActionId?: string;
-  }) => string | undefined;
-}>();
+    prepExpanded: boolean;
+    labels: {
+      burst: string;
+    };
+    snapshotFrame: number | null;
+    hudSnapshot: EnemyCombatHudSnapshotModel;
+    enemyName: string;
+    targetName: (targetId: string) => string;
+    enemyLevel: number;
+    compact?: boolean;
+    showOverviewReturn?: boolean;
+    poiseKnotThresholds: readonly number[];
+    hudLabels: {
+      status: string;
+      compactStatus: string;
+      hp: string;
+      poise: string;
+      recovering: string;
+      brokenEndWindow: string;
+    };
+  }
+>();
 const currentScrollLeft = computed(() => props.scrollState?.left.value ?? props.scrollLeft ?? 0);
 const emit = defineEmits<{
   'return-overview': [];
@@ -131,9 +124,9 @@ const iconSize = computed(() =>
   enemyStatusRowSize(
     height.value - ICON_TOP,
     Math.max(
-      statusRows.value.rowCount,
+      props.statusRows.rowCount,
       ...entitySegments.value.map(segment => segment.lane + 1),
-      ...damageHitPositions.value.map(position => position.row + 1),
+      ...props.statusRows.damageHits.map(position => position.row + 1),
     ),
   ),
 );
@@ -149,19 +142,11 @@ function pointX(frame: number): number {
 const width = computed(() => Math.max(1, props.trackHeaderWidth + props.timelineWidth));
 
 /** 爆发/反应标记：小图标框，hover 显示说明。 */
-const statusRows = computed(() =>
-  layoutEnemyStatusRows(
-    props.buffs,
-    props.viz.markers,
-    props.attachmentBuffIds ?? new Set(),
-    props.entitySegments,
-  ),
-);
 // 独立的能力实体仍保留实体身份，仅借用敌人状态区的布局与缩放。
 const entitySegments = computed(() =>
   (props.entitySegments ?? [])
     .filter(segment => segment.kind === 'abilityEntityCount')
-    .map(segment => ({ ...segment, lane: statusRows.value.entityLanes.get(segment)! })),
+    .map(segment => ({ ...segment, lane: props.statusRows.entityLanes.get(segment)! })),
 );
 const entityDamageHits = computed(() => {
   const counts = new Map<string, number>();
@@ -187,19 +172,8 @@ const entityDamageHits = computed(() => {
 function entityTop(lane: number) {
   return ICON_TOP + lane * rowPitch.value;
 }
-const damageHitPositions = computed(() =>
-  layoutEnemyDamageHits(
-    props.viz.damageHits ?? [],
-    props.buffs,
-    props.viz.markers,
-    props.attachmentBuffIds ?? new Set(),
-    props.viz.damageBuffs,
-    props.viz.damageDisplayOwners,
-    props.entitySegments,
-  ),
-);
 const damageHits = computed(() =>
-  damageHitPositions.value.map(({ group, row, standalone }) => {
+  props.statusRows.damageHits.map(({ group, row, standalone }) => {
     const entry = group[0]!;
     const buff = findBuffDamageSegment(entry, props.viz.damageBuffs ?? []);
     return {
@@ -237,128 +211,47 @@ const buffColors = computed(() =>
     'enemy',
   ),
 );
-const buffs = computed(() =>
-  props.buffs.map(buff => {
+const { presentationFor, detailFor } = useBuffPresentation(props, { t, te }, 'enemy');
+const visibleBuffs = computed(() => {
+  const { visibleLeftPx, visibleRightPx } = props;
+  const result = [];
+  const segmentKey = createBuffSegmentKey();
+  for (const buff of props.buffs) {
     const start = pointX(buff.startFrame);
     const right = pointX(buff.durationEndFrame ?? buff.endFrame);
-    const hideIcon = statusRows.value.hiddenIcons.has(buff);
-    const sourceName = props.sourceName?.(buff);
-    const modifierSummary = resolveBuffEffectSummary(buff, { t, te });
-    const baseTitle =
-      props.displayName?.(buff) ??
-      resolveBuffDisplayName(
-        buff.buffId,
-        { t, te },
-        undefined,
-        sourceName,
-        props.operatorBuffNameKeys,
-      );
-    const title = buff.windows.some(member => member.buffId !== buff.buffId)
-      ? [
-          ...new Set(buff.windows.map(member => resolveBuffDisplayName(member.buffId, { t, te }))),
-        ].join(' / ')
-      : baseTitle;
-    const icon = isPhysicalStatusRowBuff(buff)
-      ? resolveImage(buff.icon)
-      : (props.icon?.(buff) ?? resolveImage(buff.icon));
-    return {
-      ...buff,
+    const iconOffset = (props.statusRows.iconSlots.get(buff) ?? 0) * (iconSize.value + 2);
+    if (visibleLeftPx !== undefined && visibleRightPx !== undefined) {
+      const end = Math.max(right, start + iconOffset) + iconSize.value;
+      if (end < visibleLeftPx || start > visibleRightPx) continue;
+    }
+    const hideIcon = props.statusRows.hiddenIcons.has(buff);
+    const left = start + (hideIcon ? iconSize.value : 0);
+    const presentation = presentationFor(buff);
+    result.push({
+      segment: buff,
+      ...presentation,
       isAttachment: props.attachmentBuffIds?.has(buff.buffId) ?? false,
       ...buffColors.value.get(buff)!,
-      key: `${buff.buffId}:${buff.instanceId}:${buff.startFrame}:${buff.startSequence ?? ''}`,
-      icon,
+      key: segmentKey(buff),
       hideIcon,
-      left: start + (hideIcon ? iconSize.value : 0),
-      iconOffset: (statusRows.value.iconSlots.get(buff) ?? 0) * (iconSize.value + 2),
-      top: ICON_TOP + (statusRows.value.lanes.get(buff) ?? 0) * rowPitch.value,
+      left,
+      iconOffset,
+      top: ICON_TOP + (props.statusRows.lanes.get(buff) ?? 0) * rowPitch.value,
       barWidthPx: Math.max(0, right - start - iconSize.value - 2),
-      title,
-      textAtOffset: corrosionTooltipAtOffset(
-        buff,
-        title,
-        start + (hideIcon ? iconSize.value : 0),
-        pointX,
-        { t, te },
-      ),
-      tooltip: modifierSummary ? `${title}\n${modifierSummary}` : title,
-      detail: {
-        title,
-        buffId: buff.buffId,
-        targetId: buff.targetId,
-        instanceId: buff.instanceId,
-        startSequence: buff.startSequence,
-        ...(sourceName === undefined ? {} : { sourceName }),
-        startFrame: buff.startFrame,
-        endFrame: buff.endFrame,
-        enabled: buff.enabled,
-        enhanceCount: buff.enhanceCount,
-        displayCount: buff.displayCount,
-        layers: buff.layers,
-        ...(buff.startReason === undefined ? {} : { startReason: buff.startReason }),
-        ...(buff.endReason === undefined ? {} : { endReason: buff.endReason }),
-        ...(buff.stackingType === undefined ? {} : { stackingType: buff.stackingType }),
-        ...(buff.parentBuffId === undefined ? {} : { parentBuffId: buff.parentBuffId }),
-        icon,
-        ...(modifierSummary === undefined ? {} : { modifierSummary }),
-        instances: buff.windows.map(member => {
-          const memberSourceName = props.sourceName?.(member);
-          const memberModifierSummary = resolveBuffEffectSummary(member, { t, te });
-          return {
-            buffId: member.buffId,
-            title:
-              props.displayName?.(member) ??
-              resolveBuffDisplayName(
-                member.buffId,
-                { t, te },
-                undefined,
-                memberSourceName,
-                props.operatorBuffNameKeys,
-              ),
-            ...(memberSourceName === undefined ? {} : { sourceName: memberSourceName }),
-            startFrame: member.startFrame,
-            instanceId: member.instanceId,
-            startSequence: member.startSequence,
-            endFrame: member.endFrame,
-            enabled: member.enabled,
-            enhanceCount: member.enhanceCount,
-            displayCount: member.displayCount,
-            layers: member.layers,
-            ...(member.startReason === undefined ? {} : { startReason: member.startReason }),
-            ...(member.endReason === undefined ? {} : { endReason: member.endReason }),
-            ...(member.stackingType === undefined ? {} : { stackingType: member.stackingType }),
-            ...(member.parentBuffId === undefined ? {} : { parentBuffId: member.parentBuffId }),
-            icon: isPhysicalStatusRowBuff(member)
-              ? resolveImage(member.icon)
-              : (props.icon?.(member) ?? resolveImage(member.icon)),
-            ...(memberModifierSummary === undefined
-              ? {}
-              : { modifierSummary: memberModifierSummary }),
-          };
-        }),
-      } satisfies BuffDetailTarget,
-    };
-  }),
-);
-const visibleBuffs = computed(() => {
-  const left = props.visibleLeftPx;
-  const right = props.visibleRightPx;
-  if (left === undefined || right === undefined) return buffs.value;
-  return buffs.value.filter(buff => {
-    const start = pointX(buff.startFrame);
-    const end = Math.max(
-      pointX(buff.durationEndFrame ?? buff.endFrame) + iconSize.value,
-      start + buff.iconOffset + iconSize.value,
-    );
-    return end >= left && start <= right;
-  });
+      textAtOffset: corrosionTooltipAtOffset(buff, presentation.title, left, pointX, { t, te }),
+    });
+  }
+  return result;
 });
 
-const lastHitSummary = computed(() => summarizeLastHitBuffs(buffs.value, props.snapshotFrame));
-const visibleLastHitBuffs = computed(() => lastHitSummary.value.buffs);
+const lastHitSummary = computed(() => summarizeLastHitBuffs(props.buffs, props.snapshotFrame));
+const visibleLastHitBuffs = computed(() =>
+  lastHitSummary.value.buffs.map(segment => ({ segment, ...presentationFor(segment) })),
+);
 const lastHitBuffOverflow = computed(() => lastHitSummary.value.overflow);
 const contentHeight = computed(() =>
   Math.max(
-    ICON_TOP + statusRows.value.rowCount * rowPitch.value,
+    ICON_TOP + props.statusRows.rowCount * rowPitch.value,
     ...entitySegments.value.map(segment => ICON_TOP + (segment.lane + 1) * rowPitch.value),
     ...damageHits.value.map(hit => hit.top + 12),
     ...entityDamageHits.value.map(hit => hit.top + 12),
@@ -415,14 +308,14 @@ function scrollEffects(event: WheelEvent) {
           as="button"
           :size="18"
           v-for="buff in visibleLastHitBuffs"
-          :key="buff.buffId"
+          :key="buff.segment.buffId"
           :src="buff.icon"
           fallback="+"
-          :count="showBuffLayerBadge(buff) ? Math.max(1, buff.layers) : undefined"
+          :count="showBuffLayerBadge(buff.segment) ? Math.max(1, buff.segment.layers) : undefined"
           type="button"
           class="anomaly-icon-box last-hit-buff"
           :title="buff.tooltip"
-          @click.stop="emit('open-buff-detail', buff.detail)"
+          @click.stop="emit('open-buff-detail', detailFor(buff.segment))"
         >
         </TimelineStatusIcon>
         <strong v-if="lastHitBuffOverflow > 0" class="last-hit-buff-more">
@@ -521,16 +414,17 @@ function scrollEffects(event: WheelEvent) {
             <TimelineStatusIcon
               :size="iconSize"
               v-if="!buff.hideIcon"
+              :aria-label="buff.tooltip"
               :src="buff.icon"
               fallback="+"
-              :count="showBuffLayerBadge(buff) ? buff.layers : undefined"
+              :count="showBuffLayerBadge(buff.segment) ? buff.segment.layers : undefined"
               class="anomaly-icon-box is-clickable"
               :style="{ transform: `translateX(${buff.iconOffset}px)` }"
               role="button"
               tabindex="0"
-              @click.stop="emit('open-buff-detail', buff.detail)"
-              @keydown.enter.stop.prevent="emit('open-buff-detail', buff.detail)"
-              @keydown.space.stop.prevent="emit('open-buff-detail', buff.detail)"
+              @click.stop="emit('open-buff-detail', detailFor(buff.segment))"
+              @keydown.enter.stop.prevent="emit('open-buff-detail', detailFor(buff.segment))"
+              @keydown.space.stop.prevent="emit('open-buff-detail', detailFor(buff.segment))"
             ></TimelineStatusIcon>
             <TimelineAttachmentContinuation
               v-if="buff.isAttachment && buff.barWidthPx > 0"

@@ -6,12 +6,13 @@ import { type ScheduledSkillInput } from '../state/environmentState';
  */
 import type { CombatInputExecution } from '../skills/combatInputExecution';
 import { sameSkillSimulationInputs } from '../skills/skillSimulationInputs';
-import type {
-  CombatInputRuntimeState,
-  SkillInputGroupRuntimeState,
+import {
+  createCombatInputState,
+  type CombatInputRuntimeState,
+  type SkillInputGroupRuntimeState,
 } from '../state/environmentState';
 import type { CombatClock } from '../time/combatClock';
-import type { FrameRuntime } from './combatSimulation';
+import type { FrameRuntime } from './combatFramePipeline';
 
 /** 一条持久连续组；禁用成员已由编译器跳过，锚点身份仍指向原始组头。 */
 export interface SkillInputGroup {
@@ -24,6 +25,18 @@ interface SkillInputGroupRuntime {
   readonly state: SkillInputGroupRuntimeState;
 }
 
+/** 临时规划的锚点与后续身份。递归段的身份预先分配，实际技能由施放时的路由决定。 */
+export type ContinuationPlan = {
+  readonly castIds: readonly string[];
+} & (
+  | { readonly mode: 'continuation' | 'compact' }
+  | {
+      readonly mode: 'recursive';
+      readonly terminalSkillKey: string;
+      readonly allowedSkillKeys: readonly string[];
+    }
+);
+
 export interface CombatInputRuntimeOptions {
   readonly clock: Pick<CombatClock, 'frame'>;
   readonly inputs: readonly ScheduledSkillInput[];
@@ -34,10 +47,11 @@ export interface CombatInputRuntimeOptions {
     readonly canContinue: (previous: ScheduledSkillInput) => boolean;
   };
   /** 仅供临时放置规划：锚定首段，按真实输入阶段寻找后续段的接续帧。 */
-  readonly continuationPlan?: {
-    readonly castIds: readonly string[];
-    readonly canContinue: (input: ScheduledSkillInput, previous: ScheduledSkillInput) => boolean;
-    readonly ignoreInputFailures?: boolean;
+  readonly continuationPlan?: ContinuationPlan & {
+    readonly resolve: (
+      input: ScheduledSkillInput,
+      previous: ScheduledSkillInput,
+    ) => string | undefined;
   };
   /** 恢复时绑定已经复制的输入游标；固定输入与组程序仍由当前编译结果提供。 */
   readonly inputBoundary?: number;
@@ -55,7 +69,7 @@ export class CombatInputRuntime implements FrameRuntime {
   readonly #inputs: readonly ScheduledSkillInput[];
   readonly #execution: CombatInputExecution;
   readonly #continuationInputs: readonly ScheduledSkillInput[];
-  readonly #canContinue: CombatInputRuntimeOptions['continuationPlan'];
+  readonly #plan: CombatInputRuntimeOptions['continuationPlan'];
   readonly #groups: readonly SkillInputGroupRuntime[];
   readonly #groupByCastId = new Map<string, SkillInputGroupRuntime>();
   readonly #groupOptions: CombatInputRuntimeOptions['skillInputGroups'];
@@ -65,6 +79,10 @@ export class CombatInputRuntime implements FrameRuntime {
     this.#clock = options.clock;
     this.#execution = options.execution;
     this.#groupOptions = options.skillInputGroups;
+    const groups = options.skillInputGroups?.groups ?? [];
+    const indexCasts = groups.length > 0 || options.continuationPlan !== undefined;
+    // 只有唯一的施放身份能被接续组引用，null 表示重名。
+    const inputsByCastId = new Map<string, ScheduledSkillInput | null>();
     let previousFrame = Number.NEGATIVE_INFINITY;
     for (const [index, input] of options.inputs.entries()) {
       if (!Number.isInteger(input.frame)) {
@@ -75,73 +93,63 @@ export class CombatInputRuntime implements FrameRuntime {
       }
       previousFrame = input.frame;
       this.#declarationOrder.set(input, input.declarationOrder ?? index);
+      if (indexCasts && input.castId !== undefined)
+        inputsByCastId.set(input.castId, inputsByCastId.has(input.castId) ? null : input);
     }
-    this.#canContinue = options.continuationPlan;
+    this.#plan = options.continuationPlan;
     const castIds = options.continuationPlan?.castIds ?? [];
+    const continuationIds = new Set(castIds);
     if (options.continuationPlan !== undefined) {
-      if (castIds.length < 2 || new Set(castIds).size !== castIds.length) {
+      if (castIds.length < 2 || continuationIds.size !== castIds.length) {
         throw new Error('continuation plan requires at least two unique cast IDs');
       }
-      this.#continuationInputs = castIds.map(castId => {
-        const matches = options.inputs.filter(input => input.castId === castId);
-        if (matches.length !== 1) {
-          throw new Error(`continuation plan cast '${castId}' must match exactly one input`);
+      const planned: ScheduledSkillInput[] = [];
+      for (const [index, castId] of castIds.entries()) {
+        const match = inputsByCastId.get(castId);
+        if (index > 0 && options.continuationPlan.mode === 'recursive') {
+          if (match !== undefined)
+            throw new Error(`recursive input '${castId}' is already scheduled`);
+          // 复用组头的操作语义，新释放不继承首段的自定义参数。
+          planned.push({ ...planned[0]!, castId, simulationInputs: undefined });
+        } else {
+          if (!match)
+            throw new Error(`continuation plan cast '${castId}' must match exactly one input`);
+          planned.push(match);
         }
-        return matches[0]!;
-      });
-      if (
-        this.#continuationInputs.some(
-          input => input.operatorId !== this.#continuationInputs[0]!.operatorId,
-        )
-      ) {
-        throw new Error('continuation plan inputs must belong to the same operator');
       }
+      this.#continuationInputs = planned;
+      if (planned.some(input => input.operatorId !== planned[0]!.operatorId))
+        throw new Error('continuation plan inputs must belong to the same operator');
     } else {
       this.#continuationInputs = [];
     }
     const deferredCastIds = new Set(castIds.slice(1));
-    const inputsByCastId = new Map<string, ScheduledSkillInput[]>();
-    for (const input of options.inputs) {
-      if (input.castId === undefined) continue;
-      const matches = inputsByCastId.get(input.castId) ?? [];
-      matches.push(input);
-      inputsByCastId.set(input.castId, matches);
-    }
     const anchors = new Set<string>();
-    const restoredGroups = options.restoredState?.groups;
-    if (
-      restoredGroups !== undefined &&
-      restoredGroups.length !== (options.skillInputGroups?.groups.length ?? 0)
-    ) {
+    this.runtimeState = options.restoredState ?? createCombatInputState(groups);
+    if (this.runtimeState.groups.length !== groups.length) {
       throw new Error('restored skill input groups do not match program length');
     }
-    this.#groups = (options.skillInputGroups?.groups ?? []).map((group, groupIndex) => {
+    this.#groups = groups.map((group, groupIndex) => {
       if (group.anchorCastId.length === 0 || anchors.has(group.anchorCastId))
         throw new Error('skill input groups require unique non-empty anchors');
       anchors.add(group.anchorCastId);
       if (group.castIds.length === 0) throw new Error('skill input group has no enabled members');
       const inputs = group.castIds.map(castId => {
-        const matches = inputsByCastId.get(castId);
-        if (matches?.length !== 1)
+        const match = inputsByCastId.get(castId);
+        if (!match)
           throw new Error(`skill input group cast '${castId}' must match exactly one input`);
-        if (this.#groupByCastId.has(castId) || castIds.includes(castId))
+        if (this.#groupByCastId.has(castId) || continuationIds.has(castId))
           throw new Error(`skill input group cast '${castId}' belongs to multiple groups`);
-        return matches[0]!;
+        return match;
       });
       if (new Set(group.castIds).size !== group.castIds.length)
         throw new Error('skill input group requires unique cast IDs');
       if (inputs.some(input => input.operatorId !== inputs[0]!.operatorId))
         throw new Error('skill input group inputs must belong to the same operator');
-      const restored = restoredGroups?.[groupIndex];
-      if (restored !== undefined && restored.anchorCastId !== group.anchorCastId) {
+      const state = this.runtimeState.groups[groupIndex];
+      if (state?.anchorCastId !== group.anchorCastId) {
         throw new Error(`restored skill input group '${groupIndex}' does not match anchor`);
       }
-      const state: SkillInputGroupRuntimeState = restored ?? {
-        anchorCastId: group.anchorCastId,
-        nextIndex: 0,
-        previous: null,
-        stopped: false,
-      };
       validateGroupState(state, inputs, this.#clock.frame);
       const runtime = { inputs, state };
       group.castIds.forEach(castId => this.#groupByCastId.set(castId, runtime));
@@ -151,15 +159,12 @@ export class CombatInputRuntime implements FrameRuntime {
     this.#inputs = options.inputs.filter(
       input => input.castId === undefined || !deferredCastIds.has(input.castId),
     );
-    this.runtimeState = options.restoredState ?? {
-      continuation: { nextIndex: 1, previous: null, stopped: false },
-      groups: this.#groups.map(group => group.state),
-    };
     this.#nextInputIndex = firstInputAtOrAfter(this.#inputs, options.inputBoundary ?? -Infinity);
     validateContinuationState(
       this.runtimeState.continuation,
       this.#continuationInputs,
       this.#clock.frame,
+      options.continuationPlan,
     );
   }
 
@@ -170,9 +175,16 @@ export class CombatInputRuntime implements FrameRuntime {
   /** 装配完成后调用一次可消费发生在初始第 0 帧的输入。 */
   applyCurrentFrame(): void {
     const actualFrame = this.#clock.frame;
+    if (
+      !this.#plan &&
+      this.#groups.length === 0 &&
+      (this.#inputs[this.#nextInputIndex]?.frame ?? Infinity) > actualFrame
+    )
+      return;
     const ready: {
       readonly input: ScheduledSkillInput;
       readonly group?: SkillInputGroupRuntime;
+      readonly continuation?: boolean;
       readonly order: number;
     }[] = [];
     while (true) {
@@ -199,20 +211,36 @@ export class CombatInputRuntime implements FrameRuntime {
         order: this.#declarationOrder.get(input)!,
       });
     }
+    const plan = this.#plan;
+    const state = this.runtimeState.continuation;
+    const next = this.#continuationInputs[state.nextIndex];
+    const anchor = this.#continuationInputs[0];
+    if (plan && next && state.previous && !state.stopped && actualFrame > state.previous.frame) {
+      // 递归段和写回后的技能块保持相同轨道顺序。手选紧凑排列仍在其余输入之后尝试。
+      const order = plan.mode === 'recursive' ? this.#declarationOrder.get(anchor!)! : Infinity;
+      ready.push({ input: { ...next, frame: actualFrame }, order, continuation: true });
+    }
     ready.sort((left, right) => left.input.frame - right.input.frame || left.order - right.order);
     for (const candidate of ready) {
       const { input } = candidate;
+      if (candidate.continuation) {
+        if (!state.stopped && state.previous && plan) {
+          const skillId = plan.resolve(input, state.previous);
+          if (skillId !== undefined)
+            this.#submitContinuation(skillId === input.skillId ? input : { ...input, skillId });
+        }
+        continue;
+      }
       if (candidate.group?.state.stopped) continue;
-      const anchor = this.#continuationInputs[0];
       if (
         anchor !== undefined &&
         input.castId !== anchor.castId &&
         input.operatorId === anchor.operatorId &&
-        this.runtimeState.continuation.previous !== null &&
-        this.#canContinue?.ignoreInputFailures !== true
+        state.previous !== null &&
+        plan?.mode !== 'compact'
       ) {
-        // Never move a generated continuation past another authored operation on this operator.
-        this.runtimeState.continuation.stopped = true;
+        // 接续不能越过同一干员已有的其他操作。
+        state.stopped = true;
       }
       const accepted = this.#processInput(input);
       const ownGroup =
@@ -226,28 +254,23 @@ export class CombatInputRuntime implements FrameRuntime {
         this.#stopOtherGroupsForInput(input, ownGroup);
       }
       if (anchor !== undefined && input.castId === anchor.castId) {
-        this.runtimeState.continuation.previous = { ...input, frame: actualFrame };
-        if (!accepted && this.#canContinue?.ignoreInputFailures !== true)
-          this.runtimeState.continuation.stopped = true;
+        state.previous = { ...input, frame: actualFrame };
+        if (!accepted && plan?.mode !== 'compact') state.stopped = true;
       }
     }
-    const previous = this.runtimeState.continuation.previous;
-    const continuation = this.#continuationInputs[this.runtimeState.continuation.nextIndex];
-    if (
-      this.runtimeState.continuation.stopped ||
-      previous === null ||
-      continuation === undefined ||
-      actualFrame <= previous.frame
-    )
-      return;
-    const input = { ...continuation, frame: actualFrame };
-    if (!this.#canContinue!.canContinue(input, previous)) return;
-    // At most one continuation per real frame, including repeated applyCurrentFrame calls.
+  }
+
+  #submitContinuation(input: ScheduledSkillInput) {
+    // 每个实际帧只接一段，重复调用也不得连跳。
     this.runtimeState.continuation.nextIndex += 1;
     this.runtimeState.continuation.previous = input;
     const accepted = this.#processInput(input);
     if (accepted) this.#stopOtherGroupsForInput(input);
-    if (!accepted && this.#canContinue?.ignoreInputFailures !== true)
+    const plan = this.#plan!;
+    if (
+      (!accepted && plan.mode !== 'compact') ||
+      (plan.mode === 'recursive' && input.skillId === plan.terminalSkillKey)
+    )
       this.runtimeState.continuation.stopped = true;
   }
 
@@ -337,6 +360,7 @@ function validateContinuationState(
   state: CombatInputRuntimeState['continuation'],
   inputs: readonly ScheduledSkillInput[],
   currentFrame: number,
+  plan?: ContinuationPlan,
 ): void {
   const maximum = Math.max(1, inputs.length);
   if (!Number.isSafeInteger(state.nextIndex) || state.nextIndex < 1 || state.nextIndex > maximum)
@@ -347,20 +371,26 @@ function validateContinuationState(
     }
     return;
   }
-  const expectedPrevious = inputs.length === 0 ? undefined : inputs[state.nextIndex - 1];
+  const expectedPrevious = inputs[state.nextIndex - 1];
+  const allowed =
+    plan?.mode === 'recursive' && state.nextIndex > 1 ? plan.allowedSkillKeys : undefined;
   if (
     expectedPrevious === undefined ||
-    !sameInputIdentity(expectedPrevious, state.previous) ||
+    !sameInputIdentity(expectedPrevious, state.previous, allowed) ||
     state.previous.frame > currentFrame
   ) {
     throw new Error('restored continuation previous input does not match');
   }
 }
 
-function sameInputIdentity(left: ScheduledSkillInput, right: ScheduledSkillInput): boolean {
+function sameInputIdentity(
+  left: ScheduledSkillInput,
+  right: ScheduledSkillInput,
+  allowedKeys?: readonly string[],
+): boolean {
   return (
     left.operatorId === right.operatorId &&
-    left.skillId === right.skillId &&
+    (allowedKeys ? allowedKeys.includes(right.skillId) : left.skillId === right.skillId) &&
     left.castId === right.castId &&
     left.action === right.action &&
     left.operationType === right.operationType &&

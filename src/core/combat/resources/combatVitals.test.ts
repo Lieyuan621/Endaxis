@@ -30,6 +30,16 @@ function createVitals(overrides: Partial<ConstructorParameters<typeof CombatVita
 }
 
 describe('CombatVitals', () => {
+  it('无效结算值不会写入生命或失衡，极小的旧上限按单精度零处理', () => {
+    const vitals = createVitals();
+    expect(() => vitals.takeDamage(NaN)).toThrow(RangeError);
+    expect(() => vitals.applyPoiseDelta(Infinity)).toThrow(RangeError);
+    expect(() => vitals.synchronizeMaxPoise(80, NaN)).toThrow(RangeError);
+    expect([vitals.health, vitals.poise, vitals.maxPoise]).toEqual([1000, 100, 100]);
+    const broken = createVitals({ poise: 0, maxPoise: 1e-50 });
+    broken.synchronizeMaxPoise(100, 1e-50);
+    expect(broken.poise).toBe(0);
+  });
   it('失衡上限修正按剩余比例同步，恢复后的分支可独立移除修正', () => {
     const vitals = createVitals({ poise: 40 });
     vitals.synchronizeMaxPoise(200, 100);
@@ -77,7 +87,7 @@ describe('CombatVitals', () => {
     const restoredChanges: number[] = [];
     restored.bindHealthChangeObserver(() => restoredChanges.push(restored.health));
     expect(restoredChanges).toEqual([]);
-    restoredAttributes.removeModifier(state.attributes.modifiers[0]!);
+    restoredAttributes.removeModifier(state.attributes.modifiersByAttribute.get('MaxHp')![0]!);
     expect([restored.health, restored.maxHealth]).toEqual([400, 1000]);
     expect(restoredChanges).toEqual([400]);
     expect(vitals.health).toBe(600);

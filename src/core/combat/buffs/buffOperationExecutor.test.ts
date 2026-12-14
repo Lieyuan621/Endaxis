@@ -1,3 +1,5 @@
+import { createOperationData } from '../actions/operationStepData';
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList, runtimeTargetFromEntityId } from '../../game-data/logicalAbilityEntity';
 import { GameplayTagPredefine } from '../tags/gameplayTagPredefine';
 import { GAMEPLAY_TAG_PREDEFINE } from '../../../data/combat/gameplayTagPredefine.generated';
@@ -11,14 +13,15 @@ import type { ResolvedSkillBuffDefinition } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import { validateSkillDefinition } from '../../game-data/validateSkillDefinition';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
-import { TargetContextOperationExecutor } from '../abilities/targetContextOperationExecutor';
+import {
+  TargetContextOperationExecutor,
+  resolveDirectActionTargets,
+} from '../abilities/targetContextOperationExecutor';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
 import { createEventBuff } from '../events/buffEventTestFixture';
 import type { AbilityPhysicalInflictionPayload } from '../events/combatAbilityEvent';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
-import { GameplayTagRegistry } from '../tags/gameplayTags';
 import { BuffDefinitionOperationTarget } from './buffDefinitionOperationTarget';
 import {
   BuffOperationExecutor,
@@ -28,22 +31,23 @@ import {
 import { createTestBuffReference } from './buffTestFixtures';
 import { CombatBuffContainer } from './combatBuffs';
 
-const delegate: CombatOperationExecutor = {
-  execute: () => false,
-  evaluate: () => false,
+const emptyBuffQueries = {
+  getCountByIds: () => 0,
+  finishByIds: () => 0,
+  holdByIds: () => ({ release: () => undefined }),
+  getCountByTags: () => 0,
+  matchesEntityTags: () => false,
+  findFirstByIds: () => undefined,
+  findFirstByTags: () => undefined,
+  finishByTags: () => 0,
 };
 
 /** 单容器测试使用同一容器接收查询结果；涉及多个对象的测试显式提供实例解析器。 */
 function createExecutor(dependencies: BuffOperationDependencies): BuffOperationExecutor {
-  const queries = new TargetContextOperationExecutor(
-    dependencies.sourceId,
-    delegate,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-  );
+  const queries = new TargetContextOperationExecutor(dependencies.sourceId, {
+    mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+    ownerSpawned: () => [],
+  });
   return new BuffOperationExecutor({
     physicalTagPredefine: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
     queryTargets: queries.queryTargets.bind(queries),
@@ -64,7 +68,7 @@ describe('BuffOperationExecutor', () => {
     let hasAnchor = true;
     const executor = createExecutor({
       sourceId: 'caster',
-      delegate,
+
       resolveTarget: () => containers.get(selected)!,
       resolveEventTarget: id => containers.get(id)!,
       queryTargets: query =>
@@ -78,25 +82,22 @@ describe('BuffOperationExecutor', () => {
       kind: 'boneAttach',
       parameters: { target: { kind: 'inputTarget' }, anchor: { kind: 'source' } },
     } as const;
-    const context = () => ({
-      blackboard: new ActionBlackboard(),
-      boneAttachState: { targetId: null as string | null },
-    });
-    const first = context();
-    const second = context();
+    const context = { blackboard: new ActionBlackboard() };
+    const first = createOperationData(step);
+    const second = createOperationData(step);
     hasAnchor = false;
-    expect(executor.execute(step, first)).toBe(false);
+    expect(executor.execute(step, context, first)).toBe(false);
     hasAnchor = true;
-    executor.execute(step, first);
-    executor.execute(step, second);
-    const restored = { ...first, boneAttachState: structuredClone(first.boneAttachState) };
+    executor.execute(step, context, first);
+    executor.execute(step, context, second);
+    const restored = structuredClone(first);
     selected = 'enemy:second';
-    executor.end(step, restored);
-    executor.end(step, restored);
+    executor.end(step, context, restored);
+    executor.end(step, context, restored);
     expect(containers.get('enemy:first')!.matchesEntityTags(['Status/Immobilized'], 'hasAny')).toBe(
       true,
     );
-    executor.end(step, second);
+    executor.end(step, context, second);
     for (const container of containers.values())
       expect(container.matchesEntityTags(['Status/Immobilized'], 'hasAny')).toBe(false);
   });
@@ -119,7 +120,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'caster',
       resolveTarget: () => first,
       resolveEventTarget: id => (id === 'enemy:first' ? first : second),
-      delegate,
     });
     const action = {
       kind: 'dispelBuffs',
@@ -178,7 +178,7 @@ describe('BuffOperationExecutor', () => {
     targets.setSingle('success', runtimeTargetFromEntityId('enemy:second'));
     const executor = createExecutor({
       sourceId: 'caster',
-      delegate,
+
       resolveTarget: () => first,
       resolveEventTarget: id => {
         if (id === 'enemy:first') return first;
@@ -219,22 +219,18 @@ describe('BuffOperationExecutor', () => {
   it('战技禁用标签随动作结束移除，重叠动作互不清除对方的标签', () => {
     const container = new CombatBuffContainer('caster', new CombatAttributeSet());
     const target = new BuffDefinitionOperationTarget(container, { get: () => undefined });
-    const executor = createExecutor({ sourceId: 'caster', resolveTarget: () => target, delegate });
+    const executor = createExecutor({ sourceId: 'caster', resolveTarget: () => target });
     const step = { kind: 'disableNormalSkill' as const, parameters: { normalOnly: true } };
-    const context = () => ({
-      blackboard: new ActionBlackboard(),
-      actionOwnerId: 'caster',
-      actionRegistrationState: { registrationIds: [] as number[] },
-    });
-    const first = context();
-    const second = context();
+    const context = { blackboard: new ActionBlackboard(), actionOwnerId: 'caster' };
+    const first = createOperationData(step);
+    const second = createOperationData(step);
     const tags = ['Status/DisableNormalSkillExceptForAdditional/WithUI'];
-    executor.execute(step, first);
-    executor.execute(step, second);
-    executor.end(step, first);
-    executor.end(step, first);
+    executor.execute(step, context, first);
+    executor.execute(step, context, second);
+    executor.end(step, context, first);
+    executor.end(step, context, first);
     expect(container.matchesEntityTags(tags, 'hasAny')).toBe(true);
-    executor.end(step, second);
+    executor.end(step, context, second);
     expect(container.matchesEntityTags(tags, 'hasAny')).toBe(false);
   });
   it.each(['finishBuffsById', 'finishBuffsByTag'] as const)(
@@ -281,7 +277,6 @@ describe('BuffOperationExecutor', () => {
             return targets.map(target => ({ kind: 'operator', operatorId: target.ownerId }));
           },
           resolveEventTarget: id => targets.find(target => target.ownerId === id)!,
-          delegate,
         });
         const parameters = {
           targets: { kind: 'characterTeam' as const, excludeOwner: false },
@@ -348,7 +343,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'caster',
       resolveTarget: () => target,
       resolveBuffDefinition: () => ({ stackingType: 'unlimited' }),
-      delegate,
     });
     const parameters = {
       target: 'enemy' as const,
@@ -414,15 +408,10 @@ describe('BuffOperationExecutor', () => {
       });
       return { target, apply: vi.spyOn(target, 'apply') };
     });
-    const query = new TargetContextOperationExecutor(
-      'caster',
-      delegate,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-    );
+    const query = new TargetContextOperationExecutor('caster', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: () => [],
+    });
     const context = { blackboard, targetContext: new RuntimeTargetContext() };
     context.targetContext.set('sources', [
       { kind: 'spatialPoint', pointId: 1 },
@@ -435,7 +424,6 @@ describe('BuffOperationExecutor', () => {
     ]);
     const executor = new BuffOperationExecutor({
       sourceId: 'legacy-source',
-      delegate,
       resolveTarget: () => {
         throw new Error('legacy target must not be used');
       },
@@ -496,7 +484,6 @@ describe('BuffOperationExecutor', () => {
       beforeCharacterInfliction: before,
       queryTargets: () => [{ kind: 'operator', operatorId: 'receiver' }],
       resolveEventTarget: () => target,
-      delegate,
     });
     const parameters = {
       element: 'cryo' as const,
@@ -557,7 +544,6 @@ describe('BuffOperationExecutor', () => {
       resolveBuffDefinition: () => definition,
       isCharacterTarget: id => id === 'a' || id === 'b',
       beforeCharacterInfliction: before,
-      delegate,
     });
     const step = {
       kind: 'applyCharacterInfliction' as const,
@@ -610,7 +596,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'operator',
       resolveTarget: () => target,
       resolveBuffDefinition: () => ({ stackingType: 'unique' }),
-      delegate,
     });
     expect(() => executor.execute(step)).toThrow(
       'applyBuff must reference an owner Buff definition',
@@ -634,7 +619,6 @@ describe('BuffOperationExecutor', () => {
         expect(id).toBe(entityId);
         return recipient;
       },
-      delegate,
     });
     const definition: readonly ActionGraphStep[] = [
       {
@@ -661,9 +645,9 @@ describe('BuffOperationExecutor', () => {
       actionInputTargets: singleTargetList(runtimeTargetFromEntityId(entityId)),
     };
     expect(
-      new CombatActionSequenceRuntime(executor, context)
+      new CombatActionSequenceRuntime(testCombatOperations({ buffs: executor }), context)
         .createSequence(chainEntry('buff-input-target', definition))
-        .executeInstant({}),
+        .executeInstant(),
     ).toBe(true);
     expect(blackboard.getNumber('read-value')).toBe(8);
     expect(recipient.apply).toHaveBeenCalledOnce();
@@ -712,7 +696,6 @@ describe('BuffOperationExecutor', () => {
         return source;
       },
       resolveBuffDefinition: () => definition,
-      delegate,
     });
     executor.execute(
       {
@@ -776,7 +759,7 @@ describe('BuffOperationExecutor', () => {
       if (compiledStep.kind !== 'finishBuffsByTag') throw new Error('unexpected compiled step');
       const executor = createExecutor({
         sourceId: 'caster',
-        delegate,
+
         resolveTarget: () => {
           throw new Error('must use bound identity');
         },
@@ -804,15 +787,10 @@ describe('BuffOperationExecutor', () => {
     const target = new BuffDefinitionOperationTarget(container, { get: () => undefined });
     // Preserve the container methods while overriding only the live reader.
     Object.defineProperty(container, 'currentFiniteShieldValue', { get: () => liveValue });
-    const queryExecutor = new TargetContextOperationExecutor(
-      'source',
-      delegate,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-    );
+    const queryExecutor = new TargetContextOperationExecutor('source', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: () => [],
+    });
     const executor = new BuffOperationExecutor({
       sourceId: 'source',
       queryTargets: queryExecutor.queryTargets.bind(queryExecutor),
@@ -821,7 +799,6 @@ describe('BuffOperationExecutor', () => {
         expect(id).toBe('owner');
         return target;
       },
-      delegate,
     });
     const blackboard = new ActionBlackboard({ shield: 7 });
     const context = {
@@ -879,7 +856,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'caster',
       resolveTarget: () => target,
-      delegate,
     });
     const source = {
       skillCastId: 1,
@@ -913,7 +889,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'caster',
       resolveTarget: () => target,
-      delegate,
     });
     const host = {
       skillCastId: 7,
@@ -960,7 +935,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'caster',
       resolveTarget: () => target,
-      delegate,
     });
     expect(
       executor.execute(
@@ -1003,7 +977,6 @@ describe('BuffOperationExecutor', () => {
             : (() => {
                 throw new Error(`unexpected target ${id}`);
               })(),
-      delegate,
     });
     executor.execute(
       {
@@ -1041,7 +1014,6 @@ describe('BuffOperationExecutor', () => {
         throw new Error('must not resolve original source');
       },
       resolveEventTarget: resolve,
-      delegate,
     });
     executor.execute(
       {
@@ -1076,7 +1048,6 @@ describe('BuffOperationExecutor', () => {
         expect(id).toBe('receiver');
         return receiver;
       },
-      delegate,
     });
     const step = {
       kind: 'applyBuff' as const,
@@ -1137,7 +1108,6 @@ describe('BuffOperationExecutor', () => {
       const executor = createExecutor({
         sourceId: 'receiver',
         resolveTarget: () => receiver,
-        delegate,
       });
       executor.execute(
         {
@@ -1167,7 +1137,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => receiver,
-      delegate,
     });
     const step = {
       kind: 'applyBuff' as const,
@@ -1201,7 +1170,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'operator',
       resolveTarget: () => receiver,
       resolveAbilityEntityTimedMarkerSource,
-      delegate,
     });
     const step = {
       kind: 'applyBuff' as const,
@@ -1241,7 +1209,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'operator',
       resolveTarget: () => receiver,
       resolveAbilityEntityTimedMarkerSource: () => undefined,
-      delegate,
     });
 
     expect(() =>
@@ -1276,7 +1243,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'operator',
       resolveTarget: () => receiver,
       resolveBuffDefinition: id => (id === 'carrier' ? baseDefinition : undefined),
-      delegate,
     });
     executor.execute(
       {
@@ -1330,11 +1296,7 @@ describe('BuffOperationExecutor', () => {
     kind => {
       const path = 'buff/test/enhanced';
       const tag = path;
-      const target = new CombatBuffContainer(
-        'enemy',
-        new CombatAttributeSet(),
-        new GameplayTagRegistry([path]),
-      );
+      const target = new CombatBuffContainer('enemy', new CombatAttributeSet());
       const definition = { id: 'layer', stackingType: 'enhance' as const, applyTags: [tag] };
       for (let index = 0; index < 3; index++) target.add(definition, 'operator');
       target
@@ -1344,7 +1306,6 @@ describe('BuffOperationExecutor', () => {
       const executor = new BuffOperationExecutor({
         sourceId: 'operator',
         resolveTarget: () => target,
-        delegate,
       });
       expect(
         executor.execute(
@@ -1388,7 +1349,6 @@ describe('BuffOperationExecutor', () => {
           if (id === source.ownerId) return source;
           throw new Error(`unexpected entity ${id}`);
         },
-        delegate,
       });
       const step = {
         kind: 'applyBuff' as const,
@@ -1427,11 +1387,9 @@ describe('BuffOperationExecutor', () => {
   );
 
   it('rejects a target without a scoped application port for cast attachment', () => {
-    const execute = vi.fn(() => true);
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => new CombatBuffContainer('operator', new CombatAttributeSet()),
-      delegate: { ...delegate, execute },
     });
     expect(() =>
       executor.execute(
@@ -1446,7 +1404,6 @@ describe('BuffOperationExecutor', () => {
         { blackboard: new ActionBlackboard(), actionSourceId: 'operator' },
       ),
     ).toThrow('scoped Buff application port');
-    expect(execute).not.toHaveBeenCalled();
   });
 
   it('applies the first no-guard layer before executing the fracture Buff chain', () => {
@@ -1479,7 +1436,6 @@ describe('BuffOperationExecutor', () => {
       resolveTarget: () => target,
       onBeforeOutputPhysicalInfliction: event => beforeOutput.push(event),
       resolveBuffDefinition: () => ({ stackingType: 'refresh' }),
-      delegate,
     });
     const step = {
       kind: 'applyPhysicalInfliction' as const,
@@ -1515,15 +1471,10 @@ describe('BuffOperationExecutor', () => {
       },
     ]);
     expect(applied).toEqual(['buff_physical_no_guard', 'buff_physical_fracture']);
-    const queries = new TargetContextOperationExecutor(
-      'antal',
-      delegate,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-    );
+    const queries = new TargetContextOperationExecutor('antal', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: () => [],
+    });
     const targetContext = new RuntimeTargetContext();
     const queried = new BuffOperationExecutor({
       ...executor.dependencies,
@@ -1595,7 +1546,6 @@ describe('BuffOperationExecutor', () => {
       resolveTarget: () => target,
       onBeforeOutputPhysicalInfliction: event => beforeOutput.push(event.type),
       resolveBuffDefinition: () => ({ stackingType: 'refresh' }),
-      delegate,
     });
     const parameters = {
       type: 'airborne' as const,
@@ -1680,7 +1630,6 @@ describe('BuffOperationExecutor', () => {
         crushBlackboard.assign({ crush_multi: 9 });
       },
       onPhysicalInflictionApplied: () => events.push('after'),
-      delegate,
     });
 
     expect(
@@ -1744,29 +1693,19 @@ describe('BuffOperationExecutor', () => {
 
   it('finishes only Buff instances created for the active action interval', () => {
     const finished: string[] = [];
-    const target = {
-      ownerId: 'enemy',
-      applyScoped: () => ({
-        isRecycled: false,
-        reference: createTestBuffReference(),
-        finish: (reason: string) => {
-          finished.push(reason);
-          return true;
-        },
-      }),
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+    const handle = {
+      isRecycled: false,
+      reference: createTestBuffReference(),
+      finish: (reason: string) => {
+        finished.push(reason);
+        return true;
+      },
     };
+    const target = { ...emptyBuffQueries, ownerId: 'enemy', applyScoped: () => handle };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
+      resolveBuffReference: reference => (reference === handle.reference ? handle : undefined),
     });
     const step = {
       kind: 'applyBuff' as const,
@@ -1776,52 +1715,53 @@ describe('BuffOperationExecutor', () => {
         finishByAction: true,
       },
     };
-    const actionBuffReferencesState = { active: false, references: [] };
+    const actionBuffReferencesState = createOperationData(step);
 
     expect(
-      executor.execute(step, {
-        blackboard: new ActionBlackboard(),
-        actionSourceId: 'operator',
+      executor.execute(
+        step,
+        {
+          blackboard: new ActionBlackboard(),
+          actionSourceId: 'operator',
+        },
         actionBuffReferencesState,
-      }),
+      ),
     ).toBe(true);
     expect(finished).toEqual([]);
 
-    executor.end(step, {
-      blackboard: new ActionBlackboard(),
-      actionSourceId: 'operator',
+    executor.end(
+      step,
+      {
+        blackboard: new ActionBlackboard(),
+        actionSourceId: 'operator',
+      },
       actionBuffReferencesState,
-    });
+    );
     expect(finished).toEqual(['other']);
   });
 
   it('Aura 结束先回收创建的实例，再清理指定 Owner，而不是对离场目标查同名 Buff', () => {
     const calls: string[] = [];
     const sources: string[] = [];
+    const handle = {
+      isRecycled: false,
+      reference: createTestBuffReference(),
+      finish: () => {
+        calls.push('instance');
+        return true;
+      },
+    };
     const target = {
+      ...emptyBuffQueries,
       ownerId: 'enemy',
       applyScoped: (request: BuffApplicationRequest) => {
         sources.push(request.sourceId);
-        return {
-          isRecycled: false,
-          reference: createTestBuffReference(),
-          finish: () => {
-            calls.push('instance');
-            return true;
-          },
-        };
+        return handle;
       },
       finishByIds: () => {
         calls.push('target');
         return 0;
       },
-      getCountByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
     };
     const owner = {
       ...target,
@@ -1834,7 +1774,7 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: recipient => (recipient === 'caster' ? owner : target),
-      delegate,
+      resolveBuffReference: reference => (reference === handle.reference ? handle : undefined),
       resolveEventTarget: id => (id === 'enemy' ? target : owner),
     });
     const program = createActionGraphCompilation(
@@ -1869,16 +1809,19 @@ describe('BuffOperationExecutor', () => {
       },
       1,
     ).compileAll();
-    const runtime = new CombatActionSequenceRuntime(executor, {
-      blackboard: new ActionBlackboard(),
-      actionOwnerId: 'operator',
-      actionSourceId: 'teammate',
-    });
+    const runtime = new CombatActionSequenceRuntime(
+      { ...testCombatOperations({ buffs: executor }), aura: executor.aura },
+      {
+        blackboard: new ActionBlackboard(),
+        actionOwnerId: 'operator',
+        actionSourceId: 'teammate',
+      },
+    );
     const action = runtime.createGraphSequence(program, 'aura', 'root');
-    action.tryExecute({});
+    action.tryExecute();
     expect(sources).toEqual(['operator']);
     expect(calls).toEqual([]);
-    action.end({});
+    action.end();
     expect(calls).toEqual(['instance', 'owner']);
   });
 
@@ -1888,19 +1831,12 @@ describe('BuffOperationExecutor', () => {
     const target = {
       ownerId: 'ability-entity',
       applyScoped: () => handle,
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
+      resolveBuffReference: reference => (reference === handle.reference ? handle : undefined),
     });
     const step = {
       kind: 'applyBuff' as const,
@@ -1913,21 +1849,27 @@ describe('BuffOperationExecutor', () => {
     };
     const detachBuffFromCurrentSkill = vi.fn();
     const attachBuffToNextSkill = vi.fn();
-    const actionBuffReferencesState = { active: false, references: [] };
+    const actionBuffReferencesState = createOperationData(step);
 
-    executor.execute(step, {
-      blackboard: new ActionBlackboard(),
-      actionSourceId: 'operator',
+    executor.execute(
+      step,
+      {
+        blackboard: new ActionBlackboard(),
+        actionSourceId: 'operator',
+      },
       actionBuffReferencesState,
-    });
-    executor.end(step, {
-      blackboard: new ActionBlackboard(),
-      actionSourceId: 'operator',
+    );
+    executor.end(
+      step,
+      {
+        blackboard: new ActionBlackboard(),
+        actionSourceId: 'operator',
+        pendingNextSkillId: 'native.attack1',
+        detachBuffFromCurrentSkill,
+        attachBuffToNextSkill,
+      },
       actionBuffReferencesState,
-      pendingNextSkillId: 'native.attack1',
-      detachBuffFromCurrentSkill,
-      attachBuffToNextSkill,
-    });
+    );
 
     expect(detachBuffFromCurrentSkill).toHaveBeenCalledExactlyOnceWith(handle);
     expect(attachBuffToNextSkill).toHaveBeenCalledExactlyOnceWith(handle);
@@ -1948,7 +1890,7 @@ describe('BuffOperationExecutor', () => {
           finishByAction: true,
         },
       };
-      const originalState = { active: false, references: [] };
+      const originalState = createOperationData(step);
       const original = createExecutor({
         sourceId: 'operator',
         resolveBuffReference: saved => {
@@ -1958,22 +1900,17 @@ describe('BuffOperationExecutor', () => {
         resolveTarget: () => ({
           ownerId: reference.ownerId,
           applyScoped: () => oldHandle,
-          getCountByIds: () => 0,
-          finishByIds: () => 0,
-          holdByIds: () => ({ release: () => undefined }),
-          getCountByTags: () => 0,
-          matchesEntityTags: () => false,
-          findFirstByIds: () => undefined,
-          findFirstByTags: () => undefined,
-          finishByTags: () => 0,
+          ...emptyBuffQueries,
         }),
-        delegate,
       });
-      original.execute(step, {
-        blackboard: new ActionBlackboard(),
-        actionSourceId: 'operator',
-        actionBuffReferencesState: originalState,
-      });
+      original.execute(
+        step,
+        {
+          blackboard: new ActionBlackboard(),
+          actionSourceId: 'operator',
+        },
+        originalState,
+      );
 
       const restoredState = structuredClone(originalState);
       oldHandle.isFinished = recycled;
@@ -1992,25 +1929,30 @@ describe('BuffOperationExecutor', () => {
           expect(saved).toEqual(reference);
           return recycled ? undefined : newHandle;
         },
-        delegate,
       });
 
-      restored.end(step, {
-        blackboard: new ActionBlackboard(),
-        actionSourceId: 'operator',
-        actionBuffReferencesState: restoredState,
-      });
+      restored.end(
+        step,
+        {
+          blackboard: new ActionBlackboard(),
+          actionSourceId: 'operator',
+        },
+        restoredState,
+      );
 
       if (recycled) expect(newFinish).not.toHaveBeenCalled();
       else expect(newFinish).toHaveBeenCalledExactlyOnceWith('other');
       expect(oldFinish).not.toHaveBeenCalled();
-      expect(restoredState).toEqual({ active: false, references: [] });
-      expect(originalState).toEqual({ active: true, references: [reference] });
-      original.end(step, {
-        blackboard: new ActionBlackboard(),
-        actionSourceId: 'operator',
-        actionBuffReferencesState: originalState,
-      });
+      expect(restoredState).toMatchObject({ active: false, references: [] });
+      expect(originalState).toMatchObject({ active: true, references: [reference] });
+      original.end(
+        step,
+        {
+          blackboard: new ActionBlackboard(),
+          actionSourceId: 'operator',
+        },
+        originalState,
+      );
       expect(originalState).toEqual(restoredState);
       expect(oldFinish).toHaveBeenCalledTimes(recycled ? 0 : 1);
     },
@@ -2022,19 +1964,13 @@ describe('BuffOperationExecutor', () => {
     const target = {
       ownerId: 'operator',
       findFirstHandleByIds: () => handle,
+      ...emptyBuffQueries,
       getCountByIds: () => 1,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
+      resolveBuffReference: reference => (reference === handle.reference ? handle : undefined),
     });
     const step = {
       kind: 'inheritBuffById' as const,
@@ -2048,19 +1984,25 @@ describe('BuffOperationExecutor', () => {
     };
     const detachBuffFromCurrentSkill = vi.fn();
     const attachBuffToNextSkill = vi.fn();
-    const actionBuffReferencesState = { active: false, references: [] };
+    const actionBuffReferencesState = createOperationData(step);
 
-    executor.execute(step, {
-      blackboard: new ActionBlackboard(),
+    executor.execute(
+      step,
+      {
+        blackboard: new ActionBlackboard(),
+        detachBuffFromCurrentSkill,
+      },
       actionBuffReferencesState,
-      detachBuffFromCurrentSkill,
-    });
-    executor.end(step, {
-      blackboard: new ActionBlackboard(),
+    );
+    executor.end(
+      step,
+      {
+        blackboard: new ActionBlackboard(),
+        pendingNextSkillId: 'native.followup',
+        attachBuffToNextSkill,
+      },
       actionBuffReferencesState,
-      pendingNextSkillId: 'native.followup',
-      attachBuffToNextSkill,
-    });
+    );
 
     expect(detachBuffFromCurrentSkill).toHaveBeenCalledExactlyOnceWith(handle);
     expect(attachBuffToNextSkill).toHaveBeenCalledExactlyOnceWith(handle);
@@ -2082,19 +2024,13 @@ describe('BuffOperationExecutor', () => {
       const target = {
         ownerId: 'operator',
         findFirstHandleByIds: () => handle,
+        ...emptyBuffQueries,
         getCountByIds: () => 1,
-        finishByIds: () => 0,
-        holdByIds: () => ({ release: () => undefined }),
-        getCountByTags: () => 0,
-        matchesEntityTags: () => false,
-        findFirstByIds: () => undefined,
-        findFirstByTags: () => undefined,
-        finishByTags: () => 0,
       };
       const executor = new BuffOperationExecutor({
         sourceId: 'operator',
         resolveTarget: () => target,
-        delegate,
+        resolveBuffReference: reference => (reference === handle.reference ? handle : undefined),
       });
       const step = {
         kind: 'inheritBuffById' as const,
@@ -2106,25 +2042,31 @@ describe('BuffOperationExecutor', () => {
           finishWithNextSkillIfNotInherited: attach,
         },
       };
-      const actionBuffReferencesState = { active: false, references: [] };
+      const actionBuffReferencesState = createOperationData(step);
 
-      executor.execute(step, {
-        blackboard: new ActionBlackboard(),
+      executor.execute(
+        step,
+        {
+          blackboard: new ActionBlackboard(),
+          detachBuffFromCurrentSkill: () => undefined,
+        },
         actionBuffReferencesState,
-        detachBuffFromCurrentSkill: () => undefined,
-      });
+      );
       const attachBuffToNextSkill = vi.fn();
-      executor.end(step, {
-        blackboard: new ActionBlackboard(),
+      executor.end(
+        step,
+        {
+          blackboard: new ActionBlackboard(),
+          ...(nextSkillId === undefined ? {} : { pendingNextSkillId: nextSkillId }),
+          attachBuffToNextSkill,
+        },
         actionBuffReferencesState,
-        ...(nextSkillId === undefined ? {} : { pendingNextSkillId: nextSkillId }),
-        attachBuffToNextSkill,
-      });
+      );
 
       expect(attachBuffToNextSkill).not.toHaveBeenCalled();
       expect(finish).toHaveBeenCalledTimes(finishes ? 1 : 0);
       if (finishes) expect(finish).toHaveBeenCalledWith('other');
-      expect(actionBuffReferencesState).toEqual({ active: false, references: [] });
+      expect(actionBuffReferencesState).toMatchObject({ active: false, references: [] });
     },
   );
 
@@ -2152,19 +2094,11 @@ describe('BuffOperationExecutor', () => {
     const target = {
       ownerId: 'operator',
       applyScoped: () => (owner === 'rejectedCastSkill' ? null : child),
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
 
     const execute = () =>
@@ -2240,7 +2174,6 @@ describe('BuffOperationExecutor', () => {
         resolveTarget: () => {
           throw new Error('finishCurrentBuff must not resolve an entity Buff container');
         },
-        delegate,
       });
 
       expect(
@@ -2308,7 +2241,6 @@ describe('BuffOperationExecutor', () => {
         throw new Error('current ability entity must not resolve through CombatTarget');
       },
       resolveEventTarget: () => entityTarget,
-      delegate,
     });
 
     expect(
@@ -2350,7 +2282,6 @@ describe('BuffOperationExecutor', () => {
         findFirstByTags: () => undefined,
         finishByTags: () => 0,
       }),
-      delegate,
     });
     const blackboard = new ActionBlackboard({ layers: 1 });
 
@@ -2391,7 +2322,6 @@ describe('BuffOperationExecutor', () => {
           return count;
         },
       }),
-      delegate,
     });
     const tag = 'buff/status/fire';
 
@@ -2429,7 +2359,6 @@ describe('BuffOperationExecutor', () => {
         findFirstByTags: () => undefined,
         finishByTags: () => 0,
       }),
-      delegate,
     });
 
     expect(
@@ -2459,7 +2388,6 @@ describe('BuffOperationExecutor', () => {
       resolveTarget: () => {
         throw new Error('environment query must not resolve a target container');
       },
-      delegate,
     });
 
     expect(
@@ -2499,7 +2427,6 @@ describe('BuffOperationExecutor', () => {
     let spatialFirst = false;
     const executor = new BuffOperationExecutor({
       sourceId: 'first',
-      delegate,
       queryTargets: () =>
         empty
           ? []
@@ -2569,7 +2496,6 @@ describe('BuffOperationExecutor', () => {
     const blackboard = new ActionBlackboard();
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
-      delegate,
       queryTargets: () => [
         { kind: 'spatialPoint', pointId: 1 },
         { kind: 'operator', operatorId: 'operator' },
@@ -2618,7 +2544,6 @@ describe('BuffOperationExecutor', () => {
       resolveTarget: () => {
         throw new Error('unexpected fixed target');
       },
-      delegate,
     });
     const step = {
       kind: 'readBuffRemainingDuration' as const,
@@ -2645,7 +2570,6 @@ describe('BuffOperationExecutor', () => {
       resolveTarget: () => {
         throw new Error('current Buff duration mutation must not resolve a target container');
       },
-      delegate,
     });
     const execute = (operation: 'assign' | 'add' | 'multiply', value: number) =>
       executor.execute(
@@ -2691,7 +2615,6 @@ describe('BuffOperationExecutor', () => {
           findFirstByTags: () => undefined,
           finishByTags: () => 0,
         }),
-        delegate,
       });
 
       expect(
@@ -2727,19 +2650,11 @@ describe('BuffOperationExecutor', () => {
         applied.push(request);
         return true;
       },
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
     const blackboard = new ActionBlackboard({ rate: 4 });
     blackboard.setArtsIntensityFactor('rate', 2);
@@ -2811,20 +2726,12 @@ describe('BuffOperationExecutor', () => {
         applied.push(request);
         return true;
       },
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
       resolveBuffDefinition: buffId => (buffId === 'operator-mark' ? definition : undefined),
-      delegate,
     });
 
     expect(
@@ -2874,7 +2781,6 @@ describe('BuffOperationExecutor', () => {
         expect(targetId).toBe('operator-b');
         return owner;
       },
-      delegate,
     });
     const context = {
       blackboard: new ActionBlackboard({ count: 0 }),
@@ -2919,14 +2825,7 @@ describe('BuffOperationExecutor', () => {
         applied.push(request);
         return true;
       },
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = createExecutor({
       sourceId: 'operator-a',
@@ -2935,7 +2834,6 @@ describe('BuffOperationExecutor', () => {
         expect(targetId).toBe('operator-b');
         return target;
       },
-      delegate,
     });
 
     expect(
@@ -2980,14 +2878,7 @@ describe('BuffOperationExecutor', () => {
           applied.push(request);
           return true;
         },
-        getCountByIds: () => 0,
-        finishByIds: () => 0,
-        holdByIds: () => ({ release: () => undefined }),
-        getCountByTags: () => 0,
-        matchesEntityTags: () => false,
-        findFirstByIds: () => undefined,
-        findFirstByTags: () => undefined,
-        finishByTags: () => 0,
+        ...emptyBuffQueries,
       };
       const executor = createExecutor({
         sourceId: 'operator-a',
@@ -2996,7 +2887,6 @@ describe('BuffOperationExecutor', () => {
           expect(id).toBe('operator-b');
           return source;
         },
-        delegate,
       });
 
       expect(
@@ -3043,21 +2933,13 @@ describe('BuffOperationExecutor', () => {
         applied.push(request);
         return true;
       },
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const source = { ...owner, ownerId: 'operator-source' };
     const executor = createExecutor({
       sourceId: 'operator-owner',
       resolveTarget: () => owner,
       resolveEventTarget: id => (id === source.ownerId ? source : owner),
-      delegate,
     });
 
     expect(
@@ -3087,19 +2969,11 @@ describe('BuffOperationExecutor', () => {
   it('reads a numeric value from the consumed Buff instance', () => {
     const target = {
       ownerId: 'operator',
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
     const blackboard = new ActionBlackboard({ addstack: 1 });
 
@@ -3135,14 +3009,7 @@ describe('BuffOperationExecutor', () => {
     const targets = {
       caster: {
         ownerId: 'operator',
-        getCountByIds: () => 0,
-        finishByIds: () => 0,
-        holdByIds: () => ({ release: () => undefined }),
-        getCountByTags: () => 0,
-        matchesEntityTags: () => false,
-        findFirstByIds: () => undefined,
-        findFirstByTags: () => undefined,
-        finishByTags: () => 0,
+        ...emptyBuffQueries,
       },
       enemy: {
         ownerId: 'enemy',
@@ -3150,20 +3017,12 @@ describe('BuffOperationExecutor', () => {
           applied.push(request);
           return true;
         },
-        getCountByIds: () => 0,
-        finishByIds: () => 0,
-        holdByIds: () => ({ release: () => undefined }),
-        getCountByTags: () => 0,
-        matchesEntityTags: () => false,
-        findFirstByIds: () => undefined,
-        findFirstByTags: () => undefined,
-        finishByTags: () => 0,
+        ...emptyBuffQueries,
       },
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: target => targets[target],
-      delegate,
     });
 
     expect(
@@ -3197,19 +3056,11 @@ describe('BuffOperationExecutor', () => {
         applied.push(request);
         return true;
       },
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => undefined }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
+      ...emptyBuffQueries,
     };
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
 
     expect(
@@ -3242,7 +3093,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
     const blackboard = new ActionBlackboard({ atk_scale: 2, label: 'skill' });
     blackboard.setArtsIntensityFactor('atk_scale', 1.5);
@@ -3304,7 +3154,6 @@ describe('BuffOperationExecutor', () => {
               { kind: 'operator', operatorId: 'second' },
             ],
       resolveEventTarget: id => (id === 'first' ? first : second),
-      delegate,
     });
     expect(
       executor.execute(
@@ -3352,11 +3201,7 @@ describe('BuffOperationExecutor', () => {
 
   it('compares matching buff enhance stacks with the native tolerance', () => {
     const path = 'buff/status/conduct';
-    const target = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path]),
-    );
+    const target = new CombatBuffContainer('enemy', new CombatAttributeSet());
     const definition = {
       id: 'conduct',
       stackingType: 'enhance' as const,
@@ -3372,7 +3217,6 @@ describe('BuffOperationExecutor', () => {
         expect(id).toBe('enemy');
         return target;
       },
-      delegate,
     });
     const condition = {
       kind: 'buffStackCompare' as const,
@@ -3399,16 +3243,8 @@ describe('BuffOperationExecutor', () => {
   });
 
   it('routes Buff counts and tag consumption through the native part Buff source', () => {
-    const body = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry(['natural']),
-    );
-    const part = new CombatBuffContainer(
-      'ability-entity:7',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry(['natural']),
-    );
+    const body = new CombatBuffContainer('enemy', new CombatAttributeSet());
+    const part = new CombatBuffContainer('ability-entity:7', new CombatAttributeSet());
     body.add(
       { id: 'infliction', stackingType: 'enhance', maxStackCount: 4, applyTags: ['natural'] },
       'operator',
@@ -3426,7 +3262,6 @@ describe('BuffOperationExecutor', () => {
       },
       resolveCurrentAbilityEntityTarget: () => part,
       resolveEventTarget: () => body,
-      delegate,
     });
     const context = { blackboard: new ActionBlackboard() };
     const comparison = {
@@ -3484,11 +3319,7 @@ describe('BuffOperationExecutor', () => {
 
   it('counts distinct matching Buff definition IDs instead of instances or enhance stacks', () => {
     const path = 'buff/status/corrosion';
-    const target = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path]),
-    );
+    const target = new CombatBuffContainer('enemy', new CombatAttributeSet());
     const enhanced = {
       id: 'corrosion-a',
       stackingType: 'enhance' as const,
@@ -3508,7 +3339,6 @@ describe('BuffOperationExecutor', () => {
       sourceId: 'operator',
       resolveTarget: () => target,
       resolveEventTarget: () => target,
-      delegate,
     });
     const context = {
       blackboard: new ActionBlackboard(),
@@ -3538,11 +3368,7 @@ describe('BuffOperationExecutor', () => {
     const parentPath = 'combat/state/special';
     const childPath = 'combat/state/special/enhanced';
     const classificationPath = 'buff/classification/enhancement';
-    const target = new CombatBuffContainer(
-      'operator',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([parentPath, childPath, classificationPath]),
-    );
+    const target = new CombatBuffContainer('operator', new CombatAttributeSet());
     target.add(
       {
         id: 'enhanced-state',
@@ -3558,7 +3384,6 @@ describe('BuffOperationExecutor', () => {
       queryTargets: (query, context) =>
         resolveDirectActionTargets(query, context, 'operator') ?? [],
       resolveEventTarget: () => target,
-      delegate,
     });
     const condition = {
       kind: 'entityTagMatch' as const,
@@ -3593,17 +3418,12 @@ describe('BuffOperationExecutor', () => {
     expect(executor.evaluate(groupCondition, context)).toBe(false);
     targetContext.set('group', [{ kind: 'operator', operatorId: 'operator' }]);
     expect(executor.evaluate(groupCondition, context)).toBe(true);
-    const untagged = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([parentPath, childPath]),
-    );
+    const untagged = new CombatBuffContainer('enemy', new CombatAttributeSet());
     const grouped = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
       queryTargets: (query, context) =>
         resolveDirectActionTargets(query, context, 'operator') ?? [],
-      delegate,
       resolveEventTarget: id => (id === 'enemy' ? untagged : target),
     });
     targetContext.set('group', [
@@ -3624,9 +3444,8 @@ describe('BuffOperationExecutor', () => {
 
   it('普通标签条件读取部位的 Buff 归属，CheckPartTagMatch 仍只检查部位', () => {
     const tag = 'Test/BatTarget';
-    const registry = new GameplayTagRegistry([tag]);
-    const body = new CombatBuffContainer('enemy', new CombatAttributeSet(), registry);
-    const part = new CombatBuffContainer('ability-entity:1', new CombatAttributeSet(), registry);
+    const body = new CombatBuffContainer('enemy', new CombatAttributeSet());
+    const part = new CombatBuffContainer('ability-entity:1', new CombatAttributeSet());
     body.addEntityTags([tag]);
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
@@ -3635,7 +3454,6 @@ describe('BuffOperationExecutor', () => {
       resolvePartBuffSource: () => ({ kind: 'enemy', enemyId: 'enemy' }),
       resolveEventTarget: () => body,
       resolveCurrentAbilityEntityTarget: () => part,
-      delegate: { execute: () => true, evaluate: () => true },
     });
     const condition = {
       kind: 'entityTagMatch' as const,
@@ -3652,11 +3470,7 @@ describe('BuffOperationExecutor', () => {
 
   it('延迟目标组里的能力实体已回收时，标签条件不再读取它的 Buff 容器', () => {
     const tag = 'Test/ActiveEntity';
-    const target = new CombatBuffContainer(
-      'ability-entity:18',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([tag]),
-    );
+    const target = new CombatBuffContainer('ability-entity:18', new CombatAttributeSet());
     target.addEntityTags([tag]);
     let active = false;
     let mixed = false;
@@ -3670,7 +3484,6 @@ describe('BuffOperationExecutor', () => {
       ],
       isEntityAvailable: ref => active || (ref.kind === 'abilityEntity' && ref.instanceId === 19),
       resolveCurrentAbilityEntityTarget: resolve,
-      delegate,
     });
     const condition = {
       kind: 'entityTagMatch' as const,
@@ -3692,11 +3505,7 @@ describe('BuffOperationExecutor', () => {
 
   it('reads the first matching active buff and writes its value to the action blackboard', () => {
     const path = 'buff/status/conduct';
-    const target = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path]),
-    );
+    const target = new CombatBuffContainer('enemy', new CombatAttributeSet());
     target.add(
       {
         id: 'first',
@@ -3719,7 +3528,6 @@ describe('BuffOperationExecutor', () => {
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
 
     expect(
@@ -3746,15 +3554,10 @@ describe('BuffOperationExecutor', () => {
   it('读取 Buff 黑板跟随查询的首个实际目标，部位回到主体，空查询不回退首敌', () => {
     const target = new CombatBuffContainer('enemy:secondary', new CombatAttributeSet());
     target.add({ id: 'wanted', stackingType: 'unlimited', blackboard: { value: 8 } }, 'operator');
-    const query = new TargetContextOperationExecutor(
-      'operator',
-      delegate,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-    );
+    const query = new TargetContextOperationExecutor('operator', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: () => [],
+    });
     const resolveTarget = vi.fn(() => {
       throw new Error('must not read the legacy primary enemy');
     });
@@ -3764,7 +3567,6 @@ describe('BuffOperationExecutor', () => {
     });
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
-      delegate,
       resolveTarget,
       resolveEventTarget,
       queryTargets: (targets, context) => query.queryTargets(targets, context),
@@ -3822,11 +3624,7 @@ describe('BuffOperationExecutor', () => {
   });
 
   it('reads the first Buff matching an ID query', () => {
-    const target = new CombatBuffContainer(
-      'caster',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([]),
-    );
+    const target = new CombatBuffContainer('caster', new CombatAttributeSet());
     target.add(
       {
         id: 'other',
@@ -3847,7 +3645,6 @@ describe('BuffOperationExecutor', () => {
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
 
     expect(
@@ -3870,11 +3667,7 @@ describe('BuffOperationExecutor', () => {
   it('writes zero for a missing key but fails when no buff matches', () => {
     const matchedPath = 'buff/status/conduct';
     const missingPath = 'buff/status/missing';
-    const target = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([matchedPath, missingPath]),
-    );
+    const target = new CombatBuffContainer('enemy', new CombatAttributeSet());
     target.add(
       {
         id: 'matched',
@@ -3887,7 +3680,6 @@ describe('BuffOperationExecutor', () => {
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
     const createStep = (path: string) => ({
       kind: 'readBuffBlackboard' as const,
@@ -3913,11 +3705,7 @@ describe('BuffOperationExecutor', () => {
   it('finishes every matching active buff with the configured reason', () => {
     const path = 'buff/status/conduct';
     const otherPath = 'buff/status/other';
-    const target = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path, otherPath]),
-    );
+    const target = new CombatBuffContainer('enemy', new CombatAttributeSet());
     const first = target.add(
       {
         id: 'first',
@@ -3945,7 +3733,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => target,
-      delegate,
     });
 
     expect(
@@ -3979,7 +3766,7 @@ describe('BuffOperationExecutor', () => {
     );
     const executor = createExecutor({
       sourceId: 'a',
-      delegate,
+
       resolveTarget: () => members[0]!,
       queryTargets: () => members.map(member => ({ kind: 'operator', operatorId: member.ownerId })),
       resolveEventTarget: id => members.find(member => member.ownerId === id)!,
@@ -4011,7 +3798,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => caster,
-      delegate,
     });
 
     expect(
@@ -4073,7 +3859,6 @@ describe('BuffOperationExecutor', () => {
     const executor = createExecutor({
       sourceId: 'operator',
       resolveTarget: () => caster,
-      delegate,
     });
     const context = { blackboard: new ActionBlackboard(), skillCastInfo };
 
@@ -4117,26 +3902,31 @@ describe('BuffOperationExecutor', () => {
     const executor = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => caster,
-      delegate,
     });
     const operation = {
       kind: 'holdBuffsById' as const,
       parameters: { target: 'caster' as const, buffIds: ['ultimate-base'] },
     };
-    const actionBuffReferencesState = { active: false, references: [] };
+    const actionBuffReferencesState = createOperationData(operation);
 
     expect(
-      executor.execute(operation, {
-        blackboard: new ActionBlackboard(),
+      executor.execute(
+        operation,
+        {
+          blackboard: new ActionBlackboard(),
+        },
         actionBuffReferencesState,
-      }),
+      ),
     ).toBe(true);
     expect(buff.isFinishable).toBe(false);
 
-    executor.end(operation, {
-      blackboard: new ActionBlackboard(),
+    executor.end(
+      operation,
+      {
+        blackboard: new ActionBlackboard(),
+      },
       actionBuffReferencesState,
-    });
+    );
 
     expect(buff.isFinishable).toBe(true);
   });
@@ -4147,7 +3937,7 @@ describe('BuffOperationExecutor', () => {
       kind: 'holdBuffsById' as const,
       parameters: { target: 'caster' as const, buffIds: ['ultimate-base'] },
     };
-    const originalState = { active: false, references: [] };
+    const originalState = createOperationData(operation);
     const original = new BuffOperationExecutor({
       sourceId: 'operator',
       resolveTarget: () => ({
@@ -4161,12 +3951,14 @@ describe('BuffOperationExecutor', () => {
         findFirstByTags: () => undefined,
         finishByTags: () => 0,
       }),
-      delegate,
     });
-    original.execute(operation, {
-      blackboard: new ActionBlackboard(),
-      actionBuffReferencesState: originalState,
-    });
+    original.execute(
+      operation,
+      {
+        blackboard: new ActionBlackboard(),
+      },
+      originalState,
+    );
 
     const restoredState = structuredClone(originalState);
     const released: unknown[] = [];
@@ -4184,16 +3976,17 @@ describe('BuffOperationExecutor', () => {
         findFirstByTags: () => undefined,
         finishByTags: () => 0,
       }),
-      delegate,
     });
-    restored.end(operation, {
-      blackboard: new ActionBlackboard(),
-      actionBuffReferencesState: restoredState,
-    });
+    restored.end(
+      operation,
+      {
+        blackboard: new ActionBlackboard(),
+      },
+      restoredState,
+    );
 
     expect(released).toEqual([reference]);
-    expect(restoredState).toEqual({ active: false, references: [] });
-    expect(originalState).toEqual({ active: true, references: [reference] });
+    expect(restoredState).toMatchObject({ active: false, references: [] });
+    expect(originalState).toMatchObject({ active: true, references: [reference] });
   });
 });
-import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';

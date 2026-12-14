@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+import { useI18n } from 'vue-i18n';
 import { nextTick, ref } from 'vue';
 import { EaButton, EaNumberInput } from '@/design-system';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
@@ -14,19 +15,13 @@ import {
 const { scenarioReadOnly } = useTimelineEditorAccess();
 
 /** 时间轴轨道头部上方的编辑工具区，结构与尺寸以旧版 TimelineGrid 为准。 */
+const { t } = useI18n({ useScope: 'global' });
 const props = defineProps<{
   prepFrames: number;
   snapLabel: string;
   zoomPercent: number;
   initialGaugeMode: 'empty' | 'full' | 'custom';
   initialGaugeDisplayValue: string;
-  labels: {
-    initialGauge: string;
-    snapPrecision: string;
-    zoom: string;
-    prep: string;
-    prepDuration: string;
-  };
 }>();
 
 const emit = defineEmits<{
@@ -74,7 +69,7 @@ function applyPrepDraft(): void {
   if (!prepEditorOpen.value) return;
   const frames = Number(prepDraft.value);
   closePrepEditor();
-  if (Number.isInteger(frames) && frames >= 0) {
+  if (Number.isSafeInteger(frames) && frames >= 0 && !scenarioReadOnly.value) {
     emit('setPrepFrames', frames);
   }
 }
@@ -107,8 +102,8 @@ function applyGaugeDraft(): void {
           :class="{
             'is-gauge-custom': initialGaugeMode === 'custom',
           }"
-          :title="labels.initialGauge"
-          :aria-label="labels.initialGauge"
+          :title="t('timelineGrid.toolbar.initialGauge')"
+          :aria-label="t('timelineGrid.toolbar.initialGauge')"
           :aria-expanded="gaugeEditorOpen"
           :disabled="scenarioReadOnly"
           aria-controls="timeline-initial-gauge-editor"
@@ -146,7 +141,7 @@ function applyGaugeDraft(): void {
             compact
             :min="0"
             :step="1"
-            :aria-label="labels.initialGauge"
+            :aria-label="t('timelineGrid.toolbar.initialGauge')"
             @blur="applyGaugeDraft"
           />
         </form>
@@ -156,8 +151,8 @@ function applyGaugeDraft(): void {
         size="sm"
         type="button"
         class="mini-tool-button mini-tool-button--text"
-        :title="labels.snapPrecision"
-        :aria-label="`${labels.snapPrecision}: ${snapLabel}`"
+        :title="t('timelineGrid.toolbar.snapPrecision')"
+        :aria-label="`${t('timelineGrid.toolbar.snapPrecision')}: ${snapLabel}`"
         @click="$emit('toggleSnapPrecision')"
       >
         <span class="snap-tool-value">{{ snapLabel }}</span>
@@ -168,8 +163,8 @@ function applyGaugeDraft(): void {
           size="sm"
           type="button"
           class="mini-tool-button prep-tool-button"
-          :title="`${labels.prep}: ${prepFrames}f`"
-          :aria-label="`${labels.prep}: ${prepFrames}f`"
+          :title="`${t('timelineGrid.prep.title')}: ${prepFrames}f`"
+          :aria-label="`${t('timelineGrid.prep.title')}: ${prepFrames}f`"
           :aria-expanded="prepEditorOpen"
           aria-controls="timeline-prep-editor"
           :disabled="scenarioReadOnly"
@@ -195,7 +190,7 @@ function applyGaugeDraft(): void {
             compact
             :min="0"
             :step="1"
-            :aria-label="labels.prepDuration"
+            :aria-label="t('timelineGrid.prep.setDurationTitle')"
             @blur="applyPrepDraft"
           />
           <span class="ea-compact-number-popover__unit">f</span>
@@ -215,7 +210,7 @@ function applyGaugeDraft(): void {
           icon-only
           type="button"
           class="zoom-step"
-          :aria-label="`${labels.zoom} -`"
+          aria-label="SCALE -"
           @click="emit('updateZoomPercent', stepTimelineZoomPercent(zoomPercent, -1))"
         >
           <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -228,7 +223,7 @@ function applyGaugeDraft(): void {
           min="0"
           :max="TIMELINE_ZOOM_SLIDER_MAX"
           step="1"
-          :aria-label="labels.zoom"
+          aria-label="SCALE"
           :aria-valuetext="`${zoomPercent}%`"
           @dblclick.prevent.stop="emit('setZoomPercent', 100)"
           @input="
@@ -246,7 +241,7 @@ function applyGaugeDraft(): void {
           icon-only
           type="button"
           class="zoom-step"
-          :aria-label="`${labels.zoom} +`"
+          aria-label="SCALE +"
           @click="emit('updateZoomPercent', stepTimelineZoomPercent(zoomPercent, 1))"
         >
           <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

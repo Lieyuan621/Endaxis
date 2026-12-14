@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { xaihi } from '../../../data/operators/xaihi.generated';
@@ -7,22 +8,9 @@ import { createEditorSimulationService } from '../testSupport/editorSimulationSe
 it('赛希连携先检查已有寒冷附着再施加本次附着；到期后不触发天赋或爆发', async () => {
   let scenario = createEmptyScenario('xaihi-prerequisite', '赛希附着前置');
   scenario.battle.durationFrames = 1300;
-  scenario.tracks[0] = {
-    id: 'xaihi',
-    operator: {
-      operatorSlug: xaihi.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { 0: 2 },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('xaihi', xaihi.slug, {
+    operator: { talentStates: { 0: 2 } },
+  });
   let id = 0;
   for (const startFrame of [1, 301, 1001])
     scenario = placeSkillGroup({

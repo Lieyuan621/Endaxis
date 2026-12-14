@@ -6,12 +6,13 @@ import type {
 } from '../../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../../compiler/compileActionGraph';
 import type { ActionGraphStep } from '../../../../../packages/game-data-contract/src/actionGraph';
-import { CombatOperationPrograms } from '../../actions/combatOperationPrograms';
+import { ProgramIndex } from '../programIndex';
 import type { CombatOperatorProgram } from '../combatRuntimeAssembly';
 import type { BuffOperationTarget } from '../../buffs/buffOperationExecutor';
+import { buffReferenceKey } from '../../buffs/buffReference';
 import { CombatBuffContainer } from '../../buffs/combatBuffs';
 import { CombatAttributeSet } from '../../attributes/combatAttributes';
-import { AbilityEntityChildSkillPrograms } from '../../abilities/abilityEntityChildSkillPrograms';
+import { CallbackSkillPrograms } from '../../abilities/callbackSkillPrograms';
 import { AbilityEntityChildSkillRuntime } from '../../abilities/abilityEntityChildSkillRuntime';
 import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
 import {
@@ -60,7 +61,7 @@ const childProgram = {
 } satisfies CompiledAbilityEntityChildSkillProgram;
 
 it('不继承施法来源的实体仍恢复创建时的定义，不选同名的另一份定义', () => {
-  const programs = new CombatOperationPrograms();
+  const programs = new ProgramIndex<ResolvedAbilityEntityDefinition>('ability entity definition');
   const selected: ResolvedAbilityEntityDefinition = {
     lifetime: { kind: 'infinite' },
     childSkill: childProgram,
@@ -75,7 +76,7 @@ it('不继承施法来源的实体仍恢复创建时的定义，不选同名的�
     ownerId: 'operator',
     source: { kind: 'operator', operatorId: 'operator' },
     skillCastInfo: null,
-    definitionProgramId: programs.slot(selected),
+    definitionProgramId: programs.register(selected),
     definition: { lifetime: { kind: 'infinite' } },
   });
   const state = structuredClone(runtime.runtimeState).instances.get(entity.instanceId)!;
@@ -90,8 +91,12 @@ it('不继承施法来源的实体仍恢复创建时的定义，不选同名的�
     'program directory',
   );
   expect(() =>
-    resolveRestoredAbilityEntityDefinition(operator, state, new CombatOperationPrograms()),
-  ).toThrow('is missing');
+    resolveRestoredAbilityEntityDefinition(
+      operator,
+      state,
+      new ProgramIndex<ResolvedAbilityEntityDefinition>('ability entity definition'),
+    ),
+  ).toThrow('missing ability entity definition');
 });
 
 it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能开始', () => {
@@ -104,8 +109,8 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
       allocateSkillCastId: () => 1,
     }),
   );
-  const programs = new AbilityEntityChildSkillPrograms();
-  const binding = programs.register(childProgram);
+  const programs = new CallbackSkillPrograms();
+  const programId = programs.register(childProgram);
   const original = new LogicalAbilityEntityRuntime({});
   const entity = original.spawn({
     abilityEntityId: 'orb',
@@ -122,9 +127,8 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
     entity,
     entityBlackboard: original.entityBlackboard(entity),
     operations: { execute: () => true, evaluate: () => true },
-    ownerOperatorId: 'operator',
-    programId: binding.id,
-    damageSnapshotProgram: binding.damageSnapshots,
+    controller: original.read(entity),
+    programId,
   });
   originalChild.start();
   original.runtimeState.instances
@@ -133,15 +137,27 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
   const reference = { ownerId: 'ability-entity:1', instanceId: 4 };
   original.addChildBuff(entity, { isRecycled: false, reference, finish: () => true });
 
+  // 挂到施放上的 Buff 在子技能结束时回收，不属于实体的直属子 Buff。
+  const attached = { ownerId: reference.ownerId, instanceId: 5 };
+  originalChild.runtimeState.host.skill.execution.attachedBuffs.set(
+    buffReferenceKey(attached),
+    attached,
+  );
+
   const restoredRuntime = new LogicalAbilityEntityRuntime({
     restoredState: structuredClone(original.runtimeState),
   });
   const finish = vi.fn(() => true);
+  const finishAttached = vi.fn(() => true);
   const execute = vi.fn(() => true);
   const target = Object.assign(
     new CombatBuffContainer(reference.ownerId, new CombatAttributeSet<string>()),
     {
-      resolveHandle: () => ({ isRecycled: false, reference, finish }),
+      resolveHandle: (ref: typeof reference) => ({
+        isRecycled: false,
+        reference: ref,
+        finish: ref.instanceId === attached.instanceId ? finishAttached : finish,
+      }),
     },
   ) satisfies BuffOperationTarget;
   const entities = {
@@ -149,7 +165,7 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
     targets: new Map([[reference.ownerId, target]]),
   };
   const relations = bindRestoredCombatRuntimeAbilityEntityRelations({
-    foundation: { semanticEvents: new CombatSemanticEventRuntime() } as never,
+    foundation: { semanticEvents: new CombatSemanticEventRuntime() },
     entities,
     operators: {
       programs: new Map([
@@ -167,7 +183,7 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
           },
         ],
       ]),
-    } as never,
+    },
     childSkillPrograms: programs,
     createPassiveOperations: () => {
       throw new Error('fixture has no passives');
@@ -187,6 +203,20 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
   clock.advanceFrame();
   restoredRuntime.advanceFrame();
   expect(execute).toHaveBeenCalledOnce();
+  // 切面中的施放沿用保存的输入。再次施放应读取控制器现在的目标。
+  for (let frame = 1; frame <= childProgram.naturalDurationFrames; frame++) {
+    clock.advanceFrame();
+    restoredRuntime.advanceFrame();
+  }
+  expect(finishAttached).toHaveBeenCalledExactlyOnceWith('other', null);
+  expect(finish).not.toHaveBeenCalled();
+  const nextTarget = { kind: 'enemy', enemyId: 'second' } as const;
+  restoredRuntime.setTarget(entity, nextTarget);
+  restoredRuntime.startChildSkill(entity, childProgram.skillId, () => {
+    throw new Error('restored child was not rebound');
+  });
+  const child = restoredRuntime.runtimeState.instances.get(entity.instanceId)!.childSkills[0]!;
+  expect(child.host.skill.execution.inputTargets).toEqual([nextTarget]);
   restoredRuntime.finish(entity);
   expect(finish).toHaveBeenCalledExactlyOnceWith('other', null);
   relations.disposePassives();

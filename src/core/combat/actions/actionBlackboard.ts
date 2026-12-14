@@ -213,9 +213,10 @@ export function limitValueCalculation(
 
 /** 缺键严格报错，只有操作数显式声明 fallback 时允许回退。 */
 export function resolveActionValueOperand(
-  operand: CompiledValueInput,
+  operand: CompiledValueInput | number,
   blackboard: ActionBlackboard,
 ): number {
+  if (typeof operand === 'number') return operand;
   return resolveActionOperand(operand, key => blackboard.getNumber(key));
 }
 

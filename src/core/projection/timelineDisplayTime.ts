@@ -1,22 +1,79 @@
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 
-/** 仅供块体显示裁切。自然结束不等于展示边界；中断也不取消独立效果。 */
-export function projectSkillCastInterruptionFrames(
-  entries: readonly CombatReceiptEntry[],
-): ReadonlyMap<string, number> {
-  const starts = projectSkillCastActualStartFrames(entries);
-  const ends = new Map<string, number>();
+export interface TimelineCastTiming {
+  /** 实际开始；复合输入切换内部技能时保留首次开始帧。 */
+  readonly starts: ReadonlyMap<string, number>;
+  /** 排列位置优先用开始帧，被拒绝或即时转成 Buff 的输入仍有尝试帧。 */
+  readonly placements: ReadonlyMap<string, number>;
+  /** 块宽覆盖到下一个可输入帧。未确认边界时由界面暂用定义宽度。 */
+  readonly durations: ReadonlyMap<string, number>;
+  /** 中断只裁短块体，独立效果仍按自身的生命周期展示。 */
+  readonly interruptions: ReadonlyMap<string, number>;
+}
+
+/** 单次读取回执。先收齐开始帧，再核对同帧的结束事件。 */
+export function projectSkillCastTiming(entries: readonly CombatReceiptEntry[]): TimelineCastTiming {
+  const starts = new Map<string, number>();
+  const placements = new Map<string, number>();
+  const interruptions = new Map<string, number>();
+  const boundaries: CombatReceiptEntry[] = [];
+  const switched: string[] = [];
   for (const entry of entries) {
-    if (entry.event !== 'SkillInterrupted' && entry.event !== 'SkillInputInterrupted') continue;
-    const castId = entry.data?.castId;
-    if (typeof castId !== 'string' || !starts.has(castId) || ends.has(castId)) continue;
-    // 同一次输入的内部技能转场不会截短整个技能块。
-    if (entry.data?.nextCastId === castId) continue;
-    if (entry.frame < starts.get(castId)!)
-      throw new Error(`cast '${castId}' interrupted before start`);
-    ends.set(castId, entry.frame);
+    if (entry.event === 'SkillOperableBoundaryReached') {
+      boundaries.push(entry);
+      continue;
+    }
+    const id = entry.data?.castId;
+    if (typeof id !== 'string') continue;
+    switch (entry.event) {
+      case 'SkillInputProcessed':
+        if (!placements.has(id)) placements.set(id, entry.frame);
+        break;
+      case 'SkillInputStarted':
+      case 'SkillStarted':
+        if (!starts.has(id)) {
+          starts.set(id, entry.frame);
+          placements.set(id, entry.frame);
+        }
+        break;
+      case 'SkillInterrupted':
+      case 'SkillInputInterrupted':
+        if (entry.data?.nextCastId !== id && !interruptions.has(id))
+          interruptions.set(id, entry.frame);
+        break;
+      case 'SkillSwitchedToBuff':
+        switched.push(id);
+        break;
+    }
   }
-  return ends;
+  for (const [id, frame] of interruptions) {
+    const start = starts.get(id);
+    if (start === undefined) interruptions.delete(id);
+    else if (frame < start) throw new Error(`cast '${id}' interrupted before start`);
+  }
+  const durations = new Map<string, number>();
+  for (const entry of boundaries) {
+    const castId = entry.data?.castId;
+    if (typeof castId !== 'string') {
+      throw new Error(`skill operable boundary receipt ${entry.sequence} has invalid castId`);
+    }
+    if (durations.has(castId)) {
+      throw new Error(`skill cast '${castId}' reached its operable boundary more than once`);
+    }
+    const startFrame = starts.get(castId);
+    if (startFrame === undefined) {
+      throw new Error(`skill cast '${castId}' reached its operable boundary without starting`);
+    }
+    const elapsedFrames = entry.frame - startFrame;
+    if (elapsedFrames < 0) {
+      throw new Error(`skill cast '${castId}' has a negative actual duration`);
+    }
+    // 此事实产生于本帧技能更新阶段；本帧玩家输入已经消费完毕。
+    // 块体覆盖到下一输入边界，不能把帧末事实画成该帧开始而留下 1f 缝隙。
+    durations.set(castId, elapsedFrames + 1);
+  }
+  for (const id of switched) durations.set(id, 1);
+  return { starts, placements, durations, interruptions };
 }
 
 export interface TimelineTimeDilationBand {
@@ -39,72 +96,21 @@ export interface TimelineCastTimeDilationSegment {
  */
 export function projectCastTimeDilationSegments(
   bands: readonly TimelineTimeDilationBand[],
-  castId: string,
-  castStartFrame: number,
-  castDurationFrames: number,
-): readonly TimelineCastTimeDilationSegment[] {
-  if (castDurationFrames <= 0) return [];
-  const castEndFrame = castStartFrame + castDurationFrames;
-  return Object.freeze(
-    bands.flatMap(band => {
-      if (band.sourceCastId !== castId) return [];
-      const startFrame = Math.max(castStartFrame, band.startFrame);
-      const endFrame = Math.min(castEndFrame, band.endFrame);
-      if (endFrame <= startFrame) return [];
-      return [
-        Object.freeze({
-          offsetFrames: startFrame - castStartFrame,
-          durationFrames: endFrame - startFrame,
-        }),
-      ];
-    }),
-  );
-}
-
-/** 技能块从已接受的复合输入或普通技能开始计时；内部技能切换不改变块起点。 */
-export function projectSkillCastActualStartFrames(
-  entries: readonly CombatReceiptEntry[],
-): ReadonlyMap<string, number> {
-  const result = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.event !== 'SkillInputStarted' && entry.event !== 'SkillStarted') continue;
-    const castId = entry.data?.castId;
-    if (typeof castId !== 'string' || result.has(castId)) continue;
-    result.set(castId, entry.frame);
-  }
-  return result;
-}
-
-/**
- * 根据技能开始回执和决定技能块结束时间的 SkillOperableBoundaryReached 回执计算块宽。
- * 若模拟只记录了开始、尚未记录到块的结束，则不返回该技能的时长；
- * UI 暂用技能定义中的时长，并将右侧画成虚线，表示实际结束时间尚未算出。
- */
-export function projectSkillCastActualDurationFrames(
-  entries: readonly CombatReceiptEntry[],
-): ReadonlyMap<string, number> {
-  const starts = projectSkillCastActualStartFrames(entries);
-  const result = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.event !== 'SkillOperableBoundaryReached') continue;
-    const castId = entry.data?.castId;
-    if (typeof castId !== 'string') {
-      throw new Error(`skill operable boundary receipt ${entry.sequence} has invalid castId`);
-    }
-    if (result.has(castId)) {
-      throw new Error(`skill cast '${castId}' reached its operable boundary more than once`);
-    }
-    const startFrame = starts.get(castId);
-    if (startFrame === undefined) {
-      throw new Error(`skill cast '${castId}' reached its operable boundary without starting`);
-    }
-    const elapsedFrames = entry.frame - startFrame;
-    if (elapsedFrames < 0) {
-      throw new Error(`skill cast '${castId}' has a negative actual duration`);
-    }
-    // 此事实产生于本帧技能更新阶段；本帧玩家输入已经消费完毕。
-    // 块体覆盖到下一输入边界，不能把帧末事实画成该帧开始而留下 1f 缝隙。
-    result.set(castId, elapsedFrames + 1);
+  starts: ReadonlyMap<string, number>,
+  durationOf: (castId: string) => number,
+): ReadonlyMap<string, readonly TimelineCastTimeDilationSegment[]> {
+  const result = new Map<string, TimelineCastTimeDilationSegment[]>();
+  for (const band of bands) {
+    const id = band.sourceCastId;
+    if (id === undefined) continue;
+    const start = starts.get(id);
+    if (start === undefined) continue;
+    const from = Math.max(start, band.startFrame);
+    const to = Math.min(start + durationOf(id), band.endFrame);
+    if (to <= from) continue;
+    const segments = result.get(id) ?? [];
+    segments.push({ offsetFrames: from - start, durationFrames: to - from });
+    result.set(id, segments);
   }
   return result;
 }

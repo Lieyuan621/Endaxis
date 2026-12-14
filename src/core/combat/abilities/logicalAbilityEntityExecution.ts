@@ -31,11 +31,11 @@ export function advanceAbilityEntityRelease(
 export function advanceAbilityEntityLifetime(
   state: LogicalAbilityEntityState,
   delta: number,
-  sweepMarkers: () => void,
+  markers: { sweep(): void },
 ): boolean {
   requireDelta(delta, 'AbilityEntity delta');
   state.elapsedDurationSeconds += delta;
-  sweepMarkers();
+  markers.sweep();
   if (state.remainingDurationSeconds === null) return false;
   state.remainingDurationSeconds = Math.max(0, state.remainingDurationSeconds - delta);
   return state.remainingDurationSeconds === 0;

@@ -1,9 +1,9 @@
+import { createOperationData } from '../actions/operationStepData';
 import { numberInput, stringInput } from '../../../test/compiledGraphInputs';
 import { describe, expect, it } from 'vitest';
 import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { CombatClock } from '../time/combatClock';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import { TimedMarkerOperationExecutor } from './timedMarkerOperationExecutor';
 import { TimedMarkerContainer } from './timedMarkers';
 import { LogicalAbilityEntityRuntime } from '../abilities/logicalAbilityEntityRuntime';
@@ -13,11 +13,7 @@ import { singleTargetList, runtimeTargetFromEntityId } from '../../game-data/log
 import { createStateTestSession } from '../../../test/stateTestSession';
 import { TimeDilationRuntime } from '../time/timeDilationRuntime';
 
-const delegate: CombatOperationExecutor = {
-  execute: () => false,
-  evaluate: () => false,
-};
-const targetQueries = new TargetContextOperationExecutor('caster', delegate);
+const targetQueries = new TargetContextOperationExecutor('caster');
 const queryTargets = targetQueries.queryTargets.bind(targetQueries);
 
 describe('TimedMarkerOperationExecutor', () => {
@@ -35,7 +31,6 @@ describe('TimedMarkerOperationExecutor', () => {
       resolveEventTarget: () => markers,
       queryTargets,
       globalScaledClock: dilation,
-      delegate,
     });
     for (const scaled of [false, true]) {
       executor.execute(
@@ -84,7 +79,6 @@ describe('TimedMarkerOperationExecutor', () => {
         resolveEventTarget: id => (id === 'receiver' ? owner : source),
         queryTargets,
         globalScaledClock: clock,
-        delegate,
       });
       const context = {
         blackboard: new ActionBlackboard(),
@@ -136,7 +130,6 @@ describe('TimedMarkerOperationExecutor', () => {
       resolveEventTarget: id => (id === 'enemy' ? enemy : caster),
       queryTargets,
       globalScaledClock: clock,
-      delegate,
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'createTimedMarker',
@@ -149,14 +142,15 @@ describe('TimedMarkerOperationExecutor', () => {
       },
     };
     // 两个输入都缺失时，必须先读取 ID，不能提前求值时长。
-    expect(() => executor.execute(step, { blackboard: new ActionBlackboard() })).toThrow(
+    const data = createOperationData(step);
+    expect(() => executor.execute(step, { blackboard: new ActionBlackboard() }, data)).toThrow(
       "marker id blackboard 'marker' is missing",
     );
     const context = { blackboard: new ActionBlackboard({ marker: 'voice', duration: 5 }) };
 
-    expect(executor.execute(step, context)).toBe(true);
+    expect(executor.execute(step, context, data)).toBe(true);
     context.blackboard.assign({ marker: 'second' });
-    expect(executor.execute(step, context)).toBe(true);
+    expect(executor.execute(step, context, data)).toBe(true);
     expect(
       executor.evaluate(
         {
@@ -168,7 +162,7 @@ describe('TimedMarkerOperationExecutor', () => {
         context,
       ),
     ).toBe(true);
-    executor.end(step, context);
+    executor.end(step, undefined, data);
     expect(
       executor.evaluate(
         {
@@ -195,7 +189,6 @@ describe('TimedMarkerOperationExecutor', () => {
       resolveEventTarget: id => (id === 'first' ? first : second),
       queryTargets,
       globalScaledClock: clock,
-      delegate,
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'createTimedMarker',
@@ -208,21 +201,22 @@ describe('TimedMarkerOperationExecutor', () => {
       },
     };
     const context = { blackboard, targetContext };
-    expect(executor.execute(step, context)).toBe(false);
+    const data = createOperationData(step);
+    expect(executor.execute(step, context, data)).toBe(false);
     // 位置不是 AbilitySystem；非空但没有实体的组成功返回，不读取 ID/时长。
     targetContext.set('group', [{ kind: 'spatialPoint', pointId: 1 }]);
-    expect(executor.execute(step, context)).toBe(true);
+    expect(executor.execute(step, context, data)).toBe(true);
     targetContext.set('group', [
       { kind: 'operator', operatorId: 'first' },
       { kind: 'operator', operatorId: 'second' },
     ]);
     blackboard.assign({ marker: 'first-marker', duration: 1 });
-    expect(executor.execute(step, context)).toBe(true);
+    expect(executor.execute(step, context, data)).toBe(true);
     expect(first.has('first-marker')).toBe(true);
     expect(second.has('second-marker')).toBe(true);
     targetContext.set('group', []);
-    expect(executor.execute(step, context)).toBe(false);
-    executor.end(step, context);
+    expect(executor.execute(step, context, data)).toBe(false);
+    executor.end(step, undefined, data);
     expect(first.has('first-marker')).toBe(false);
     expect(second.has('second-marker')).toBe(false);
   });
@@ -234,7 +228,6 @@ describe('TimedMarkerOperationExecutor', () => {
       resolveEventTarget: () => originalContainer,
       queryTargets,
       globalScaledClock: originalClock,
-      delegate,
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'createTimedMarker',
@@ -247,12 +240,13 @@ describe('TimedMarkerOperationExecutor', () => {
       },
     };
     const context = { blackboard: new ActionBlackboard() };
-    originalExecutor.execute(step, context);
+    const data = createOperationData(step);
+    originalExecutor.execute(step, context, data);
     const copied = createStateTestSession(
       {
         clock: originalClock.runtimeState,
         markers: originalContainer.runtimeState,
-        actions: originalExecutor.runtimeState,
+        actions: data,
       },
       () => undefined,
     ).read();
@@ -263,17 +257,13 @@ describe('TimedMarkerOperationExecutor', () => {
       {},
       copied.markers,
     );
-    const restoredExecutor = new TimedMarkerOperationExecutor(
-      {
-        resolveEventTarget: () => restoredContainer,
-        queryTargets,
-        globalScaledClock: restoredClock,
-        delegate,
-      },
-      { state: copied.actions, programs: originalExecutor.programs },
-    );
+    const restoredExecutor = new TimedMarkerOperationExecutor({
+      resolveEventTarget: () => restoredContainer,
+      queryTargets,
+      globalScaledClock: restoredClock,
+    });
 
-    restoredExecutor.end(step, context);
+    restoredExecutor.end(step, undefined, copied.actions);
 
     expect(restoredContainer.has('voice')).toBe(false);
     expect(originalContainer.has('voice')).toBe(true);
@@ -289,7 +279,6 @@ describe('TimedMarkerOperationExecutor', () => {
         expect(targetId).toBe('operator:receiver');
         return receiver;
       },
-      delegate,
     });
     const context = {
       blackboard: new ActionBlackboard(),
@@ -346,7 +335,6 @@ describe('TimedMarkerOperationExecutor', () => {
       resolveEventTarget: id => entities.timedMarkers(runtimeTargetFromEntityId(id)),
       queryTargets,
       globalScaledClock: new CombatClock(),
-      delegate,
     });
     const context = {
       blackboard: new ActionBlackboard(),
@@ -404,7 +392,6 @@ describe('TimedMarkerOperationExecutor', () => {
       resolveEventTarget: id => entities.timedMarkers(runtimeTargetFromEntityId(id)),
       queryTargets,
       globalScaledClock: globalClock,
-      delegate,
     });
     const targetContext = new RuntimeTargetContext();
     targetContext.setSingle('water_group', target);

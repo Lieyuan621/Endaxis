@@ -5,17 +5,18 @@ import { resolveImage } from '../../imageResources';
 import { EaTooltip } from '@/design-system';
 import { EaButton, EaDeleteIcon, EaNumberInput, EaPopover } from '@/design-system';
 import type { MechanicSelectionDocument } from '../../../core/project/schema';
-import {
-  contractInitialVariables,
-  contractDisplayBlackboard,
-} from '../../../data/contingencyContract/definitions';
+import { contractInitialVariables } from '../../../data/contingencyContract/definitions';
 import { computed } from 'vue';
 import ContractShareControls from './ContractShareControls.vue';
 import { useI18n } from 'vue-i18n';
 import { GameRichTextRenderer } from '../../presentation';
-import { contingencyContractTagText } from '../contingencyContractBuffPresentation';
+import {
+  contingencyContractTagText,
+  contractTagWithParameters,
+} from '../contingencyContractBuffPresentation';
 import {
   contingencyContractTags as allContingencyContractTags,
+  contractTagForMechanic,
   isContingencyContractTagLocked,
   toggleContingencyContractTag,
   type ContingencyContractTagPresentation,
@@ -24,7 +25,6 @@ import {
 const { scenarioReadOnly } = useTimelineEditorAccess();
 
 const props = defineProps<{
-  selectedTagIds: readonly number[];
   locale: string;
   season: number;
   selections: readonly MechanicSelectionDocument[];
@@ -34,14 +34,25 @@ const emit = defineEmits<{
   setInitialVariable: [tagId: number, key: string, value: number];
   clearInitialVariables: [tagId: number];
 }>();
+const entries = computed(() => {
+  const byTag = new Map<number, MechanicSelectionDocument>();
+  for (const entry of props.selections) {
+    const tag = contractTagForMechanic(entry.mechanicId);
+    if (tag && !byTag.get(tag.tagId)?.enabled) byTag.set(tag.tagId, entry);
+  }
+  return byTag;
+});
+const selectedTagIds = computed(() =>
+  [...entries.value].flatMap(([id, entry]) => (entry.enabled ? [id] : [])),
+);
 function hasOverrides(tagId: number): boolean {
-  const selection = props.selections.find(
-    entry => entry.mechanicId === `contingency-contract:tag:${tagId}`,
-  );
-  return contractInitialVariables(tagId).some(
-    field =>
-      typeof selection?.parameters[field.key] === 'number' &&
-      selection.parameters[field.key] !== field.defaultValue,
+  const parameters = entries.value.get(tagId)?.parameters;
+  return (
+    !!parameters &&
+    contractInitialVariables(tagId).some(
+      field =>
+        typeof parameters[field.key] === 'number' && parameters[field.key] !== field.defaultValue,
+    )
   );
 }
 const { t } = useI18n({ useScope: 'global' });
@@ -57,29 +68,26 @@ const ROW_GAP = 22;
 const TAG_SIZE = 58;
 const MAX_SCORE_ROW = 3;
 
-const selected = computed(() => new Set(props.selectedTagIds));
+const selected = computed(() => new Set(selectedTagIds.value));
 const columnIds = [...new Set(contingencyContractTags.map(tag => tag.columnId))];
-function effectiveTag(tag: ContingencyContractTagPresentation): ContingencyContractTagPresentation {
-  const selection = props.selections.find(
-    entry => entry.mechanicId === `contingency-contract:tag:${tag.tagId}`,
-  );
-  const values = Object.fromEntries(
-    contractInitialVariables(tag.tagId).map(field => {
-      const value = selection?.parameters[field.key];
-      return [field.key, typeof value === 'number' ? value : field.defaultValue];
-    }),
-  );
-  return { ...tag, blackboard: contractDisplayBlackboard(tag.tagId, tag.blackboard, values) };
-}
 const selectedTags = computed(() =>
-  contingencyContractTags.filter(tag => selected.value.has(tag.tagId)).map(effectiveTag),
+  contingencyContractTags.filter(tag => selected.value.has(tag.tagId)),
 );
+const selectedConflicts = computed(() => new Set(selectedTags.value.map(tag => tag.conflictId)));
 function updateVariable(tagId: number, key: string, value: number | undefined): void {
   if (scenarioReadOnly.value || value === undefined || !Number.isFinite(value)) return;
   emit('setInitialVariable', tagId, key, value);
 }
 const selectedScore = computed(() => selectedTags.value.reduce((sum, tag) => sum + tag.score, 0));
-const tagMap = new Map(contingencyContractTags.map(tag => [tag.tagId, tag]));
+const effectiveTags = computed(
+  () =>
+    new Map(
+      contingencyContractTags.map(tag => [
+        tag.tagId,
+        contractTagWithParameters(tag, entries.value.get(tag.tagId)?.parameters),
+      ]),
+    ),
+);
 const tagCells = contingencyContractTags.map(tag => {
   const columnIndex = columnIds.indexOf(tag.columnId);
   const rowIndex = Math.max(0, Math.min(MAX_SCORE_ROW - 1, Math.round(tag.score) - 1));
@@ -151,12 +159,14 @@ const conflictConnectors = (() => {
 })();
 
 function toggle(tag: ContingencyContractTagPresentation): void {
-  emit('setSelectedTagIds', toggleContingencyContractTag(props.selectedTagIds, tag.tagId));
+  if (scenarioReadOnly.value) return;
+  const ids = toggleContingencyContractTag(selectedTagIds.value, tag.tagId);
+  if (ids !== selectedTagIds.value) emit('setSelectedTagIds', ids);
 }
 function remove(tagId: number): void {
   emit(
     'setSelectedTagIds',
-    props.selectedTagIds.filter(id => id !== tagId),
+    selectedTagIds.value.filter(id => id !== tagId),
   );
 }
 function statusLabel(tag: ContingencyContractTagPresentation): string {
@@ -170,13 +180,11 @@ function isConflictMuted(tag: ContingencyContractTagPresentation): boolean {
   return (
     !selected.value.has(tag.tagId) &&
     tag.conflictId !== '' &&
-    contingencyContractTags.some(
-      candidate => candidate.conflictId === tag.conflictId && selected.value.has(candidate.tagId),
-    )
+    selectedConflicts.value.has(tag.conflictId)
   );
 }
 function isLocked(tag: ContingencyContractTagPresentation): boolean {
-  return isContingencyContractTagLocked(props.selectedTagIds, tag.tagId);
+  return isContingencyContractTagLocked(selectedTagIds.value, tag.tagId);
 }
 function blackboardValue(tag: ContingencyContractTagPresentation, key: string): number | null {
   return tag.blackboard[key] ?? null;
@@ -196,7 +204,7 @@ function evaluate(expression: string, tag: ContingencyContractTagPresentation): 
   return total;
 }
 function description(tag: ContingencyContractTagPresentation): string {
-  tag = effectiveTag(tag);
+  tag = effectiveTags.value.get(tag.tagId) ?? tag;
   return contingencyContractTagText(tag, props.locale).description.replace(
     /\{([^}]+)\}/g,
     (_match, content: string) => {
@@ -204,7 +212,7 @@ function description(tag: ContingencyContractTagPresentation): string {
       let expression = content;
       const reference = content.match(/^@(\d+)@(.+)$/);
       if (reference?.[1] !== undefined && reference[2] !== undefined) {
-        target = effectiveTag(tagMap.get(Number(reference[1])) ?? tag);
+        target = effectiveTags.value.get(Number(reference[1])) ?? tag;
         expression = reference[2];
       }
       const separator = expression.lastIndexOf(':');
@@ -384,7 +392,7 @@ function description(tag: ContingencyContractTagPresentation): string {
                     size="sm"
                     controls-position="right"
                     :aria-label="field.key"
-                    :model-value="effectiveTag(cell.tag).blackboard[field.key]"
+                    :model-value="effectiveTags.get(cell.tag.tagId)?.blackboard[field.key]"
                     :disabled="scenarioReadOnly"
                     :min="field.min"
                     :max="field.max"
@@ -418,6 +426,7 @@ function description(tag: ContingencyContractTagPresentation): string {
           <ContractShareControls
             :season="season"
             :selected-tag-ids="selectedTagIds"
+            :score="selectedScore"
             @import="(ids, resetIds) => emit('setSelectedTagIds', ids, resetIds)"
           />
           <EaButton
@@ -428,7 +437,7 @@ function description(tag: ContingencyContractTagPresentation): string {
             @click="
               emit(
                 'setSelectedTagIds',
-                selectedTagIds.filter(id => !contingencyContractTags.some(tag => tag.tagId === id)),
+                selectedTagIds.filter(id => !effectiveTags.has(id)),
               )
             "
           >

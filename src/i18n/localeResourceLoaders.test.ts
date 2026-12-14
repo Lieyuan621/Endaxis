@@ -12,15 +12,17 @@ function table(id: string): LocaleTable {
 
 describe('localeResourceLoaders', () => {
   it.each(['en', 'zh-CN'] as const)('loads and resolves shared UI text for %s', async locale => {
-    const [ui, terms] = await Promise.all([
+    const [common, editor, terms] = await Promise.all([
       localeResourceLoaders.loadUiLocale(locale),
+      localeResourceLoaders.loadUiLocale(locale, 'asset-editor'),
       localeResourceLoaders.loadGameTextFamily(locale, 'terms'),
     ]);
 
-    expect(ui).toHaveProperty('common');
-    expect(ui).toHaveProperty('actionGraphEditor.nodes.launchProjectile.name');
+    expect(common).toHaveProperty('executionTrace.title');
+    expect(common).toHaveProperty('common');
+    expect(editor).toHaveProperty('actionGraphEditor.nodes.launchProjectile.name');
     const translator = createI18n({ legacy: false, locale, messages: {} });
-    translator.global.setLocaleMessage(locale, ui);
+    translator.global.setLocaleMessage(locale, { ...common, ...editor });
     const t = translator.global.t;
     expect(t('assetWorkspace.close')).toBe(t('common.close'));
     expect(t('actionGraphEditor.options.roleCaster')).toBe(t('enumTerms.class.caster'));
@@ -45,7 +47,6 @@ describe('localeResourceLoaders', () => {
     const loaders = createLocaleResourceLoaders({
       ui: {
         './locales/zh-CN/common.json': importer,
-        './locales/zh-CN/asset-editor.json': async () => ({}),
       },
       gameText: {},
     });
@@ -73,7 +74,6 @@ describe('localeResourceLoaders', () => {
     const loaders = createLocaleResourceLoaders({
       ui: {
         './locales/en/common.json': async () => ({ enumTerms: table('enum-terms') }),
-        './locales/en/asset-editor.json': async () => ({}),
       },
       gameText: {
         './game-locales/en/terms.json': async () => table('battle-terms'),

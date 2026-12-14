@@ -11,7 +11,7 @@ import { compileGlobalBuffTemplate } from '../src/compiler/buffs/globalBuffProje
 import { compileStandardStumpBuffClosure } from '../src/compiler/buffs/standardStumpBuffClosure.ts';
 import { readGeneratedTimeDilationPriorities } from '../src/compiler/catalogs/generatedTimeDilationCatalog.ts';
 import { resolveContractBuffBindings } from '../src/domains/contingencyContract/contractBuffBindings.ts';
-import { imageRefFromPath } from '../src/compiler/publication/imageResources.ts';
+import { imageRefFromPath } from '../../../src/core/game-data/imageCatalog.ts';
 import { finalizeDefinitionResources } from '../src/compiler/finalizeDefinitions.ts';
 import type {
   ActionGraphReference,

@@ -96,9 +96,9 @@ describe('公共 Switch 投影', () => {
       { blackboard: board },
     );
     const action = runtime.createSequence(result.compiled());
-    expect(action.executeInstant({})).toBe(false);
+    expect(action.executeInstant()).toBe(false);
     board.assign({ choice: 1 });
-    expect(action.executeInstant({})).toBe(true);
+    expect(action.executeInstant()).toBe(true);
   });
 
   it('保留动态 choice、重复标签、空分支和嵌套 Switch', () => {
@@ -120,7 +120,7 @@ describe('公共 Switch 投影', () => {
       { execute, evaluate: () => true },
       { blackboard: new ActionBlackboard({ choice: 2 }) },
     );
-    expect(runtime.createSequence(result.compiled()).executeInstant({})).toBe(true);
+    expect(runtime.createSequence(result.compiled()).executeInstant()).toBe(true);
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -137,7 +137,7 @@ describe('公共 Switch 投影', () => {
         { execute, evaluate: () => false },
         { blackboard: new ActionBlackboard({ choice: 0 }) },
       );
-      expect(runtime.createSequence(result.compiled()).executeInstant({})).toBe(alwaysNext);
+      expect(runtime.createSequence(result.compiled()).executeInstant()).toBe(alwaysNext);
       expect(execute).toHaveBeenCalledTimes(alwaysNext ? 1 : 0);
     },
   );

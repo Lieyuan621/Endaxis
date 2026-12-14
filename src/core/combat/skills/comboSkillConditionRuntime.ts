@@ -1,4 +1,3 @@
-import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 /**
  * 已审计 Ability 事件的连携条件阶段。每条注册保留自己的 direct 板，共享 owner 的实体板。
  * 只产出 Pending 数据，不选择候选、不施法，也不把它降格为附着后的语义事件。
@@ -9,7 +8,7 @@ import type {
   ActionContextBoundAbilityEvent,
 } from '../../../../packages/game-data-contract/src/abilityEvents';
 import type { CombatAbilityEvent } from '../events/combatAbilityEvent';
-import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
+import { singleTargetList, type RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { AbilityEventRegistration } from '../events/abilityEventDispatcher';
 import { ActionBlackboard, type ActionBlackboardValue } from '../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
@@ -96,9 +95,9 @@ export class ComboSkillConditionRuntime {
   onAbilityEvent(event: ComboConditionEventContext): void {
     if (this.disableTriggerComboSkill) return;
     // 原生注册容器是 set；此处遍历快照不承诺跨注册的原生优先级。
-    for (const { options, blackboard, targets, captureBlackboard } of this.#registrations
-      .get(event.event)
-      ?.slice() ?? []) {
+    const subscriptions = this.#registrations.get(event.event);
+    if (!subscriptions) return;
+    for (const { options, blackboard, targets, captureBlackboard } of subscriptions.slice()) {
       if (!options.isOwnerAlive() || options.isOwnerSilenced()) continue;
       const cooldown = options.currentComboCooldown();
       if (cooldown === null)
@@ -117,7 +116,6 @@ export class ComboSkillConditionRuntime {
         binding.triggerTargetId === null
           ? null
           : Object.freeze({ ...options.resolveTarget(binding.triggerTargetId) });
-      if (triggerTarget !== null) targets.setSingle('trigger', triggerTarget);
       const eventSkillCastInfo = abilityEventSkillCastInfo(event);
       // 每次检查重新建立动作状态，但绝不重置该注册的 direct/entity 黑板。
       const runtime = new CombatActionSequenceRuntime(options.operations, {
@@ -130,12 +128,9 @@ export class ComboSkillConditionRuntime {
         ...(eventSkillCastInfo === undefined ? {} : { eventSkillCastInfo }),
       });
       const executeAndConsume = () => {
-        let passed: boolean;
-        try {
-          passed = runtime.createSequence(options.sequence).executeInstant({});
-        } finally {
-          if (triggerTarget !== null) targets.remove('trigger');
-        }
+        const passed = targets.withTrigger(triggerTarget, () =>
+          runtime.createSequence(options.sequence).executeInstant(),
+        );
         if (passed) {
           options.onPending({
             event,

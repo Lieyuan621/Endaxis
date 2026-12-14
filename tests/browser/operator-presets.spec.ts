@@ -22,6 +22,8 @@ async function openPresets(page: Page, presets: ReturnType<typeof preset>[]) {
     items => localStorage.setItem('endaxis.operator-build-presets', JSON.stringify(items)),
     presets,
   );
+  // 局域网 HTTP 预览时仅有 getRandomValues。
+  await page.addInitScript(() => Object.defineProperty(crypto, 'randomUUID', { value: undefined }));
   await openProject(page, perlicaProject());
   await page.getByRole('button', { name: '干员预设', exact: true }).press('Enter');
   return page.getByRole('dialog', { name: '干员预设', exact: true });

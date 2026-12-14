@@ -1,12 +1,12 @@
 <script setup lang="ts">
-/**
- * 旧版资源监控器的三段纵向骨架。每段内部仍共享“左侧状态摘要 / 右侧时间轴”坐标，
- * 本组件只负责段落折叠、比例调整与持久化，不解释任何战斗数据。
- */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useDisplayPreference } from '../../useDisplayPreference';
+import { preferenceFields } from '../../../data/browserPreferences';
 import { EaButton, EaChevronIcon } from '../../../design-system/index';
+import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import {
+  type MonitorSectionKey as SectionKey,
   DEFAULT_MONITOR_SECTION_WEIGHTS,
   MONITOR_RESIZE_HANDLE_REACH,
   monitorSectionBodyMinimums,
@@ -14,20 +14,10 @@ import {
   resizeMonitorSectionBodies,
 } from './monitorSectionMinimums';
 
-type SectionKey = 'affliction' | 'poise' | 'sp';
 const interactionSession = useInteractionSession();
 const resizeHandleTop = `${-MONITOR_RESIZE_HANDLE_REACH}px`;
 const resizeHandleHeight = `${MONITOR_RESIZE_HANDLE_REACH * 2}px`;
 
-const COLLAPSE_STORAGE_KEY = computed(() =>
-  props.overview
-    ? 'endaxis:enemy-overview-collapse:v1'
-    : 'endaxis:resource-monitor-section-collapse:v1',
-);
-// 独立于 Main 的旧权重存档；v3 首次使用 3:1:2，此后保留手动拖动结果。
-const LAYOUT_STORAGE_KEY = computed(() =>
-  props.overview ? 'endaxis:enemy-overview-layout:v1' : 'endaxis:v3-resource-monitor-sections:v1',
-);
 const sectionKeys = computed<readonly SectionKey[]>(() =>
   props.overview ? ['affliction', 'sp'] : ['affliction', 'poise', 'sp'],
 );
@@ -52,22 +42,43 @@ const emit = defineEmits<{
   collapsedCountChange: [count: number];
 }>();
 
-const collapsed = reactive<Record<SectionKey, boolean>>({
-  affliction: false,
-  poise: false,
-  sp: false,
-});
+// 总览和单敌人的面板分别挂载，折叠状态与高度权重也分别保存。
+const collapsed = useDisplayPreference(
+  props.overview
+    ? 'endaxis:enemy-overview-collapse:v1'
+    : 'endaxis:resource-monitor-section-collapse:v1',
+  value => {
+    const saved = preferenceFields(value);
+    const state = { affliction: false, poise: false, sp: false };
+    if (!sectionKeys.value.every(key => saved[key] === true)) {
+      for (const key of sectionKeys.value) state[key] = saved[key] === true;
+    }
+    return state;
+  },
+).value;
 
 watch(
   () => sectionKeys.value.filter(key => collapsed[key]).length,
   count => emit('collapsedCountChange', count),
   { immediate: true },
 );
-const sectionWeights = reactive<Record<SectionKey, number>>({ ...DEFAULT_MONITOR_SECTION_WEIGHTS });
+const sectionWeights = useDisplayPreference(
+  props.overview ? 'endaxis:enemy-overview-layout:v1' : 'endaxis:v3-resource-monitor-sections:v1',
+  value => {
+    const saved = preferenceFields(value);
+    const weights = { ...DEFAULT_MONITOR_SECTION_WEIGHTS };
+    for (const key of sectionKeys.value) {
+      const weight = saved[key];
+      if (typeof weight === 'number' && weight >= 0.1 && weight <= Number.MAX_SAFE_INTEGER)
+        weights[key] = weight;
+    }
+    return weights;
+  },
+).value;
 const root = ref<HTMLElement | null>(null);
 const rootHeight = ref(0);
 const activeResizeLowerKey = ref<SectionKey | null>(null);
-let stopResize: (() => void) | null = null;
+const sectionResize = usePointerDrag('monitor-section-resize', interactionSession);
 let resizeObserver: ResizeObserver | null = null;
 
 const sectionLayout = computed(() =>
@@ -117,20 +128,10 @@ function beginSectionResize(lowerKey: SectionKey, event: PointerEvent): void {
   const pair = resizePairForLower(lowerKey);
   if (pair === null || root.value === null) return;
 
-  const lease = interactionSession.tryStart('monitor-section-resize', () => stopResize?.());
-  if (lease === null) {
-    event.preventDefault();
-    return;
-  }
-
   event.preventDefault();
-  stopResize?.();
-  activeResizeLowerKey.value = lowerKey;
   const startY = event.clientY;
   const previousCursor = document.body.style.cursor;
   const previousUserSelect = document.body.style.userSelect;
-  document.body.style.cursor = 'ns-resize';
-  document.body.style.userSelect = 'none';
   const bodies: Partial<Record<SectionKey, number>> = {};
   for (const key of sectionKeys.value) {
     if (collapsed[key]) continue;
@@ -138,7 +139,6 @@ function beginSectionResize(lowerKey: SectionKey, event: PointerEvent): void {
   }
 
   const onMove = (moveEvent: PointerEvent) => {
-    if (moveEvent.pointerId !== event.pointerId || !lease.isCurrent()) return;
     const nextBodies = resizeMonitorSectionBodies(
       bodies,
       pair.upperKey,
@@ -150,55 +150,20 @@ function beginSectionResize(lowerKey: SectionKey, event: PointerEvent): void {
       if (nextBodies[key] !== undefined) sectionWeights[key] = Math.max(0.1, nextBodies[key]);
     }
   };
-  const finish = (finishEvent?: PointerEvent) => {
-    if (finishEvent !== undefined && finishEvent.pointerId !== event.pointerId) return;
-    lease.release();
-    activeResizeLowerKey.value = null;
-    document.body.style.cursor = previousCursor;
-    document.body.style.userSelect = previousUserSelect;
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', finish);
-    window.removeEventListener('pointercancel', finish);
-    stopResize = null;
-  };
-  stopResize = finish;
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', finish);
-  window.addEventListener('pointercancel', finish);
+  if (
+    !sectionResize.begin(event, onMove, () => {
+      activeResizeLowerKey.value = null;
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+    })
+  )
+    return;
+  activeResizeLowerKey.value = lowerKey;
+  document.body.style.cursor = 'ns-resize';
+  document.body.style.userSelect = 'none';
 }
 
 onMounted(() => {
-  try {
-    const value = JSON.parse(
-      window.localStorage.getItem(COLLAPSE_STORAGE_KEY.value) ?? 'null',
-    ) as unknown;
-    if (value !== null && typeof value === 'object') {
-      for (const key of sectionKeys.value) {
-        if (typeof (value as Record<string, unknown>)[key] === 'boolean') {
-          collapsed[key] = (value as Record<string, boolean>)[key]!;
-        }
-      }
-      if (sectionKeys.value.every(key => collapsed[key])) {
-        for (const key of sectionKeys.value) collapsed[key] = false;
-      }
-    }
-  } catch {
-    // Storage is optional; section controls remain available in memory.
-  }
-  try {
-    const value = JSON.parse(
-      window.localStorage.getItem(LAYOUT_STORAGE_KEY.value) ?? 'null',
-    ) as unknown;
-    if (value !== null && typeof value === 'object') {
-      for (const key of sectionKeys.value) {
-        const weight = Number((value as Record<string, unknown>)[key]);
-        if (Number.isFinite(weight) && weight >= 0.1) sectionWeights[key] = weight;
-      }
-    }
-  } catch {
-    // Storage is optional; default 3:1:2 weights remain usable.
-  }
-
   const updateRootHeight = () => {
     rootHeight.value = root.value?.clientHeight ?? 0;
   };
@@ -210,34 +175,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  stopResize?.();
   resizeObserver?.disconnect();
   resizeObserver = null;
 });
-
-watch(
-  collapsed,
-  value => {
-    try {
-      window.localStorage.setItem(COLLAPSE_STORAGE_KEY.value, JSON.stringify(value));
-    } catch {
-      // Ignore disabled storage.
-    }
-  },
-  { deep: true, flush: 'post' },
-);
-
-watch(
-  sectionWeights,
-  value => {
-    try {
-      window.localStorage.setItem(LAYOUT_STORAGE_KEY.value, JSON.stringify(value));
-    } catch {
-      // Ignore disabled storage.
-    }
-  },
-  { deep: true, flush: 'post' },
-);
 </script>
 
 <template>

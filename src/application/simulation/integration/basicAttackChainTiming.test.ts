@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
@@ -15,11 +16,11 @@ import { ScenarioSimulationService } from '../scenarioSimulationService';
 import { resolveCompactSkillSelection } from '../../../ui/timeline/library/compactSkillSelection';
 import { SkillPlacementTransaction } from '../../../ui/timeline/interaction/skillPlacementTransaction';
 import { createScenarioEditorSession } from '../../../test/scenarioEditorSession';
+import { projectSkillCastTiming } from '../../../core/projection/timelineDisplayTime';
 import {
-  projectSkillCastActualDurationFrames,
-  projectSkillCastActualStartFrames,
-} from '../../../core/projection/timelineDisplayTime';
-import { projectTimelineHitOccurrences } from '../../../ui/timeline/results/timelineHitEffects';
+  projectTimelineHitOccurrences,
+  projectTimelineHitReceipts,
+} from '../../../ui/timeline/results/timelineHitEffects';
 
 const service = new ScenarioSimulationService({
   index: gameDataRepository,
@@ -35,22 +36,7 @@ const service = new ScenarioSimulationService({
 function createChain(operator: OperatorDefinition) {
   const scenario = createEmptyScenario(`chain:${operator.slug}`, '正式模拟普攻接续边界');
   scenario.battle.durationFrames = 240;
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:0', operator.slug);
   let id = 0;
   // 仅复用技能库的顺序及稳定身份；所有候选时刻均在下方重新指定。
   return placeSkillGroup({
@@ -113,7 +99,7 @@ describe('generated basic attack chain input timing', () => {
       },
     ];
     const first = await service.simulate(scenario, 100);
-    const width = projectSkillCastActualDurationFrames(first.receiptEntries).get('chen:combo')!;
+    const width = projectSkillCastTiming(first.receiptEntries).durations.get('chen:combo')!;
     expect(width).toBeGreaterThanOrEqual(41);
     track.skillCasts.push({
       id: 'chen:a1',
@@ -132,7 +118,7 @@ describe('generated basic attack chain input timing', () => {
           entry.data?.castId === 'chen:a1',
       ),
     ).toEqual([]);
-    expect(projectSkillCastActualStartFrames(next.receiptEntries).get('chen:a1')).toBe(1 + width);
+    expect(projectSkillCastTiming(next.receiptEntries).starts.get('chen:a1')).toBe(1 + width);
   });
 
   it('提弗洛斯强化普攻按各段第一次原生输入窗口紧凑放置', async () => {
@@ -190,7 +176,9 @@ describe('generated basic attack chain input timing', () => {
       entry => entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string',
     );
     expect(burstHits.length).toBeGreaterThan(0);
-    const skillMarkerDamageCount = [...projectTimelineHitOccurrences(run.receiptEntries).values()]
+    const skillMarkerDamageCount = [
+      ...projectTimelineHitOccurrences(projectTimelineHitReceipts(run.receiptEntries)).values(),
+    ]
       .flat()
       .reduce((total, occurrence) => total + occurrence.label.damage.length, 0);
     expect(skillMarkerDamageCount).toBe(
@@ -203,12 +191,10 @@ describe('generated basic attack chain input timing', () => {
     const groupedRun = await service.simulate(groupedScenario, 240);
     const select = (values: ReadonlyMap<string, number>) =>
       new Map([...values].filter(([id]) => enhanced.skillCastIds.includes(id)));
-    expect(select(projectSkillCastActualStartFrames(groupedRun.receiptEntries))).toEqual(
-      select(projectSkillCastActualStartFrames(run.receiptEntries)),
-    );
-    expect(select(projectSkillCastActualDurationFrames(groupedRun.receiptEntries))).toEqual(
-      select(projectSkillCastActualDurationFrames(run.receiptEntries)),
-    );
+    const grouped = projectSkillCastTiming(groupedRun.receiptEntries);
+    const original = projectSkillCastTiming(run.receiptEntries);
+    expect(select(grouped.starts)).toEqual(select(original.starts));
+    expect(select(grouped.durations)).toEqual(select(original.durations));
   });
 
   it('伊冯未开启强化时回退为强化A1至A4、七个强化A5和强化重击，原场景不留下推测前缀', async () => {
@@ -249,30 +235,81 @@ describe('generated basic attack chain input timing', () => {
     expect(result?.scenario).toEqual(placed.fallback?.scenario);
     expect(scenario.tracks[0]!.skillCasts).toHaveLength(0);
   });
+
+  function placeEnhancedAttack(startFrame: number) {
+    let scenario = createChain(operators.yvonne);
+    scenario.battle.durationFrames = 650;
+    scenario.tracks[0]!.skillCasts = [];
+    scenario.tracks[0]!.initialState.ultimateEnergy = 220;
+    scenario = placeSkillGroup({
+      scenario,
+      trackIndex: 0,
+      operator: operators.yvonne,
+      skillGroupKey: 'ultimate',
+      startFrame: 1,
+      ids: { allocate: () => 'ultimate' },
+    }).scenario;
+    let nextId = 0;
+    return placeLibrarySkillGroup({
+      scenario,
+      trackIndex: 0,
+      operator: operators.yvonne,
+      skillGroupKey: 'enhancedBasicAttack',
+      startFrame,
+      ids: { allocate: () => `enhanced:${nextId++}` },
+    });
+  }
+  it('主控切换后按实际连段接续', async () => {
+    const placed = placeEnhancedAttack(67);
+    const track = createChain(perlica).tracks[0]!;
+    track.id = 'track:1';
+    track.skillCasts = [{ ...track.skillCasts[0]!, id: 'other', placement: { startFrame: 67 } }];
+    placed.scenario.tracks[1] = track;
+    const result = await service.planSkillChain(
+      placed.scenario,
+      placed.skillCastIds,
+      650,
+      undefined,
+      'continuation',
+      placed.extension,
+    );
+    expect(result.status).toBe('planned');
+    if (result.status !== 'planned') return;
+    const casts = result.scenario.tracks[0]!.skillCasts;
+    expect(casts[2]!.source).toEqual(casts[1]!.source);
+    expect(result.run.availabilityDiagnostics).toEqual([]);
+    expect(placed.scenario.tracks[0]!.skillCasts).toHaveLength(2);
+  });
+
+  it('递归放置不越过同轨道已有技能、场景终点或预留身份', () => {
+    const { scenario, skillCastIds, extension } = placeEnhancedAttack(67);
+    const track = scenario.tracks[0]!;
+    const plan = (endFrame: number, ids = extension!.reservedCastIds) =>
+      service.planRecursiveSkillChain(
+        scenario,
+        skillCastIds[0]!,
+        { ...extension!, reservedCastIds: ids },
+        endFrame,
+      );
+    const limited = plan(650, extension!.reservedCastIds.slice(0, 1));
+    expect(limited.complete).toBe(false);
+    expect(limited.skillCastIds).toHaveLength(2);
+    const third = plan(650).scenario.tracks[0]!.skillCasts[3]!.placement.startFrame!;
+    expect(plan(third - 1).skillCastIds).toEqual(limited.skillCastIds);
+    track.skillCasts.push({
+      ...track.skillCasts[0]!,
+      id: 'other',
+      placement: { startFrame: third },
+    });
+    expect(plan(650).skillCastIds).toEqual(limited.skillCastIds);
+    expect(() => plan(650, ['other'])).toThrow(/unique reserved/);
+    expect(track.skillCasts.map(c => c.id)).toEqual(['ultimate', ...skillCastIds, 'other']);
+  });
+
   it.each([67, 96])(
     '伊冯强化整组从A1按实际块尾递归续段，重复A5直到重击（起始%s帧）',
     async startFrame => {
-      let scenario = createChain(operators.yvonne);
-      scenario.battle.durationFrames = 650;
-      scenario.tracks[0]!.skillCasts = [];
-      scenario.tracks[0]!.initialState.ultimateEnergy = 200;
-      scenario = placeSkillGroup({
-        scenario,
-        trackIndex: 0,
-        operator: operators.yvonne,
-        skillGroupKey: 'ultimate',
-        startFrame: 1,
-        ids: { allocate: () => 'ultimate' },
-      }).scenario;
-      let nextId = 0;
-      const placed = placeLibrarySkillGroup({
-        scenario,
-        trackIndex: 0,
-        operator: operators.yvonne,
-        skillGroupKey: 'enhancedBasicAttack',
-        startFrame,
-        ids: { allocate: () => `enhanced:${nextId++}` },
-      });
+      const placed = placeEnhancedAttack(startFrame);
       expect(placed.skillCastIds).toHaveLength(1);
       const result = await service.planSkillChain(
         placed.scenario,

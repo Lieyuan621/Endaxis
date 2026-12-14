@@ -34,6 +34,51 @@ function equippedPerlicaProject() {
   return project;
 }
 
+test('刷新能补存尚未写入的改名，同时保留其他标签页已经提交的新版本', async ({ page, context }) => {
+  await page.goto('/timeline');
+  const title = page.locator('.ts-title-text').first();
+  await expect(title).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/timeline');
+  await expect(other.locator('.ts-title-text').first()).toBeVisible();
+
+  for (const conflict of [false, true]) {
+    // 让自动保存排在一个未完成的事务后面，避免依赖刷新与磁盘写入的快慢。
+    const release = await other.evaluateHandle(async () => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('endaxis-timeline');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const store = database.transaction('projects', 'readwrite').objectStore('projects');
+      let held = true;
+      function read() {
+        if (held) store.get('current').onsuccess = read;
+      }
+      read();
+      return () => {
+        held = false;
+        database.close();
+      };
+    });
+    const rename = async (tab: typeof page, name: string) => {
+      await tab.locator('.ts-rename-icon').first().click();
+      const input = tab.locator('.ts-title-wrapper input');
+      await input.fill(name);
+      await input.press('Enter');
+      await expect(tab.locator('.ts-title-text').first()).toHaveText(name);
+    };
+    try {
+      await rename(page, conflict ? '本页旧版本' : '未完成的改名');
+      if (conflict) await rename(other, '另一页的新版本');
+      await page.reload({ waitUntil: 'commit' });
+    } finally {
+      await release.evaluate(unlock => unlock());
+    }
+    await expect(title).toHaveText(conflict ? '另一页的新版本' : '未完成的改名');
+  }
+});
+
 test('暴击方框保留标签并同步三态的原生勾选状态', async ({ page }) => {
   await openProject(page, perlicaProject('battleSkill'));
   await page.locator('.timeline-action-block .hit-marker:not([title=""])').first().click();
@@ -354,7 +399,7 @@ test('技能库整组和单段放置、取消及横向滚动', async ({ page, br
   await expect(page.locator('#custom-drag-ghost')).toHaveCount(0);
   await expect(page.locator('.timeline-action-block')).toHaveCount(4);
 
-  await startPlacement(page, page.locator('.attack-segment-chip[draggable="true"]').first());
+  await startPlacement(page, page.locator('.attack-segment-chip[aria-disabled="false"]').first());
   const lane = await box(page.locator('.track-lane').first());
   await page.mouse.move(lane.x + 400, lane.y + 25, { steps: 3 });
   await page.mouse.up();
@@ -406,21 +451,25 @@ for (const [menuName, cancel] of [
   });
 }
 
-test('轨道空白处可放置标记，右键技能块或已有标记只显示选区操作', async ({ page }) => {
+test('普通方案单个技能块与轨道空白处共用标记菜单，已有标记只显示选区操作', async ({ page }) => {
   await openProject(page, perlicaProject('battleSkill', 60));
   const lane = page.locator('.track-lane').first();
   await expect(page.locator('#boot-loader')).toHaveCount(0);
   const bounds = await box(lane);
   const group = page.getByRole('group', { name: '轨道操作' });
   await page.mouse.click(bounds.x + 430, bounds.y + bounds.height - 8, { button: 'right' });
-  await group.getByRole('menuitem', { name: '在此时受击', exact: true }).click();
+  const receiveHit = group.getByRole('menuitem', { name: '在此时受击', exact: true });
+  await expect(receiveHit).toBeVisible();
+  const labels = await group.getByRole('menuitem').allTextContents();
+  await page.locator('.timeline-action-block').first().click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '锁定位置' })).toBeVisible();
+  await expect(receiveHit).toBeVisible();
+  expect(await group.getByRole('menuitem').allTextContents()).toEqual(labels);
+  await receiveHit.click();
   const marker = page.locator('.track-lane .receive-hit-marker').first();
   await expect(marker).toBeVisible();
   await marker.click({ button: 'right' });
   await expect(group).toHaveCount(0);
   await page.getByRole('menuitem', { name: /删除/ }).click();
   await expect(marker).toHaveCount(0);
-  await page.locator('.timeline-action-block').first().click({ button: 'right' });
-  await expect(page.getByRole('menuitem', { name: '锁定位置' })).toBeVisible();
-  await expect(group).toHaveCount(0);
 });

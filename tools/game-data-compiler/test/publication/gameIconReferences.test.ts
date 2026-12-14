@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
+import { indexGameImages } from '../../../../src/core/game-data/imageCatalog.ts';
 import { readGameIconReferences } from '../../src/compiler/publication/gameIconReferences.ts';
 
 describe('game icon reference closure', () => {
+  it('keeps the real filename and rejects two files mapping to the same image reference', () => {
+    const original = '/operators/test/battle 2.webp';
+    const alias = '/operators/test/battle_2.webp';
+    expect(indexGameImages([original]).get('endaxis:operators/test/battle_2')).toBe(original);
+    expect(() => indexGameImages([original, alias])).toThrow('Duplicate image ID');
+  });
   it('includes implicit operator icons and named variants under the asset slug', () => {
     expect(
       readGameIconReferences(`

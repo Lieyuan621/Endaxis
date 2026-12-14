@@ -1,36 +1,25 @@
 <script setup lang="ts">
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
+import { useI18n } from 'vue-i18n';
 import { computed } from 'vue';
 import type { ScenarioSimulationPerformanceSample } from '../../../application/simulation/scenarioSimulationService';
 import { summarizeSimulationPerformance } from './simulationPerformanceAudit';
 
-interface AuditLabels {
-  readonly title: string;
-  readonly latest: string;
-  readonly p95: string;
-  readonly resumePoint: string;
-  readonly fullRun: string;
-  readonly simulation: string;
-  readonly projection: string;
-  readonly budget: string;
-  readonly noSamples: string;
-}
-
+const { t } = useI18n({ useScope: 'global' });
 const props = defineProps<{
   samples: readonly ScenarioSimulationPerformanceSample[];
-  budgetMs: number;
-  labels: AuditLabels;
 }>();
 
+const BUDGET_MS = 200;
 const CHART_WIDTH = 360;
 const CHART_HEIGHT = 72;
 const MAX_VISIBLE_SAMPLES = 30;
 const recentSamples = computed(() => props.samples.slice(-MAX_VISIBLE_SAMPLES));
-const summary = computed(() => summarizeSimulationPerformance(props.samples, props.budgetMs));
+const summary = computed(() => summarizeSimulationPerformance(props.samples, BUDGET_MS));
 const chartMaximum = computed(() =>
-  Math.max(props.budgetMs, ...recentSamples.value.map(sample => sample.totalMs), 1),
+  Math.max(BUDGET_MS, ...recentSamples.value.map(sample => sample.totalMs), 1),
 );
-const budgetY = computed(() => CHART_HEIGHT - (props.budgetMs / chartMaximum.value) * CHART_HEIGHT);
+const budgetY = computed(() => CHART_HEIGHT - (BUDGET_MS / chartMaximum.value) * CHART_HEIGHT);
 const barWidth = computed(() => CHART_WIDTH / MAX_VISIBLE_SAMPLES - 2);
 
 function barX(index: number): number {
@@ -64,26 +53,26 @@ function formatMs(value: number | null): string {
 </script>
 
 <template>
-  <section class="performance-audit" :aria-label="labels.title">
-    <TimelinePanelHeader>{{ labels.title }}</TimelinePanelHeader>
+  <section class="performance-audit" :aria-label="t('timeline.performance.title')">
+    <TimelinePanelHeader>{{ t('timeline.performance.title') }}</TimelinePanelHeader>
 
     <dl class="performance-audit__metrics">
       <div>
-        <dt>{{ labels.latest }}</dt>
+        <dt>{{ t('timeline.performance.latest') }}</dt>
         <dd>{{ formatMs(summary.latestMs) }}</dd>
       </div>
       <div>
-        <dt>{{ labels.p95 }}</dt>
-        <dd :class="{ 'is-over-budget': (summary.p95Ms ?? 0) > budgetMs }">
+        <dt>{{ t('timeline.performance.p95') }}</dt>
+        <dd :class="{ 'is-over-budget': (summary.p95Ms ?? 0) > BUDGET_MS }">
           {{ formatMs(summary.p95Ms) }}
         </dd>
       </div>
       <div>
-        <dt>{{ labels.resumePoint }}</dt>
+        <dt>{{ t('timeline.performance.resumePoint') }}</dt>
         <dd>
           {{
             recentSamples.at(-1)?.resumedFromFrame == null
-              ? labels.fullRun
+              ? t('timeline.performance.fullRun')
               : `${(recentSamples.at(-1)!.resumedFromFrame! / 30).toFixed(2)} s`
           }}
         </dd>
@@ -92,15 +81,15 @@ function formatMs(value: number | null): string {
 
     <div v-if="recentSamples.length > 0" class="performance-audit__chart-section">
       <div class="performance-audit__chart-heading">
-        <span>{{ labels.budget }}</span>
-        <strong>{{ budgetMs.toFixed(1) }} ms</strong>
+        <span>{{ t('timeline.performance.budget') }}</span>
+        <strong>{{ BUDGET_MS.toFixed(1) }} ms</strong>
       </div>
       <svg
         class="performance-audit__chart"
         :viewBox="`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`"
         preserveAspectRatio="none"
         role="img"
-        :aria-label="`${labels.title}: ${labels.p95} ${formatMs(summary.p95Ms)}`"
+        :aria-label="`${t('timeline.performance.title')}: ${t('timeline.performance.p95')} ${formatMs(summary.p95Ms)}`"
       >
         <line
           class="performance-audit__budget-line"
@@ -112,7 +101,7 @@ function formatMs(value: number | null): string {
         <g v-for="(sample, index) in recentSamples" :key="index">
           <title>
             {{
-              `${formatMs(sample.totalMs)} · ${labels.simulation} ${formatMs(sample.simulationMs)} · ${labels.projection} ${formatMs(sample.projectionMs)}`
+              `${formatMs(sample.totalMs)} · ${t('timeline.performance.simulation')} ${formatMs(sample.simulationMs)} · ${t('timeline.performance.projection')} ${formatMs(sample.projectionMs)}`
             }}
           </title>
           <rect
@@ -140,11 +129,17 @@ function formatMs(value: number | null): string {
         </g>
       </svg>
     </div>
-    <div v-else class="performance-audit__empty">{{ labels.noSamples }}</div>
+    <div v-else class="performance-audit__empty">{{ t('timeline.performance.noSamples') }}</div>
 
     <div class="performance-audit__legend" aria-hidden="true">
-      <span><i class="legend-dot legend-dot--simulation"></i>{{ labels.simulation }}</span>
-      <span><i class="legend-dot legend-dot--projection"></i>{{ labels.projection }}</span>
+      <span
+        ><i class="legend-dot legend-dot--simulation"></i
+        >{{ t('timeline.performance.simulation') }}</span
+      >
+      <span
+        ><i class="legend-dot legend-dot--projection"></i
+        >{{ t('timeline.performance.projection') }}</span
+      >
     </div>
   </section>
 </template>

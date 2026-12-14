@@ -1,14 +1,12 @@
-import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { runtimeTargetFromEntityId } from '../../../core/game-data/logicalAbilityEntity';
 import type { DamageType } from '../../../core/game-data/operatorDefinition';
 import type { ScenarioDocument, TrackIndex } from '../../../core/project/schema';
-import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
-import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { projectHitDamageContribution } from '../../../core/projection/damageContribution';
 
 /** 分析的归属、统计区间和回执必须来自同一次发布，不能混入正在编辑的场景。 */
 export function projectPublishedTimelineDamageAnalysis(
-  published: PublishedScenarioSimulation | null,
+  published: { scenario: ScenarioDocument; origins: CombatObjectOrigins } | null,
   operatorLabel: (slug: string | null) => string,
   damageTypeLabel: (damageType: DamageType) => string,
   operatorColor?: (slug: string | null) => string,
@@ -26,7 +24,7 @@ export function projectPublishedTimelineDamageAnalysis(
       unattributedDamage: 0,
     };
   return projectTimelineDamageAnalysis(
-    published.run.receiptHistory.entries(),
+    published.origins,
     published.scenario,
     index => operatorLabel(published.scenario.tracks[index]?.operator?.operatorSlug ?? null),
     damageTypeLabel,
@@ -65,7 +63,7 @@ function finiteNumber(value: unknown): number | null {
  * `actualDamage` 会被木桩剩余生命截断，不能代表本次攻击本应造成的伤害。
  */
 export function projectTimelineDamageAnalysis(
-  receipts: Iterable<CombatReceiptEntry>,
+  origins: CombatObjectOrigins,
   scenario: ScenarioDocument,
   operatorLabel: (trackIndex: TrackIndex) => string,
   damageTypeLabel: (damageType: DamageType) => string,
@@ -73,8 +71,6 @@ export function projectTimelineDamageAnalysis(
   damageTypeColor?: (damageType: DamageType) => string | undefined,
 ): TimelineDamageAnalysis {
   const castToTrack = new Map<string, TrackIndex>();
-  const history = [...receipts];
-  const origins = new CombatObjectOrigins(history);
   const sourceToTrack = new Map<string, TrackIndex>();
   scenario.tracks.forEach((track, index) => {
     if (track === null) return;
@@ -95,7 +91,7 @@ export function projectTimelineDamageAnalysis(
   let unattributedDamage = 0;
   let lastDamageFrame = startFrame;
 
-  for (const receipt of history) {
+  for (const receipt of origins.receipts()) {
     if (
       receipt.event !== 'DamageApplied' ||
       receipt.targetId === undefined ||

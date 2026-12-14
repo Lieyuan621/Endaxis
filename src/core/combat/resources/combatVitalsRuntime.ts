@@ -5,7 +5,7 @@
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
 import { COMBAT_FRAME_INTERVAL, type CombatClock } from '../time/combatClock';
 import type { CombatVitals, PoiseTimerTransition } from './combatVitals';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 
 /** `CombatVitalsRuntime` 当前对实体所有者发布的事件。 */
 export type CombatVitalsEvent = 'poiseRecovered';

@@ -1,3 +1,4 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   parseBlackboardAssignmentsSource,
   type BlackboardAssignmentSource,
@@ -5,6 +6,7 @@ import {
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNativeEnum,
@@ -30,14 +32,6 @@ import {
 import { readMountPoint } from './spatialEnums.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 import { readDirectionType } from './targetEnums.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 export interface ProjectileSkillCallbackSource {
   readonly event: 'block' | 'finish' | 'hit' | 'reach' | 'launch';
@@ -147,32 +141,18 @@ export interface AbilityEntitySpawnActionSource {
   readonly dieOnEnd: boolean;
 }
 
-export interface AbilityEntityDurationMutationActionSource {
-  readonly kind: 'abilityEntityDurationMutation';
-  readonly setMultipleTargets: boolean;
-  readonly target: TargetReferenceSource;
-  readonly actionTargetType: string;
-  readonly targetContextKey: string;
-  readonly operation: string;
-  readonly value: ScalarSource;
-}
+export type AbilityEntityDurationMutationActionSource = ReturnType<
+  typeof parseAbilityEntityDurationMutationActionSource
+>;
 
-export interface AbilityEntityTargetMutationActionSource {
-  readonly kind: 'abilityEntityTargetMutation';
-  readonly target: TargetReferenceSource;
-}
+export type AbilityEntityTargetMutationActionSource = ReturnType<
+  typeof parseAbilityEntityTargetMutationActionSource
+>;
 
-export function parseAbilityEntityTargetMutationActionSource(
-  value: unknown,
-  path: string,
-): AbilityEntityTargetMutationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'targetSettings']), path);
-  return {
-    kind: 'abilityEntityTargetMutation',
-    target: parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`),
-  };
-}
+export const parseAbilityEntityTargetMutationActionSource = defineActionParser(
+  'abilityEntityTargetMutation',
+  { target: ['targetSettings', parseTargetReferenceSource] },
+);
 
 function parseAbilityEntityDurationTargetSource(
   value: unknown,
@@ -210,35 +190,17 @@ function parseAbilityEntityDurationTargetSource(
   return parseTargetReferenceSource(target, path);
 }
 
-export function parseAbilityEntityDurationMutationActionSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): AbilityEntityDurationMutationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
-      'setMultipleTarget',
-      'targetSettings',
-      'actionTargetType',
-      'targetContextKey',
-      'operation',
-      'value',
-    ]),
-    path,
-  );
-  return {
-    kind: 'abilityEntityDurationMutation',
-    setMultipleTargets: requireBoolean(action.setMultipleTarget, `${path}.setMultipleTarget`),
-    target: parseAbilityEntityDurationTargetSource(action.targetSettings, `${path}.targetSettings`),
-    actionTargetType: requireNonEmptyString(action.actionTargetType, `${path}.actionTargetType`),
-    targetContextKey: requireString(action.targetContextKey, `${path}.targetContextKey`),
-    operation: requireNonEmptyString(action.operation, `${path}.operation`),
-    value: parseScalarSource(action.value, `${path}.value`, inheritedBlackboard),
-  };
-}
+export const parseAbilityEntityDurationMutationActionSource = defineActionParser(
+  'abilityEntityDurationMutation',
+  {
+    setMultipleTargets: ['setMultipleTarget', requireBoolean],
+    target: ['targetSettings', parseAbilityEntityDurationTargetSource],
+    actionTargetType: requireNonEmptyString,
+    targetContextKey: requireString,
+    operation: requireNonEmptyString,
+    value: parseScalarSource,
+  },
+);
 
 export interface SkillCastActionSource {
   readonly kind: 'skillCast';
@@ -271,10 +233,9 @@ export function parseProjectileLaunchActionSource(
       if (!Object.hasOwn(action, field)) throw new Error(`${path}.${field}: missing field`);
     }
   }
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'projectileId',
       'projectileSkillId',
       'projectileSource',
@@ -313,7 +274,7 @@ export function parseProjectileLaunchActionSource(
       ...(Object.hasOwn(action, 'castSkillOnLaunch') || Object.hasOwn(action, 'skillIdOnLaunch')
         ? ['castSkillOnLaunch', 'skillIdOnLaunch']
         : []),
-    ]),
+    ],
     path,
   );
   const assignEntityBlackboard = requireBoolean(
@@ -453,10 +414,9 @@ export function parseAbilityEntitySpawnActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): AbilityEntitySpawnActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'abilityEntityId',
       'setAbilityEntitySource',
       'abilityEntitySource',
@@ -501,7 +461,7 @@ export function parseAbilityEntitySpawnActionSource(
       ].filter(field => Object.hasOwn(action, field)),
       'forceSyncInit',
       'dieOnEnd',
-    ]),
+    ],
     path,
   );
   if (action.useBornPosOffsetDirection !== undefined && action.useBornPosOffsetDirection !== false)
@@ -615,10 +575,9 @@ export function parseAbilityEntitySpawnActionSource(
 
 export function parseSkillCastActionSource(value: unknown, path: string): SkillCastActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'caster',
       'target',
       'skillId',
@@ -627,7 +586,7 @@ export function parseSkillCastActionSource(value: unknown, path: string): SkillC
       ...('interruptCurSkillOnlyWhenTargetCastable' in action
         ? ['interruptCurSkillOnlyWhenTargetCastable']
         : []),
-    ]),
+    ],
     path,
   );
   const interruptCurrentSkillOnlyWhenTargetCastable =

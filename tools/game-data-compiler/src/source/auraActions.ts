@@ -5,6 +5,7 @@ import {
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -89,12 +90,7 @@ export interface DirectRangedAuraActionSource<TLeaf> {
   readonly actionOnEnter: NativeSequenceSource<TLeaf>;
 }
 
-const ACTION_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
+const ACTION_FIELDS = [
   'auraDebugName',
   'auraType',
   'auraRoot',
@@ -114,7 +110,7 @@ const ACTION_FIELDS = new Set([
   'inheritSourceSkillCastId',
   'actionInAura',
   'actionWhenExitAura',
-]);
+];
 
 const INFLUENCE_FILTER_FIELDS = [
   'filterFactionSource',
@@ -130,13 +126,13 @@ const INFLUENCE_FILTER_FIELDS = [
 function parseAuraRecord(value: unknown, path: string): Record<string, unknown> {
   const action = requireRecord(value, path);
   const hasInfluenceFilters = INFLUENCE_FILTER_FIELDS.some(field => field in action);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
+    [
       ...ACTION_FIELDS,
       ...('m_auraTypeWarning' in action ? ['m_auraTypeWarning'] : []),
       ...(hasInfluenceFilters ? INFLUENCE_FILTER_FIELDS : []),
-    ]),
+    ],
     path,
   );
   if (hasInfluenceFilters) {

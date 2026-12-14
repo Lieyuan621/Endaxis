@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
 import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
@@ -12,22 +13,9 @@ function simulate(attacks: readonly { key: string; frame: number }[] = []) {
   let scenario = createEmptyScenario('yvonne-routing', '伊冯终结技收尾');
   scenario.battle.durationFrames = 1000;
   firstScenarioEnemy(scenario).enemy.editable.hp = 1e9;
-  scenario.tracks[0] = {
-    id: 'yvonne',
-    operator: {
-      operatorSlug: yvonne.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  scenario.tracks[0] = createTestTrack('yvonne', yvonne.slug, {
     initialState: { ultimateEnergy: 200 },
-    skillCasts: [],
-  };
+  });
   for (const [index, cast] of [
     { key: 'chr_0017_yvonne_ultimate_skill', frame: 1 },
     ...attacks,

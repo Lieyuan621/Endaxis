@@ -34,6 +34,15 @@ interface ProjectHistoryEntry {
   readonly after: EndaxisProjectDocument;
 }
 
+/** 发布前确认活动方案存在且唯一，避免订阅者取不到方案时历史已经被修改。 */
+function indexScenarios(project: EndaxisProjectDocument) {
+  const byId = new Map(project.scenarios.map(scenario => [scenario.id, scenario]));
+  if (byId.size !== project.scenarios.length) throw new Error('Duplicate scenario ID');
+  if (!byId.has(project.activeScenarioId))
+    throw new Error(`active scenario '${project.activeScenarioId}' does not exist`);
+  return byId;
+}
+
 export class ProjectEditorSession {
   #snapshot: ProjectEditorSnapshot;
   readonly #subscribers = new Set<ProjectEditorSubscriber>();
@@ -53,6 +62,7 @@ export class ProjectEditorSession {
     if (!Number.isInteger(historyLimit) || historyLimit < 1) {
       throw new RangeError('historyLimit must be a positive integer');
     }
+    indexScenarios(initialProject);
     this.historyLimit = historyLimit;
     this.access = access;
     this.#snapshot = {
@@ -132,12 +142,7 @@ export class ProjectEditorSession {
     const current = this.viewedProject;
     const after = command(current);
     if (after === current || !this.#canReplaceScenarios(before, after)) return false;
-    // 项目命令与活动方案命令共用约束；删除整个方案是文档管理，不属于移动输入。
-    for (const previous of before.scenarios) {
-      const next = after.scenarios.find(scenario => scenario.id === previous.id);
-      if (next !== undefined && previous.id !== replacedScenarioId)
-        assertScenarioEditAllowed(previous, next);
-    }
+    this.#checkScenarios(after, replacedScenarioId);
     this.#undoStack.push({ commandName, before, after });
     if (this.#undoStack.length > this.historyLimit) this.#undoStack.shift();
     this.#redoStack.length = 0;
@@ -161,10 +166,24 @@ export class ProjectEditorSession {
     return true;
   }
 
+  /** 删除整个方案属于文档管理；只有保留原身份的方案编辑需要检查。 */
+  #checkScenarios(next: EndaxisProjectDocument, replacedScenarioId?: string): void {
+    const current = this.#snapshot.project;
+    if (current.scenarios === next.scenarios && current.activeScenarioId === next.activeScenarioId)
+      return;
+    const byId = indexScenarios(next);
+    for (const previous of current.scenarios) {
+      const target = byId.get(previous.id);
+      if (target && target !== previous && previous.id !== replacedScenarioId)
+        assertScenarioEditAllowed(previous, target);
+    }
+  }
+
   /** Replace the opened document and start a fresh history boundary. */
   replaceProject(project: EndaxisProjectDocument, commandName = 'openProject'): boolean {
     if (commandName.length === 0) throw new Error('project command name must not be empty');
     if (this.readOnly || !this.#canReplaceScenarios(this.#snapshot.project, project)) return false;
+    indexScenarios(project);
     this.#undoStack.length = 0;
     this.#redoStack.length = 0;
     this.#publish(project, commandName);

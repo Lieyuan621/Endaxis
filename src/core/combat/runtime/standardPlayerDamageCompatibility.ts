@@ -1,16 +1,15 @@
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
-import type { ActionGraphReference } from '../../../../packages/game-data-contract/src/actionGraph';
-import { rootActionSteps } from '../../compiler/actionProgramInspection';
-/**
- * 在启动模拟前检查编译产物是否完全落在标准玩家生命伤害环境的能力边界内。
- * 本模块只报告结构化问题，不读取运行时状态；环境扩展能力时应先更新这里，再接入执行器。
- */
+import type {
+  CompiledActionGraph,
+  CompiledActionGraphNode,
+} from '../../compiler/compileActionGraph';
+import type { CompiledCondition } from '../../compiler/compiledGraphData';
 import type {
   CompiledSkillProgram,
   ResolvedActionSequence,
+  ResolvedCombatStepParameters,
   ResolvedSkillBuffDefinition,
 } from '../../compiler/combatProgram';
-
+import { supportsLifeDrainCalculation } from '../damage/playerDamageOperationExecutor';
 import type { ScheduledSkillInput } from '../state/environmentState';
 import type { CombatOperatorProgram } from './combatRuntimeAssembly';
 
@@ -56,602 +55,264 @@ export class StandardPlayerDamageCompatibilityError extends Error {
   }
 }
 
-type IssueCollector = (issue: StandardPlayerDamageCompatibilityIssue) => void;
+/**
+ * 编译器已识别动作和条件类型。这里仅检查当前宿主是否提供执行所需的环境。
+ * 同一干员的多个入口可以共享节点，技能和装备的能力不同，分别检查。
+ */
+function inspectOperatorPrograms(
+  input: StandardPlayerDamageCompatibilityInput,
+  operator: CombatOperatorProgram,
+  issues: StandardPlayerDamageCompatibilityIssue[],
+  source: 'skill' | 'equipment',
+) {
+  const visited = new Set<CompiledActionGraphNode>();
+  const inspectedBuffs = new Set<ResolvedSkillBuffDefinition>();
 
-interface CompatibilityFlags {
-  readonly elementalInfliction: boolean;
-  readonly operatorVitals: boolean;
-  readonly knockDown: boolean;
-  readonly buffDefinitions?: CombatOperatorProgram['buffDefinitions'];
-  readonly inspectedBuffs: Set<ResolvedSkillBuffDefinition>;
-}
+  function report(
+    path: string,
+    detail: string,
+    code: StandardPlayerDamageCompatibilityCode = 'unsupported-step',
+  ) {
+    issues.push(Object.freeze({ code, path, detail }));
+  }
 
-function report(
-  collect: IssueCollector,
-  code: StandardPlayerDamageCompatibilityCode,
-  path: string,
-  detail: string,
-): void {
-  collect(Object.freeze({ code, path, detail }));
-}
-
-function inspectCondition(
-  condition: CompiledCondition,
-  path: string,
-  collect: IssueCollector,
-  flags: CompatibilityFlags,
-  inspectAction?: (entry: ActionGraphReference, path: string) => void,
-): void {
-  switch (condition.kind) {
-    case 'conditionNode':
-      inspectCondition(condition.node.expression, path, collect, flags, inspectAction);
-      return;
-    case 'checkActionResult':
-      if (inspectAction) inspectAction(condition.action, `${path}.action`);
-      else
-        report(
-          collect,
-          'unsupported-condition',
-          path,
-          'checkActionResult requires an action graph invocation',
+  function condition(value: CompiledCondition, path: string, graph?: CompiledActionGraph): void {
+    switch (value.kind) {
+      case 'conditionNode':
+        condition(value.node.expression, path, graph);
+        return;
+      case 'checkActionResult':
+        if (graph) visit(graph, value.action.$sequence, `${path}.action`);
+        else
+          report(
+            path,
+            'checkActionResult requires an action graph invocation',
+            'unsupported-condition',
+          );
+        return;
+      case 'healthCompare':
+        if (!(value.target.kind === 'fixed' && value.target.target === 'enemy') && !operator.panel)
+          report(
+            path,
+            `healthCompare for '${value.target.kind}' requires operator vitals`,
+            'unsupported-condition',
+          );
+        return;
+      case 'not':
+        condition(value.condition, `${path}.condition`, graph);
+        return;
+      case 'all':
+      case 'any':
+        value.conditions.forEach((child, index) =>
+          condition(child, `${path}.conditions[${index}]`, graph),
         );
-      return;
-    case 'constant':
-    case 'skillHasHit':
-    case 'combatActive':
-    case 'stringEquals':
-    case 'actionValueCompare':
-    case 'deckAttributeCompare':
-    case 'probability':
-    case 'entityCountCompare':
-    case 'targetObjectTypeMatch':
-    case 'abilityEntityRemainingDurationCompare':
-    case 'ownerSpawnedAbilityEntityPresent':
-    case 'timedMarkerPresent':
-    case 'globalCooldownPresent':
-    case 'comboSkillPending':
-    case 'checkMainCharacter':
-    case 'characterTypeIn':
-    case 'operatorRoleIn':
-    case 'operatorWeaponTypeIn':
-    case 'globalBuffCountCompare':
-    case 'enemyRankIn':
-    case 'enemySuperArmorCompare':
-    case 'targetDistance':
-    case 'poiseCompare':
-    case 'targetStaggered':
-    case 'eventDamageTagsMatch':
-    case 'eventTransferredPartTagsMatch':
-    case 'eventDamageGameplayTagsMatch':
-    case 'eventDamageTypeIn':
-    case 'eventHealTagsMatch':
-    case 'eventInflictionElementIn':
-    case 'eventPhysicalInflictionTypeIn':
-    case 'eventCustomAbilityNameMatch':
-    case 'eventSkillTagsMatch':
-    case 'skillDamageTypeIn':
-    case 'eventSkillTypeIn':
-    case 'originSkillTypeIn':
-    case 'skillInterruptReasonIn':
-    case 'targetContains':
-    case 'targetsEqual':
-    case 'eventSkillIdIn':
-    case 'eventSkillCastMatchesBuffSource':
-    case 'eventBuffIdMatch':
-    case 'eventBuffTagsMatch':
-    case 'eventSpGainMatch':
-    case 'eventConsumedBuffLayerCompare':
-    case 'eventBuffEnhanceLayerCompare':
-    case 'eventOverheal':
-    case 'eventBuffEndedEarly':
-    case 'buffStackCompare':
-    case 'buffTagIdCountCompare':
-    case 'currentBuffStackCompare':
-    case 'buffIdStackCompare':
-    case 'buffBlackboardValueCompare':
-    case 'entityTagMatch':
-      return;
-    case 'healthCompare':
-      if (
-        !(condition.target.kind === 'fixed' && condition.target.target === 'enemy') &&
-        !flags.operatorVitals
-      ) {
-        report(
-          collect,
-          'unsupported-condition',
-          path,
-          `healthCompare for '${condition.target.kind}' requires operator vitals`,
-        );
-      }
-      return;
-    case 'not':
-      inspectCondition(condition.condition, `${path}.condition`, collect, flags, inspectAction);
-      return;
-    case 'all':
-    case 'any':
-      condition.conditions.forEach((child, index) =>
-        inspectCondition(child, `${path}.conditions[${index}]`, collect, flags, inspectAction),
+    }
+  }
+
+  function sequence(entry: ResolvedActionSequence, path: string) {
+    visit(entry.graph, entry.entry, path);
+  }
+
+  function inspectBuff(definition: ResolvedSkillBuffDefinition, path: string) {
+    if (inspectedBuffs.has(definition)) return;
+    inspectedBuffs.add(definition);
+    definition.scheduledSequences?.forEach((scheduled, index) =>
+      sequence(scheduled.sequence, `${path}.scheduledSequences[${index}].sequence`),
+    );
+    for (const [key, sequences] of Object.entries(definition.lifecycleSequences ?? {})) {
+      sequences.forEach((entry, index) =>
+        sequence(entry, `${path}.lifecycleSequences.${key}[${index}]`),
+      );
+    }
+    definition.abilityEventResponses?.forEach((response, index) =>
+      sequence(response.sequence, `${path}.abilityEventResponses[${index}].sequence`),
+    );
+    definition.igniteEventResponses?.forEach((response, index) =>
+      response.sequences.forEach((entry, part) =>
+        sequence(entry, `${path}.igniteEventResponses[${index}].sequences[${part}]`),
+      ),
+    );
+    for (const kind of ['damageModifiers', 'healModifiers', 'poiseModifiers'] as const) {
+      definition[kind]?.forEach((modifier, index) => {
+        if (modifier.condition) sequence(modifier.condition, `${path}.${kind}[${index}].condition`);
+      });
+    }
+  }
+
+  function physicalInfliction(
+    parameters: ResolvedCombatStepParameters['applyPhysicalInfliction'],
+    path: string,
+  ) {
+    if (source === 'equipment') {
+      report(
+        path,
+        'equipment-triggered physical infliction requires a recovered source-classification path',
       );
       return;
-    default:
-      report(collect, 'unsupported-condition', path, `condition '${condition.kind}'`);
+    }
+    if (parameters.type !== 'knockDown') return;
+    if (!input.supportsKnockDown) {
+      report(path, 'root knock-down requires audited standard-scene control-consumer bindings');
+      return;
+    }
+    if (parameters.isExtra) report(path, 'extra knock-down requires BuffAddContext support');
+    if (!operator.panel)
+      report(path, 'knock-down source requires a resolved operator attribute panel');
+    if (parameters.targetFilter === 'skipAll') return;
+    // 击倒会隐式创建这些状态，只检查实际可能启用的定义。
+    for (const id of parameters.force
+      ? ['buff_physical_knockdown']
+      : ['buff_physical_knockdown', 'buff_physical_no_guard']) {
+      const definition = operator.buffDefinitions?.[id];
+      if (definition) inspectBuff(definition, `${path}.buffDefinitions['${id}']`);
+      else report(path, `knock-down requires Buff definition '${id}'`);
+    }
   }
-}
 
-const activeSequenceInspections = new WeakMap<IssueCollector, Set<ResolvedActionSequence>>();
-function inspectSequence(
-  sequence: ResolvedActionSequence,
-  path: string,
-  collect: IssueCollector,
-  flags: CompatibilityFlags,
-  source: 'skill' | 'equipment' = 'skill',
-): void {
-  let active = activeSequenceInspections.get(collect);
-  if (active?.has(sequence)) return;
-  if (!active) activeSequenceInspections.set(collect, (active = new Set()));
-  active.add(sequence);
-  try {
-    inspectSequenceBody(sequence, path, collect, flags, source);
-  } finally {
-    active.delete(sequence);
-    if (active.size === 0) activeSequenceInspections.delete(collect);
+  // 沿原图检查，保留引用资源自己的图。只读检查无需创建绑定后的动作或执行状态。
+  function visit(graph: CompiledActionGraph, entry: string | null, path: string) {
+    let id = entry;
+    let index = 0;
+    while (id !== null) {
+      const node = graph.nodes.get(id);
+      if (!node) throw new Error(`${path}: missing compiled action '${id}'`);
+      if (visited.has(node)) return;
+      visited.add(node);
+      inspect(node.action, graph, `${path}.steps[${index++}]`);
+      id = node.next;
+    }
   }
-}
 
-function inspectSequenceBody(
-  sequence: ResolvedActionSequence,
-  path: string,
-  collect: IssueCollector,
-  flags: CompatibilityFlags,
-  source: 'skill' | 'equipment' = 'skill',
-): void {
-  const inspectAction = (entry: ActionGraphReference, inputPath: string) =>
-    inspectSequence({ ...sequence, entry: entry.$sequence }, inputPath, collect, flags, source);
-  rootActionSteps(sequence).forEach((step, index) => {
-    const stepPath = `${path}.steps[${index}]`;
+  function inspect(
+    step: CompiledActionGraphNode['action'],
+    graph: CompiledActionGraph,
+    path: string,
+  ) {
     switch (step.kind) {
+      case 'callResource':
+        sequence(step.entry, `${path}.resource`);
+        return;
+      case 'callMacro':
+        visit(graph, step.entry, `${path}.macro`);
+        return;
       case 'exitControlledState':
-        if (!flags.knockDown)
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'controlled-state exit requires control bindings',
-          );
+        if (!input.supportsKnockDown)
+          report(path, 'controlled-state exit requires control bindings');
         return;
-      case 'physicsCast':
-        inspectSequence(step.whenHit, `${stepPath}.whenHit`, collect, flags, source);
-        inspectSequence(step.whenMiss, `${stepPath}.whenMiss`, collect, flags, source);
-        return;
-      case 'copyContextTargets':
-      case 'mergeContextTargets':
-      case 'findCharacterTeamTargets':
-      case 'findTargets':
-      case 'blowOffEnemy':
-      case 'pushBack':
-      case 'pull':
-      case 'saveTargetDistance':
-      case 'createSpatialPointTargets':
-      case 'findOwnerSpawnedAbilityEntities':
-      case 'setAbilityEntityRemainingDuration':
-      case 'setAbilityEntityTarget':
-      case 'finishOwner':
-      case 'startCurrentAbilityEntityChildSkillById':
-        return;
-      case 'dealDamage': {
-        const parameters = step.parameters;
-        if (parameters.damageType === 'lifeDrain') {
-          report(
-            collect,
-            'unsupported-damage-calculation',
-            `${stepPath}.parameters.damageType`,
-            "damage type 'lifeDrain' uses a separate native calculation",
-          );
-        }
-        return;
-      }
-      case 'heal':
-        if (!flags.operatorVitals) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            `heal target '${step.parameters.target}' requires an operator vitals selection path`,
-          );
-        }
-        return;
-      case 'applyElementalInfliction':
-        if (source === 'equipment') {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'equipment-triggered infliction requires a recovered source-classification path',
-          );
-          return;
-        }
-        if (!flags.elementalInfliction) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'elemental infliction requires an elemental infliction document',
-          );
-        }
-        return;
-      case 'triggerSpellBurst':
-        if (!flags.elementalInfliction) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'spell burst requires elemental Buff definitions and SkillSetting data',
-          );
-        }
-        return;
-      case 'triggerBuffConsumeEvent':
-      case 'triggerCustomAbilityEvent':
-      case 'castSkillDuringAction':
-        return;
-      case 'applyPhysicalInfliction':
-        if (source === 'equipment') {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'equipment-triggered physical infliction requires a recovered source-classification path',
-          );
-          return;
-        }
-        // Other physical Buffs are checked with the shared definition collection.
-        if (step.parameters.type !== 'knockDown') return;
-        if (!flags.knockDown) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'root knock-down requires audited standard-scene control-consumer bindings',
-          );
-          return;
-        }
-        if (step.parameters.isExtra) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'extra knock-down requires BuffAddContext support',
-          );
-        }
-        if (!flags.operatorVitals) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'knock-down source requires a resolved operator attribute panel',
-          );
-        }
-        if (step.parameters.targetFilter === 'skipAll') return;
-        for (const id of [
-          'buff_physical_knockdown',
-          ...(step.parameters.force ? [] : ['buff_physical_no_guard']),
-        ]) {
-          const definition = flags.buffDefinitions?.[id];
-          if (definition === undefined) {
-            report(
-              collect,
-              'unsupported-step',
-              stepPath,
-              `knock-down requires Buff definition '${id}'`,
-            );
-          } else {
-            // 隐式创建的物理状态 Buff 及其后代/事件也是执行程序；只沿实际根闭包预检，
-            // 不能因为目录共享而把完全无关的公共 Buff 当作本次击倒会执行。
-            inspectBuffDefinition(
-              definition,
-              `${stepPath}.buffDefinitions['${id}']`,
-              collect,
-              flags,
-              source,
-            );
-          }
-        }
-        return;
-      case 'forceSpellStatus':
-        return;
-      case 'applyBuff':
-        return;
-      case 'createGlobalBuff':
-      case 'inheritBuffById':
-      case 'readBuffBlackboard':
-      case 'readEventBuffBlackboard':
-      case 'readBuffRemainingDuration':
-      case 'setCurrentBuffRemainingDuration':
-      case 'readBuffStackCount':
-      case 'dispelBuffs':
-      case 'finishBuffsByTag':
-      case 'finishBuffsById':
-      case 'finishCurrentBuff':
-      case 'skillAffix':
-      case 'setCurrentBuffTimePaused':
-      case 'igniteBuffs':
-      case 'holdBuffsById':
-        return;
-      case 'dealStagger':
-      case 'spawnAbilityEntity':
-      case 'storeCurrentTimelineFrame':
-      case 'storeEventSpGainAmount':
-      case 'modifyActionValue':
-      case 'storeRandomInteger':
-      case 'calculateActionValue':
-      case 'createTimedMarker':
-      case 'setGlobalCooldown':
-      case 'gainSquadUltimateEnergyFromSkillCost':
-      case 'gainFinisherSp':
-      case 'boneAttach':
-      case 'disableNormalSkill':
-      case 'limitMovementGait':
-      case 'addEntityTags':
-      case 'queueComboLock':
-      case 'restrictUltimateEnergyRecovery':
-      case 'openComboWindow':
-      case 'changeSkillSlot':
-      case 'overrideBasicAttackMapping':
-      case 'overrideMultiDashLimit':
-      case 'changePlayerActionMode':
-      case 'changeNativeSkillType':
-      case 'adjustSkillCooldown':
-      case 'startTimeDilation':
-      case 'startUltimateTimeDilation':
-      case 'hideUi':
-      case 'setIgnoreGlobalTimeScale':
-        return;
-      case 'listenForCombatEvents':
-        step.parameters.responses.forEach((response, index) => {
-          if (response.condition !== undefined) {
-            inspectCondition(
-              response.condition,
-              `${stepPath}.parameters.responses[${index}].condition`,
-              collect,
-              flags,
-            );
-          }
-          inspectSequence(
-            response.sequence,
-            `${stepPath}.parameters.responses[${index}].sequence`,
-            collect,
-            flags,
-            source,
-          );
-        });
-        return;
-      case 'storeSourceAttributeValue':
-        if (!flags.operatorVitals) {
-          report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'storeSourceAttributeValue requires a resolved operator panel',
-          );
-        }
-        return;
-      case 'storeEntityPropertyValue':
-        // 标准战斗环境始终为当前敌人和已编队干员建立生命/失衡账本。
-        return;
-      case 'storeEventHealValues':
-      case 'storeShieldValue':
-        return;
-      case 'setHealthFloor':
-      case 'overrideRawAttributes':
-        return;
-      case 'readSkillSettingData':
-        // 数值表已在生成阶段内嵌；仅强化计算需要运行面板，不再次依赖原始配置文件。
+      case 'dealDamage':
         if (
-          step.parameters.items.some(item => item.enhance !== undefined) &&
-          !flags.operatorVitals
+          step.parameters.damageType === 'lifeDrain' &&
+          !supportsLifeDrainCalculation(step.parameters)
         ) {
           report(
-            collect,
-            'unsupported-step',
-            stepPath,
-            'enhanced readSkillSettingData requires a resolved operator panel',
+            `${path}.parameters.damageType`,
+            'unsupported life-drain calculation or processors',
+            'unsupported-damage-calculation',
           );
         }
         return;
-      case 'jumpTimeline':
-        inspectCondition(step.condition, `${stepPath}.condition`, collect, flags, inspectAction);
-        return;
-      case 'reachSkillOperableBoundary':
-      case 'markCurrentSkillCanDash':
-      case 'interruptCurrentSkill':
-      case 'markCurrentSkillCanInterrupt':
-        return;
-      case 'launchProjectile':
-        step.callbacks
-          .flatMap(callback => callback.skill.timelineActions)
-          .forEach((action, index) =>
-            inspectSequence(
-              action.sequence,
-              `${stepPath}.callback.timelineActions[${index}].sequence`,
-              collect,
-              flags,
-              source,
-            ),
+      case 'heal':
+        if (!operator.panel)
+          report(
+            path,
+            `heal target '${step.parameters.target}' requires an operator vitals selection path`,
           );
         return;
-      case 'playAnimation':
-        inspectSequence(step.onEnd, `${stepPath}.onEnd`, collect, flags, source);
+      case 'applyElementalInfliction':
+        if (source === 'equipment')
+          report(
+            path,
+            'equipment-triggered infliction requires a recovered source-classification path',
+          );
+        else if (!input.supportsElementalInfliction)
+          report(path, 'elemental infliction requires an elemental infliction document');
         return;
-      case 'showComboRingQte':
-        inspectSequence(
-          step.triggeredAction,
-          `${stepPath}.triggeredAction`,
-          collect,
-          flags,
-          source,
-        );
+      case 'triggerSpellBurst':
+        if (source === 'equipment' || !input.supportsElementalInfliction)
+          report(path, 'spell burst requires elemental Buff definitions and SkillSetting data');
         return;
-      case 'aura':
-        inspectSequence(step.onEnter, `${stepPath}.onEnter`, collect, flags, source);
-        inspectSequence(step.onExit, `${stepPath}.onExit`, collect, flags, source);
+      case 'applyPhysicalInfliction':
+        physicalInfliction(step.parameters, path);
         return;
-      case 'storeCharacterTypeId':
-      case 'changeResource':
+      case 'storeSourceAttributeValue':
+        if (!operator.panel)
+          report(path, 'storeSourceAttributeValue requires a resolved operator panel');
         return;
-      case 'switch':
-        step.options.forEach((option, index) =>
-          inspectSequence(
-            option.sequence,
-            `${stepPath}.options[${index}].sequence`,
-            collect,
-            flags,
-            source,
-          ),
-        );
+      case 'readSkillSettingData':
+        if (!operator.panel && step.parameters.items.some(item => item.enhance !== undefined))
+          report(path, 'enhanced readSkillSettingData requires a resolved operator panel');
         return;
-      case 'invertNextResult':
+      case 'checkCondition':
+        condition(step.parameters.condition, `${path}.parameters.condition`, graph);
+        return;
+      case 'jumpTimeline':
+        condition(step.condition, `${path}.condition`, graph);
         return;
       case 'anyCondition':
-        step.conditions.forEach((condition, index) =>
-          inspectCondition(
-            condition,
-            `${stepPath}.conditions[${index}]`,
-            collect,
-            flags,
-            inspectAction,
-          ),
+        step.conditions.forEach((item, index) =>
+          condition(item, `${path}.conditions[${index}]`, graph),
         );
         return;
       case 'ifElse':
-        inspectCondition(step.condition, `${stepPath}.condition`, collect, flags, inspectAction);
-        inspectSequence(step.whenTrue, `${stepPath}.whenTrue`, collect, flags, source);
-        inspectSequence(step.whenFalse, `${stepPath}.whenFalse`, collect, flags, source);
-        return;
-      case 'checkCondition':
-        inspectCondition(
-          step.parameters.condition,
-          `${stepPath}.parameters.condition`,
-          collect,
-          flags,
-          inspectAction,
-        );
-        return;
       case 'conditional':
-        inspectCondition(
-          step.parameters.condition,
-          `${stepPath}.parameters.condition`,
-          collect,
-          flags,
-          inspectAction,
+        if (step.kind === 'ifElse') condition(step.condition, `${path}.condition`, graph);
+        else condition(step.parameters.condition, `${path}.parameters.condition`, graph);
+        visit(graph, step.whenTrue.$sequence, `${path}.whenTrue`);
+        if (step.whenFalse) visit(graph, step.whenFalse.$sequence, `${path}.whenFalse`);
+        return;
+      case 'switch':
+        step.options.forEach((option, index) =>
+          visit(graph, option.sequence.$sequence, `${path}.options[${index}].sequence`),
         );
-        inspectSequence(step.whenTrue, `${stepPath}.whenTrue`, collect, flags, source);
-        if (step.whenFalse !== undefined) {
-          inspectSequence(step.whenFalse, `${stepPath}.whenFalse`, collect, flags, source);
-        }
+        return;
+      case 'physicsCast':
+        visit(graph, step.whenHit.$sequence, `${path}.whenHit`);
+        visit(graph, step.whenMiss.$sequence, `${path}.whenMiss`);
         return;
       case 'once':
       case 'repeatEachTick':
-        inspectSequence(step.body, `${stepPath}.body`, collect, flags, source);
-        return;
       case 'forEachContextTarget':
-        inspectSequence(step.body, `${stepPath}.body`, collect, flags, source);
+        visit(graph, step.body.$sequence, `${path}.body`);
         return;
-      case 'pickContextTarget':
-        // 只在已编译的命名目标组中取一个运行时引用；本身不改变伤害计算协议。
+      case 'setHealthFloor':
+        if (step.afterSet) sequence(step.afterSet, `${path}.afterSet`);
         return;
-      default:
-        report(collect, 'unsupported-step', stepPath, `step '${step.kind}'`);
+      case 'listenForTagQuery':
+        visit(graph, step.parameters.sequence.$sequence, `${path}.parameters.sequence`);
+        return;
+      case 'listenForCombatEvents':
+        step.parameters.responses.forEach((response, index) => {
+          const base = `${path}.parameters.responses[${index}]`;
+          if (response.condition) condition(response.condition, `${base}.condition`, graph);
+          visit(graph, response.sequence.$sequence, `${base}.sequence`);
+        });
+        return;
+      case 'launchProjectile':
+        step.callbacks.forEach((callback, index) => {
+          callback.skill.timelineActions.forEach((action, actionIndex) =>
+            sequence(
+              action.sequence,
+              `${path}.callbacks[${index}].skill.timelineActions[${actionIndex}].sequence`,
+            ),
+          );
+        });
+        return;
+      case 'playAnimation':
+        visit(graph, step.onEnd.$sequence, `${path}.onEnd`);
+        return;
+      case 'showComboRingQte':
+        visit(graph, step.triggeredAction.$sequence, `${path}.triggeredAction`);
+        return;
+      case 'aura':
+        visit(graph, step.onEnter.$sequence, `${path}.onEnter`);
+        visit(graph, step.onExit.$sequence, `${path}.onExit`);
     }
-  });
-}
-
-/** Buff 创建自己的时间线、生命周期和事件响应，必须随所属对象的定义目录一起预检。 */
-function inspectBuffDefinition(
-  definition: ResolvedSkillBuffDefinition,
-  path: string,
-  collect: IssueCollector,
-  flags: CompatibilityFlags,
-  source: 'skill' | 'equipment',
-): void {
-  if (flags.inspectedBuffs.has(definition)) return;
-  flags.inspectedBuffs.add(definition);
-  definition.scheduledSequences?.forEach((scheduled, index) =>
-    inspectSequence(
-      scheduled.sequence,
-      `${path}.scheduledSequences[${index}].sequence`,
-      collect,
-      flags,
-      source,
-    ),
-  );
-  Object.entries(definition.lifecycleSequences ?? {}).forEach(([key, sequences]) => {
-    sequences.forEach((sequence, index) =>
-      inspectSequence(
-        sequence,
-        `${path}.lifecycleSequences.${key}[${index}]`,
-        collect,
-        flags,
-        source,
-      ),
-    );
-  });
-  definition.abilityEventResponses?.forEach((response, index) =>
-    inspectSequence(
-      response.sequence,
-      `${path}.abilityEventResponses[${index}].sequence`,
-      collect,
-      flags,
-      source,
-    ),
-  );
-  definition.igniteEventResponses?.forEach((response, index) =>
-    response.sequences.forEach((sequence, sequenceIndex) =>
-      inspectSequence(
-        sequence,
-        `${path}.igniteEventResponses[${index}].sequences[${sequenceIndex}]`,
-        collect,
-        flags,
-        source,
-      ),
-    ),
-  );
-  for (const kind of ['damageModifiers', 'healModifiers', 'poiseModifiers'] as const) {
-    definition[kind]?.forEach((modifier, index) => {
-      if (modifier.condition !== undefined)
-        inspectSequence(
-          modifier.condition,
-          `${path}.${kind}[${index}].condition`,
-          collect,
-          flags,
-          source,
-        );
-    });
   }
+
+  return { sequence, condition };
 }
 
-function inspectProgram(
-  program: CompiledSkillProgram,
-  scheduledFrames: readonly number[],
-  endFrame: number,
-  operatorPath: string,
-  collect: IssueCollector,
-  flags: CompatibilityFlags,
-): void {
-  const programPath = `${operatorPath}.skills['${program.skillId}']`;
-  program.timelineActions.forEach((action, index) => {
-    if (!scheduledFrames.some(castFrame => castFrame + action.startFrame <= endFrame)) return;
-    inspectSequence(
-      action.sequence,
-      `${programPath}.timelineActions[${index}].sequence`,
-      collect,
-      flags,
-    );
-  });
-}
-
-/**
- * 检查完整干员编译结果，包括尚未安装进标准入口的装备事件监听器。
- * 返回顺序与干员、技能、时间动作和步骤的声明顺序一致，便于稳定测试与展示。
- */
+/** 只处理结束帧前可触发的时间线动作和随构筑安装的装备事件。 */
 export function inspectStandardPlayerDamageCompatibility(
   input: StandardPlayerDamageCompatibilityInput,
 ): readonly StandardPlayerDamageCompatibilityIssue[] {
@@ -659,69 +320,43 @@ export function inspectStandardPlayerDamageCompatibility(
     throw new RangeError('endFrame must be a non-negative integer');
   }
   const issues: StandardPlayerDamageCompatibilityIssue[] = [];
-  const collect: IssueCollector = issue => issues.push(issue);
-  const flags: CompatibilityFlags = {
-    elementalInfliction: input.supportsElementalInfliction ?? false,
-    operatorVitals: false,
-    knockDown: input.supportsKnockDown ?? false,
-    inspectedBuffs: new Set(),
-  };
   input.operators.forEach((operator, operatorIndex) => {
-    const operatorPath = `operators[${operatorIndex}]('${operator.operatorId}')`;
-    const operatorFlags: CompatibilityFlags = {
-      ...flags,
-      operatorVitals: operator.panel !== undefined,
-      buffDefinitions: operator.buffDefinitions,
-      inspectedBuffs: new Set(),
-    };
-    const definitions = new Map(
-      [...(operator.definitionSkillPrograms ?? []), ...operator.skills].map(program => [
-        program.skillId,
-        program,
-      ]),
-    );
-    const casts = new Map(
-      (operator.skillCasts ?? []).map(binding => [binding.castId, binding.program]),
-    );
-    const scheduledPrograms = new Map<CompiledSkillProgram, number[]>();
+    const path = `operators[${operatorIndex}]('${operator.operatorId}')`;
+    const skills = inspectOperatorPrograms(input, operator, issues, 'skill');
+    const definitions = new Map<string, CompiledSkillProgram>();
+    for (const program of operator.definitionSkillPrograms ?? [])
+      definitions.set(program.skillId, program);
+    for (const program of operator.skills) definitions.set(program.skillId, program);
+    const casts = new Map<string, CompiledSkillProgram>();
+    for (const binding of operator.skillCasts ?? []) casts.set(binding.castId, binding.program);
+    const earliest = new Map<CompiledSkillProgram, number>();
     for (const scheduled of input.inputs ?? []) {
       if (scheduled.operatorId !== operator.operatorId || scheduled.frame > input.endFrame)
         continue;
       const program =
         (scheduled.castId === undefined ? undefined : casts.get(scheduled.castId)) ??
         definitions.get(scheduled.skillId);
-      if (program === undefined) continue;
-      const frames = scheduledPrograms.get(program) ?? [];
-      frames.push(scheduled.frame);
-      scheduledPrograms.set(program, frames);
+      if (program && scheduled.frame < (earliest.get(program) ?? Infinity))
+        earliest.set(program, scheduled.frame);
     }
-    scheduledPrograms.forEach((skillScheduledFrames, program) => {
-      inspectProgram(
-        program,
-        skillScheduledFrames,
-        input.endFrame,
-        operatorPath,
-        collect,
-        operatorFlags,
-      );
-    });
+    for (const [program, frame] of earliest) {
+      program.timelineActions.forEach((action, index) => {
+        if (frame + action.startFrame <= input.endFrame)
+          skills.sequence(
+            action.sequence,
+            `${path}.skills['${program.skillId}'].timelineActions[${index}].sequence`,
+          );
+      });
+    }
+    const equipment = inspectOperatorPrograms(input, operator, issues, 'equipment');
     operator.equipmentContributions?.forEach((contribution, contributionIndex) => {
       contribution.eventHandlers.forEach((handler, handlerIndex) => {
-        const handlerPath = `${operatorPath}.equipmentContributions[${contributionIndex}].eventHandlers[${handlerIndex}]`;
-        if (handler.condition !== undefined) {
-          inspectCondition(handler.condition, `${handlerPath}.condition`, collect, operatorFlags);
-        }
-        inspectSequence(
-          handler.sequence,
-          `${handlerPath}.sequence`,
-          collect,
-          operatorFlags,
-          'equipment',
-        );
+        const key = `${path}.equipmentContributions[${contributionIndex}].eventHandlers[${handlerIndex}]`;
+        if (handler.condition) equipment.condition(handler.condition, `${key}.condition`);
+        equipment.sequence(handler.sequence, `${key}.sequence`);
       });
     });
   });
-
   return Object.freeze(issues);
 }
 

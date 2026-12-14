@@ -6,7 +6,7 @@ import type { CombatObjectOwnName } from './combatObjectNames';
 import { EaDialog } from '@/design-system';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import type { PositionedOperatorPassiveUiTimelineSegment } from '../../../core/projection/operatorPassiveUiTimelineViz';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import CombatObjectOriginGraph from './CombatObjectOriginGraph.vue';
@@ -18,7 +18,7 @@ const props = defineProps<{
   segment: PositionedOperatorPassiveUiTimelineSegment | null;
   title: string;
   fps: number;
-  receiptEntries?: readonly CombatReceiptEntry[];
+  origins: CombatObjectOrigins;
   operatorLabel?: (operatorId: string) => string;
   objectName?: CombatObjectOwnName;
   objectIcon?: CombatObjectIconResolver;
@@ -49,7 +49,7 @@ const description = computed(() => {
 });
 const sourceSequence = computed(() => {
   let sequence = 0;
-  for (const entry of props.receiptEntries ?? []) {
+  for (const entry of props.origins.receipts()) {
     if (entry.frame > (props.segment?.startFrame ?? 0)) break;
     sequence = entry.sequence;
   }
@@ -175,7 +175,7 @@ function seconds(frames: number): string {
               :object-name="objectName"
               :root="entity"
               :sequence="sourceSequence"
-              :receipt-entries="receiptEntries"
+              :origins="origins"
               :operator-label="operatorLabel"
               :object-icon="entityIcon"
               :action-presentation="actionPresentation"

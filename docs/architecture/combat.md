@@ -10,7 +10,9 @@
 
 ## 执行入口与分工
 
-[runStandardPlayerDamageScenarioSimulation.ts](../../src/application/simulation/runStandardPlayerDamageScenarioSimulation.ts) 组织场景敌人目录的编译与执行，[scenarioSimulationRuntime.ts](../../src/application/simulation/scenarioSimulationRuntime.ts) 提供共用的运行时装配、帧推进与结果收集。
+[runStandardPlayerDamageScenarioSimulation.ts](../../src/application/simulation/runStandardPlayerDamageScenarioSimulation.ts) 组织场景编译和整轴执行。[incrementalScenarioSimulation.ts](../../src/application/simulation/incrementalScenarioSimulation.ts) 对比构筑和逐帧输入，在最早变化帧之前复用切面。接续组的全部成员都按锚点帧登记，修改后续成员也会使该帧及以后的切面失效。
+
+两条路径都通过 [combatRuntimeSession.ts](../../src/core/combat/runtime/combatRuntimeSession.ts) 取得结算快照，再由 [scenarioSimulationRuntime.ts](../../src/application/simulation/scenarioSimulationRuntime.ts) 汇总资源曲线、敌人状态和回执。结算只读取需要的值，完整状态图留给切面保存和恢复。影响后续回执的状态也随切面保存，例如 Buff 上次发布的伤害修正，避免恢复后的首次刷新重复发出变化事件。
 
 `src/core/combat` 按职责组织：`actions` 处理动作序列，`skills` 处理施放、候选和冷却，`abilities` 管理能力宿主与事件响应，`buffs` 管理 Buff 生命周期，`time` 提供时钟，`damage`、`heal`、`resources` 结算数值，`receipt` 记录事实。`runtime` 装配并推进这些系统，不计算另一份伤害。
 
@@ -109,7 +111,7 @@
 
 同一技能至少有几种不同的边界：输入帧、费用帧、可操作窗口、显示结束和自然结束。技能块结束不代表伤害结束、任意后续技能均可接续，或 Buff、投射物、能力实体回收。接续合法性仍按具体后续输入检查。
 
-`timelineBlockFrames` 是定义的局部显示边界。[SkillOperableBoundaryRuntime](../../src/core/combat/skills/skillOperableBoundaryRuntime.ts) 根据实际推进发布 `SkillOperableBoundaryReached`，[timelineDisplayTime.ts](../../src/core/projection/timelineDisplayTime.ts) 将它与启动记录配对。边界在帧内更新阶段观察到，连续组在下一输入帧接续。
+`timelineBlockFrames` 是定义的局部显示边界。[技能显示边界](../../src/core/combat/skills/skillOperableBoundaryRuntime.ts) 根据实际推进发布 `SkillOperableBoundaryReached`，[timelineDisplayTime.ts](../../src/core/projection/timelineDisplayTime.ts) 将它与启动记录配对。边界在帧内更新阶段观察到，连续组在下一输入帧接续。
 
 显示参照只有三类：普攻连段按连段接续窗口；其他技能统一参照普攻接续；特殊覆盖规则显式指定参照技能，优先于前两类。其他技能不会因更早允许战技或连携接续而缩短块宽。诀处决局部 34 帧的窗口只允许战技与连携，不决定块尾；普攻仍须超过局部 51 帧保护，末击卡肉会延长对应的轴时间。显示参照不改变输入门禁。
 

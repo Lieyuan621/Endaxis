@@ -1,29 +1,19 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { TrackDocument } from '../../../core/project/schema';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 function track(slug: string, weaponSlug: string, casts: [string, string, number][]): TrackDocument {
-  return {
-    id: slug,
-    operator: {
-      operatorSlug: slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { '0': 2, '1': 2 },
-    },
+  return createTestTrack(slug, slug, {
+    operator: { talentStates: { '0': 2, '1': 2 } },
     weapon: { weaponSlug, level: 90, tuned: true, potential: 0, traitLevels: [9, 9, 4] },
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
     skillCasts: casts.map(([group, key, frame], index) => ({
       id: `${slug}:${index}`,
       source: { kind: 'operatorSkill', skillGroupKey: group, skillKey: key },
       placement: { startFrame: frame },
     })),
-  };
+  });
 }
 
 it('别礼普攻触发的幻影仍继承战技来源，并触发赫拉芬格战技附着增益', async () => {

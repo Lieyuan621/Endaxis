@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
-import { projectEnemyEffectViz, projectEnemyEffectVizesForTargets } from './enemyEffectViz';
+import { projectEnemyEffectViz, projectTimelineEffects } from './enemyEffectViz';
 
 function receipt(
   sequence: number,
@@ -80,11 +80,11 @@ describe('projectEnemyEffectViz', () => {
       },
       receipt(2, 12, 'DamageApplied', { spellBurstType: 'Pulse', value: 0 }),
     ];
-    const shared = projectEnemyEffectVizesForTargets(entries, 90, new Map(), [
+    const shared = projectTimelineEffects(entries, 90, new Map(), [
       'enemy',
       'other',
       'unused',
-    ]);
+    ]).enemies;
     for (const id of ['enemy', 'other', 'unused']) {
       expect(shared.get(id)).toEqual(projectEnemyEffectViz(entries, 90, new Map(), id));
     }

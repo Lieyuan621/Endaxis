@@ -1,3 +1,5 @@
+import { testCombatOperations } from '../../../test/combatOperations';
+import { BuffOperationExecutor } from '../buffs/buffOperationExecutor';
 import { TargetContextOperationExecutor } from '../abilities/targetContextOperationExecutor';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
 import { numberInput } from '../../../test/compiledGraphInputs';
@@ -88,24 +90,10 @@ function setup() {
   const onControlApplied = vi.fn(() => {
     trace.push('controlApplied');
   });
-  const delegate = {
-    execute: vi.fn(() => {
-      trace.push('next');
-      return true;
-    }),
-    evaluate: vi.fn(() => true),
-    prepare: vi.fn(),
-    end: vi.fn(),
-  };
-  const queries = new TargetContextOperationExecutor(
-    'ember',
-    delegate,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-  );
+  const queries = new TargetContextOperationExecutor('ember', {
+    mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+    ownerSpawned: () => [],
+  });
   const executor = new KnockDownOperationExecutor({
     exitOwnerControl: ownerId => {
       if (ownerId === 'enemy') control.exit();
@@ -126,9 +114,23 @@ function setup() {
     onNoGuard: () => trace.push('noGuardRecorded'),
     onControlApplied,
     onPhysicalInflictionApplied: () => trace.push('physicalInflictionApplied'),
-    delegate,
+  });
+  const operations = testCombatOperations({
+    buffs: new BuffOperationExecutor({
+      sourceId: 'ember',
+      resolveTarget: () => target,
+      knockDown: executor,
+    }),
+    damage: {
+      execute: () => {
+        trace.push('next');
+        return true;
+      },
+    },
+    knockDown: executor,
   });
   return {
+    operations,
     trace,
     context,
     container,
@@ -137,7 +139,6 @@ function setup() {
     executor,
     getControl,
     readAddition,
-    delegate,
     onControlApplied,
     onEvent: (callback: typeof onEvent) => {
       onEvent = callback;
@@ -335,13 +336,11 @@ describe('普通根倒地：复用真实 Buff 目标与控制标签', () => {
     const s = setup();
     s.executor.execute(step({ force: true }), s.context);
     s.control.advance(0.5);
-    s.executor.execute(
-      step({ force: true, duration: { kind: 'constant', value: 0.25 } }),
-      s.context,
-    );
+    const current = step({ force: true, duration: { kind: 'constant', value: 0.25 } });
+    s.operations.execute(current, s.context);
     expect(s.control.remaining).toBe(0.25);
     // 根动作结束不拥有控制状态寿命，不能随原技能结束清除目标倒地。
-    s.executor.end(step({ force: true }), s.context);
+    s.operations.end!(current, s.context);
     expect(s.control.active).toBe(true);
     s.control.advance(0);
     expect(s.control.remaining).toBe(0.25);
@@ -472,8 +471,8 @@ describe('普通根倒地：复用真实 Buff 目标与控制标签', () => {
         step({ returnWhen }),
         { kind: 'dealStagger', parameters: { value: 1 } },
       ]);
-      const runtime = new CombatActionSequenceRuntime(s.executor, s.context);
-      runtime.createSequence(sequence).tryExecute({});
+      const runtime = new CombatActionSequenceRuntime(s.operations, s.context);
+      runtime.createSequence(sequence).tryExecute();
       expect(s.trace.includes('next')).toBe(returnWhen === 'always');
     }
   });

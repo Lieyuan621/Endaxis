@@ -1,10 +1,11 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createScenarioEditorSession } from '../../test/scenarioEditorSession';
 import { editSkillCastGraph } from '../editor/skillGraphCommands';
 import { projectTimelineEditor } from '../../ui/timeline/timelineEditorViewModel';
 import { listSkillGroupDefinitionBindings } from '../../core/game-data/operatorSkillDefinitions';
 import { gameDataRepository } from '../../data/gameDataRepository';
-import { createProjectGameDataRepository } from '../../core/project/projectDefinitionLibrary';
+import { withProjectDefinitions } from '../../core/project/projectDefinitionLibrary';
 import { createEmptyProject } from '../../core/project/createProject';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
 import { createScenarioSimulationService } from './createScenarioSimulationService';
@@ -53,26 +54,13 @@ it('方案自定义局部图保存重开、Worker 传输和执行中切面恢复
     },
   };
   scenario.globalConfig.effects = [{ effectId, enabled: true }];
-  const repository = createProjectGameDataRepository(gameDataRepository, project.definitionLibrary);
+  const repository = withProjectDefinitions(gameDataRepository, project.definitionLibrary);
   const operator = gameDataRepository.getOperator('perlica')!;
   const skill = listSkillGroupDefinitionBindings(
     operator.skillGroups.find(group => group.key === 'battleSkill')!,
     operator,
   )[0]!.skill;
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('track:0', operator.slug, {
     skillCasts: [
       {
         id: 'custom-cast',
@@ -113,7 +101,7 @@ it('方案自定义局部图保存重开、Worker 传输和执行中切面恢复
         },
       },
     ],
-  };
+  });
   const session = createScenarioEditorSession(scenario);
   session.commit(
     'edit-damage-macro',

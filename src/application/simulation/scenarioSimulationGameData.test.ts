@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../core/project/level';
 import { expect, it } from 'vitest';
 
@@ -94,22 +95,7 @@ it('后台数据包只携带一次公共定义，并在恢复后保留其来源'
 
 it('真实干员图经过 Worker 数据包后仍能编译时间轴技能', () => {
   const scenario = createEmptyScenario('graph-transfer', 'graph-transfer');
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug);
   const placed = placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -217,17 +203,7 @@ it('图干员和图装备经 Worker 数据包恢复后编译同一构筑', () =>
       macros: {},
     },
   };
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug, {
     weapon: { weaponSlug: weapon.slug, level: 90, tuned: true, potential: 0, traitLevels: [1] },
     gears: {
       armor: { gearSlug: gears[0]!.slug, artificingLevels: [0] },
@@ -235,9 +211,7 @@ it('图干员和图装备经 Worker 数据包恢复后编译同一构筑', () =>
       accessory1: { gearSlug: gears[2]!.slug, artificingLevels: [0] },
       accessory2: null,
     },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
   const repository = createGameDataRepository({
     revision: 'mixed-transfer',
     operators: [perlica],

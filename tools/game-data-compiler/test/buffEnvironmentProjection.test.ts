@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../src/test/combatOperations';
 import { numberInput } from '../../../src/test/compiledGraphInputs';
 import { gameplayTagIdFromPath } from '../src/source/nativeGameplayTags.ts';
 import { compileActionNode } from '../src/compiler/actions/combatActionLeafProjection.ts';
@@ -8,8 +9,10 @@ import { parseKnownNativeActionLeafSource } from '../src/source/actionLeaf.ts';
 import { parseNativeSequenceSource } from '../src/source/controlFlow.ts';
 import { compileCombatActionSequenceSource } from '../src/compiler/buffs/buffRuntimeProjection.ts';
 import { scalarFixture, targetFixture } from './sourceFixtures.ts';
-import { createActionGraphBuilder } from '../src/compiler/actions/actionGraphBuilder.ts';
-import { readActionGraphChain } from '../src/compiler/actions/actionGraphBuilder.ts';
+import {
+  createActionGraphBuilder,
+  readActionGraphChain,
+} from '../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../src/compiler/actions/combatActionProjectionTypes.ts';
 import { compileFlatSteps, compileGraphSequence } from './support/graphSequence.ts';
 import { BuffOperationExecutor } from '../../../src/core/combat/buffs/buffOperationExecutor';
@@ -17,13 +20,9 @@ import { CombatBuffContainer } from '../../../src/core/combat/buffs/combatBuffs'
 import { CombatAttributeSet } from '../../../src/core/combat/attributes/combatAttributes';
 import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime';
 import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
-import { GameplayTagRegistry } from '../../../src/core/combat/tags/gameplayTags';
 import { TargetContextOperationExecutor } from '../../../src/core/combat/abilities/targetContextOperationExecutor';
 
-const targetQueries = new TargetContextOperationExecutor('caster', {
-  execute: () => false,
-  evaluate: () => false,
-});
+const targetQueries = new TargetContextOperationExecutor('caster');
 
 const meta = { isEnable: true, priorityLevel: 'Default', priorityOffset: 0, serverActionIndex: 0 };
 const context = {
@@ -88,11 +87,7 @@ function project(
   };
 }
 function createTarget() {
-  return new CombatBuffContainer(
-    'enemy',
-    new CombatAttributeSet(),
-    new GameplayTagRegistry([tagPath]),
-  );
+  return new CombatBuffContainer('enemy', new CombatAttributeSet());
 }
 
 describe('公共 Buff 环境读取：来源到正式执行器', () => {
@@ -120,13 +115,14 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     ]);
     const owner = createTarget();
     const blackboard = new ActionBlackboard({ lastType: 7 });
-    const operations = new BuffOperationExecutor({
-      sourceId: 'caster',
-      queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-      resolvePartBuffSource: target => target,
-      resolveTarget: () => owner,
-      resolveEventTarget: () => owner,
-      delegate: { execute: () => true, evaluate: () => true },
+    const operations = testCombatOperations({
+      buffs: new BuffOperationExecutor({
+        sourceId: 'caster',
+        queryTargets: (query, context) => targetQueries.queryTargets(query, context),
+        resolvePartBuffSource: target => target,
+        resolveTarget: () => owner,
+        resolveEventTarget: () => owner,
+      }),
     });
     const runtime = new CombatActionSequenceRuntime(operations, {
       blackboard,
@@ -135,15 +131,15 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
       actionSourceId: 'caster',
     });
     const sequence = runtime.createSequence(projected.compiled());
-    sequence.reset({});
-    expect(sequence.tryExecute({})).toBe(false);
+    sequence.reset();
+    expect(sequence.tryExecute()).toBe(false);
     expect(blackboard.getNumber('lastType')).toBe(7);
     owner.add(
       { id: 'buff.last-type', stackingType: 'unlimited', blackboard: { combotype: 2 } },
       'caster',
     );
-    sequence.reset({});
-    expect(sequence.tryExecute({})).toBe(true);
+    sequence.reset();
+    expect(sequence.tryExecute()).toBe(true);
     expect(blackboard.getNumber('lastType')).toBe(2);
   });
 
@@ -204,19 +200,23 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     expect(owner.getCountById('same')).toBe(5);
     const reads = vi.fn(() => current.enhanceCount);
     const execute = vi.fn(() => true);
-    const operations = new BuffOperationExecutor({
-      sourceId: 'caster',
-      queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-      resolvePartBuffSource: target => target,
-      resolveTarget: () => owner,
-      resolveEventTarget: () => owner,
-      delegate: {
+    const operations = testCombatOperations(
+      {
+        buffs: new BuffOperationExecutor({
+          sourceId: 'caster',
+          queryTargets: (query, context) => targetQueries.queryTargets(query, context),
+          resolvePartBuffSource: target => target,
+          resolveTarget: () => owner,
+          resolveEventTarget: () => owner,
+        }),
+      },
+      {
         execute,
         evaluate: () => {
           throw new Error('unexpected condition');
         },
       },
-    });
+    );
     const blackboard = new ActionBlackboard({ required: 2 });
     const operationContext = {
       blackboard,
@@ -255,7 +255,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
             projected.graph,
           ),
         )
-        .executeInstant({});
+        .executeInstant();
     expect(run()).toBe(false);
     expect(blackboard.getNumber('copied')).toBeUndefined();
     expect(execute).not.toHaveBeenCalled();
@@ -305,13 +305,14 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     const first = add('first', 2);
     const second = add('second', 4);
     const blackboard = new ActionBlackboard({ copied: -1 });
-    const operations = new BuffOperationExecutor({
-      sourceId: 'caster',
-      queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-      resolvePartBuffSource: target => target,
-      resolveTarget: () => owner,
-      resolveEventTarget: () => owner,
-      delegate: { execute: () => false, evaluate: () => false },
+    const operations = testCombatOperations({
+      buffs: new BuffOperationExecutor({
+        sourceId: 'caster',
+        queryTargets: (query, context) => targetQueries.queryTargets(query, context),
+        resolvePartBuffSource: target => target,
+        resolveTarget: () => owner,
+        resolveEventTarget: () => owner,
+      }),
     });
     const runtime = new CombatActionSequenceRuntime(operations, {
       blackboard,
@@ -320,7 +321,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
       actionSourceId: 'caster',
     });
     const program = project([rawRead(target)]).compiled();
-    const run = () => runtime.createSequence(program).executeInstant({});
+    const run = () => runtime.createSequence(program).executeInstant();
     expect(run()).toBe(true);
     expect(blackboard.getNumber('copied')).toBe(2);
     first.finish('other');
@@ -338,14 +339,18 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
   it('Tag 无匹配时截断整个序列，不执行后续行为；未知字段和空查询不放行', () => {
     const owner = createTarget();
     const execute = vi.fn(() => true);
-    const operations = new BuffOperationExecutor({
-      sourceId: 'caster',
-      queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-      resolvePartBuffSource: target => target,
-      resolveTarget: () => owner,
-      resolveEventTarget: () => owner,
-      delegate: { execute, evaluate: () => false },
-    });
+    const operations = testCombatOperations(
+      {
+        buffs: new BuffOperationExecutor({
+          sourceId: 'caster',
+          queryTargets: (query, context) => targetQueries.queryTargets(query, context),
+          resolvePartBuffSource: target => target,
+          resolveTarget: () => owner,
+          resolveEventTarget: () => owner,
+        }),
+      },
+      { execute, evaluate: () => false },
+    );
     const runtime = new CombatActionSequenceRuntime(operations, {
       blackboard: new ActionBlackboard(),
       buffOwnerId: 'enemy',
@@ -368,7 +373,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
       ],
       projected.graph,
     );
-    expect(runtime.createSequence(program).executeInstant({})).toBe(false);
+    expect(runtime.createSequence(program).executeInstant()).toBe(false);
     expect(execute).not.toHaveBeenCalled();
     expect(() => project([{ ...rawRead(), guessed: true }])).toThrow('guessed');
     expect(() =>

@@ -1,6 +1,7 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireBoolean,
-  requireExactFields,
+  requireActionRecord,
   requireNonEmptyString,
   requireNativeEnum,
   requireRecord,
@@ -25,14 +26,6 @@ function readBlackboardOperation(value: unknown, path: string): string {
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { ATTRIBUTE_TYPES, type AttributeTypeSource } from './attributeModifiers.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 export interface BlackboardCalculationPayloadSource {
   readonly key: string;
@@ -59,13 +52,7 @@ export interface BlackboardMutationActionSource extends BlackboardMutationPayloa
   readonly calculationType: string;
 }
 
-export interface RandomBlackboardActionSource {
-  readonly kind: 'randomBlackboardWrite';
-  readonly randomType: string;
-  readonly minimum: ScalarSource;
-  readonly maximum: ScalarSource;
-  readonly targetKey: string;
-}
+export type RandomBlackboardActionSource = ReturnType<typeof parseRandomBlackboardActionSource>;
 
 export interface AttributeSnapshotActionSource {
   readonly kind: 'attributeSnapshot';
@@ -97,11 +84,9 @@ export function parseEntityPropertySnapshotActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): EntityPropertySnapshotActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'targetSettings',
       'propertyType',
       'useFloor',
@@ -109,7 +94,7 @@ export function parseEntityPropertySnapshotActionSource(
       'multiplierValue',
       'baseValue',
       'key',
-    ]),
+    ],
     path,
   );
   return {
@@ -132,25 +117,12 @@ export function parseEntityPropertySnapshotActionSource(
 }
 
 /** 只保存随机写入的原生配置；上下界包含性和随机算法留给有运行时证据的投影层。 */
-export function parseRandomBlackboardActionSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): RandomBlackboardActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([...ACTION_META_FIELDS, 'randomType', 'minValue', 'maxValue', 'targetBlackboardKey']),
-    path,
-  );
-  return {
-    kind: 'randomBlackboardWrite',
-    randomType: requireNonEmptyString(action.randomType, `${path}.randomType`),
-    minimum: parseScalarSource(action.minValue, `${path}.minValue`, inheritedBlackboard),
-    maximum: parseScalarSource(action.maxValue, `${path}.maxValue`, inheritedBlackboard),
-    targetKey: requireNonEmptyString(action.targetBlackboardKey, `${path}.targetBlackboardKey`),
-  };
-}
+export const parseRandomBlackboardActionSource = defineActionParser('randomBlackboardWrite', {
+  randomType: requireNonEmptyString,
+  minimum: ['minValue', parseScalarSource],
+  maximum: ['maxValue', parseScalarSource],
+  targetKey: ['targetBlackboardKey', requireNonEmptyString],
+});
 
 /** 读取目标属性快照及写回公式；具体属性求值由后续公共执行层负责。 */
 export function parseAttributeSnapshotActionSource(
@@ -158,11 +130,9 @@ export function parseAttributeSnapshotActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): AttributeSnapshotActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'targetSettings',
       'primaryAttributeType',
       'attributeType',
@@ -172,7 +142,7 @@ export function parseAttributeSnapshotActionSource(
       'multiplierValue',
       'baseValue',
       'key',
-    ]),
+    ],
     path,
   );
   return {
@@ -224,12 +194,7 @@ export function parseBlackboardCalculationActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): BlackboardCalculationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([...ACTION_META_FIELDS, 'key', 'operation', 'value1', 'value2']),
-    path,
-  );
+  const action = requireActionRecord(value, ['key', 'operation', 'value1', 'value2'], path);
   return {
     kind: 'blackboardCalculation',
     ...parseBlackboardCalculationPayloadSource(action, path, inheritedBlackboard),
@@ -244,18 +209,9 @@ export function parseBlackboardMutationActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): BlackboardMutationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
-      'key',
-      'operation',
-      'directValue',
-      'value',
-      'calculationTarget',
-      'calculateType',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['key', 'operation', 'directValue', 'value', 'calculationTarget', 'calculateType'],
     path,
   );
   return {

@@ -1,6 +1,23 @@
+import type { OperationStepData } from '../state/actionState';
+import { requireOperationState } from '../actions/operationStepData';
+import type {
+  CombatEffectHandlers,
+  ConditionFor,
+  ConditionHandler,
+} from '../actions/combatOperationDispatch';
+import type {
+  OperationFor,
+  ResolvedCombatStepForKind,
+  ResolvedCombatStepParameters,
+  ResolvedSkillBuffDefinition,
+} from '../../compiler/combatProgram';
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
 import type { GameplayTagPredefine } from '../tags/gameplayTagPredefine';
-import { PHYSICAL_INFLICTION_TAGS } from '../status/physicalInfliction';
+import {
+  PHYSICAL_INFLICTION_TAGS,
+  PHYSICAL_INFLICTION_BUFFS,
+  PHYSICAL_NO_GUARD_BUFF,
+} from '../status/physicalInfliction';
 import type { BuffLookupQuery } from '../../../../packages/game-data-contract/src/conditions';
 import {
   copyEnemyPartTransferInfo,
@@ -10,19 +27,26 @@ import {
 import type {
   BuffSingleTarget,
   InflictionElement,
+  ActionBlackboardValue,
 } from '../../../../packages/game-data-contract/src/primitives';
 import { stringInputExpression, valueInputBlackboardKey } from '../../compiler/compiledGraphData';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
 import {
   singleTargetList,
   firstRuntimeEntityTarget,
   runtimeTargetEntityId,
   runtimeTargetFromEntityId,
 } from '../../game-data/logicalAbilityEntity';
-import type { PhysicalInflictionType } from '../../game-data/operatorDefinition';
-import { ELEMENTAL_ATTACHMENT_TAGS } from '../infliction/elementalInfliction';
+import type {
+  PhysicalInflictionType,
+  BuffApplicationSource,
+  BuffApplicationTarget,
+  CombatTarget,
+} from '../../game-data/operatorDefinition';
+import {
+  ELEMENTAL_ATTACHMENT_TAGS,
+  NATIVE_ELEMENT_VALUES,
+} from '../infliction/elementalInfliction';
 import { FORCED_SPELL_STATUS_BUFFS } from '../infliction/forcedSpellStatus';
-import { PHYSICAL_INFLICTION_BUFFS, PHYSICAL_NO_GUARD_BUFF } from '../status/physicalInfliction';
 import type { EventBuffInstance } from '../events/combatAbilityEvent';
 import {
   abilityEventSourceId,
@@ -33,35 +57,24 @@ import {
   type AbilityPhysicalInflictionPayload,
 } from '../events/combatAbilityEvent';
 import { CHARACTER_INFLICTION_BUFFS } from '../infliction/characterInfliction';
-import { NATIVE_ELEMENT_VALUES } from '../infliction/elementalInfliction';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
-import type { CombatOperationHostState } from '../state/actionState';
 import type { RuntimeTargetContextState } from '../state/abilityState';
 import type {
   ActionValueCalculation,
   ArtsIntensityFactor,
   EnemyPartTransferInfo,
+  BuffFinishReason,
+  BuffReference,
+  CombatSkillCastInfo,
 } from '../state/foundationState';
 import type { BuffContainerState, BuffInstanceState } from '../state/instanceState';
 import type { BindRestoredSkillAffixObjectReference } from './buffLifecycleSequenceRuntime';
-import type { CombatBuffAddOptions } from './combatBuffs';
+import type { CombatBuffAddOptions, BuffApplicationHandle } from './combatBuffs';
 /**
  * 执行技能序列中面向施法者或敌方 Buff 容器的查询与结束操作。
  * 这里只暴露动作需要的最小端口；目标身份到具体容器的映射由战斗装配层决定。
  */
-import type { ActionBlackboardValue } from '../../../../packages/game-data-contract/src/primitives';
-import type {
-  ResolvedCombatOperationStep,
-  ResolvedCombatStepForKind,
-  ResolvedCombatStepParameters,
-  ResolvedSkillBuffDefinition,
-} from '../../compiler/combatProgram';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
-import type {
-  BuffApplicationSource,
-  BuffApplicationTarget,
-  CombatTarget,
-} from '../../game-data/operatorDefinition';
 import { compareCombatNumbers } from '../../math/combatNumbers.ts';
 import {
   resolveActionValueOperand,
@@ -70,16 +83,8 @@ import {
 } from '../actions/actionBlackboard';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import type {
-  BuffFinishReason,
-  BuffReference,
-  CombatSkillCastInfo,
-} from '../state/foundationState';
 import type { GameplayTag, GameplayTagQueryType } from '../tags/gameplayTags';
 import { buffReferenceKey } from './buffReference';
-import type { BuffApplicationHandle } from './combatBuffs';
-
-type RuntimeOperation = ResolvedCombatOperationStep;
 
 /** Buff 查询结果只暴露当前动作需要读取的数值黑板。 */
 export interface BuffQueryResult {
@@ -104,8 +109,6 @@ export interface BuffLifecycleOperationSource {
   readonly sourceActionId: string;
   /** 普通/叠层回调沿用 Buff 来源施法，点燃使用本次 IgniteAction 的施法身份。 */
   readonly skillCastInfo: CombatSkillCastInfo | null;
-  /** 同一 Buff 生命周期内全部序列共用的可复制操作关系。 */
-  readonly operations?: CombatOperationHostState;
 }
 
 /** 技能动作对目标 Buff 容器使用的最小稳定端口。 */
@@ -225,12 +228,6 @@ export interface BuffOperationTarget {
   ): number;
   matchesEntityTags(
     tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-  ): boolean;
-  matchesTags?(
-    ownedTags: readonly GameplayTag[],
-    requiredTags: readonly GameplayTag[],
     type: GameplayTagQueryType,
     exact?: boolean,
   ): boolean;
@@ -372,7 +369,8 @@ export interface BuffOperationDependencies {
   readonly resolveBuffDefinition?: (buffId: string) => ResolvedSkillBuffDefinition | undefined;
   readonly onPhysicalInflictionApplied?: (event: AbilityPhysicalInflictionPayload) => void;
   readonly onBeforeOutputPhysicalInfliction?: (event: AbilityPhysicalInflictionPayload) => void;
-  readonly delegate: CombatOperationExecutor;
+  readonly targetTypes?: ConditionHandler<'targets'>;
+  readonly knockDown?: CombatEffectHandlers['knockDown'];
   readonly readProcessingSkillCastId?: (ownerId: string) => number | undefined;
 }
 
@@ -395,9 +393,7 @@ export interface AuraInfluenceOperations {
   finish(references: readonly BuffReference[]): void;
 }
 
-export class BuffOperationExecutor implements CombatOperationExecutor {
-  /** 只缓存当前执行器创建过的对象；是否活动以及实例身份以动作数据为准。 */
-  readonly #buffHandleBindings = new Map<string, BuffApplicationHandle>();
+export class BuffOperationExecutor {
   constructor(readonly dependencies: BuffOperationDependencies) {}
   readonly ownerTagQuery: NonNullable<CombatOperationExecutor['ownerTagQuery']> = context => {
     const owner = context.actionOwnerId;
@@ -420,9 +416,11 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       if (interaction?.parameters === parameters) return interaction.targets(context, opening);
       if (this.dependencies.queryTargets === undefined)
         throw new Error('Aura requires an action target query context');
-      return this.dependencies
-        .queryTargets(parameters.targets, context)
-        .filter(target => runtimeTargetEntityId(target) !== undefined);
+      const targets = this.dependencies.queryTargets(parameters.targets, context);
+      // 位置标记不接收 Buff。常规目标组只读，直接沿用查询结果。
+      return targets.some(target => target.kind === 'spatialPoint')
+        ? targets.filter(target => target.kind !== 'spatialPoint')
+        : targets;
     },
     apply: (parameters, target, context) => {
       const receiver = this.#resolveContextTarget(target);
@@ -434,10 +432,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
         const handle = receiver.applyScoped(
           this.#createBuffRequest(parameters, entry, context, source),
         );
-        if (handle !== null) {
-          references.push(handle.reference);
-          this.#buffHandleBindings.set(buffReferenceKey(handle.reference), handle);
-        }
+        if (handle !== null) references.push(handle.reference);
       }
       return references;
     },
@@ -566,12 +561,25 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
     }
   }
 
-  execute(step: RuntimeOperation, context?: CombatOperationContext): boolean {
+  #matchesPhysicalTarget(
+    condition: ConditionFor<'targets'>,
+    context: CombatOperationContext,
+  ): boolean {
+    if (!this.dependencies.targetTypes)
+      throw new Error('physical infliction requires target type queries');
+    return this.dependencies.targetTypes.evaluate(condition, context);
+  }
+
+  execute(
+    step: OperationFor<'buffs'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): boolean {
     if (step.kind === 'boneAttach') {
-      const state = context?.boneAttachState;
+      const state = requireOperationState(data, step.kind);
       const query = this.dependencies.queryTargets;
       const resolve = this.dependencies.resolveEventTarget;
-      if (!state || !context || !query || !resolve)
+      if (!context || !query || !resolve)
         throw new Error('bone attachment requires target queries and action state');
       if (state.targetId !== null) return true;
       // 原生挂接持有单个目标与挂点来源，缺少任一对象则不建立控制。
@@ -587,9 +595,9 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return true;
     }
     if (step.kind === 'disableNormalSkill') {
-      const state = context?.actionRegistrationState;
+      const state = requireOperationState(data, step.kind);
       const owner = context?.actionOwnerId;
-      if (!state || !owner || !this.dependencies.resolveEventTarget)
+      if (!owner || !this.dependencies.resolveEventTarget)
         throw new Error('normal-skill restriction requires owner and action state');
       const target = this.dependencies.resolveEventTarget(owner);
       if (!target.addEntityTags) throw new Error('normal-skill restriction requires entity tags');
@@ -740,8 +748,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return true;
     }
     if (step.kind === 'skillAffix') {
-      const state = context?.actionRegistrationState;
-      if (state === undefined) throw new Error('SkillAffix requires action data');
+      const state = requireOperationState(data, step.kind);
       if (state.registrationIds.length > 0) throw new Error('SkillAffix action is already active');
       if (context?.bindCurrentBuffSkillAffix === undefined || context.buffOwnerId === undefined)
         return false;
@@ -847,8 +854,10 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return true;
     }
     if (step.kind === 'applyPhysicalInfliction') {
-      if (step.parameters.type === 'knockDown')
-        return this.dependencies.delegate.execute(step, context);
+      if (step.parameters.type === 'knockDown') {
+        if (!this.dependencies.knockDown) throw new Error('knock-down handler is not configured');
+        return this.dependencies.knockDown.execute(step, context);
+      }
       if (context === undefined || this.dependencies.queryTargets === undefined)
         throw new Error('physical infliction requires an action target query context');
       const source = firstRuntimeEntityTarget(
@@ -864,7 +873,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
           if (step.parameters.type !== 'airborne' && normalized.kind !== 'enemy') {
             if (
               normalized.kind !== 'abilityEntity' ||
-              !this.dependencies.delegate.evaluate(
+              !this.#matchesPhysicalTarget(
                 {
                   kind: 'targetObjectTypeMatch',
                   target: { kind: 'inputTarget' },
@@ -912,11 +921,11 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       // CreateBuffAction.FillSkillCastInfo 读取动作环境，事件来源只供事件条件读取。
       if (!Number.isFinite(count)) throw new RangeError('applyBuff count must be finite');
       // CreateBuffAction 每次实际施加都读 ID 和参数；前一个子 Buff 启动后可以改变后续读取值。
-      const actionBuffs = finishByAction ? this.#requireActionBuffState(context) : undefined;
+      const actionBuffs = finishByAction ? requireOperationState(data, step.kind) : undefined;
       if (actionBuffs?.active) {
         throw new Error('action-duration applyBuff step is already active');
       }
-      const scoped: BuffApplicationHandle[] = [];
+      const scoped: BuffReference[] | undefined = finishByAction ? [] : undefined;
       // 原生用从 0 开始的整数计数器与 float 次数比较，正小数因此会多执行一次。
       for (const receiver of receivers) {
         // 前一个接收者的同步回调可能回收后一个实体，不能提前解析整组容器。
@@ -941,10 +950,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
             if (finishByAction || asChildBuff || attachToSkill) {
               const handle = target.applyScoped!(request);
               if (handle !== null) {
-                if (finishByAction) {
-                  scoped.push(handle);
-                  this.#buffHandleBindings.set(buffReferenceKey(handle.reference), handle);
-                }
+                scoped?.push(handle.reference);
                 if (asChildBuff) addOwnerChild!(handle);
                 if (attachToSkill) {
                   // 原生派生钩子只对创建成功的实例读取 CastSkillContext。
@@ -962,12 +968,9 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
           }
         }
       }
-      if (actionBuffs !== undefined) {
-        actionBuffs.references.splice(
-          0,
-          actionBuffs.references.length,
-          ...scoped.map(handle => handle.reference),
-        );
+      if (actionBuffs && scoped) {
+        actionBuffs.references.length = 0;
+        for (const reference of scoped) actionBuffs.references.push(reference);
         actionBuffs.active = true;
       }
       return true;
@@ -1369,7 +1372,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
     }
 
     if (step.kind === 'holdBuffsById') {
-      const actionBuffs = this.#requireActionBuffState(context);
+      const actionBuffs = requireOperationState(data, step.kind);
       if (actionBuffs.active) {
         throw new Error('holdBuffsById step is already active');
       }
@@ -1384,30 +1387,23 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return true;
     }
 
-    if (step.kind === 'inheritBuffById') {
-      const actionBuffs = this.#requireActionBuffState(context);
-      if (actionBuffs.active) {
-        throw new Error('inheritBuffById step is already active');
-      }
-      const target = this.dependencies.resolveTarget(step.parameters.target);
-      if (target.findFirstHandleByIds === undefined) {
-        throw new Error(`Buff target '${target.ownerId}' cannot expose stable instance handles`);
-      }
-      const handle = target.findFirstHandleByIds([step.parameters.buffId]);
-      actionBuffs.active = true;
-      if (handle === undefined) return true;
-      if (context?.detachBuffFromCurrentSkill === undefined) {
-        throw new Error('inheritBuffById requires a current-skill detachment port');
-      }
-      context.detachBuffFromCurrentSkill(handle);
-      actionBuffs.references.push(handle.reference);
-      this.#buffHandleBindings.set(buffReferenceKey(handle.reference), handle);
-      return true;
+    const actionBuffs = requireOperationState(data, step.kind);
+    if (actionBuffs.active) {
+      throw new Error('inheritBuffById step is already active');
     }
-
-    return context === undefined
-      ? this.dependencies.delegate.execute(step)
-      : this.dependencies.delegate.execute(step, context);
+    const target = this.dependencies.resolveTarget(step.parameters.target);
+    if (target.findFirstHandleByIds === undefined) {
+      throw new Error(`Buff target '${target.ownerId}' cannot expose stable instance handles`);
+    }
+    const handle = target.findFirstHandleByIds([step.parameters.buffId]);
+    actionBuffs.active = true;
+    if (handle === undefined) return true;
+    if (context?.detachBuffFromCurrentSkill === undefined) {
+      throw new Error('inheritBuffById requires a current-skill detachment port');
+    }
+    context.detachBuffFromCurrentSkill(handle);
+    actionBuffs.references.push(handle.reference);
+    return true;
   }
 
   #resolveCreationSource(
@@ -1481,10 +1477,13 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
     return resolve(context.currentTarget);
   }
 
-  end(step: RuntimeOperation, context?: CombatOperationContext): void {
+  end(
+    step: OperationFor<'buffs'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): void {
     if (step.kind === 'boneAttach') {
-      const state = context?.boneAttachState;
-      if (!state) throw new Error('bone attachment requires action state');
+      const state = requireOperationState(data, step.kind);
       if (state.targetId === null) return;
       const target = this.dependencies.resolveEventTarget?.(state.targetId);
       if (!target?.removeEntityTags) throw new Error('bone attachment requires entity tags');
@@ -1493,9 +1492,9 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return;
     }
     if (step.kind === 'disableNormalSkill') {
-      const state = context?.actionRegistrationState;
+      const state = requireOperationState(data, step.kind);
       const owner = context?.actionOwnerId;
-      if (!state || !owner || !this.dependencies.resolveEventTarget)
+      if (!owner || !this.dependencies.resolveEventTarget)
         throw new Error('normal-skill restriction requires owner and action state');
       const target = this.dependencies.resolveEventTarget(owner);
       if (!target.removeEntityTags)
@@ -1510,8 +1509,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return;
     }
     if (step.kind === 'skillAffix') {
-      const state = context?.actionRegistrationState;
-      if (state === undefined) throw new Error('SkillAffix requires action data');
+      const state = requireOperationState(data, step.kind);
       if (state.registrationIds.length > 0) {
         if (context?.finishCurrentBuffSkillAffix === undefined)
           throw new Error('SkillAffix requires a current Buff finish port');
@@ -1521,7 +1519,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return;
     }
     if (step.kind === 'holdBuffsById') {
-      const actionBuffs = this.#requireActionBuffState(context);
+      const actionBuffs = requireOperationState(data, step.kind);
       const target = this.dependencies.resolveTarget(step.parameters.target);
       if (target.releaseHeld === undefined) {
         throw new Error(`Buff target '${target.ownerId}' cannot release a restored hold`);
@@ -1532,14 +1530,13 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return;
     }
     if (step.kind === 'inheritBuffById') {
-      const actionBuffs = this.#requireActionBuffState(context);
+      const actionBuffs = requireOperationState(data, step.kind);
       const reference = actionBuffs.references[0];
       actionBuffs.references.length = 0;
       actionBuffs.active = false;
-      if (reference === undefined) return;
+      if (reference === undefined || !step.parameters.finishByAction) return;
       const handle = this.#resolveActionBuff(reference);
       if (handle === undefined) return;
-      if (!step.parameters.finishByAction) return;
       const hasNextSkill = context?.pendingNextSkillId !== undefined;
       const inherited =
         hasNextSkill && step.parameters.inheritToNextSkillIds.includes(context.pendingNextSkillId!);
@@ -1557,7 +1554,7 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       return;
     }
     if (step.kind === 'applyBuff' && step.parameters.finishByAction === true) {
-      const actionBuffs = this.#requireActionBuffState(context);
+      const actionBuffs = requireOperationState(data, step.kind);
       const handles = actionBuffs.references.flatMap(reference => {
         const handle = this.#resolveActionBuff(reference);
         return handle === undefined ? [] : [handle];
@@ -1583,7 +1580,6 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       actionBuffs.active = false;
       return;
     }
-    this.dependencies.delegate.end?.(step, context);
   }
 
   #createBuffRequest(
@@ -1796,37 +1792,20 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
       ...(iconDurationSourceTargetId === undefined ? {} : { iconDurationSourceTargetId }),
     };
   }
-  #requireActionBuffState(context: CombatOperationContext | undefined) {
-    const state = context?.actionBuffReferencesState;
-    if (state === undefined) throw new Error('action-owned Buff operation requires action data');
-    return state;
-  }
 
   #resolveActionBuff(reference: BuffReference): BuffApplicationHandle | undefined {
-    const key = buffReferenceKey(reference);
     const resolve = this.dependencies.resolveBuffReference;
-    if (resolve !== undefined) {
-      this.#buffHandleBindings.delete(key);
-      const bound = resolve(reference);
-      return bound?.isRecycled === true || bound?.isFinished === true ? undefined : bound;
+    if (!resolve) {
+      throw new Error(
+        `action-owned Buff '${buffReferenceKey(reference)}' cannot be rebound in the current branch`,
+      );
     }
-    const cached = this.#buffHandleBindings.get(key);
-    if (cached !== undefined) {
-      this.#buffHandleBindings.delete(key);
-      return cached.isRecycled || cached.isFinished === true ? undefined : cached;
-    }
-    const target = this.dependencies.resolveEventTarget?.(reference.ownerId);
-    if (target?.resolveHandle === undefined) {
-      throw new Error(`action-owned Buff '${key}' cannot be rebound in the current branch`);
-    }
-    // 动作仍未结束时，Buff 可以先消费并回收。容器明确返回空引用时无需再次结束或继承。
-    const rebound = target.resolveHandle(reference);
-    return rebound?.isFinished === true ? undefined : rebound;
+    // Buff 可以先于动作被消费。只从当前分支的容器取回仍活动的实例。
+    const handle = resolve(reference);
+    return handle?.isRecycled || handle?.isFinished ? undefined : handle;
   }
 
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    if (condition.kind === 'checkActionResult')
-      throw new Error('checkActionResult must be evaluated by its action graph invocation');
+  evaluate(condition: ConditionFor<'buffs'>, context?: CombatOperationContext): boolean {
     if (
       condition.kind === 'buffStackCompare' ||
       condition.kind === 'buffTagIdCountCompare' ||
@@ -1907,27 +1886,22 @@ export class BuffOperationExecutor implements CombatOperationExecutor {
         condition.operator,
       );
     }
-    if (condition.kind === 'buffBlackboardValueCompare') {
-      if (context === undefined) {
-        throw new Error('buffBlackboardValueCompare requires a combat operation context');
-      }
-      const target = this.#resolveSingleTarget(condition.target, context);
-      const buff =
-        condition.query.kind === 'tag'
-          ? target.findFirstByTags(condition.query.buffTags, condition.query.tagQueryType)
-          : target.findFirstByIds(condition.query.buffIds);
-      if (buff === undefined) return false;
-      const value = buff.blackboard.getNumber(condition.desiredKey) ?? 0;
-      context.blackboard.assignDynamic(condition.outputKey, value);
-      return compareCombatNumbers(
-        value,
-        resolveActionValueOperand(condition.value, context.blackboard),
-        condition.operator,
-      );
+    if (context === undefined) {
+      throw new Error('buffBlackboardValueCompare requires a combat operation context');
     }
-    return context === undefined
-      ? this.dependencies.delegate.evaluate(condition)
-      : this.dependencies.delegate.evaluate(condition, context);
+    const target = this.#resolveSingleTarget(condition.target, context);
+    const buff =
+      condition.query.kind === 'tag'
+        ? target.findFirstByTags(condition.query.buffTags, condition.query.tagQueryType)
+        : target.findFirstByIds(condition.query.buffIds);
+    if (buff === undefined) return false;
+    const value = buff.blackboard.getNumber(condition.desiredKey) ?? 0;
+    context.blackboard.assignDynamic(condition.outputKey, value);
+    return compareCombatNumbers(
+      value,
+      resolveActionValueOperand(condition.value, context.blackboard),
+      condition.operator,
+    );
   }
 
   #resolveSingleTarget(

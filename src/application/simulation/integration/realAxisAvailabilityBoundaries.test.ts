@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { TrackDocument } from '../../../core/project/schema';
@@ -36,26 +37,44 @@ it('洛茜连携三提前消费火附着后，公共事件打开卡蜜拉连携�
   expect(scenario).toEqual(before);
 });
 
+it('连携治疗给队友加攻后，已有的灼热伤害仍使用卡缪的面板', async () => {
+  const scenario = createEmptyScenario('burn-owner', '跨干员 Buff 来源');
+  scenario.tracks[0] = track('perlica', 'chr_0004_pelica_normal_skill', 'battleSkill', 0);
+  const camille = track('camille', 'chr_0033_camille_normal_skill', 'battleSkill', 80);
+  camille.operator!.talentStates = { 0: 2, 1: 2 };
+  const combo = track('camille', 'chr_0033_camille_combo_skill', 'comboSkill', 115);
+  camille.skillCasts.push({ ...combo.skillCasts[0]!, id: 'camille:combo' });
+  scenario.tracks[1] = camille;
+
+  const { receiptEntries } = await createEditorSimulationService().simulate(scenario, 200);
+  const shared = receiptEntries.find(
+    entry =>
+      entry.event === 'BuffApplied' &&
+      entry.data?.buffId === 'buff_chr_0033_camille_talent1_atkup' &&
+      entry.targetId === 'perlica',
+  );
+  expect(shared).toBeDefined();
+  const ticks = receiptEntries.filter(
+    entry =>
+      entry.event === 'DamageApplied' &&
+      entry.sourceId === 'camille' &&
+      entry.data?.sourceActionId === 'buff_common_fire_pulse_triggered',
+  );
+  const base = ticks[0]?.data?.attackDetailOperatorBase;
+  expect(base).toBeTypeOf('number');
+  expect(ticks[0]!.sequence).toBeLessThan(shared!.sequence);
+  expect(ticks.find(tick => tick.sequence > shared!.sequence)?.data?.attackDetailOperatorBase).toBe(
+    base,
+  );
+});
+
 function track(
   slug: string,
   skillKey: string,
   skillGroupKey: string,
   frame: number,
 ): TrackDocument {
-  return {
-    id: slug,
-    operator: {
-      operatorSlug: slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  return createTestTrack(slug, slug, {
     skillCasts: [
       {
         id: `${slug}:cast`,
@@ -63,7 +82,7 @@ function track(
         placement: { startFrame: frame },
       },
     ],
-  };
+  });
 }
 
 it.each([

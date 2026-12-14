@@ -85,11 +85,12 @@ describe('Switch 原生选择和生命周期', () => {
     expect(
       f.runtime
         .createSequence(compileGraphEntry('switch-duplicate', 'select', nodes))
-        .executeInstant({}),
+        .executeInstant(),
     ).toBe(true);
     expect(f.execute).toHaveBeenCalledOnce();
     expect(f.execute).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'triggerCustomAbilityEvent', key: '1' }),
+      expect.anything(),
       expect.anything(),
     );
   });
@@ -107,7 +108,7 @@ describe('Switch 原生选择和生命周期', () => {
     expect(
       f.runtime
         .createSequence(compileGraphEntry('switch-float32', 'select', nodes))
-        .executeInstant({}),
+        .executeInstant(),
     ).toBe(expected);
     expect(f.execute).toHaveBeenCalledTimes(expected ? 1 : 0);
   });
@@ -121,11 +122,11 @@ describe('Switch 原生选择和生命周期', () => {
       { kind: 'valueNode', nodeId: 'second' },
     ]);
     const sequence = f.runtime.createSequence(compileGraphEntry('switch-reads', 'select', nodes));
-    sequence.executeInstant({});
+    sequence.executeInstant();
     expect(reads.mock.calls.map(([key]) => key)).toEqual(['choice', 'first', 'second']);
     reads.mockClear();
     blackboard.assignDynamic('choice', 2);
-    sequence.executeInstant({});
+    sequence.executeInstant();
     expect(reads.mock.calls.map(([key]) => key)).toEqual(['choice', 'first']);
     expect(f.execute.mock.calls.map(([step]) => step.key)).toEqual(['1', '0']);
     expect(() =>
@@ -137,7 +138,7 @@ describe('Switch 原生选择和生命周期', () => {
             selectNodes({ kind: 'valueNode', nodeId: 'absent' }, []),
           ),
         )
-        .executeInstant({}),
+        .executeInstant(),
     ).toThrow('absent');
     expect(() =>
       f.runtime
@@ -148,7 +149,7 @@ describe('Switch 原生选择和生命周期', () => {
             selectNodes(constant(1), [{ kind: 'valueNode', nodeId: 'absent' }]),
           ),
         )
-        .executeInstant({}),
+        .executeInstant(),
     ).toThrow('absent');
   });
 
@@ -163,7 +164,7 @@ describe('Switch 原生选择和生命周期', () => {
     const sequence = f.runtime.createSequence(
       compileGraphEntry(`switch-always-next-${alwaysNext}`, 'select', nodes),
     );
-    expect(sequence.executeInstant({})).toBe(alwaysNext);
+    expect(sequence.executeInstant()).toBe(alwaysNext);
     expect(f.execute.mock.calls.map(([step]) => step.key)).toEqual(
       alwaysNext ? ['fail', 'outer'] : ['fail'],
     );
@@ -174,7 +175,7 @@ describe('Switch 原生选择和生命周期', () => {
     expect(
       f.runtime
         .createSequence(compileGraphEntry(`switch-empty-${alwaysNext}`, 'select', empty))
-        .executeInstant({}),
+        .executeInstant(),
     ).toBe(alwaysNext);
     expect(f.execute).toHaveBeenCalledTimes(alwaysNext ? 1 : 0);
   });
@@ -209,15 +210,15 @@ describe('Switch 原生选择和生命周期', () => {
     const sequence = f.runtime.createSequence(
       compileGraphEntry('switch-reset-prepare', 'select', nodes),
     );
-    sequence.reset({});
+    sequence.reset();
     expect(f.prepare.mock.calls.map(([step]) => step.key)).toEqual(['0', 'true', 'false']);
-    sequence.tryExecute({});
-    sequence.end({});
+    sequence.tryExecute();
+    sequence.end();
     expect(f.end.mock.calls.map(([step]) => step.key)).toEqual(['0']);
-    sequence.reset({});
+    sequence.reset();
     f.runtime.context.blackboard.assignDynamic('choice', 1);
-    sequence.tryExecute({});
-    sequence.end({});
+    sequence.tryExecute();
+    sequence.end();
     expect(f.execute.mock.calls.map(([step]) => step.key)).toEqual(['0', 'false']);
     expect(f.end.mock.calls.map(([step]) => step.key)).toEqual(['0', 'false']);
   });
@@ -249,16 +250,16 @@ describe('Switch 原生选择和生命周期', () => {
       'option-1': { action: effect('1'), next: null },
     };
     const sequence = f.runtime.createSequence(compileGraphEntry('switch-tick', 'select', nodes));
-    sequence.tryExecute({});
-    sequence.tick(1 / 60, {});
-    sequence.tick(1 / 60, {});
+    sequence.tryExecute();
+    sequence.tick(1 / 60);
+    sequence.tick(1 / 60);
     expect(f.execute.mock.calls.map(([step]) => step.key)).toEqual(['0', '0']);
-    sequence.end({});
-    sequence.reset({});
+    sequence.end();
+    sequence.reset();
     blackboard.assignDynamic('choice', 9);
-    sequence.tryExecute({});
-    sequence.tick(1 / 60, {});
-    sequence.tick(1 / 60, {});
+    sequence.tryExecute();
+    sequence.tick(1 / 60);
+    sequence.tick(1 / 60);
     expect(f.execute).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { createServer } from 'vite';
-import type { EndaxisProjectDocument } from '../../src/core/project/schema.ts';
+import { withProjectSimulation } from '../withProjectSimulation.ts';
 
 /** 离线基线：读取完整项目，复用正式模拟入口，不修改原文件或已有落点。 */
 const input = process.argv[2];
@@ -12,26 +11,7 @@ if (!input)
   throw new Error(
     '用法：node --experimental-strip-types tools/performance/benchmark-real-timelines.ts <project.json>',
   );
-const server = await createServer({
-  configFile: false,
-  root: process.cwd(),
-  logLevel: 'error',
-  server: { middlewareMode: true, watch: null, hmr: false },
-  optimizeDeps: { noDiscovery: true },
-});
-try {
-  const { parseProjectDocument } = await server.ssrLoadModule('/src/core/project/serialization.ts');
-  const parsed = parseProjectDocument(readFileSync(resolve(input), 'utf8'));
-  if (!parsed.ok) throw new Error(JSON.stringify(parsed));
-  const project: EndaxisProjectDocument = parsed.value;
-  const { createProjectGameDataRepository } = await server.ssrLoadModule(
-    '/src/data/projectGameDataRepository.ts',
-  );
-  const { createEditorSimulationService } = await server.ssrLoadModule(
-    '/src/application/simulation/editorSimulationService.ts',
-  );
-  const repository = await createProjectGameDataRepository(project);
-  const service = createEditorSimulationService(repository);
+await withProjectSimulation(readFileSync(resolve(input), 'utf8'), async (project, service) => {
   let timing: unknown;
   service.subscribePerformance((sample: unknown) => {
     timing = sample;
@@ -70,6 +50,4 @@ try {
       }),
     );
   }
-} finally {
-  await server.close();
-}
+});

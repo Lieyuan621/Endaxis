@@ -11,11 +11,7 @@ import type { SkillRuntimeState } from '../../state/abilityState';
 import type { CompiledSkillProgram } from '../../../compiler/combatProgram';
 import type { CombatSkillProgramBinding } from '../../skills/combatSkillPrograms';
 import { CombatSkillPrograms, combatSkillProgramKey } from '../../skills/combatSkillPrograms';
-import { hasActiveCombatOperationState } from '../../actions/combatOperationHostInspection';
-import {
-  prepareCombatBuffRestore,
-  type PreparedCombatBuffRestore,
-} from './combatRuntimeBuffRestorePreflight';
+import { validateCombatBuffRestore } from './combatRuntimeBuffRestorePreflight';
 
 export interface PreparedCombatSkillRestoreBinding {
   readonly program: CompiledSkillProgram;
@@ -28,7 +24,6 @@ export interface CombatRuntimeRestorePreparation {
   readonly programs: ReadonlyMap<string, CombatOperatorProgram>;
   readonly operators: ReadonlyMap<string, CombatOperatorState>;
   readonly skills: ReadonlyMap<string, readonly PreparedCombatSkillRestoreBinding[]>;
-  readonly buffs: PreparedCombatBuffRestore;
 }
 
 function requireExactKeys(
@@ -134,11 +129,6 @@ function validateOperatorState(program: CombatOperatorProgram, state: CombatOper
     if (condition.blackboard.entity !== state.blackboard) {
       throw new Error(
         `restored combo condition '${program.operatorId}:${key}' uses another entity blackboard`,
-      );
-    }
-    if (hasActiveCombatOperationState(condition.operations)) {
-      throw new Error(
-        `restored combo condition '${program.operatorId}:${key}' has unfinished instant operations`,
       );
     }
   }
@@ -353,13 +343,12 @@ export function prepareCombatRuntimeRestore(
     validateOperatorState(program, graph.operators.get(program.operatorId)!);
   }
   validateAbilityEntityBuffTopology(graph);
-  const buffs = prepareCombatBuffRestore(graph);
+  validateCombatBuffRestore(graph);
   const skills = prepareSkillBindings(programs, graph.operators, fixedSkillPrograms);
   return Object.freeze({
     graph,
     programs: programsById,
     operators: graph.operators,
     skills,
-    buffs,
   });
 }

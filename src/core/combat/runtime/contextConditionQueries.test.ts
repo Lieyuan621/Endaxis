@@ -6,30 +6,12 @@ import { TargetContextOperationExecutor } from '../abilities/targetContextOperat
 import { BuffOperationExecutor } from '../buffs/buffOperationExecutor';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
 import { CombatBuffContainer } from '../buffs/combatBuffs';
-import { GameplayTagRegistry } from '../tags/gameplayTags';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { validateSkillDefinition } from '../../game-data/validateSkillDefinition';
 
-const terminal = {
-  execute: () => false,
-  evaluate: () => {
-    throw new Error('unsupported');
-  },
-};
-
 it('目标查询重建执行器及恢复切面后继续使用已保存的空间点身份序列', () => {
   const state = { nextSpatialPointId: 1 };
-  const create = (host: typeof state) =>
-    new TargetContextOperationExecutor(
-      'owner',
-      terminal,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      host,
-    );
+  const create = (host: typeof state) => new TargetContextOperationExecutor('owner', {}, host);
   const context = { blackboard: new ActionBlackboard(), targetContext: new RuntimeTargetContext() };
   const action = {
     kind: 'createSpatialPointTargets',
@@ -51,11 +33,13 @@ describe('Context 条件查询', () => {
       actionSourceId: 'source',
     };
     context.targetContext.setSingle('trigger', { kind: 'operator', operatorId: 'source' });
-    const executor = new TargetContextOperationExecutor('owner', terminal, {
-      listOperatorIds: () => ['source'],
-      isOperatorControlled: id => id === 'source',
-      resolveVitals: () => {
-        throw new Error('identity queries must not read vitals');
+    const executor = new TargetContextOperationExecutor('owner', {
+      characterTeam: {
+        listOperatorIds: () => ['source'],
+        isOperatorControlled: id => id === 'source',
+        resolveVitals: () => {
+          throw new Error('identity queries must not read vitals');
+        },
       },
     });
     expect(
@@ -98,7 +82,7 @@ describe('Context 条件查询', () => {
 
   it('目标相等要求双向包含，空组只与空组相等', () => {
     const targetContext = new RuntimeTargetContext();
-    const executor = new TargetContextOperationExecutor('owner', terminal);
+    const executor = new TargetContextOperationExecutor('owner');
     const context = { blackboard: new ActionBlackboard(), targetContext, actionSourceId: 'source' };
     const condition = {
       kind: 'targetsEqual',
@@ -139,13 +123,9 @@ describe('Context 条件查询', () => {
     };
     context.targetContext.setSingle('trigger', target as RuntimeTargetRef);
     expect(
-      new TargetContextOperationExecutor(
-        'owner',
-        terminal,
-        undefined,
-        undefined,
-        () => 'abilityEntity',
-      ).evaluate(
+      new TargetContextOperationExecutor('owner', {
+        resolveAbilityEntityObjectType: () => 'abilityEntity',
+      }).evaluate(
         {
           kind: 'targetObjectTypeMatch',
           target: { kind: 'context' as const, key: 'trigger' },
@@ -156,7 +136,7 @@ describe('Context 条件查询', () => {
     ).toBe(expected);
   });
   it('对象类型检查是任一对象匹配；缺失/空组不凭木桩假设补敌人', () => {
-    const executor = new TargetContextOperationExecutor('owner', terminal);
+    const executor = new TargetContextOperationExecutor('owner');
     const context = {
       blackboard: new ActionBlackboard(),
       targetContext: new RuntimeTargetContext(),
@@ -178,11 +158,7 @@ describe('Context 条件查询', () => {
   it('ByTag 只读取首目标增强层数；空组不求值缺失阈值，非空组严格读取黑板', () => {
     const path = 'test/tag';
     const tag = path;
-    const buffs = new CombatBuffContainer(
-      'ally',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([path]),
-    );
+    const buffs = new CombatBuffContainer('ally', new CombatAttributeSet());
     for (let i = 0; i < 3; i++)
       buffs.add({ id: 'buff', stackingType: 'enhance', applyTags: [tag] }, 'owner');
     const resolve = vi.fn((id: string) => {
@@ -193,9 +169,8 @@ describe('Context 条件查询', () => {
       sourceId: 'owner',
       resolveTarget: () => buffs,
       resolveEventTarget: resolve,
-      delegate: terminal,
       queryTargets: (query, context) =>
-        new TargetContextOperationExecutor('owner', terminal).queryTargets(query, context),
+        new TargetContextOperationExecutor('owner').queryTargets(query, context),
     });
     const context = {
       blackboard: new ActionBlackboard(),
@@ -235,11 +210,7 @@ describe('Context 条件查询', () => {
     expect(executor.evaluate(condition, context)).toBe(true);
   });
   it('Advanced(Id) 复用同一 Buff 容器并按 ID 汇总首目标增强层数', () => {
-    const buffs = new CombatBuffContainer(
-      'ally',
-      new CombatAttributeSet(),
-      new GameplayTagRegistry([]),
-    );
+    const buffs = new CombatBuffContainer('ally', new CombatAttributeSet());
     buffs.add({ id: 'buff-a', stackingType: 'enhance', applyTags: [] }, 'owner');
     buffs.add({ id: 'buff-a', stackingType: 'enhance', applyTags: [] }, 'owner');
     buffs.add({ id: 'buff-b', stackingType: 'enhance', applyTags: [] }, 'owner');
@@ -250,9 +221,8 @@ describe('Context 条件查询', () => {
         expect(id).toBe('ally');
         return buffs;
       },
-      delegate: terminal,
       queryTargets: (query, context) =>
-        new TargetContextOperationExecutor('owner', terminal).queryTargets(query, context),
+        new TargetContextOperationExecutor('owner').queryTargets(query, context),
     });
     const context = {
       blackboard: new ActionBlackboard(),
@@ -316,7 +286,7 @@ it('复制Context保留重复目标及顺序，独立保存输出，空来源覆
     { kind: 'enemy', enemyId: 'enemy' },
     { kind: 'operator', operatorId: 'a' },
   ]);
-  const executor = new TargetContextOperationExecutor('a', terminal);
+  const executor = new TargetContextOperationExecutor('a');
   const action = {
     kind: 'copyContextTargets',
     parameters: { source: { kind: 'context', key: 'source' }, saveToContextKey: 'copy' },
@@ -332,19 +302,11 @@ it('复制Context保留重复目标及顺序，独立保存输出，空来源覆
 });
 
 it('实体计数排除位置点、保留重复项，仅比较成功后写回已有变量', () => {
-  const executor = new TargetContextOperationExecutor(
-    'owner',
-    terminal,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
-      entityLifeState: () => 'alive',
-      mainTarget: () => undefined,
-      ownerSpawned: () => [],
-    },
-  );
+  const executor = new TargetContextOperationExecutor('owner', {
+    entityLifeState: () => 'alive',
+    mainTarget: () => undefined,
+    ownerSpawned: () => [],
+  });
   const targetContext = new RuntimeTargetContext();
   targetContext.set('targets', [
     { kind: 'enemy', enemyId: 'enemy' },

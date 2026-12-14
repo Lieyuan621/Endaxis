@@ -31,11 +31,7 @@ import type { EnemyDefinition } from '../core/game-data/enemyDefinition';
 import type { ConsumableDefinition } from '../core/game-data/consumableDefinition';
 import type { GlobalEffectDefinition } from '../core/game-data/globalEffectDefinition';
 
-export interface GameDataRepositoryInput {
-  /** 按需加载扩充同一仓库时保留已发布程序与编译目录。 */
-  readonly actionPrograms?: ActionGraphDefinitionRepository;
-  readonly revision: string;
-  readonly commonDefinitionSources?: readonly CommonDefinitionSource[];
+interface LoadoutCatalogInput {
   readonly operators?: readonly OperatorDefinition[];
   readonly weapons?: readonly WeaponDefinition[];
   /** 旧项目展示 slug 到当前原生武器身份的兼容映射。 */
@@ -46,6 +42,13 @@ export interface GameDataRepositoryInput {
   readonly gearSets?: readonly GearSetDefinition[];
   /** 原生套装 ID 与旧项目 slug 并存期间的身份兼容映射。 */
   readonly gearSetAliases?: Readonly<Record<string, string>>;
+}
+
+export interface GameDataRepositoryInput extends LoadoutCatalogInput {
+  /** 按需加载扩充同一仓库时保留已发布程序与编译目录。 */
+  readonly actionPrograms?: ActionGraphDefinitionRepository;
+  readonly revision: string;
+  readonly commonDefinitionSources?: readonly CommonDefinitionSource[];
   readonly enemyStages?: readonly EnemyStageDefinition[];
   readonly enemies?: readonly EnemyDefinition[];
   readonly mechanics?: readonly MechanicDefinitionRef[];
@@ -148,33 +151,24 @@ function indexSlugAliases<T extends { readonly slug: string }>(
   return indexed;
 }
 
-/** 创建查询结果封闭的数据仓库；后续修改输入数组不会改变已经创建的查询结果。 */
-export function createGameDataRepository(
-  input: GameDataRepositoryInput,
-): GameDataRepository & GameDataBrowser {
-  if (input.revision.length === 0) throw new Error('game data revision must not be empty');
+/** 扩充构筑目录时保持公共定义、敌人与已编译动作不变。 */
+export function createLoadoutCatalog(input: LoadoutCatalogInput) {
   const operatorList = Object.freeze([...(input.operators ?? [])]);
-  const common = collectCommonDefinitions(input.commonDefinitionSources ?? []);
   const weaponList = Object.freeze([...(input.weapons ?? [])]);
   const gearList = Object.freeze([...(input.gears ?? [])]);
   const gearSetList = Object.freeze([...(input.gearSets ?? [])]);
   for (const [kind, definitions] of [
     ['operator', operatorList],
     ['weapon', weaponList],
-    ['gear', gearList],
     ['gear set', gearSetList],
   ] as const) {
     for (const definition of definitions) {
-      if (kind !== 'gear') {
-        validateActionGraphOwner(
-          definition as typeof definition & { actionGraph?: ActionGraphDefinition },
-          `${kind} '${definition.slug}'`,
-        );
-      }
+      validateActionGraphOwner(
+        definition as typeof definition & { actionGraph?: ActionGraphDefinition },
+        `${kind} '${definition.slug}'`,
+      );
     }
   }
-  const enemyStages = indexDefinitions(input.enemyStages ?? [], value => value.id, 'enemy stage');
-  const enemyList = Object.freeze([...(input.enemies ?? [])]);
   const operators = indexDefinitions(operatorList, value => value.slug, 'operator');
   const weapons = indexDefinitions(weaponList, value => value.slug, 'weapon');
   const weaponAliases = indexSlugAliases(input.weaponAliases, weapons, 'weapon');
@@ -182,6 +176,27 @@ export function createGameDataRepository(
   const gearSets = indexDefinitions(gearSetList, value => value.slug, 'gear set');
   const gearAliases = indexSlugAliases(input.gearAliases, gears, 'gear');
   const gearSetAliases = indexSlugAliases(input.gearSetAliases, gearSets, 'gear set');
+  return {
+    getOperators: () => operatorList,
+    getWeapons: () => weaponList,
+    getGears: () => gearList,
+    getGearSets: () => gearSetList,
+    getOperator: (slug: string) => operators.get(slug) ?? null,
+    getWeapon: (slug: string) => weapons.get(slug) ?? weaponAliases.get(slug) ?? null,
+    getGear: (slug: string) => gears.get(slug) ?? gearAliases.get(slug) ?? null,
+    getGearSet: (slug: string) => gearSets.get(slug) ?? gearSetAliases.get(slug) ?? null,
+  };
+}
+
+/** 创建查询结果封闭的数据仓库；后续修改输入数组不会改变已经创建的查询结果。 */
+export function createGameDataRepository(
+  input: GameDataRepositoryInput,
+): GameDataRepository & GameDataBrowser {
+  if (input.revision.length === 0) throw new Error('game data revision must not be empty');
+  const loadout = createLoadoutCatalog(input);
+  const common = collectCommonDefinitions(input.commonDefinitionSources ?? []);
+  const enemyStages = indexDefinitions(input.enemyStages ?? [], value => value.id, 'enemy stage');
+  const enemyList = Object.freeze([...(input.enemies ?? [])]);
   const enemies = indexDefinitions(enemyList, value => value.id, 'enemy');
   const mechanics = indexDefinitions(input.mechanics ?? [], value => value.id, 'mechanic');
   const consumableList = Object.freeze([...(input.consumables ?? [])]);
@@ -197,21 +212,14 @@ export function createGameDataRepository(
 
   return Object.freeze({
     revision: input.revision,
+    ...loadout,
     actionPrograms: input.actionPrograms ?? new ActionGraphDefinitionRepository(),
     getCommonDefinitionSources: () => common.sources,
     getCommonBuffSource: (id: string) => common.buffOwners.get(id) ?? null,
     getCommonAbilityEntitySource: (id: string) => common.entityOwners.get(id) ?? null,
     getCommonBuffDefinitions: () => common.buffDefinitions,
     getCommonAbilityEntityDefinitions: () => common.abilityEntityDefinitions,
-    getOperators: () => operatorList,
-    getWeapons: () => weaponList,
-    getGears: () => gearList,
-    getGearSets: () => gearSetList,
     getEnemies: () => enemyList,
-    getOperator: (slug: string) => operators.get(slug) ?? null,
-    getWeapon: (slug: string) => weapons.get(slug) ?? weaponAliases.get(slug) ?? null,
-    getGear: (slug: string) => gears.get(slug) ?? gearAliases.get(slug) ?? null,
-    getGearSet: (slug: string) => gearSets.get(slug) ?? gearSetAliases.get(slug) ?? null,
     getEnemyStage: (id: string) => enemyStages.get(id) ?? null,
     getEnemy: (id: string) => enemies.get(id) ?? null,
     getMechanic: (id: string) => mechanics.get(id) ?? null,

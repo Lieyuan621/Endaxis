@@ -65,29 +65,53 @@ export function isPartyHitBoxTargetGroup(
   );
 }
 
-export function isPlainOwnerTarget(target: TargetReferenceSource): boolean {
+function hasNoTargetPostProcessing(target: TargetReferenceSource): boolean {
   return (
-    target.targetSource === 'Owner' &&
-    target.targetGroupKey === '' &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
-    target.finderType === null &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
-    target.validatorTypes.length === 0 &&
     target.postProcessorTypes.length === 0 &&
     target.priorityFilters.length === 0 &&
     target.shuffleTargets.length === 0 &&
     target.distanceValidators.length === 0 &&
     target.finderSpawnedObjectType === null &&
     target.validatorTagQueries.length === 0
+  );
+}
+
+export function hasNoTargetFilters(target: TargetReferenceSource): boolean {
+  return target.validatorTypes.length === 0 && hasNoTargetPostProcessing(target);
+}
+
+/** 只判断候选集合是否会重新搜索或筛选。目标身份、方向和中心由调用方核对。 */
+export function hasNoTargetSelection(target: TargetReferenceSource): boolean {
+  return target.finderType === null && hasNoTargetFilters(target);
+}
+
+function hasDefaultTargetPlacement(target: TargetReferenceSource): boolean {
+  return (
+    target.selectorOwner === 'ActionOwner' &&
+    target.ownerContextKey === '' &&
+    target.centerContextKey === '' &&
+    !target.centerToGround &&
+    target.target === 'ActionSource' &&
+    target.targetContextKey === '' &&
+    !target.enableAdvancedDirection &&
+    target.selectorDirection === 'SourceForward' &&
+    target.finderShape === null &&
+    target.finderOwnerPartsQuery === null
+  );
+}
+
+export function isPlainTargetReference(
+  target: TargetReferenceSource | null,
+  targetSource: string,
+  targetGroupKey = '',
+): boolean {
+  return (
+    target !== null &&
+    target.targetSource === targetSource &&
+    target.targetGroupKey === targetGroupKey &&
+    target.centerType === 'ActionSource' &&
+    hasDefaultTargetPlacement(target) &&
+    hasNoTargetSelection(target)
   );
 }
 
@@ -484,32 +508,25 @@ export function isSingleRemainingEnemyTargetGroup(write: TargetGroupActionSource
   );
 }
 
-/** 固定小队模型中严格折叠已证明的“全队成员排除动作 owner”即时搜索。 */
-export function isPartyExceptOwnerInstantSearch(
-  target: BuffApplicationActionSource['target'],
-): boolean {
+function isPartyFinder(target: TargetReferenceSource): boolean {
   return (
     target.targetSource === 'InstantSearch' &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
     target.finderType === 'CharacterTeamFinder' &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
+    target.centerType === 'ActionSource' &&
+    hasDefaultTargetPlacement(target) &&
+    hasNoTargetPostProcessing(target)
+  );
+}
+
+export function isPartyInstantSearch(target: TargetReferenceSource): boolean {
+  return isPartyFinder(target) && target.validatorTypes.length === 0;
+}
+
+export function isPartyExceptOwnerInstantSearch(target: TargetReferenceSource): boolean {
+  return (
+    isPartyFinder(target) &&
     target.validatorTypes.length === 1 &&
-    target.validatorTypes[0] === 'ExcludeOwnerValidator' &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
+    target.validatorTypes[0] === 'ExcludeOwnerValidator'
   );
 }
 
@@ -534,25 +551,10 @@ export function isUniqueEnemyMainTargetInstantSearch(
   return (
     target.targetSource === 'InstantSearch' &&
     target.targetGroupKey === '' &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
     (target.centerType === 'ActionSource' || target.centerType === 'ActionOwner') &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
     target.finderType === 'MainTargetFinder' &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
+    hasDefaultTargetPlacement(target) &&
+    hasNoTargetFilters(target)
   );
 }
 
@@ -570,39 +572,7 @@ export function isUniqueEnemyHitBoxInstantSearch(
     target.finderFactionTarget === 'Anti' &&
     target.finderTargetObjectType === 'Normal' &&
     target.finderCheckAlive === true &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
-  );
-}
-
-/** 固定小队模型中严格折叠无筛选的即时全队搜索。 */
-export function isPartyInstantSearch(target: BuffApplicationActionSource['target']): boolean {
-  return (
-    target.targetSource === 'InstantSearch' &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
-    target.finderType === 'CharacterTeamFinder' &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
+    hasNoTargetFilters(target)
   );
 }
 

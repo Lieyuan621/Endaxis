@@ -29,6 +29,35 @@ export async function box(locator: Locator) {
   return bounds;
 }
 
+/** A real Chromium touch stream exercises scrolling, pointer capture and the finger-up hit test. */
+export async function touchDrag(
+  page: Page,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  holdMs = 400,
+) {
+  const client = await page.context().newCDPSession(page);
+  try {
+    await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+    if (holdMs > 0) await page.waitForTimeout(holdMs);
+    for (let step = 1; step <= 8; step++) {
+      await client.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          {
+            x: start.x + ((end.x - start.x) * step) / 8,
+            y: start.y + ((end.y - start.y) * step) / 8,
+          },
+        ],
+      });
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
+    await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await client.detach();
+  }
+}
+
 export function perlicaProject(skillGroupKey?: string, startFrame = 30) {
   const project = createEmptyProject({ createdWith: 'browser-test' });
   project.scenarios[0]!.battle.durationFrames = 900;

@@ -60,6 +60,9 @@ describe('openProject', () => {
 
   it('reports definition reference issues', () => {
     const project = createProject();
+    project.scenarios[0]!.globalConfig.effects = [
+      { effectId: 'project:globalEffect:missing', enabled: false },
+    ];
     project.scenarios[0]!.tracks[0] = {
       id: 'track:0',
       operator: null,
@@ -83,6 +86,10 @@ describe('openProject', () => {
         {
           path: '$.scenarios[0].tracks[0].weapon.weaponSlug',
           message: 'unknown weapon',
+        },
+        {
+          path: '$.scenarios[0].globalConfig.effects[0].effectId',
+          message: 'unknown global effect',
         },
       ],
     });

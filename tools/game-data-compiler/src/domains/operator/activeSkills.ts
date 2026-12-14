@@ -19,6 +19,7 @@ import {
 } from '../../source/primitives.ts';
 
 const ENTRY_REQUIRED_FIELDS = new Set(['skillType', 'levelSource', 'source']);
+const GROUP_FIELDS = new Set(['skillType', 'levelSource', 'sources']);
 const ENTRY_OPTIONAL_FIELDS = [
   'compile',
   'enhancementStateBuffId',
@@ -42,6 +43,7 @@ export type OperatorActiveSkillEntrySource = Readonly<
   readonly levelSource: SkillLevelSource;
   readonly sourcePath: string;
   readonly sourceFile: string;
+  readonly sourceFilePath: string;
   readonly projectionConfig: SourceRecord | null;
   readonly enhancementStateBuffId?: string;
   readonly timelineBlockFollowUpSkillId?: string;
@@ -60,21 +62,22 @@ export function parseOperatorActiveSkillEntries(
   value: unknown,
   sourcePath: string,
 ): OperatorActiveSkillEntrySource[] {
-  const entries = requireArray(value, sourcePath).map((raw, index) => {
+  const entries = requireArray(value, sourcePath).flatMap((raw, index) => {
     const path = `${sourcePath}[${index}]`;
     const row = requireRecord(raw, path);
+    const grouped = row.sources !== undefined;
     requireExactFields(
       row,
-      new Set([
-        ...ENTRY_REQUIRED_FIELDS,
-        ...ENTRY_OPTIONAL_FIELDS.filter(field => row[field] !== undefined),
-      ]),
+      grouped
+        ? GROUP_FIELDS
+        : new Set([
+            ...ENTRY_REQUIRED_FIELDS,
+            ...ENTRY_OPTIONAL_FIELDS.filter(field => row[field] !== undefined),
+          ]),
       path,
     );
-    const sourceFile = requireNonEmptyString(row.source, `${path}.source`);
-    if (!/^[A-Za-z0-9._-]+\.json$/.test(sourceFile)) {
-      throw new Error(`${path}.source: expected a safe JSON file name`);
-    }
+    const files = grouped ? requireArray(row.sources, `${path}.sources`) : [row.source];
+    if (!files.length) throw new Error(`${path}.sources: expected at least one skill file`);
     const skillTypeName = requireNonEmptyString(row.skillType, `${path}.skillType`);
     const skillType = OPERATOR_ACTIVE_SKILL_TYPES.find(type => type === skillTypeName);
     if (skillType === undefined) {
@@ -89,12 +92,9 @@ export function parseOperatorActiveSkillEntries(
         `${path}.levelSource: unsupported level source ${JSON.stringify(levelSourceName)}`,
       );
     }
-    return {
-      sourcePath: path,
-      key: sourceFile.slice(0, -'.json'.length),
+    const shared = {
       skillType,
       levelSource: levelSource satisfies SkillLevelSource,
-      sourceFile,
       ...(row.timelineBlockFollowUpSkillId === undefined
         ? {}
         : {
@@ -114,6 +114,19 @@ export function parseOperatorActiveSkillEntries(
             ),
           }),
     };
+    return files.map((file, part) => {
+      const filePath = grouped ? `${path}.sources[${part}]` : `${path}.source`;
+      const sourceFile = requireNonEmptyString(file, filePath);
+      if (!/^[A-Za-z0-9._-]+\.json$/.test(sourceFile))
+        throw new Error(`${filePath}: expected a safe JSON file name`);
+      return {
+        sourcePath: path,
+        sourceFilePath: filePath,
+        key: sourceFile.slice(0, -'.json'.length),
+        sourceFile,
+        ...shared,
+      };
+    });
   });
   requireUnique(entries, entry => entry.key, `${sourcePath}.key`);
   requireUnique(entries, entry => entry.sourceFile, `${sourcePath}.source`);
@@ -145,21 +158,21 @@ export function compileOperatorActiveSkills(
   const skillDataById: Record<string, unknown> = {};
   const requests = entries.map(entry => {
     if (!(entry.sourceFile in files)) {
-      throw new Error(`${entry.sourcePath}.source: missing SkillData file ${entry.sourceFile}`);
+      throw new Error(`${entry.sourceFilePath}: missing SkillData file ${entry.sourceFile}`);
     }
     const raw = files[entry.sourceFile];
     const root = requireRecord(raw, entry.sourceFile);
     const skillId = requireNonEmptyString(root.skillId, `${entry.sourceFile}.skillId`);
     if (skillId !== entry.key) {
-      throw new Error(`${entry.sourcePath}.source: file name does not match SkillData.skillId`);
+      throw new Error(`${entry.sourceFilePath}: file name does not match SkillData.skillId`);
     }
     if (skillId in skillDataById) {
       throw new Error(
-        `${entry.sourcePath}.source: duplicate native skillId ${JSON.stringify(skillId)}`,
+        `${entry.sourceFilePath}: duplicate native skillId ${JSON.stringify(skillId)}`,
       );
     }
     skillDataById[skillId] = raw;
-    return { sourcePath: `${entry.sourcePath}.source`, skillId };
+    return { sourcePath: entry.sourceFilePath, skillId };
   });
   const batch = compileActiveSkillRequestBatch(requests, skillDataById, skillPatchTableValue);
   const definitionById = new Map(batch.definitions.map(item => [item.skillId, item]));

@@ -1,8 +1,9 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { projectBuffIconTimelineMetadata } from '../../../core/projection/buffTimelineViz';
 import { projectBuffDamageDisplayOwners } from '../../../core/projection/enemyEffectViz';
 import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
-import { layoutEnemyDamageHits } from '../../../ui/timeline/results/enemyDamageHitLayout';
+import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { skillFixture, type SkillFixtureProperties } from '../../../test/skillFixture';
 import type { SkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
@@ -60,11 +61,56 @@ import { SkillInputGroupTiming } from '../../../core/combat/skills/skillInputGro
 import { projectTimelineEditor } from '../../../ui/timeline/timelineEditorViewModel';
 import { skillPlacementDisplayFrames } from '../../editor/skillGroupPlacement';
 import { getCompiledGraphLocation } from '../../../core/compiler/compileActionGraph';
+import { projectSkillCastTiming } from '../../../core/projection/timelineDisplayTime';
+
 import {
-  projectSkillCastActualStartFrames,
-  projectSkillCastActualDurationFrames,
-  projectSkillCastInterruptionFrames,
-} from '../../../core/projection/timelineDisplayTime';
+  projectTimelineHitOccurrences,
+  projectTimelineHitReceipts,
+} from '../../../ui/timeline/results/timelineHitEffects';
+import {
+  runStandardPlayerDamageScenarioSimulation,
+  type RunStandardPlayerDamageScenarioInput,
+} from '../runStandardPlayerDamageScenarioSimulation';
+import { createDefaultOperatorInstance } from '../../editor/loadoutBuildFactory';
+
+/** 固定取样与资源规则，让干员回归不随编辑器的战斗设置变化。 */
+function simulateOperator({
+  ultimateEnergySystemUnlocked = true,
+  baseGainEfficiency = 1,
+  appliesPhysicalInflictionDamageMultiplier = false,
+  ...input
+}: Pick<
+  RunStandardPlayerDamageScenarioInput,
+  | 'scenario'
+  | 'endFrame'
+  | 'criticalSamples'
+  | 'probabilitySamples'
+  | 'elementalInflictionDocument'
+  | 'spellInflictionSettings'
+  | 'compoundStatusFactories'
+> & {
+  ultimateEnergySystemUnlocked?: boolean;
+  baseGainEfficiency?: number;
+  appliesPhysicalInflictionDamageMultiplier?: boolean;
+}) {
+  return runStandardPlayerDamageScenarioSimulation({
+    ...input,
+    resolveNonRandomRuntimeSnapshot: () => ({
+      runtimeExtensionMultiplier: 1,
+      appliesIgniteDamageMultiplier: false,
+      appliesPhysicalInflictionDamageMultiplier,
+    }),
+    options: {
+      index: gameDataRepository,
+      resources: {
+        sharedSpGain: { baseGainEfficiency },
+        spRecoveryPauseDuration: 1.5,
+        normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
+        ultimateEnergySystemUnlocked,
+      },
+    },
+  });
+}
 
 it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
   for (const operator of operatorDefinitions) {
@@ -74,20 +120,7 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
     const scenario = createEmptyScenario(`plunge-${operator.slug}`, operator.slug);
     const group = operator.skillGroups.find(group => group.operationType === 'plungingAttack')!;
     const segment = operator.skills.find(skill => skill.key === group.skillIds[0])!;
-    scenario.tracks[0] = {
-      id: operator.slug,
-      operator: {
-        operatorSlug: operator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    scenario.tracks[0] = createTestTrack(operator.slug, operator.slug, {
       skillCasts: [
         {
           id: 'plunge',
@@ -95,7 +128,7 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
           placement: { startFrame: 0 },
         },
       ],
-    };
+    });
     const session = createEditorSimulationService().createCombatSession(scenario);
     session.advanceToFrame(10);
     const restored = session.fork(session.runtime.save());
@@ -112,14 +145,9 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
     ).toEqual([plunge.startSkillId, plunge.endSkillId]);
     expect(starts[0]!.frame, operator.slug).toBeGreaterThan(0);
     expect(starts[1]!.frame, operator.slug).toBeGreaterThan(starts[0]!.frame);
-    expect(
-      projectSkillCastInterruptionFrames(result.receiptEntries).has('plunge'),
-      operator.slug,
-    ).toBe(false);
-    expect(
-      projectSkillCastActualStartFrames(result.receiptEntries).get('plunge'),
-      operator.slug,
-    ).toBe(0);
+    const display = projectSkillCastTiming(result.receiptEntries);
+    expect(display.interruptions.has('plunge'), operator.slug).toBe(false);
+    expect(display.starts.get('plunge'), operator.slug).toBe(0);
     const boundary = result.receiptEntries.find(
       entry => entry.event === 'SkillOperableBoundaryReached' && entry.data?.castId === 'plunge',
     );
@@ -139,10 +167,7 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
     for (const entry of result.receiptEntries) inputHistory.append(entry);
     const timing = new SkillInputGroupTiming(inputHistory, () => 1);
     expect(timing.find('plunge', 'SkillInterrupted'), operator.slug).toBeUndefined();
-    expect(
-      projectSkillCastActualDurationFrames(result.receiptEntries).get('plunge'),
-      operator.slug,
-    ).toBe(boundary!.frame + 1);
+    expect(display.durations.get('plunge'), operator.slug).toBe(boundary!.frame + 1);
     scenario.battle.durationFrames = 180;
     const trace = new ActionExecutionTrace('plunge');
     createEditorSimulationService().diagnoseExecution(scenario, trace);
@@ -198,20 +223,7 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
 
 it('祀正式定义可放置全部技能并完成模拟', async () => {
   const scenario = createEmptyScenario('si-release', 'si');
-  scenario.tracks[0] = {
-    id: 'si',
-    operator: {
-      operatorSlug: 'si',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('si', 'si', {
     skillCasts: si.skillGroups
       .flatMap(group =>
         group.skillIds
@@ -227,7 +239,7 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
           })),
       )
       .map((cast, index) => ({ ...cast, placement: { startFrame: index * 90 } })),
-  };
+  });
   const result = await createEditorSimulationService().simulate(scenario, 1500);
   // 敌方定身不能暂停施法者，否则紧接终结技会与全局暂停互相等待。
   const battleThenUltimate = structuredClone(scenario);
@@ -358,20 +370,7 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
 
 it('梨诺战技接连携保留演唱，转入终结技时结束演唱且导电不再开启连携', async () => {
   const scenario = createEmptyScenario('liino-stance', 'liino');
-  scenario.tracks[0] = {
-    id: 'liino',
-    operator: {
-      operatorSlug: 'liino',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('liino', 'liino', {
     skillCasts: [
       {
         id: 'battle',
@@ -401,7 +400,7 @@ it('梨诺战技接连携保留演唱，转入终结技时结束演唱且导电�
         placement: { startFrame: 300 },
       },
     ],
-  };
+  });
   const result = await createEditorSimulationService().simulate(scenario, 700);
   const entries = result.receiptEntries;
   const normalStanceEnds = entries.filter(
@@ -437,20 +436,7 @@ it('真实失衡资格优先选出处决，命中消费后仍失衡但可以普�
   const scenario = createEmptyScenario('finisher-selection', 'finisher');
   firstScenarioEnemy(scenario).enemy.editable.stagger.maximum = 1;
   firstScenarioEnemy(scenario).enemy.editable.stagger.brokenDurationFrames = 1200;
-  scenario.tracks[0] = {
-    id: 'perlica',
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('perlica', 'perlica', {
     skillCasts: [
       ['battle', 'battleSkill', 'chr_0004_pelica_normal_skill', 0],
       ['wrong-basic', 'basicAttack', 'chr_0004_pelica_attack1', 120],
@@ -466,7 +452,7 @@ it('真实失衡资格优先选出处决，命中消费后仍失衡但可以普�
       },
       placement: { startFrame: Number(startFrame) },
     })),
-  };
+  });
   const result = await createEditorSimulationService().simulate(scenario, 650);
   expect(
     result.receiptEntries
@@ -520,9 +506,6 @@ function graphFixtureSkill(
     actionGraph: { main: { nodes }, macros: {} },
   });
 }
-import { projectTimelineHitOccurrences } from '../../../ui/timeline/results/timelineHitEffects';
-import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
-import { createDefaultOperatorInstance } from '../../editor/loadoutBuildFactory';
 
 /** 每次放置独立计数；对照场景可复用相同前缀，但同一次多段放置不能共享释放身份。 */
 function numberedPlacementIds(prefix: string) {
@@ -581,12 +564,15 @@ describe('registered generated operators', () => {
     const owner = owners[explosions[0]!.sequence];
     expect(owner?.buffId).toBe('buff_chr_0037_minghe_thundertrigger');
     expect(owner!.endFrame).toBeLessThan(explosions[0]!.frame);
-    expect(projectTimelineHitOccurrences(entries).has('upgrade-initialization:talent:0')).toBe(
-      false,
-    );
-    expect(projectEnemyEffectViz(entries, 900).damageHits).toContain(explosions[0]);
-    const marker = layoutEnemyDamageHits(entries, segments, [], new Set(), segments, owners).find(
-      marker => marker.group.includes(explosions[0]!),
+    expect(
+      projectTimelineHitOccurrences(projectTimelineHitReceipts(entries)).has(
+        'upgrade-initialization:talent:0',
+      ),
+    ).toBe(false);
+    const viz = projectEnemyEffectViz(entries, 900);
+    expect(viz.damageHits).toContain(explosions[0]);
+    const marker = layoutEnemyEffects(viz, segments, new Set()).damageHits.find(marker =>
+      marker.group.includes(explosions[0]!),
     );
     expect(marker).toBeDefined();
     expect(marker!.standalone).toBe(false);
@@ -716,17 +702,8 @@ describe('registered generated operators', () => {
   it('使命必达通过连携绑定编号识别击飞，并在十五秒后结束增伤', async () => {
     const scenario = createEmptyScenario('scenario:delivery-affix', '使命必达连携监听回归');
     scenario.battle.durationFrames = 700;
-    scenario.tracks[0] = {
-      id: 'track:gilberta',
-      operator: {
-        operatorSlug: 'gilberta',
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
+    scenario.tracks[0] = createTestTrack('track:gilberta', 'gilberta', {
+      operator: { potential: 5 },
       weapon: {
         weaponSlug: 'wpn_funnel_0011',
         level: 90,
@@ -734,8 +711,6 @@ describe('registered generated operators', () => {
         potential: 5,
         traitLevels: [9, 9, 9],
       },
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
       skillCasts: [0, 120].map((startFrame, i) => ({
         id: `cast:delivery:${i}`,
         source: {
@@ -745,7 +720,7 @@ describe('registered generated operators', () => {
         },
         placement: { startFrame },
       })),
-    };
+    });
     const { receiptEntries } = await createEditorSimulationService().simulate(scenario, 700);
     const applied = receiptEntries.filter(
       e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_funnel_0011_valid',
@@ -764,22 +739,9 @@ describe('registered generated operators', () => {
     const run = (potential: 2 | 3) => {
       const scenario = createEmptyScenario(`scenario:estella:${potential}`, '艾斯黛拉战技倍率回归');
       scenario.battle.durationFrames = 60;
-      scenario.tracks[0] = {
-        id: 'track:estella',
-        operator: {
-          operatorSlug: estella.slug,
-          level: 90,
-          promoted: true,
-          potential,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 0, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:estella', estella.slug, {
+        operator: { potential, talentStates: { 0: 0, 1: 0 } },
+      });
       const placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -788,26 +750,12 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: { allocate: kind => `${kind}:estella:${potential}` },
       }).scenario;
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 60,
         criticalSamples: new ExplicitCriticalSampleSource([1]),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: false,
-          },
-        },
+        ultimateEnergySystemUnlocked: false,
       });
     };
     const damage = (potential: 2 | 3) => {
@@ -827,22 +775,9 @@ describe('registered generated operators', () => {
     endAt => {
       const scenario = createEmptyScenario('scenario:liino:battle-skill-slot', '梨诺战技换槽回归');
       scenario.battle.durationFrames = 240;
-      scenario.tracks[0] = {
-        id: 'track:liino',
-        operator: {
-          operatorSlug: liino.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 0, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:liino', liino.slug, {
+        operator: { talentStates: { 0: 0, 1: 0 } },
+      });
       const started = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -862,26 +797,11 @@ describe('registered generated operators', () => {
         ids: { allocate: kind => `${kind}:liino:battle-end` },
       }).scenario;
 
-      const result = runStandardPlayerDamageScenarioSimulation({
+      const result = simulateOperator({
         scenario: ended,
         endFrame: 240,
         criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: true,
-          },
-        },
       });
 
       expect(
@@ -945,22 +865,9 @@ describe('registered generated operators', () => {
     const scenario = createEmptyScenario('scenario:liino:deferred-combo', '梨诺连携延迟施法回归');
     scenario.battle.durationFrames = 120;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:liino',
-      operator: {
-        operatorSlug: liino.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:liino', liino.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
+    });
     const battle = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -980,26 +887,11 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:liino:deferred-combo` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: combo,
       endFrame: 120,
       criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -1018,22 +910,10 @@ describe('registered generated operators', () => {
       const scenario = createEmptyScenario('scenario:liino:ultimate', '梨诺终结技生产回归');
       scenario.battle.durationFrames = 650;
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:liino',
-        operator: {
-          operatorSlug: liino.slug,
-          level: 90,
-          promoted: true,
-          potential: 5,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 2, 1: 2 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+      scenario.tracks[0] = createTestTrack('track:liino', liino.slug, {
+        operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
         initialState: { ultimateEnergy: 160, maxUltimateEnergyOverride: 160 },
-        skillCasts: [],
-      };
+      });
       const placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -1054,26 +934,11 @@ describe('registered generated operators', () => {
             ids: { allocate: kind => `${kind}:liino:ultimate-end` },
           }).scenario
         : placed;
-      const result = runStandardPlayerDamageScenarioSimulation({
+      const result = simulateOperator({
         scenario: simulatedScenario,
         endFrame: 650,
         criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: true,
-          },
-        },
       });
 
       if (terminate) {
@@ -1130,22 +995,9 @@ describe('registered generated operators', () => {
       );
       scenario.battle.durationFrames = 80;
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:ardelia',
-        operator: {
-          operatorSlug: ardelia.slug,
-          level: 90,
-          promoted: true,
-          potential,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 2, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:ardelia', ardelia.slug, {
+        operator: { potential, talentStates: { 0: 2, 1: 0 } },
+      });
       const program = compileOperatorDefinitionSkills(
         'track:ardelia',
         scenario.tracks[0]!.operator!,
@@ -1168,26 +1020,11 @@ describe('registered generated operators', () => {
       }).scenario;
       return {
         rateVulnerability: Number(program.initialBlackboard.rate_vul_base),
-        result: runStandardPlayerDamageScenarioSimulation({
+        result: simulateOperator({
           scenario: placed,
           endFrame: 80,
           criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-          rangeSamples: { nextRangeSample: () => 0.5 },
           elementalInflictionDocument: elementalAttachments,
-          resolveNonRandomRuntimeSnapshot: () => ({
-            runtimeExtensionMultiplier: 1,
-            appliesIgniteDamageMultiplier: false,
-            appliesPhysicalInflictionDamageMultiplier: false,
-          }),
-          options: {
-            index: gameDataRepository,
-            resources: {
-              sharedSpGain: { baseGainEfficiency: 1 },
-              spRecoveryPauseDuration: 1.5,
-              normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-              ultimateEnergySystemUnlocked: true,
-            },
-          },
         }),
       };
     };
@@ -1213,22 +1050,10 @@ describe('registered generated operators', () => {
       );
       scenario.battle.durationFrames = 150;
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:catcher',
-        operator: {
-          operatorSlug: catcher.slug,
-          level: 90,
-          promoted: true,
-          potential,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 0, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+      scenario.tracks[0] = createTestTrack('track:catcher', catcher.slug, {
+        operator: { potential, talentStates: { 0: 0, 1: 0 } },
         initialState: { ultimateEnergy: 80 },
-        skillCasts: [],
-      };
+      });
       const placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -1237,26 +1062,11 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: { allocate: (kind: string) => `${kind}:catcher:${potential}` },
       }).scenario;
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 150,
         criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: true,
-          },
-        },
       });
     };
     const hits = (potential: number) =>
@@ -1283,22 +1093,10 @@ describe('registered generated operators', () => {
     const scenario = createEmptyScenario('scenario:avywenna:ultimate', 'Avywenna 终结技生产回归');
     scenario.battle.durationFrames = 90;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:avywenna:ultimate',
-      operator: {
-        operatorSlug: avywenna.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:avywenna:ultimate', avywenna.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
       initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
-      skillCasts: [],
-    };
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -1307,26 +1105,11 @@ describe('registered generated operators', () => {
       startFrame: 1,
       ids: { allocate: kind => `${kind}:avywenna:ultimate` },
     }).scenario;
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 90,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     const lances = result.receiptEntries.filter(
@@ -1361,22 +1144,10 @@ describe('registered generated operators', () => {
     let scenario = createEmptyScenario('scenario:avywenna:return', 'Avywenna 回枪生产回归');
     scenario.battle.durationFrames = 120;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:avywenna:return',
-      operator: {
-        operatorSlug: avywenna.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:avywenna:return', avywenna.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
       initialState: { ultimateEnergy: 0, maxUltimateEnergyOverride: 1000 },
-      skillCasts: [],
-    };
+    });
     let serial = 0;
     for (const [skillGroupKey, startFrame] of [
       ['comboSkill', 1],
@@ -1391,26 +1162,11 @@ describe('registered generated operators', () => {
         ids: { allocate: kind => `${kind}:avywenna:return:${++serial}` },
       }).scenario;
     }
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario,
       endFrame: 120,
       criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     expect(
@@ -1491,22 +1247,10 @@ describe('registered generated operators', () => {
       const scenario = createEmptyScenario(`scenario:xaihi:${withUltimate}`, '熙海终结技增幅回归');
       scenario.battle.durationFrames = 180;
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:xaihi',
-        operator: {
-          operatorSlug: xaihi.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 0, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+      scenario.tracks[0] = createTestTrack('track:xaihi', xaihi.slug, {
+        operator: { talentStates: { 0: 0, 1: 0 } },
         initialState: { ultimateEnergy: 80 },
-        skillCasts: [],
-      };
+      });
       let nextId = 0;
       const ids = { allocate: (kind: string) => `${kind}:xaihi:${++nextId}` };
       let placed = scenario;
@@ -1528,26 +1272,11 @@ describe('registered generated operators', () => {
         startFrame: 100,
         ids,
       }).scenario;
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 180,
         criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: true,
-          },
-        },
       });
     };
 
@@ -1574,22 +1303,9 @@ describe('registered generated operators', () => {
     );
     scenario.battle.durationFrames = 180;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:xaihi:crystal-combo-window',
-      operator: {
-        operatorSlug: xaihi.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 0, 1: 0 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:xaihi:crystal-combo-window', xaihi.slug, {
+      operator: { talentStates: { 0: 0, 1: 0 } },
+    });
     let nextId = 0;
     const ids = { allocate: (kind: string) => `${kind}:xaihi:crystal:${++nextId}` };
     let placed = placeSkillGroup({
@@ -1612,26 +1328,11 @@ describe('registered generated operators', () => {
       }).scenario;
     }
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 180,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     const windows = result.receiptEntries.filter(
@@ -1665,22 +1366,9 @@ describe('registered generated operators', () => {
       const scenario = createEmptyScenario(`scenario:dapan:${talentLevel}`, '大潘压制天赋回归');
       scenario.battle.durationFrames = 660;
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:dapan',
-        operator: {
-          operatorSlug: daPan.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: talentLevel, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:dapan', daPan.slug, {
+        operator: { talentStates: { 0: talentLevel, 1: 0 } },
+      });
       let nextId = 0;
       const ids = { allocate: (kind: string) => `${kind}:dapan:${++nextId}` };
       const first = placeSkillGroup({
@@ -1699,26 +1387,12 @@ describe('registered generated operators', () => {
         startFrame: 550,
         ids,
       }).scenario;
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 660,
         criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: true,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            ultimateEnergySystemUnlocked: true,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          },
-        },
+        appliesPhysicalInflictionDamageMultiplier: true,
       });
     };
 
@@ -1741,25 +1415,38 @@ describe('registered generated operators', () => {
     expect(secondComboDamage(withTalent)).toBeCloseTo((baseline ?? 0) * 1.06);
   });
 
+  it('诀连携技和能力实体的后续伤害按同一技能块取暴击样本', () => {
+    const scenario = createEmptyScenario('scenario:arcane:seed', '诀连携取样');
+    scenario.tracks[0] = createTestTrack('track:arcane', arcane.slug);
+    const combo = placeSkillGroup({
+      scenario,
+      trackIndex: 0,
+      operator: arcane,
+      skillGroupKey: 'comboSkill',
+      startFrame: 1,
+      ids: { allocate: kind => `${kind}:arcane:combo` },
+    });
+    const sampled: (string | undefined)[] = [];
+    simulateOperator({
+      scenario: combo.scenario,
+      endFrame: 240,
+      criticalSamples: {
+        nextCriticalSample(request) {
+          sampled.push(request?.castId);
+          return 1;
+        },
+      },
+      elementalInflictionDocument: elementalAttachments,
+    });
+    expect(sampled.length).toBeGreaterThan(1);
+    expect(new Set(sampled)).toEqual(new Set(combo.skillCastIds));
+  });
   it('runs Arcane intellect-form battle entities and compiles the conditional combo cooldown', () => {
     const scenario = createEmptyScenario('scenario:arcane:registered', 'Arcane 默认仓库回归');
     scenario.battle.durationFrames = 180;
-    scenario.tracks[0] = {
-      id: 'track:arcane',
-      operator: {
-        operatorSlug: arcane.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:arcane', arcane.slug, {
+      operator: { talentStates: { 0: 2 } },
+    });
     const comboPlaced = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -1795,26 +1482,11 @@ describe('registered generated operators', () => {
       EntityBB_wisd_greater_will: 1,
     });
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 180,
       criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-        },
-      },
     });
 
     expect(
@@ -1856,22 +1528,9 @@ describe('registered generated operators', () => {
       );
       scenario.battle.durationFrames = 180;
       firstScenarioEnemy(scenario).enemy.editable.resistances.heat = 50;
-      scenario.tracks[0] = {
-        id: 'track:laevatain',
-        operator: {
-          operatorSlug: laevatain.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: talentLevel },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:laevatain', laevatain.slug, {
+        operator: { talentStates: { 0: talentLevel } },
+      });
       const placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -1971,26 +1630,11 @@ describe('registered generated operators', () => {
           },
         ];
       }
-      const result = runStandardPlayerDamageScenarioSimulation({
+      const result = simulateOperator({
         scenario: placed,
         endFrame: 180,
         criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            ultimateEnergySystemUnlocked: true,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          },
-        },
       });
       const damage = result.receiptEntries.filter(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:laevatain',
@@ -2013,22 +1657,9 @@ describe('registered generated operators', () => {
         '萤石潜能五默认仓库回归',
       );
       scenario.battle.durationFrames = 1310;
-      scenario.tracks[0] = {
-        id: 'track:fluorite',
-        operator: {
-          operatorSlug: fluorite.slug,
-          level: 90,
-          promoted: true,
-          potential,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:fluorite', fluorite.slug, {
+        operator: { potential },
+      });
       let placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -2064,27 +1695,12 @@ describe('registered generated operators', () => {
         ids: { allocate: kind => `${kind}:fluorite:${potential}:second` },
       }).scenario;
 
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 1310,
         criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
         spellInflictionSettings: skillSettings,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            ultimateEnergySystemUnlocked: true,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          },
-        },
       }).receiptEntries;
     };
 
@@ -2104,22 +1720,10 @@ describe('registered generated operators', () => {
     const scenario = createEmptyScenario('scenario:fluorite:ultimate', '萤石终结技完整回归');
     scenario.battle.durationFrames = 120;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:fluorite',
-      operator: {
-        operatorSlug: fluorite.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:fluorite', fluorite.slug, {
+      operator: { potential: 5 },
       initialState: { ultimateEnergy: 100, maxUltimateEnergyOverride: 100 },
-      skillCasts: [],
-    };
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -2129,26 +1733,11 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:fluorite:ultimate` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 120,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-        },
-      },
     });
     const hits = result.receiptEntries.filter(
       entry =>
@@ -2185,22 +1774,10 @@ describe('registered generated operators', () => {
         initialSp: 300,
         spRecoveryPerSecond: 0,
       };
-      scenario.tracks[0] = {
-        id: 'track:pogranichnik',
-        operator: {
-          operatorSlug: pogranichnik.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: talentLevel === 0 ? {} : { 0: talentLevel },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+      scenario.tracks[0] = createTestTrack('track:pogranichnik', pogranichnik.slug, {
+        operator: { talentStates: talentLevel === 0 ? {} : { 0: talentLevel } },
         initialState: { ultimateEnergy: 90 },
-        skillCasts: [],
-      };
+      });
       let nextId = 0;
       const ids = { allocate: (kind: string) => `${kind}:pogranichnik:${++nextId}` };
       const ultimate = placeSkillGroup({
@@ -2244,25 +1821,11 @@ describe('registered generated operators', () => {
         ids,
       }).scenario;
 
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 500,
         criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 20 },
-            spRecoveryPauseDuration: 1.5,
-            ultimateEnergySystemUnlocked: true,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          },
-        },
+        baseGainEfficiency: 20,
       });
     };
 
@@ -2316,22 +1879,10 @@ describe('registered generated operators', () => {
       initialSp: 300,
       spRecoveryPerSecond: 0,
     };
-    scenario.tracks[0] = {
-      id: 'track:camille',
-      operator: {
-        operatorSlug: camille.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:camille', camille.slug, {
+      operator: { talentStates: { 0: 2 } },
       initialState: { ultimateEnergy: 130 },
-      skillCasts: [],
-    };
+    });
     let nextId = 0;
     const ids = { allocate: (kind: string) => `${kind}:camille:${++nextId}` };
     const ultimate = placeSkillGroup({
@@ -2352,26 +1903,11 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 360,
       criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-        },
-      },
     });
 
     expect(
@@ -2417,17 +1953,8 @@ describe('registered generated operators', () => {
       );
       scenario.battle.durationFrames = 300;
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:camille',
-        operator: {
-          operatorSlug: camille.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 2 },
-        },
+      scenario.tracks[0] = createTestTrack('track:camille', camille.slug, {
+        operator: { talentStates: { 0: 2 } },
         weapon: equipWeapon
           ? {
               weaponSlug: 'wpn_lance_0014',
@@ -2437,26 +1964,10 @@ describe('registered generated operators', () => {
               traitLevels: [9, 9, 9],
             }
           : null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
-      scenario.tracks[1] = {
-        id: 'track:perlica',
-        operator: {
-          operatorSlug: perlica.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 0, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      });
+      scenario.tracks[1] = createTestTrack('track:perlica', perlica.slug, {
+        operator: { talentStates: { 0: 0, 1: 0 } },
+      });
       // 用最小治疗动作隔离验证武器的“治疗他人”监听；不让卡米拉技能自身的蝙蝠条件和命停干扰武器门禁。
       scenario.markers.push({
         kind: 'controlSwitch' as const,
@@ -2520,26 +2031,12 @@ describe('registered generated operators', () => {
         ids: numberedPlacementIds('perlica:bedazzling'),
       }).scenario;
 
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 300,
         criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: false,
-          },
-        },
+        ultimateEnergySystemUnlocked: false,
       });
     };
 
@@ -2570,22 +2067,10 @@ describe('registered generated operators', () => {
       initialSp: 300,
       spRecoveryPerSecond: 0,
     };
-    scenario.tracks[0] = {
-      id: 'track:zhuang-fangyi',
-      operator: {
-        operatorSlug: zhuangFangyi.slug,
-        level: 90,
-        promoted: true,
-        potential: 1,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:zhuang-fangyi', zhuangFangyi.slug, {
+      operator: { potential: 1, talentStates: { 0: 2, 1: 2 } },
       initialState: { ultimateEnergy: 240 },
-      skillCasts: [],
-    };
+    });
     let nextId = 0;
     const ids = { allocate: (kind: string) => `${kind}:zhuang-fangyi:${++nextId}` };
     const ultimate = placeSkillGroup({
@@ -2607,27 +2092,12 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 300,
       criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       probabilitySamples: new ExplicitProbabilitySampleSource(Array(40).fill(1)),
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-        },
-      },
     });
 
     expect(
@@ -2754,43 +2224,15 @@ describe('registered generated operators', () => {
       'scenario:zhuang-fangyi:initialization-only',
       '庄方宜开局 Buff 回归',
     );
-    scenario.tracks[0] = {
-      id: 'track:zhuang-fangyi',
-      operator: {
-        operatorSlug: zhuangFangyi.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:zhuang-fangyi', zhuangFangyi.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
+    });
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario,
       endFrame: 0,
       criticalSamples: new ExplicitCriticalSampleSource([]),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-        },
-      },
     });
 
     expect(
@@ -2813,22 +2255,9 @@ describe('registered generated operators', () => {
     );
     scenario.battle.durationFrames = 60;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:zhuang-fangyi',
-      operator: {
-        operatorSlug: zhuangFangyi.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 0, 1: 0 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:zhuang-fangyi', zhuangFangyi.slug, {
+      operator: { talentStates: { 0: 0, 1: 0 } },
+    });
     let nextId = 0;
     const ids = { allocate: (kind: string) => `${kind}:zhuang-fangyi:basic-chain:${++nextId}` };
     const withAttack1 = placeSkillGroup({
@@ -2851,27 +2280,12 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 60,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     const attack2CastId = placed.tracks[0]!.skillCasts.find(
@@ -2910,22 +2324,9 @@ describe('registered generated operators', () => {
       initialSp: 100,
       spRecoveryPerSecond: 0,
     };
-    scenario.tracks[0] = {
-      id: 'track:zhuang-fangyi',
-      operator: {
-        operatorSlug: zhuangFangyi.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:zhuang-fangyi', zhuangFangyi.slug, {
+      operator: { talentStates: { 0: 2, 1: 2 } },
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -2935,27 +2336,12 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:zhuang-fangyi:battle-only` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 90,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          ultimateEnergySystemUnlocked: true,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-        },
-      },
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -2973,7 +2359,10 @@ describe('registered generated operators', () => {
       ),
     ).toBe(true);
     const castId = placed.tracks[0]!.skillCasts[0]!.id;
-    const visibleMarkers = projectTimelineHitOccurrences(result.receiptEntries).get(castId) ?? [];
+    const visibleMarkers =
+      projectTimelineHitOccurrences(projectTimelineHitReceipts(result.receiptEntries)).get(
+        castId,
+      ) ?? [];
     // 原生 sword_triggerd 先把总数减一；只有一把剑时普通段的 index < count 不成立，
     // 仅 index == count 的最后一剑生效。旧 Python 产物曾错误裁掉这两层条件而重复结算。
     expect(visibleMarkers.map(marker => marker.frame)).toEqual([29]);
@@ -2987,22 +2376,9 @@ describe('registered generated operators', () => {
     );
     scenario.battle.durationFrames = 90;
     firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-    scenario.tracks[0] = {
-      id: 'track:zhuang-fangyi',
-      operator: {
-        operatorSlug: zhuangFangyi.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 0, 1: 0 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:zhuang-fangyi', zhuangFangyi.slug, {
+      operator: { talentStates: { 0: 0, 1: 0 } },
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -3013,31 +2389,19 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:zhuang-fangyi:enhanced-basic-attack` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 90,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     const cast = placed.tracks[0]!.skillCasts[0]!;
-    const visibleMarkers = projectTimelineHitOccurrences(result.receiptEntries).get(cast.id) ?? [];
+    const visibleMarkers =
+      projectTimelineHitOccurrences(projectTimelineHitReceipts(result.receiptEntries)).get(
+        cast.id,
+      ) ?? [];
     expect(result.receiptEntries).toContainEqual(
       expect.objectContaining({
         event: 'AbilityEntitySpawned',
@@ -3072,22 +2436,9 @@ describe('registered generated operators', () => {
         spRecoveryPerSecond: 0,
       };
       firstScenarioEnemy(scenario).enemy.editable.hp = 10_000_000;
-      scenario.tracks[0] = {
-        id: 'track:zhuang-fangyi',
-        operator: {
-          operatorSlug: zhuangFangyi.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: talentLevel, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:zhuang-fangyi', zhuangFangyi.slug, {
+        operator: { talentStates: { 0: talentLevel, 1: 0 } },
+      });
       const placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -3096,27 +2447,12 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: { allocate: kind => `${kind}:zhuang-fangyi:talent1:${talentLevel}` },
       }).scenario;
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 90,
         criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: true,
-          },
-        },
       });
     };
     const damage = (talentLevel: 0 | 1 | 2) =>
@@ -3133,38 +2469,12 @@ describe('registered generated operators', () => {
   it('runs Snowshine combo ability entity and records full-health healing', () => {
     const scenario = createEmptyScenario('scenario:snowshine:registered', '雪绒默认仓库回归');
     scenario.battle.durationFrames = 150;
-    scenario.tracks[0] = {
-      id: 'track:snowshine',
-      operator: {
-        operatorSlug: snowshine.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
-    scenario.tracks[1] = {
-      id: 'track:perlica',
-      operator: {
-        operatorSlug: perlica.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 1, 1: 1 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:snowshine', snowshine.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
+    });
+    scenario.tracks[1] = createTestTrack('track:perlica', perlica.slug, {
+      operator: { potential: 5, talentStates: { 0: 1, 1: 1 } },
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -3188,26 +2498,12 @@ describe('registered generated operators', () => {
       (snowshinePanel.attributes.will * 0.5 + 216) *
       (1 + Math.floor(perlicaPanel.attributes.will) * Math.fround(0.001));
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 150,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: false,
-        },
-      },
+      ultimateEnergySystemUnlocked: false,
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -3237,38 +2533,12 @@ describe('registered generated operators', () => {
     const run = (potential: number) => {
       const scenario = createEmptyScenario(`scenario:antal:${potential}`, '安塔尔关键词增强回归');
       scenario.battle.durationFrames = 1_340;
-      scenario.tracks[0] = {
-        id: 'track:antal',
-        operator: {
-          operatorSlug: antal.slug,
-          level: 90,
-          promoted: true,
-          potential,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 2, 1: 2 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
-      scenario.tracks[1] = {
-        id: 'track:perlica',
-        operator: {
-          operatorSlug: perlica.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: 0, 1: 0 },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:antal', antal.slug, {
+        operator: { potential, talentStates: { 0: 2, 1: 2 } },
+      });
+      scenario.tracks[1] = createTestTrack('track:perlica', perlica.slug, {
+        operator: { talentStates: { 0: 0, 1: 0 } },
+      });
       let placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -3285,26 +2555,12 @@ describe('registered generated operators', () => {
         startFrame: 1_280,
         ids: numberedPlacementIds(`perlica:${potential}`),
       }).scenario;
-      return runStandardPlayerDamageScenarioSimulation({
+      return simulateOperator({
         scenario: placed,
         endFrame: 1_340,
         criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-        rangeSamples: { nextRangeSample: () => 0.5 },
         elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-        options: {
-          index: gameDataRepository,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-            ultimateEnergySystemUnlocked: false,
-          },
-        },
+        ultimateEnergySystemUnlocked: false,
       });
     };
 
@@ -3323,22 +2579,10 @@ describe('registered generated operators', () => {
   it('injects the triggering infliction type into Antal combo skill blackboard', () => {
     const scenario = createEmptyScenario('scenario:antal:combo-input', '安塔尔连携输入回归');
     scenario.battle.durationFrames = 180;
-    const createTrack = (id: string, operatorSlug: string) => ({
-      id,
-      operator: {
-        operatorSlug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    });
+    const createTrack = (id: string, operatorSlug: string) =>
+      createTestTrack(id, operatorSlug, {
+        operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
+      });
     scenario.tracks[0] = createTrack('track:antal', antal.slug);
     scenario.tracks[1] = createTrack('track:wulfgard', wulfgard.slug);
 
@@ -3367,11 +2611,10 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:antal:combo` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 180,
       criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
       spellInflictionSettings: {
         schemaVersion: 1,
@@ -3385,20 +2628,7 @@ describe('registered generated operators', () => {
         ],
         enhanceFormulas: [],
       },
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: false,
-        },
-      },
+      ultimateEnergySystemUnlocked: false,
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -3422,22 +2652,10 @@ describe('registered generated operators', () => {
       '佩丽卡电磁附着接庄方宜重击连携回归',
     );
     scenario.battle.durationFrames = 150;
-    const createTrack = (id: string, operatorSlug: string) => ({
-      id,
-      operator: {
-        operatorSlug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 0, 1: 0 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    });
+    const createTrack = (id: string, operatorSlug: string) =>
+      createTestTrack(id, operatorSlug, {
+        operator: { potential: 5, talentStates: { 0: 0, 1: 0 } },
+      });
     scenario.tracks[0] = createTrack('track:perlica:zhuang-combo', perlica.slug);
     scenario.tracks[1] = createTrack('track:zhuang-fangyi:combo', zhuangFangyi.slug);
     scenario.markers = [
@@ -3476,26 +2694,11 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 150,
       criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -3519,20 +2722,8 @@ describe('registered generated operators', () => {
     );
     scenario.battle.prepFrames = 67;
     scenario.battle.durationFrames = 900;
-    scenario.tracks[0] = {
-      id: 'track:sample:2',
-      operator: {
-        operatorSlug: zhuangFangyi.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    scenario.tracks[0] = createTestTrack('track:sample:2', zhuangFangyi.slug, {
+      operator: { talentStates: { 0: 2, 1: 2 } },
       skillCasts: (
         [
           ['skillCast:sample:6', 'chr_0030_zhuangfy_attack1', 11],
@@ -3562,21 +2753,9 @@ describe('registered generated operators', () => {
           },
           placement: { startFrame: 147 },
         }),
-    };
-    scenario.tracks[1] = {
-      id: 'track:sample:3',
-      operator: {
-        operatorSlug: perlica.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 1 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    });
+    scenario.tracks[1] = createTestTrack('track:sample:3', perlica.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 1 } },
       skillCasts: [
         {
           id: 'skillCast:sample:11',
@@ -3589,31 +2768,16 @@ describe('registered generated operators', () => {
           placement: { startFrame: 41 },
         },
       ],
-    };
+    });
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario,
       endFrame: 240,
       criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       probabilitySamples: new ExplicitProbabilitySampleSource(Array(100).fill(1)),
       elementalInflictionDocument: elementalAttachments,
       spellInflictionSettings: skillSettings,
       compoundStatusFactories,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: true,
-        },
-      },
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -3652,22 +2816,10 @@ describe('registered generated operators', () => {
       '弧光输出 Buff 连携回归',
     );
     scenario.battle.durationFrames = 90;
-    const createTrack = (id: string, operatorSlug: string) => ({
-      id,
-      operator: {
-        operatorSlug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 0, 1: 0 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    });
+    const createTrack = (id: string, operatorSlug: string) =>
+      createTestTrack(id, operatorSlug, {
+        operator: { potential: 5, talentStates: { 0: 0, 1: 0 } },
+      });
     scenario.tracks[0] = createTrack('track:arclight', arclight.slug);
     scenario.tracks[1] = createTrack('track:perlica', perlica.slug);
     const placed = placeSkillGroup({
@@ -3679,26 +2831,12 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:perlica:conduct` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 90,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: false,
-        },
-      },
+      ultimateEnergySystemUnlocked: false,
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -3709,22 +2847,9 @@ describe('registered generated operators', () => {
   it('keeps Antal forced combo casts simulatable while diagnosing the missing trigger', () => {
     const scenario = createEmptyScenario('scenario:antal:forced-combo', '安塔尔强制连携回归');
     scenario.battle.durationFrames = 80;
-    scenario.tracks[0] = {
-      id: 'track:antal',
-      operator: {
-        operatorSlug: antal.slug,
-        level: 90,
-        promoted: true,
-        potential: 5,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:antal', antal.slug, {
+      operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -3734,26 +2859,12 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:antal:forced-combo` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 80,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: false,
-        },
-      },
+      ultimateEnergySystemUnlocked: false,
     });
 
     expect(result.receiptEntries).toContainEqual(
@@ -3770,22 +2881,9 @@ describe('registered generated operators', () => {
   it('updates Tangtang passive HUD when a tagged combo water entity spawns', () => {
     const scenario = createEmptyScenario('scenario:tangtang:passive-ui', '汤汤被动界面回归');
     scenario.battle.durationFrames = 150;
-    scenario.tracks[0] = {
-      id: 'track:tangtang',
-      operator: {
-        operatorSlug: tangtang.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: { 0: 2, 1: 2 },
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:tangtang', tangtang.slug, {
+      operator: { talentStates: { 0: 2, 1: 2 } },
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -3795,26 +2893,12 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:tangtang:combo` },
     }).scenario;
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const result = simulateOperator({
       scenario: placed,
       endFrame: 150,
       criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-      options: {
-        index: gameDataRepository,
-        resources: {
-          sharedSpGain: { baseGainEfficiency: 1 },
-          spRecoveryPauseDuration: 1.5,
-          normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          ultimateEnergySystemUnlocked: false,
-        },
-      },
+      ultimateEnergySystemUnlocked: false,
     });
 
     // 第28帧发射，按原生顶点轨迹与速度倍率计算18帧落地；结束路线不能再生成第二份。

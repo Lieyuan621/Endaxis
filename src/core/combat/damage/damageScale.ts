@@ -11,53 +11,25 @@ import {
   type DamageScaleZone,
 } from '../../../../packages/game-data-contract/src/modifiers.ts';
 export type { AppliedDamageModifier, DamageModifierResult } from '../state/foundationState';
-interface DamageScaleZoneDefinition {
-  readonly multiplyWithinSide: boolean;
-  readonly mergeSidesAdditively: boolean;
-}
+type SideValues = Partial<Record<DamageScaleZone, number>>;
 
-const ZONE_DEFINITIONS: Readonly<Record<DamageScaleZone, DamageScaleZoneDefinition>> = {
-  product: { multiplyWithinSide: true, mergeSidesAdditively: false },
-  normal: { multiplyWithinSide: false, mergeSidesAdditively: false },
-  abnormalAndBurst: { multiplyWithinSide: false, mergeSidesAdditively: false },
-  enhanced: { multiplyWithinSide: false, mergeSidesAdditively: false },
-  combo: { multiplyWithinSide: false, mergeSidesAdditively: false },
-  vulnerable: { multiplyWithinSide: false, mergeSidesAdditively: false },
-  race: { multiplyWithinSide: false, mergeSidesAdditively: false },
-};
-
-function createInitialValues(): Record<DamageScaleZone, number> {
-  return Object.fromEntries(DAMAGE_SCALE_ZONES.map(zone => [zone, 1])) as Record<
-    DamageScaleZone,
-    number
-  >;
-}
-
-/** 最终伤害公式前使用的、已还原的七区间累加器。 */
+/** 乘区起始值为 1。同侧只有 product 连乘，其他乘区累加，攻守双方始终相乘。 */
 export class DamageScaleAccumulator {
-  readonly #attacker = createInitialValues();
-  readonly #defender = createInitialValues();
+  readonly #attacker: SideValues = {};
+  readonly #defender: SideValues = {};
 
   modify(side: DamageScaleSide, zone: DamageScaleZone, addition: number): void {
     const values = side === 'attacker' ? this.#attacker : this.#defender;
-    const definition = ZONE_DEFINITIONS[zone];
-    values[zone] = definition.multiplyWithinSide
-      ? values[zone] * (1 + addition)
-      : values[zone] + addition;
+    const previous = values[zone] ?? 1;
+    values[zone] = zone === 'product' ? previous * (1 + addition) : previous + addition;
   }
 
   getSideValue(side: DamageScaleSide, zone: DamageScaleZone): number {
-    return (side === 'attacker' ? this.#attacker : this.#defender)[zone];
+    return (side === 'attacker' ? this.#attacker : this.#defender)[zone] ?? 1;
   }
 
   getZoneValue(zone: DamageScaleZone): number {
-    const definition = ZONE_DEFINITIONS[zone];
-    const attacker = this.#attacker[zone];
-    const defender = this.#defender[zone];
-    const value =
-      !definition.multiplyWithinSide && definition.mergeSidesAdditively
-        ? attacker + defender - 1
-        : attacker * defender;
+    const value = (this.#attacker[zone] ?? 1) * (this.#defender[zone] ?? 1);
     return value < 0 || Number.isNaN(value) ? 0 : value;
   }
 

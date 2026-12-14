@@ -99,18 +99,9 @@ export interface CompileScenarioRuntimeAssemblyOptions {
   readonly mechanicAdapters?: MechanicAdapterRegistry;
 }
 
-type CompileScenarioMechanicsOptions = {
-  readonly index: Pick<
-    ScenarioRuntimeBuildIndex,
-    'getMechanic' | 'getGlobalEffect' | 'actionPrograms'
-  >;
-  readonly mechanicAdapters?: MechanicAdapterRegistry;
-};
-
-/** 供所有场景入口复用的机制定义解析；环境尚未创建时也可安全调用。 */
-export function compileScenarioMechanics(
+function compileScenarioMechanics(
   scenario: ScenarioDocument,
-  options: CompileScenarioMechanicsOptions,
+  options: CompileScenarioRuntimeAssemblyOptions,
 ): CompiledMechanics {
   const selected = compileMechanics(
     scenario.mechanics,
@@ -233,14 +224,14 @@ export function compileScenarioExternalEventInputs(
 ): readonly ScheduledExternalCombatEventInput[] {
   const activeOperatorIds = scenario.tracks.flatMap(track => (track === null ? [] : [track.id]));
   return interactionMarkers(scenario)
-    .filter(marker => marker.kind !== 'pickup' || scenario.battle.automaticPickup === false)
+    .filter(marker => {
+      if (marker.kind === 'comboCooldownControl') return activeOperatorIds.length > 0;
+      return marker.kind !== 'pickup' || scenario.battle.automaticPickup === false;
+    })
     .map((marker): ScheduledExternalCombatEventInput => {
       const { frame, kind } = marker;
-      if (kind === 'comboCooldownControl') {
-        if (!activeOperatorIds.length)
-          throw new Error(`interaction marker '${marker.id}' has no active operator target`);
+      if (kind === 'comboCooldownControl')
         return { frame, kind, mode: marker.mode, operatorIds: activeOperatorIds };
-      }
       const trackIndex = resolveScenarioMarkerTrack(scenario.tracks, marker.owner);
       const track = scenario.tracks[trackIndex];
       if (!track)
@@ -327,30 +318,28 @@ export function compileScenarioRuntimeAssembly(
   scenario: ScenarioDocument,
   options: CompileScenarioRuntimeAssemblyOptions,
 ): CombatRuntimeAssemblyOptions {
+  // 空白的战前准备区不推进模拟。实际输入和实时输入都必须从可编辑范围内开始。
+  const initialFrame = options.liveInputInitialFrame ?? resolveScenarioInitialFrame(scenario);
   if (
-    options.liveInputInitialFrame !== undefined &&
-    (!Number.isSafeInteger(options.liveInputInitialFrame) ||
-      options.liveInputInitialFrame < -scenario.battle.prepFrames ||
-      options.liveInputInitialFrame > 0)
+    !Number.isSafeInteger(initialFrame) ||
+    initialFrame < -scenario.battle.prepFrames ||
+    initialFrame > 0
   ) {
-    throw new RangeError(
-      'live input initial frame must be between the preparation start and frame zero',
-    );
+    throw new RangeError('initial frame must be between the preparation start and frame zero');
   }
   const mechanics = compileScenarioMechanics(scenario, options);
-  const mechanicInitializations = mechanics.contributions.flatMap(entry =>
-    entry.contribution.kind === 'battleInitializationSequence'
-      ? [{ ...entry, contribution: entry.contribution }]
-      : [],
-  );
-  const unsupportedMechanicContribution = mechanics.contributions.find(
-    entry => entry.contribution.kind !== 'battleInitializationSequence',
-  );
-  if (unsupportedMechanicContribution !== undefined) {
-    throw new Error(
-      `mechanic '${unsupportedMechanicContribution.mechanicId}' produced an event contribution before scenario event installation is assembled`,
-    );
-  }
+  const mechanicInitializations = mechanics.contributions.map(entry => {
+    if (entry.contribution.kind !== 'battleInitializationSequence')
+      throw new Error(
+        `mechanic '${entry.mechanicId}' produced an event contribution before scenario event installation is assembled`,
+      );
+    return {
+      sourceKind: 'scenarioMechanic' as const,
+      key: `mechanic:${entry.selectionId}:${entry.contributionIndex}`,
+      initialBlackboard: {},
+      sequence: entry.contribution.sequence,
+    };
+  });
   const builds = resolveScenarioBuilds(scenario, options.index);
   const commonDefinitionSources = options.index.getCommonDefinitionSources();
   const commonDefinitions = options.index.getCommonAbilityEntityDefinitions?.();
@@ -500,14 +489,7 @@ export function compileScenarioRuntimeAssembly(
         initializationPrograms: [
           ...(operator.initializationPrograms ?? []),
           ...equipmentInitializationPrograms,
-          ...(operatorIndex === 0
-            ? mechanicInitializations.map(entry => ({
-                sourceKind: 'scenarioMechanic' as const,
-                key: `mechanic:${entry.selectionId}:${entry.contributionIndex}`,
-                initialBlackboard: {},
-                sequence: entry.contribution.sequence,
-              }))
-            : []),
+          ...(operatorIndex === 0 ? mechanicInitializations : []),
         ],
         panel,
         initialEntityBlackboard: compileOperatorEntityBlackboardInitialValues(
@@ -519,9 +501,6 @@ export function compileScenarioRuntimeAssembly(
     }),
     options.operatorRuntimeBindings,
   );
-  // 准备区只是可编辑范围，不应让空白负时间凭空推进资源恢复和 Buff 计时。
-  // 只有确实放置了负帧技能时，战斗运行时才从最早的输入帧启动。
-  const initialFrame = options.liveInputInitialFrame ?? resolveScenarioInitialFrame(scenario);
   const controlTimeline = resolveControlTimeline(
     scenario.tracks,
     options.liveInputInitialFrame === undefined ? controlSwitchInputs(scenario) : [],
@@ -575,6 +554,17 @@ export function compileScenarioRuntimeAssembly(
       ? {}
       : { enemyAutomaticDeath: scenario.battle.enemyAutomaticDeath }),
     operators,
+    ...(operators.length === 0 && mechanicInitializations.length
+      ? {
+          sceneInitialization: {
+            programs: mechanicInitializations,
+            buffDefinitions: {
+              ...compiledCommonDefinitions.buffDefinitions,
+              ...mechanics.buffDefinitions,
+            },
+          },
+        }
+      : {}),
     consumables: options.index.getConsumables?.() ?? [],
     consumableUses:
       options.liveInputInitialFrame === undefined

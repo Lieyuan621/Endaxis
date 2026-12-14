@@ -1,3 +1,4 @@
+import { createOperationData } from '../actions/operationStepData';
 import { describe, expect, it, vi } from 'vitest';
 import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import { SkillSlotOperationExecutor } from './skillSlotOperationExecutor';
@@ -11,7 +12,6 @@ describe('SkillSlotOperationExecutor', () => {
       changeSkillSlot: vi.fn(),
       registerMovementGait: register,
       finishMovementGait: finish,
-      delegate: { execute: vi.fn(() => false), evaluate: vi.fn(() => false) },
     });
     const step = {
       kind: 'limitMovementGait' as const,
@@ -20,18 +20,17 @@ describe('SkillSlotOperationExecutor', () => {
     const context = {
       blackboard: new ActionBlackboard(),
       actionOwnerId: 'buff-host',
-      actionRegistrationState: { registrationIds: [] as number[] },
     };
-    executor.execute(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
     expect(register).toHaveBeenCalledWith('buff-host', { min: 'Walk', max: 'Run' });
-    const restored = structuredClone(context.actionRegistrationState);
+    const restored = structuredClone(data);
     const restoredExecutor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
       finishMovementGait: finish,
-      delegate: { execute: vi.fn(() => false), evaluate: vi.fn(() => false) },
     });
-    restoredExecutor.end(step, { ...context, actionRegistrationState: restored });
-    restoredExecutor.end(step, { ...context, actionRegistrationState: restored });
+    restoredExecutor.end(step, context, restored);
+    restoredExecutor.end(step, context, restored);
     expect(finish.mock.calls).toEqual([['buff-host', 7]]);
   });
   it.each(['buff', 'skill'] as const)('%s 普攻映射只撤销自己的句柄，重复结束无副作用', priority => {
@@ -40,19 +39,17 @@ describe('SkillSlotOperationExecutor', () => {
     const clearOffsetTargetSkillId = vi.fn();
     const context = {
       blackboard: new ActionBlackboard(),
-      actionRegistrationState: { registrationIds: [] as number[] },
+
       ...(priority === 'skill'
         ? { registerSkillBasicAttackMapping: register, finishSkillBasicAttackMapping: finish }
         : {}),
     };
-    const delegate = { execute: vi.fn(() => false), evaluate: vi.fn(() => false) };
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
       clearOffsetTargetSkillId,
       ...(priority === 'buff'
         ? { overrideBasicAttackMapping: register, finishBasicAttackMapping: finish }
         : {}),
-      delegate,
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'overrideBasicAttackMapping',
@@ -64,24 +61,20 @@ describe('SkillSlotOperationExecutor', () => {
         ...(priority === 'skill' ? { priority } : {}),
       },
     };
-    executor.execute(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
     expect(register.mock.calls).toEqual([
       [{ skillId: 'native.heavy', cacheTimeSeconds: 0, cacheEndByAction: false }],
       [{ skillId: 'native.heavy.next', cacheTimeSeconds: 0, cacheEndByAction: false }],
     ]);
-    executor.end(step, context);
-    executor.end(step, context);
+    executor.end(step, context, data);
+    executor.end(step, context, data);
     expect(finish.mock.calls).toEqual([[3], [4]]);
     expect(clearOffsetTargetSkillId).toHaveBeenCalledOnce();
-    expect(delegate.execute).not.toHaveBeenCalled();
   });
   it('changes future slot resolution without delegating the operation', () => {
     const changeSkillSlot = vi.fn();
-    const delegate = {
-      execute: vi.fn(() => false),
-      evaluate: vi.fn(() => false),
-    };
-    const executor = new SkillSlotOperationExecutor({ changeSkillSlot, delegate });
+    const executor = new SkillSlotOperationExecutor({ changeSkillSlot });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
       parameters: { skillSlotKey: 'ultimate', targetSkillKey: 'arcana' },
@@ -89,14 +82,12 @@ describe('SkillSlotOperationExecutor', () => {
 
     expect(executor.execute(step)).toBe(true);
     expect(changeSkillSlot).toHaveBeenCalledWith('ultimate', 'arcana', false, undefined);
-    expect(delegate.execute).not.toHaveBeenCalled();
   });
 
   it('forwards native cooldown inheritance and the replacement input cache', () => {
     const changeSkillSlot = vi.fn();
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot,
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     executor.execute({
@@ -117,13 +108,11 @@ describe('SkillSlotOperationExecutor', () => {
     const replaceSkillSlot = vi.fn(() => 2);
     const context = {
       blackboard: new ActionBlackboard(),
-      actionRegistrationState: { registrationIds: [] as number[] },
     };
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
       replaceSkillSlot,
       finishSkillSlotReplacement: finish,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
@@ -134,8 +123,9 @@ describe('SkillSlotOperationExecutor', () => {
       },
     };
 
-    expect(executor.execute(step, context)).toBe(true);
-    executor.end(step, context);
+    const data = createOperationData(step);
+    expect(executor.execute(step, context, data)).toBe(true);
+    executor.end(step, context, data);
 
     expect(replaceSkillSlot).toHaveBeenCalledWith({
       skillSlotKey: 'comboSkill',
@@ -149,13 +139,11 @@ describe('SkillSlotOperationExecutor', () => {
     const finish = vi.fn();
     const context = {
       blackboard: new ActionBlackboard(),
-      actionRegistrationState: { registrationIds: [] as number[] },
     };
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
       replaceSkillSlot: () => 3,
       finishSkillSlotReplacement: finish,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
@@ -168,9 +156,10 @@ describe('SkillSlotOperationExecutor', () => {
       },
     };
 
-    executor.execute(step, context);
-    executor.end(step, context);
-    executor.end(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
+    executor.end(step, context, data);
+    executor.end(step, context, data);
 
     expect(finish).toHaveBeenCalledWith('battleSkill', 3);
     expect(finish).toHaveBeenCalledTimes(1);
@@ -181,22 +170,21 @@ describe('SkillSlotOperationExecutor', () => {
     const activatePlayerActionMode = vi.fn(() => 7);
     const context = {
       blackboard: new ActionBlackboard(),
-      actionRegistrationState: { registrationIds: [] as number[] },
     };
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
       activatePlayerActionMode,
       finishPlayerActionMode: finish,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changePlayerActionMode',
       parameters: { modeId: 'ultimateMode', lifetime: 'finishByAction' },
     };
 
-    expect(executor.execute(step, context)).toBe(true);
-    executor.end(step, context);
-    executor.end(step, context);
+    const data = createOperationData(step);
+    expect(executor.execute(step, context, data)).toBe(true);
+    executor.end(step, context, data);
+    executor.end(step, context, data);
 
     expect(activatePlayerActionMode).toHaveBeenCalledWith('ultimateMode');
     expect(finish).toHaveBeenCalledWith(7);
@@ -209,7 +197,6 @@ describe('SkillSlotOperationExecutor', () => {
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot,
       changeNativeSkillType,
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     expect(
@@ -226,22 +213,21 @@ describe('SkillSlotOperationExecutor', () => {
     const setMultiDashLimit = vi.fn();
     const context = {
       blackboard: new ActionBlackboard(),
-      actionRegistrationState: { registrationIds: [] as number[] },
     };
     const executor = new SkillSlotOperationExecutor({
       changeSkillSlot: vi.fn(),
       setMultiDashLimit,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'overrideMultiDashLimit',
       parameters: { dashCount: { kind: 'constant', value: -1 } },
     };
 
-    expect(executor.execute(step, context)).toBe(true);
+    const data = createOperationData(step);
+    expect(executor.execute(step, context, data)).toBe(true);
     expect(setMultiDashLimit).toHaveBeenLastCalledWith(0x7fffffff);
-    executor.end(step, context);
-    executor.end(step, context);
+    executor.end(step, context, data);
+    executor.end(step, context, data);
     expect(setMultiDashLimit).toHaveBeenLastCalledWith(null);
     expect(setMultiDashLimit).toHaveBeenCalledTimes(2);
   });

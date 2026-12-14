@@ -1,6 +1,7 @@
-import type { CompiledValueInput } from './compiledGraphData.ts';
 /** 动作、Buff 与技能宿主共用的等级数值解析。 */
 import type { LevelValues } from '../game-data/operatorDefinition';
+import type { CompiledValueInput } from './compiledGraphData';
+
 export function resolveLevelValue(value: LevelValues, skillLevel: number, path: string): number {
   if (skillLevel === 0 && typeof value !== 'number') {
     throw new TypeError(`${path} must not depend on a skill level inside an operator Buff`);
@@ -19,5 +20,5 @@ export function resolveLevelValueOrActionOperand(
   path: string,
 ): number | CompiledValueInput {
   if (typeof value === 'object' && 'kind' in value) return value;
-  return resolveLevelValue(value as LevelValues, skillLevel, path);
+  return resolveLevelValue(value, skillLevel, path);
 }

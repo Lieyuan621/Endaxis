@@ -1,19 +1,18 @@
+import type { ConditionFor } from '../actions/combatOperationDispatch';
+import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import type { GameplayTag, GameplayTagQueryType } from '../tags/gameplayTags';
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
 import type { BuffLookupQuery } from '../../../../packages/game-data-contract/src/conditions';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
-import type { OwnerSpawnedAbilityEntityQuery } from '../../game-data/logicalAbilityEntity';
+import type {
+  OwnerSpawnedAbilityEntityQuery,
+  RuntimeTargetRef,
+} from '../../game-data/logicalAbilityEntity';
 import {
   sameRuntimeTarget as sameTarget,
   resolveOperationPartTransferInfo,
 } from './runtimeTargetContext';
 
 import type { CombatObjectType } from '../../../../packages/game-data-contract/src/primitives';
-import type {
-  ResolvedCombatOperationStep,
-  ResolvedCombatStepForKind,
-} from '../../compiler/combatProgram';
-import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import {
   firstRuntimeEntityTarget,
   runtimeTargetEntityId,
@@ -22,7 +21,7 @@ import {
 import { compareCombatNumbers } from '../../math/combatNumbers';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import type { CombatVitals } from '../resources/combatVitals';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { CombatOperationContext } from '../skills/skillRuntime';
 import type { SpatialPointIdentityState } from '../state/environmentState';
 import { matchesCombatObjectType, resolveCombatObjectType } from './combatObjectType';
 
@@ -55,78 +54,80 @@ export function resolveDirectActionTargets(
   return undefined;
 }
 
-/** 执行不依赖空间的通用 Context 目标组集合操作。 */
-export class TargetContextOperationExecutor implements CombatOperationExecutor {
+interface TargetQueryDependencies {
+  readonly characterTeam?: CharacterTeamTargetQueryDependencies;
+  /** 单层原生来源查询，不能传入递归追溯到干员的旧解析端口。 */
+  readonly findAbilitySystemSource?: (ownerId: string) => RuntimeTargetRef;
+  /** 共用实体句柄不代表共用原生类型；正式装配从实例目录查询。 */
+  readonly resolveAbilityEntityObjectType?: (instanceId: number) => CombatObjectType;
+  readonly listUnfinishedProjectiles?: () => readonly RuntimeTargetRef[];
+
+  matchesTags?(
+    target: RuntimeTargetRef,
+    query: Pick<Extract<CompiledTargetQuery, { kind: 'tagFilter' }>, 'tags' | 'tagQueryType'>,
+  ): boolean | undefined;
+  /** 实体当前的离地高度；无法提供高度的目标返回 undefined。 */
+  height?(target: RuntimeTargetRef): number | undefined;
+  /** 查询句柄能否解析位置；与目标生命值或是否位于可命中区无关。 */
+  hasPosition?(target: RuntimeTargetRef): boolean;
+  /** 已通过类型筛选的目标是否进入原生 Pull 处理路径，不代表位移成功。 */
+  processPullTarget?(target: RuntimeTargetRef): boolean;
+  mainBody?(target: RuntimeTargetRef): RuntimeTargetRef;
+  exclusionTarget?(target: RuntimeTargetRef): RuntimeTargetRef;
+  factionHitBox?(
+    owner: RuntimeTargetRef,
+    query: Extract<CompiledTargetQuery, { kind: 'factionHitBox' }>,
+    context: CombatOperationContext,
+  ): readonly RuntimeTargetRef[];
+  abilityEntityTarget?(owner: RuntimeTargetRef): readonly RuntimeTargetRef[];
+  ownerSoul?(owner: RuntimeTargetRef): RuntimeTargetRef | undefined;
+  partBuffSource?(target: RuntimeTargetRef): RuntimeTargetRef;
+  enemiesByTags?(
+    query: Extract<CompiledTargetQuery, { kind: 'enemyByTags' }>,
+  ): readonly RuntimeTargetRef[];
+  hasMatchingBuff?(target: RuntimeTargetRef, query: BuffLookupQuery): boolean | undefined;
+  entityLifeState?(target: RuntimeTargetRef): 'alive' | 'dead' | 'unknown' | undefined;
+  typhoeaArcherySelected?(): readonly RuntimeTargetRef[];
+  mainTarget?(): RuntimeTargetRef | undefined;
+  ownerSpawned?(query: OwnerSpawnedAbilityEntityQuery): readonly RuntimeTargetRef[];
+  ownerSpawnedProjectiles?(ownerId: string): readonly RuntimeTargetRef[];
+}
+
+/** 解析战斗目标和逻辑位置，位置只保留身份及数量。 */
+export class TargetContextOperationExecutor {
   constructor(
     readonly operatorId: string,
-    readonly delegate: CombatOperationExecutor,
-    readonly characterTeam?: CharacterTeamTargetQueryDependencies,
-    /** 单层原生来源查询，不能传入递归追溯到干员的旧解析端口。 */
-    readonly findAbilitySystemSource?: (ownerId: string) => RuntimeTargetRef,
-    /** 共用实体句柄不代表共用原生类型；正式装配从实例目录查询。 */
-    readonly resolveAbilityEntityObjectType?: (instanceId: number) => CombatObjectType,
-    readonly listUnfinishedProjectiles?: () => readonly RuntimeTargetRef[],
-    readonly targetQueries?: {
-      matchesTags?(
-        target: RuntimeTargetRef,
-        query: Pick<Extract<CompiledTargetQuery, { kind: 'tagFilter' }>, 'tags' | 'tagQueryType'>,
-      ): boolean | undefined;
-      /** 实体当前的离地高度；无法提供高度的目标返回 undefined。 */
-      height?(target: RuntimeTargetRef): number | undefined;
-      /** 查询句柄能否解析位置；与目标生命值或是否位于可命中区无关。 */
-      hasPosition?(target: RuntimeTargetRef): boolean;
-      /** 已通过类型筛选的目标是否进入原生 Pull 处理路径，不代表位移成功。 */
-      processPullTarget?(target: RuntimeTargetRef): boolean;
-      mainBody?(target: RuntimeTargetRef): RuntimeTargetRef;
-      exclusionTarget?(target: RuntimeTargetRef): RuntimeTargetRef;
-      factionHitBox?(
-        owner: RuntimeTargetRef,
-        query: Extract<CompiledTargetQuery, { kind: 'factionHitBox' }>,
-        context: CombatOperationContext,
-      ): readonly RuntimeTargetRef[];
-      abilityEntityTarget?(owner: RuntimeTargetRef): readonly RuntimeTargetRef[];
-      ownerSoul?(owner: RuntimeTargetRef): RuntimeTargetRef | undefined;
-      partBuffSource?(target: RuntimeTargetRef): RuntimeTargetRef;
-      enemiesByTags?(
-        query: Extract<CompiledTargetQuery, { kind: 'enemyByTags' }>,
-      ): readonly RuntimeTargetRef[];
-      hasMatchingBuff?(target: RuntimeTargetRef, query: BuffLookupQuery): boolean | undefined;
-      entityLifeState?(target: RuntimeTargetRef): 'alive' | 'dead' | 'unknown' | undefined;
-      typhoeaArcherySelected?(): readonly RuntimeTargetRef[];
-      mainTarget(): RuntimeTargetRef | undefined;
-      ownerSpawned(query: OwnerSpawnedAbilityEntityQuery): readonly RuntimeTargetRef[];
-      ownerSpawnedProjectiles?(ownerId: string): readonly RuntimeTargetRef[];
-    },
+    readonly queries: TargetQueryDependencies = {},
     readonly runtimeState: SpatialPointIdentityState = { nextSpatialPointId: 1 },
   ) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
+  execute(step: OperationFor<'targets'>, context?: CombatOperationContext): boolean {
     if (step.kind === 'blowOffEnemy') {
-      if (!context || !this.targetQueries?.entityLifeState)
+      if (!context || !this.queries.entityLifeState)
         throw new Error('blowOffEnemy requires action context and entity life-state queries');
       const source = this.queryTargets(step.parameters.source, context).find(
         target => target.kind !== 'spatialPoint',
       );
-      if (!source || this.targetQueries.entityLifeState(source) !== 'alive') return false;
+      if (!source || this.queries.entityLifeState(source) !== 'alive') return false;
       // 当前模型没有独立 hit-reaction 通道。OnlyDead 原生不处理实体，
       // 非空普通目标表仍返回成功，不能按过滤后的死亡目标数量判断。
       return this.queryTargets(step.parameters.targets, context).length > 0;
     }
     if (step.kind === 'pushBack') {
-      if (!context || !this.targetQueries?.entityLifeState)
+      if (!context || !this.queries.entityLifeState)
         throw new Error('pushBack requires action context and entity life-state queries');
       // 原生 firstTarget 跳过位置包装，但不跳过失效的首个实体。
       const source = this.queryTargets(step.parameters.source, context).find(
         target => target.kind !== 'spatialPoint',
       );
-      if (!source || this.targetQueries.entityLifeState(source) !== 'alive') return false;
+      if (!source || this.queries.entityLifeState(source) !== 'alive') return false;
       if (this.queryTargets(step.parameters.targets, context).length === 0) return false;
       // 来源点查询在非空候选表之后执行；是否能移动不影响动作返回值。
       this.queryTargets(step.parameters.sourcePoint, context);
       return true;
     }
     if (step.kind === 'pull') {
-      const { hasPosition, processPullTarget } = this.targetQueries ?? {};
+      const { hasPosition, processPullTarget } = this.queries;
       if (!context || !hasPosition || !processPullTarget)
         throw new Error('pull requires action context, position and component queries');
       // 原生先获取候选快照，再查询目的地；后者不得改变本次候选。
@@ -137,7 +138,7 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       let result = step.parameters.alwaysNext;
       for (const target of targets) {
         if (!hasPosition(target)) continue;
-        const type = resolveCombatObjectType(target, this.resolveAbilityEntityObjectType);
+        const type = resolveCombatObjectType(target, this.queries.resolveAbilityEntityObjectType);
         if (
           step.parameters.targetType === 'Enemy'
             ? type !== 'enemy' && type !== 'enemyPart'
@@ -172,10 +173,10 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       return true;
     }
     if (step.kind === 'physicsCast') {
-      if (!context?.targetContext || !this.targetQueries?.height)
+      if (!context?.targetContext || !this.queries.height)
         throw new Error('physicsCast requires target context and ground height query');
       const source = firstRuntimeEntityTarget(this.queryTargets(step.parameters.source, context));
-      const height = source && this.targetQueries.height(source);
+      const height = source && this.queries.height(source);
       const distance =
         height === undefined ? undefined : height + step.parameters.startHeightOffset;
       const hit =
@@ -212,10 +213,10 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     }
     if (step.kind === 'findNextAliveCharacterBySquadSlot') {
       if (!context?.targetContext || !step.parameters.saveToContextKey) return false;
-      const team = this.characterTeam;
+      const team = this.queries.characterTeam;
       const count = team?.squadSlotCount;
       const readSlot = team?.readSquadSlot;
-      const lifeState = this.targetQueries?.entityLifeState;
+      const lifeState = this.queries.entityLifeState;
       if (count === undefined || !Number.isInteger(count) || count < 0 || !readSlot || !lifeState)
         throw new Error(
           'next alive squad member requires complete squad slots and entity life states',
@@ -242,7 +243,7 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       const index = Math.trunc(
         resolveActionValueOperand(step.parameters.slotIndex, context.blackboard),
       );
-      const operatorId = this.characterTeam?.readSquadSlot?.(index);
+      const operatorId = this.queries.characterTeam?.readSquadSlot?.(index);
       if (operatorId === undefined) return false;
       context.targetContext.set(step.parameters.saveToContextKey, [
         { kind: 'operator', operatorId },
@@ -274,9 +275,9 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
         );
       }
       const replace = step.parameters.replacePartsWithMainBodies;
-      if (replace && this.targetQueries?.mainBody === undefined)
+      if (replace && this.queries.mainBody === undefined)
         throw new Error('part replacement requires the ability entity directory');
-      if (replace) targets = targets.map(target => this.targetQueries!.mainBody!(target));
+      if (replace) targets = targets.map(target => this.queries.mainBody!(target));
       if (step.parameters.convertEntitiesToPositions)
         targets = targets.map(target =>
           target.kind === 'spatialPoint'
@@ -319,11 +320,6 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       );
       return true;
     }
-    if (step.kind !== 'mergeContextTargets') {
-      return context === undefined
-        ? this.delegate.execute(step)
-        : this.delegate.execute(step, context);
-    }
     if (context?.targetContext === undefined) {
       throw new Error('mergeContextTargets requires a combat target context');
     }
@@ -342,7 +338,7 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     targets: readonly RuntimeTargetRef[],
     excludedTargets: readonly RuntimeTargetRef[],
   ): RuntimeTargetRef[] {
-    const normalize = this.targetQueries?.exclusionTarget;
+    const normalize = this.queries.exclusionTarget;
     if (!normalize) throw new Error('target exclusion requires the ability entity directory');
     const excluded = excludedTargets.map(normalize);
     return targets.filter(target => !excluded.some(other => sameTarget(normalize(target), other)));
@@ -355,7 +351,7 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     if (context?.targetContext === undefined) {
       throw new Error('findCharacterTeamTargets requires a combat target context');
     }
-    const query = this.characterTeam;
+    const query = this.queries.characterTeam;
     if (query === undefined) {
       throw new Error('findCharacterTeamTargets requires a character-team query runtime');
     }
@@ -413,14 +409,10 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     return [selected.operatorId];
   }
 
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    this.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
+  evaluate(condition: ConditionFor<'targets'>, context?: CombatOperationContext): boolean {
     if (condition.kind === 'entityCountCompare') {
       if (!context) throw new Error('entity count requires an action context');
-      const lifeState = this.targetQueries?.entityLifeState;
+      const lifeState = this.queries.entityLifeState;
       if (!lifeState) throw new Error('entity count requires an entity directory');
       let count = 0;
       for (const target of this.queryTargets(condition.target, context)) {
@@ -460,7 +452,7 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       return this.queryTargets(condition.target, context).some(target => {
         return matchesCombatObjectType(
           condition.objectTypes,
-          resolveCombatObjectType(target, this.resolveAbilityEntityObjectType),
+          resolveCombatObjectType(target, this.queries.resolveAbilityEntityObjectType),
         );
       });
     }
@@ -472,11 +464,6 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
         first.every(target => second.some(other => sameTarget(target, other))) &&
         second.every(target => first.some(other => sameTarget(target, other)))
       );
-    }
-    if (condition.kind !== 'targetContains') {
-      return context === undefined
-        ? this.delegate.evaluate(condition)
-        : this.delegate.evaluate(condition, context);
     }
     if (!context) throw new Error('targetContains requires an action context');
     const parents = this.queryTargets(condition.parent, context);
@@ -491,12 +478,12 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       queryType: GameplayTagQueryType;
     }[],
   ): readonly RuntimeTargetRef[] {
-    if (!this.targetQueries?.matchesTags) throw new Error('TagValidator requires entity tags');
+    if (!this.queries.matchesTags) throw new Error('TagValidator requires entity tags');
     return targets.filter(target =>
       filters.every(
         filter =>
           target.kind === 'spatialPoint' ||
-          this.targetQueries!.matchesTags!(target, {
+          this.queries.matchesTags!(target, {
             tags: filter.tags,
             tagQueryType: filter.queryType,
           }) !== false,
@@ -504,18 +491,22 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     );
   }
 
+  #mainTarget(): RuntimeTargetRef | undefined {
+    if (!this.queries.mainTarget) throw new Error('main target requires an entity directory');
+    return this.queries.mainTarget();
+  }
+
   queryTargets(
     query: CompiledTargetQuery,
     context: CombatOperationContext,
   ): readonly RuntimeTargetRef[] {
     if (query.kind === 'typhoeaArcherySelected') {
-      if (!this.targetQueries?.typhoeaArcherySelected)
+      if (!this.queries.typhoeaArcherySelected)
         throw new Error('archery selected target directory is unavailable');
-      return [...this.targetQueries.typhoeaArcherySelected()];
+      return [...this.queries.typhoeaArcherySelected()];
     }
     if (query.kind === 'battleMainTarget' || (query.kind === 'fixed' && query.target === 'enemy')) {
-      if (!this.targetQueries) throw new Error('main target requires an entity directory');
-      const target = this.targetQueries.mainTarget();
+      const target = this.#mainTarget();
       return target === undefined ? [] : [target];
     }
     const direct = resolveDirectActionTargets(query, context, this.operatorId);
@@ -537,12 +528,12 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     }
 
     if (query.kind === 'buffFilter') {
-      if (!this.targetQueries?.hasMatchingBuff)
+      if (!this.queries.hasMatchingBuff)
         throw new Error('BuffValidator requires a target Buff query');
       return this.queryTargets(query.targets, context).filter(target => {
         // 原生仅验证能 Lock 为 AbilitySystem 的句柄，空间点等目标保持原样。
         if (target.kind === 'spatialPoint') return true;
-        const hasBuff = this.targetQueries!.hasMatchingBuff!(target, query.query);
+        const hasBuff = this.queries.hasMatchingBuff!(target, query.query);
         return hasBuff === undefined || hasBuff === query.requireBuff;
       });
     }
@@ -550,36 +541,34 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       const id = owner === undefined ? undefined : runtimeTargetEntityId(owner);
       if (id === undefined) return [];
-      if (!this.findAbilitySystemSource)
+      if (!this.queries.findAbilitySystemSource)
         throw new Error('SourceFinder requires a single-level AbilitySystem source query');
-      return [this.findAbilitySystemSource(id)];
+      return [this.queries.findAbilitySystemSource(id)];
     }
     if (query.kind === 'factionHitBox') {
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       if (!owner) return [];
-      if (!this.targetQueries?.factionHitBox)
-        throw new Error('ally hit-box query requires scene targets');
-      return this.targetQueries.factionHitBox(owner, query, context);
+      if (!this.queries.factionHitBox) throw new Error('ally hit-box query requires scene targets');
+      return this.queries.factionHitBox(owner, query, context);
     }
     if (query.kind === 'partBuffSource') {
-      const resolve = this.targetQueries?.partBuffSource;
+      const resolve = this.queries.partBuffSource;
       if (!resolve) throw new Error('part Buff source query requires an entity directory');
       return this.queryTargets(query.targets, context).map(resolve);
     }
     if (query.kind === 'ownerSoul') {
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       if (!owner) return [];
-      if (!this.targetQueries?.ownerSoul)
-        throw new Error('owner soul query requires an entity directory');
-      const target = this.targetQueries.ownerSoul(owner);
+      if (!this.queries.ownerSoul) throw new Error('owner soul query requires an entity directory');
+      const target = this.queries.ownerSoul(owner);
       return target === undefined ? [] : [target];
     }
     if (query.kind === 'abilityEntityTarget') {
-      if (!this.targetQueries?.abilityEntityTarget)
+      if (!this.queries.abilityEntityTarget)
         throw new Error('ability entity target query requires an entity directory');
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       if (owner?.kind !== 'abilityEntity') return [];
-      return this.targetQueries.abilityEntityTarget(owner).map(target => ({ ...target }));
+      return this.queries.abilityEntityTarget(owner).map(target => ({ ...target }));
     }
     if (query.kind === 'limit') {
       if (!Number.isSafeInteger(query.count) || query.count < 0)
@@ -594,7 +583,7 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
     if (query.kind === 'intersection') {
       const targets = this.queryTargets(query.targets, context);
       const parents = this.queryTargets(query.parentTargets, context);
-      const normalize = this.targetQueries?.partBuffSource;
+      const normalize = this.queries.partBuffSource;
       if (!normalize) throw new Error('target containment requires the ability entity directory');
       const normalizedParents = parents.map(normalize);
       return targets.filter(target =>
@@ -602,8 +591,8 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       );
     }
     if (query.kind === 'smartTargetByBuff') {
-      const queries = this.targetQueries;
-      if (!queries?.enemiesByTags || !queries.hasMatchingBuff)
+      const queries = this.queries;
+      if (!queries.enemiesByTags || !queries.hasMatchingBuff)
         throw new Error('smart Buff query requires enemy and Buff readers');
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       if (owner === undefined) return [];
@@ -615,45 +604,51 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       const target =
         candidates.find(candidate =>
           queries.hasMatchingBuff!(candidate, { kind: 'id', buffIds: query.buffIds }),
-        ) ?? queries.mainTarget();
+        ) ?? this.#mainTarget();
       return target === undefined ? [] : [target];
     }
     if (query.kind === 'smartTargetByTag') {
-      if (!this.targetQueries?.enemiesByTags)
-        throw new Error('smart target query requires enemy tags');
+      if (!this.queries.enemiesByTags) throw new Error('smart target query requires enemy tags');
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       if (owner === undefined) return [];
       const target =
-        this.targetQueries.enemiesByTags({
+        this.queries.enemiesByTags({
           kind: 'enemyByTags',
           tagQueryType: query.tagQueryType,
           tags: query.tags,
-        })[0] ?? this.targetQueries.mainTarget();
+        })[0] ?? this.#mainTarget();
       return target === undefined ? [] : [target];
     }
     if (query.kind === 'enemyByTags') {
-      if (!this.targetQueries?.enemiesByTags)
+      if (!this.queries.enemiesByTags)
         throw new Error('enemy tag query requires a target tag reader');
-      return this.targetQueries.enemiesByTags(query);
+      return this.queries.enemiesByTags(query);
     }
     if (query.kind === 'unfinishedProjectiles') {
-      if (!this.listUnfinishedProjectiles) throw new Error('projectile query requires a directory');
-      return this.listUnfinishedProjectiles();
+      if (!this.queries.listUnfinishedProjectiles)
+        throw new Error('projectile query requires a directory');
+      return this.queries.listUnfinishedProjectiles();
     }
     if (query.kind === 'characterTeam') {
-      if (!this.characterTeam) throw new Error('team query requires a character team');
+      if (!this.queries.characterTeam) throw new Error('team query requires a character team');
       const selectedOwner = query.excludeOwner
         ? firstRuntimeEntityTarget(this.queryTargets(query.owner ?? { kind: 'owner' }, context))
         : undefined;
       const owner = selectedOwner === undefined ? undefined : runtimeTargetEntityId(selectedOwner);
-      return [...this.characterTeam.listOperatorIds()]
-        .reverse()
-        .filter(id => !query.excludeOwner || id !== owner)
-        .map(operatorId => ({ kind: 'operator', operatorId }));
+      const ids = this.queries.characterTeam.listOperatorIds();
+      const targets: RuntimeTargetRef[] = [];
+      for (let index = ids.length - 1; index >= 0; index--) {
+        const operatorId = ids[index]!;
+        if (operatorId !== owner) targets.push({ kind: 'operator', operatorId });
+      }
+      return targets;
     }
     if (query.kind === 'mainCharacter') {
-      if (!this.characterTeam) throw new Error('main-character query requires a character team');
-      const id = this.characterTeam.listOperatorIds().find(this.characterTeam.isOperatorControlled);
+      if (!this.queries.characterTeam)
+        throw new Error('main-character query requires a character team');
+      const id = this.queries.characterTeam
+        .listOperatorIds()
+        .find(this.queries.characterTeam.isOperatorControlled);
       return id === undefined ? [] : [{ kind: 'operator', operatorId: id }];
     }
     if (query.kind === 'fixedPoint') {
@@ -665,11 +660,10 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
       return [{ kind: 'spatialPoint', pointId: this.runtimeState.nextSpatialPointId++ }];
     }
     if (query.kind === 'mainTarget' || query.kind === 'ownerSpawned') {
-      if (!this.targetQueries) throw new Error('target query requires an entity directory');
       const owner = firstRuntimeEntityTarget(this.queryTargets(query.owner, context));
       if (!owner) return [];
       if (query.kind === 'mainTarget') {
-        const target = this.targetQueries.mainTarget();
+        const target = this.#mainTarget();
         return target === undefined ? [] : [target];
       }
       const ownerId = runtimeTargetEntityId(owner)!;
@@ -678,14 +672,15 @@ export class TargetContextOperationExecutor implements CombatOperationExecutor {
         : undefined;
       if (query.sameSourceSkillCast && sourceSkillCastId === undefined)
         throw new Error('same-cast target query requires SkillCastInfo');
-      const entities = this.targetQueries.ownerSpawned({
+      if (!this.queries.ownerSpawned) throw new Error('target query requires an entity directory');
+      const entities = this.queries.ownerSpawned({
         ownerId,
         ...(sourceSkillCastId === undefined ? {} : { sourceSkillCastId }),
       });
       if (query.objectType === 'abilityEntity') return entities;
-      if (!this.targetQueries.ownerSpawnedProjectiles)
+      if (!this.queries.ownerSpawnedProjectiles)
         throw new Error('all owner-spawned targets require a projectile directory');
-      return [...entities, ...this.targetQueries.ownerSpawnedProjectiles(ownerId)].sort((a, b) =>
+      return [...entities, ...this.queries.ownerSpawnedProjectiles(ownerId)].sort((a, b) =>
         a.kind === 'abilityEntity' && b.kind === 'abilityEntity' ? a.instanceId - b.instanceId : 0,
       );
     }

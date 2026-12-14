@@ -12,6 +12,7 @@ import type { BlackboardLevelValues } from './scalar.ts';
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireRecord,
@@ -19,7 +20,6 @@ import {
 } from './primitives.ts';
 
 import { readActionTarget, readDirectionType, readTargetSource } from './targetEnums.ts';
-const META = ['isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex'];
 const LEAF_FIELDS: Readonly<Record<string, readonly string[]>> = {
   'Beyond.Gameplay.Core.Conditions.CheckCustomAbilityEvent/Data': ['eventName', 'savedParamKey'],
   'Beyond.Gameplay.Core.SetBuffDurationAction/Data': [
@@ -190,13 +190,16 @@ function normalizeLeaf(
   if (!Object.hasOwn(LEAF_FIELDS, type))
     throw new Error(`${path}: unsupported Unity action ${type}`);
   const data = requireRecord(reference.data, `${path}.data`);
-  const fields = new Set([...META, ...LEAF_FIELDS[type]!]);
-  if (
+  const fields = LEAF_FIELDS[type]!;
+  const checkPart =
     type === 'Beyond.Gameplay.Core.Conditions.CheckObjectTypeMatch/Data' &&
-    'treatPartAsOriginalType' in data
-  )
-    fields.add('treatPartAsOriginalType');
-  requireExactFields(data, fields, `${path}.data`);
+    'treatPartAsOriginalType' in data;
+  requireActionRecord(
+    data,
+    checkPart ? [...fields, 'treatPartAsOriginalType'] : fields,
+    `${path}.data`,
+    'typedSlot',
+  );
   if (data.priorityLevel !== 0)
     throw new Error(`${path}: only audited Default priority is supported`);
   const result: Record<string, unknown> = {

@@ -1,4 +1,14 @@
-import { test, expect, box, openProject, perlicaProject, startPlacement } from './helpers';
+import { devices } from '@playwright/test';
+import {
+  test,
+  expect,
+  box,
+  openProject,
+  perlicaProject,
+  openPerlica,
+  startPlacement,
+  touchDrag,
+} from './helpers';
 import { createEmptyProject, createEmptyScenario } from '../../src/core/project/createProject';
 
 // 合成浏览器声明覆盖选择逻辑；不把它当作真实 Android Chrome 菜单切换的验收。
@@ -6,6 +16,22 @@ const desktopUA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const androidUA =
   'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+
+test('禁用本地偏好存储时仍可打开工作台并切换面板', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+  });
+  await page.goto('/timeline');
+  const inspector = page.locator('.activity-button--inspector');
+  await inspector.click();
+  await expect(page.locator('.right-panel')).toBeHidden();
+  await inspector.click();
+  await expect(page.locator('.right-panel')).toBeVisible();
+});
 
 test.describe('touch browser declaring desktop identity', () => {
   test.use({ userAgent: desktopUA, hasTouch: true, viewport: { width: 980, height: 740 } });
@@ -53,23 +79,25 @@ test.describe('touch browser declaring desktop identity', () => {
       'Chromium 的 CDP 用于派发原生触摸输入，不能用 DOM 事件替代',
     );
     await page.setViewportSize({ width: 1800, height: 1000 });
-    await openProject(page, perlicaProject('battleSkill', 120));
+    await openPerlica(page);
     const lane = await box(page.locator('.track-lane').first());
-    const client = await page.context().newCDPSession(page);
-    const swipe = async (x: number, y: number, delta: number) => {
-      await client.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ x, y }],
-      });
-      for (let step = 1; step <= 8; step++) {
-        await client.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ x: x + (delta * step) / 8, y }],
-        });
-        await page.evaluate(() => new Promise(requestAnimationFrame));
-      }
-      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    };
+    const group = await box(page.locator('.skill-card').first());
+    await touchDrag(
+      page,
+      { x: group.x + 20, y: group.y + 20 },
+      { x: lane.x + 250, y: lane.y + 25 },
+    );
+    await expect(page.locator('.timeline-action-block')).toHaveCount(4);
+    const segment = await box(page.locator('.attack-segment-chip').first());
+    await touchDrag(
+      page,
+      { x: segment.x + 5, y: segment.y + 8 },
+      { x: lane.x + 550, y: lane.y + 25 },
+    );
+    await expect(page.locator('.timeline-action-block')).toHaveCount(5);
+    await expect(page.locator('#custom-drag-ghost')).toHaveCount(0);
+    const swipe = (x: number, y: number, delta: number) =>
+      touchDrag(page, { x, y }, { x: x + delta, y }, 0);
     const viewport = page.locator('.timeline-scroll');
     const block = page.locator('.timeline-action-block').last();
     await block.click();
@@ -79,19 +107,18 @@ test.describe('touch browser declaring desktop identity', () => {
     await expect.poll(async () => (await box(block)).x - original.x).toBeCloseTo(60, 0);
     await expect(page.locator('.timeline-action-block.is-moving')).toHaveCount(0);
     expect(await viewport.evaluate(element => element.scrollLeft)).toBe(initialScrollLeft);
-    const positions = await page
-      .locator('.timeline-action-block')
-      .evaluateAll(elements => elements.map(element => (element as HTMLElement).style.left));
+    const blockPositions = () =>
+      viewport.evaluate(scroll =>
+        Array.from(scroll.querySelectorAll('.timeline-action-block'), block =>
+          Math.round(block.getBoundingClientRect().x + scroll.scrollLeft),
+        ),
+      );
+    const positions = await blockPositions();
     const bounds = await box(viewport);
     await swipe(bounds.x + bounds.width - 40, lane.y + lane.height - 20, -150);
     await expect.poll(() => viewport.evaluate(element => element.scrollLeft)).toBeGreaterThan(50);
-    await expect(page.locator('.timeline-action-block')).toHaveCount(1);
-    expect(
-      await page
-        .locator('.timeline-action-block')
-        .evaluateAll(elements => elements.map(element => (element as HTMLElement).style.left)),
-    ).toEqual(positions);
-    await client.detach();
+    await expect(page.locator('.timeline-action-block')).toHaveCount(5);
+    expect(await blockPositions()).toEqual(positions);
   });
 
   test('short viewport and saved wide panels can scroll, close, and reopen without losing state', async ({
@@ -135,8 +162,89 @@ test.describe('touch browser declaring desktop identity', () => {
   });
 });
 
+test.describe('landscape tablet with the persistent skill library', () => {
+  test.use({
+    userAgent: devices['iPad Pro 11 landscape'].userAgent,
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 1440, height: 900 },
+  });
+
+  test('an immediate horizontal drag follows the finger and places a segment only on release', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', '使用 CDP 派发浏览器原生触摸序列');
+    await page.goto('/timeline');
+    const library = page.locator('.workbench-layout .skill-sidebar');
+    await expect(library).toBeVisible();
+    await expect(page.locator('.mobile-viewer-root')).toHaveCount(0);
+    await page.getByText('未设置干员', { exact: true }).nth(1).tap();
+    await page.getByText('提弗洛斯', { exact: true }).tap();
+    const blocks = page.locator('.timeline-action-block');
+    const card = await box(library.locator('.skill-card').nth(2));
+    const swipe = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
+    await touchDrag(page, swipe, { x: swipe.x, y: swipe.y - 80 }, 0);
+    await expect.poll(() => library.evaluate(element => element.scrollTop)).toBeGreaterThan(20);
+    await expect(blocks).toHaveCount(0);
+
+    const chip = await box(library.locator('.attack-segment-chip').first());
+    const lane = await box(page.locator('.track-lane').first());
+    const start = { x: chip.x + chip.width / 2, y: chip.y + chip.height / 2 };
+    const first = { x: start.x + 35, y: start.y };
+    const drop = { x: lane.x + 250, y: lane.y + 25 };
+    const ghost = page.locator('#custom-drag-ghost');
+    const client = await page.context().newCDPSession(page);
+    try {
+      for (const end of ['touchCancel', 'touchEnd'] as const) {
+        await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [first] });
+        const firstGhost = await box(ghost);
+        await expect(blocks).toHaveCount(0);
+        await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [drop] });
+        await expect
+          .poll(async () => {
+            const current = await box(ghost);
+            return Math.hypot(
+              current.x - firstGhost.x - (drop.x - first.x),
+              current.y - firstGhost.y - (drop.y - first.y),
+            );
+          })
+          .toBeLessThan(2);
+        await expect(blocks).toHaveCount(0);
+        await client.send('Input.dispatchTouchEvent', { type: end, touchPoints: [] });
+        await expect(ghost).toHaveCount(0);
+        await expect(blocks).toHaveCount(end === 'touchEnd' ? 1 : 0);
+      }
+    } finally {
+      await client.detach();
+    }
+  });
+});
+
 test.describe('mobile browser lifecycle', () => {
   test.use({ userAgent: androidUA, hasTouch: true, viewport: { width: 980, height: 740 } });
+
+  test('第二根手指不能接管时间游标，取消时保留最后的读数', async ({ page }) => {
+    await page.goto('/timeline');
+    const rail = page.locator('.mobile-time-rail');
+    const top = Math.ceil((await box(rail)).y);
+    const send = (type: string, pointerId: number, clientY: number) =>
+      rail.dispatchEvent(type, { pointerType: 'touch', pointerId, clientY, buttons: 1 });
+    const guide = page.locator('.mobile-guide');
+    await send('pointerdown', 1, top + 60);
+    const start = (await box(guide)).y;
+    await send('pointerdown', 2, top + 90);
+    await send('pointermove', 1, top + 160);
+    const moved = (await box(guide)).y;
+    expect(Math.abs(moved - start - 100)).toBeLessThan(2);
+    await send('pointercancel', 2, 0);
+    await send('pointercancel', 1, 0);
+    expect((await box(guide)).y).toBe(moved);
+    await send('pointerdown', 3, top + 60);
+    expect((await box(guide)).y).toBe(start);
+    await send('pointerup', 3, top + 60);
+  });
 
   test('resize and orientation preserve the mobile policy and restore the desktop shell', async ({
     page,

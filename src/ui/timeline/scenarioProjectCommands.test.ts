@@ -154,7 +154,10 @@ describe('scenario project commands', () => {
     const child = createEmptyScenario('test:scenario:2', '另一个方案');
     const withChild = { ...original, scenarios: [source, child] };
 
-    expect(deleteActiveScenario(withChild).scenarios).toEqual([child]);
+    const remaining = deleteActiveScenario(withChild);
+    expect(remaining.scenarios).toEqual([child]);
+    expect(remaining.activeScenarioId).toBe(child.id);
+    expect(addProjectScenario(remaining, '新方案').activeScenarioId).not.toBe(child.id);
     const childActive = { ...withChild, activeScenarioId: child.id };
     const deleted = deleteActiveScenario(childActive);
     expect(deleted.scenarios).toEqual([source]);

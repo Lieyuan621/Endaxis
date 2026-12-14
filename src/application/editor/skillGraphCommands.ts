@@ -10,6 +10,7 @@ import type { ScenarioDocument } from '../../core/project/schema';
 import type { ScenarioCommand } from './scenarioEditorSession';
 import type { SkillGraphPresentation } from '../../core/project/graphPresentation';
 import { copyCustomGraphDocument, freezeGraphDocument } from './immutableGraphDocument';
+import { sameDocumentValue } from './sameDocumentValue';
 import { updateResourceGraph, type ActionGraphAddress } from './actionGraphResourceEditing';
 
 /** 宏名称只在该技能自己的资源内解析，不能跨宿主编辑同名技能。 */
@@ -66,23 +67,6 @@ function findSkillCast(
   return { track, cast, source, definition };
 }
 
-/** JSON 定义按字段比较；编辑器的响应式代理或深拷贝不应被误判为并发改动。 */
-function sameDefinition(left: unknown, right: unknown): boolean {
-  if (left === right) return true;
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
-    return false;
-  if (Array.isArray(left) !== Array.isArray(right)) return false;
-  const leftRecord = left as Record<string, unknown>;
-  const rightRecord = right as Record<string, unknown>;
-  const keys = Object.keys(leftRecord);
-  return (
-    keys.length === Object.keys(rightRecord).length &&
-    keys.every(
-      key => Object.hasOwn(rightRecord, key) && sameDefinition(leftRecord[key], rightRecord[key]),
-    )
-  );
-}
-
 /**
  * 一次保存完整技能覆盖。expectedDefinition 是打开编辑器时的定义，可防止覆盖之后的修改；
  * 提交前再次按目标技能身份和正式契约校验，撤销由场景会话统一负责。
@@ -97,7 +81,10 @@ export function replaceSkillCastDefinition(
 ): ScenarioCommand {
   return scenario => {
     const current = findSkillCast(repository, scenario, castId);
-    if (expectedDefinition !== undefined && !sameDefinition(current.definition, expectedDefinition))
+    if (
+      expectedDefinition !== undefined &&
+      !sameDocumentValue(current.definition, expectedDefinition)
+    )
       throw new Error(`skill cast '${castId}' changed after the editor was opened`);
     if (definition.key !== current.source.skillKey)
       throw new Error(
@@ -108,7 +95,7 @@ export function replaceSkillCastDefinition(
     if (issues.length)
       throw new Error(issues.map(issue => `${issue.path}: ${issue.message}`).join('\n'));
     validateActionGraphOwner(definition, `skill.${definition.key}`);
-    const definitionChanged = !sameDefinition(current.definition, definition);
+    const definitionChanged = !sameDocumentValue(current.definition, definition);
     if (definitionChanged && !createCustom && current.cast.customDefinition === undefined)
       throw new Error('库图只读，请先选择自定义。');
     // 库图只按当前算法临时布局；只有已有或本次产生的自定义图保存坐标。
@@ -116,7 +103,7 @@ export function replaceSkillCastDefinition(
     const presentationChanged =
       canSavePresentation &&
       presentation !== undefined &&
-      !sameDefinition(current.cast.presentation?.graph, presentation);
+      !sameDocumentValue(current.cast.presentation?.graph, presentation);
     if (!definitionChanged && !presentationChanged && !createCustom) return scenario;
     const tracks = [...scenario.tracks];
     tracks[scenario.tracks.indexOf(current.track)] = {

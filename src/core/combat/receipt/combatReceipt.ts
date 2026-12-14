@@ -34,7 +34,9 @@ export interface BuffDamageEffect {
 }
 
 export interface BuffConditionSummary {
-  readonly requirements: readonly ('casterControlled' | 'heavyAttack' | 'crush' | 'sameSkillCast')[];
+  readonly requirements: readonly (
+    'casterControlled' | 'heavyAttack' | 'crush' | 'sameSkillCast'
+  )[];
   /** 图中还有未解释的判断或操作，不能把摘要当作完整生效规则。 */
   readonly partial: boolean;
 }
@@ -61,9 +63,12 @@ export interface CombatReceiptEntry {
   readonly buffDamageEffects?: readonly BuffDamageEffect[];
 }
 
+/** take 只接管本次新建的标量 data。嵌套的来源和计算明细仍按快照隔离。 */
+export type ReceiptDataOwnership = 'copy' | 'take';
+
 /** 运行时追加事实的最小端口，投影层只读取其最终结果。 */
 export interface CombatReceiptSink {
-  record(entry: Omit<CombatReceiptEntry, 'sequence'>): void;
+  record(entry: Omit<CombatReceiptEntry, 'sequence'>, dataOwnership?: ReceiptDataOwnership): void;
   nextHitIdentity?(
     producer: CombatObjectRef | undefined,
     ownerId: string,
@@ -92,7 +97,7 @@ export class CombatReceiptCollector implements CombatReceiptSink {
         if (entry.event === 'DamageApplied' && typeof entry.data?.hitIdentity === 'string')
           this.#hitIdentities.restoreHit(entry.data.hitIdentity);
         if (entry.event === 'CharacterPassiveUiValueChanged' && entry.targetId !== undefined)
-          this.#recordPassiveUiValue(entry, false);
+          this.#recordPassiveUiValue(entry, 'restore');
       }
   }
 
@@ -100,15 +105,18 @@ export class CombatReceiptCollector implements CombatReceiptSink {
     return this.history.snapshot().toArray();
   }
 
-  record(entry: Omit<CombatReceiptEntry, 'sequence'>): void {
+  record(entry: Omit<CombatReceiptEntry, 'sequence'>, dataOwnership?: ReceiptDataOwnership): void {
     this.#hitIdentities.observeCreation(entry);
     if (entry.event === 'CharacterPassiveUiValueChanged' && entry.targetId !== undefined)
-      this.#recordPassiveUiValue(entry, true);
-    else this.history.append(entry);
+      this.#recordPassiveUiValue(entry, dataOwnership ?? 'copy');
+    else this.history.append(entry, dataOwnership);
   }
 
   /** 仅压缩同一目标连续收到的相同原始数值；首次零、换来源和附加证据均保留。 */
-  #recordPassiveUiValue(entry: Omit<CombatReceiptEntry, 'sequence'>, append: boolean): void {
+  #recordPassiveUiValue(
+    entry: Omit<CombatReceiptEntry, 'sequence'>,
+    mode: ReceiptDataOwnership | 'restore',
+  ): void {
     const targetId = entry.targetId!;
     const value = entry.data?.value;
     if (
@@ -124,13 +132,13 @@ export class CombatReceiptCollector implements CombatReceiptSink {
       entry.appliedDamageModifiers !== undefined ||
       entry.buffAttributeEffects !== undefined
     ) {
-      if (append) this.history.append(entry);
+      if (mode !== 'restore') this.history.append(entry, mode);
       this.#passiveUiValues.delete(targetId);
       return;
     }
     const previous = this.#passiveUiValues.get(targetId);
     if (previous?.sourceId === entry.sourceId && Object.is(previous.value, value)) return;
-    if (append) this.history.append(entry);
+    if (mode !== 'restore') this.history.append(entry, mode);
     this.#passiveUiValues.set(targetId, { sourceId: entry.sourceId, value });
   }
 }

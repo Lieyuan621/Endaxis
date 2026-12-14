@@ -62,7 +62,7 @@ describe('Buff 运行时公共来源', () => {
         { blackboard: new ActionBlackboard() },
       );
       const entry = compileGraphSequence(response.sequence, compiled.actionGraph);
-      expect(runtime.createSequence(entry).executeInstant({})).toBe(false);
+      expect(runtime.createSequence(entry).executeInstant()).toBe(false);
       expect(evaluate).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: 'healthCompare',
@@ -75,7 +75,7 @@ describe('Buff 运行时公共来源', () => {
       );
       expect(execute).not.toHaveBeenCalled();
       evaluate.mockReturnValue(true);
-      expect(runtime.createSequence(entry).executeInstant({})).toBe(true);
+      expect(runtime.createSequence(entry).executeInstant()).toBe(true);
       expect(execute).toHaveBeenCalled();
     },
   );

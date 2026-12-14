@@ -92,7 +92,7 @@ describe('干员规划读取上下文', () => {
       () => sources.abilityEntities(entityDirectory),
       () => sources.globalBuffs(paths.globalBuffCatalog),
       () => sources.skillSettings(paths.skillSettingCatalog),
-      () => sources.gameplayTags(tags),
+      () => sources.gameplayTagRegistry(tags),
       () => sources.timeDilationPriorities(priorities),
     ];
     const originals = catalogs.map(read => read());
@@ -215,11 +215,12 @@ describe('干员规划读取上下文', () => {
       "export const GAMEPLAY_TAG_PATHS = Object.freeze([\n  'fixture',\n] as const);\n",
     );
     const sources = new OperatorPlanningSources(paths);
-    const tagPaths = sources.gameplayTags(tags);
+    const registry = sources.gameplayTagRegistry(tags);
+    expect(registry.resolve(98910446)).toBe('fixture');
     sources.releaseOperator();
-    expect(sources.gameplayTags(tags)).toBe(tagPaths);
+    expect(sources.gameplayTagRegistry(tags)).toBe(registry);
     fs.writeFileSync(tags, 'invalid changed source');
     const second = new OperatorPlanningSources(paths);
-    expect(() => second.gameplayTags(tags)).toThrow('GAMEPLAY_TAG_PATHS not found');
+    expect(() => second.gameplayTagRegistry(tags)).toThrow('GAMEPLAY_TAG_PATHS not found');
   });
 });

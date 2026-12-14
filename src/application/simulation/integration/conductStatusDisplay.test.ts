@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { perlica, zhuangFangyi } from '../../../data/operators';
@@ -11,22 +12,7 @@ import {
 it('导电图标跟随真实等级升级、封顶和重新施加', async () => {
   let scenario = createEmptyScenario('conduct-display', '导电等级显示回归');
   for (const [index, operator] of [perlica, zhuangFangyi].entries()) {
-    scenario.tracks[index] = {
-      id: operator.slug,
-      operator: {
-        operatorSlug: operator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[index] = createTestTrack(operator.slug, operator.slug);
   }
   let nextId = 0;
   const ids = { allocate: (kind: string) => `${kind}:conduct:${++nextId}` };

@@ -4,9 +4,10 @@ import { createInteractionSession } from './interactionSession';
 import { useTimelineMarqueeGesture } from '../timeline/interaction/useTimelineMarqueeGesture';
 import { useTimelineViewportPan } from '../timeline/interaction/useTimelineViewportPan';
 
-function pointer(type: string, pointerId = 1, x = 0): PointerEvent {
+function pointer(type: string, pointerId = 1, x = 0, buttons = 1): PointerEvent {
   return Object.assign(new Event(type), {
     pointerId,
+    buttons,
     clientX: x,
     clientY: 0,
     button: 0,
@@ -91,18 +92,18 @@ describe('viewport pan shares ownership with selection tools', () => {
         viewport: ref(viewport),
       }),
     )!;
-    const middleDown = () => Object.assign(pointer('pointerdown'), { button: 1 });
+    const middleDown = () => Object.assign(pointer('pointerdown'), { button: 1, buttons: 4 });
     f.marquee.beginMarqueeGesture(pointer('pointerdown'));
     expect(pan.beginViewportPan(middleDown())).toBe(false);
     f.session.cancel();
     expect(pan.beginViewportPan(middleDown())).toBe(true);
-    f.events.dispatchEvent(pointer('pointermove', 1, 20));
+    f.events.dispatchEvent(pointer('pointermove', 1, 20, 4));
     expect(viewport.scrollLeft).toBe(80);
     f.events.dispatchEvent(pointer('pointerup', 2));
     expect(pan.isPanning.value).toBe(true);
     f.session.cancel();
     expect(pan.isPanning.value).toBe(false);
-    f.events.dispatchEvent(pointer('pointermove', 1, 40));
+    f.events.dispatchEvent(pointer('pointermove', 1, 40, 4));
     expect(viewport.scrollLeft).toBe(80);
     expect(f.session.current).toBeNull();
     f.scope.stop();

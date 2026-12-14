@@ -59,12 +59,12 @@ export class TimedMarkerContainer {
     if (!Number.isFinite(durationSeconds)) {
       throw new TypeError('timed marker duration must be finite');
     }
-    const instanceId = this.runtimeState.nextInstanceId++;
     const boundClock = this.#clocks.get(clockDomain);
     if (boundClock !== undefined && boundClock !== clock) {
       throw new Error(`timed marker clock '${clockDomain}' is already bound to another runtime`);
     }
     this.#clocks.set(clockDomain, clock);
+    const instanceId = this.runtimeState.nextInstanceId++;
     const entry: TimedMarkerEntry = {
       id,
       markerId: id,
@@ -77,7 +77,7 @@ export class TimedMarkerContainer {
       finished: false,
     };
     this.runtimeState.entries.push(entry);
-    this.hooks.created?.(this.#snapshot(entry));
+    this.hooks.created?.(snapshotTimedMarker(entry));
     return {
       sourceTargetId: entry.sourceTargetId,
       remove: () => this.#finish(entry, 'removed'),
@@ -104,7 +104,8 @@ export class TimedMarkerContainer {
 
   /** 由所属实体逐帧调用，确保没有条件查询时也能产生精确的结束边沿。 */
   sweep(): void {
-    sweepTimedMarkers(this.runtimeState, domain => this.#clocks.get(domain)!.time, this.hooks);
+    if (this.runtimeState.entries.length)
+      sweepTimedMarkers(this.runtimeState, domain => this.#clocks.get(domain)!.time, this.hooks);
   }
 
   finishAll(reason: TimedMarkerFinishReason = 'ownerFinished'): void {
@@ -121,10 +122,6 @@ export class TimedMarkerContainer {
 
   #finish(entry: TimedMarkerEntry, reason: TimedMarkerFinishReason): void {
     finishTimedMarker(this.runtimeState, entry, reason, this.hooks);
-  }
-
-  #snapshot(entry: TimedMarkerEntry): TimedMarkerSnapshot {
-    return snapshotTimedMarker(entry);
   }
 }
 
@@ -152,9 +149,12 @@ export function finishTimedMarker(
 ): void {
   if (entry.finished) return;
   entry.finished = true;
-  hooks.finished?.(snapshotTimedMarker(entry), reason);
-  const index = state.entries.indexOf(entry);
-  if (index >= 0) state.entries.splice(index, 1);
+  try {
+    hooks.finished?.(snapshotTimedMarker(entry), reason);
+  } finally {
+    const index = state.entries.indexOf(entry);
+    if (index >= 0) state.entries.splice(index, 1);
+  }
 }
 
 function snapshotTimedMarker(entry: TimedMarkerEntry): TimedMarkerSnapshot {

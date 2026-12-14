@@ -3,7 +3,6 @@ import type { CompiledEquipmentContribution } from '../../../compiler/compileEqu
 import { AbilityEventDispatcher } from '../../events/abilityEventDispatcher';
 import type { AbilityEventPayloadMap } from '../../events/combatAbilityEvent';
 import type { AbilityEvent } from '../../../../../packages/game-data-contract/src/abilityEvents';
-import { bindRestoredCombatOperatorEquipment } from './combatOperatorEquipmentRestoration';
 import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
 import { EquipmentEventRuntime } from '../../abilities/equipmentEventRuntime';
 import { chainEntry } from '../../../../test/compiledGraphEntry';
@@ -55,25 +54,25 @@ it('恢复装备来源时按原订阅响应，并只解析一次子 Buff', () =>
     copied.events,
   );
   let executions = 0;
-  const restored = bindRestoredCombatOperatorEquipment({
-    operatorId: 'operator',
-    contributions: [contribution],
-    state: copied.equipment,
-    semanticEvents: new CombatSemanticEventRuntime(),
-    createExecutor: () => ({
+  const restored = new EquipmentEventRuntime(
+    new CombatSemanticEventRuntime(),
+    'operator',
+    [contribution],
+    () => ({
       execute: () => {
         executions += 1;
         return true;
       },
       evaluate: () => true,
     }),
-    registerAbilityEventAction: (_ownerId, event, _priority, handle, subscriptions) => {
+    (_ownerId, event, _priority, handle, subscriptions) => {
       if (subscriptions === undefined) throw new Error('restore requires subscriptions');
       return restoredDispatcher.bindSubscriptionFor(event, subscriptions[0]!, published =>
         handle(published),
       );
     },
-  });
+    copied.equipment,
+  );
   const finish = vi.fn(() => true);
   const resolve = vi.fn((reference: { ownerId: string; instanceId: number }) => ({
     isRecycled: false,
@@ -95,13 +94,13 @@ it('恢复装备来源时按原订阅响应，并只解析一次子 Buff', () =>
     [],
   );
 
-  expect(restored.runtime.runtimeState).toBe(copied.equipment);
-  expect(restored.runtime.blackboardFor(0).runtimeState).toBe(
+  expect(restored.runtimeState).toBe(copied.equipment);
+  expect(restored.blackboardFor(0).runtimeState).toBe(
     copied.equipment.contributions.get(0)!.blackboard,
   );
   expect(resolve).toHaveBeenCalledOnce();
   expect(executions).toBe(1);
-  restored.runtime.dispose();
+  restored.dispose();
   expect(finish).toHaveBeenCalledExactlyOnceWith('other', null);
   original.dispose();
 });

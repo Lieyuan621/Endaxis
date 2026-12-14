@@ -21,3 +21,8 @@ export function supportsCustomAsset(edit: WorkspaceAssetDefinition): edit is Pro
     edit.kind === 'globalEffect'
   );
 }
+
+/** 不同公共资源中的 Buff 可能同名，导航身份始终包含所属资源。 */
+export function sharedBuffAssetId(sourceId: string, id: string): string {
+  return `buff:${JSON.stringify([sourceId, id])}`;
+}

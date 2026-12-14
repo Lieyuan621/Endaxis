@@ -1,7 +1,20 @@
 import { expect, it } from 'vitest';
 import mappings from './mappings.json';
 import { gameDataRepository } from '../../data/gameDataRepository';
-import { legacySkillIdentity } from './sourcePreparation';
+import {
+  type ConversionMappings,
+  expandLegacySkillRules,
+  sameLegacySkill,
+} from './sourcePreparation';
+
+const rulesFor = (slug: string) =>
+  expandLegacySkillRules((mappings as ConversionMappings).skills![slug]!);
+
+function targets(slug: string, key: string) {
+  return rulesFor(slug)
+    .filter(rule => rule.source.sourceSkillKey === key)
+    .map(rule => rule.target);
+}
 
 it('resolves historical gamedata targets and does not collapse an enhanced attack sequence', () => {
   for (const rule of mappings.historicalSkills) {
@@ -23,16 +36,13 @@ it('resolves historical gamedata targets and does not collapse an enhanced attac
 
 it('keeps sequence and plunge mappings distinct from single-skill mappings', () => {
   // 旧版把伊冯整套强化普攻保存成一个技能块；新版是可递归分叉的技能序列，不能映射到某一段。
-  expect(
-    mappings.skills.yvonne.some(rule => rule.source.sourceSkillKey === 'enhancedBasicAttack'),
-  ).toBe(true);
-  expect(
-    Object.values(mappings.skills).every(rules =>
-      rules
-        .filter(rule => rule.source.sourceSkillKey === 'dive')
-        .every(rule => rule.target.skillGroupKey === 'plungingAttack'),
-    ),
-  ).toBe(true);
+  expect(targets('yvonne', 'enhancedBasicAttack')).toEqual([
+    { kind: 'operatorSkillSequence', skillGroupKey: 'enhancedBasicAttack' },
+  ]);
+  for (const slug of Object.keys(mappings.skills))
+    expect(targets(slug, 'dive')).toMatchObject([
+      { kind: 'operatorSkill', skillGroupKey: 'plungingAttack' },
+    ]);
 });
 
 it('keeps reviewed entity identities resolvable in the current repository', () => {
@@ -68,11 +78,15 @@ it('public sample weapon asset identities do not assume matching native ID suffi
   expect(mappings.gears['lynx-slab']).toBe('item_equip_t4_suit_heal01_edc_03');
 });
 it('keeps each reviewed skill mapping unique and points to an existing group member', () => {
-  for (const [slug, rules] of Object.entries(mappings.skills)) {
+  for (const slug of Object.keys(mappings.skills)) {
+    const rules = rulesFor(slug);
     const definition = gameDataRepository.getOperator(slug)!;
-    const keys = rules.map(rule => JSON.stringify(legacySkillIdentity(rule.source)));
-    expect(new Set(keys).size).toBe(keys.length);
-    for (const { target } of rules) {
+    for (const { source, target } of rules) {
+      expect(
+        rules.filter(rule => sameLegacySkill(source, rule.source)),
+        slug,
+      ).toHaveLength(1);
+      if (target.kind === 'custom') throw new Error(slug + ': expected skill library target');
       const group = definition.skillGroups.find(group => group.key === target.skillGroupKey)!;
       expect(group, slug + '/' + target.skillGroupKey).toBeDefined();
       if (!('skillKey' in target)) {
@@ -96,35 +110,31 @@ it('keeps each reviewed skill mapping unique and points to an existing group mem
       ).toBe(true);
     }
   }
-  expect(
-    mappings.skills.rossi
-      .filter(r => r.source.sourceSkillKey === 'comboSkill')
-      .map(r => r.target.skillKey),
-  ).toEqual(['chr_0028_wulfa_combo_2_skill', 'chr_0028_wulfa_combo_3_skill']);
-  expect(
-    mappings.skills.mifu
-      .filter(r => r.source.sourceSkillKey === 'battleSkill')
-      .map(r => r.target.skillKey),
-  ).toEqual([
+  function segments(slug: string, key: string) {
+    return targets(slug, key).map(target =>
+      target.kind === 'operatorSkill' ? target.skillKey : undefined,
+    );
+  }
+  expect(segments('rossi', 'comboSkill')).toEqual([
+    'chr_0028_wulfa_combo_2_skill',
+    'chr_0028_wulfa_combo_3_skill',
+  ]);
+  expect(segments('mifu', 'battleSkill')).toEqual([
     'chr_0031_mifu_normalskill_1',
     'chr_0031_mifu_normalskill_2',
     'chr_0031_mifu_normalskill_3',
   ]);
-  expect(
-    mappings.skills['last-rite']
-      .filter(r => r.source.sourceSkillKey === 'basicAttack')
-      .map(r => r.target.skillKey),
-  ).toEqual([
+  expect(segments('last-rite', 'basicAttack')).toEqual([
     'chr_0026_lastrite_attack1',
     'chr_0026_lastrite_attack2',
     'chr_0026_lastrite_attack3',
     'chr_0026_lastrite_attack4',
   ]);
-  expect(mappings.skills.camille.find(r => r.source.sourceSkillKey === 'ultimate')?.target).toEqual(
+  expect(targets('camille', 'ultimate')).toEqual([
     {
       kind: 'operatorSkill',
       skillGroupKey: 'ultimate',
       skillKey: 'chr_0033_camille_ultimate_skill',
     },
-  );
+  ]);
 });

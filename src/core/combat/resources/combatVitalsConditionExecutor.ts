@@ -1,5 +1,4 @@
-import type { CompiledCondition } from '../../compiler/compiledGraphData';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
+import type { ConditionFor } from '../actions/combatOperationDispatch';
 import {
   firstRuntimeEntityTarget,
   type RuntimeTargetRef,
@@ -18,30 +17,19 @@ export interface CombatVitalsConditionDependencies {
     target: RuntimeTargetRef,
     property: 'currentHealth' | 'currentPoise',
   ) => CombatVitals | undefined;
-  readonly delegate: CombatOperationExecutor;
 }
 
 /** 原生生命、失衡条件先通过公共查询取得首目标，再按各自的缺失目标规则比较。 */
-export class CombatVitalsConditionExecutor implements CombatOperationExecutor {
+export class CombatVitalsConditionExecutor {
   constructor(readonly dependencies: CombatVitalsConditionDependencies) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
-    return this.dependencies.delegate.execute(step, context);
-  }
-
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
+  evaluate(condition: ConditionFor<'vitals'>, context?: CombatOperationContext): boolean {
     if (condition.kind === 'targetStaggered') {
       return (
         this.dependencies.resolveTarget(condition.target, context?.buffSourceId)
           ?.hasPoiseBrokenTag ?? false
       );
     }
-    if (condition.kind !== 'healthCompare' && condition.kind !== 'poiseCompare')
-      return this.dependencies.delegate.evaluate(condition, context);
     if (!context) throw new Error(`${condition.kind} requires a combat operation context`);
     const target = firstRuntimeEntityTarget(
       this.dependencies.queryTargets(condition.target, context),

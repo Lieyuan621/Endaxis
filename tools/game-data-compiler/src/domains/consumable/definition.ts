@@ -1,5 +1,5 @@
 import { normalizeNativeTableNumbers } from '../../source/nativeTableNumbers.ts';
-import { imageRefFromPath } from '../../compiler/publication/imageResources.ts';
+import { imageRefFromPath } from '../../../../../src/core/game-data/imageCatalog.ts';
 import type { ConsumableDefinition } from '../../../../../packages/game-data-contract/src/consumables.ts';
 import { parseItemIdentitySource } from '../../source/itemIdentity.ts';
 import {

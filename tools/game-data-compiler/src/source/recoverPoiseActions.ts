@@ -1,20 +1,7 @@
-import {
-  requireBoolean,
-  requireExactFields,
-  requireNonEmptyString,
-  requireRecord,
-} from './primitives.ts';
+import { requireBoolean, requireActionRecord, requireNonEmptyString } from './primitives.ts';
 import { parseNativeCalculationSource, type NativeCalculationSource } from './calculation.ts';
 import type { BlackboardLevelValues } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 export interface RecoverPoiseActionSource {
   readonly kind: 'recoverPoise';
@@ -30,19 +17,9 @@ export function parseRecoverPoiseActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): RecoverPoiseActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
-      'alwaysNext',
-      'healer',
-      'target',
-      'poiseType',
-      'recoverValue',
-      'playHealEffect',
-      'effectData',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['alwaysNext', 'healer', 'target', 'poiseType', 'recoverValue', 'playHealEffect', 'effectData'],
     path,
   );
   if (action.poiseType !== 'Physical') throw new Error(`${path}: unsupported poise type`);

@@ -74,7 +74,7 @@ export function scenarioSimulationGameDataSelectionKey(scenario: ScenarioDocumen
     identities.add(`mechanic:${selection.mechanicId}`);
   for (const effect of scenario.globalConfig.effects ?? [])
     identities.add(`globalEffect:${effect.effectId}`);
-  return [...identities].sort().join('\u001f');
+  return JSON.stringify([...identities].sort());
 }
 
 /** 从完整编辑器仓库捕获当前场景引用的定义，不复制定义对象。 */

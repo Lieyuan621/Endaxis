@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
 
@@ -25,18 +26,11 @@ it('同一饰品放入任一槽位产生相同属性和伤害', async () => {
       initialSp: 1000,
       spRecoveryPerSecond: 100,
     };
-    scenario.tracks[0] = {
-      id: `track:equipment:${slot}`,
+    scenario.tracks[0] = createTestTrack(`track:equipment:${slot}`, operator.slug, {
       operator: {
-        operatorSlug: operator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
         skillLevels: Object.fromEntries(operator.skillGroups.map(group => [group.key, 12])),
         talentStates: Object.fromEntries(operator.talents.map((_, index) => [index, 0])),
       },
-      weapon: null,
       gears: {
         armor: null,
         gloves: null,
@@ -56,8 +50,7 @@ it('同一饰品放入任一槽位产生相同属性和伤害', async () => {
             : null,
       },
       initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
-      skillCasts: [],
-    };
+    });
     let nextId = 0;
     const placed = placeSkillGroup({
       scenario,

@@ -1,4 +1,4 @@
-import { requireArray, requireBoolean, requireExactFields, requireRecord } from './primitives.ts';
+import { requireArray, requireBoolean, requireActionRecord } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
 export interface ComboPendingActionSource {
@@ -18,21 +18,9 @@ export function parseComboPendingActionSource(
   value: unknown,
   path: string,
 ): ComboPendingActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'owner',
-      'target',
-      'needTrigger',
-      'trigger',
-      'assignItems',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['owner', 'target', 'needTrigger', 'trigger', 'assignItems'],
     path,
   );
   const assignItems = requireArray(action.assignItems, `${path}.assignItems`);

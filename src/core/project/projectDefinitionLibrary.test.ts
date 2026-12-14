@@ -13,7 +13,7 @@ import { GLOBAL_EFFECT_PRESETS } from '../../data/globalEffectPresets';
 import type { GlobalEffectDefinition } from '../game-data/globalEffectDefinition';
 import type { ScenarioDocument } from './schema';
 import {
-  createProjectGameDataRepository,
+  withProjectDefinitions,
   deriveProjectGlobalEffectTemplate,
   deriveProjectOperatorTemplate,
   deriveProjectGearTemplate,
@@ -102,7 +102,7 @@ describe('projectDefinitionLibrary', () => {
       '自定义佩丽卡',
       perlica,
     );
-    const repository = createProjectGameDataRepository(base, getProjectDefinitionLibrary(project));
+    const repository = withProjectDefinitions(base, getProjectDefinitionLibrary(project));
 
     expect(repository.getOperator('project:operator:perlica-copy')?.assetSlug).toBe('perlica');
     expect(repository.getOperators().map(value => value.slug)).toEqual([
@@ -508,7 +508,8 @@ describe('projectDefinitionLibrary', () => {
       baseTemplateId: preset.id,
       definition: preset,
     });
-    const repository = createProjectGameDataRepository(base, getProjectDefinitionLibrary(project));
+    let current = getProjectDefinitionLibrary(project);
+    const repository = withProjectDefinitions(base, () => current);
     expect(repository.getGlobalEffect('combo-cdr-50')?.id).toBe('combo-cdr-50');
     expect(repository.getGlobalEffect('project:globalEffect:catalog')?.id).toBe(
       'project:globalEffect:catalog',
@@ -519,12 +520,16 @@ describe('projectDefinitionLibrary', () => {
     ]);
     expect(repository.getGlobalEffect('missing')).toBeNull();
 
+    current = getProjectDefinitionLibrary(createEmptyProject({ createdWith: 'test' }));
+    expect(repository.getGlobalEffect('project:globalEffect:catalog')).toBeNull();
+    expect(repository.getGlobalEffects()).toEqual(GLOBAL_EFFECT_PRESETS);
+
     const collidingBase = createGameDataRepository({
       revision: 'definitions:test',
       globalEffects: [{ id: 'project:globalEffect:catalog', buff: { stackingType: 'unlimited' } }],
     });
     expect(() =>
-      createProjectGameDataRepository(collidingBase, getProjectDefinitionLibrary(project)),
+      withProjectDefinitions(collidingBase, getProjectDefinitionLibrary(project)),
     ).toThrow(/conflicts with built-in data/);
   });
 });

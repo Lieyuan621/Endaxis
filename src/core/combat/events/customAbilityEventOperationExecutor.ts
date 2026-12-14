@@ -1,13 +1,13 @@
+import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
-import type { CompiledCondition } from '../../compiler/compiledGraphData.ts';
 
-import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
-import { logicalAbilityEntityRuntimeId } from '../../game-data/logicalAbilityEntity';
-import { runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
+import {
+  logicalAbilityEntityRuntimeId,
+  runtimeTargetEntityId,
+} from '../../game-data/logicalAbilityEntity';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { CombatOperationContext } from '../skills/skillRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 type TriggerStep = ResolvedCombatStepForKind<'triggerCustomAbilityEvent'>;
@@ -27,28 +27,15 @@ export interface CustomAbilityEventOperationExecutorDependencies {
       readonly eventParam: number;
     },
   ) => void;
-  readonly delegate: CombatOperationExecutor;
 }
 
 /** 接收集合先解析，随后取得单个来源，并按目标顺序同步分发。 */
-export class CustomAbilityEventOperationExecutor implements CombatOperationExecutor {
+export class CustomAbilityEventOperationExecutor {
   constructor(readonly dependencies: CustomAbilityEventOperationExecutorDependencies) {}
 
-  execute(step: ResolvedCombatOperationStep, context?: CombatOperationContext): boolean {
-    if (step.kind !== 'triggerCustomAbilityEvent') {
-      return this.dependencies.delegate.execute(step, context);
-    }
+  execute(step: OperationFor<'customEvents'>, context?: CombatOperationContext): boolean {
     this.#trigger(step, context);
     return true;
-  }
-
-  end(step: ResolvedCombatOperationStep, context?: CombatOperationContext): void {
-    if (step.kind === 'triggerCustomAbilityEvent') return;
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return this.dependencies.delegate.evaluate(condition, context);
   }
 
   #trigger(step: TriggerStep, context?: CombatOperationContext): void {

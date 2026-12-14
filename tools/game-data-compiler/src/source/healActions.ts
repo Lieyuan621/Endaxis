@@ -1,6 +1,7 @@
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireRecord,
@@ -10,14 +11,6 @@ import {
 import { parseNativeCalculationSource, type NativeCalculationSource } from './calculation.ts';
 import type { BlackboardLevelValues } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 export type HealCalculationSource = NativeCalculationSource;
 
@@ -47,11 +40,9 @@ export function parseHealActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): HealActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'alwaysNext',
       'healType',
       'healer',
@@ -64,7 +55,7 @@ export function parseHealActionSource(
       'onlyPlayEffectOnActualHeal',
       'useHealTags',
       'healTags',
-    ]),
+    ],
     path,
   );
   const effectData = requireRecord(action.effectData, `${path}.effectData`);

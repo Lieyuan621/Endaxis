@@ -21,7 +21,6 @@ describe('SkillCastOperationExecutor', () => {
             ]
           : targetContext.get('selected'),
       request,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step = {
       kind: 'castSkillDuringAction',
@@ -60,7 +59,6 @@ describe('SkillCastOperationExecutor', () => {
           : query.kind === 'fixed' && query.target === 'enemy'
             ? [{ kind: 'enemy', enemyId: 'enemy:chosen' }]
             : [],
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const step = {
       kind: 'castSkillDuringAction',
@@ -98,7 +96,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const targetContext = new RuntimeTargetContext();
     const context = { blackboard: new ActionBlackboard(), targetContext };
@@ -131,7 +128,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const target = { kind: 'operator' as const, operatorId: 'attacker' };
     const step = {
@@ -161,10 +157,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request,
-      delegate: {
-        execute: () => false,
-        evaluate: () => false,
-      },
     });
     const skillCastInfo = {
       skillCastId: 17,
@@ -200,7 +192,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request: vi.fn(),
-      delegate: { execute: () => false, evaluate: () => false },
     });
     expect(() =>
       executor.execute(
@@ -224,7 +215,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request,
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     expect(
@@ -255,7 +245,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request,
-      delegate: { execute: () => false, evaluate: () => false },
     });
     const blackboard = new ActionBlackboard({ dodgeSkillId: 'chr_test_dodge_skill' });
 
@@ -285,7 +274,6 @@ describe('SkillCastOperationExecutor', () => {
       queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       casterId: 'operator',
       request: vi.fn(),
-      delegate: { execute: () => false, evaluate: () => false },
     });
 
     expect(() =>
@@ -315,7 +303,6 @@ it('延迟施法分别查询宿主与当前主控，保存当次目标而不绑�
       query.kind === 'mainCharacter'
         ? [{ kind: 'operator', operatorId: mainId }]
         : [{ kind: 'abilityEntity', instanceId: 2 }],
-    delegate: { execute: () => false, evaluate: () => false },
   });
   const step = {
     kind: 'castSkillDuringAction',
@@ -355,7 +342,6 @@ it('中断动作只使用查询的第一个实体，空查询仍成功', () => {
     request: vi.fn(),
     queryTargets,
     interruptCurrentSkill: interrupt,
-    delegate: { execute: () => false, evaluate: () => false },
   });
   const step = {
     kind: 'interruptCurrentSkill',

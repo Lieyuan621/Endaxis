@@ -9,10 +9,10 @@ import {
 } from '../../core/project/schema';
 import {
   recordedSkillBlockStart,
-  type BattleInputReplayOptions,
   type RecordedPlayerActions,
   type RecordedSkillAction,
-} from '../simulation/replayBattleInputRecording';
+} from '../simulation/recordedPlayerActions';
+import type { BattleInputReplayOptions } from '../simulation/replayBattleInputRecording';
 
 /** 将战斗实际受理的技能写成固定帧块，同时保留当时的玩家操作和该操作选中的技能。 */
 export function materializeRecordedSkills(

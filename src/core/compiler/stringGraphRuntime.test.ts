@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../test/combatOperations';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   ActionGraphDataNode,
@@ -27,7 +28,6 @@ import { CombatClock } from '../combat/time/combatClock';
 import { validateActionGraphActions } from '../game-data/validation/actionPrograms';
 import { createActionGraphCompilation } from './compileActionGraph';
 
-const delegate = { execute: () => false, evaluate: () => false };
 const reference = { kind: 'stringNode', nodeId: 'read' } as const;
 const read: ActionGraphDataNode = { type: 'string', expression: { blackboardKey: 'id' } };
 function cast(skillId: ActionStringOperand = reference): ActionGraphStep {
@@ -49,21 +49,50 @@ function execute(
   board: ActionBlackboard,
 ) {
   const request = vi.fn();
-  const executor = new SkillCastOperationExecutor({
-    casterId: 'caster',
-    request,
-    delegate,
-    queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy:chosen' }],
+  const executor = testCombatOperations({
+    skillCasts: new SkillCastOperationExecutor({
+      casterId: 'caster',
+      request,
+      queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy:chosen' }],
+    }),
   });
   const compilation = createActionGraphCompilation(source, 1);
   const entry = compilation.compileEntry({ $sequence: 'entry' }, 'test');
   new CombatActionSequenceRuntime(executor, { blackboard: board })
     .createSequence(entry)
-    .executeInstant({});
+    .executeInstant();
   return request.mock.calls.map(([request]) => request.nativeSkillId);
 }
 
 describe('字符串数据图绑定与契约边界', () => {
+  it('节点名可与对象内置属性同名，长转接链的编译和读取不递归', () => {
+    const aliases: Record<string, ActionGraphDataNode> = Object.create(null);
+    for (let index = 0; index < 20000; index++) {
+      aliases[String(index)] = {
+        type: 'string',
+        expression: {
+          kind: 'stringNode',
+          nodeId: index === 19999 ? '__proto__' : String(index + 1),
+        },
+      };
+    }
+    const board = new ActionBlackboard({ id: 'result' });
+    const request = execute(
+      {
+        nodes: {
+          entry: { action: cast({ kind: 'stringNode', nodeId: 'constructor' }), next: null },
+        },
+        dataNodes: {
+          constructor: { type: 'string', expression: { kind: 'stringNode', nodeId: '0' } } as const,
+          ...aliases,
+          ['__proto__']: read,
+        },
+      },
+      board,
+    );
+    expect(request).toEqual(['result']);
+  });
+
   it('字符串链只共享定义，编译前后不读取黑板或缓存结果', () => {
     const source: ActionGraphDefinition = {
       nodes: { entry: { action: cast(), next: 'second' }, second: { action: cast(), next: null } },
@@ -92,11 +121,12 @@ describe('字符串数据图绑定与契约边界', () => {
     const request = vi.fn<SkillCastOperationExecutorDependencies['request']>(() =>
       board.assign({ id: 'second' }),
     );
-    const executor = new SkillCastOperationExecutor({
-      casterId: 'caster',
-      request,
-      delegate,
-      queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy:chosen' }],
+    const executor = testCombatOperations({
+      skillCasts: new SkillCastOperationExecutor({
+        casterId: 'caster',
+        request,
+        queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy:chosen' }],
+      }),
     });
     const entry = createActionGraphCompilation(source, 1).compileEntry(
       { $sequence: 'entry' },
@@ -105,7 +135,7 @@ describe('字符串数据图绑定与契约边界', () => {
     expect(getString).not.toHaveBeenCalled();
     new CombatActionSequenceRuntime(executor, { blackboard: board })
       .createSequence(entry)
-      .executeInstant({});
+      .executeInstant();
     expect(request.mock.calls.map(([request]) => request.nativeSkillId)).toEqual([
       'first',
       'second',
@@ -189,14 +219,15 @@ describe('字符串数据图实际消费与切面恢复', () => {
       apply,
     });
     const lookup = vi.fn((_id: string) => ({ stackingType: 'unique' as const }));
-    const queries = new TargetContextOperationExecutor('caster', delegate);
-    const executor = new BuffOperationExecutor({
-      sourceId: 'caster',
-      queryTargets: queries.queryTargets.bind(queries),
-      resolveTarget: () => target,
-      resolveEventTarget: () => target,
-      resolveBuffDefinition: lookup,
-      delegate,
+    const queries = new TargetContextOperationExecutor('caster');
+    const executor = testCombatOperations({
+      buffs: new BuffOperationExecutor({
+        sourceId: 'caster',
+        queryTargets: queries.queryTargets.bind(queries),
+        resolveTarget: () => target,
+        resolveEventTarget: () => target,
+        resolveBuffDefinition: lookup,
+      }),
     });
     const source = graph({
       kind: 'applyBuff',
@@ -213,7 +244,7 @@ describe('字符串数据图实际消费与切面恢复', () => {
     );
     new CombatActionSequenceRuntime(executor, { blackboard: board, actionSourceId: 'caster' })
       .createSequence(entry)
-      .executeInstant({});
+      .executeInstant();
     expect(lookup.mock.calls.map(([id]) => id)).toEqual(['first', 'second']);
     expect(apply).toHaveBeenCalledTimes(2);
     const bad = graph({
@@ -285,17 +316,18 @@ describe('字符串数据图实际消费与切面恢复', () => {
     ];
     const board = new ActionBlackboard({ id: 'before' });
     const request = vi.fn();
-    const executor = new SkillCastOperationExecutor({
-      casterId: 'caster',
-      request,
-      delegate,
-      queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy:chosen' }],
+    const executor = testCombatOperations({
+      skillCasts: new SkillCastOperationExecutor({
+        casterId: 'caster',
+        request,
+        queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy:chosen' }],
+      }),
     });
     const timeline = new CombatActionSequenceRuntime(executor, {
       blackboard: board,
     }).createTimeline(actions);
-    timeline.reset({});
-    timeline.tick(0, 1 / 30, {});
+    timeline.reset();
+    timeline.tick(0, 1 / 30);
     expect(request.mock.calls.map(([request]) => request.nativeSkillId)).toEqual(['before']);
     const saved = createStateTestSession(
       { board: board.runtimeState, timeline: timeline.runtimeState },
@@ -303,11 +335,12 @@ describe('字符串数据图实际消费与切面恢复', () => {
     ).read();
     const restoredBoard = ActionBlackboard.bindRuntimeState(saved.board);
     const restoredRequest = vi.fn();
-    const restoredExecutor = new SkillCastOperationExecutor({
-      queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
-      casterId: 'caster',
-      request: restoredRequest,
-      delegate,
+    const restoredExecutor = testCombatOperations({
+      skillCasts: new SkillCastOperationExecutor({
+        queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
+        casterId: 'caster',
+        request: restoredRequest,
+      }),
     });
     const restored = new CombatActionSequenceRuntime(restoredExecutor, {
       blackboard: restoredBoard,
@@ -315,11 +348,11 @@ describe('字符串数据图实际消费与切面恢复', () => {
     expect(restoredRequest).not.toHaveBeenCalled();
     restoredBoard.assign({ id: 'restored' });
     board.assign({ id: 'original' });
-    restored.tick(2, 1 / 30, {});
+    restored.tick(2, 1 / 30);
     expect(restoredRequest.mock.calls.map(([request]) => request.nativeSkillId)).toEqual([
       'restored',
     ]);
-    timeline.tick(2, 1 / 30, {});
+    timeline.tick(2, 1 / 30);
     expect(request.mock.calls.map(([request]) => request.nativeSkillId)).toEqual([
       'before',
       'original',
@@ -347,18 +380,19 @@ describe('字符串数据图实际消费与切面恢复', () => {
       resolveEventTarget: () => markers,
       queryTargets: () => [{ kind: 'operator', operatorId: 'caster' }],
       globalScaledClock: clock,
-      delegate,
     });
     const board = new ActionBlackboard({ id: 'original-id' });
-    const runtime = new CombatActionSequenceRuntime(executor, { blackboard: board });
+    const runtime = new CombatActionSequenceRuntime(
+      testCombatOperations({ timedMarkers: executor }),
+      { blackboard: board },
+    );
     const running = runtime.createSequence(entry);
-    running.tryExecute({});
+    running.tryExecute();
     expect(markers.has('original-id')).toBe(true);
     const saved = createStateTestSession(
       {
         clock: clock.runtimeState,
         markers: markers.runtimeState,
-        executor: executor.runtimeState,
         board: board.runtimeState,
         execution: running.runtimeState,
       },
@@ -366,22 +400,21 @@ describe('字符串数据图实际消费与切面恢复', () => {
     ).read();
     const restoredClock = new CombatClock(saved.clock);
     const restoredMarkers = new TimedMarkerContainer('caster', restoredClock, {}, saved.markers);
-    const restoredExecutor = new TimedMarkerOperationExecutor(
-      {
-        resolveEventTarget: () => restoredMarkers,
-        queryTargets: () => [{ kind: 'operator', operatorId: 'caster' }],
-        globalScaledClock: restoredClock,
-        delegate,
-      },
-      { state: saved.executor, programs: executor.programs },
-    );
+    const restoredExecutor = new TimedMarkerOperationExecutor({
+      resolveEventTarget: () => restoredMarkers,
+      queryTargets: () => [{ kind: 'operator', operatorId: 'caster' }],
+      globalScaledClock: restoredClock,
+    });
     const restoredBoard = ActionBlackboard.bindRuntimeState(saved.board);
     restoredBoard.assign({ id: 'replacement-id' });
     restoredMarkers.add('replacement-id', 10);
-    const restored = new CombatActionSequenceRuntime(restoredExecutor, {
-      blackboard: restoredBoard,
-    }).createSequence(entry, undefined, saved.execution);
-    restored.end({});
+    const restored = new CombatActionSequenceRuntime(
+      testCombatOperations({ timedMarkers: restoredExecutor }),
+      {
+        blackboard: restoredBoard,
+      },
+    ).createSequence(entry, undefined, saved.execution);
+    restored.end();
     expect(restoredMarkers.has('original-id')).toBe(false);
     expect(restoredMarkers.has('replacement-id')).toBe(true);
     expect(markers.has('original-id')).toBe(true);

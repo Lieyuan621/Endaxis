@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
+import type { OperationFor } from '../../compiler/combatProgram';
 import {
   SkillCooldownOperationExecutor,
   adjustMatchingSkillCooldowns,
@@ -73,11 +73,6 @@ it('按原生别名匹配共享账本，去重且不修改其他干员', () => {
   expect(record).not.toHaveBeenCalled();
 });
 
-const delegate = {
-  execute: vi.fn(() => true),
-  evaluate: vi.fn(() => true),
-};
-
 it('按当前原生类型筛选，不把终结技分组中的收招技能当作终结技', () => {
   const cooldown = new SkillCooldown(0);
   const ledgers = new Map([
@@ -120,7 +115,7 @@ function cooldownStep(
   operation: 'reduce' | 'set',
   basis: 'baseDurationRatio' | 'absoluteSeconds',
   value: number,
-): ResolvedCombatOperationStep {
+): OperationFor<'cooldowns'> {
   return {
     kind: 'adjustSkillCooldown',
     parameters: {
@@ -130,7 +125,7 @@ function cooldownStep(
       basis,
       value: { kind: 'constant', value },
     },
-  } as ResolvedCombatOperationStep;
+  };
 }
 
 describe('SkillCooldownOperationExecutor', () => {
@@ -146,7 +141,6 @@ describe('SkillCooldownOperationExecutor', () => {
       reduceByAbsoluteFrames: reduceFrames,
       setByPeriodRatio: setRatio,
       setByAbsoluteFrames: setFrames,
-      delegate,
     });
     const context = { blackboard: new Map() } as never;
 

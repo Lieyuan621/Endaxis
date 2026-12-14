@@ -39,24 +39,19 @@ import {
   removeBuffAttributeModifiers,
   replaceBuffAttributeModifiers,
 } from './buffAttributeExecution';
+import { updateBuffEntityTag, advanceBuffAddingCooldowns } from './buffContainerExecution';
 import {
-  addBuffEntityTags,
-  advanceBuffAddingCooldowns,
-  removeBuffEntityTags,
-} from './buffContainerExecution';
-import {
-  attachBuffChild,
   decreaseBuffEnhancements,
   enhanceBuffLifecycle,
   extendBuffDuration,
-  finishBuffChildren,
   finishBuffLifecycle,
   refreshBuffDuration,
   setFiniteBuffDuration,
   tickBuffLifecycle,
   type BuffTickHost,
 } from './buffLifecycleExecution';
-import { buffReferenceKey, resolveBuffReferenceState } from './buffReference';
+import { resolveBuffReferenceState } from './buffReference';
+import { BuffChildren } from './buffChildren';
 import { SHIELD_EPSILON, absorbShieldDamage, refreshShieldConsumed } from './buffShieldExecution';
 import {
   applyTimedBuffEnhancement,
@@ -101,6 +96,8 @@ import type {
 import type { DamageType } from '../../game-data/operatorDefinition';
 import { ActionBlackboard, type ActionBlackboardValue } from '../actions/actionBlackboard';
 import {
+  ATTRIBUTE_MODIFIER_IDENTITY,
+  ATTRIBUTE_MODIFIER_SLOTS,
   attributeModifierValues,
   createCombatAttributeModifier,
   type AttributeModifierSlot,
@@ -136,10 +133,11 @@ import {
   type SharedSpGainModifierOperation,
 } from '../state/foundationState';
 import {
-  GameplayTagRegistry,
+  queryGameplayTags,
   type GameplayTag,
   type GameplayTagQueryType,
 } from '../tags/gameplayTags';
+import type { AbilityTickDeltas } from '../time/timeDilationRuntime';
 import { advanceBuffTriggers } from './buffLifecycleExecution';
 
 const BUFF_LIFETIME_EPSILON = 0.00001;
@@ -173,15 +171,11 @@ export interface BuffSharedSpGainModifierDefinition {
   readonly applyToReturnSpGain: boolean;
 }
 
-/** 一帧内供 Buff 实例选择的三路时间增量。 */
-export interface BuffTickDeltas {
-  /** BuffContainer.OnTick 的第一路：全局缩放时间，不是 AbilitySystem 的默认冷却时间。 */
-  readonly globalDeltaSeconds: number;
-  /** 原生 allScaledDeltaTime：所属实体最终时间，包含忽略全局缩放的处理。 */
-  readonly entityDeltaSeconds: number;
-  /** 原生 selfScaledDeltaTime：全局倍率 × 自身倍率，不采用忽略全局缩放开关。 */
-  readonly globalAndSelfDeltaSeconds: number;
-}
+/** Buff 的默认时钟跟随全局缩放。实体时钟允许忽略全局，第三路始终应用两种倍率。 */
+type BuffTickDeltas = Pick<
+  AbilityTickDeltas,
+  'globalScaledDeltaSeconds' | 'selfScaledDeltaSeconds' | 'globalAndSelfScaledDeltaSeconds'
+>;
 
 /**
  * Buff 启用期间持续执行的有状态动作。
@@ -312,7 +306,6 @@ export interface CombatBuffAddOptions {
   readonly sourceAttributeOwnerId?: string;
 }
 
-/** 一个实体上某项 Buff 的独立运行时实例。 */
 /** 由宿主精确持有的实例结束端口；null 是已知空施法，省略仍表示未核实。 */
 export interface BuffApplicationHandle {
   readonly reference: BuffReference;
@@ -337,35 +330,19 @@ export class CombatBuff<Key extends string> {
   get reference(): BuffReference {
     return { ownerId: this.#state.identity.ownerId, instanceId: this.#state.identity.instanceId };
   }
-  readonly #childBindings = new Map<
-    string,
-    { readonly child: BuffApplicationHandle; readonly finished?: { dispose(): void } }
-  >();
-  readonly #finishedCallbacks = new Set<() => void>();
+  #children?: BuffChildren;
+  #finishedCallbacks?: Set<() => void>;
 
   attachChildBuff(child: BuffApplicationHandle): void {
-    if (child.isFinished === true) return;
-    const key = buffReferenceKey(child.reference);
-    if (this.#childBindings.has(key)) return;
-    attachBuffChild(this.#state.children, child.reference);
-    this.#bindChild(key, child);
+    (this.#children ??= new BuffChildren(this.#state.children)).attach(child);
   }
 
-  /** 恢复时只重建对象绑定；关系本身已经存在于数据中，不能再次执行附着语义。 */
-  bindRestoredChild(child: BuffApplicationHandle): void {
-    const key = buffReferenceKey(child.reference);
-    if (!this.#state.children.members.has(key)) {
-      throw new Error(`restored child Buff '${key}' is not present in parent data`);
-    }
-    this.#bindChild(key, child);
-  }
-
-  #bindChild(key: string, child: BuffApplicationHandle): void {
-    const finished = child.bindFinishedCallback?.(() => {
-      this.#state.children.members.delete(key);
-      this.#childBindings.delete(key);
-    });
-    this.#childBindings.set(key, { child, ...(finished === undefined ? {} : { finished }) });
+  bindRestoredChildren(
+    resolve: (reference: BuffReference) => BuffApplicationHandle | undefined,
+  ): void {
+    if (this.#children) throw new Error('restored child Buffs are already bound');
+    if (this.#state.children.length)
+      this.#children = BuffChildren.restore(this.#state.children, resolve);
   }
 
   bindFinishedCallback(callback: () => void): { dispose(): void } {
@@ -373,18 +350,16 @@ export class CombatBuff<Key extends string> {
       callback();
       return { dispose() {} };
     }
-    this.#finishedCallbacks.add(callback);
-    return { dispose: () => void this.#finishedCallbacks.delete(callback) };
+    const callbacks = (this.#finishedCallbacks ??= new Set());
+    callbacks.add(callback);
+    return { dispose: () => void callbacks.delete(callback) };
   }
 
   #notifyFinishedCallbacks(): void {
-    for (const callback of [...this.#finishedCallbacks]) callback();
-    this.#finishedCallbacks.clear();
-  }
-
-  #clearChildBindings(): void {
-    for (const binding of this.#childBindings.values()) binding.finished?.dispose();
-    this.#childBindings.clear();
+    if (!this.#finishedCallbacks) return;
+    const callbacks = this.#finishedCallbacks;
+    this.#finishedCallbacks = undefined;
+    for (const callback of callbacks) callback();
   }
   readonly damageModifiers: readonly DamageModifier[];
   readonly healModifiers: readonly HealModifier[];
@@ -536,7 +511,7 @@ export class CombatBuff<Key extends string> {
     );
     // 对应原生 Buff.Reset：本次赋值完成后收集接收侧及来源侧修正，早于寿命/修正器求值。
     // 仅初始化新实例执行；刷新旧实例不会因此重播收集事件。
-    owner.collectBlackboard?.(
+    owner.options.collectBlackboard?.(
       definition,
       sourceId,
       this.blackboard,
@@ -811,17 +786,10 @@ export class CombatBuff<Key extends string> {
     return this.#state.attributes.modifiers;
   }
 
-  /** 按原生 Buff.ContainsTag 语义查询定义携带的 applyTags。 */
-  containsTag(tag: GameplayTag, exact = false): boolean {
-    return (this.definition.applyTags ?? []).some(candidate =>
-      this.owner.tagRegistry.matches(candidate, tag, exact),
-    );
-  }
-
   enable(): void {
     if (this.#state.lifecycle.finished || this.#state.lifecycle.enabled) return;
     this.#state.lifecycle.enabled = true;
-    this.owner.onBuffEnabledChanged?.(this);
+    this.owner.options.onBuffEnabledChanged?.(this);
     if (!this.#state.lifecycle.started) {
       this.#state.lifecycle.started = true;
       this.definition.actions?.start?.(this);
@@ -830,7 +798,7 @@ export class CombatBuff<Key extends string> {
 
     try {
       this.assertAttributeModifierTargetsSupported();
-      this.owner.registerDamageModifiers(this.damageModifiers);
+      this.owner.registerDamageModifiers(this);
       this.owner.registerHealModifiers(this.healModifiers);
       this.owner.registerPoiseModifiers(this.poiseModifiers);
       this.owner.registerShields(this.shields);
@@ -869,7 +837,7 @@ export class CombatBuff<Key extends string> {
     this.removeAttributeModifiers();
     this.unregisterSharedSpGainModifiers();
     this.#state.lifecycle.enabled = false;
-    this.owner.onBuffEnabledChanged?.(this);
+    this.owner.options.onBuffEnabledChanged?.(this);
   }
 
   /** 宿主释放与 MarkFinish 不同：不受 finishable 限制，不伪造结束原因/减层通知。 */
@@ -891,9 +859,8 @@ export class CombatBuff<Key extends string> {
     this.#state.lifecycle.enabled = false;
     // 现有 isFinished 是目录/执行器的终止门禁；finishReason 不因此改变。
     this.#state.lifecycle.finished = true;
-    this.#state.children.members.clear();
-    this.#clearChildBindings();
-    this.owner.onBuffReleased?.(this);
+    this.#children?.release();
+    this.owner.options.onBuffReleased?.(this);
     this.#notifyFinishedCallbacks();
     return true;
   }
@@ -912,14 +879,7 @@ export class CombatBuff<Key extends string> {
       addExtendTags: () => this.addExtendTags(),
       finishAction: () => this.definition.actions?.finish?.(this, context),
       endDuringEnable: () => this.endDuringEnableAction(),
-      finishChildren: () => {
-        finishBuffChildren(this.#state.children, reference => {
-          const binding = this.#childBindings.get(buffReferenceKey(reference));
-          if (binding === undefined) throw new Error('attached child Buff binding is missing');
-          binding.child.finish('other', null);
-        });
-        this.#clearChildBindings();
-      },
+      finishChildren: () => this.#children?.finish(),
       removeExtendTags: () => this.removeExtendTags(),
       refreshStacking: () => this.#stackingGroup?.refreshAfterFinish(),
       unregisterModifiers: () => {
@@ -1006,7 +966,7 @@ export class CombatBuff<Key extends string> {
     const previousLayers = this.enhanceCount;
     enhanceBuffLifecycle(this.#state.lifecycle, {
       changed: () => {
-        this.owner.onBuffStackChanged?.(
+        this.owner.options.onBuffStackChanged?.(
           this,
           previousLayers,
           sourceId,
@@ -1036,7 +996,12 @@ export class CombatBuff<Key extends string> {
       // 扣尽走完整结束路径；部分扣层也发布吸收/消费，且早于层数变化事件。
       finish: () => this.owner.finishInstance(this, reason, finishSourceId, finishSkillCastInfo),
       changed: () => {
-        this.owner.onBuffStackChanged?.(this, previousLayers, undefined, finishSkillCastInfo);
+        this.owner.options.onBuffStackChanged?.(
+          this,
+          previousLayers,
+          undefined,
+          finishSkillCastInfo,
+        );
         this.definition.actions?.enhanceChanged?.(this, this.sourceId);
       },
       refreshAttributes: () => this.replaceAttributeModifiers(this.createAttributeModifiers()),
@@ -1119,7 +1084,7 @@ export class CombatBuff<Key extends string> {
       const attributes =
         typeof modifier.attribute === 'string'
           ? [modifier.attribute]
-          : (this.owner.resolveAttributeSelector?.(modifier.attribute) ??
+          : (this.owner.options.resolveAttributeSelector?.(modifier.attribute) ??
             (() => {
               throw new Error(
                 `buff '${this.definition.id}' cannot resolve attribute selector '${modifier.attribute.kind}'`,
@@ -1164,7 +1129,7 @@ export class CombatBuff<Key extends string> {
       ),
     );
     // 所有重建路径都使用同一事实观察：显式刷新、自动增强、消费减层以及 Modify。
-    this.owner.onBuffAttributeModifiersRefreshed?.(this, previous);
+    this.owner.options.onBuffAttributeModifiersRefreshed?.(this, previous);
   }
 
   private addExtendTags(): void {
@@ -1233,9 +1198,6 @@ export class CombatShield<Key extends string> {
   get maxValue(): number {
     return this.runtimeState.maxValue;
   }
-  get maxAbsorbCount(): number {
-    return this.runtimeState.maxAbsorbCount;
-  }
   get remainingValue(): number {
     return this.runtimeState.remainingValue;
   }
@@ -1257,15 +1219,64 @@ export class CombatShield<Key extends string> {
   get infiniteValue(): boolean {
     return this.definition.infinityValue;
   }
-  get infiniteAbsorbCount(): boolean {
-    return this.maxAbsorbCount < 0;
-  }
 
   absorb(damageType: DamageType, inputValue: number): number {
     return absorbShieldDamage(this.runtimeState, this.definition, damageType, inputValue, () => {
       this.buff.finish('other', null);
     });
   }
+}
+
+export interface CombatBuffContainerOptions<Key extends string> {
+  readonly restoredState?: BuffContainerState<Key>;
+  /** 一次战斗唯一的共享 SP 修正注册表；仅使用相应 Buff 的容器需要提供。 */
+  readonly sharedSpGainModifiers?: SharedSpGainModifierSet | null;
+  /** 该实体自己的持久黑板；来源为该实体的 Buff 共享此板。 */
+  readonly entityBlackboard?: ActionBlackboard;
+  /** Buff 结束（到期、消费、驱散等）时通知，供回执记录结束事实。 */
+  readonly onBuffFinished?: (
+    buff: CombatBuff<Key>,
+    reason: BuffFinishReason,
+    skillCastInfo?: CombatSkillCastInfo | null,
+  ) => void;
+  /** owner 侧原生209：外部增强尝试为+1（包括满层），减层/结束为实际负层数。 */
+  readonly onBuffEnhanceChanged?: (
+    buff: CombatBuff<Key>,
+    layerCount: number,
+    reason?: BuffFinishReason,
+    finishSkillCastInfo?: CombatSkillCastInfo | null,
+  ) => void;
+  /** Main/Sub/All 只能由拥有角色面板身份的实体容器延迟解析。 */
+  readonly resolveAttributeSelector?: (selector: {
+    readonly kind: 'main' | 'secondary' | 'all';
+  }) => readonly Key[];
+  /** AbilitySystem.AddShield 完成后的同步事件；值分别为实际新增量与当前有限护盾总量。 */
+  readonly onShieldsAdded?: (gainedValue: number, currentValue: number) => void;
+  readonly collectBlackboard?: (
+    definition: CombatBuffDefinition<Key>,
+    sourceId: string,
+    blackboard: ActionBlackboard,
+    modifiedKeys: Set<string>,
+    skillCastInfo: CombatSkillCastInfo | null,
+  ) => void;
+  readonly onBuffReleased?: (buff: CombatBuff<Key>) => void;
+  readonly onBuffCreated?: (buff: CombatBuff<Key>, producedBy?: CombatObjectRef) => void;
+  /** 只读观察：实际层数已更新，但尚未执行增强回调；不改变原生事件。 */
+  readonly onBuffStackChanged?: (
+    buff: CombatBuff<Key>,
+    previousLayers: number,
+    sourceId?: string,
+    skillCastInfo?: CombatSkillCastInfo | null,
+    producedBy?: CombatObjectRef,
+  ) => void;
+  /** 只读观察属性修正重建；观察者仅在摘要事实变化时记录，不发布原生事件。 */
+  readonly onBuffAttributeModifiersRefreshed?: (
+    buff: CombatBuff<Key>,
+    previous: readonly CombatAttributeModifier<Key>[],
+  ) => void;
+  /** 只读观察真实启停边界；结束/释放已有独立事实，恢复绑定不得重放。 */
+  readonly onBuffEnabledChanged?: (buff: CombatBuff<Key>) => void;
+  readonly tagPredefine?: GameplayTagPredefine;
 }
 
 /** 按实体隔离的 Buff 存储与活动伤害修正注册表。 */
@@ -1277,6 +1288,8 @@ export class CombatBuffContainer<Key extends string> {
       ? this.entityBlackboard
       : this.resolveSourceEntityBlackboard?.(sourceId);
   }
+  // 切面用编号保存发布顺序。运行时只在发布、恢复和回收时同步对应的对象。
+  readonly #members: CombatBuff<Key>[] = [];
   readonly #memberBindings = new Map<number, CombatBuff<Key>>();
 
   #requireMember(id: number): CombatBuff<Key> {
@@ -1285,13 +1298,11 @@ export class CombatBuffContainer<Key extends string> {
     return buff;
   }
 
-  #snapshotBuffs(): CombatBuff<Key>[] {
-    return this.#state.memberIds.map(id => this.#requireMember(id));
+  #bindMember(buff: CombatBuff<Key>): void {
+    this.#members.push(buff);
+    this.#memberBindings.set(buff.instanceId, buff);
   }
 
-  *#iterateBuffs(): IterableIterator<CombatBuff<Key>> {
-    for (const id of this.#state.memberIds) yield this.#requireMember(id);
-  }
   readonly #state: BuffContainerState<Key>;
   /** 供战斗根状态装配；尚不包含活动动作绑定，不能据此单独恢复容器。 */
   get runtimeState(): BuffContainerState<Key> {
@@ -1299,7 +1310,10 @@ export class CombatBuffContainer<Key extends string> {
   }
   readonly #healBindings = new WeakMap<HealModifierState, HealModifier>();
   readonly #poiseBindings = new WeakMap<PoiseModifierState, PoiseModifier>();
-  readonly #damageBindings = new WeakMap<DamageModifierState, DamageModifier>();
+  readonly #damageBindings = new WeakMap<
+    DamageModifierState,
+    { modifier: DamageModifier; buff: CombatBuff<Key> }
+  >();
   readonly #stackingGroups = new Map<string, BuffStackingGroup<Key>>();
   readonly #shieldBindings = new WeakMap<BuffShieldState, CombatShield<Key>>();
 
@@ -1321,60 +1335,21 @@ export class CombatBuffContainer<Key extends string> {
     skillCastInfo?: CombatSkillCastInfo | null,
   ) => void;
 
+  readonly entityBlackboard: ActionBlackboard;
+  readonly sharedSpGainModifiers: SharedSpGainModifierSet | null;
+
   constructor(
     readonly ownerId: string,
     readonly attributes: CombatAttributeSet<Key>,
-    readonly tagRegistry = new GameplayTagRegistry([]),
-    /** 一次战斗唯一的共享 SP 修正注册表；仅使用相应 Buff 的容器需要提供。 */
-    readonly sharedSpGainModifiers: SharedSpGainModifierSet | null = null,
-    /** 该实体自己的持久黑板；来源为该实体的 Buff 共享此板。 */
-    readonly entityBlackboard = new ActionBlackboard(),
-    /** Buff 结束（到期、消费、驱散等）时通知，供回执记录结束事实。 */
-    readonly onBuffFinished?: (
-      buff: CombatBuff<Key>,
-      reason: BuffFinishReason,
-      skillCastInfo?: CombatSkillCastInfo | null,
-    ) => void,
-    /** owner 侧原生209：外部增强尝试为+1（包括满层），减层/结束为实际负层数。 */
-    readonly onBuffEnhanceChanged?: (
-      buff: CombatBuff<Key>,
-      layerCount: number,
-      reason?: BuffFinishReason,
-      finishSkillCastInfo?: CombatSkillCastInfo | null,
-    ) => void,
-    /** Main/Sub/All 只能由拥有角色面板身份的实体容器延迟解析。 */
-    readonly resolveAttributeSelector?: (selector: {
-      readonly kind: 'main' | 'secondary' | 'all';
-    }) => readonly Key[],
-    /** AbilitySystem.AddShield 完成后的同步事件；值分别为实际新增量与当前有限护盾总量。 */
-    readonly onShieldsAdded?: (gainedValue: number, currentValue: number) => void,
-    readonly collectBlackboard?: (
-      definition: CombatBuffDefinition<Key>,
-      sourceId: string,
-      blackboard: ActionBlackboard,
-      modifiedKeys: Set<string>,
-      skillCastInfo: CombatSkillCastInfo | null,
-    ) => void,
-    readonly onBuffReleased?: (buff: CombatBuff<Key>) => void,
-    restoredState?: BuffContainerState<Key>,
-    readonly onBuffCreated?: (buff: CombatBuff<Key>, producedBy?: CombatObjectRef) => void,
-    /** 只读观察：实际层数已更新，但尚未执行增强回调；不改变原生事件。 */
-    readonly onBuffStackChanged?: (
-      buff: CombatBuff<Key>,
-      previousLayers: number,
-      sourceId?: string,
-      skillCastInfo?: CombatSkillCastInfo | null,
-      producedBy?: CombatObjectRef,
-    ) => void,
-    /** 只读观察属性修正重建；观察者仅在摘要事实变化时记录，不发布原生事件。 */
-    readonly onBuffAttributeModifiersRefreshed?: (
-      buff: CombatBuff<Key>,
-      previous: readonly CombatAttributeModifier<Key>[],
-    ) => void,
-    /** 只读观察真实启停边界；结束/释放已有独立事实，恢复绑定不得重放。 */
-    readonly onBuffEnabledChanged?: (buff: CombatBuff<Key>) => void,
-    readonly tagPredefine?: GameplayTagPredefine,
+    readonly options: CombatBuffContainerOptions<Key> = {},
   ) {
+    const {
+      restoredState,
+      entityBlackboard = new ActionBlackboard(),
+      sharedSpGainModifiers = null,
+    } = options;
+    this.entityBlackboard = entityBlackboard;
+    this.sharedSpGainModifiers = sharedSpGainModifiers;
     if (restoredState === undefined) {
       this.#state = createBuffContainerState(
         attributes.runtimeState,
@@ -1438,13 +1413,13 @@ export class CombatBuffContainer<Key extends string> {
           `restored Buff '${state.identity.definitionId}' has unbound during-enable actions`,
         );
       }
-      this.#memberBindings.set(instanceId, buff);
+      this.#bindMember(buff);
       for (const modifier of buff.healModifiers)
         this.#healBindings.set(modifier.runtimeState, modifier);
       for (const modifier of buff.poiseModifiers)
         this.#poiseBindings.set(modifier.runtimeState, modifier);
       for (const modifier of buff.damageModifiers)
-        this.#damageBindings.set(modifier.runtimeState, modifier);
+        this.#damageBindings.set(modifier.runtimeState, { modifier, buff });
       for (const shield of buff.shields) this.#shieldBindings.set(shield.runtimeState, shield);
     }
     for (const [key, state] of this.#state.stackingGroups) {
@@ -1481,16 +1456,8 @@ export class CombatBuffContainer<Key extends string> {
   bindRestoredRelations(
     resolveHandle: (reference: BuffReference) => BuffApplicationHandle | undefined,
   ): void {
-    for (const buff of this.#snapshotBuffs()) {
-      for (const reference of buff.runtimeState.children.members.values()) {
-        const child = resolveHandle(reference);
-        if (child === undefined) {
-          throw new Error(
-            `restored child Buff '${buffReferenceKey(reference)}' has no runtime binding`,
-          );
-        }
-        buff.bindRestoredChild(child);
-      }
+    for (const buff of this.buffs) {
+      buff.bindRestoredChildren(resolveHandle);
       buff.definition.bindRestoredRelations?.(buff);
     }
   }
@@ -1501,9 +1468,9 @@ export class CombatBuffContainer<Key extends string> {
     reason: BuffFinishReason,
     finishSkillCastInfo?: CombatSkillCastInfo | null,
   ): void {
-    this.onBuffFinished?.(buff, reason, finishSkillCastInfo);
+    this.options.onBuffFinished?.(buff, reason, finishSkillCastInfo);
     if (isEnhanceChangedStackingType(buff.definition.stackingType)) {
-      this.onBuffEnhanceChanged?.(buff, -buff.enhanceCount, reason, finishSkillCastInfo);
+      this.options.onBuffEnhanceChanged?.(buff, -buff.enhanceCount, reason, finishSkillCastInfo);
     }
   }
 
@@ -1513,7 +1480,7 @@ export class CombatBuffContainer<Key extends string> {
     reason?: BuffFinishReason,
     finishSkillCastInfo?: CombatSkillCastInfo | null,
   ): void {
-    this.onBuffEnhanceChanged?.(buff, layerCount, reason, finishSkillCastInfo);
+    this.options.onBuffEnhanceChanged?.(buff, layerCount, reason, finishSkillCastInfo);
   }
 
   configureConsumedObserver(
@@ -1545,7 +1512,7 @@ export class CombatBuffContainer<Key extends string> {
   }
 
   get buffs(): readonly CombatBuff<Key>[] {
-    return this.#snapshotBuffs();
+    return this.#members.slice();
   }
 
   /** 按容器内实例编号解析绑定；已回收返回 undefined，数据仍在但绑定缺失则报错。 */
@@ -1588,7 +1555,7 @@ export class CombatBuffContainer<Key extends string> {
   ): CombatBuff<Key> | null {
     if (
       !definition.ignoreTagImmune &&
-      definition.applyTags?.some(tag => this.tagPredefine?.canAddTag(this, tag) === false)
+      definition.applyTags?.some(tag => this.options.tagPredefine?.canAddTag(this, tag) === false)
     )
       return null;
     const stackingKey = definition.stackingKey ?? definition.id;
@@ -1625,14 +1592,14 @@ export class CombatBuffContainer<Key extends string> {
     const buff = group.stack(definition, sourceId, options);
     // 原生 BuffContainer.CreateBuff 在 StackBuff（含 Start/Enable）返回后才登记实例。
     // 因此启动动作查询容器时尚看不到自身；返回旧实例的刷新路径不能重复登记。
-    if (buff !== null && !this.#state.memberIds.includes(buff.instanceId)) {
-      this.#memberBindings.set(buff.instanceId, buff);
-      this.#state.memberIds.push(buff.instanceId);
-    }
     if (buff === null) return null;
+    if (!this.#memberBindings.has(buff.instanceId)) {
+      this.#state.memberIds.push(buff.instanceId);
+      this.#bindMember(buff);
+    }
     // 成功事件先于已有关键词增强；刷新旧实例也走成功尾部。
     afterPublished?.(buff);
-    for (const active of this.#iterateBuffs()) {
+    for (const active of this.#members) {
       if (!active.isFinished) active.applyKeywordEnhancements(definition.id);
     }
     return buff;
@@ -1645,14 +1612,13 @@ export class CombatBuffContainer<Key extends string> {
   ): CombatBuff<Key> {
     const buff = new CombatBuff(definition, this, sourceId, this.#state.nextInstanceId++, options);
     this.#state.instances.set(buff.instanceId, buff.runtimeState);
-    this.onBuffCreated?.(buff, options?.producedBy);
+    this.options.onBuffCreated?.(buff, options?.producedBy);
     return buff;
   }
 
   getCountById(id: string): number {
     let count = 0;
-    for (const instanceId of this.#state.memberIds) {
-      const buff = this.#requireMember(instanceId);
+    for (const buff of this.#members) {
       if (!buff.isFinished && buff.definition.id === id) count += buff.enhanceCount;
     }
     return count;
@@ -1661,8 +1627,7 @@ export class CombatBuffContainer<Key extends string> {
   /** 统计所有未结束且 ID 命中任一候选项的 Buff 层数。 */
   getCountByIds(ids: readonly string[], skillCastId?: number): number {
     let count = 0;
-    for (const instanceId of this.#state.memberIds) {
-      const buff = this.#requireMember(instanceId);
+    for (const buff of this.#members) {
       if (
         !buff.isFinished &&
         ids.includes(buff.definition.id) &&
@@ -1677,8 +1642,7 @@ export class CombatBuffContainer<Key extends string> {
   getInstanceCountByIds(ids: readonly string[]): number {
     let count = 0;
     for (const id of ids) {
-      for (const instanceId of this.#state.memberIds) {
-        const buff = this.#requireMember(instanceId);
+      for (const buff of this.#members) {
         if (!buff.isFinished && buff.definition.id === id) count++;
       }
     }
@@ -1687,8 +1651,7 @@ export class CombatBuffContainer<Key extends string> {
 
   /** 按容器插入顺序返回首个未结束且 ID 命中任一候选项的 Buff。 */
   findFirstByIds(ids: readonly string[]): CombatBuff<Key> | undefined {
-    for (const instanceId of this.#state.memberIds) {
-      const buff = this.#requireMember(instanceId);
+    for (const buff of this.#members) {
       if (!buff.isFinished && ids.includes(buff.definition.id)) return buff;
     }
     return undefined;
@@ -1703,7 +1666,7 @@ export class CombatBuffContainer<Key extends string> {
   ): number {
     const accepted = new Set(ids);
     let count = 0;
-    for (const buff of this.#iterateBuffs()) {
+    for (const buff of this.#members) {
       if (!buff.isFinished && accepted.has(buff.definition.id)) {
         if (this.#finishWithSource(buff, reason, sourceId, finishSkillCastInfo)) {
           count += 1;
@@ -1767,7 +1730,7 @@ export class CombatBuffContainer<Key extends string> {
       throw new RangeError('Buff finish count must be a finite non-negative number');
     }
     const accepted = new Set(ids);
-    const firstMatch = this.#snapshotBuffs().find(
+    const firstMatch = this.#members.find(
       buff => !buff.isFinished && accepted.has(buff.definition.id),
     );
     if (
@@ -1777,7 +1740,7 @@ export class CombatBuffContainer<Key extends string> {
       )
     ) {
       let changed = 0;
-      for (const buff of this.#iterateBuffs()) {
+      for (const buff of this.#members) {
         if (
           !buff.isFinished &&
           accepted.has(buff.definition.id) &&
@@ -1789,7 +1752,7 @@ export class CombatBuffContainer<Key extends string> {
       return changed;
     }
     let finished = 0;
-    for (const buff of this.#iterateBuffs()) {
+    for (const buff of this.#members) {
       if (finished >= count) break;
       if (!buff.isFinished && accepted.has(buff.definition.id)) {
         const layers = buff.enhanceCount;
@@ -1812,7 +1775,7 @@ export class CombatBuffContainer<Key extends string> {
   ): number {
     if (igniteType.length === 0) throw new Error('Buff ignite type must not be empty');
     if (sourceId.length === 0) throw new Error('Buff ignite source id must not be empty');
-    const active = this.#snapshotBuffs().filter(buff => !buff.isFinished);
+    const active = this.#members.filter(buff => !buff.isFinished);
     let count = 0;
     for (const buff of active) {
       if (buff.isFinished) continue;
@@ -1837,9 +1800,7 @@ export class CombatBuffContainer<Key extends string> {
     release(): void;
   } {
     const accepted = new Set(ids);
-    const held = this.#snapshotBuffs().filter(
-      buff => !buff.isFinished && accepted.has(buff.definition.id),
-    );
+    const held = this.#members.filter(buff => !buff.isFinished && accepted.has(buff.definition.id));
     for (const buff of held) buff.setFinishable(false);
     let released = false;
     return {
@@ -1872,12 +1833,15 @@ export class CombatBuffContainer<Key extends string> {
 
   /** 订阅标签集合变化，不执行初始检查；恢复切面时可安全重建订阅。 */
   observeEntityTags(observer: () => void): () => void {
-    this.#entityTagObservers.add(observer);
-    return () => this.#entityTagObservers.delete(observer);
+    // 订阅独立于回调身份，退订后重用同一函数也属于新订阅。
+    const listener = () => observer();
+    this.#entityTagObservers.add(listener);
+    return () => this.#entityTagObservers.delete(listener);
   }
 
   #notifyEntityTagsChanged(): void {
     // 同步回调可以退订、注册新监听或再次修改标签；新监听不参与当前轮通知。
+    if (this.#entityTagObservers.size === 0) return;
     for (const observer of [...this.#entityTagObservers]) {
       if (this.#entityTagObservers.has(observer)) observer();
     }
@@ -1889,18 +1853,14 @@ export class CombatBuffContainer<Key extends string> {
 
   addEntityTags(tags: readonly GameplayTag[]): void {
     for (const tag of tags) {
-      const existed = this.hasEntityTag(tag);
-      addBuffEntityTags(this.#state, [tag]);
-      if (!existed) this.#notifyEntityTagsChanged();
+      if (updateBuffEntityTag(this.#state, tag, 1)) this.#notifyEntityTagsChanged();
       this.#onEntityTagAdded?.(tag);
     }
   }
 
   removeEntityTags(tags: readonly GameplayTag[]): void {
     for (const tag of tags) {
-      const existed = this.hasEntityTag(tag);
-      removeBuffEntityTags(this.#state, [tag]);
-      if (existed && !this.hasEntityTag(tag)) this.#notifyEntityTagsChanged();
+      if (updateBuffEntityTag(this.#state, tag, -1)) this.#notifyEntityTagsChanged();
     }
   }
 
@@ -1910,17 +1870,21 @@ export class CombatBuffContainer<Key extends string> {
     type: GameplayTagQueryType,
     exact = false,
   ): boolean {
-    return this.tagRegistry.query(this.#state.entityTagCounts.keys(), tags, type, exact);
+    return queryGameplayTags(this.#state.entityTagCounts.keys(), tags, type, exact);
   }
 
-  /** 对任意一组原生标签执行同一目录的父级展开查询，供事件载荷匹配使用。 */
-  matchesTags(
-    ownedTags: readonly GameplayTag[],
-    requiredTags: readonly GameplayTag[],
+  #matchesBuffTags(
+    buff: CombatBuff<Key>,
+    tags: readonly GameplayTag[],
     type: GameplayTagQueryType,
-    exact = false,
+    exact: boolean,
+    skillCastId?: number,
   ): boolean {
-    return this.tagRegistry.query(ownedTags, requiredTags, type, exact);
+    return (
+      !buff.isFinished &&
+      (skillCastId === undefined || buff.skillCastInfo?.skillCastId === skillCastId) &&
+      queryGameplayTags(buff.definition.applyTags ?? [], tags, type, exact)
+    );
   }
 
   /** 统计所有未结束且分类标签满足查询的 Buff 层数。 */
@@ -1930,14 +1894,11 @@ export class CombatBuffContainer<Key extends string> {
     exact = false,
     skillCastId?: number,
   ): number {
-    return this.#snapshotBuffs()
-      .filter(
-        buff =>
-          !buff.isFinished &&
-          (skillCastId === undefined || buff.skillCastInfo?.skillCastId === skillCastId) &&
-          this.tagRegistry.query(buff.definition.applyTags ?? [], tags, type, exact),
-      )
-      .reduce((count, buff) => count + buff.enhanceCount, 0);
+    let count = 0;
+    for (const buff of this.#members) {
+      if (this.#matchesBuffTags(buff, tags, type, exact, skillCastId)) count += buff.enhanceCount;
+    }
+    return count;
   }
 
   /** 对应原生 BuffContainer.GetBuffIdCountByTag：统计匹配活动 Buff 的不同定义 ID。 */
@@ -1947,16 +1908,11 @@ export class CombatBuffContainer<Key extends string> {
     exact = false,
     skillCastId?: number,
   ): number {
-    return new Set(
-      this.#snapshotBuffs()
-        .filter(
-          buff =>
-            !buff.isFinished &&
-            (skillCastId === undefined || buff.skillCastInfo?.skillCastId === skillCastId) &&
-            this.tagRegistry.query(buff.definition.applyTags ?? [], tags, type, exact),
-        )
-        .map(buff => buff.definition.id),
-    ).size;
+    const ids = new Set<string>();
+    for (const buff of this.#members) {
+      if (this.#matchesBuffTags(buff, tags, type, exact, skillCastId)) ids.add(buff.definition.id);
+    }
+    return ids.size;
   }
 
   /** 统计所有未结束且分类标签满足查询的 Buff 实例数，不把 Enhance 层数计入结果。 */
@@ -1966,12 +1922,11 @@ export class CombatBuffContainer<Key extends string> {
     exact = false,
     skillCastId?: number,
   ): number {
-    return this.#snapshotBuffs().filter(
-      buff =>
-        !buff.isFinished &&
-        (skillCastId === undefined || buff.skillCastInfo?.skillCastId === skillCastId) &&
-        this.tagRegistry.query(buff.definition.applyTags ?? [], tags, type, exact),
-    ).length;
+    let count = 0;
+    for (const buff of this.#members) {
+      if (this.#matchesBuffTags(buff, tags, type, exact, skillCastId)) count++;
+    }
+    return count;
   }
 
   /** 按容器插入顺序返回首个未结束且分类标签满足查询的 Buff。 */
@@ -1980,11 +1935,7 @@ export class CombatBuffContainer<Key extends string> {
     type: GameplayTagQueryType = 'hasAny',
     exact = false,
   ): CombatBuff<Key> | undefined {
-    return this.#snapshotBuffs().find(
-      buff =>
-        !buff.isFinished &&
-        this.tagRegistry.query(buff.definition.applyTags ?? [], tags, type, exact),
-    );
+    return this.#members.find(buff => this.#matchesBuffTags(buff, tags, type, exact));
   }
 
   /** 按容器顺序驱散允许的实例，驱散回调先于普通结束。 */
@@ -1993,18 +1944,14 @@ export class CombatBuffContainer<Key extends string> {
     level: number,
     query?: { buffTags: readonly GameplayTag[]; tagQueryType: GameplayTagQueryType },
   ): void {
-    for (const buff of this.#iterateBuffs()) {
+    for (const buff of this.#members) {
       const requiredLevel = buff.definition.dispelLevel;
       if (
         buff.isFinished ||
         requiredLevel === undefined ||
         level < requiredLevel ||
         (query !== undefined &&
-          !this.tagRegistry.query(
-            buff.definition.applyTags ?? [],
-            query.buffTags,
-            query.tagQueryType,
-          ))
+          !queryGameplayTags(buff.definition.applyTags ?? [], query.buffTags, query.tagQueryType))
       )
         continue;
       buff.definition.actions?.dispelled?.(buff, sourceId);
@@ -2022,10 +1969,9 @@ export class CombatBuffContainer<Key extends string> {
     finishSkillCastInfo?: CombatSkillCastInfo | null,
   ): number {
     let count = 0;
-    for (const buff of this.#iterateBuffs()) {
+    for (const buff of this.#members) {
       if (
-        !buff.isFinished &&
-        this.tagRegistry.query(buff.definition.applyTags ?? [], tags, type, exact) &&
+        this.#matchesBuffTags(buff, tags, type, exact) &&
         this.#finishWithSource(buff, reason, sourceId, finishSkillCastInfo)
       ) {
         count += 1;
@@ -2047,12 +1993,8 @@ export class CombatBuffContainer<Key extends string> {
     if (!Number.isFinite(count) || count < 0) {
       throw new RangeError('Buff finish count must be a finite non-negative number');
     }
-    const matchingIds = this.#snapshotBuffs()
-      .filter(
-        buff =>
-          !buff.isFinished &&
-          this.tagRegistry.query(buff.definition.applyTags ?? [], tags, type, exact),
-      )
+    const matchingIds = this.#members
+      .filter(buff => this.#matchesBuffTags(buff, tags, type, exact))
       .map(buff => buff.definition.id);
     let changed = 0;
     for (const id of matchingIds)
@@ -2061,14 +2003,13 @@ export class CombatBuffContainer<Key extends string> {
   }
 
   findFirst(predicate: (buff: CombatBuff<Key>) => boolean): CombatBuff<Key> | undefined {
-    let matched: CombatBuff<Key> | undefined;
-    this.#state.memberIds.find(id => {
-      const buff = this.#requireMember(id);
-      if (buff.isFinished || !predicate(buff)) return false;
-      matched = buff;
-      return true;
-    });
-    return matched;
+    const length = this.#members.length;
+    for (let index = 0; index < length; index++) {
+      const buff = this.#members[index];
+      if (buff === undefined) break;
+      if (!buff.isFinished && predicate(buff)) return buff;
+    }
+    return undefined;
   }
 
   applyDamageModifiers(
@@ -2077,18 +2018,13 @@ export class CombatBuffContainer<Key extends string> {
     context: PlayerDamageContext,
   ): void {
     for (const state of this.#state.damageModifiers) {
-      const modifier = this.#damageBindings.get(state);
-      if (modifier === undefined) throw new Error('active damage modifier binding is missing');
+      const binding = this.#damageBindings.get(state);
+      if (binding === undefined) throw new Error('active damage modifier binding is missing');
+      const { modifier, buff } = binding;
       modifier.apply(timing, side, context, (side, result) => {
         if (result.kind === 'damageScale' && result.addition === 0) return;
-        // 修正器与所属 Buff 已有对象关系，按身份查询，不另建来源目录。
-        let buff: CombatBuff<Key> | undefined;
-        for (const member of this.#memberBindings.values()) {
-          if (!member.damageModifiers.includes(modifier)) continue;
-          buff = member;
-          break;
-        }
-        if (buff === undefined) return;
+        // 启动动作触发伤害时，新实例可能尚未发布到容器。
+        if (!this.#memberBindings.has(buff.instanceId)) return;
         context.appliedDamageModifiers.push({
           buff: buff.reference,
           buffId: buff.definition.id,
@@ -2109,17 +2045,15 @@ export class CombatBuffContainer<Key extends string> {
 
   /** 读取实际注册的直接属性修正，不重算 Buff 定义或保存来源链。 */
   captureAttributeModifierDetails(side: DamageModifierSide): AppliedDamageModifier[] {
-    if (this.attributes.runtimeState.modifiers.length === 0) return [];
-    const active = new Set(this.attributes.runtimeState.modifiers);
+    const active = this.attributes.runtimeState.modifiersByAttribute;
+    if (active.size === 0) return [];
     const result: AppliedDamageModifier[] = [];
     for (const buff of this.#memberBindings.values()) {
       for (const modifier of buff.attributeModifiers) {
-        if (!active.has(modifier)) continue;
-        for (const slot in modifier.values) {
-          if (!Object.hasOwn(modifier.values, slot)) continue;
-          const value = modifier.values[slot as AttributeModifierSlot];
-          const neutral = slot === 'finalMultiplier' || slot === 'baseFinalMultiplier' ? 1 : 0;
-          if (value === neutral) continue;
+        if (!active.get(modifier.attribute)?.includes(modifier)) continue;
+        for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
+          const value = modifier.values[slot];
+          if (value === ATTRIBUTE_MODIFIER_IDENTITY[slot]) continue;
           result.push({
             kind: 'attribute',
             buff: buff.reference,
@@ -2128,7 +2062,7 @@ export class CombatBuffContainer<Key extends string> {
             sourceActionId: buff.sourceActionId,
             side,
             attribute: modifier.attribute,
-            slot: slot as AttributeModifierSlot,
+            slot,
             value,
           });
         }
@@ -2166,44 +2100,49 @@ export class CombatBuffContainer<Key extends string> {
       typeof deltaTime === 'number' ? deltaTime : resolveBuffTickDelta('default', deltaTime);
     advanceBuffAddingCooldowns(this.#state, defaultDelta);
     // 遍历当前成员数组，保留回调中增删成员对后续遍历的影响。
-    for (let index = 0; index < this.#state.memberIds.length; index++)
-      this.#requireMember(this.#state.memberIds[index]!).tick(deltaTime);
+    for (let index = 0; index < this.#members.length; index++)
+      this.#members[index]!.tick(deltaTime);
   }
 
-  /** 原生回收独立于 tick；逆序逐项检查当前结束状态。 */
+  /** 原生回收独立于 tick。回调可能递归释放宿主，使更早的成员也被移除。 */
   recycleFinishedBuffs(): void {
-    for (let index = this.#state.memberIds.length - 1; index >= 0; index--) {
-      const buff = this.#requireMember(this.#state.memberIds[index]!);
-      if (!buff.isFinished) continue;
-      this.#state.memberIds.splice(index, 1);
+    for (let index = this.#members.length - 1; index >= 0; index--) {
+      const buff = this.#members[index];
+      if (buff?.isFinished) this.#recycleMember(index, buff);
+    }
+  }
+
+  #recycleMember(index: number, buff: CombatBuff<Key>): void {
+    this.#members.splice(index, 1);
+    this.#state.memberIds.splice(index, 1);
+    try {
+      // 回收回调仍可用引用访问本实例。
       buff.recycleFinished();
+    } finally {
       this.#memberBindings.delete(buff.instanceId);
       this.#state.instances.delete(buff.instanceId);
     }
   }
 
-  /** 宿主释放：逐实例Release后回收，不等待已停止的宿主再次tick。 */
+  /** 释放宿主时立即回收，不等待已停止的宿主再次 tick。 */
   releaseAll(): void {
     if (this.#state.releasing) return;
     this.#state.releasing = true;
     try {
-      for (const buff of [...this.#snapshotBuffs()]) {
+      for (const buff of this.buffs) {
         if (buff.isRecycled) continue;
         buff.release();
-        const index = this.#state.memberIds.indexOf(buff.instanceId);
-        if (index >= 0) this.#state.memberIds.splice(index, 1);
-        buff.recycleFinished();
-        this.#memberBindings.delete(buff.instanceId);
-        this.#state.instances.delete(buff.instanceId);
+        const index = this.#members.indexOf(buff);
+        if (index >= 0) this.#recycleMember(index, buff);
       }
     } finally {
       this.#state.releasing = false;
     }
   }
 
-  registerDamageModifiers(modifiers: readonly DamageModifier[]): void {
-    for (const modifier of modifiers) {
-      this.#damageBindings.set(modifier.runtimeState, modifier);
+  registerDamageModifiers(buff: CombatBuff<Key>): void {
+    for (const modifier of buff.damageModifiers) {
+      this.#damageBindings.set(modifier.runtimeState, { modifier, buff });
       this.#state.damageModifiers.push(modifier.runtimeState);
     }
   }
@@ -2254,7 +2193,7 @@ export class CombatBuffContainer<Key extends string> {
     );
     if (shields.length > 0) {
       const currentValue = this.currentFiniteShieldValue;
-      this.onShieldsAdded?.(currentValue - beforeValue, currentValue);
+      this.options.onShieldsAdded?.(currentValue - beforeValue, currentValue);
     }
   }
 
@@ -2369,11 +2308,11 @@ function compareShields<Key extends string>(
 function resolveBuffTickDelta(clock: BuffTimeClock, deltas: BuffTickDeltas): number {
   switch (clock) {
     case 'default':
-      return deltas.globalDeltaSeconds;
+      return deltas.globalScaledDeltaSeconds;
     case 'global':
-      return deltas.entityDeltaSeconds;
+      return deltas.selfScaledDeltaSeconds;
     case 'self':
-      return deltas.globalAndSelfDeltaSeconds;
+      return deltas.globalAndSelfScaledDeltaSeconds;
   }
 }
 

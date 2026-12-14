@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
@@ -5,7 +6,7 @@ import { perlica } from '../../../data/operators/perlica.generated';
 import { tangtang } from '../../../data/operators/tangtang.generated';
 import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
-import { projectSkillCastInterruptionFrames } from '../../../core/projection/timelineDisplayTime';
+import { projectSkillCastTiming } from '../../../core/projection/timelineDisplayTime';
 import { CombatReceiptHistory } from '../../../core/combat/receipt/combatReceiptHistory';
 import { SkillInputGroupTiming } from '../../../core/combat/skills/skillInputGroupTiming';
 
@@ -23,22 +24,7 @@ it.each([
     const scenario = createEmptyScenario('tangtang-offset', '连携插入普攻');
     scenario.battle.automaticControlSwitches = false;
     for (const [index, operator] of [tangtang, perlica].entries()) {
-      scenario.tracks[index as 0 | 1] = {
-        id: operator.slug,
-        operator: {
-          operatorSlug: operator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[index as 0 | 1] = createTestTrack(operator.slug, operator.slug);
     }
     if (!controlled)
       scenario.markers.push({
@@ -114,7 +100,7 @@ it.each([
         for (const entry of result.receiptEntries) history.append(entry);
         const timing = new SkillInputGroupTiming(history, () => 1);
         expect(timing.find('combo', 'SkillInputInterrupted')?.frame).toBe(nextFrame);
-        expect(projectSkillCastInterruptionFrames(result.receiptEntries).get('combo')).toBe(
+        expect(projectSkillCastTiming(result.receiptEntries).interruptions.get('combo')).toBe(
           nextFrame,
         );
         expect(
@@ -138,22 +124,9 @@ it('汤汤连携造成寒冷伤害，清波独立按全局时钟到期', async (
   async function simulate(withUltimate: boolean) {
     let scenario = createEmptyScenario('tangtang-qingbo', '连携与清波');
     for (const [index, operator] of [tangtang, perlica].entries()) {
-      scenario.tracks[index as 0 | 1] = {
-        id: operator.slug,
-        operator: {
-          operatorSlug: operator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+      scenario.tracks[index as 0 | 1] = createTestTrack(operator.slug, operator.slug, {
         initialState: { ultimateEnergy: index === 0 ? 0 : 80 },
-        skillCasts: [],
-      };
+      });
     }
     scenario.tracks[0]!.gears = {
       armor: { gearSlug: 'item_equip_t4_suit_combo_cd01_body_01', artificingLevels: [0, 0, 0] },

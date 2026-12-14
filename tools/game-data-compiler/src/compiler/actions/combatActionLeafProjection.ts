@@ -9,7 +9,6 @@ import type { BlackboardAssignmentSource } from '../../source/assignments.ts';
 import type { BuffApplicationActionSource } from '../../source/buffActions.ts';
 import type { NativeActionNodeSource } from '../../source/controlFlow.ts';
 import type { SkillTypeMutationActionSource } from '../../source/presentationActions.ts';
-import type { TargetReferenceSource } from '../../source/target.ts';
 import { projectBuffIgniteAction } from '../buffs/buffIgniteProjection.ts';
 import {
   COMPILED_BUFF_CAPTURED_TARGET_GROUPS,
@@ -23,7 +22,8 @@ import {
   type CombatActionProjectionContextSource,
   type CombatActionProjectionExtensionsSource,
   isControlledOperatorInstantSearch,
-  isPlainOwnerTarget,
+  hasNoTargetSelection,
+  isPlainTargetReference,
   isPartyExceptOwnerInstantSearch,
   isPartyInstantSearch,
   isUniqueEnemyHitBoxInstantSearch,
@@ -189,7 +189,7 @@ export function compileActionNode(
           },
         },
       ];
-    if (!isPlainTargetReference(action.target, action.target.targetSource, ''))
+    if (!isPlainTargetReference(action.target, action.target.targetSource))
       throw new Error(`${node.sourcePath}: unsupported character type target selector`);
     const target =
       action.target.targetSource === 'Owner'
@@ -406,14 +406,7 @@ export function compileActionNode(
         context.actionOwnerTarget === 'caster' ||
         (context.actionOwnerTarget === 'buffOwner' && context.fixedBuffOwnerTarget === 'caster')
       ) ||
-      target.finderType !== null ||
-      target.validatorTypes.length !== 0 ||
-      target.postProcessorTypes.length !== 0 ||
-      target.priorityFilters.length !== 0 ||
-      target.shuffleTargets.length !== 0 ||
-      target.distanceValidators.length !== 0 ||
-      target.finderSpawnedObjectType !== null ||
-      target.validatorTagQueries.length !== 0
+      !hasNoTargetSelection(target)
     ) {
       throw new Error(`${node.sourcePath}: unsupported current skill timeline frame target`);
     }
@@ -747,7 +740,7 @@ export function compileActionNode(
       action.settings.checkType === 'Context' &&
       nativeAbilityEventHasNoBuffContext(context.nativeAbilityEvent) &&
       context.actionOwnerTarget === 'buffOwner' &&
-      isPlainOwnerTarget(action.owner) &&
+      isPlainTargetReference(action.owner, 'Owner') &&
       action.finishAll &&
       !action.limitSource &&
       !action.isFinishedEarly &&
@@ -1568,13 +1561,13 @@ export function compileActionNode(
     const action = node.body.value.action;
     if (action.kind === 'rewardComboState') {
       const ownerIsPresent =
-        isPlainTargetReference(action.target, 'Owner', '') &&
+        isPlainTargetReference(action.target, 'Owner') &&
         (context.actionOwnerTarget === 'caster' ||
           (context.actionOwnerTarget === 'buffOwner' &&
             (context.fixedBuffOwnerTarget === 'caster' ||
               context.fixedBuffOwnerTarget === 'enemy')));
       const sourceIsPresent =
-        isPlainTargetReference(action.target, 'Source', '') &&
+        isPlainTargetReference(action.target, 'Source') &&
         context.fixedBuffSourceTarget === 'caster';
       if (!ownerIsPresent && !sourceIsPresent)
         throw new Error(
@@ -1763,7 +1756,7 @@ export function compileActionNode(
   if (node.body.value.family === 'projectileControl') {
     const action = node.body.value.action;
     if (
-      !isPlainTargetReference(action.clearSource, 'Owner', '') ||
+      !isPlainTargetReference(action.clearSource, 'Owner') ||
       action.playFinishEffect ||
       action.finishAction !== 'NotCastSkill'
     ) {
@@ -1778,7 +1771,7 @@ export function compileActionNode(
     const action = node.body.value.action;
     if (
       action.kind === 'targetAnimationTimeScale' &&
-      !isPlainTargetReference(action.target, 'Owner', '')
+      !isPlainTargetReference(action.target, 'Owner')
     ) {
       throw new Error(
         `${node.sourcePath}: animation component scale requires a plain Owner target`,
@@ -1829,7 +1822,7 @@ export function compileActionNode(
     }
     if (action.kind === 'overrideMultiDashLimit') {
       if (
-        !isPlainTargetReference(action.target, 'Owner', '') ||
+        !isPlainTargetReference(action.target, 'Owner') ||
         context.fixedBuffOwnerTarget !== 'caster'
       ) {
         throw new Error(`${node.sourcePath}: multi-dash limit requires an operator Buff owner`);
@@ -1955,36 +1948,6 @@ export function compileActionNode(
     return [];
   }
   throw new Error(`${node.sourcePath}: unsupported Buff runtime action`);
-}
-
-function isPlainTargetReference(
-  target: TargetReferenceSource,
-  targetSource: string,
-  targetGroupKey: string,
-): boolean {
-  return (
-    target.targetSource === targetSource &&
-    target.targetGroupKey === targetGroupKey &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
-    target.finderType === null &&
-    target.finderShape === null &&
-    target.finderOwnerPartsQuery === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
-  );
 }
 
 /** 命名组到施加目标的显式归属；新增组必须决定是否可直接作为 Buff 接收者。 */

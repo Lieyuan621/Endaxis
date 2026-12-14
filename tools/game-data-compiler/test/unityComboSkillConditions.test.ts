@@ -145,7 +145,7 @@ describe('Unity RID 条件适配', () => {
       expect(
         runtime
           .createSequence(compileGraphSequence(result.sequence, result.actionGraph))
-          .executeInstant({}),
+          .executeInstant(),
       ).toBe(!controlled);
     }
   });
@@ -407,7 +407,7 @@ describe('Unity RID 条件适配', () => {
       expect(
         runtime
           .createSequence(compileGraphSequence(result.sequence, result.actionGraph))
-          .executeInstant({}),
+          .executeInstant(),
       ).toBe(passes);
       expect(evaluated[0]).toBe('actionValueCompare');
       expect(evaluated).toHaveLength(passes ? 2 : 1);

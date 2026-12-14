@@ -6,6 +6,7 @@ import {
   readOptionalReferenceKey,
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -415,22 +416,30 @@ export function parseConditionLeafSource(
 ): NativeConditionSource {
   const condition = requireRecord(value, path);
   const sourceType = typeof condition.$type === 'string' ? nativeActionName(condition.$type) : '';
+  if (sourceType === 'CheckCurHpRatio') {
+    requireExactFields(condition, new Set(['$type', 'compareType', 'value']), path);
+    return {
+      kind: 'currentHpRatio',
+      sourceType,
+      comparison: readCompareType(condition.compareType, `${path}.compareType`),
+      value: parseScalarSource(condition.value, `${path}.value`, inheritedBlackboard),
+    };
+  }
+  const result = tryParseConditionActionSource(sourceType, condition, path, inheritedBlackboard);
+  if (result) return result;
+  throw new Error(`${path}: condition parser has not migrated ${JSON.stringify(sourceType)}`);
+}
 
+/** 动作序列与被动条件共用这里的解析规则。未识别的动作由调用方按读取范围处理。 */
+export function tryParseConditionActionSource(
+  sourceType: string,
+  condition: Record<string, unknown>,
+  path: string,
+  inheritedBlackboard: BlackboardLevelValues,
+): NativeConditionSource | null {
   switch (sourceType) {
     case 'CheckDamageTransferredSource': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'tagQuery',
-          'contextKey',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['tagQuery', 'contextKey'], path);
       return {
         kind: 'damageTransferredSource',
         sourceType,
@@ -439,18 +448,7 @@ export function parseConditionLeafSource(
       };
     }
     case 'CheckBuffFinishReason': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'reasonList',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['reasonList'], path);
       const names: Readonly<Record<string, BuffFinishReason>> = {
         LifeTime: 'lifetime',
         Ignite: 'ignite',
@@ -472,18 +470,7 @@ export function parseConditionLeafSource(
       };
     }
     case 'CheckAbilityEntityFinishReason': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'reasonList',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['reasonList'], path);
       const names = {
         Other: 'other',
         LifeTime: 'lifetime',
@@ -504,37 +491,14 @@ export function parseConditionLeafSource(
       };
     }
     case 'CheckProjectileInPerfectDodgeCd':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'isInCd',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['isInCd'], path);
       return {
         kind: 'projectilePerfectDodgeCooldown',
         sourceType,
         isInCooldown: requireBoolean(condition.isInCd, `${path}.isInCd`),
       };
     case 'CheckProjectileIgnoreImmuneLevel':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'checkType',
-          'ignoreImmuneLevel',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['checkType', 'ignoreImmuneLevel'], path);
       return {
         kind: 'projectileIgnoreImmuneLevel',
         sourceType,
@@ -545,37 +509,14 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckPerfectDodgeDirection': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'dirType',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['dirType'], path);
       const direction = requireNonEmptyString(condition.dirType, `${path}.dirType`);
       if (direction !== 'Forward' && direction !== 'Backward')
         throw new Error(`${path}.dirType: unsupported perfect-dodge direction ${direction}`);
       return { kind: 'perfectDodgeDirection', sourceType, direction };
     }
     case 'CheckDamageIgnoreImmuneLevel':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'checkType',
-          'ignoreImmuneLevel',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['checkType', 'ignoreImmuneLevel'], path);
       return {
         kind: 'damageIgnoreImmuneLevel',
         sourceType,
@@ -583,35 +524,15 @@ export function parseConditionLeafSource(
         level: requireInteger(condition.ignoreImmuneLevel, `${path}.ignoreImmuneLevel`),
       };
     case 'ReturnFalseAction':
-      requireExactFields(
-        condition,
-        new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-        path,
-      );
+      requireActionRecord(condition, [], path);
       return { kind: 'constant', sourceType, value: false };
     case 'CheckCustomAbilityEvent':
-      return { sourceType, ...parseCheckCustomAbilityEventSource(value, path) };
+      return { sourceType, ...parseCheckCustomAbilityEventSource(condition, path) };
     case 'CheckHasMoveInput':
-      requireExactFields(
-        condition,
-        new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-        path,
-      );
+      requireActionRecord(condition, [], path);
       return { kind: 'moveInput', sourceType };
     case 'CheckSkillCameraMotionFree':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'editPrefabName',
-          'cameraAnimKey',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['editPrefabName', 'cameraAnimKey'], path);
       return {
         kind: 'skillCameraMotionFree',
         sourceType,
@@ -619,18 +540,7 @@ export function parseConditionLeafSource(
         cameraAnimationKey: requireNonEmptyString(condition.cameraAnimKey, `${path}.cameraAnimKey`),
       };
     case 'CheckComboSkillCameraAlphaSetting':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'desiredAlphaSetting',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['desiredAlphaSetting'], path);
       return {
         kind: 'comboCameraAlphaSetting',
         sourceType,
@@ -640,36 +550,16 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckSquadInFight':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'invertCondition',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['invertCondition'], path);
       return {
         kind: 'squadInFight',
         sourceType,
         inverted: requireBoolean(condition.invertCondition, `${path}.invertCondition`),
       };
     case 'CheckDungeonCategory':
-      requireExactFields(
+      requireActionRecord(
         condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'needDetailedConfig',
-          'dungeonCategoryList',
-          'returnTrueWhenInList',
-        ]),
+        ['needDetailedConfig', 'dungeonCategoryList', 'returnTrueWhenInList'],
         path,
       );
       return {
@@ -690,14 +580,6 @@ export function parseConditionLeafSource(
           `${path}.returnTrueWhenInList`,
         ),
       };
-    case 'CheckCurHpRatio':
-      requireExactFields(condition, new Set(['$type', 'compareType', 'value']), path);
-      return {
-        kind: 'currentHpRatio',
-        sourceType,
-        comparison: readCompareType(condition.compareType, `${path}.compareType`),
-        value: parseScalarSource(condition.value, `${path}.value`, inheritedBlackboard),
-      };
     case 'CompareFloat':
       return {
         kind: 'floatCompare',
@@ -707,19 +589,7 @@ export function parseConditionLeafSource(
         right: parseScalarSource(condition.valueB, `${path}.valueB`, inheritedBlackboard),
       };
     case 'CompareString':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'valueA',
-          'valueB',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['valueA', 'valueB'], path);
       return {
         kind: 'stringCompare',
         sourceType,
@@ -729,20 +599,7 @@ export function parseConditionLeafSource(
     case 'CheckMainCharacterCondition':
       return parseMainOperator(condition, path, sourceType);
     case 'CheckGlobalBuffStackNum':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'buffId',
-          'compareType',
-          'value',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['buffId', 'compareType', 'value'], path);
       return {
         kind: 'globalBuffCount',
         sourceType,
@@ -751,19 +608,7 @@ export function parseConditionLeafSource(
         value: parseScalarSource(condition.value, `${path}.value`, inheritedBlackboard),
       };
     case 'CheckWeaponTypeCondition': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'checkTarget',
-          'weaponTypes',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['checkTarget', 'weaponTypes'], path);
       return {
         kind: 'weaponType',
         sourceType,
@@ -772,19 +617,7 @@ export function parseConditionLeafSource(
       };
     }
     case 'CheckProfession': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'checkTarget',
-          'professionCategories',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['checkTarget', 'professionCategories'], path);
       const roles = requireNonEmptyString(
         condition.professionCategories,
         `${path}.professionCategories`,
@@ -842,19 +675,7 @@ export function parseConditionLeafSource(
         value: parseScalarSource(condition.prob, `${path}.prob`, inheritedBlackboard),
       };
     case 'CheckSkillGameplayTag':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'checkType',
-          'gameplayTagList',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['checkType', 'gameplayTagList'], path);
       return {
         kind: 'skillGameplayTag',
         sourceType,
@@ -862,18 +683,7 @@ export function parseConditionLeafSource(
         tagIds: parseGameplayTagListSource(condition.gameplayTagList, `${path}.gameplayTagList`),
       };
     case 'CheckSkillDamageType':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'damageTypeList',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['damageTypeList'], path);
       return {
         kind: 'skillDamageType',
         sourceType,
@@ -886,21 +696,16 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckSkillType':
-      requireExactFields(
+      requireActionRecord(
         condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
+        [
           'checkTargetCurSkill',
           ...('normalSkillSubTypeFilter' in condition ? ['normalSkillSubTypeFilter'] : []),
           'skillOwner',
           'mustBeforeExclusiveTime',
           'skillTypeList',
           'attackTypeMask',
-        ]),
+        ],
         path,
       );
       return {
@@ -932,18 +737,7 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckSkillId':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'skillIdList',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['skillIdList'], path);
       return {
         sourceType,
         kind: 'skillId',
@@ -952,18 +746,7 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckSkillInterruptReason':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'reasonList',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['reasonList'], path);
       return {
         sourceType,
         kind: 'skillInterruptReason',
@@ -972,19 +755,7 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckOriginSkillType':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'skillTypeList',
-          'attackTypeMask',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['skillTypeList', 'attackTypeMask'], path);
       return {
         kind: 'originSkillType',
         sourceType,
@@ -997,19 +768,9 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckObtainAtbType':
-      requireExactFields(
+      requireActionRecord(
         condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'checkObtainType',
-          'obtainTypeList',
-          'checkObtainMethod',
-          'obtainMethodList',
-        ]),
+        ['checkObtainType', 'obtainTypeList', 'checkObtainMethod', 'obtainMethodList'],
         path,
       );
       return {
@@ -1038,19 +799,7 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckTargetContains':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'parentTargetSettings',
-          'childTargetSettings',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['parentTargetSettings', 'childTargetSettings'], path);
       return {
         kind: 'targetContains',
         sourceType,
@@ -1064,18 +813,7 @@ export function parseConditionLeafSource(
         ),
       };
     case 'CheckTargetInScreen':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'targetSettings',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['targetSettings'], path);
       return {
         kind: 'targetInScreen',
         sourceType,
@@ -1102,18 +840,7 @@ export function parseConditionLeafSource(
     case 'CheckDamageType':
       return parseDamageType(condition, path, sourceType);
     case 'CheckDamageTypeMask': {
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'damageTypeMask',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['damageTypeMask'], path);
       const damageTypes = requireNonEmptyString(condition.damageTypeMask, `${path}.damageTypeMask`)
         .split(',')
         .map(item => item.trim())
@@ -1143,11 +870,7 @@ export function parseConditionLeafSource(
         outputKey: requireString(condition.bbKey, `${path}.bbKey`),
       };
     case 'CheckHasDamageSkillCastId':
-      requireExactFields(
-        condition,
-        new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-        path,
-      );
+      requireActionRecord(condition, [], path);
       return { kind: 'damageSkillCastRecorded', sourceType };
     case 'CheckDamageDecorateMask':
       return {
@@ -1157,19 +880,7 @@ export function parseConditionLeafSource(
         mask: requireInteger(condition.mask, `${path}.mask`),
       };
     case 'CheckDamageTag':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'queryType',
-          'tags',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['queryType', 'tags'], path);
       return {
         kind: 'damageGameplayTag',
         sourceType,
@@ -1194,20 +905,7 @@ export function parseConditionLeafSource(
       return parseAdvancedContextBuff(condition, path, sourceType);
     case 'CheckConsumeBuffLayer':
     case 'CheckBuffEnhanceChangedLayer':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'num',
-          'compareType',
-          'storeKey',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['num', 'compareType', 'storeKey'], path);
       return {
         kind:
           sourceType === 'CheckBuffEnhanceChangedLayer' ? 'buffEnhanceLayer' : 'consumeBuffLayer',
@@ -1227,29 +925,14 @@ export function parseConditionLeafSource(
     case 'CheckSkillHasHit':
       return { kind: 'skillHasHit', sourceType };
     case 'CheckComboSkillPending':
-      requireExactFields(
-        condition,
-        new Set([
-          '$type',
-          'isEnable',
-          'priorityLevel',
-          'priorityOffset',
-          'serverActionIndex',
-          'owner',
-        ]),
-        path,
-      );
+      requireActionRecord(condition, ['owner'], path);
       return {
         kind: 'comboSkillPending',
         sourceType,
         owner: parseTargetReferenceSource(condition.owner, `${path}.owner`),
       };
     case 'CheckSkillCastId':
-      requireExactFields(
-        condition,
-        new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-        path,
-      );
+      requireActionRecord(condition, [], path);
       return { kind: 'skillCastId', sourceType };
     case 'CheckEnemyRank':
       return {
@@ -1292,7 +975,7 @@ export function parseConditionLeafSource(
         value: parseScalarSource(condition.value, `${path}.value`, inheritedBlackboard),
       };
     default:
-      throw new Error(`${path}: condition parser has not migrated ${JSON.stringify(sourceType)}`);
+      return null;
   }
 }
 
@@ -1645,21 +1328,7 @@ function parseAdvancedContextBuff(
   path: string,
   sourceType: string,
 ): NativeConditionSource {
-  requireExactFields(
-    condition,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'checkType',
-      'buffIdList',
-      'query',
-      'blackboardKey',
-    ]),
-    path,
-  );
+  requireActionRecord(condition, ['checkType', 'buffIdList', 'query', 'blackboardKey'], path);
   const checkType = requireNonEmptyString(condition.checkType, `${path}.checkType`);
   const buffIdList = requireArray(condition.buffIdList, `${path}.buffIdList`);
   const parseId = (rawValue: unknown, index: number) => {

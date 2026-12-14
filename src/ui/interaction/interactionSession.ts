@@ -22,8 +22,8 @@ export function createInteractionSession() {
   function cancel(): boolean {
     const callback = cancelCurrent;
     if (callback === null) return false;
-    current.value = null;
     cancelCurrent = null;
+    current.value = null;
     callback();
     return true;
   }
@@ -54,13 +54,14 @@ export function createInteractionSession() {
         isCurrent: () => current.value === lease,
         release: () => {
           if (current.value !== lease) return;
-          current.value = null;
           cancelCurrent = null;
+          current.value = null;
         },
       };
-      current.value = lease;
+      // 发布和清空所有权都会触发同步侦听，回调必须先于对应状态更新。
       cancelCurrent = onCancel;
-      return lease;
+      current.value = lease;
+      return lease.isCurrent() ? lease : null;
     },
     /** 非模态浮层不会占用手势；新手势开始前先同步关闭。 */
     registerDismissibleLayer(dismiss: () => void): () => void {

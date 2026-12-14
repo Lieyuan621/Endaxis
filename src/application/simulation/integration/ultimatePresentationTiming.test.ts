@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
@@ -20,22 +21,10 @@ it.each([
     initialSp: 1000,
     spRecoveryPerSecond: 100,
   };
-  scenario.tracks[0] = {
-    id: `track:${slug}`,
-    operator: {
-      operatorSlug: slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: Object.fromEntries(operator.talents.map((_, index) => [index, 0])),
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  scenario.tracks[0] = createTestTrack(`track:${slug}`, slug, {
+    operator: { talentStates: Object.fromEntries(operator.talents.map((_, index) => [index, 0])) },
     initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
-    skillCasts: [],
-  };
+  });
   const placed = placeSkillGroup({
     scenario,
     trackIndex: 0,

@@ -17,6 +17,7 @@ import type { BuffInstanceState, BuffContainerState } from './instanceState';
 import type {
   BuffReference,
   CombatObjectRef,
+  EquipmentContributionSource,
   AbilityOriginPayload,
   CombatSkillCastInfo,
   SharedSpGainModifierState,
@@ -409,6 +410,20 @@ export interface CombatInputRuntimeState {
   readonly groups: SkillInputGroupRuntimeState[];
 }
 
+export function createCombatInputState(
+  groups: readonly { readonly anchorCastId: string }[],
+): CombatInputRuntimeState {
+  return {
+    continuation: { nextIndex: 1, previous: null, stopped: false },
+    groups: groups.map(({ anchorCastId }) => ({
+      anchorCastId,
+      nextIndex: 0,
+      previous: null,
+      stopped: false,
+    })),
+  };
+}
+
 /** 闪避输入及人工极限闪避成功事实当前消费到的位置。 */
 export interface DodgeInputRuntimeState {
   /** 只包含已经提交的身份，供逐帧调用与恢复分支检查重复输入。 */
@@ -472,10 +487,18 @@ export function createTyphoeaArcheryState(): TyphoeaArcheryState {
   };
 }
 
+/** 非施法来源。配装记录原贡献及处理器，避免由显示用的动作 ID 反推。 */
+export type ReactiveActionOrigin =
+  | 'operator'
+  | 'comboCondition'
+  | 'enemyBirth'
+  | 'scene'
+  | { readonly source: EquipmentContributionSource; readonly handlerKey: string };
+
 export interface CombatSharedState {
   readonly typhoeaArcherySelection: TyphoeaArcheryState;
   /** 已登记的非施法动作来源。宿主结束后，其创建的 Buff 仍可依此恢复执行绑定。 */
-  readonly reactiveOperationSources: Map<string, Set<string>>;
+  readonly reactiveOperationSources: Map<string, Map<string, ReactiveActionOrigin>>;
   readonly clock: CombatClockState;
   readonly resources: CombatResourceState;
   /** 原生 PlayerController 的连续闪避窗口；切人不会重置。 */

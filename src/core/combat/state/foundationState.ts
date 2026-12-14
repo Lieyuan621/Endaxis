@@ -163,16 +163,12 @@ export function createActionBlackboardState(
 export interface GlobalBuffInstanceState {
   readonly id: string;
   readonly instanceId: number;
-  readonly definitionProgramId: number | null;
   readonly sourceId: string;
-  readonly sourceActionOwnerId: string | undefined;
   readonly sourceActionId: string | undefined;
-  readonly blackboard: ActionBlackboardState;
   readonly children: BuffReference[];
   readonly sharedSpGainModifiers: readonly SharedSpGainModifier[];
   readonly sharedSpRecoveryModifiers: readonly SharedSpRecoveryModifier[];
   remainingDuration: number | null;
-  finished: boolean;
 }
 
 /** 单场战斗中定位一个 Buff 实例；各目标容器独立分配编号，因此必须同时保留所属目标。 */
@@ -232,7 +228,10 @@ export interface CombatAttributeModifier<Key extends string> {
 export interface CombatAttributeState<Key extends string> {
   readonly rawValues: Map<Key, number>;
   readonly definitions: Map<Key, CombatAttributeDefinition>;
-  readonly modifiers: CombatAttributeModifier<Key>[];
+  /** 按属性登记，同一属性的八槽计算保留注册顺序和修正对象身份。 */
+  readonly modifiersByAttribute: Map<Key, CombatAttributeModifier<Key>[]>;
+  /** 命中阶段结束时只撤掉该实体上实际登记的即时修正。 */
+  instantModifiers?: Set<CombatAttributeModifier<Key>>;
   readonly rawOverrides: Map<Key, { token: number; value: number }[]>;
   readonly rawBeneathOverrides: Map<Key, number>;
   nextRawOverrideToken: number;
@@ -242,7 +241,7 @@ export function createCombatAttributeState<Key extends string>(): CombatAttribut
   return {
     rawValues: new Map(),
     definitions: new Map(),
-    modifiers: [],
+    modifiersByAttribute: new Map(),
     rawOverrides: new Map(),
     rawBeneathOverrides: new Map(),
     nextRawOverrideToken: 1,

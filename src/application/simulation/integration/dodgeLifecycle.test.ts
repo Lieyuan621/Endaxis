@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { ActionGraphDefinitionRepository } from '../../../core/compiler/actionGraphDefinitionRepository';
 import { perlica } from '../../../data/operators/perlica.generated';
@@ -21,22 +22,7 @@ function scenario(): ScenarioDocument {
   const result = createEmptyScenario('review', '闪避审查');
   result.battle.resourceRules.initialSp = 300;
   result.battle.resourceRules.spRecoveryPerSecond = 0;
-  result.tracks[0] = {
-    id: 'op',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  result.tracks[0] = createTestTrack('op', perlica.slug);
   return result;
 }
 
@@ -410,14 +396,9 @@ describe('闪避输入、恢复与连续组集成', () => {
       dashTiming: prepared.compiled.dashTiming,
       skillAvailabilityTags: prepared.compiled.skillAvailabilityTags,
       environment: prepared.restoredEnvironment,
-      abilityEntityChildSkillPrograms: parent.abilityEntityChildSkillPrograms,
-      combatOperationPrograms: parent.combatOperationPrograms,
+      fixedPrograms: parent.fixedPrograms,
       combatSkillPrograms: parent.combatSkillPrograms.fork(),
-      projectileCallbackPrograms: parent.projectileLifetimes.callbackPrograms,
-      timeDilation: {
-        config: prepared.compiled.timeDilation!.config,
-        programs: parent.timeDilation!.programs,
-      },
+      timeDilation: prepared.compiled.timeDilation,
     });
     for (let frame = 0; frame < 3; frame += 1) {
       parent.advanceInputFrame({});
@@ -563,14 +544,9 @@ describe('闪避输入、恢复与连续组集成', () => {
       dashTiming: p.compiled.dashTiming,
       skillAvailabilityTags: p.compiled.skillAvailabilityTags,
       environment: p.restoredEnvironment,
-      abilityEntityChildSkillPrograms: parent.abilityEntityChildSkillPrograms,
-      combatOperationPrograms: parent.combatOperationPrograms,
+      fixedPrograms: parent.fixedPrograms,
       combatSkillPrograms: parent.combatSkillPrograms.fork(),
-      projectileCallbackPrograms: parent.projectileLifetimes.callbackPrograms,
-      timeDilation: {
-        config: p.compiled.timeDilation!.config,
-        programs: parent.timeDilation!.programs,
-      },
+      timeDilation: p.compiled.timeDilation,
     });
     for (const assembly of [parent, child]) {
       assembly.advanceInputFrame({

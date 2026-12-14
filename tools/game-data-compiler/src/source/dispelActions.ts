@@ -1,49 +1,23 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireBoolean,
   requireExactFields,
   requireRecord,
   requireNonNegativeInteger,
 } from './primitives.ts';
-import { parseTagQuerySource, type TagQuerySource } from './tagQuery.ts';
-import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
+import { parseTagQuerySource } from './tagQuery.ts';
+import { parseTargetReferenceSource } from './target.ts';
 
-export interface DispelActionSource {
-  readonly kind: 'dispel';
-  readonly dispelSource: TargetReferenceSource;
-  readonly dispelTargets: TargetReferenceSource;
-  readonly dispelLevel: number;
-  readonly checkTag: boolean;
-  readonly tagQuery: TagQuerySource;
-}
+export type DispelActionSource = ReturnType<typeof parseDispelActionSource>;
 
 /** 严格保存原生驱散来源、目标、等级与启用位；未启用查询时仍保留残留来源事实。 */
-export function parseDispelActionSource(value: unknown, path: string): DispelActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'dispelSource',
-      'dispelTargets',
-      'dispelLevel',
-      'checkTag',
-      'tagQuery',
-    ]),
-    path,
-  );
-  return {
-    kind: 'dispel',
-    dispelSource: parseTargetReferenceSource(action.dispelSource, `${path}.dispelSource`),
-    dispelTargets: parseTargetReferenceSource(action.dispelTargets, `${path}.dispelTargets`),
-    dispelLevel: parseDispelLevel(action.dispelLevel, `${path}.dispelLevel`),
-    checkTag: requireBoolean(action.checkTag, `${path}.checkTag`),
-    tagQuery: parseTagQuerySource(action.tagQuery, `${path}.tagQuery`),
-  };
-}
+export const parseDispelActionSource = defineActionParser('dispel', {
+  dispelSource: parseTargetReferenceSource,
+  dispelTargets: parseTargetReferenceSource,
+  dispelLevel: parseDispelLevel,
+  checkTag: requireBoolean,
+  tagQuery: parseTagQuerySource,
+});
 
 /** 原生当前唯一命名等级为 Default，也接受资源中的整数枚举值。 */
 export function parseDispelLevel(value: unknown, path: string): number {

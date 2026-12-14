@@ -4,8 +4,11 @@ import type {
   DamageModifierNumber,
   DamageProcessorDefinition,
 } from '../../../../packages/game-data-contract/src/modifiers.ts';
-import type { AttributeModifierSlot } from '../attributes/combatAttributes';
-import { attributeModifierValues } from '../attributes/combatAttributes';
+import {
+  ATTRIBUTE_MODIFIER_IDENTITY,
+  ATTRIBUTE_MODIFIER_SLOTS,
+  attributeModifierValues,
+} from '../attributes/combatAttributes';
 import type { DamageModifierConditionRuntime } from './damageModifiers';
 import type { DamageModifierResult, DamageScaleSide } from './damageScale';
 import type {
@@ -83,13 +86,13 @@ function applyProcessor(
           values,
           timing: processor.attributeTiming,
         });
-        for (const [slot, value] of Object.entries(values)) {
-          const neutral = slot === 'finalMultiplier' || slot === 'baseFinalMultiplier' ? 1 : 0;
-          if (value !== neutral)
+        for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
+          const value = values[slot];
+          if (value !== ATTRIBUTE_MODIFIER_IDENTITY[slot])
             recordModifier?.(processor.targetSide, {
               kind: 'attribute',
               attribute: processor.attribute,
-              slot: slot as AttributeModifierSlot,
+              slot,
               value,
             });
         }

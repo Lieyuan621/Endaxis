@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
 import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
@@ -12,22 +13,7 @@ it.each([false, true])('伊冯正式战技 SkillAffix 生命周期 interruption=
   const scenario = createEmptyScenario('affix:yvonne', '伊冯 SkillAffix 生命周期');
   scenario.battle.durationFrames = 300;
   firstScenarioEnemy(scenario).enemy.editable.hp = 1e9;
-  scenario.tracks[0] = {
-    id: 'track:yvonne',
-    operator: {
-      operatorSlug: yvonne.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:yvonne', yvonne.slug);
   let placed = placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -48,7 +34,6 @@ it.each([false, true])('伊冯正式战技 SkillAffix 生命周期 interruption=
     }).scenario;
   const result = runStandardPlayerDamageScenarioSimulation({
     scenario: placed,
-    rangeSamples: { nextRangeSample: () => 0.5 },
     endFrame: 300,
     criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
     resolveNonRandomRuntimeSnapshot: () => ({

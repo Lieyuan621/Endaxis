@@ -1,8 +1,7 @@
+import { createTestResources } from '../../resources/fixtures/resources';
 import { expect, it } from 'vitest';
-import { AbilityEntityChildSkillPrograms } from '../../abilities/abilityEntityChildSkillPrograms';
+import { CallbackSkillPrograms } from '../../abilities/callbackSkillPrograms';
 import { LogicalAbilityEntityRuntime } from '../../abilities/logicalAbilityEntityRuntime';
-import { ProjectileCallbackPrograms } from '../../abilities/projectileCallbackPrograms';
-import { CombatOperationPrograms } from '../../actions/combatOperationPrograms';
 import { SimulationRandomSource } from '../../random/simulationRandom';
 import { CombatVitals } from '../../resources/combatVitals';
 import { CombatSkillPrograms } from '../../skills/combatSkillPrograms';
@@ -19,30 +18,16 @@ import {
   createGlobalBuffState,
   createProjectileLifecycleState,
 } from '../../state/instanceState';
-import { CombatRuntimeAssembly } from '../combatRuntimeAssembly';
+import { CombatRuntimeAssembly, FixedCombatPrograms } from '../combatRuntimeAssembly';
 import { CombatSharedRuntime } from '../combatSharedRuntime';
 import { StandardPlayerDamageEnvironment } from '../standardPlayerDamageEnvironment';
 import { chainEntry, compileGraphEntry } from '../../../../test/compiledGraphEntry';
 import type { ActionGraphNode } from '../../../../../packages/game-data-contract/src/actionGraph';
 
-const resources = {
-  sp: 0,
-  maxSp: 300,
-  returnedSp: 0,
-  sharedSpGain: { baseGainEfficiency: 1 },
-  spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
+const resources = createTestResources({
   ultimateEnergySystemUnlocked: false,
-  normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-  squad: [
-    {
-      operatorId: 'operator',
-      ultimateEnergy: 0,
-      maxUltimateEnergy: 100,
-      ultimateEnergyGainMultiplier: 1,
-      allowedUltimateEnergyRecoveryTags: null,
-    },
-  ],
-};
+  squad: [{ operatorId: 'operator' }],
+});
 
 const environmentInput = {
   criticalSamples: { nextCriticalSample: () => 1 },
@@ -190,10 +175,8 @@ it('整场恢复基础阶段直接绑定共享账本、环境和全部基础 Buf
     enemy,
     operators: [program],
     environment: environmentInput,
-    abilityEntityChildSkillPrograms: new AbilityEntityChildSkillPrograms(),
-    combatOperationPrograms: new CombatOperationPrograms(),
+    fixedPrograms: new FixedCombatPrograms(new CallbackSkillPrograms()),
     combatSkillPrograms: new CombatSkillPrograms(),
-    projectileCallbackPrograms: new ProjectileCallbackPrograms(),
   });
   expect(restoredAssembly.stateGraph).toBe(assemblyGraph);
   expect(restoredAssembly.sharedState).toBe(assemblyGraph.shared);
@@ -226,10 +209,8 @@ it('整场恢复基础阶段直接绑定共享账本、环境和全部基础 Buf
         simulationRandomSettings: { mode: 'sampled', globalSeed },
         resolveNonRandomRuntimeSnapshot: environmentInput.resolveNonRandomRuntimeSnapshot,
       },
-      abilityEntityChildSkillPrograms: new AbilityEntityChildSkillPrograms(),
-      combatOperationPrograms: new CombatOperationPrograms(),
+      fixedPrograms: new FixedCombatPrograms(new CallbackSkillPrograms()),
       combatSkillPrograms: new CombatSkillPrograms(),
-      projectileCallbackPrograms: new ProjectileCallbackPrograms(),
     });
   expect(() => restoreRandomGraph(43)).toThrow('random configuration does not match');
   expect(restoreRandomGraph(42).stateGraph.environment!.random).toEqual(randomState);
@@ -524,8 +505,6 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
     }),
   });
   const skillPrograms = new CombatSkillPrograms();
-  const operationPrograms = new CombatOperationPrograms();
-  const childSkillPrograms = new AbilityEntityChildSkillPrograms();
   const equipmentContributions = [
     {
       source: { kind: 'weaponTrait' as const, slug: 'fixture-weapon', traitKey: 'damage-count' },
@@ -596,8 +575,6 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
     resources,
     enemy,
     operators: [operatorProgram],
-    abilityEntityChildSkillPrograms: childSkillPrograms,
-    combatOperationPrograms: operationPrograms,
     combatSkillPrograms: skillPrograms,
     timeDilation: { config: {} },
   });
@@ -640,15 +617,13 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
       enemy,
       operators: [operatorProgram],
       environment: environmentInput,
-      abilityEntityChildSkillPrograms: childSkillPrograms,
-      combatOperationPrograms: operationPrograms,
+      fixedPrograms: { ...original.fixedPrograms, projectileCallbacks: projectileCallbackPrograms },
       combatSkillPrograms: skillPrograms,
-      projectileCallbackPrograms,
-      timeDilation: { config: {}, programs: original.timeDilation!.programs },
+      timeDilation: { config: {} },
     });
   const originalBeforeRejectedCandidate = structuredClone(original.stateGraph);
-  expect(() => restoreBranch(structuredClone(saved), new ProjectileCallbackPrograms())).toThrow(
-    'missing projectile callback program',
+  expect(() => restoreBranch(structuredClone(saved), new CallbackSkillPrograms())).toThrow(
+    'missing callback skill program',
   );
   expect(original.stateGraph).toEqual(originalBeforeRejectedCandidate);
 

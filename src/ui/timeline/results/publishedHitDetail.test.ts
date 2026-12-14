@@ -1,17 +1,8 @@
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
-import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
+import { projectTimelineHitReceipts } from './timelineHitEffects';
 import { projectPublishedHitDetail } from './publishedHitDetail';
-import {
-  CombatReceiptCollector,
-  type CombatReceiptEntry,
-} from '../../../core/combat/receipt/combatReceipt';
-
-function historyOf(entries: readonly CombatReceiptEntry[]) {
-  const receipt = new CombatReceiptCollector();
-  for (const { sequence: _sequence, ...entry } of entries) receipt.record(entry);
-  return receipt.history.snapshot();
-}
+import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 
 it('resolves receipts through stable cast identity, independently of edited track position', () => {
   const scenario = createEmptyScenario('test', 'test');
@@ -34,16 +25,19 @@ it('resolves receipts through stable cast identity, independently of edited trac
     frame: 1,
     time: 1 / 30,
     event: 'DamageApplied',
-    data: { castId: 'cast', hitId: 'hit', value: 100 },
+    sourceId: 'source',
+    targetId: 'enemy',
+    data: {
+      castId: 'cast',
+      hitId: 'hit',
+      value: 100,
+      actualDamage: 100,
+      damageType: 'physical',
+      isCritical: false,
+    },
   };
-  const published: PublishedScenarioSimulation = {
-    scenario,
-    // Only hit projection fields are needed by this fixture.
-    run: {
-      receiptHistory: historyOf([entry]),
-    } as unknown as PublishedScenarioSimulation['run'],
-  };
-  const detail = projectPublishedHitDetail(published, { castId: 'cast', hitId: 'hit' });
+  const hits = projectTimelineHitReceipts([entry]);
+  const detail = projectPublishedHitDetail(scenario, hits, { castId: 'cast', hitId: 'hit' });
   expect(detail?.track).toBe(scenario.tracks[2]);
   expect(detail?.entries).toEqual([entry]);
   const laterEntry = {
@@ -53,22 +47,26 @@ it('resolves receipts through stable cast identity, independently of edited trac
     time: 2 / 30,
     data: { ...entry.data, value: 200 },
   };
-  const repeated = {
-    ...published,
-    run: { ...published.run, receiptHistory: historyOf([entry, laterEntry]) },
-  };
+  const repeated = projectTimelineHitReceipts([entry, laterEntry]);
   expect(
-    projectPublishedHitDetail(repeated, { castId: 'cast', hitId: 'hit', executionFrame: 2 })
-      ?.entries,
+    projectPublishedHitDetail(scenario, repeated, {
+      castId: 'cast',
+      hitId: 'hit',
+      executionFrame: 2,
+    })?.entries,
   ).toEqual([laterEntry]);
   expect(
-    projectPublishedHitDetail(repeated, { castId: 'cast', hitId: 'hit', executionFrame: 3 })
-      ?.entries,
+    projectPublishedHitDetail(scenario, repeated, {
+      castId: 'cast',
+      hitId: 'hit',
+      executionFrame: 3,
+    })?.entries,
   ).toEqual([]);
-  expect(projectPublishedHitDetail(published, { castId: 'new-cast', hitId: 'hit' })).toBeNull();
-  expect(projectPublishedHitDetail(null, { castId: 'cast', hitId: 'hit' })).toBeNull();
-  expect(projectPublishedHitDetail(published, null)).toBeNull();
   expect(
-    projectPublishedHitDetail(published, { castId: 'cast', hitId: 'different-hit' })?.entries,
+    projectPublishedHitDetail(scenario, hits, { castId: 'new-cast', hitId: 'hit' }),
+  ).toBeNull();
+  expect(projectPublishedHitDetail(scenario, hits, null)).toBeNull();
+  expect(
+    projectPublishedHitDetail(scenario, hits, { castId: 'cast', hitId: 'different-hit' })?.entries,
   ).toEqual([]);
 });

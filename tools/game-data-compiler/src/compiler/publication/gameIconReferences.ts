@@ -1,13 +1,17 @@
-import { imagePathForExport } from './imageResources.ts';
-const GAME_PUBLIC_PREFIXES = [
-  '/icons/',
-  '/operators/',
-  '/weapons/',
-  '/equipment/',
-  '/consumables/',
-  '/enemies/',
-  '/contingency_contract/',
-] as const;
+import type { ImageRef } from '../../../../../packages/game-data-contract/src/primitives.ts';
+import { GAME_IMAGE_DIRECTORIES } from '../../../../../src/core/game-data/imageCatalog.ts';
+
+/** 当前导出布局；仅生成与资源闭包工具使用，浏览器查询生成目录。 */
+function imagePathForExport(ref: ImageRef): string {
+  if (!/^endaxis:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(ref))
+    throw new Error(`Unknown image resource: ${ref}`);
+  let relative = ref.slice('endaxis:'.length);
+  relative = relative.replace(
+    /^(operators\/[^/]+\/)(battle|combo|ultimate|talent)_(\d+)$/,
+    '$1$2 $3',
+  );
+  return '/' + relative + '.webp';
+}
 
 /** 提取 WebP 字面量及干员定义的图标名称；供导出和候选资源校验共用。 */
 export function readGameIconReferences(source: string): readonly string[] {
@@ -30,11 +34,8 @@ export function readGameIconReferences(source: string): readonly string[] {
   }
   for (const match of source.matchAll(/['"](endaxis:[a-zA-Z0-9_/-]+)['"]/g))
     references.add(imagePathForExport(match[1]!));
-  for (const prefix of GAME_PUBLIC_PREFIXES) {
-    const expression = new RegExp(
-      `(['"])(` + `${prefix.replaceAll('/', '\\/')}[^'"]*?\\.webp)\\1`,
-      'gu',
-    );
+  for (const directory of GAME_IMAGE_DIRECTORIES) {
+    const expression = new RegExp(`(['"])(` + `/${directory}/[^'"]*?\\.webp)\\1`, 'gu');
     for (const match of source.matchAll(expression)) {
       const publicPath = match[2]!;
       if (!publicPath.includes('${')) references.add(publicPath);

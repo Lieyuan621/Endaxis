@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { CombatReceiptCollector } from '../../../core/combat/receipt/combatReceipt';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
@@ -65,20 +66,13 @@ it('uses exact Buff instance icons at the hit boundary and reuses them for consu
 
 it('uses published operator, skill and weapon identities, including the timeline weapon Buff precedence', () => {
   const scenario = createEmptyScenario('test', 'test');
-  scenario.tracks[0] = {
-    id: 'track',
+  scenario.tracks[0] = createTestTrack('track', 'arcane', {
     operator: {
-      operatorSlug: 'arcane',
       level: 1,
       promoted: false,
-      potential: 0,
       trustLevel: 0,
       skillLevels: { basicAttack: 1, battleSkill: 1, comboSkill: 1, ultimate: 1 },
-      talentStates: {},
     },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
     skillCasts: [
       {
         id: 'cast',
@@ -90,7 +84,7 @@ it('uses published operator, skill and weapon identities, including the timeline
         placement: { startFrame: 0 },
       },
     ],
-  };
+  });
   const operators = capturePublishedOperatorMetadata(scenario, { getOperator: () => arcane }, [
     { operatorId: 'track', attributes: { strength: 0, agility: 0, intellect: 10, will: 20 } },
   ]);

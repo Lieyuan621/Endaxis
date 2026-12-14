@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
@@ -8,20 +9,7 @@ it('实体结束后其被动施加的独立 Buff 仍能从切面恢复并执行�
   const operator = gameDataRepository.getOperator('perlica')!;
   const scenario = createEmptyScenario('ended-entity', 'ended-entity');
   scenario.battle.durationFrames = 90;
-  scenario.tracks[0] = {
-    id: 'operator',
-    operator: {
-      operatorSlug: operator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('operator', operator.slug, {
     skillCasts: [
       {
         id: 'spawn',
@@ -83,7 +71,7 @@ it('实体结束后其被动施加的独立 Buff 仍能从切面恢复并执行�
         }),
       },
     ],
-  };
+  });
   const repository = {
     ...gameDataRepository,
     getOperator: (slug: string) =>

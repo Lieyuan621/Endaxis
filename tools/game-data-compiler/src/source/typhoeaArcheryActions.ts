@@ -2,6 +2,7 @@ import { parseBuffFindSettingsSource, type BuffFindSettingsSource } from './buff
 import {
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -38,15 +39,9 @@ export function parseTyphoeaArcheryTargetSelectionActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): TyphoeaArcheryTargetSelectionActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'markBuff',
       'targetNum',
       'fullScreen',
@@ -54,7 +49,7 @@ export function parseTyphoeaArcheryTargetSelectionActionSource(
       'lockRegionRatio',
       'maxLockDistanceFromCamera',
       'smartPrioritySelect',
-    ]),
+    ],
     path,
   );
   requireBoolean(action.isEnable, `${path}.isEnable`);

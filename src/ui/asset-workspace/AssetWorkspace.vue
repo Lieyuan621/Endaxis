@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { createUuid } from '../../platform/uuid';
 import { structuredFieldContextKey } from '../field-editor/structuredFieldContext';
-import { editorPanelWidth } from '../action-graph/editorPanelGeometry';
+import { useEditorPanelResize } from '../editor/useEditorPanelResize';
+import { createInteractionSession } from '../interaction/interactionSession';
+import { usePointerDrag } from '../interaction/usePointerDrag';
 import { ownedActionResourceNavigationKey } from '../field-editor/ownedResourceNavigation';
 import { ownedActionResourceLink } from './ownedActionResourceNavigation';
-import { computed, provide, markRaw, onBeforeUnmount, reactive, ref, toRaw, type Raw } from 'vue';
+import { computed, provide, markRaw, reactive, ref, toRaw, type Raw } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaCloseButton, EaInput } from '@/design-system';
 import { ElConfigProvider } from 'element-plus';
@@ -103,8 +106,8 @@ const browserVisible = ref(false);
 const browserElement = ref<HTMLElement>();
 const browserHeight = ref<number>();
 const browserResizing = ref(false);
-let browserResize:
-  { pointerId: number; y: number; height: number; previous: number | undefined } | undefined;
+const panelSession = createInteractionSession();
+const browserDrag = usePointerDrag('asset-browser', panelSession);
 function setBrowserHeight(height: number) {
   const maximum = Math.max(120, (workspaceElement.value?.clientHeight ?? window.innerHeight) - 150);
   browserHeight.value = Math.max(Math.min(180, maximum), Math.min(maximum, height));
@@ -112,26 +115,16 @@ function setBrowserHeight(height: number) {
 function startBrowserResize(event: PointerEvent) {
   if (event.button !== 0 || !browserElement.value) return;
   event.preventDefault();
-  browserResize = {
-    pointerId: event.pointerId,
-    y: event.clientY,
-    height: browserElement.value.clientHeight,
-    previous: browserHeight.value,
-  };
-  browserResizing.value = true;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-}
-function moveBrowserResize(event: PointerEvent) {
-  if (browserResize?.pointerId !== event.pointerId) return;
-  setBrowserHeight(browserResize.height + browserResize.y - event.clientY);
-}
-function endBrowserResize(event: PointerEvent) {
-  if (browserResize?.pointerId !== event.pointerId) return;
-  if (event.type === 'pointercancel') browserHeight.value = browserResize.previous;
-  browserResize = undefined;
-  browserResizing.value = false;
-  const target = event.currentTarget as HTMLElement;
-  if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+  const height = browserElement.value.clientHeight;
+  const previous = browserHeight.value;
+  const move = (next: PointerEvent) => setBrowserHeight(height + event.clientY - next.clientY);
+  if (
+    browserDrag.begin(event, move, release => {
+      if (!release) browserHeight.value = previous;
+      browserResizing.value = false;
+    })
+  )
+    browserResizing.value = true;
 }
 function resizeBrowserByKey(event: KeyboardEvent) {
   if (!['ArrowUp', 'ArrowDown', 'Home'].includes(event.key)) return;
@@ -168,39 +161,11 @@ const family = computed(() =>
   graphOpen.value ? 'graph' : draft.value.edit.kind === 'operator' ? 'operator' : 'data',
 );
 const layout = computed(() => layouts[family.value]);
-const resizingPanel = ref<'left' | 'right' | null>(null);
-let stopResize: (() => void) | undefined;
-function resizePanel(side: 'left' | 'right', event: PointerEvent) {
-  if (event.button !== 0) return;
-  event.preventDefault();
-  stopResize?.();
-  resizingPanel.value = side;
-  const startX = event.clientX,
-    startWidth = layout.value[side],
-    target = layout.value;
-  const move = (next: PointerEvent) => {
-    const width = workspaceElement.value?.clientWidth ?? 1200;
-    const other =
-      side === 'left' ? (target.rightOpen ? target.right : 0) : target.leftOpen ? target.left : 0;
-    target[side] = editorPanelWidth(
-      startWidth + (next.clientX - startX) * (side === 'left' ? 1 : -1),
-      width,
-      other,
-    );
-  };
-  const end = () => {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', end);
-    window.removeEventListener('pointercancel', end);
-    stopResize = undefined;
-    resizingPanel.value = null;
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', end);
-  window.addEventListener('pointercancel', end);
-  stopResize = end;
-}
-onBeforeUnmount(() => stopResize?.());
+const { resizingPanel, resizePanel, setPanelWidth } = useEditorPanelResize(
+  workspaceElement,
+  () => layout.value,
+  panelSession,
+);
 function resetLayout() {
   Object.assign(
     layout.value,
@@ -587,7 +552,7 @@ async function customize() {
   if (!canLeaveGraphFields()) return;
   if (!canCustomize.value) return;
   const source = active.value.session.source;
-  const id = `project:${source.edit.kind}:${crypto.randomUUID()}`;
+  const id = `project:${source.edit.kind}:${createUuid()}`;
   const key = `${source.edit.kind}:${id}`;
   documents.value.push({
     ...active.value,
@@ -886,8 +851,8 @@ browserVisible.value = true;
             :aria-label="tr('workspace.toolsWidth')"
             tabindex="0"
             @pointerdown="resizePanel('left', $event)"
-            @keydown.left.prevent="layout.left = Math.max(160, layout.left - 10)"
-            @keydown.right.prevent="layout.left = Math.min(360, layout.left + 10)"
+            @keydown.left.stop.prevent="setPanelWidth('left', layout.left - 10)"
+            @keydown.right.stop.prevent="setPanelWidth('left', layout.left + 10)"
           />
           <section
             :ref="value => (skillGraphEditor.editorRoot = value as HTMLElement)"
@@ -932,8 +897,8 @@ browserVisible.value = true;
             :aria-label="tr('workspace.inspectorWidth')"
             tabindex="0"
             @pointerdown="resizePanel('right', $event)"
-            @keydown.left.prevent="layout.right = Math.min(360, layout.right + 10)"
-            @keydown.right.prevent="layout.right = Math.max(160, layout.right - 10)"
+            @keydown.left.stop.prevent="setPanelWidth('right', layout.right + 10)"
+            @keydown.right.stop.prevent="setPanelWidth('right', layout.right - 10)"
           />
           <aside v-show="layout.rightOpen && !focused" class="ap-inspector">
             <div class="ap-section-heading">{{ tr('inspector') }}</div>
@@ -1015,10 +980,6 @@ browserVisible.value = true;
             aria-orientation="horizontal"
             :aria-label="tr('browser.resize')"
             @pointerdown="startBrowserResize"
-            @pointermove="moveBrowserResize"
-            @pointerup="endBrowserResize"
-            @pointercancel="endBrowserResize"
-            @lostpointercapture="endBrowserResize"
             @keydown="resizeBrowserByKey"
             @dblclick="browserHeight = undefined"
           />

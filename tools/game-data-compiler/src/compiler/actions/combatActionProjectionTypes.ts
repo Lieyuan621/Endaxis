@@ -2,6 +2,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 import type { ActionGraphReference } from '../../../../../packages/game-data-contract/src/actionGraph.ts';
 import type {
   NativeSkillType,
+  ProjectileCallbackEvent,
   SkillCastResourceDefinition,
 } from '../../../../../packages/game-data-contract/src/index.ts';
 import type { AbilityEntityTargetQuery } from '../../../../../packages/game-data-contract/src/skills.ts';
@@ -289,7 +290,7 @@ export type CompiledBuffStepSource =
   | (Step<'repeatEachTick'> & { readonly body: CompiledBuffSequenceSource })
   | (Step<'launchProjectile'> & {
       readonly callbacks: readonly {
-        readonly event: 'launch' | 'hit' | 'block' | 'reach' | 'finish';
+        readonly event: ProjectileCallbackEvent;
         readonly skill:
           | { readonly $skill: string }
           | {

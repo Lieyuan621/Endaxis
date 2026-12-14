@@ -106,8 +106,8 @@ export class PlayerDamageContext {
   #value = 0;
   #pendingCalculationScale = 1;
   #hasCalculationResult = false;
-  readonly #instantModifiedSides = new Set<DamageModifierSide>();
-  #beforeCalculationInstantSnapshots: Partial<PlayerDamageAttributeSnapshots> = {};
+  #instantModifiedSides?: Set<DamageModifierSide>;
+  #beforeCalculationInstantSnapshots?: Partial<PlayerDamageAttributeSnapshots>;
   #snapshots?: PlayerDamageAttributeSnapshots;
 
   constructor(input: PlayerDamageContextInput) {
@@ -163,7 +163,7 @@ export class PlayerDamageContext {
     if (this.#ports === undefined)
       throw new Error('raw damage does not accept attribute processors');
     this.#ports.addInstantAttributeModifier(side, request);
-    this.#instantModifiedSides.add(side);
+    (this.#instantModifiedSides ??= new Set()).add(side);
   }
 
   applyModifiers(timing: DamageProcessTiming): void {
@@ -174,7 +174,9 @@ export class PlayerDamageContext {
       ports.applyModifiers(timing, 'attacker', this);
       ports.applyModifiers(timing, 'defender', this);
       const captured = ports.captureAttributeSnapshots();
-      if (timing === 'beforeCalculation') {
+      if (!this.#instantModifiedSides) {
+        this.#snapshots = captured;
+      } else if (timing === 'beforeCalculation') {
         this.#beforeCalculationInstantSnapshots = {
           ...(this.#instantModifiedSides.has('attacker') ? { attacker: captured.attacker } : {}),
           ...(this.#instantModifiedSides.has('defender') ? { defender: captured.defender } : {}),
@@ -184,15 +186,15 @@ export class PlayerDamageContext {
         // 原生在每个处理阶段重采样后立即清理 Instant 修正。最终公式仍须使用
         // BeforeCalculation 为被修改一侧冻结的包内副本；另一侧继续接收后阶段快照。
         this.#snapshots = {
-          attacker: this.#beforeCalculationInstantSnapshots.attacker ?? captured.attacker,
-          defender: this.#beforeCalculationInstantSnapshots.defender ?? captured.defender,
+          attacker: this.#beforeCalculationInstantSnapshots?.attacker ?? captured.attacker,
+          defender: this.#beforeCalculationInstantSnapshots?.defender ?? captured.defender,
         };
-        this.#beforeCalculationInstantSnapshots = {};
-        this.#instantModifiedSides.clear();
+        this.#beforeCalculationInstantSnapshots = undefined;
+        this.#instantModifiedSides = undefined;
       }
     } catch (error) {
-      this.#beforeCalculationInstantSnapshots = {};
-      this.#instantModifiedSides.clear();
+      this.#beforeCalculationInstantSnapshots = undefined;
+      this.#instantModifiedSides = undefined;
       throw error;
     } finally {
       ports.clearInstantAttributeModifiers('attacker');
@@ -201,11 +203,11 @@ export class PlayerDamageContext {
   }
 
   dispose(): void {
-    if (this.#instantModifiedSides.size === 0) return;
+    if (!this.#instantModifiedSides) return;
     this.#ports?.clearInstantAttributeModifiers('attacker');
     this.#ports?.clearInstantAttributeModifiers('defender');
-    this.#beforeCalculationInstantSnapshots = {};
-    this.#instantModifiedSides.clear();
+    this.#beforeCalculationInstantSnapshots = undefined;
+    this.#instantModifiedSides = undefined;
   }
 
   setCalculationResult(value: number): void {

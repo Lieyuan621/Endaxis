@@ -50,13 +50,13 @@ const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
  * 干员只负责暴露“使用了哪些公共 ID”；重复 ID 必须得到完全一致的定义，不能靠导入顺序覆盖。
  */
 export async function generateCommonBuffDefinitions(args: Arguments) {
+  const sources = new OperatorPlanningSources(args);
   const externalUsage =
-    args.optimization !== 'off' ? await compileEntityValueConsumers(args) : undefined;
+    args.optimization !== 'off' ? await compileEntityValueConsumers(args, sources) : undefined;
   const usage = externalUsage
     ? createGraphSharedEntityValueUsageCollector(externalUsage.commonAbilityEntityDefinitions)
     : undefined;
   if (externalUsage) usage!.addUsage(externalUsage);
-  const sources = new OperatorPlanningSources(args);
   const manifest = requireRecord(sources.readJson(args.manifest), args.manifest);
   const slugs = requireArray(manifest.operators, `${args.manifest}.operators`).map((value, index) =>
     requireNonEmptyString(
@@ -134,10 +134,8 @@ export function collectSystemBuffDefinitions(
     }),
     new Map(systemRootDeclarations.map(item => [item.buffId, item.owner] as const)),
     new Set(),
-    new GameplayTagRegistry(
-      sources?.gameplayTags(args.gameplayTagCatalog) ??
-        readGameplayTagPaths(args.gameplayTagCatalog),
-    ),
+    sources?.gameplayTagRegistry(args.gameplayTagCatalog) ??
+      new GameplayTagRegistry(readGameplayTagPaths(args.gameplayTagCatalog)),
     new Map(systemRootDeclarations.map(item => [item.buffId, item.source] as const)),
     new Set(),
     new Map(),

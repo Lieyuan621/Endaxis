@@ -2,7 +2,11 @@
  * Ability 订阅与同步分发算法。状态由每次调用传入，宿主端口仅在这次调用中使用。
  * 各阶段分别取得遍历副本：本阶段新注册者等下次事件，尚未进入的阶段能看到新增注册。
  */
-import type { AbilityEventPhase, AbilityEventState } from '../state/foundationState';
+import type {
+  AbilityEventPhase,
+  AbilityEventState,
+  AbilityEventSubscription,
+} from '../state/foundationState';
 
 export function registerAbilityEvent<Event extends PropertyKey>(
   state: AbilityEventState<Event>,
@@ -15,11 +19,17 @@ export function registerAbilityEvent<Event extends PropertyKey>(
     throw new TypeError('ability event action priority must be an integer');
   const id = state.nextRegistrationId++;
   const registry = state.phases[phase];
-  const entries = registry.get(event) ?? [];
-  entries.push({ id, handlerId, priority });
-  if (phase === 'action')
-    entries.sort((left, right) => right.priority - left.priority || left.id - right.id);
-  registry.set(event, entries);
+  const entries = registry.get(event);
+  const entry = { id, handlerId, priority };
+  if (!entries?.length) registry.set(event, [entry]);
+  else if (phase === 'action' && entries[entries.length - 1]!.priority < priority) {
+    // 插在第一个低优先级订阅之前，同级仍按注册顺序执行。
+    entries.splice(
+      entries.findIndex(item => item.priority < priority),
+      0,
+      entry,
+    );
+  } else entries.push(entry);
   return id;
 }
 
@@ -39,30 +49,39 @@ export function unregisterAbilityEvent<Event extends PropertyKey>(
   if (entries.length === 0) registry.delete(event);
 }
 
-export interface AbilityEventExecutionHost {
-  /** 阶段开始时解析处理程序。即使随后注销，本阶段已选中的程序仍须执行。 */
-  resolveHandler(handlerId: number): () => void;
-  /** 原有 AbilitySystem 提供的即时技能监听者，位于已注册 skill 监听之后。 */
-  dispatchSkills?(): void;
-  /** 原有即时连携监听者，位于已注册 combo 监听之后。 */
-  dispatchCombo?(): void;
+type ResolveHandler<T> = (id: number) => (context: T) => void;
+type Listener<T> = { onAbilityEvent(context: T): void };
+
+function dispatchPhase<T>(
+  entries: readonly AbilityEventSubscription[] | undefined,
+  resolve: ResolveHandler<T>,
+  context: T,
+): void {
+  if (!entries?.length) return;
+  if (entries.length === 1) return resolve(entries[0]!.handlerId)(context);
+  // 当前阶段的所有函数须先解析完，避免回调注销同阶段的后续订阅。
+  const handlers = entries.map(entry => resolve(entry.handlerId));
+  for (const handle of handlers) handle(context);
 }
 
-export function dispatchAbilityEvent<Event extends PropertyKey>(
+export function dispatchAbilityEvent<
+  Event extends PropertyKey,
+  T extends { readonly event: Event },
+>(
   state: AbilityEventState<Event>,
-  event: Event,
-  host: AbilityEventExecutionHost,
+  context: T,
+  resolve: ResolveHandler<T>,
+  skillListeners?: readonly Listener<T>[],
+  comboListener?: Listener<T>,
 ): void {
-  const dispatchPhase = (phase: AbilityEventPhase) => {
-    const entries = state.phases[phase].get(event);
-    if (!entries?.length) return;
-    const handlers = entries.map(entry => host.resolveHandler(entry.handlerId));
-    for (const handle of handlers) handle();
-  };
-  dispatchPhase('callback');
-  dispatchPhase('action');
-  dispatchPhase('skill');
-  host.dispatchSkills?.();
-  dispatchPhase('combo');
-  host.dispatchCombo?.();
+  const { event } = context;
+  const { phases } = state;
+  dispatchPhase(phases.callback.get(event), resolve, context);
+  dispatchPhase(phases.action.get(event), resolve, context);
+  dispatchPhase(phases.skill.get(event), resolve, context);
+  if (skillListeners?.length) {
+    for (const listener of skillListeners.slice()) listener.onAbilityEvent(context);
+  }
+  dispatchPhase(phases.combo.get(event), resolve, context);
+  comboListener?.onAbilityEvent(context);
 }

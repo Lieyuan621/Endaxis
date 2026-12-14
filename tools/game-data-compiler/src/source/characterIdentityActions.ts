@@ -1,5 +1,5 @@
 import {
-  requireExactFields,
+  requireActionRecord,
   requireNonEmptyString,
   requireRecord,
   requireInteger,
@@ -46,17 +46,9 @@ export function parseSquadSlotActionSource(
 ): SquadSlotActionSource {
   const action = requireRecord(value, path);
   const store = kind === 'storeCharacterTypeBySquadSlot';
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'slotIndex',
-      ...(store ? ['storeKey', 'defaultValue'] : ['targetGroupKey']),
-    ]),
+    ['slotIndex', ...(store ? ['storeKey', 'defaultValue'] : ['targetGroupKey'])],
     path,
   );
   const slotIndex = parseIntegerScalarSource(action.slotIndex, `${path}.slotIndex`);
@@ -79,20 +71,7 @@ export function parseCharacterIdentityReadActionSource(
   path: string,
   kind: CharacterIdentityReadActionSource['kind'] = 'characterTypeIdRead',
 ): CharacterIdentityReadActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'target',
-      'storeKey',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['target', 'storeKey'], path);
   return {
     kind,
     target: parseTargetReferenceSource(action.target, `${path}.target`),

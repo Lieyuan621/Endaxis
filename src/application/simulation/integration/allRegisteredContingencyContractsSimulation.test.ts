@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { projectEnemyHealthCurveFromReceipt } from '../../../core/projection/enemyHealthCurves';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { describe, expect, it } from 'vitest';
@@ -38,20 +39,7 @@ function createContractSkillScenario(
 ) {
   const scenario = createEmptyScenario('contract-effects', 'contract-effects');
   scenario.battle.resourceRules = { maxSp: 1000, initialSp: 1000, spRecoveryPerSecond: 0 };
-  scenario.tracks[0] = {
-    id: 'echo:operator',
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('echo:operator', 'perlica', {
     skillCasts: frames.map((startFrame, i) => ({
       id: `echo:${i}`,
       source: {
@@ -64,7 +52,7 @@ function createContractSkillScenario(
       },
       placement: { startFrame },
     })),
-  };
+  });
   scenario.mechanics.selections = [
     {
       id: 'echo',
@@ -227,22 +215,7 @@ describe('危机合约生效词条的开局装配', () => {
       enabled: true,
       parameters: {},
     }));
-    scenario.tracks[0] = {
-      id: 'track:si',
-      operator: {
-        operatorSlug: slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:si', slug);
     // 真实模拟中首发挂锁不误报，第二次释放提示，但仍执行。
     scenario.mechanics.selections = [
       {
@@ -282,19 +255,7 @@ describe('危机合约生效词条的开局装配', () => {
     const scenario = createEmptyScenario('preview-contracts', 'preview');
     firstScenarioEnemy(scenario).enemy.editable.hp = 1000000;
     for (let index = 0; index < 2; index++) {
-      scenario.tracks[index] = {
-        id: `track:${index}`,
-        operator: {
-          operatorSlug: 'perlica',
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+      scenario.tracks[index] = createTestTrack(`track:${index}`, 'perlica', {
         initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
         skillCasts: [
           {
@@ -329,7 +290,7 @@ describe('危机合约生效词条的开局装配', () => {
               ]
             : []),
         ],
-      };
+      });
     }
     scenario.mechanics.selections = [113502, 110302, 110703, 110901].map(id => ({
       id: `preview:${id}`,
@@ -445,20 +406,7 @@ describe('危机合约生效词条的开局装配', () => {
         parameters: {},
       },
     ];
-    scenario.tracks[0] = {
-      id: 'track:perlica',
-      operator: {
-        operatorSlug: 'perlica',
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    scenario.tracks[0] = createTestTrack('track:perlica', 'perlica', {
       skillCasts: [
         {
           id: 'battle',
@@ -470,7 +418,7 @@ describe('危机合约生效词条的开局装配', () => {
           placement: { startFrame: 0 },
         },
       ],
-    };
+    });
     const service = new ScenarioSimulationService({
       index: gameDataRepository,
       resources,
@@ -501,22 +449,12 @@ describe('危机合约生效词条的开局装配', () => {
         '危机合约横向装配门禁',
       );
       firstScenarioEnemy(scenario).enemy.editable.hp = 1_000_000_000;
-      scenario.tracks[0] = {
-        id: `track:${operator.slug}`,
+      scenario.tracks[0] = createTestTrack(`track:${operator.slug}`, operator.slug, {
         operator: {
-          operatorSlug: operator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
           talentStates: Object.fromEntries(operator.talents.map((_, index) => [index, 0])),
         },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
         initialState: { ultimateEnergy: 1000, maxUltimateEnergyOverride: 1000 },
-        skillCasts: [],
-      };
+      });
       scenario.mechanics.selections.push({
         id: `selection:${tag.tagId}`,
         mechanicId: contingencyContractMechanicId(tag.tagId),

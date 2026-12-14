@@ -9,10 +9,8 @@ import type { CombatStepParameters } from '../../../../packages/game-data-contra
 import type { RuntimeTargetGroup, RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { NativeSkillType, PlayerSkillInput } from '../../game-data/operatorDefinition';
 import {
-  createCombatOperationHostState,
   type ActionSequenceHostState,
   type ActionSequenceState,
-  type CombatOperationHostState,
   type TimelineRuntimeState,
 } from './actionState';
 import type { PeriodicTimerState } from './environmentState';
@@ -20,9 +18,6 @@ import type {
   AbilityEventSubscriptionReference,
   ActionBlackboardState,
   ActionValueCalculation,
-  AppliedDamageModifier,
-  ArtsIntensityFactor,
-  AttackReceiptSnapshot,
   BuffReference,
   CombatObjectRef,
   CombatSkillCastInfo,
@@ -30,19 +25,6 @@ import type {
   SkillCastEventData,
   SkillCastStartPreparation,
 } from './foundationState';
-
-export interface DamageCalculationSnapshot {
-  readonly attackModifiers?: readonly AppliedDamageModifier[];
-  readonly attackDetail?: AttackReceiptSnapshot;
-  readonly attack: number;
-  readonly attackScale: number;
-  readonly attackScaleSourceKey?: string;
-  readonly attackScaleCalculation?: ActionValueCalculation;
-  readonly skillSettingFactor?: ArtsIntensityFactor;
-  readonly baseValue: number;
-}
-
-export type DamageCalculationSnapshotState = Map<number, DamageCalculationSnapshot>;
 
 /** 当前释放已经建立的命名目标组。 */
 export interface RuntimeTargetContextState {
@@ -216,7 +198,6 @@ export interface AbilitySystemState {
   readonly activePlayerActionModeByLayer: Map<string, string>;
   /** 原生 enabledModes 保留空层；重建映射时仍按层首次登记顺序遍历。 */
   readonly playerActionModeLayerOrder: string[];
-  readonly registeredOperableBoundaryCastIds: Set<string>;
   readonly buffBasicAttackMappings: Map<number, RegisteredBasicAttackMapping>;
   nextBasicAttackMappingId: number;
   modeMappingRevision: number;
@@ -247,7 +228,6 @@ export function createAbilitySystemState(): AbilitySystemState {
     skillSlotGroups: new Map(),
     activePlayerActionModeByLayer: new Map(),
     playerActionModeLayerOrder: [],
-    registeredOperableBoundaryCastIds: new Set(),
     buffBasicAttackMappings: new Map(),
     nextBasicAttackMappingId: 0,
     modeMappingRevision: 0,
@@ -365,12 +345,10 @@ export interface SkillRuntimeState<Execution = ActionSequenceState> {
   readonly execution: SkillExecutionState;
   readonly blackboard: ActionBlackboardState;
   readonly initialBlackboard: Readonly<Record<string, ActionBlackboardValue>>;
-  /** 重置技能黑板时一同恢复的来源记录，不参与数值结算。 */
-  readonly initialBlackboardCalculations?: Readonly<Record<string, ActionValueCalculation>>;
+  /** 只保留调用方带入的数值来源。null 表示有同名覆盖值，但没有计算记录。 */
+  readonly inheritedCalculations?: ReadonlyMap<string, ActionValueCalculation | null>;
   readonly cooldown: SkillCooldownState;
   readonly sequenceHost: ActionSequenceHostState;
-  readonly damageSnapshots: DamageCalculationSnapshotState;
-  readonly operations: CombatOperationHostState;
   timeline: TimelineRuntimeState<Execution> | null;
 }
 
@@ -392,7 +370,6 @@ export interface AbilityEntityChildSkillState {
 /** 一条常驻连携条件的数据。 */
 export interface ComboSkillConditionState {
   readonly blackboard: ActionBlackboardState;
-  readonly operations: CombatOperationHostState;
 }
 
 export interface EquipmentEventHandlerState {
@@ -426,7 +403,6 @@ export interface OperatorInitializationState {
   readonly key: string;
   readonly equipmentContributionIndex?: number;
   readonly blackboard: ActionBlackboardState;
-  readonly operations: CombatOperationHostState;
   readonly enableSequence: ActionSequenceState | null;
   readonly initializationSequence: ActionSequenceState;
   initializationExecuted: boolean;
@@ -450,19 +426,16 @@ export function createOperatorUpgradeEventState(): OperatorUpgradeEventState {
 export interface PassiveAbilityEventState {
   readonly host: AbilityEventHostState;
   readonly blackboard: ActionBlackboardState;
-  readonly operations: CombatOperationHostState;
   enableSequence: ActionSequenceState | null;
   readonly responses: ActionSequenceState[];
 }
 
 export function createPassiveAbilityEventState(
   blackboard: ActionBlackboardState,
-  operations: CombatOperationHostState = createCombatOperationHostState(),
 ): PassiveAbilityEventState {
   return {
     host: createAbilityEventHostState(),
     blackboard,
-    operations,
     enableSequence: null,
     responses: [],
   };

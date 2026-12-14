@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { describe, expect, it, vi } from 'vitest';
 import type { ActionGraphNode } from '../../../../packages/game-data-contract/src/actionGraph';
@@ -52,18 +53,11 @@ it('别礼正式战技条件：潜能、主控、重击缺一不可，连续命�
   ).compileEntry(reference, 'damage-condition');
   for (const potential of [0, 1])
     for (const controlled of [false, true]) {
-      const operations = new ActionBlackboardOperationExecutor(
-        new EventContextConditionExecutor({
-          execute: () => {
-            throw new Error('条件不应执行外部操作');
-          },
-          evaluate(check) {
-            if (check.kind !== 'checkMainCharacter')
-              throw new Error(`unexpected condition ${check.kind}`);
-            return controlled;
-          },
-        }),
-      );
+      const operations = testCombatOperations({
+        blackboard: new ActionBlackboardOperationExecutor(),
+        events: new EventContextConditionExecutor(),
+        control: { evaluate: () => controlled },
+      });
       const create = (state?: ActionSequenceState) =>
         createDamageModifierCondition(
           sequence,
@@ -230,17 +224,10 @@ function fixture(
       : { kind: 'operator' as const, operatorId: id },
   );
   const createCondition = vi.fn((buff: NonNullable<ReturnType<typeof owner.add>>) => {
-    const delegate = {
-      execute: () => {
-        throw Error('unexpected operation');
-      },
-      evaluate: () => {
-        throw Error('unexpected condition');
-      },
-    };
-    const operations = new ActionBlackboardOperationExecutor(
-      new EventContextConditionExecutor(delegate),
-    );
+    const operations = testCombatOperations({
+      blackboard: new ActionBlackboardOperationExecutor(),
+      events: new EventContextConditionExecutor(),
+    });
     const runtime = new CombatActionSequenceRuntime(
       {
         execute: (step, context) => {
@@ -334,10 +321,13 @@ describe('Buff 同步伤害条件程序', () => {
   it('导电回执的物理和超域范围随当前实例黑板开关变化', () => {
     const board = new ActionBlackboard();
     const runtime = new CombatActionSequenceRuntime(
-      new EventContextConditionExecutor({
-        execute: () => true,
-        evaluate: () => false,
-      }),
+      testCombatOperations(
+        { events: new EventContextConditionExecutor() },
+        {
+          execute: () => true,
+          evaluate: () => false,
+        },
+      ),
       { blackboard: board },
     );
     const graph = createActionGraphCompilation(
@@ -421,12 +411,15 @@ describe('Buff 同步伤害条件程序', () => {
         'type-summary',
       );
     const runtime = new CombatActionSequenceRuntime(
-      new EventContextConditionExecutor({
-        execute: () => true,
-        evaluate: () => {
-          throw new Error('unexpected condition');
+      testCombatOperations(
+        { events: new EventContextConditionExecutor() },
+        {
+          execute: () => true,
+          evaluate: () => {
+            throw new Error('unexpected condition');
+          },
         },
-      }),
+      ),
       { blackboard: new ActionBlackboard() },
     );
     const create = (alwaysNext: boolean) =>

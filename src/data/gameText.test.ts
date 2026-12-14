@@ -1,5 +1,4 @@
-import { beforeAll, describe, expect, test } from 'vitest';
-import { ensureLocaleResources } from '../i18n';
+import { describe, expect, test } from 'vitest';
 import {
   getOperatorCombatSkillDescription,
   getOperatorCombatSkillDetails,
@@ -11,10 +10,6 @@ import {
 } from './gameText';
 
 describe('game text localization', () => {
-  beforeAll(async () => {
-    await ensureLocaleResources('zh-CN', ['operators', 'weapons']);
-  });
-
   test('missing derived skill title can use its explicit level-source title without overriding native titles', () => {
     const fallback = getOperatorCombatSkillName('arcane', 'ultimate', 'zh-CN');
     expect(fallback).toBe('破晦');

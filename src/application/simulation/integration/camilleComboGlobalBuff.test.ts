@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
@@ -15,20 +16,8 @@ import { indexExecutionTrace } from '../executionTraceNavigation';
 function createScenario(camilleTalentLevel: number): ScenarioDocument {
   const scenario = createEmptyScenario('camille-combo-global-buff', '卡米拉连携增伤');
   scenario.battle.durationFrames = 480;
-  scenario.tracks[0] = {
-    id: 'camille',
-    operator: {
-      operatorSlug: 'camille',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { '0': camilleTalentLevel },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack('camille', 'camille', {
+    operator: { talentStates: { '0': camilleTalentLevel } },
     skillCasts: [
       {
         id: 'camille:battle',
@@ -49,21 +38,8 @@ function createScenario(camilleTalentLevel: number): ScenarioDocument {
         placement: { startFrame: 220 },
       },
     ],
-  };
-  scenario.tracks[1] = {
-    id: 'rossi',
-    operator: {
-      operatorSlug: 'rossi',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  });
+  scenario.tracks[1] = createTestTrack('rossi', 'rossi', {
     skillCasts: [
       {
         id: 'rossi:battle',
@@ -75,7 +51,7 @@ function createScenario(camilleTalentLevel: number): ScenarioDocument {
         placement: { startFrame: 300 },
       },
     ],
-  };
+  });
   return scenario;
 }
 

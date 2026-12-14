@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { createServer } from 'vite';
+import type { CombatStateGraph } from '../../src/core/combat/state/combatState.ts';
+import { withProjectSimulation } from '../withProjectSimulation.ts';
 
 const input = process.argv[2];
 if (input === undefined) {
@@ -87,9 +88,9 @@ function assertSame(label: string, actual: unknown, expected: unknown): void {
   );
 }
 
-function withoutInputPlan(state: Record<string, unknown>): Record<string, unknown> {
+function withoutInputPlan(state: CombatStateGraph): unknown {
   const { inputs: _inputs, ...combatState } = state;
-  return canonicalizeProgramRevisions(combatState) as Record<string, unknown>;
+  return canonicalizeProgramRevisions(combatState);
 }
 
 // 程序修订号是编译顺序身份（compiled-program:N），不是行为事实；预排程与逐帧两种模式
@@ -118,32 +119,12 @@ function canonicalizeProgramRevisions(value: unknown): unknown {
 
 const projectPath = resolve(input);
 const projectSource = readFileSync(projectPath, 'utf8');
-const server = await createServer({
-  configFile: false,
-  root: process.cwd(),
-  logLevel: 'error',
-  server: { middlewareMode: true, watch: null, hmr: false },
-  optimizeDeps: { noDiscovery: true },
-});
-
-try {
-  const { parseProjectDocument } = await server.ssrLoadModule('/src/core/project/serialization.ts');
-  const { createProjectGameDataRepository } = await server.ssrLoadModule(
-    '/src/data/projectGameDataRepository.ts',
-  );
-  const { createEditorSimulationService } = await server.ssrLoadModule(
-    '/src/application/simulation/editorSimulationService.ts',
-  );
+await withProjectSimulation(projectSource, async (project, service, server) => {
   const { CombatInputSchedule } = await server.ssrLoadModule(
     '/src/application/simulation/combatInputSchedule.ts',
   );
-  const parsed = parseProjectDocument(projectSource);
-  if (!parsed.ok) throw new Error(JSON.stringify(parsed));
-  const project = parsed.value;
   const sourceScenario = project.scenarios[scenarioIndex];
   if (sourceScenario === undefined) throw new Error(`项目不存在方案 ${scenarioIndex}`);
-  const repository = await createProjectGameDataRepository(project);
-  const service = createEditorSimulationService(repository);
 
   for (const mode of ['expected', 'sampled'] as const) {
     const scenario = structuredClone(sourceScenario);
@@ -157,15 +138,15 @@ try {
     const scheduledReceipts = scheduled.runtime.readHistory().toArray();
     const scheduledResult = scheduled.collectResult();
 
-    const live = new CombatInputSchedule(
-      service.createInputCombatSession(
-        scenario,
-        Math.min(0, ...schedule.inputs.map((input: { frame: number }) => input.frame)),
-      ),
-      schedule.inputs,
-      schedule.groups,
-      schedule.customSkillPrograms,
-    );
+    const initialFrame = schedule.inputs.reduce((frame, input) => Math.min(frame, input.frame), 0);
+    const createLiveSchedule = () =>
+      new CombatInputSchedule(
+        service.createInputCombatSession(scenario, initialFrame),
+        schedule.inputs,
+        schedule.groups,
+        schedule.customSkillPrograms,
+      );
+    const live = createLiveSchedule();
     live.advanceToFrame(endFrame);
     assertSame('逐帧提交回执', live.session.runtime.readHistory().toArray(), scheduledReceipts);
     assertSame(
@@ -177,18 +158,10 @@ try {
 
     const checkpoints = chooseCheckpointFrames(scheduledReceipts, endFrame);
     for (const checkpoint of checkpoints) {
-      const parent = new CombatInputSchedule(
-        service.createInputCombatSession(
-          scenario,
-          Math.min(0, ...schedule.inputs.map((input: { frame: number }) => input.frame)),
-        ),
-        schedule.inputs,
-        schedule.groups,
-        schedule.customSkillPrograms,
-      );
+      const parent = createLiveSchedule();
       parent.advanceToFrame(checkpoint.frame);
       const saved = parent.save();
-      const branch = parent.fork(saved);
+      const branch = saved.fork();
       assertSame(
         '保存后立即恢复的状态',
         branch.session.runtime.readState(),
@@ -208,7 +181,6 @@ try {
       );
       assertSame('分支续算回执', branch.session.runtime.readHistory().toArray(), scheduledReceipts);
       assertSame('分支续算结果', branch.session.collectResult(), scheduledResult);
-      parent.discardCheckpoint(saved);
     }
 
     console.log(
@@ -229,6 +201,4 @@ try {
       }),
     );
   }
-} finally {
-  await server.close();
-}
+});

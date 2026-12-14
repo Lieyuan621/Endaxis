@@ -1,3 +1,4 @@
+import { readBuffPresentation } from '../../game-data/definitionGuards';
 import type {
   ActionGraphReference,
   ActionGraphResourceDefinition,
@@ -262,17 +263,15 @@ export class CompiledCombatBuffDefinitions<
         buff,
         actionSourceId,
         skillCastInfo,
-        operations,
       ) => {
         if (ports.resolveLifecycleOperations === undefined)
           throw new Error(`buff '${entry.id}' lifecycle operation chain is not configured`);
         return ports.resolveLifecycleOperations({
           ownerId: buff.owner.ownerId,
-          sourceId: actionSourceId ?? buff.sourceId,
+          sourceId: actionSourceId,
           definitionOwnerId: buff.definitionOwnerId,
           sourceActionId: buff.sourceActionId,
-          skillCastInfo: skillCastInfo === undefined ? buff.skillCastInfo : skillCastInfo,
-          operations,
+          skillCastInfo,
         });
       };
       if (entry.lifecycleSequences !== undefined) {
@@ -532,35 +531,10 @@ function parseOptionalPresentation(
   if (entry.presentation === undefined) return {};
   const presentationPath = `${path}.presentation`;
   const input = requireObject(entry.presentation, presentationPath);
-  requireOnlyKeys(input, presentationPath, [
-    'icon',
-    'visible',
-    'showInHeadBarCommon',
-    'showInHeadBarAttached',
-    'showInSquadIcon',
-    'iconStyleInSquad',
-    'abnormalColorType',
-  ]);
-  const optionalString = (key: 'icon' | 'iconStyleInSquad' | 'abnormalColorType') =>
-    input[key] === undefined
-      ? {}
-      : { [key]: requireNonEmptyString(input[key], `${presentationPath}.${key}`) };
-  const optionalBoolean = (
-    key: 'visible' | 'showInHeadBarCommon' | 'showInHeadBarAttached' | 'showInSquadIcon',
-  ) =>
-    input[key] === undefined
-      ? {}
-      : { [key]: requireBoolean(input[key], `${presentationPath}.${key}`) };
   return {
-    presentation: {
-      ...optionalString('icon'),
-      ...optionalBoolean('visible'),
-      ...optionalBoolean('showInHeadBarCommon'),
-      ...optionalBoolean('showInHeadBarAttached'),
-      ...optionalBoolean('showInSquadIcon'),
-      ...optionalString('iconStyleInSquad'),
-      ...optionalString('abnormalColorType'),
-    },
+    presentation: readBuffPresentation(input, presentationPath, (field, message) => {
+      throw new Error(`${field}: ${message}`);
+    }),
   };
 }
 

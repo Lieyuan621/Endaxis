@@ -10,7 +10,7 @@ import {
   COMBAT_FRAMES_PER_SECOND,
   type CombatClock,
 } from '../time/combatClock';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 import {
   type ComboCastParameters,
   createComboWindowState,

@@ -10,13 +10,20 @@ import type {
 import type { ActionStringExpression } from '../../../packages/game-data-contract/src/primitives';
 import type {
   ActionGraphDefinition,
+  ActionGraphResourceDefinition,
+  ActionGraphReference,
   ActionGraphStepForKind,
 } from '../../../packages/game-data-contract/src/actionGraph';
 import type {
   CombatStepKind,
   CombatStepParameters,
-  CombatStepForKind,
 } from '../../../packages/game-data-contract/src/actions';
+
+import {
+  validateActionGraph,
+  validateActionGraphResource,
+} from '../action-graph/actionGraphValidation';
+import { graphDataReferenceType, isGraphDataReference } from '../action-graph/actionGraphData';
 
 export type CompiledValueInput =
   | { readonly kind: 'constant'; readonly value: number }
@@ -59,69 +66,116 @@ export type CompiledInputs<T> = T extends { readonly kind: 'valueNode' }
           ? { [K in keyof T]: CompiledInputs<T[K]> }
           : T;
 export type CompiledStepParameters = CompiledInputs<CombatStepParameters>;
-export type CompiledStepForKind<K extends CombatStepKind> = CompiledInputs<CombatStepForKind<K>>;
 export type CompiledGraphStepForKind<K extends CombatStepKind> = CompiledInputs<
   ActionGraphStepForKind<K>
 >;
 
-export function compileGraphData(graph: ActionGraphDefinition) {
-  const nodes: Record<string, CompiledDataNode> = {};
-  const visiting = new Set<string>();
-  function node(id: string): CompiledDataNode {
-    if (nodes[id]) return nodes[id];
-    const source = graph.dataNodes?.[id];
-    if (!source) throw new Error(`missing data node: ${id}`);
-    if (visiting.has(id)) throw new Error(`recursive data graph: ${id}`);
-    visiting.add(id);
-    const result = { type: source.type, expression: bind(source.expression) } as CompiledDataNode;
-    visiting.delete(id);
-    nodes[id] = result;
-    return result;
-  }
-  function bind<T>(value: T, qualify: (id: string) => string = id => id): CompiledInputs<T> {
-    if (!value || typeof value !== 'object' || 'actionGraph' in value)
-      return value as CompiledInputs<T>;
-    if (
-      'kind' in value &&
-      'nodeId' in value &&
-      (value.kind === 'valueNode' || value.kind === 'conditionNode' || value.kind === 'stringNode')
-    ) {
-      const definition = node(qualify(String(value.nodeId)));
-      const type =
-        value.kind === 'valueNode'
-          ? 'number'
-          : value.kind === 'conditionNode'
-            ? 'boolean'
-            : 'string';
-      if (definition.type !== type)
-        throw new Error(
-          `data node ${String(value.nodeId)}: expected ${type}, got ${definition.type}`,
-        );
-      return {
-        ...value,
-        nodeId: qualify(String(value.nodeId)),
-        node: definition,
-      } as CompiledInputs<T>;
+type GraphNode = CompiledInputs<ActionGraphDefinition['nodes'][string]>;
+
+/** 主图使用 null，字符串一律属于宏，宏名可以合法地叫 main。 */
+function qualified(scope: string | null, id: string) {
+  return JSON.stringify([scope, id]);
+}
+
+/** 校验得到各图内部的顺序，绑定时直接限定身份，不再拼装一张临时大图。 */
+export function compileGraphData(
+  definition: ActionGraphDefinition | ActionGraphResourceDefinition,
+) {
+  const nodes: Record<string, GraphNode> = Object.create(null);
+  const dataNodes: Record<string, CompiledDataNode> = Object.create(null);
+  const dependencies = new Map<string, readonly string[]>();
+
+  function add(
+    graph: ActionGraphDefinition,
+    order: ReturnType<typeof validateActionGraph>,
+    scope?: string | null,
+  ) {
+    const key = (id: string) => (scope === undefined ? id : qualified(scope, id));
+    const entry = (id: string | null) => (id === null ? null : key(id));
+    function bind<T>(value: T): CompiledInputs<T> {
+      if (!value || typeof value !== 'object' || 'actionGraph' in value)
+        return value as CompiledInputs<T>;
+      if (Array.isArray(value)) return value.map(bind) as CompiledInputs<T>;
+      if (isGraphDataReference(value)) {
+        const nodeId = key(value.nodeId);
+        const node = dataNodes[nodeId];
+        if (!node) throw new Error(`missing data node: ${nodeId}`);
+        const type = graphDataReferenceType(value);
+        if (node.type !== type)
+          throw new Error(`data node ${nodeId}: expected ${type}, got ${node.type}`);
+        return { ...value, nodeId, node } as CompiledInputs<T>;
+      }
+      if ('$sequence' in value) {
+        const target = (value as ActionGraphReference).$sequence;
+        return { $sequence: entry(target) } as CompiledInputs<T>;
+      }
+      return Object.fromEntries(
+        Object.entries(value).map(([field, item]) => [field, bind(item)]),
+      ) as CompiledInputs<T>;
     }
-    if (Array.isArray(value)) return value.map(item => bind(item, qualify)) as CompiledInputs<T>;
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, bind(item, qualify)]),
-    ) as CompiledInputs<T>;
+    // 数据线按拓扑顺序绑定，无需沿深层转接递归。
+    for (const id of order.dataOrder) {
+      const node = graph.dataNodes![id]!;
+      dataNodes[key(id)] = {
+        type: node.type,
+        expression: bind(node.expression),
+      } as CompiledDataNode;
+    }
+    for (const [id, targets] of order.dependencies) {
+      const node = graph.nodes[id]!;
+      const action = node.action;
+      const qualifiedId = key(id);
+      dependencies.set(qualifiedId, scope === undefined ? targets : targets.map(key));
+      nodes[qualifiedId] = {
+        next: entry(node.next),
+        action:
+          action.kind === 'callMacro'
+            ? {
+                kind: action.kind,
+                macroId: action.macroId,
+                ...(action.arguments && {
+                  arguments: Object.fromEntries(
+                    Object.entries(action.arguments).map(([name, operand]) => [
+                      name,
+                      bind(operand),
+                    ]),
+                  ),
+                }),
+                ...(action.nodeBindings && {
+                  nodeBindings: Object.fromEntries(
+                    Object.entries(action.nodeBindings).map(([name, identity]) => [
+                      qualified(action.macroId, name),
+                      key(identity),
+                    ]),
+                  ),
+                }),
+              }
+            : bind(action),
+      };
+    }
+    return { bind, entry };
   }
-  const actions = bind(graph.nodes);
-  return { nodes: actions, dataNodes: nodes, bind };
+  if (!('main' in definition)) {
+    const { bind, entry } = add(definition, validateActionGraph(definition));
+    return { nodes, dataNodes, dependencies, bind, entry, macroEntry: undefined };
+  }
+  const order = validateActionGraphResource(definition);
+  const { bind, entry } = add(definition.main, order.main, null);
+  for (const [name, local] of order.macros) add(definition.macros[name]!.graph, local, name);
+  const macroEntry = (id: string) => {
+    const target = definition.macros[id]!.entry.$sequence;
+    return target === null ? null : qualified(id, target);
+  };
+  return { nodes, dataNodes, dependencies, bind, entry, macroEntry };
 }
 
 /** 找到数值输入的读取操作；不会读取变量或缓存其值。 */
 export function valueInputExpression(
   input: CompiledValueInput,
 ): Exclude<ActionValueExpression, { kind: 'valueNode' }> {
-  return input.kind === 'valueNode' ? valueInputExpressionNode(input.node.expression) : input;
-}
-function valueInputExpressionNode(
-  expression: CompiledNumberNode['expression'],
-): Exclude<ActionValueExpression, { kind: 'valueNode' }> {
-  return expression.kind === 'valueNode' ? valueInputExpression(expression) : expression;
+  let expression: CompiledNumberNode['expression'] = input;
+  while (expression.kind === 'valueNode') expression = expression.node.expression;
+  return expression;
 }
 export function valueInputBlackboardKey(input: CompiledValueInput | number): string | undefined {
   if (typeof input === 'number') return undefined;
@@ -131,15 +185,16 @@ export function valueInputBlackboardKey(input: CompiledValueInput | number): str
 export function stringInputExpression(
   input: CompiledStringInput,
 ): Exclude<ActionStringExpression, { kind: 'stringNode' }> {
-  const expression = typeof input === 'string' ? input : input.node.expression;
-  return typeof expression !== 'string' && 'kind' in expression
-    ? stringInputExpression(expression)
-    : expression;
+  let expression: CompiledStringNode['expression'] = input;
+  while (typeof expression !== 'string' && 'kind' in expression)
+    expression = expression.node.expression;
+  return expression;
 }
 export function conditionInputExpression(
   input: CompiledCondition,
-): CompiledBooleanNode['expression'] {
-  return input.kind === 'conditionNode' ? conditionInputExpression(input.node.expression) : input;
+): Exclude<CompiledBooleanNode['expression'], { kind: 'conditionNode' }> {
+  while (input.kind === 'conditionNode') input = input.node.expression;
+  return input;
 }
 
 const actionResultDependencies = new WeakMap<object, boolean>();

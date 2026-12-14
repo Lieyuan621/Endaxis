@@ -7,7 +7,7 @@ import { frameToTimelinePx } from '../timelineGeometry';
 
 const props = defineProps<{
   bands: readonly TimelineTimeDilationBand[];
-  sourceCastIds: ReadonlySet<string>;
+  isSourceHighlighted: (castId: string) => boolean;
   prepFrames: number;
   pxPerFrame: number;
   horizontalOffset: number;
@@ -17,7 +17,7 @@ const props = defineProps<{
 
 const visibleBands = computed(() =>
   props.bands
-    .filter(band => band.sourceCastId !== undefined && props.sourceCastIds.has(band.sourceCastId))
+    .filter(band => band.sourceCastId !== undefined && props.isSourceHighlighted(band.sourceCastId))
     .map(band => ({
       ...band,
       left:

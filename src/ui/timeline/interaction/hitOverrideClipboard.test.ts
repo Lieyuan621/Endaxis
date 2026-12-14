@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner, dodgeInputs } from '../../../core/project/scenarioMarkers';
 import {
   ActiveScenarioEditorSession,
@@ -13,20 +14,8 @@ import type { ScenarioDocument, TrackDocument } from '../../../core/project/sche
 function fixture(id = 'source', owner = 'operator', enemyId = 'enemy:source'): ScenarioDocument {
   const scenario = createEmptyScenario(id, id);
   firstScenarioEnemy(scenario).id = enemyId;
-  scenario.tracks[0] = {
-    id: owner,
-    operator: {
-      operatorSlug: 'perlica',
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 0,
-      skillLevels: {},
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  scenario.tracks[0] = createTestTrack(owner, 'perlica', {
+    operator: { trustLevel: 0, skillLevels: {} },
     skillCasts: [
       {
         id: 'cast',
@@ -34,7 +23,7 @@ function fixture(id = 'source', owner = 'operator', enemyId = 'enemy:source'): S
         placement: { startFrame: 10 },
       },
     ],
-  } as TrackDocument;
+  }) as TrackDocument;
   return scenario;
 }
 const ids = () => {
@@ -228,7 +217,7 @@ it('跨方案按干员匹配实际目标轨，重建两类标记及同轨闪避'
   expect(result.scenario.battle.hitCriticalOverrides).toEqual({ [newKey]: false });
   target.tracks[0] = { ...target.tracks[2]!, id: 'also-perlica' };
   const rejected = pasteTimelineActions(target, clipboard, 100, ids());
-  expect(rejected.unmatchedTracks).toBe(true);
+  expect(rejected.rejection).toBe('unmatchedTracks');
   expect(rejected.scenario).toBe(target);
 });
 
@@ -238,7 +227,7 @@ it('同方案相同轨道 ID 改为其他干员时整次粘贴取消', () => {
   const target = structuredClone(source);
   target.tracks[0]!.operator!.operatorSlug = 'chen-qianyu';
   const result = pasteTimelineActions(target, clipboard, 100, ids());
-  expect(result.unmatchedTracks).toBe(true);
+  expect(result.rejection).toBe('unmatchedTracks');
   expect(result.scenario).toBe(target);
   expect(result.itemRefs).toHaveLength(0);
 });

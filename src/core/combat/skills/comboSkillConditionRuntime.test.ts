@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { describe, expect, it, vi } from 'vitest';
 import type { ActionGraphDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
 import type { ResolvedActionSequence } from '../../compiler/combatProgram';
@@ -107,16 +108,10 @@ function beforeOutputDamageEvent() {
     },
   };
 }
-const operations = new ActionBlackboardOperationExecutor(
-  new EventContextConditionExecutor({
-    execute: () => {
-      throw new Error('unexpected operation');
-    },
-    evaluate: () => {
-      throw new Error('unexpected condition');
-    },
-  }),
-);
+const operations = testCombatOperations({
+  blackboard: new ActionBlackboardOperationExecutor(),
+  events: new EventContextConditionExecutor(),
+});
 function options(overrides: Partial<ComboConditionRegistration> = {}): ComboConditionRegistration {
   return {
     event: 'beforeTakeInfliction',
@@ -204,23 +199,18 @@ describe('原生连携条件注册环境', () => {
   it('输出伤害事件同时向条件树提供 InputTarget 与 trigger 命名组', () => {
     const runtime = new ComboSkillConditionRuntime();
     const pending = vi.fn();
-    const targetOperations = new TargetContextOperationExecutor(
-      'owner',
-      new EventContextConditionExecutor(
-        {
-          execute: () => false,
-          evaluate: () => false,
+    const targetOperations = testCombatOperations({
+      targets: new TargetContextOperationExecutor('owner', {
+        characterTeam: {
+          listOperatorIds: () => ['ally'],
+          isOperatorControlled: id => id === 'ally',
+          resolveVitals: () => {
+            throw new Error('identity-only condition must not query vitals');
+          },
         },
-        id => id === 'ally',
-      ),
-      {
-        listOperatorIds: () => ['ally'],
-        isOperatorControlled: id => id === 'ally',
-        resolveVitals: () => {
-          throw new Error('identity-only condition must not query vitals');
-        },
-      },
-    );
+      }),
+      events: new EventContextConditionExecutor(),
+    });
     runtime.registerPendingCondition(
       options({
         event: 'beforeOutputDamage',
@@ -565,6 +555,34 @@ describe('原生连携条件注册环境', () => {
     handle.dispose();
     runtime.onAbilityEvent(event());
     expect(pending).toHaveBeenCalledTimes(1);
+  });
+
+  it('连携条件同步重入后恢复外层事件的触发目标', () => {
+    const runtime = new ComboSkillConditionRuntime();
+    const nested = event();
+    nested.payload.targetId = 'other';
+    const seen: string[] = [];
+    runtime.registerPendingCondition(
+      options({
+        sequence: elementConditionSequence(15),
+        resolveTarget: id => ({ kind: 'enemy', enemyId: id }),
+        operations: {
+          execute: () => true,
+          evaluate: (_condition, context) => {
+            const readTrigger = () => {
+              const target = context!.targetContext!.get('trigger')[0];
+              if (target?.kind === 'enemy') seen.push(target.enemyId);
+            };
+            readTrigger();
+            if (seen.length === 1) runtime.onAbilityEvent(nested);
+            readTrigger();
+            return false;
+          },
+        },
+      }),
+    );
+    runtime.onAbilityEvent(event());
+    expect(seen).toEqual(['enemy', 'other', 'other', 'enemy']);
   });
 
   it('异常移除临时 trigger，但保留同一条件的其他组与黑板，后续检查可继续', () => {

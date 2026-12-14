@@ -1,10 +1,10 @@
+import { createTestResources } from '../resources/fixtures/resources';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   ActionGraphDefinition,
   ActionGraphNode,
   ActionGraphStep,
 } from '../../../../packages/game-data-contract/src/actionGraph';
-import { gameplayTagRegistry } from '../../../data/combat/gameplayTagCatalog';
 import { GAMEPLAY_TAG_PREDEFINE } from '../../../data/combat/gameplayTagPredefine.generated';
 import type { CompiledSkillProgram, ResolvedActionSequence } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
@@ -86,7 +86,6 @@ function setup(requests = 2, listenerEvent: 'afterOutputKnockDown' = 'afterOutpu
       appliesPhysicalInflictionDamageMultiplier: false,
     }),
     enemyVitals: createEnemyCombatVitals(enemy),
-    tagRegistry: gameplayTagRegistry,
     // 此测试闭包没有起身读者，显式选择到期退出；不作为任意生成闭包的默认策略。
     knockDown: {
       predefine: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
@@ -159,16 +158,7 @@ function setup(requests = 2, listenerEvent: 'afterOutputKnockDown' = 'afterOutpu
       return bound;
     },
     timeDilation: { config: {} },
-    resources: {
-      sp: 0,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 0, pauseDuration: 0, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: false,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0, otherGainPerSp: 0 },
-      squad: [],
-    },
+    resources: createTestResources({ ultimateEnergySystemUnlocked: false }),
     operators: [
       {
         operatorId: 'operator',

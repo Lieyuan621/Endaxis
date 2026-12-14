@@ -1,10 +1,5 @@
 import { parseNativeCalculationSource, type NativeCalculationSource } from './calculation.ts';
-import {
-  requireArray,
-  requireExactFields,
-  requireNonEmptyString,
-  requireRecord,
-} from './primitives.ts';
+import { requireArray, requireActionRecord, requireNonEmptyString } from './primitives.ts';
 import type { BlackboardLevelValues } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
@@ -22,21 +17,9 @@ export function parseBreakInteractiveActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): BreakInteractiveActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'attacker',
-      'damageType',
-      'atkCalculation',
-      'damageProcessors',
-      'targetInteractives',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['attacker', 'damageType', 'atkCalculation', 'damageProcessors', 'targetInteractives'],
     path,
   );
   if (requireArray(action.damageProcessors, `${path}.damageProcessors`).length > 0)

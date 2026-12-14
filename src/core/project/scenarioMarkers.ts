@@ -30,16 +30,21 @@ export function markerSupportsPreparation(kind: unknown): boolean {
   );
 }
 
-export function appendScenarioMarker(
+/** 同一编辑里的标记一次校验并追加，避免逐个复制整条时间轴。 */
+export function appendScenarioMarkers(
   scenario: ScenarioDocument,
-  marker: ScenarioMarkerDocument,
+  additions: readonly ScenarioMarkerDocument[],
 ): ScenarioDocument {
-  if (
-    !marker.id ||
-    scenario.markers.some(existing => existing.kind === marker.kind && existing.id === marker.id)
-  )
-    throw new Error(`invalid or duplicate ${marker.kind} marker id '${marker.id}'`);
-  return { ...scenario, markers: [...scenario.markers, marker] };
+  if (!additions.length) return scenario;
+  const key = (marker: ScenarioMarkerDocument) => marker.kind + ':' + marker.id;
+  const ids = new Set(scenario.markers.map(key));
+  for (const marker of additions) {
+    const id = key(marker);
+    if (!marker.id || ids.has(id))
+      throw new Error(`invalid or duplicate ${marker.kind} marker id '${marker.id}'`);
+    ids.add(id);
+  }
+  return { ...scenario, markers: [...scenario.markers, ...additions] };
 }
 
 export function hasOperatorOwner(

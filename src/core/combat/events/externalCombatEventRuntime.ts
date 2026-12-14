@@ -3,7 +3,7 @@ import {
   type ExternalCombatEventInput,
   type ScheduledExternalCombatEventInput,
 } from '../state/environmentState';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 import type { CombatClock } from '../time/combatClock';
 
 export interface ExternalCombatEventRuntimeOptions {
@@ -20,6 +20,8 @@ export class ExternalCombatEventRuntime implements FrameRuntime {
   #nextIndex: number;
   readonly #clock: CombatClock;
   readonly #events: readonly ScheduledExternalCombatEventInput[];
+  #pickupFrame: number | undefined;
+  readonly #pickups: { operatorId: string; group: string }[] = [];
 
   constructor(options: ExternalCombatEventRuntimeOptions) {
     this.#controlComboCooldown = options.controlComboCooldown;
@@ -44,6 +46,33 @@ export class ExternalCombatEventRuntime implements FrameRuntime {
     this.applyCurrentFrame();
   }
 
+  /** 拾取区可在外部事件阶段前后触发。每个标记只供同帧的一个匹配对象使用。 */
+  consumePickup(
+    operatorId: string,
+    group: string,
+    live?: readonly ExternalCombatEventInput[],
+  ): boolean {
+    const frame = this.#clock.frame;
+    if (this.#pickupFrame !== frame) {
+      this.#pickupFrame = frame;
+      this.#pickups.length = 0;
+      const inputs = live ?? this.#events;
+      const start = live ? 0 : firstInputAtOrAfter(this.#events, frame);
+      for (let i = start; i < inputs.length; i++) {
+        const input = inputs[i]!;
+        if (!live && this.#events[i]!.frame !== frame) break;
+        if (input.kind === 'pickup')
+          this.#pickups.push({ operatorId: input.operatorId, group: input.group });
+      }
+    }
+    const index = this.#pickups.findIndex(
+      input => input.operatorId === operatorId && input.group === group,
+    );
+    if (index === -1) return false;
+    this.#pickups.splice(index, 1);
+    return true;
+  }
+
   applyCurrentFrame(): void {
     const actualFrame = this.#clock.frame;
     while (true) {
@@ -61,7 +90,7 @@ export class ExternalCombatEventRuntime implements FrameRuntime {
   }
 
   #processInput(input: ExternalCombatEventInput): void {
-    if (input.kind === 'pickup') return; // The active pickup Aura consumes this frame's overlap.
+    if (input.kind === 'pickup') return; // 由拾取区在查询目标时消费。
     if (input.kind === 'operatorHit') {
       this.#receiveHit?.(input.operatorId);
       return;

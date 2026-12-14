@@ -6,7 +6,7 @@
  */
 import type { CompiledOperatorInitializationProgram } from '../../../compiler/combatProgram';
 import type { BuffApplicationHandle } from '../../buffs/combatBuffs';
-import type { CombatActionExecution as ActionSequence } from '../../actions/actionGraphExecution';
+import type { ActionGraphExecution } from '../../actions/actionGraphExecution';
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../../actions/combatActionSequenceRuntime';
 import type { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
@@ -29,8 +29,8 @@ export interface RestoreCombatOperatorInitializationsOptions {
 export interface RestoredCombatOperatorInitialization {
   readonly state: OperatorInitializationState;
   readonly blackboard: ActionBlackboard;
-  readonly initializationSequence: ActionSequence;
-  readonly enableSequence: ActionSequence | null;
+  readonly initializationSequence: ActionGraphExecution;
+  readonly enableSequence: ActionGraphExecution | null;
 }
 
 export function bindRestoredCombatOperatorInitializations(
@@ -74,11 +74,6 @@ export function bindRestoredCombatOperatorInitializations(
       );
     }
     const operations = options.createOperations(program, state);
-    if (operations.operationHost?.state !== state.operations) {
-      throw new Error(
-        `restored initialization '${options.operatorId}:${program.key}' uses another operation state`,
-      );
-    }
     const context = {
       blackboard,
       actionOwnerId: options.operatorId,
@@ -102,7 +97,7 @@ export function bindRestoredCombatOperatorInitializations(
       context,
       state.initializationSequence,
     );
-    let enableSequence: ActionSequence | null = null;
+    let enableSequence: ActionGraphExecution | null = null;
     if (program.enableSequence === undefined) {
       if (state.enableSequence !== null) {
         throw new Error(
@@ -120,7 +115,7 @@ export function bindRestoredCombatOperatorInitializations(
         context,
         state.enableSequence,
       );
-      options.equipment!.onDisable(contributionIndex!, () => enableSequence!.end({}));
+      options.equipment!.onDisable(contributionIndex!, () => enableSequence!.end());
     }
     result.set(program.key, { state, blackboard, initializationSequence, enableSequence });
   }

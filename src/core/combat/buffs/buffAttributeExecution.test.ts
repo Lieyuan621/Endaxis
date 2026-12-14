@@ -63,12 +63,14 @@ describe('buff attribute ownership', () => {
     session.restore(root);
     const restored = session.read();
     expect(restored.instance.attributes).toBe(restored.buff);
-    expect(restored.attributes.modifiers[0]).toBe(restored.other);
-    expect(restored.attributes.modifiers[1]).toBe(restored.buff.modifiers[0]);
+    expect(restored.attributes.modifiersByAttribute.get('attack')![0]).toBe(restored.other);
+    expect(restored.attributes.modifiersByAttribute.get('attack')![1]).toBe(
+      restored.buff.modifiers[0],
+    );
     expect(session.step('remove')).toBe(107);
     session.restore(enhanced);
     expect(session.step('remove')).toBe(107);
-    expect(session.read().attributes.modifiers).toHaveLength(1);
+    expect(session.read().attributes.modifiersByAttribute.get('attack')!).toHaveLength(1);
   });
 
   it('rolls back a partially registered replacement and retains old ownership', () => {
@@ -92,7 +94,7 @@ describe('buff attribute ownership', () => {
       }),
     ).toThrow('requires explicit native bounds');
     expect(buff.modifiers).toEqual([old]);
-    expect(attributes.modifiers).toEqual([old]);
-    expect(attributes.modifiers[0]).toBe(buff.modifiers[0]);
+    expect(attributes.modifiersByAttribute.get('attack')!).toEqual([old]);
+    expect(attributes.modifiersByAttribute.get('attack')![0]).toBe(buff.modifiers[0]);
   });
 });

@@ -1,20 +1,11 @@
 import {
   requireBoolean,
-  requireExactFields,
+  requireActionRecord,
   requireNonEmptyString,
-  requireRecord,
   requireString,
 } from './primitives.ts';
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 /** 完整保留 ChangeSkillAction 的原生槽位替换载荷。 */
 export interface SkillSlotReplacementActionSource {
@@ -36,11 +27,9 @@ export function parseSkillSlotReplacementActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): SkillSlotReplacementActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      ...ACTION_META_FIELDS,
+  const action = requireActionRecord(
+    value,
+    [
       'skillSource',
       'skillSlot',
       'targetSkillId',
@@ -51,7 +40,7 @@ export function parseSkillSlotReplacementActionSource(
       'inheritOriginSkillCdProgress',
       'specificRevertedSkillId',
       'revertedSkillId',
-    ]),
+    ],
     path,
   );
   const skillSlot = requireNonEmptyString(action.skillSlot, `${path}.skillSlot`);

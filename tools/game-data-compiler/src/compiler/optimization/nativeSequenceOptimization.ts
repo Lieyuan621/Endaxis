@@ -1,11 +1,18 @@
-import { isCombatInvisiblePresentationLeaf } from './nativePresentationUsage.ts';
 import { isDeepStrictEqual } from 'node:util';
+import { isCombatInvisiblePresentationLeaf } from './nativePresentationUsage.ts';
 import type { KnownNativeActionLeafSource } from '../../source/actionLeaf.ts';
 import type { NativeActionNodeSource, NativeSequenceSource } from '../../source/controlFlow.ts';
 import { canOmitUnusedNativeCondition, isReadOnlyNativeTarget } from './nativeConditionUsage.ts';
 import { summarizeNativeBlackboardUsage } from './nativeBlackboardUsage.ts';
 
 type Sequence = NativeSequenceSource<KnownNativeActionLeafSource>;
+type ActionNode = NativeActionNodeSource<KnownNativeActionLeafSource>;
+type SpawnLeaf = Extract<KnownNativeActionLeafSource, { family: 'projectile' | 'abilityEntity' }>;
+const emptySequence = <TLeaf = KnownNativeActionLeafSource>(): NativeSequenceSource<TLeaf> => ({
+  actions: [],
+  onlyExecuteWhenSourceIsMainCharacter: false,
+  onlyExecuteWhenSourceIsGuard: false,
+});
 
 /** 仅在同一动作环境内裁剪已证明的分支；循环、回调等边界须由各自宿主重新提供事实。 */
 export function pruneKnownNativeBranches<TLeaf>(
@@ -16,11 +23,7 @@ export function pruneKnownNativeBranches<TLeaf>(
     if (!node.metadata.enabled || node.body.kind !== 'ifElse') return node;
     const body = node.body;
     const result = evaluate(body.condition);
-    const empty: NativeSequenceSource<TLeaf> = {
-      actions: [],
-      onlyExecuteWhenSourceIsMainCharacter: false,
-      onlyExecuteWhenSourceIsGuard: false,
-    };
+    const empty = emptySequence<TLeaf>();
     return {
       ...node,
       body: {
@@ -59,17 +62,39 @@ function isSequence(value: Record<string, unknown>): value is Record<string, unk
   );
 }
 
+function isActionNode(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & ActionNode {
+  return 'body' in value && 'metadata' in value && 'sourcePath' in value;
+}
+
+function isSpawn(value: Record<string, unknown>): value is Record<string, unknown> & SpawnLeaf {
+  return value.family === 'projectile' || value.family === 'abilityEntity';
+}
+
 /** 来源路径和原生动作编号标识调用位置，不改变同一子序列的行为。其余元数据参与比较。 */
 function comparable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(comparable);
   if (value === null || typeof value !== 'object') return value;
   const object = value as Record<string, unknown>;
-  if ('body' in object && 'metadata' in object && 'sourcePath' in object) {
-    const node = value as NativeActionNodeSource<KnownNativeActionLeafSource>;
-    const { serverActionIndex: _index, ...metadata } = node.metadata;
-    return { metadata, body: comparable(node.body) };
+  if (isActionNode(object)) {
+    const { serverActionIndex: _index, ...metadata } = object.metadata;
+    return { metadata, body: comparable(object.body) };
   }
   return Object.fromEntries(Object.entries(object).map(([key, child]) => [key, comparable(child)]));
+}
+
+function invisible(node: ActionNode): boolean {
+  return !node.metadata.enabled || isCombatInvisiblePresentationLeaf(node);
+}
+
+function sameBranches(a: Sequence, b: Sequence): boolean {
+  return (
+    a.actions.length === b.actions.length &&
+    a.onlyExecuteWhenSourceIsMainCharacter === b.onlyExecuteWhenSourceIsMainCharacter &&
+    a.onlyExecuteWhenSourceIsGuard === b.onlyExecuteWhenSourceIsGuard &&
+    isDeepStrictEqual(comparable(a), comparable(b))
+  );
 }
 
 /**
@@ -85,120 +110,111 @@ export function simplifyNativeSequences<T>(
   isEntityBlackboardKeyUnused?: (key: string) => boolean,
   scope: 'sequence' | 'resource' = 'sequence',
 ): T {
+  // 只有完整资源能证明距离写入无人读取。先完成局部化简，有待定写入才收集读取集。
+  const nodes: ActionNode[] | undefined =
+    scope === 'resource' && isEntityBlackboardKeyUnused ? [] : undefined;
   let previousReads: ReadonlySet<string> | undefined;
-  let reads = new Set<string>();
-  const visit = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(visit);
-    if (value === null || typeof value !== 'object') return value;
-    const object = Object.fromEntries(
-      Object.entries(value).map(([key, child]) => [key, visit(child)]),
-    );
-    if ('body' in object && 'metadata' in object && 'sourcePath' in object) {
-      const usage = summarizeNativeBlackboardUsage(
-        object as unknown as NativeActionNodeSource<KnownNativeActionLeafSource>,
-      );
-      for (const key of usage.reads) reads.add(key);
+  let hasDistanceWrite = false;
+
+  const simplify = (node: ActionNode, canRemove: boolean): ActionNode | undefined => {
+    const body = node.body;
+    if (
+      body.kind === 'ifElse' &&
+      body.condition.actions.every(
+        child => !child.metadata.enabled || canOmitUnusedNativeCondition(child),
+      )
+    ) {
+      if (
+        canRemove &&
+        body.alwaysNext &&
+        body.whenTrue.actions.every(invisible) &&
+        body.whenFalse.actions.every(invisible)
+      )
+        return undefined;
+      const condition = body.condition;
+      if (
+        (condition.actions.length ||
+          condition.onlyExecuteWhenSourceIsMainCharacter ||
+          condition.onlyExecuteWhenSourceIsGuard) &&
+        sameBranches(body.whenTrue, body.whenFalse)
+      )
+        return { ...node, body: { ...body, condition: emptySequence() } };
     }
-    if (object.family === 'projectile' || object.family === 'abilityEntity') {
-      const leaf = object as unknown as Extract<
-        KnownNativeActionLeafSource,
-        { family: 'projectile' | 'abilityEntity' }
-      >;
-      if (leaf.action.assignEntityBlackboard && isEntityBlackboardKeyUnused) {
-        return {
-          ...leaf,
-          action: {
-            ...leaf.action,
-            assignments: leaf.action.assignments.filter(
-              assignment => !isEntityBlackboardKeyUnused(assignment.targetKey),
-            ),
-          },
-        };
+    if (!canRemove) return node;
+    if (
+      body.kind === 'switch' &&
+      body.alwaysNext &&
+      body.options.every(option => option.action.actions.every(invisible))
+    )
+      return undefined;
+    if (nodes && body.kind === 'leaf' && body.value.family === 'spatialMeasurement') {
+      const action = body.value.action;
+      if (
+        previousReads &&
+        !previousReads.has(action.outputKey) &&
+        isEntityBlackboardKeyUnused?.(action.outputKey) &&
+        isReadOnlyNativeTarget(action.source) &&
+        isReadOnlyNativeTarget(action.target)
+      )
+        return undefined;
+      hasDistanceWrite = true;
+    }
+    return node;
+  };
+
+  const visit = (value: unknown): unknown => {
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) {
+      let next: unknown[] | undefined;
+      for (let i = 0; i < value.length; i++) {
+        const item = visit(value[i]);
+        if (!Object.is(item, value[i])) (next ??= value.slice())[i] = item;
       }
+      return next ?? value;
+    }
+    // 来源 IR 由多个投影共享，只复制包含改动的路径。
+    const record = value as Record<string, unknown>;
+    let object = record;
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
+      const child = visit(record[key]);
+      if (Object.is(child, record[key])) continue;
+      if (object === record) object = { ...record };
+      object[key] = child;
+    }
+    if (isActionNode(object)) nodes?.push(object);
+    if (isSpawn(object) && object.action.assignEntityBlackboard && isEntityBlackboardKeyUnused) {
+      const action = object.action;
+      const assignments = action.assignments.filter(
+        item => !isEntityBlackboardKeyUnused(item.targetKey),
+      );
+      if (assignments.length !== action.assignments.length)
+        return { ...object, action: { ...action, assignments } };
     }
     if (!isSequence(object)) return object;
-    // NotNext 绑定下一次动作调用的返回值；删除调用会使反转落到别的动作上。
-    const hasResultInversion = object.actions.some(
+    // NotNext 反转下次调用的结果，删除调用会把反转传给别的动作。
+    const canRemove = !object.actions.some(
       node => node.metadata.enabled && node.body.kind === 'negateNextResult',
     );
-    return {
-      ...object,
-      actions: object.actions
-        .filter(node => {
-          if (hasResultInversion) return true;
-          const body = node.body;
-          // 先消除纯表现消费者，再用上一轮的保守读取集合清理距离写入。
-          // 外部证明必须涵盖其他入口和资源；缺少证明时不能把局部无读取当作无用途。
-          if (body.kind === 'leaf' && body.value.family === 'spatialMeasurement') {
-            const action = body.value.action;
-            if (
-              scope === 'resource' &&
-              previousReads &&
-              !previousReads.has(action.outputKey) &&
-              isEntityBlackboardKeyUnused?.(action.outputKey) &&
-              isReadOnlyNativeTarget(action.source) &&
-              isReadOnlyNativeTarget(action.target)
-            )
-              return false;
-          }
-          if (
-            body.kind === 'ifElse' &&
-            body.alwaysNext &&
-            body.condition.actions.every(
-              child => !child.metadata.enabled || canOmitUnusedNativeCondition(child),
-            ) &&
-            [body.whenTrue, body.whenFalse].every(branch =>
-              branch.actions.every(
-                child => !child.metadata.enabled || isCombatInvisiblePresentationLeaf(child),
-              ),
-            )
-          )
-            return false;
-          // alwaysNext 使无匹配和任意分支都继续；纯表现分支没有战斗副作用。
-          return !(
-            body.kind === 'switch' &&
-            body.alwaysNext &&
-            body.options.every(option =>
-              option.action.actions.every(
-                child => !child.metadata.enabled || isCombatInvisiblePresentationLeaf(child),
-              ),
-            )
-          );
-        })
-        .map(node => {
-          const body = node.body;
-          if (
-            body.kind !== 'ifElse' ||
-            !body.condition.actions.every(
-              child => !child.metadata.enabled || canOmitUnusedNativeCondition(child),
-            ) ||
-            !isDeepStrictEqual(comparable(body.whenTrue), comparable(body.whenFalse))
-          )
-            return node;
-          return {
-            ...node,
-            body: {
-              ...body,
-              condition: {
-                actions: [],
-                onlyExecuteWhenSourceIsMainCharacter: false,
-                onlyExecuteWhenSourceIsGuard: false,
-              },
-            },
-          };
-        }),
-    };
+    let actions: ActionNode[] | undefined;
+    for (const [index, node] of object.actions.entries()) {
+      const replacement = simplify(node, canRemove);
+      if (node !== replacement) actions ??= object.actions.slice(0, index);
+      if (replacement) actions?.push(replacement);
+    }
+    return actions ? { ...object, actions } : object;
   };
+
   let current: unknown = source;
   for (;;) {
-    reads = new Set();
+    hasDistanceWrite = false;
     const next = visit(current);
-    if (
-      previousReads &&
-      isDeepStrictEqual(previousReads, reads) &&
-      isDeepStrictEqual(current, next)
-    )
-      return next as T;
+    if (!nodes || !hasDistanceWrite) return next as T;
+    const reads = new Set<string>();
+    for (const node of nodes)
+      for (const key of summarizeNativeBlackboardUsage(node).reads) reads.add(key);
+    if (current === next && isDeepStrictEqual(previousReads, reads)) return next as T;
+    nodes.length = 0;
     previousReads = reads;
     current = next;
   }

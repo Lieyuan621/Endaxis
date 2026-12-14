@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createProjectFileReader } from './projectFileSession';
+import { createProjectFileReader, ProjectChangedDuringImport } from './projectFileSession';
 import { createEmptyProject } from '../../core/project/createProject';
 import { ProjectEditorSession } from '../../application/editor/projectEditorSession';
 
@@ -60,7 +60,7 @@ it('rejects an edit then undo even if project identity is restored', async () =>
   session.undo();
   expect(session.snapshot.project).toBe(initial);
   a.resolve('A');
-  await expect(pending).rejects.toThrow('读取文件期间当前项目已变化');
+  await expect(pending).rejects.toThrow(ProjectChangedDuringImport);
   expect(await reader.read(async () => 'retry')).toBe('retry');
 });
 it.each(['resolve', 'reject'])('ignores completion after disposal: %s', async outcome => {

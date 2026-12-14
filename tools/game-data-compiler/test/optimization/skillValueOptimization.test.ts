@@ -1,10 +1,16 @@
+import { testCombatOperations } from '../../../../src/test/combatOperations';
 import { createNativeEventFixture } from '../../../../src/core/combat/events/nativeEventTestFixture';
 import { skillFixture } from '../../../../src/test/skillFixture';
 import { extractResourceDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
 /** 验证黑板裁剪的真实读取、缺键错误、跨入口保留和序列生命周期。 */
 import { describe, expect, it } from 'vitest';
-import type { CombatStepForKind } from '../../src/compiler/intermediateDefinitions.ts';
-import type { SkillDefinition } from '../../src/compiler/intermediateDefinitions.ts';
+import type {
+  CombatStepForKind,
+  SkillDefinition,
+  ActionGraphNode,
+  ActionGraphReference,
+  ActionGraphStep,
+} from '../../src/compiler/intermediateDefinitions.ts';
 import { pruneUnusedGraphSkillValues } from '../../src/compiler/optimization/graphValueOptimization.ts';
 import { optimizeResourceGraphs } from '../../src/compiler/optimization/resourceGraphOptimization.ts';
 import { compileGraphSequence } from '../support/graphSequence.ts';
@@ -14,11 +20,6 @@ import {
   resolveActionValueOperand,
 } from '../../../../src/core/combat/actions/actionBlackboard.ts';
 import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
-import type {
-  ActionGraphNode,
-  ActionGraphReference,
-  ActionGraphStep,
-} from '../../src/compiler/intermediateDefinitions.ts';
 
 const literal = (value: number) => ({ kind: 'constant' as const, value });
 const board = (key: string) => ({ kind: 'blackboard' as const, key });
@@ -97,22 +98,25 @@ function executeSkillPrograms(input: SkillDefinition): readonly number[] {
     new ActionBlackboard(),
   );
   const observed: number[] = [];
-  const operations = new ActionBlackboardOperationExecutor({
-    execute(step, context) {
-      if (step.kind === 'changeResource') {
-        observed.push(
-          typeof step.parameters.amount === 'number'
-            ? step.parameters.amount
-            : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-        );
-      }
-      if (step.kind === 'createSpatialPointTargets') {
-        observed.push(resolveActionValueOperand(step.parameters.count, context!.blackboard));
-      }
-      return true;
+  const operations = testCombatOperations(
+    { blackboard: new ActionBlackboardOperationExecutor() },
+    {
+      execute(step, context) {
+        if (step.kind === 'changeResource') {
+          observed.push(
+            typeof step.parameters.amount === 'number'
+              ? step.parameters.amount
+              : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
+          );
+        }
+        if (step.kind === 'createSpatialPointTargets') {
+          observed.push(resolveActionValueOperand(step.parameters.count, context!.blackboard));
+        }
+        return true;
+      },
+      evaluate: () => true,
     },
-    evaluate: () => true,
-  });
+  );
   const runtime = new CombatActionSequenceRuntime(
     operations,
     { blackboard },
@@ -122,8 +126,8 @@ function executeSkillPrograms(input: SkillDefinition): readonly number[] {
   );
   for (const entry of input.scheduledSequences) {
     const program = runtime.createSequence(compileGraphSequence(entry.sequence, input.actionGraph));
-    program.reset({});
-    program.executeInstant({});
+    program.reset();
+    program.executeInstant();
   }
   return observed;
 }
@@ -294,17 +298,20 @@ describe('技能黑板和算术写入裁剪', () => {
     }
     const boardState = new ActionBlackboard({ value: 0 });
     const runtime = new CombatActionSequenceRuntime(
-      new ActionBlackboardOperationExecutor({
-        execute: () => true,
-        evaluate: () => true,
-      }),
+      testCombatOperations(
+        { blackboard: new ActionBlackboardOperationExecutor() },
+        {
+          execute: () => true,
+          evaluate: () => true,
+        },
+      ),
       { blackboard: boardState },
     );
     const action = runtime.createSequence(
       compileGraphSequence(result.scheduledSequences[0]!.sequence, result.actionGraph),
     );
-    action.tryExecute({});
-    action.tick(1, {});
+    action.tryExecute();
+    action.tick(1);
     expect(boardState.getNumber('value')).toBe(7);
   });
 

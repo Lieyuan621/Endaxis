@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
@@ -1147,20 +1148,7 @@ function track(slug: string, casts: readonly (readonly [string, string, number])
     if (!skill) throw new Error(`missing fixture skill '${slug}/${selection}'`);
     return skill;
   };
-  return {
-    id: slug,
-    operator: {
-      operatorSlug: slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
+  return createTestTrack(slug, slug, {
     skillCasts: casts.map(([skillGroupKey, skillKey, startFrame]) => ({
       id: `${slug}:${skillKey}`,
       source: {
@@ -1170,7 +1158,7 @@ function track(slug: string, casts: readonly (readonly [string, string, number])
       },
       placement: { startFrame },
     })),
-  };
+  });
 }
 
 // 用一组真实资源验证接续窗口接入；其他段数不重复验证相同调度规则。

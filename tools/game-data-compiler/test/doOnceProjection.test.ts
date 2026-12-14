@@ -174,12 +174,12 @@ describe('DoOnce 原生动作边界', () => {
       );
     const runtime = makeRuntime();
     const instance = runtime.createSequence(compiled);
-    expect(instance.executeInstant({})).toBe(true);
-    expect(instance.executeInstant({})).toBe(true);
+    expect(instance.executeInstant()).toBe(true);
+    expect(instance.executeInstant()).toBe(true);
     expect(calls).toBe(2);
-    makeRuntime().createSequence(compiled).executeInstant({});
+    makeRuntime().createSequence(compiled).executeInstant();
     expect(calls).toBe(4);
-    runtime.createSequence(compiled).executeInstant({});
+    runtime.createSequence(compiled).executeInstant();
     expect(calls).toBe(6);
   });
 

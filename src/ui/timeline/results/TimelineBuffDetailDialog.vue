@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { EaButton, EaChevronIcon, EaDialog } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import {
@@ -20,7 +19,7 @@ const props = defineProps<{
   visible: boolean;
   target: BuffDetailTarget | null;
   fps: number;
-  receiptEntries?: readonly CombatReceiptEntry[];
+  origins: CombatObjectOrigins;
   operatorLabel?: (operatorId: string) => string;
   objectName?: CombatObjectOwnName;
   objectIcon?: CombatObjectIconResolver;
@@ -87,7 +86,6 @@ const durationFrames = computed(() =>
     ? 0
     : Math.max(0, activeInstance.value.endFrame - activeInstance.value.startFrame),
 );
-const origins = computed(() => new CombatObjectOrigins(props.receiptEntries ?? []));
 const originRoot = computed(() =>
   activeInstance.value?.instanceId === undefined || !props.target
     ? undefined
@@ -251,7 +249,7 @@ function endReasonText(instance: BuffDetailInstance): string {
         </p>
         <CombatObjectOriginGraph
           :object-name="objectName"
-          v-if="originRoot && originSequence !== undefined && receiptEntries?.length"
+          v-if="originRoot && originSequence !== undefined && origins.receipt(originSequence)"
           :key="`${originRoot.ownerId}:${originRoot.instanceId}:${originSequence}`"
           :origins="origins"
           :root="originRoot"

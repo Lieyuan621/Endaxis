@@ -18,7 +18,7 @@ describe('公共图结构校验', () => {
       },
       dataNodes: { result: { type: 'boolean', expression } },
     };
-    expect(validateActionGraph(graph).get('start')).toContain('end');
+    expect(validateActionGraph(graph).dependencies.get('start')).toContain('end');
     expression.action.$sequence = 'start';
     expect(() => validateActionGraph(graph)).toThrow('recursive action graph');
     expression.action.$sequence = 'missing';

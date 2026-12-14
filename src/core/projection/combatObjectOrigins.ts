@@ -31,6 +31,8 @@ export type CombatObjectRelation =
   | 'endedBuff'
   | 'eventSource';
 
+const productionRelations: ReadonlySet<CombatObjectRelation> = new Set(['producedBy']);
+
 const buffEventRelations: Readonly<Record<string, CombatObjectRelation>> = {
   BuffApplied: 'appliedBuff',
   BuffStackChanged: 'changedStacks',
@@ -73,22 +75,74 @@ export type CombatObjectTrace =
     }
   | { readonly status: 'notFound' | 'missing' | 'cycle' | 'limit' };
 
+/** 只有追溯叠层、转化和反向关系时，才需要展开逐次事件。 */
+function indexObjectEvents(entries: Iterable<CombatReceiptEntry>) {
+  const firstSeen = new Map<string, number>();
+  const buffEvents = new Map<string, CombatReceiptEntry[]>();
+  const castEvents = new Map<string, CombatReceiptEntry[]>();
+  const conversions = new Map<string, CombatReceiptEntry[]>();
+  const mention = (key: string, sequence: number) => {
+    if ((firstSeen.get(key) ?? Infinity) > sequence) firstSeen.set(key, sequence);
+  };
+  const record = (
+    index: Map<string, CombatReceiptEntry[]>,
+    key: string,
+    entry: CombatReceiptEntry,
+  ) => {
+    const events = index.get(key);
+    if (events) events.push(entry);
+    else index.set(key, [entry]);
+  };
+  for (const entry of entries) {
+    if (entry.producedBy) mention(combatObjectKey(entry.producedBy), entry.sequence);
+    if (entry.runtimeSource) mention(combatObjectKey(entry.runtimeSource), entry.sequence);
+    const buff = eventBuff(entry);
+    if (buff) {
+      const key = combatObjectKey(buff);
+      mention(key, entry.sequence);
+      record(buffEvents, key, entry);
+      // 施放回执可能排在事件之后，查询时再核对施放者。
+      const castId = entry.data?.castId;
+      if (typeof castId === 'string') record(castEvents, castId, entry);
+    }
+    if (
+      entry.event === 'ElementalAttachmentConverted' &&
+      entry.targetId !== undefined &&
+      typeof entry.data?.outputInstanceId === 'number'
+    ) {
+      const key = combatObjectKey({
+        kind: 'buff',
+        ownerId: entry.targetId,
+        instanceId: entry.data.outputInstanceId,
+      });
+      record(conversions, key, entry);
+    }
+  }
+  return { firstSeen, buffEvents, castEvents, conversions };
+}
+
 /** 固定结果的可丢弃索引；不读取活动实例或当前编辑草稿，不重新执行战斗。 */
 export class CombatObjectOrigins {
   readonly #facts = new Map<string, CombatReceiptEntry>();
-  readonly #receipts = new Map<number, CombatReceiptEntry>();
+  readonly #receipts: readonly CombatReceiptEntry[] | Map<number, CombatReceiptEntry>;
   readonly #nodes = new Map<string, CombatObjectNode>();
   readonly #owned = new WeakSet<CombatObjectNode>();
   readonly #casts = new Map<string, { ref: CombatObjectRef; sequence: number }>();
-  readonly #firstSeen = new Map<string, number>();
-  readonly #buffEvents = new Map<string, number[]>();
-  readonly #castEvents = new Map<string, number[]>();
-  readonly #conversions = new Map<string, number[]>();
+  #history?: ReturnType<typeof indexObjectEvents>;
 
   constructor(entries: Iterable<CombatReceiptEntry>) {
-    for (const entry of entries) {
-      if (this.#receipts.has(entry.sequence)) throw new Error('duplicate receipt sequence');
-      this.#receipts.set(entry.sequence, entry);
+    // 完整回执的序号就是数组下标。只为乱序或筛选后的回执另建索引。
+    const rows: readonly CombatReceiptEntry[] =
+      Array.isArray(entries) && Object.isFrozen(entries) ? entries : [...entries];
+    const index = rows.every((entry, i) => entry.sequence === i)
+      ? undefined
+      : new Map<number, CombatReceiptEntry>();
+    this.#receipts = index ?? rows;
+    for (const entry of rows) {
+      if (index) {
+        if (index.has(entry.sequence)) throw new Error('duplicate receipt sequence');
+        index.set(entry.sequence, entry);
+      }
       if (
         entry.event === 'SkillStarted' &&
         typeof entry.data?.castId === 'string' &&
@@ -100,72 +154,46 @@ export class CombatObjectOrigins {
           sequence: entry.sequence,
         });
       }
-      const mention = (ref: CombatObjectRef | undefined) => {
-        if (ref === undefined) return;
-        const key = combatObjectKey(ref);
-        this.#firstSeen.set(key, Math.min(this.#firstSeen.get(key) ?? Infinity, entry.sequence));
-      };
       if (entry.subject !== undefined) {
         const key = combatObjectKey(entry.subject);
         if (this.#facts.has(key)) throw new Error(`duplicate object birth ${key}`);
         this.#facts.set(key, entry);
       }
-      mention(entry.subject);
-      mention(entry.producedBy);
-      mention(entry.runtimeSource);
-      mention(eventBuff(entry));
-      if (entry.event === 'DamageApplied' || entry.event === 'SkillStarted') {
-        mention({ kind: 'receipt', sequence: entry.sequence });
-      }
-    }
-    // 收齐出生记录后才发出句柄；Buff 的 Start 可在同帧同步产生其他对象。
-    for (const entry of this.#receipts.values()) {
-      if (
-        entry.event === 'ElementalAttachmentConverted' &&
-        entry.targetId !== undefined &&
-        typeof entry.data?.outputInstanceId === 'number'
-      ) {
-        const key = combatObjectKey({
-          kind: 'buff',
-          ownerId: entry.targetId,
-          instanceId: entry.data.outputInstanceId,
-        });
-        const values = this.#conversions.get(key) ?? [];
-        values.push(entry.sequence);
-        this.#conversions.set(key, values);
-      }
-      const buff = eventBuff(entry);
-      if (buff !== undefined) {
-        this.get(buff);
-        this.get({ kind: 'receipt', sequence: entry.sequence });
-        const key = combatObjectKey(buff);
-        const events = this.#buffEvents.get(key) ?? [];
-        events.push(entry.sequence);
-        this.#buffEvents.set(key, events);
-        const cast =
-          typeof entry.data?.castId === 'string' ? this.#casts.get(entry.data.castId) : undefined;
-        if (cast !== undefined) {
-          const castKey = combatObjectKey(cast.ref);
-          const castEvents = this.#castEvents.get(castKey) ?? [];
-          castEvents.push(entry.sequence);
-          this.#castEvents.set(castKey, castEvents);
-        }
-      }
-      if (entry.subject !== undefined) this.get(entry.subject);
-      if (entry.producedBy !== undefined) this.get(entry.producedBy);
-      if (entry.runtimeSource !== undefined) this.get(entry.runtimeSource);
-      if (entry.event === 'DamageApplied' || entry.event === 'SkillStarted') {
-        this.get({ kind: 'receipt', sequence: entry.sequence });
-      }
-      entry.appliedDamageModifiers?.forEach((_, index) =>
-        this.get({ kind: 'modifier', sequence: entry.sequence, index }),
-      );
     }
   }
+  #events() {
+    return (this.#history ??= indexObjectEvents(this.#receipts.values()));
+  }
 
-  /** 枚举本结果已记录或被明确引用的对象，不扫描定义目录。 */
+  /** 只有枚举全图时才创建全部句柄。顺序按回执确定，与先前查询顺序无关。 */
   *objects(): IterableIterator<CombatObjectNode> {
-    yield* [...this.#nodes.values()];
+    const nodes = new Set<CombatObjectNode>();
+    for (const entry of this.#receipts.values()) {
+      const buff = eventBuff(entry);
+      if (buff) {
+        nodes.add(this.get(buff));
+        nodes.add(this.get({ kind: 'receipt', sequence: entry.sequence }));
+      }
+      if (entry.subject) nodes.add(this.get(entry.subject));
+      if (entry.producedBy) nodes.add(this.get(entry.producedBy));
+      if (entry.runtimeSource) nodes.add(this.get(entry.runtimeSource));
+      if (entry.event === 'DamageApplied' || entry.event === 'SkillStarted') {
+        nodes.add(this.get({ kind: 'receipt', sequence: entry.sequence }));
+      }
+      entry.appliedDamageModifiers?.forEach((_, index) =>
+        nodes.add(this.get({ kind: 'modifier', sequence: entry.sequence, index })),
+      );
+    }
+    for (const node of this.#nodes.values()) nodes.add(node);
+    yield* nodes;
+  }
+
+  receipts(): IterableIterator<CombatReceiptEntry> {
+    return this.#receipts.values();
+  }
+
+  receipt(sequence: number): CombatReceiptEntry | undefined {
+    return this.#receipts instanceof Map ? this.#receipts.get(sequence) : this.#receipts[sequence];
   }
 
   get(ref: CombatObjectRef): CombatObjectNode {
@@ -174,7 +202,7 @@ export class CombatObjectOrigins {
     if (known !== undefined) return known;
     const fact =
       ref.kind === 'receipt' || ref.kind === 'modifier'
-        ? this.#receipts.get(ref.sequence)
+        ? this.receipt(ref.sequence)
         : this.#facts.get(key);
     const node = Object.freeze({
       ref: Object.freeze({ ...ref }),
@@ -210,19 +238,21 @@ export class CombatObjectOrigins {
   buffState(buff: CombatObjectNode, throughSequence: number): CombatObjectNode {
     this.#requireOwned(buff);
     if (buff.ref.kind !== 'buff') return buff;
-    const events = (this.#buffEvents.get(combatObjectKey(buff.ref)) ?? [])
-      .map(sequence => this.#receipts.get(sequence)!)
-      .filter(entry => entry.sequence <= throughSequence)
-      .sort((a, b) => a.sequence - b.sequence);
-    const initial = events.find(entry => entry.event === 'BuffApplied');
-    const changes = events.filter(
-      entry =>
+    let initial: CombatReceiptEntry | undefined;
+    let change: CombatReceiptEntry | undefined;
+    for (const entry of this.#events().buffEvents.get(combatObjectKey(buff.ref)) ?? []) {
+      if (entry.sequence > throughSequence) continue;
+      if (entry.event === 'BuffApplied' && entry.sequence < (initial?.sequence ?? Infinity))
+        initial = entry;
+      if (
         entry.event === 'BuffStackChanged' &&
         typeof entry.data?.delta === 'number' &&
         entry.data.delta !== 0 &&
-        entry.sequence > (initial?.sequence ?? -1),
-    );
-    const state = changes.at(-1) ?? initial;
+        entry.sequence > (change?.sequence ?? -1)
+      )
+        change = entry;
+    }
+    const state = change && change.sequence > (initial?.sequence ?? -1) ? change : initial;
     return state ? this.get({ kind: 'receipt', sequence: state.sequence }) : buff;
   }
 
@@ -230,20 +260,29 @@ export class CombatObjectOrigins {
   directModifiers(hit: CombatObjectNode): readonly CombatDirectModifier[] {
     this.#requireOwned(hit);
     if (hit.ref.kind !== 'receipt' || hit.fact?.event !== 'DamageApplied') return [];
-    return (hit.fact.appliedDamageModifiers ?? []).map((modifier, index) => ({
-      node: this.get({ kind: 'modifier', sequence: hit.fact!.sequence, index }),
+    const { fact } = hit;
+    return (fact.appliedDamageModifiers ?? []).map((modifier, index) =>
+      this.#directModifier(fact.sequence, index, modifier),
+    );
+  }
+
+  #directModifier(
+    sequence: number,
+    index: number,
+    modifier: AppliedDamageModifier,
+  ): CombatDirectModifier {
+    return {
+      node: this.get({ kind: 'modifier', sequence, index }),
       modifier,
       ...(modifier.buff === undefined
         ? {}
-        : {
-            buff: this.get({ kind: 'buff', ...modifier.buff }),
-          }),
+        : { buff: this.get({ kind: 'buff', ...modifier.buff }) }),
       provider: this.get(
         modifier.sourceActionId === undefined
           ? runtimeTargetFromEntityId(modifier.sourceId)
           : { kind: 'action', ownerId: modifier.sourceId, actionId: modifier.sourceActionId },
       ),
-    }));
+    };
   }
 
   /** 只沿归属解析直接提供者；不沿产生者、增益或消费关系递归分配。 */
@@ -262,6 +301,14 @@ export class CombatObjectOrigins {
   /** 边的类别由回执协议解释，不能从任意对象字段递归猜测。 */
   relations(node: CombatObjectNode, throughSequence = Infinity): readonly CombatObjectLink[] {
     this.#requireOwned(node);
+    return this.#links(node, throughSequence);
+  }
+
+  #links(
+    node: CombatObjectNode,
+    throughSequence: number,
+    accepted?: ReadonlySet<CombatObjectRelation>,
+  ): CombatObjectLink[] {
     const links: CombatObjectLink[] = [];
     const fact = node.fact;
     if (fact !== undefined && fact.sequence > throughSequence) return links;
@@ -270,16 +317,21 @@ export class CombatObjectOrigins {
       ref: CombatObjectRef | undefined,
       sequence = fact?.sequence,
     ) => {
-      if (ref !== undefined) links.push({ relation, target: this.get(ref), sequence });
+      if (ref !== undefined && (!accepted || accepted.has(relation)))
+        links.push({ relation, target: this.get(ref), sequence });
     };
     if (node.ref.kind === 'modifier') {
-      const direct = this.directModifiers(
-        this.get({ kind: 'receipt', sequence: node.ref.sequence }),
-      )[node.ref.index];
-      if (direct !== undefined) {
+      const modifier = fact?.appliedDamageModifiers?.[node.ref.index];
+      if (fact?.event === 'DamageApplied' && modifier !== undefined) {
+        const direct = this.#directModifier(node.ref.sequence, node.ref.index, modifier);
         add('providedBy', direct.provider.ref);
         add('producedBy', direct.buff?.ref);
       }
+      return links;
+    }
+    // 时间轴只沿产生关系查询时，无需展开整组修正器、叠层与事件。
+    if (accepted?.size === 1 && accepted.has('producedBy')) {
+      add('producedBy', fact?.producedBy);
       return links;
     }
     if (fact !== undefined) {
@@ -324,15 +376,15 @@ export class CombatObjectOrigins {
       add('ownedBy', this.#entity(node.ref.ownerId));
     const events =
       node.ref.kind === 'buff'
-        ? this.#buffEvents.get(combatObjectKey(node.ref))
-        : node.ref.kind === 'action'
-          ? this.#castEvents.get(combatObjectKey(node.ref))
+        ? this.#events().buffEvents.get(combatObjectKey(node.ref))
+        : node.ref.kind === 'action' && this.isSkillCast(node)
+          ? this.#events().castEvents.get(node.ref.actionId)
           : undefined;
     if (node.ref.kind === 'buff') {
       const state = this.buffState(node, throughSequence);
       if (state !== node) add('stackedBy', state.ref, state.fact?.sequence);
     }
-    for (const sequence of events ?? []) {
+    for (const { sequence } of events ?? []) {
       if (sequence <= throughSequence)
         add(
           node.ref.kind === 'buff' ? 'buffEvent' : 'castEvent',
@@ -341,7 +393,7 @@ export class CombatObjectOrigins {
         );
     }
     if (node.ref.kind === 'buff')
-      for (const sequence of this.#conversions.get(combatObjectKey(node.ref)) ?? [])
+      for (const { sequence } of this.#events().conversions.get(combatObjectKey(node.ref)) ?? [])
         if (sequence <= throughSequence)
           add('convertedBy', { kind: 'receipt', sequence }, sequence);
     return links;
@@ -358,7 +410,7 @@ export class CombatObjectOrigins {
     } = {},
   ): CombatObjectTrace {
     this.#requireOwned(start);
-    const accepted = new Set(options.relations ?? ['producedBy']);
+    const accepted = options.relations ? new Set(options.relations) : productionRelations;
     const cutoff = options.throughSequence ?? start.fact?.sequence ?? Infinity;
     if (cutoff !== Infinity && (!Number.isSafeInteger(cutoff) || cutoff < -1)) {
       throw new RangeError('invalid origin history boundary');
@@ -377,15 +429,17 @@ export class CombatObjectOrigins {
       if (visited.size >= maximum) return { status: 'limit' };
       visited.add(node);
       if (
-        (node.fact?.sequence ?? this.#firstSeen.get(combatObjectKey(node.ref)) ?? Infinity) >
-          cutoff &&
-        !['action', 'operator', 'enemy', 'spatialPoint'].includes(node.ref.kind)
+        cutoff !== Infinity &&
+        !['action', 'operator', 'enemy', 'spatialPoint'].includes(node.ref.kind) &&
+        (node.fact?.sequence ??
+          this.#events().firstSeen.get(combatObjectKey(node.ref)) ??
+          Infinity) > cutoff
       ) {
         incomplete = 'missing';
         continue;
       }
       if (node !== start && matches(node)) return { status: 'found', node, path };
-      const links = this.relations(node, cutoff).filter(link => accepted.has(link.relation));
+      const links = this.#links(node, cutoff, accepted);
       if (
         links.length === 0 &&
         accepted.has('producedBy') &&

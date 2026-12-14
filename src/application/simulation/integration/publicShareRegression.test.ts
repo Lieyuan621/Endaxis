@@ -6,7 +6,7 @@ import { skillSettings } from '../../../data/combat/skillSettings';
 import { projectBuffTimelineViz } from '../../../core/projection/buffTimelineViz';
 import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
 import { findBuffDamageSegment } from '../../../ui/timeline/results/enemyBuffDamageHits';
-import { layoutEnemyDamageHits } from '../../../ui/timeline/results/enemyDamageHitLayout';
+import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
 import { ActionExecutionTrace } from '../../../core/combat/actions/actionExecutionTrace';
 import { indexExecutionTrace, directTraceReceipts } from '../executionTraceNavigation';
 import { getCompiledGraphLocation } from '../../../core/compiler/compileActionGraph';
@@ -114,12 +114,7 @@ it('runs the public low-star action sequence with native definitions without rew
   const viz = projectEnemyEffectViz(run.receiptEntries, run.frame);
   const hits = viz.damageHits ?? [];
   expect(hits.length).toBeGreaterThan(0);
-  const positionedHits = layoutEnemyDamageHits(
-    run.receiptEntries,
-    segments,
-    viz.markers,
-    new Set(),
-  );
+  const positionedHits = layoutEnemyEffects(viz, segments, new Set()).damageHits;
   const positionedSequences = new Set(
     positionedHits.flatMap(position => position.group.map(entry => entry.sequence)),
   );

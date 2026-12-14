@@ -14,6 +14,7 @@ export class ScenarioEditConstraintError extends Error {
  */
 export function assertScenarioEditAllowed(before: ScenarioDocument, after: ScenarioDocument): void {
   if (before === after) return;
+  if (before.tracks === after.tracks) return;
   const locked = before.tracks.flatMap(track =>
     (track?.skillCasts ?? []).filter(cast => cast.presentation?.locked),
   );
@@ -31,12 +32,15 @@ export function assertScenarioEditAllowed(before: ScenarioDocument, after: Scena
   };
   const oldInputs = index(before);
   const newInputs = index(after);
+  // 同一连续组的多个锁块共用前驱。只有本轮回到已检查的成员才是环。
+  const checkedBy = new Map<string, string>();
   for (const lockedCast of locked) {
     let id: string | undefined = lockedCast.id;
-    const visited = new Set<string>();
     while (id !== undefined) {
-      if (visited.has(id)) throw new ScenarioEditConstraintError(lockedCast.id);
-      visited.add(id);
+      const checked = checkedBy.get(id);
+      if (checked === lockedCast.id) throw new ScenarioEditConstraintError(lockedCast.id);
+      if (checked !== undefined) break;
+      checkedBy.set(id, lockedCast.id);
       const oldInput = oldInputs.get(id);
       const newInput = newInputs.get(id);
       if (

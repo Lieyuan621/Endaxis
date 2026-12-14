@@ -7,9 +7,7 @@ import { createActionGraphCompilation } from '../../../compiler/compileActionGra
 import type { ActionGraphStep } from '../../../../../packages/game-data-contract/src/actionGraph';
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../../actions/combatActionSequenceRuntime';
-import { createCombatOperationHostState } from '../../state/actionState';
 import { bindRestoredCombatOperatorInitializations } from './combatOperatorInitializationRestoration';
-import { CombatOperationPrograms } from '../../actions/combatOperationPrograms';
 import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
 import { EquipmentEventRuntime } from '../../abilities/equipmentEventRuntime';
 
@@ -47,21 +45,20 @@ const program: CompiledOperatorInitializationProgram = {
 
 it('恢复直接养成初始化时绑定原序列与动作状态但不重新执行', () => {
   const blackboard = new ActionBlackboard(program.initialBlackboard);
-  const operationState = createCombatOperationHostState();
+
   const originalRuntime = new CombatActionSequenceRuntime(
     {
-      operationHost: { state: operationState, programs: new CombatOperationPrograms() },
       execute: () => true,
       evaluate: () => true,
     },
     { blackboard },
   );
   const originalSequence = originalRuntime.createSequence(program.sequence);
-  originalSequence.executeInstant({});
+  originalSequence.executeInstant();
   const copied = structuredClone({
     key: program.key,
     blackboard: blackboard.runtimeState,
-    operations: operationState,
+
     enableSequence: null,
     initializationSequence: originalSequence.runtimeState,
     initializationExecuted: true,
@@ -72,8 +69,7 @@ it('恢复直接养成初始化时绑定原序列与动作状态但不重新执�
     programs: [program],
     states: new Map([[program.key, copied]]),
     semanticEvents: new CombatSemanticEventRuntime(),
-    createOperations: (_program, state) => ({
-      operationHost: { state: state.operations, programs: new CombatOperationPrograms() },
+    createOperations: () => ({
       execute: () => {
         executions += 1;
         return true;
@@ -113,10 +109,9 @@ it('恢复装备初始化时继续使用对应贡献的同一块黑板', () => {
   );
   originalEquipment.enable(0);
   const blackboard = originalEquipment.blackboardFor(0);
-  const operationState = createCombatOperationHostState();
+
   const sequenceRuntime = new CombatActionSequenceRuntime(
     {
-      operationHost: { state: operationState, programs: new CombatOperationPrograms() },
       execute: () => true,
       evaluate: () => true,
     },
@@ -124,14 +119,14 @@ it('恢复装备初始化时继续使用对应贡献的同一块黑板', () => {
   );
   const initializationSequence = sequenceRuntime.createSequence(equipmentProgram.sequence);
   const enableSequence = sequenceRuntime.createSequence(equipmentProgram.enableSequence!);
-  enableSequence.tryExecute({});
+  enableSequence.tryExecute();
   const copied = structuredClone({
     equipment: originalEquipment.runtimeState,
     initialization: {
       key: equipmentProgram.key,
       equipmentContributionIndex: 0,
       blackboard: blackboard.runtimeState,
-      operations: operationState,
+
       enableSequence: enableSequence.runtimeState,
       initializationSequence: initializationSequence.runtimeState,
       initializationExecuted: true,
@@ -151,8 +146,7 @@ it('恢复装备初始化时继续使用对应贡献的同一块黑板', () => {
     states: new Map([[equipmentProgram.key, copied.initialization]]),
     semanticEvents: new CombatSemanticEventRuntime(),
     equipment: restoredEquipment,
-    createOperations: (_program, state) => ({
-      operationHost: { state: state.operations, programs: new CombatOperationPrograms() },
+    createOperations: () => ({
       execute: () => true,
       evaluate: () => true,
     }),

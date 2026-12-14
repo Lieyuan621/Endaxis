@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../test/combatOperations';
 import { ActionBlackboard } from '../../core/combat/actions/actionBlackboard';
 import { EventContextConditionExecutor } from '../../core/combat/events/eventContextConditionExecutor';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,14 +27,7 @@ describe('elementalAttachments', () => {
     const onSpellBurstTriggered = vi.fn();
     const index = compileCombatBuffDefinitions<Attribute>(elementalAttachments, {
       resolveLifecycleOperations: () =>
-        new EventContextConditionExecutor({
-          execute: () => {
-            throw new Error('unexpected action');
-          },
-          evaluate: () => {
-            throw new Error('unexpected condition');
-          },
-        }),
+        testCombatOperations({ events: new EventContextConditionExecutor() }),
       emitElementalInflictionStarted: emitStarted,
       onSpellBurstTriggered,
       onAttackScaledDamageTriggered: vi.fn(),
@@ -61,14 +55,7 @@ describe('elementalAttachments', () => {
   it('resolves real nature layers through the factory into an active conduct status', () => {
     const index = compileCombatBuffDefinitions<Attribute>(elementalAttachments, {
       resolveLifecycleOperations: () =>
-        new EventContextConditionExecutor({
-          execute: () => {
-            throw new Error('unexpected action');
-          },
-          evaluate: () => {
-            throw new Error('unexpected condition');
-          },
-        }),
+        testCombatOperations({ events: new EventContextConditionExecutor() }),
       emitElementalInflictionStarted: () => undefined,
       onSpellBurstTriggered: () => undefined,
       onAttackScaledDamageTriggered: () => undefined,
@@ -120,16 +107,10 @@ describe('elementalAttachments', () => {
     const restored = new CombatBuffContainer<Attribute>(
       'enemy',
       new CombatAttributeSet(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     restored.bindRestoredInstances(state => index.get(state.identity.definitionId));
     const restoredConduct = restored.getInstance(conduct.instanceId)!;

@@ -1,7 +1,8 @@
 import type { KnownNativeActionLeafSource } from '../../source/actionLeaf.ts';
 import type { NativeSequenceSource } from '../../source/controlFlow.ts';
-
+import type { SkillTimelineActionSource } from '../../source/skillActionGraph.ts';
 import type { TargetGroupActionSource } from '../../source/targetGroup.ts';
+import { hasNoTargetSelection } from '../combatProjectionCommon.ts';
 
 export function compareKnownNumbers(
   left: number,
@@ -57,17 +58,45 @@ export function isStaticControlledOperatorWrite(write: TargetGroupActionSource):
   );
 }
 
-export interface GuaranteedSingletonZeroSpaceAnalysisOptions {
+interface SingletonAnalysisOptions {
   readonly atMostOneZeroSpaceKeys: ReadonlySet<string>;
-  readonly compareKnownNumbers: (
-    left: number,
-    comparison: string,
-    right: number,
-  ) => boolean | undefined;
-  readonly writeProducesSingleton: (
-    write: TargetGroupActionSource,
-    state: ReadonlySet<string>,
-  ) => boolean;
+  readonly isSingleEnemyWrite: (write: TargetGroupActionSource) => boolean;
+}
+
+/** 按施放时序推导每段开始前可保证非空的单目标组，按原数组下标返回。 */
+export function singletonTargetsBeforeTimeline(
+  timelines: readonly Pick<
+    SkillTimelineActionSource<KnownNativeActionLeafSource>,
+    'startFrame' | 'sequence'
+  >[],
+  initial: Iterable<string>,
+  options: SingletonAnalysisOptions,
+): readonly ReadonlySet<string>[] {
+  const before: ReadonlySet<string>[] = [];
+  let state = new Set(initial);
+  const ordered = timelines
+    .map(({ startFrame, sequence }, index) => ({ startFrame, sequence, index }))
+    .sort((a, b) => a.startFrame - b.startFrame || a.index - b.index);
+  for (const { sequence, index } of ordered) {
+    before[index] = state;
+    if (!sequence.onlyExecuteWhenSourceIsGuard) {
+      state = propagateGuaranteedSingletonZeroSpaceFacts(sequence, state, options);
+    }
+  }
+  return before;
+}
+
+function picksOnlyMember(write: TargetGroupActionSource, state: ReadonlySet<string>): boolean {
+  const input = write.inputTargets[0];
+  return (
+    write.producerType === 'PickTargetAction' &&
+    write.inputTargets.length === 1 &&
+    input?.targetSource === 'Context' &&
+    state.has(input.targetGroupKey) &&
+    hasNoTargetSelection(input) &&
+    write.pickIndexBlackboardKey === null &&
+    write.pickIndexValue === 0
+  );
 }
 
 function intersectFacts(states: readonly ReadonlySet<string>[]): Set<string> {
@@ -79,7 +108,7 @@ function intersectFacts(states: readonly ReadonlySet<string>[]): Set<string> {
 /** 条件为真时，证明“至多一个成员”的 Context 此刻恰有一个成员。 */
 function guaranteedSingletonKey(
   sequence: NativeSequenceSource<KnownNativeActionLeafSource>,
-  options: GuaranteedSingletonZeroSpaceAnalysisOptions,
+  options: SingletonAnalysisOptions,
 ): string | null {
   const nodes = sequence.actions.filter(node => node.metadata.enabled);
   const node = nodes[0];
@@ -94,8 +123,8 @@ function guaranteedSingletonKey(
     condition.containsHittableTarget ||
     condition.excludeDeadEntity ||
     condition.storeKey !== '' ||
-    options.compareKnownNumbers(1, condition.comparison, condition.minimumCount) !== true ||
-    options.compareKnownNumbers(0, condition.comparison, condition.minimumCount) !== false
+    compareKnownNumbers(1, condition.comparison, condition.minimumCount) !== true ||
+    compareKnownNumbers(0, condition.comparison, condition.minimumCount) !== false
   ) {
     return null;
   }
@@ -106,10 +135,10 @@ function guaranteedSingletonKey(
  * 顺着原生控制流传播“当前必有一个零空间目标”的事实。分支从入口事实分别执行，
  * 汇合时只保留两侧共同成立的键；可能零次执行的容器也与入口取交集。
  */
-export function propagateGuaranteedSingletonZeroSpaceFacts(
+function propagateGuaranteedSingletonZeroSpaceFacts(
   sequence: NativeSequenceSource<KnownNativeActionLeafSource>,
   initial: ReadonlySet<string>,
-  options: GuaranteedSingletonZeroSpaceAnalysisOptions,
+  options: SingletonAnalysisOptions,
 ): Set<string> {
   let state = new Set(initial);
   for (const node of sequence.actions.filter(node => node.metadata.enabled)) {
@@ -133,8 +162,15 @@ export function propagateGuaranteedSingletonZeroSpaceFacts(
           state.add(write.targetGroupKey);
         continue;
       }
-      if (options.writeProducesSingleton(write, state)) state.add(write.targetGroupKey);
-      else state.delete(write.targetGroupKey);
+      if (
+        options.isSingleEnemyWrite(write) ||
+        isStaticControlledOperatorWrite(write) ||
+        picksOnlyMember(write, state)
+      ) {
+        state.add(write.targetGroupKey);
+      } else {
+        state.delete(write.targetGroupKey);
+      }
       continue;
     }
     if (body.kind === 'ifElse') {

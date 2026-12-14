@@ -1,3 +1,4 @@
+import { sameDocumentValue } from './sameDocumentValue';
 import type { EnemySpawnDefinition } from '../../../packages/game-data-contract/src/enemies';
 import { enemyBirthOptions } from '../../core/project/enemyBirthEffects';
 import { firstScenarioEnemy, levelEnemies, mapLevelEnemies } from '../../core/project/level';
@@ -96,17 +97,36 @@ export function setScenarioEnemy(
   );
 }
 
-function updateEnemyInstance(
+/** 在指定敌人前插入新实例或移动已有实例。找不到插入位置时保持原方案。 */
+export function placeScenarioEnemy(
+  scenario: ScenarioDocument,
+  instance: EnemyInstanceDocument,
+  beforeId?: string,
+): ScenarioDocument {
+  const current = levelEnemies(scenario.level);
+  const from = current.findIndex(item => item.id === instance.id);
+  const to =
+    beforeId === undefined ? current.length : current.findIndex(item => item.id === beforeId);
+  if (to < 0 || (from >= 0 && (from === to || from + 1 === to))) return scenario;
+  const enemies = [...current];
+  if (from >= 0) enemies.splice(from, 1);
+  enemies.splice(from >= 0 && from < to ? to - 1 : to, 0, instance);
+  return { ...scenario, level: { kind: 'multiEnemies', enemies } };
+}
+
+export function updateEnemyInstance(
   scenario: ScenarioDocument,
   update: (item: EnemyInstanceDocument) => EnemyInstanceDocument,
   instanceId?: string,
 ): ScenarioDocument {
   const id = instanceId ?? firstScenarioEnemy(scenario).id;
-  if (!levelEnemies(scenario.level).some(item => item.id === id))
-    throw new Error('unknown enemy instance: ' + id);
+  const current = levelEnemies(scenario.level).find(item => item.id === id);
+  if (!current) throw new Error('unknown enemy instance: ' + id);
+  const next = update(current);
+  if (next === current) return scenario;
   return {
     ...scenario,
-    level: mapLevelEnemies(scenario.level, item => (item.id === id ? update(item) : item)),
+    level: mapLevelEnemies(scenario.level, item => (item.id === id ? next : item)),
   };
 }
 
@@ -140,84 +160,31 @@ export function replaceEnemyEditableValues(
   instanceId?: string,
   enabledBirthBuffs?: readonly string[],
 ): ScenarioDocument {
-  const enemy =
-    instanceId === undefined
-      ? firstScenarioEnemy(scenario).enemy
-      : levelEnemies(scenario.level).find(item => item.id === instanceId)?.enemy;
-  if (!enemy) throw new Error('unknown enemy instance: ' + instanceId);
-  const definitionId = getEnemyRuntimeDefinitionId(enemy);
-  const configuration =
-    definitionId && (enemy.birthEffects || enabledBirthBuffs?.length)
-      ? {
-          enabledBuffs: [...(enabledBirthBuffs ?? enemy.birthEffects?.enabledBuffs ?? [])],
-        }
-      : undefined;
-  const current = enemy.editable;
-  let changed = false;
-  for (const field of ['hp', 'defense', 'superArmor', 'finisherMultiplier'] as const) {
-    if (current[field] !== values[field]) changed = true;
-  }
-  const resistanceKeys = new Set([
-    ...Object.keys(current.resistances),
-    ...Object.keys(values.resistances),
-  ]);
-  if ([...resistanceKeys].some(key => current.resistances[key] !== values.resistances[key])) {
-    changed = true;
-  }
-  for (const field of [
-    'maximum',
-    'knotThresholds',
-    'knotBreakDurationFrames',
-    'brokenDurationFrames',
-    'finisherSpRecovery',
-  ] as const) {
-    const unchanged =
-      field === 'knotThresholds'
-        ? current.stagger.knotThresholds.length === values.stagger.knotThresholds.length &&
-          current.stagger.knotThresholds.every(
-            (value, index) => value === values.stagger.knotThresholds[index],
-          )
-        : current.stagger[field] === values.stagger[field];
-    if (!unchanged) {
-      changed = true;
-    }
-  }
-  const previousEnabled = enemy.birthEffects?.enabledBuffs ?? [];
-  const enabledChanged =
-    configuration &&
-    (configuration.enabledBuffs.length !== previousEnabled.length ||
-      configuration.enabledBuffs.some(key => !previousEnabled.includes(key)));
-  if (!changed && !enabledChanged) return scenario;
-  if (configuration)
-    return updateEnemyInstance(
-      scenario,
-      item => ({
+  return updateEnemyInstance(
+    scenario,
+    item => {
+      const { enemy } = item;
+      const previous = enemy.birthEffects?.enabledBuffs ?? [];
+      const enabled =
+        enabledBirthBuffs && getEnemyRuntimeDefinitionId(enemy)
+          ? [...new Set(enabledBirthBuffs)]
+          : previous;
+      const changed =
+        enabled.length !== previous.length || enabled.some(key => !previous.includes(key));
+      if (!changed && sameDocumentValue(enemy.editable, values)) return item;
+      return {
         ...item,
         enemy: {
           ...enemy,
-          birthEffects: configuration,
-          editable: structuredClone(values),
-        },
-      }),
-      instanceId,
-    );
-
-  return updateEnemyInstance(
-    scenario,
-    item => ({
-      ...item,
-      enemy: {
-        ...enemy,
-        editable: {
-          ...values,
-          resistances: { ...values.resistances },
-          stagger: {
-            ...values.stagger,
-            knotThresholds: [...values.stagger.knotThresholds],
+          ...(changed && { birthEffects: { enabledBuffs: enabled } }),
+          editable: {
+            ...values,
+            resistances: { ...values.resistances },
+            stagger: { ...values.stagger, knotThresholds: [...values.stagger.knotThresholds] },
           },
         },
-      },
-    }),
+      };
+    },
     instanceId,
   );
 }

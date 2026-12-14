@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import { operatorOwner } from '../../core/project/scenarioMarkers';
 import { firstScenarioEnemy } from '../../core/project/level';
 import { describe, expect, it } from 'vitest';
@@ -45,7 +46,10 @@ import { skillFixture, type SkillFixtureProperties } from '../../test/skillFixtu
 import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
 import { findBuffDamageSegment } from '../../ui/timeline/results/enemyBuffDamageHits';
 import { projectPhysicalStatusDisplay } from '../../ui/timeline/results/physicalStatusDisplay';
-import { projectTimelineHitOccurrences } from '../../ui/timeline/results/timelineHitEffects';
+import {
+  projectTimelineHitOccurrences,
+  projectTimelineHitReceipts,
+} from '../../ui/timeline/results/timelineHitEffects';
 import { runStandardPlayerDamageScenarioSimulation } from './runStandardPlayerDamageScenarioSimulation';
 
 /** 一段按帧排程的线性步骤链；节点归属由下面的辅助函数显式铺入技能图。 */
@@ -155,22 +159,7 @@ function graphProgramContains(
 function createPerlicaScenario() {
   const scenario = createEmptyScenario('scenario:standard-damage', '标准伤害样本');
 
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug);
   return scenario;
 }
 
@@ -556,22 +545,9 @@ function createGeneratedArclightBattleSkillScenario() {
     initialSp: 100,
     spRecoveryPerSecond: 0,
   };
-  scenario.tracks[0] = {
-    id: 'track:sample:arclight',
-    operator: {
-      operatorSlug: arclightGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { 0: 1 },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:sample:arclight', arclightGeneratedOperator.slug, {
+    operator: { talentStates: { 0: 1 } },
+  });
   return placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -584,22 +560,9 @@ function createGeneratedArclightBattleSkillScenario() {
 
 function createGeneratedArclightUltimateScenario() {
   const scenario = createEmptyScenario('scenario:generated-arclight-ultimate', '弧光终结技样本');
-  scenario.tracks[0] = {
-    id: 'track:sample:arclight',
-    operator: {
-      operatorSlug: arclightGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  scenario.tracks[0] = createTestTrack('track:sample:arclight', arclightGeneratedOperator.slug, {
     initialState: { ultimateEnergy: 90 },
-    skillCasts: [],
-  };
+  });
   return placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -612,22 +575,12 @@ function createGeneratedArclightUltimateScenario() {
 
 function createGeneratedLifengScenario(talentLevel: number) {
   const scenario = createEmptyScenario('scenario:lifeng-talent', '莱锋常驻天赋样本');
-  scenario.tracks[0] = {
-    id: 'track:0',
+  scenario.tracks[0] = createTestTrack('track:0', lifengGeneratedOperator.slug, {
     operator: {
-      operatorSlug: lifengGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
       skillLevels: { basicAttack: 1, battleSkill: 1, comboSkill: 1, ultimate: 1 },
       talentStates: { 0: talentLevel },
     },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  });
   return placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -640,22 +593,9 @@ function createGeneratedLifengScenario(talentLevel: number) {
 
 function createGeneratedLifengKnockDownScenario() {
   const scenario = createEmptyScenario('scenario:lifeng-knockdown', '黎风击倒天赋与潜能样本');
-  scenario.tracks[0] = {
-    id: 'track:lifeng-knockdown',
-    operator: {
-      operatorSlug: lifengGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 5,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { 1: 2 },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:lifeng-knockdown', lifengGeneratedOperator.slug, {
+    operator: { potential: 5, talentStates: { 1: 2 } },
+  });
   const first = placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -681,22 +621,17 @@ function createGeneratedEndministratorIgniteScenario(talent1Level?: 1 | 2) {
     initialSp: 0,
     spRecoveryPerSecond: 0,
   };
-  scenario.tracks[0] = {
-    id: 'track:endministrator',
-    operator: {
-      operatorSlug: endministratorGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 3,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: talent1Level === undefined ? {} : { 0: talent1Level },
+  scenario.tracks[0] = createTestTrack(
+    'track:endministrator',
+    endministratorGeneratedOperator.slug,
+    {
+      operator: {
+        potential: 3,
+        talentStates: talent1Level === undefined ? {} : { 0: talent1Level },
+      },
+      initialState: { ultimateEnergy: 80 },
     },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 80 },
-    skillCasts: [],
-  };
+  );
   let nextId = 0;
   const ids = { allocate: (kind: string) => `${kind}:${++nextId}` };
   const withFrozen = placeSkillGroup({
@@ -739,22 +674,10 @@ function createGeneratedEndministratorPhysicalScenario() {
     initialSp: 240,
     spRecoveryPerSecond: 0,
   };
-  scenario.tracks[0] = {
-    id: 'track:endministrator',
-    operator: {
-      operatorSlug: endministratorGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack(
+    'track:endministrator',
+    endministratorGeneratedOperator.slug,
+  );
   let nextId = 0;
   const ids = { allocate: (kind: string) => `${kind}:endministrator-physical:${++nextId}` };
   const first = placeSkillGroup({
@@ -836,22 +759,7 @@ function createGeneratedLastRitePartyBuffScenario() {
 
 function createGeneratedTangtangComboScenario() {
   const scenario = createEmptyScenario('scenario:generated-tangtang', '唐棠连携水体样本');
-  scenario.tracks[0] = {
-    id: 'track:tangtang',
-    operator: {
-      operatorSlug: tangtangGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:tangtang', tangtangGeneratedOperator.slug);
   return placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -872,22 +780,9 @@ function createGeneratedTangtangBattleScenario(potential: number) {
     initialSp: 300,
     spRecoveryPerSecond: 0,
   };
-  scenario.tracks[0] = {
-    id: 'track:tangtang',
-    operator: {
-      operatorSlug: tangtangGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:tangtang', tangtangGeneratedOperator.slug, {
+    operator: { potential },
+  });
   return placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -966,22 +861,9 @@ function createGeneratedGilbertaBattleScenario(talentLevel: 0 | 2, potential: nu
     initialSp: 300,
     spRecoveryPerSecond: 0,
   };
-  scenario.tracks[0] = {
-    id: 'track:gilberta',
-    operator: {
-      operatorSlug: gilbertaGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: talentLevel === 0 ? {} : { 0: talentLevel },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:gilberta', gilbertaGeneratedOperator.slug, {
+    operator: { potential, talentStates: talentLevel === 0 ? {} : { 0: talentLevel } },
+  });
   return placeSkillGroup({
     scenario,
     trackIndex: 0,
@@ -1000,22 +882,10 @@ function createGeneratedMifuProtectionScenario() {
     initialSp: 300,
     spRecoveryPerSecond: 0,
   };
-  scenario.tracks[0] = {
-    id: 'track:mifu',
-    operator: {
-      operatorSlug: mifuGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: { 1: 1 },
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+  scenario.tracks[0] = createTestTrack('track:mifu', mifuGeneratedOperator.slug, {
+    operator: { talentStates: { 1: 1 } },
     initialState: { ultimateEnergy: 80 },
-    skillCasts: [],
-  };
+  });
   let nextId = 0;
   const ids = { allocate: (kind: string) => `${kind}:mifu:${++nextId}` };
   const combo = placeSkillGroup({
@@ -1079,22 +949,7 @@ function createGeneratedMifuBattleChainScenario() {
           ]),
     ),
   };
-  scenario.tracks[0] = {
-    id: 'track:mifu-chain',
-    operator: {
-      operatorSlug: mifuGeneratedOperator.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:mifu-chain', mifuGeneratedOperator.slug);
   let nextId = 0;
   const ids = { allocate: (kind: string) => `${kind}:mifu-chain:${++nextId}` };
   let placed = scenario;
@@ -1344,22 +1199,9 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
         `scenario:generated-chen-talent-${talentLevel}`,
         '陈千语技能伤害叠攻',
       );
-      scenario.tracks[0] = {
-        id: 'track:chen-qianyu',
-        operator: {
-          operatorSlug: chenQianyuGeneratedOperator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: talentLevel },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:chen-qianyu', chenQianyuGeneratedOperator.slug, {
+        operator: { talentStates: { 0: talentLevel } },
+      });
       let nextId = 0;
       const ids = { allocate: (kind: string) => `${kind}:chen-talent:${++nextId}` };
       const skill = placeSkillGroup({
@@ -1430,38 +1272,10 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
         initialSp: 300,
         spRecoveryPerSecond: 0,
       };
-      scenario.tracks[0] = {
-        id: 'track:perlica',
-        operator: {
-          operatorSlug: perlicaGeneratedOperator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
-      scenario.tracks[1] = {
-        id: 'track:rossi',
-        operator: {
-          operatorSlug: rossiGeneratedOperator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: { 0: talentLevel },
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:perlica', perlicaGeneratedOperator.slug);
+      scenario.tracks[1] = createTestTrack('track:rossi', rossiGeneratedOperator.slug, {
+        operator: { talentStates: { 0: talentLevel } },
+      });
       let nextId = 0;
       const ids = {
         allocate: (kind: string) => `${kind}:rossi-bleed-${talentLevel}:${++nextId}`,
@@ -1494,7 +1308,6 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       }).scenario;
       return runStandardPlayerDamageScenarioSimulation({
         scenario: withFollowUp,
-        rangeSamples: { nextRangeSample: () => 0.5 },
         endFrame: 1100,
         criticalSamples: new ExplicitCriticalSampleSource(Array(200).fill(1)),
         resolveNonRandomRuntimeSnapshot: () => ({
@@ -1548,7 +1361,9 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       );
       expect(hits.filter(entry => entry.frame < 200)).toEqual([]);
       const segments = projectBuffTimelineViz(entries, 1100);
-      const skillHits = [...projectTimelineHitOccurrences(entries).values()].flat();
+      const skillHits = [
+        ...projectTimelineHitOccurrences(projectTimelineHitReceipts(entries)).values(),
+      ].flat();
       for (const hit of hits) {
         expect(hit.sourceId).toBe('track:rossi');
         expect(hit.data?.buffId).toBe('buff_chr_0028_wulfa_normal_bleed');
@@ -1572,22 +1387,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       initialSp: 100,
       spRecoveryPerSecond: 0,
     };
-    scenario.tracks[0] = {
-      id: 'track:rossi',
-      operator: {
-        operatorSlug: rossiGeneratedOperator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:rossi', rossiGeneratedOperator.slug);
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -1659,39 +1459,9 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       scenario.battle.automaticControlSwitches = false;
       const rossiTrack = controlled ? 0 : 1;
       if (!controlled) {
-        scenario.tracks[0] = {
-          id: 'track:anchor',
-          operator: {
-            operatorSlug: perlica.slug,
-            level: 90,
-            promoted: true,
-            potential: 0,
-            trustLevel: 4,
-            skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-            talentStates: {},
-          },
-          weapon: null,
-          gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-          initialState: { ultimateEnergy: 0 },
-          skillCasts: [],
-        };
+        scenario.tracks[0] = createTestTrack('track:anchor', perlica.slug);
       }
-      scenario.tracks[rossiTrack] = {
-        id: 'track:rossi',
-        operator: {
-          operatorSlug: rossiGeneratedOperator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[rossiTrack] = createTestTrack('track:rossi', rossiGeneratedOperator.slug);
       const placed = placeSkillGroup({
         scenario,
         trackIndex: rossiTrack as 0 | 1,
@@ -1758,22 +1528,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       '洛茜连携延迟伤害',
     );
     scenario.battle.durationFrames = 120;
-    scenario.tracks[0] = {
-      id: 'track:rossi',
-      operator: {
-        operatorSlug: rossiGeneratedOperator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:rossi', rossiGeneratedOperator.slug);
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -1823,7 +1578,9 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
     expect(
       delayedDamage.filter(entry => String(entry.data?.stepKey).includes('/scheduledSequences/')),
     ).toHaveLength(0);
-    const delayedMarkers = [...projectTimelineHitOccurrences(result.receiptEntries).values()]
+    const delayedMarkers = [
+      ...projectTimelineHitOccurrences(projectTimelineHitReceipts(result.receiptEntries)).values(),
+    ]
       .flat()
       .filter(marker => marker.stepKey.includes('buff_chr_0028_wulfa_combo_2_damage'));
     expect(delayedMarkers).toHaveLength(3);
@@ -1833,22 +1590,9 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
   it('runs Rossi ultimate with its conditional critical-damage Buff', () => {
     const scenario = createEmptyScenario('scenario:generated-rossi-ultimate', '洛茜终结技');
     scenario.battle.durationFrames = 300;
-    scenario.tracks[0] = {
-      id: 'track:rossi',
-      operator: {
-        operatorSlug: rossiGeneratedOperator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:rossi', rossiGeneratedOperator.slug, {
       initialState: { ultimateEnergy: 100 },
-      skillCasts: [],
-    };
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -1862,7 +1606,6 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       scenario: placed,
       endFrame: 260,
       criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(0)),
-      rangeSamples: { nextRangeSample: () => 0.5 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
@@ -1898,22 +1641,9 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
   it('runs Camille ultimate with the native channel hit limits', () => {
     const scenario = createEmptyScenario('scenario:generated-camille-ultimate', '卡蜜拉终结技');
     scenario.battle.durationFrames = 300;
-    scenario.tracks[0] = {
-      id: 'track:camille',
-      operator: {
-        operatorSlug: camilleGeneratedOperator.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
+    scenario.tracks[0] = createTestTrack('track:camille', camilleGeneratedOperator.slug, {
       initialState: { ultimateEnergy: 130 },
-      skillCasts: [],
-    };
+    });
     const placed = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -1969,22 +1699,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
         '洛茜精准衔接',
       );
       scenario.battle.durationFrames = 180;
-      scenario.tracks[0] = {
-        id: 'track:rossi',
-        operator: {
-          operatorSlug: rossiGeneratedOperator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:rossi', rossiGeneratedOperator.slug);
       const afterFirstStage = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -2129,22 +1844,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
             ]),
       ),
     };
-    scenario.tracks[0] = {
-      id: 'track:rossi',
-      operator: {
-        operatorSlug: preparedRossi.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:rossi', preparedRossi.slug);
     const first = placeSkillGroup({
       scenario,
       trackIndex: 0,
@@ -2204,7 +1904,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       ),
     ).toBe(true);
     expect(
-      projectPhysicalStatusDisplay(result.receiptEntries, 400, { enemySuperArmor: 0 }).find(
+      projectPhysicalStatusDisplay(result.receiptEntries, 400, () => 0).find(
         segment => segment.startSequence === airborne!.sequence,
       ),
     ).toMatchObject({ buffId: 'buff_physical_airborne', layers: 4 });
@@ -2217,22 +1917,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
         '洛茜连携计时暂停',
       );
       scenario.battle.durationFrames = 420;
-      scenario.tracks[0] = {
-        id: 'track:rossi',
-        operator: {
-          operatorSlug: rossiGeneratedOperator.slug,
-          level: 90,
-          promoted: true,
-          potential: 0,
-          trustLevel: 4,
-          skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-          talentStates: {},
-        },
-        weapon: null,
-        gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-        initialState: { ultimateEnergy: 0 },
-        skillCasts: [],
-      };
+      scenario.tracks[0] = createTestTrack('track:rossi', rossiGeneratedOperator.slug);
       let placed = placeSkillGroup({
         scenario,
         trackIndex: 0,
@@ -2753,9 +2438,7 @@ describe('runStandardPlayerDamageScenarioSimulation', () => {
       },
     });
 
-    const physical = projectPhysicalStatusDisplay(result.receiptEntries, 700, {
-      enemySuperArmor: 0,
-    });
+    const physical = projectPhysicalStatusDisplay(result.receiptEntries, 700, () => 0);
     expect(physical.map(segment => segment.buffId)).toEqual([
       'buff_physical_no_guard',
       'buff_physical_crushed',

@@ -1,10 +1,10 @@
+import { defineActionParser } from './actionParser.ts';
 import {
-  requireExactFields,
+  requireActionRecord,
   requireBoolean,
   requireInteger,
   requireNonEmptyString,
   requireNativeEnum,
-  requireRecord,
   requireString,
 } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
@@ -52,11 +52,9 @@ export interface SpellAbnormalLifecycleEventSource {
   readonly abnormalType: ElementalInflictionTypeSource | 'Burst';
 }
 
-export interface ForceTriggerWeaknessEventSource {
-  readonly kind: 'forceTriggerWeaknessEvent';
-  readonly attacker: TargetReferenceSource;
-  readonly defender: TargetReferenceSource;
-}
+export type ForceTriggerWeaknessEventSource = ReturnType<
+  typeof parseForceTriggerWeaknessEventSource
+>;
 
 export interface SpellInflictionStartedEventSource {
   readonly kind: 'spellInflictionStartedEvent';
@@ -72,19 +70,7 @@ export function parseTriggerSpellBurstEventSource(
   value: unknown,
   path: string,
 ): TriggerSpellBurstEventSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'spellBurstType',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['spellBurstType'], path);
   const element = requireNonEmptyString(action.spellBurstType, `${path}.spellBurstType`);
   if (!['Fire', 'Pulse', 'Cryst', 'Natural'].includes(element))
     throw new Error(`${path}.spellBurstType: unsupported element ${JSON.stringify(element)}`);
@@ -96,62 +82,24 @@ export function parseSpellInflictionStartedEventSource(
   value: unknown,
   path: string,
 ): SpellInflictionStartedEventSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex', 'type']),
-    path,
-  );
+  const action = requireActionRecord(value, ['type'], path);
   const element = requireNonEmptyString(action.type, `${path}.type`);
   if (!['Fire', 'Pulse', 'Cryst', 'Natural', 'Burst'].includes(element))
     throw new Error(`${path}.type: unsupported element ${JSON.stringify(element)}`);
   return { kind: 'spellInflictionStartedEvent', element: element as ElementalInflictionTypeSource };
 }
 
-export function parseForceTriggerWeaknessEventSource(
-  value: unknown,
-  path: string,
-): ForceTriggerWeaknessEventSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'attacker',
-      'defender',
-    ]),
-    path,
-  );
-  return {
-    kind: 'forceTriggerWeaknessEvent',
-    attacker: parseTargetReferenceSource(action.attacker, `${path}.attacker`),
-    defender: parseTargetReferenceSource(action.defender, `${path}.defender`),
-  };
-}
+export const parseForceTriggerWeaknessEventSource = defineActionParser(
+  'forceTriggerWeaknessEvent',
+  { attacker: parseTargetReferenceSource, defender: parseTargetReferenceSource },
+);
 
 /** 发布到 GameLevelEvent/BattleRecorder 的异常状态开始/结束事实，不直接改变战斗状态。 */
 export function parseSpellAbnormalLifecycleEventSource(
   value: unknown,
   path: string,
 ): SpellAbnormalLifecycleEventSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'isStart',
-      'abnormalType',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['isStart', 'abnormalType'], path);
   const element = requireNonEmptyString(action.abnormalType, `${path}.abnormalType`);
   if (!['Fire', 'Pulse', 'Cryst', 'Natural', 'Burst'].includes(element))
     throw new Error(`${path}.abnormalType: unsupported element ${JSON.stringify(element)}`);
@@ -177,23 +125,9 @@ export function parseForcedElementalStatusActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): ForcedElementalStatusActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'source',
-      'target',
-      'spellStatusType',
-      'consumedLayer',
-      'count',
-      'consumedType',
-      'isExtra',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['source', 'target', 'spellStatusType', 'consumedLayer', 'count', 'consumedType', 'isExtra'],
     path,
   );
   const statusElement = requireNativeEnum(
@@ -234,20 +168,9 @@ export function parseElementalInflictionActionSource(
   value: unknown,
   path: string,
 ): ElementalInflictionActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'source',
-      'target',
-      'inflictionType',
-      'isExtra',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['source', 'target', 'inflictionType', 'isExtra'],
     path,
   );
   const element = requireNonEmptyString(action.inflictionType, `${path}.inflictionType`);
@@ -272,15 +195,9 @@ export function parseCharacterSpellInflictionActionSource(
   value: unknown,
   path: string,
 ): CharacterSpellInflictionActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'source',
       'target',
       'inflictionType',
@@ -290,7 +207,7 @@ export function parseCharacterSpellInflictionActionSource(
       'useInflictionCountBlackboardKey',
       'ignoreImmuneLevel',
       'ignoreAddingCooldown',
-    ]),
+    ],
     path,
   );
   const element = requireNonEmptyString(action.inflictionType, `${path}.inflictionType`);
@@ -334,21 +251,7 @@ export function parseCharacterSpellInflictionActionSource(
 }
 
 export function parseCharacterInflictionEventSource(value: unknown, path: string) {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'eventType',
-      'eventSource',
-      'inflictionType',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['eventType', 'eventSource', 'inflictionType'], path);
   const event = (
     [
       ['OnCharAfterTakeSpellInfliction', 'afterTakeSpellInfliction'],

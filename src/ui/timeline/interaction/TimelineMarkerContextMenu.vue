@@ -22,18 +22,6 @@ const props = defineProps<{
   hasSimulationEnd: boolean;
   existingLabel?: string;
   existingDodgeMode?: 'dodge' | 'perfectDodge';
-  labels: {
-    title: string;
-    deleteMarker: string;
-    copyMarker: string;
-    addCycle: string;
-    addSimulationStart: string;
-    removeSimulationStart: string;
-    addSimulationEnd: string;
-    removeSimulationEnd: string;
-    switchToDodge: string;
-    switchToPerfectDodge: string;
-  };
 }>();
 const emit = defineEmits<{
   close: [];
@@ -86,7 +74,7 @@ onBeforeUnmount(() => {
       ref="menu"
       class="marker-context-menu timeline-context-menu"
       role="menu"
-      :aria-label="labels.title"
+      :aria-label="t('timeline.markerContext.title')"
       :style="{ left: `${left}px`, top: `${top}px` }"
       @pointerdown.stop
       @contextmenu.prevent
@@ -103,7 +91,7 @@ onBeforeUnmount(() => {
         @click="$emit('copyMarker')"
       >
         <TimelineMenuActionIcon action="copy" />
-        <span>{{ labels.copyMarker }}</span>
+        <span>{{ t('common.copy') }}</span>
         <kbd>Ctrl+C</kbd>
       </EaButton>
       <EaButton
@@ -140,7 +128,9 @@ onBeforeUnmount(() => {
             :kind="existingDodgeMode === 'dodge' ? 'perfectDodge' : 'dodge'"
           />
           <span>{{
-            existingDodgeMode === 'dodge' ? labels.switchToPerfectDodge : labels.switchToDodge
+            existingDodgeMode === 'dodge'
+              ? t('timeline.markerContext.switchToPerfectDodge')
+              : t('timeline.markerContext.switchToDodge')
           }}</span>
         </EaButton>
         <EaButton
@@ -151,7 +141,7 @@ onBeforeUnmount(() => {
           @click="$emit('delete')"
         >
           <TimelineMenuActionIcon action="delete" />
-          <span>{{ labels.deleteMarker }}</span>
+          <span>{{ t('common.delete') }}</span>
           <kbd>Delete</kbd>
         </EaButton>
       </template>
@@ -161,7 +151,7 @@ onBeforeUnmount(() => {
           <small class="menu-label">{{ t('contextMenu.timelineMarkers') }}</small>
           <EaButton type="button" class="menu-item" role="menuitem" @click="$emit('addCycle')">
             <TimelineMarkerMenuIcon kind="cycleBoundary" />
-            <span>{{ labels.addCycle }}</span>
+            <span>{{ t('timeline.markerContext.addCycle') }}</span>
           </EaButton>
           <EaButton
             type="button"
@@ -171,7 +161,9 @@ onBeforeUnmount(() => {
           >
             <TimelineMarkerMenuIcon kind="simulationStart" />
             <span>{{
-              hasSimulationStart ? labels.removeSimulationStart : labels.addSimulationStart
+              hasSimulationStart
+                ? t('timeline.markerContext.removeSimulationStart')
+                : t('timeline.markerContext.addSimulationStart')
             }}</span>
           </EaButton>
           <EaButton
@@ -182,7 +174,9 @@ onBeforeUnmount(() => {
           >
             <TimelineMarkerMenuIcon kind="simulationEnd" />
             <span>{{
-              hasSimulationEnd ? labels.removeSimulationEnd : labels.addSimulationEnd
+              hasSimulationEnd
+                ? t('timeline.markerContext.removeSimulationEnd')
+                : t('timeline.markerContext.addSimulationEnd')
             }}</span>
           </EaButton>
         </div>

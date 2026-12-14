@@ -4,16 +4,11 @@ import { markersOfKind } from '@/core/project/scenarioMarkers';
 import { resolveSkillCastStartFrames } from '@/core/project/skillCastPlacement';
 import { projectComboWindowTimelineViz } from '@/core/projection/comboWindowTimelineViz';
 import type { ResourceCurvePoint } from '@/core/projection/resourceCurves';
-import {
-  projectSkillCastActualDurationFrames,
-  projectSkillCastActualStartFrames,
-  projectSkillCastInterruptionFrames,
-} from '@/core/projection/timelineDisplayTime';
+import { projectSkillCastTiming } from '@/core/projection/timelineDisplayTime';
 import type {
   TimelineSkillCastViewModel,
   TimelineTrackViewModel,
 } from '../timelineEditorViewModel';
-import { projectSkillCastInputFacts } from '../interaction/skillCastGroupInteraction';
 import { projectHudSpCosts } from './hudCueProjection';
 
 type HudTrack = { id: string; slot: number; name: string; avatar?: string };
@@ -76,14 +71,11 @@ export function buildHudPlan(
   const endFrame = run.frame;
   const tracks: HudTrack[] = [];
   const actions: HudAction[] = [];
-  const inputs = projectSkillCastInputFacts(run.receiptEntries);
-  const starts = new Map([
-    ...inputs.frames,
-    ...projectSkillCastActualStartFrames(run.receiptEntries),
-  ]);
-  const durations = projectSkillCastActualDurationFrames(run.receiptEntries);
-  const actualDuration = (id: string) => (inputs.switchedToBuff.has(id) ? 1 : durations.get(id));
-  const interruptions = projectSkillCastInterruptionFrames(run.receiptEntries);
+  const {
+    placements: starts,
+    durations,
+    interruptions,
+  } = projectSkillCastTiming(run.receiptEntries);
   const costs = projectHudSpCosts(run.receiptEntries);
 
   // 模拟在同帧先切人，并且只采用最后一条手动标记。
@@ -122,7 +114,7 @@ export function buildHudPlan(
     const definitions = new Map(track.skillCasts.map(cast => [cast.id, cast.durationFrames]));
     const resolvedStarts = resolveSkillCastStartFrames(
       scenario.tracks[track.trackIndex]?.skillCasts ?? [],
-      cast => actualDuration(cast.id) ?? definitions.get(cast.id) ?? 0,
+      cast => durations.get(cast.id) ?? definitions.get(cast.id) ?? 0,
       starts,
     );
     for (const cast of track.skillCasts) {
@@ -133,7 +125,7 @@ export function buildHudPlan(
         start,
         Math.min(
           endFrame,
-          start + (actualDuration(cast.id) ?? cast.durationFrames),
+          start + (durations.get(cast.id) ?? cast.durationFrames),
           interruptions.get(cast.id) ?? endFrame,
         ),
       );

@@ -60,6 +60,14 @@ export function decodeContractShareCode(
       tagIds.push(id);
     }
   }
+  return checkContractSelection(tags, tagIds);
+}
+
+/** 手工搭配可以暂时缺少前置，但生成和接收分享码必须执行相同的组合校验。 */
+export function checkContractSelection(
+  tags: readonly ContingencyContractTagDefinition[],
+  tagIds: number[],
+): ContractShareResult {
   const byId = new Map(tags.map(tag => [tag.tagId, tag]));
   const selected: ContingencyContractTagDefinition[] = [];
   for (const id of tagIds) {

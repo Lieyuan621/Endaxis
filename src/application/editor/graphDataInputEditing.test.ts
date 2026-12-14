@@ -133,14 +133,25 @@ it('cycles and illegal macro parameter use are rejected without adding undo hist
         type: 'boolean',
         expression: { kind: 'all', conditions: [{ kind: 'constant', value: true }] },
       },
-      parameter: { type: 'number', expression: { kind: 'parameter', parameter: 'arg' } },
     },
   };
   const history = new DefinitionDraftSession({ actionGraph: { main: graph, macros: {} } }, true);
   expect(() =>
     history.update(owner =>
       updateResourceGraph(owner, { kind: 'main' }, current =>
-        setGraphDataInput(current, 'action', 'first', input(current), 'parameter'),
+        setGraphDataInput(
+          {
+            ...current,
+            dataNodes: {
+              ...current.dataNodes,
+              parameter: { type: 'number', expression: { kind: 'parameter', parameter: 'arg' } },
+            },
+          },
+          'action',
+          'first',
+          input(current),
+          'parameter',
+        ),
       ),
     ),
   ).toThrow('parameter');

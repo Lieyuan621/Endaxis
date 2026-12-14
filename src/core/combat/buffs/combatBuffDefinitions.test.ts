@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
 import { CombatBuffContainer } from './combatBuffs';
-import { GameplayTagRegistry } from '../tags/gameplayTags';
 import { compileCombatBuffDefinitions } from './combatBuffDefinitions';
 import {
   COMBAT_BUFF_DEFINITIONS_SCHEMA_VERSION,
@@ -141,6 +140,7 @@ describe('compileCombatBuffDefinitions', () => {
           id: 'buff.visible',
           stackingType: 'refresh',
           presentation: {
+            nameKey: 'buff.visible.name',
             icon: 'endaxis:icons/icon_buff_visible',
             visible: true,
             showInSquadIcon: true,
@@ -153,6 +153,7 @@ describe('compileCombatBuffDefinitions', () => {
     }).get('buff.visible');
 
     expect(definition?.presentation).toEqual({
+      nameKey: 'buff.visible.name',
       icon: 'endaxis:icons/icon_buff_visible',
       visible: true,
       showInSquadIcon: true,
@@ -246,11 +247,7 @@ describe('compileCombatBuffDefinitions', () => {
     });
     const definition = index.get('pulse-triggered');
     if (definition === undefined) throw new Error('compiled test buff is missing');
-    const container = new CombatBuffContainer(
-      'enemy',
-      new CombatAttributeSet<Attribute>(),
-      new GameplayTagRegistry([path]),
-    );
+    const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
     requireAddedBuff(container.add(definition, 'operator'));
 
     expect(container.getCountByTags(['Combat/Buff/Pulse'])).toBe(1);

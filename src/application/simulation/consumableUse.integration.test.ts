@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import { ExplicitCriticalSampleSource } from '../../core/combat/random/criticalSampleSource';
 import { createEmptyScenario } from '../../core/project/createProject';
@@ -18,22 +19,7 @@ describe('active consumable input', () => {
 
     const scenario = createEmptyScenario('scenario:consumables', 'consumable integration');
     scenario.battle.durationFrames = 30;
-    scenario.tracks[0] = {
-      id: 'track:perlica',
-      operator: {
-        operatorSlug: perlica.slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    scenario.tracks[0] = createTestTrack('track:perlica', perlica.slug);
     scenario.markers.push(
       {
         kind: 'consumableUse',

@@ -1,7 +1,8 @@
 import type { CombatStateGraph } from '../../core/combat/state/combatState';
 import {
   CombatRuntimeAssembly,
-  getCombatRuntimeInputRules,
+  getCombatRuntimeProgram,
+  type CombatRuntimeProgram,
   type CombatRuntimeAssemblyOptions,
 } from '../../core/combat/runtime/combatRuntimeAssembly';
 import {
@@ -11,29 +12,18 @@ import {
 } from '../../core/combat/runtime/combatRuntimeSession';
 import type { RestoredCombatEnvironmentInput } from '../../core/combat/runtime/restoration/combatRuntimeRestoreFoundation';
 import {
-  collectStandardPlayerDamageStateGraphResult,
+  collectScenarioResult,
   type StandardPlayerDamageScenarioResult,
-} from './runStandardPlayerDamageScenarioSimulation';
-
-interface CombatProgramTree {
-  readonly abilityEntities: CombatRuntimeAssembly['abilityEntityChildSkillPrograms'];
-  readonly operations: CombatRuntimeAssembly['combatOperationPrograms'];
-  readonly projectileCallbacks: CombatRuntimeAssembly['projectileLifetimes']['callbackPrograms'];
-  readonly timeDilation: NonNullable<CombatRuntimeAssembly['timeDilation']>['programs'] | null;
-}
+} from './scenarioSimulationRuntime';
 
 /** 应用层对完整战斗会话、固定程序树和当前候选输入的组合。 */
 export class StandardPlayerDamageCombatSession {
-  readonly #programs: CombatProgramTree;
-
   constructor(
     readonly runtime: CombatRuntimeSession,
-    readonly compiled: CombatRuntimeAssemblyOptions,
+    readonly compiled: CombatRuntimeProgram,
     readonly environment: RestoredCombatEnvironmentInput,
-    programs: CombatProgramTree,
-  ) {
-    this.#programs = programs;
-  }
+    private readonly programs: CombatRuntimeAssembly['fixedPrograms'],
+  ) {}
 
   advanceToFrame(endFrame: number): void {
     if (!Number.isInteger(endFrame) || endFrame < this.runtime.frame) {
@@ -43,24 +33,31 @@ export class StandardPlayerDamageCombatSession {
   }
 
   collectResult(): StandardPlayerDamageScenarioResult {
-    return collectStandardPlayerDamageStateGraphResult(
-      this.runtime.readState(),
+    return collectScenarioResult(
+      this.runtime.readStandardResult(this.compiled.resources),
       this.compiled,
-      this.runtime.readHistory(),
     );
+  }
+
+  captureFork(): () => StandardPlayerDamageCombatSession {
+    const fork = this.runtime.captureFork();
+    const { compiled, environment } = this;
+    const programs = this.programs;
+    return () => new StandardPlayerDamageCombatSession(fork(), compiled, environment, programs);
   }
 
   fork(
     checkpoint: CombatRuntimeCheckpoint,
-    compiled: CombatRuntimeAssemblyOptions = this.compiled,
+    compiled: CombatRuntimeProgram = this.compiled,
     environment: RestoredCombatEnvironmentInput = this.environment,
   ): StandardPlayerDamageCombatSession {
-    const restore = createRestoreAssembly(compiled, environment, this.#programs);
+    const program = getCombatRuntimeProgram(compiled);
+    const restore = createRestoreAssembly(program, environment, this.programs);
     return new StandardPlayerDamageCombatSession(
       this.runtime.fork(checkpoint, restore),
-      compiled,
+      program,
       environment,
-      this.#programs,
+      this.programs,
     );
   }
 }
@@ -71,59 +68,28 @@ export function createStandardPlayerDamageCombatSession(
   environment: RestoredCombatEnvironmentInput,
 ): StandardPlayerDamageCombatSession {
   const assembly = new CombatRuntimeAssembly(compiled);
-  const programs: CombatProgramTree = {
-    abilityEntities: assembly.abilityEntityChildSkillPrograms,
-    operations: assembly.combatOperationPrograms,
-    projectileCallbacks: assembly.projectileLifetimes.callbackPrograms,
-    timeDilation: assembly.timeDilation?.programs ?? null,
-  };
+  const program = getCombatRuntimeProgram(compiled);
+  const programs = assembly.fixedPrograms;
   return new StandardPlayerDamageCombatSession(
-    new CombatRuntimeSession(assembly, createRestoreAssembly(compiled, environment, programs)),
-    compiled,
+    new CombatRuntimeSession(assembly, createRestoreAssembly(program, environment, programs)),
+    program,
     environment,
     programs,
   );
 }
 
 function createRestoreAssembly(
-  compiled: CombatRuntimeAssemblyOptions,
+  compiled: CombatRuntimeProgram,
   environment: RestoredCombatEnvironmentInput,
-  programs: CombatProgramTree,
+  programs: CombatRuntimeAssembly['fixedPrograms'],
 ): RestoreCombatRuntimeAssembly {
   return (graph: CombatStateGraph, skillPrograms, receiptHistory) =>
     CombatRuntimeAssembly.restore({
       receiptHistory,
       graph,
-      resources: compiled.resources,
-      enemy: compiled.enemy,
-      automaticPickup: compiled.automaticPickup !== false,
-      ...(compiled.enemyAutomaticDeath === undefined
-        ? {}
-        : { enemyAutomaticDeath: compiled.enemyAutomaticDeath }),
-      operators: compiled.operators,
-      ...(compiled.consumables === undefined ? {} : { consumables: compiled.consumables }),
-      ...(compiled.consumableUses === undefined ? {} : { consumableUses: compiled.consumableUses }),
-      ...(compiled.inputs === undefined ? {} : { inputs: compiled.inputs }),
-      enemyTargeting: compiled.enemyTargeting,
-      operatorControl: compiled.operatorControl,
-      ...(compiled.dodgeInputs === undefined ? {} : { dodgeInputs: compiled.dodgeInputs }),
-      ...getCombatRuntimeInputRules(compiled),
-      ...(compiled.skillInputGroups === undefined
-        ? {}
-        : { skillInputGroups: compiled.skillInputGroups }),
-      ...(compiled.externalEvents === undefined ? {} : { externalEvents: compiled.externalEvents }),
+      ...compiled,
       environment,
-      abilityEntityChildSkillPrograms: programs.abilityEntities,
-      combatOperationPrograms: programs.operations,
+      fixedPrograms: programs,
       combatSkillPrograms: skillPrograms,
-      projectileCallbackPrograms: programs.projectileCallbacks,
-      ...(compiled.timeDilation === undefined || programs.timeDilation === null
-        ? {}
-        : {
-            timeDilation: {
-              config: compiled.timeDilation.config,
-              programs: programs.timeDilation,
-            },
-          }),
     });
 }

@@ -1,13 +1,8 @@
-import {
-  assertGameplayTag,
-  GameplayTagRegistry,
-  type GameplayTag,
-} from '../../core/combat/tags/gameplayTags';
+import { assertGameplayTag, type GameplayTag } from '../../core/combat/tags/gameplayTags';
 import { GAMEPLAY_TAG_PATHS } from './gameplayTagCatalog.generated';
 export { GAMEPLAY_TAG_PATHS };
 
-/** 不含单次模拟状态；只提供路径查询语义和编辑器候选。 */
-export const gameplayTagRegistry = new GameplayTagRegistry(GAMEPLAY_TAG_PATHS);
+GAMEPLAY_TAG_PATHS.forEach(assertGameplayTag);
 const paths = new Set<string>(GAMEPLAY_TAG_PATHS);
 
 export function requireGameplayTag(path: string): GameplayTag {

@@ -1,4 +1,4 @@
-import { imageRefFromPath } from '../../compiler/publication/imageResources.ts';
+import { imageRefFromPath } from '../../../../../src/core/game-data/imageCatalog.ts';
 import { parseItemIdentitySource } from '../../source/itemIdentity.ts';
 import { requireRecord } from '../../source/primitives.ts';
 import type { CompiledWeaponStaticDefinitionSource } from './staticDefinition.ts';

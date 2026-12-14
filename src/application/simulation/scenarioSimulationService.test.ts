@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../core/project/fixtures/track';
 import {
   controlSwitchInputs,
   operatorOwner,
@@ -78,22 +79,7 @@ function createPerlicaScenario(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario:service', '服务样本');
   scenario.battle.durationFrames = 900;
 
-  scenario.tracks[0] = {
-    id: 'track:0',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[0] = createTestTrack('track:0', perlica.slug);
   return scenario;
 }
 
@@ -110,22 +96,7 @@ function createTwoOperatorComboScenario(): {
     comboSkillConditions: undefined,
   };
   scenario.tracks[0]!.operator!.operatorSlug = attacker.slug;
-  scenario.tracks[1] = {
-    id: 'track:1',
-    operator: {
-      operatorSlug: perlica.slug,
-      level: 90,
-      promoted: true,
-      potential: 0,
-      trustLevel: 4,
-      skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-      talentStates: {},
-    },
-    weapon: null,
-    gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-    initialState: { ultimateEnergy: 0 },
-    skillCasts: [],
-  };
+  scenario.tracks[1] = createTestTrack('track:1', perlica.slug);
   return { scenario, attacker };
 }
 
@@ -405,6 +376,11 @@ describe('ScenarioSimulationService', () => {
       expect(actual.finalResources).toEqual(expected.finalResources);
       expect(samples.at(-1)?.resumedFromFrame).toBeNull();
     }
+
+    scenario.battle.prepFrames = 19;
+    for (const simulator of [createService(), service]) {
+      await expect(simulator.simulate(scenario, 100)).rejects.toThrow('preparation start');
+    }
   });
 
   it('切面移到最近拖动位置之前，小幅拖动复用，越过切面重新建立', async () => {
@@ -441,13 +417,19 @@ describe('ScenarioSimulationService', () => {
     }
   });
 
-  it('图干员通过正式服务编译输入且重复模拟结果一致', async () => {
+  it('恢复前后按完整编队槽位查询下一位存活干员，空位不影响后续动作', async () => {
     const graphFixtureSkill = graphFixtureSkillOf({
       key: 'service-graph-skill',
       skillType: 'battleSkill',
       levelSource: 'battleSkill',
       timelineBlockFrames: 1,
-      steps: [{ kind: 'dealStagger', parameters: { value: 1 } }],
+      steps: [
+        {
+          kind: 'findNextAliveCharacterBySquadSlot',
+          parameters: { slotIndex: { kind: 'constant', value: 0 }, saveToContextKey: 'next' },
+        },
+        { kind: 'dealStagger', parameters: { value: 1 } },
+      ],
     });
     const definition: OperatorDefinition = {
       ...perlica,
@@ -572,7 +554,9 @@ describe('ScenarioSimulationService', () => {
     const session = createService().createInputCombatSession(scenario, -30);
     const check = (runtime: typeof session.runtime) => {
       const state = runtime.readState();
-      expect(state.instances.globalBuffs.groups.get('scenario:custom-values')).toHaveLength(1);
+      expect([...state.instances.globalBuffs.instances.values()].map(buff => buff.id)).toContain(
+        'scenario:custom-values',
+      );
       for (const [operatorId, operator] of state.operators) {
         const attributes = new CombatAttributeSet(operator.buffs!.attributes);
         expect(attributes.get('criticalRate')).toBeCloseTo(0.35);
@@ -708,18 +692,13 @@ describe('ScenarioSimulationService', () => {
     expect(longSchedule.inputs[0]!.skills![0]!.castId).toBe(cast.id);
 
     const branch = (schedule: ReturnType<ScenarioSimulationService['compileInputSchedule']>) =>
-      parent.forkWithInputsAfterCheckpoint(
-        saved,
-        schedule.inputs,
-        schedule.groups,
-        schedule.customSkillPrograms,
-      );
+      saved.replaceFuture(schedule.inputs, schedule.groups, schedule.customSkillPrograms);
     const shortBranch = branch(shortSchedule);
     const longBranch = branch(longSchedule);
     const shortRetry = branch(shortSchedule);
     shortBranch.advanceToFrame(3);
     const afterCustomInput = shortBranch.save();
-    const restoredShortBranch = shortBranch.fork(afterCustomInput);
+    const restoredShortBranch = afterCustomInput.fork();
     shortBranch.advanceToFrame(40);
     restoredShortBranch.advanceToFrame(40);
     longBranch.advanceToFrame(40);
@@ -737,8 +716,41 @@ describe('ScenarioSimulationService', () => {
     );
     expect(shortRetry.session.runtime.readState()).toEqual(shortBranch.session.runtime.readState());
     expect(parent.session.runtime.readState().shared.clock.frame).toBe(0);
-    shortBranch.discardCheckpoint(afterCustomInput);
-    parent.discardCheckpoint(saved);
+  });
+
+  it('接续规划在首段后分支，后续输入帧与原排程一致', () => {
+    let id = 0;
+    const placed = placeSkillGroup({
+      scenario: createPerlicaScenario(),
+      trackIndex: 0,
+      operator: perlica,
+      skillGroupKey: 'basicAttack',
+      startFrame: 1,
+      ids: { allocate: kind => `${kind}:plan:${id++}` },
+    });
+    const service = createService();
+    for (const cast of placed.scenario.tracks[0]!.skillCasts.slice(1))
+      cast.placement.startFrame = 500;
+    const plan = service.compileInputSchedule(placed.scenario);
+    const saved = new CombatInputSchedule(
+      service.createInputCombatSession(placed.scenario),
+      [],
+    ).save();
+    const current = saved.replaceFuture(plan.inputs, [], [], {
+      mode: 'continuation',
+      castIds: placed.skillCastIds,
+    });
+    current.advanceToFrame(2);
+    const checkpoint = current.save();
+    current.advanceToFrame(300);
+    const branch = checkpoint.fork();
+    branch.advanceToFrame(300);
+    const starts = (driver: CombatInputSchedule) =>
+      driver.session.runtime
+        .readReceipts(undefined, new Set(['SkillInputProcessed']))
+        .entries.map(entry => entry.frame);
+    expect(starts(current)).toHaveLength(placed.skillCastIds.length);
+    expect(starts(branch)).toEqual(starts(current));
   });
 
   it('外部连续组在截面恢复后沿实际边界接续，与正常排程投影一致', () => {
@@ -762,7 +774,7 @@ describe('ScenarioSimulationService', () => {
     );
     driver.advanceToFrame(2);
     const saved = driver.save();
-    const branch = driver.fork(saved);
+    const branch = saved.fork();
     driver.advanceToFrame(300);
     branch.advanceToFrame(300);
     expect(branch.session.runtime.readState()).toEqual(driver.session.runtime.readState());
@@ -772,7 +784,6 @@ describe('ScenarioSimulationService', () => {
     expect(
       branch.session.runtime.readReceipts(undefined, new Set(['SkillStarted'])).entries.length,
     ).toBeGreaterThan(1);
-    driver.discardCheckpoint(saved);
   });
 
   it('重新指定保存点后的输入时撤销未开始组，并保留已经启动的组及其游标', () => {
@@ -803,7 +814,7 @@ describe('ScenarioSimulationService', () => {
     );
     driver.advanceToFrame(2);
     const saved = driver.save();
-    const withoutPendingInputs = driver.forkWithInputsAfterCheckpoint(saved, []);
+    const withoutPendingInputs = saved.replaceFuture([]);
 
     driver.advanceToFrame(500);
     withoutPendingInputs.advanceToFrame(500);
@@ -820,7 +831,6 @@ describe('ScenarioSimulationService', () => {
     expect(branchStarts).toEqual(expect.arrayContaining([...first.skillCastIds]));
     expect(branchStarts.some(castId => future.skillCastIds.includes(String(castId)))).toBe(false);
     expect(parentStarts.some(castId => future.skillCastIds.includes(String(castId)))).toBe(true);
-    driver.discardCheckpoint(saved);
   });
 
   it('替换尚未提交的固定输入时允许复用原 castId', () => {
@@ -841,7 +851,7 @@ describe('ScenarioSimulationService', () => {
       schedule.groups,
     );
     const saved = driver.save();
-    const replacement = driver.forkWithInputsAfterCheckpoint(saved, [
+    const replacement = saved.replaceFuture([
       {
         frame: 10,
         skills: [
@@ -863,7 +873,6 @@ describe('ScenarioSimulationService', () => {
         ?.data?.skillId,
     ).toBe('chr_0004_pelica_plunging_attack_end');
     expect(driver.session.runtime.readState().shared.clock.frame).toBe(0);
-    driver.discardCheckpoint(saved);
   });
 
   it.each(['empty', 'fixed', 'group'] as const)(
@@ -926,17 +935,16 @@ describe('ScenarioSimulationService', () => {
       const planned = compileCombatInputSchedule(candidate, testIndex);
       const additions = planned.inputs.filter(input => input.frame >= 180);
       const groups = planned.groups.slice(schedule.groups.length);
-      expect(() => driver.fork(saved, [{ frame: 2 }])).toThrow('saved input boundary');
-      const branch = driver.fork(saved, additions, groups);
+      expect(() => saved.fork([{ frame: 2 }])).toThrow('saved input boundary');
+      const branch = saved.fork(additions, groups);
       branch.advanceToFrame(500);
       const reference = service.createCombatSession(candidate, 500);
       reference.advanceToFrame(500);
       expect(branch.session.collectResult()).toEqual(reference.collectResult());
       expect(driver.session.runtime.readState()).toEqual(before);
-      const retry = driver.fork(saved, additions, groups);
+      const retry = saved.fork(additions, groups);
       retry.advanceToFrame(500);
       expect(retry.session.runtime.readState()).toEqual(branch.session.runtime.readState());
-      driver.discardCheckpoint(saved);
     },
   );
 

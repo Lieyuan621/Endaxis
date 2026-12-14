@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
@@ -11,20 +12,7 @@ it('links real Perlica then Wulfgard burning damage to visible status segments',
   const scenario = createEmptyScenario('burn-qa', 'burn-qa');
   scenario.battle.durationFrames = 600;
   for (const [index, slug] of ['perlica', 'wulfgard'].entries()) {
-    scenario.tracks[index as 0 | 1] = {
-      id: `track:${index}`,
-      operator: {
-        operatorSlug: slug,
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    scenario.tracks[index as 0 | 1] = createTestTrack(`track:${index}`, slug, {
       skillCasts: [
         {
           id: `cast:${index}`,
@@ -37,7 +25,7 @@ it('links real Perlica then Wulfgard burning damage to visible status segments',
           placement: { startFrame: index === 0 ? 1 : 100 },
         },
       ],
-    };
+    });
   }
   const run = await new ScenarioSimulationService({
     index: gameDataRepository,

@@ -1,23 +1,27 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { ProjectileLifecycleRuntime } from './projectileLifecycleRuntime';
 import { numberInput } from '../../../test/compiledGraphInputs';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import type { CompiledGraphEntry, ResolvedCombatOperationStep } from '../../compiler/combatProgram';
+import type {
+  CompiledGraphEntry,
+  ResolvedCombatOperationStep,
+  ResolvedAbilityEntityDefinition,
+} from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import type {
   ActionGraphDefinition,
   ActionGraphStep,
 } from '../../../../packages/game-data-contract/src/actionGraph';
 import { ActionBlackboard } from '../actions/actionBlackboard';
-import { CombatOperationPrograms } from '../actions/combatOperationPrograms';
+import { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
+import { bindRestoredCombatRuntimeAbilityEntityRelations } from '../runtime/restoration/combatRuntimeAbilityEntityRelationRestoration';
+import { ProgramIndex } from '../runtime/programIndex';
 import { createStateTestSession } from '../../../test/stateTestSession';
 import type { CombatOperationContext } from '../skills/skillRuntime';
-import {
-  createCombatOperationHostState,
-  type CombatOperationHostState,
-} from '../state/actionState';
+import { createOperationData } from '../actions/operationStepData';
 import type { CombatSkillCastInfo } from '../state/foundationState';
-import { AbilityEntityChildSkillPrograms } from './abilityEntityChildSkillPrograms';
+import { CallbackSkillPrograms } from './callbackSkillPrograms';
 import { AbilityEntityOperationExecutor } from './abilityEntityOperationExecutor';
 import { LogicalAbilityEntityRuntime } from './logicalAbilityEntityRuntime';
 import { RuntimeTargetContext } from './runtimeTargetContext';
@@ -79,21 +83,13 @@ describe('AbilityEntityOperationExecutor', () => {
       });
     const ownerEntity = spawn('owner');
     const sourceEntity = spawn('source');
-    const delegate = new TargetContextOperationExecutor(
-      'definition-owner',
-      { execute: () => false, evaluate: () => false },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      {
-        mainTarget: () => undefined,
-        ownerSpawned: query => entities.findOwnerSpawned(query),
-        ownerSpawnedProjectiles: ownerId => projectiles.findOwnerSpawned(ownerId),
-      },
-    );
+    const delegate = new TargetContextOperationExecutor('definition-owner', {
+      mainTarget: () => undefined,
+      ownerSpawned: query => entities.findOwnerSpawned(query),
+      ownerSpawnedProjectiles: ownerId => projectiles.findOwnerSpawned(ownerId),
+    });
     const executor = new AbilityEntityOperationExecutor('definition-owner', entities, delegate, {
-      resolveOperations: () => delegate,
+      resolveOperations: () => testCombatOperations({ targets: delegate }),
       finishProjectile: target => projectiles.finishByAction(target),
     });
     const queryContext = new RuntimeTargetContext();
@@ -199,8 +195,6 @@ describe('AbilityEntityOperationExecutor', () => {
     ]);
     const queryTargets = vi.fn(() => targetContext.get('victims'));
     const executor = new AbilityEntityOperationExecutor('owner', entities, {
-      execute: () => false,
-      evaluate: () => false,
       queryTargets,
     });
     const step = {
@@ -263,7 +257,8 @@ describe('AbilityEntityOperationExecutor', () => {
       },
     };
     const context = { blackboard, targetContext };
-    expect(executor.execute(step, context)).toBe(true);
+    const data = createOperationData(step);
+    expect(executor.execute(step, context, data)).toBe(true);
     expect(queryTargets).toHaveBeenCalledTimes(3);
     expect(targetContext.get('birth')).toHaveLength(2);
     const created = entities.findOwnerSpawned({ ownerId: 'owner' });
@@ -274,10 +269,10 @@ describe('AbilityEntityOperationExecutor', () => {
     ]);
     for (const entity of created)
       expect(entities.snapshot(entity).remainingDurationSeconds).toBe(2);
-    expect([...executor.runtimeState.actionDurationEntities.values()][0]).toHaveLength(2);
+    expect(data).toMatchObject({ entities: created });
 
     targetContext.set('birth', []);
-    expect(executor.execute(step, context)).toBe(true);
+    expect(executor.execute(step, context, data)).toBe(true);
     expect(entities.findOwnerSpawned({ ownerId: 'owner' })).toHaveLength(2);
     expect(targetContext.get('birth')).toEqual([]);
     // 空出生组不跳过动作的参数求值。
@@ -291,6 +286,7 @@ describe('AbilityEntityOperationExecutor', () => {
           },
         },
         context,
+        data,
       ),
     ).toThrow();
   });
@@ -378,22 +374,26 @@ describe('AbilityEntityOperationExecutor', () => {
   );
   it('两个实体共用子技能程序，结束一个实例只清理它自己的动作创建物', () => {
     const entities = new LogicalAbilityEntityRuntime({});
-    const programs = new AbilityEntityChildSkillPrograms();
-    const operationPrograms = new CombatOperationPrograms();
-    const makeOperations = (state: CombatOperationHostState): AbilityEntityOperationExecutor =>
+    const programs = new CallbackSkillPrograms();
+    const definitions = new ProgramIndex<ResolvedAbilityEntityDefinition>(
+      'ability entity definition',
+    );
+    const makeOperations = (): AbilityEntityOperationExecutor =>
       new AbilityEntityOperationExecutor(
         'owner',
         entities,
         {
-          execute: () => false,
           queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-          evaluate: () => false,
         },
-        { createCallbackSkillHost, resolveOperations: makeOperations, programs },
+        {
+          createCallbackSkillHost,
+          resolveOperations: () => testCombatOperations({ abilityEntities: makeOperations() }),
+          programs,
+        },
         undefined,
-        { state: state.abilityEntities, programs: operationPrograms },
+        definitions,
       );
-    const root = makeOperations(createCombatOperationHostState());
+    const root = makeOperations();
     const spawn: ResolvedCombatOperationStep = {
       kind: 'spawnAbilityEntity',
       parameters: {
@@ -434,7 +434,6 @@ describe('AbilityEntityOperationExecutor', () => {
     const first = parents[0]!.childSkills[0]!;
     const second = parents[1]!.childSkills[0]!;
     expect(first.programId).toBe(second.programId);
-    expect(first.host.skill.operations).not.toBe(second.host.skill.operations);
     const owned = () =>
       [...entities.runtimeState.instances.values()].filter(
         entity => entity.abilityEntityId === 'owned' && entity.isAlive,
@@ -445,7 +444,7 @@ describe('AbilityEntityOperationExecutor', () => {
     expect(parents[1]!.isAlive).toBe(true);
     entities.finish({ kind: 'abilityEntity', instanceId: parents[1]!.instanceId });
     expect(owned()).toHaveLength(0);
-    expect(() => programs.resolve(first.programId + 1)).toThrow('does not exist');
+    expect(() => programs.resolve(first.programId + 1)).toThrow('missing callback skill program');
   });
 
   it.each(['running', 'queued'] as const)('恢复 %s 实体技能，不重放初始化或丢失请求', mode => {
@@ -481,20 +480,21 @@ describe('AbilityEntityOperationExecutor', () => {
       resolveDeltaSeconds: () => 1 / 30,
     });
     const originalExecute = vi.fn(() => true);
-    const programs = new AbilityEntityChildSkillPrograms();
-    let originalExecutor!: AbilityEntityOperationExecutor;
-    originalExecutor = new AbilityEntityOperationExecutor(
+    const programs = new CallbackSkillPrograms();
+    const originalExecutor = new AbilityEntityOperationExecutor(
       'owner',
       originalEntities,
       {
-        execute: originalExecute,
         queryTargets: query =>
           query.kind === 'context'
             ? restoredTargets
             : [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
-      { createCallbackSkillHost, resolveOperations: () => originalExecutor, programs },
+      {
+        createCallbackSkillHost,
+        resolveOperations: () => ({ execute: originalExecute, evaluate: () => false }),
+        programs,
+      },
       id => (id === 'entity' ? definition : undefined),
     );
     if (mode === 'queued') {
@@ -536,21 +536,29 @@ describe('AbilityEntityOperationExecutor', () => {
       restoredState: saved,
       resolveDeltaSeconds: () => 1 / 30,
     });
-    let restoredExecutor!: AbilityEntityOperationExecutor;
-    restoredExecutor = new AbilityEntityOperationExecutor(
-      'owner',
-      restoredEntities,
-      {
-        execute: restoredExecute,
-        queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
+    bindRestoredCombatRuntimeAbilityEntityRelations({
+      foundation: { semanticEvents: new CombatSemanticEventRuntime() },
+      entities: { runtime: restoredEntities, targets: new Map() },
+      operators: {
+        programs: new Map([
+          [
+            'owner',
+            { operatorId: 'owner', skills: [], abilityEntityDefinitions: { entity: definition } },
+          ],
+        ]),
       },
-      { createCallbackSkillHost, resolveOperations: () => restoredExecutor, programs },
-      id => (id === 'entity' ? definition : undefined),
-    );
-    restoredEntities.bindRestoredRelations({
-      createChildRuntime: (entity, blackboard, state) =>
-        restoredExecutor.bindRestoredChildSkill(entity, blackboard, state),
+      definitionPrograms: originalExecutor.definitions,
+      childSkillPrograms: programs,
+      createPassiveOperations: () => {
+        throw new Error('fixture has no passives');
+      },
+      registerPassive: () => {
+        throw new Error('fixture has no passive subscriptions');
+      },
+      createChildSkillBindings: () => ({
+        createCallbackSkillHost,
+        operations: { execute: restoredExecute, evaluate: () => false },
+      }),
     });
     expect(restoredExecute).not.toHaveBeenCalled();
     expect([...saved.instances.values()][0]!.childSkills).toHaveLength(1);
@@ -584,9 +592,7 @@ describe('AbilityEntityOperationExecutor', () => {
       'arclight',
       entities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       undefined,
       abilityEntityId =>
@@ -617,9 +623,7 @@ describe('AbilityEntityOperationExecutor', () => {
       'camille',
       entities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       {
         createCallbackSkillHost,
@@ -670,9 +674,7 @@ describe('AbilityEntityOperationExecutor', () => {
       'typhoeus',
       entities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       { resolveOperations, createCallbackSkillHost },
       () => definition,
@@ -702,7 +704,6 @@ describe('AbilityEntityOperationExecutor', () => {
     const [entity] = entities.findOwnerSpawned({ ownerId: 'typhoeus' });
     expect(entity).toBeDefined();
     expect(resolveOperations).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(),
       expect.objectContaining({ skillId: 'independent-child' }),
       undefined,
       'dead-arrow',
@@ -713,7 +714,7 @@ describe('AbilityEntityOperationExecutor', () => {
       entities.snapshot(entity!).instanceId,
     )!;
     expect(saved.definitionProgramId).toBeDefined();
-    expect(executor.programs.resolve(saved.definitionProgramId!)).toBe(definition);
+    expect(executor.definitions.resolve(saved.definitionProgramId!)).toBe(definition);
   });
 
   it('resolves template duration and stacking limit from spawn entity-blackboard assignments', () => {
@@ -722,9 +723,7 @@ describe('AbilityEntityOperationExecutor', () => {
       'zhuang-fangyi',
       entities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       undefined,
       () => ({
@@ -764,9 +763,7 @@ describe('AbilityEntityOperationExecutor', () => {
       'zhuang-fangyi',
       entities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       undefined,
       () => ({ lifetime: { kind: 'limited', durationSeconds: 5 } }),
@@ -782,11 +779,12 @@ describe('AbilityEntityOperationExecutor', () => {
     };
     const context = { blackboard: new ActionBlackboard() };
 
-    executor.execute(step, context);
-    executor.execute(step, context);
+    const data = createOperationData(step);
+    executor.execute(step, context, data);
+    executor.execute(step, context, data);
     expect(entities.activeCount).toBe(2);
 
-    executor.end(step, context);
+    executor.end(step, context, data);
     expect(entities.activeCount).toBe(0);
   });
 
@@ -797,9 +795,7 @@ describe('AbilityEntityOperationExecutor', () => {
       'owner',
       originalEntities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       undefined,
       () => definition,
@@ -814,9 +810,10 @@ describe('AbilityEntityOperationExecutor', () => {
       },
     };
     const context = { blackboard: new ActionBlackboard() };
-    originalExecutor.execute(step, context);
+    const actions = createOperationData(step);
+    originalExecutor.execute(step, context, actions);
     const copied = createStateTestSession(
-      { entities: originalEntities.runtimeState, actions: originalExecutor.runtimeState },
+      { entities: originalEntities.runtimeState, actions },
       () => undefined,
     ).read();
     const restoredEntities = new LogicalAbilityEntityRuntime({ restoredState: copied.entities });
@@ -824,16 +821,14 @@ describe('AbilityEntityOperationExecutor', () => {
       'owner',
       restoredEntities,
       {
-        execute: () => false,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
       undefined,
       () => definition,
-      { state: copied.actions, programs: originalExecutor.programs },
+      originalExecutor.definitions,
     );
 
-    restoredExecutor.end(step, context);
+    restoredExecutor.end(step, context, copied.actions);
 
     expect(restoredEntities.activeCount).toBe(0);
     expect(originalEntities.activeCount).toBe(1);
@@ -854,12 +849,10 @@ describe('AbilityEntityOperationExecutor', () => {
       source: { kind: 'operator', operatorId: 'yvonne' },
     });
     const executor = new AbilityEntityOperationExecutor('yvonne', entities, {
-      execute: () => false,
       queryTargets: (query, context) =>
         query.kind === 'context'
           ? context.targetContext!.get(query.key)
           : [{ kind: 'operator' as const, operatorId: 'yvonne' }],
-      evaluate: () => false,
     });
     const targetContext = new RuntimeTargetContext();
 
@@ -893,12 +886,10 @@ describe('AbilityEntityOperationExecutor', () => {
       source: { kind: 'operator', operatorId: 'party-member' },
     });
     const executor = new AbilityEntityOperationExecutor('party-member', entities, {
-      execute: () => false,
       queryTargets: (query, context) =>
         query.kind === 'context'
           ? context.targetContext!.get(query.key)
           : [{ kind: 'operator' as const, operatorId: 'party-member' }],
-      evaluate: () => false,
     });
     const targetContext = new RuntimeTargetContext();
     targetContext.setSingle('seraph', { kind: 'operator', operatorId: 'xaihi' });
@@ -947,12 +938,10 @@ describe('AbilityEntityOperationExecutor', () => {
   it('spawns from operands and writes the resulting handle to Context', () => {
     const entities = new LogicalAbilityEntityRuntime({});
     const executor = new AbilityEntityOperationExecutor('arcane', entities, {
-      execute: () => false,
       queryTargets: query =>
         query.kind === 'battleMainTarget'
           ? [{ kind: 'enemy', enemyId: 'enemy:second' }]
           : [{ kind: 'operator', operatorId: 'owner' }],
-      evaluate: () => false,
     });
     const targetContext = new RuntimeTargetContext();
 
@@ -1009,9 +998,7 @@ describe('AbilityEntityOperationExecutor', () => {
       source: { kind: 'operator', operatorId: 'arcane' },
     });
     const executor = new AbilityEntityOperationExecutor('arcane', entities, {
-      execute: () => false,
       queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-      evaluate: () => false,
     });
 
     expect(
@@ -1064,9 +1051,7 @@ describe('AbilityEntityOperationExecutor', () => {
     });
     if (parent.kind !== 'abilityEntity') throw new Error('expected AbilityEntity target');
     const executor = new AbilityEntityOperationExecutor('typhoeus', entities, {
-      execute: () => false,
       queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-      evaluate: () => false,
     });
 
     expect(
@@ -1098,9 +1083,7 @@ describe('AbilityEntityOperationExecutor', () => {
   it('requires the current entity source regardless of source-death tracking', () => {
     const entities = new LogicalAbilityEntityRuntime({});
     const executor = new AbilityEntityOperationExecutor('typhoeus', entities, {
-      execute: () => false,
       queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-      evaluate: () => false,
     });
     const step = {
       kind: 'spawnAbilityEntity' as const,
@@ -1135,18 +1118,10 @@ describe('AbilityEntityOperationExecutor', () => {
     const executor = new AbilityEntityOperationExecutor(
       'definition-owner',
       entities,
-      new TargetContextOperationExecutor(
-        'definition-owner',
-        {
-          execute: () => false,
-          evaluate: () => false,
-        },
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-      ),
+      new TargetContextOperationExecutor('definition-owner', {
+        mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+        ownerSpawned: () => [],
+      }),
     );
     const step = {
       kind: 'spawnAbilityEntity' as const,
@@ -1182,7 +1157,6 @@ describe('AbilityEntityOperationExecutor', () => {
       source: { kind: 'operator', operatorId: 'other' },
     });
     const executor = new AbilityEntityOperationExecutor('avywenna', entities, {
-      execute: () => false,
       queryTargets: (query, context) =>
         query.kind === 'context'
           ? context.targetContext!.get(query.key)
@@ -1190,7 +1164,6 @@ describe('AbilityEntityOperationExecutor', () => {
               { kind: 'spatialPoint' as const, pointId: 1 },
               { kind: 'operator' as const, operatorId: 'avywenna' },
             ],
-      evaluate: () => false,
     });
     const blackboard = new ActionBlackboard();
     const targetContext = new RuntimeTargetContext();
@@ -1223,12 +1196,10 @@ describe('AbilityEntityOperationExecutor', () => {
       });
     }
     const executor = new AbilityEntityOperationExecutor('arcane', entities, {
-      execute: () => false,
       queryTargets: (query, context) =>
         query.kind === 'context'
           ? context.targetContext!.get(query.key)
           : [{ kind: 'operator' as const, operatorId: 'arcane' }],
-      evaluate: () => false,
     });
     const targetContext = new RuntimeTargetContext();
 
@@ -1267,12 +1238,10 @@ describe('AbilityEntityOperationExecutor', () => {
       });
     }
     const executor = new AbilityEntityOperationExecutor('arcane', entities, {
-      execute: () => false,
       queryTargets: (query, context) =>
         query.kind === 'context'
           ? context.targetContext!.get(query.key)
           : [{ kind: 'operator' as const, operatorId: 'arcane' }],
-      evaluate: () => false,
     });
     const targetContext = new RuntimeTargetContext();
     const execute = (desiredCount: number) =>
@@ -1310,12 +1279,10 @@ describe('AbilityEntityOperationExecutor', () => {
       });
     }
     const executor = new AbilityEntityOperationExecutor('arcane', entities, {
-      execute: () => false,
       queryTargets: (query, context) =>
         query.kind === 'context'
           ? context.targetContext!.get(query.key)
           : [{ kind: 'operator' as const, operatorId: 'arcane' }],
-      evaluate: () => false,
     });
     const targetContext = new RuntimeTargetContext();
     const skillCastInfo: CombatSkillCastInfo = {
@@ -1354,18 +1321,10 @@ describe('AbilityEntityOperationExecutor', () => {
     const executor = new AbilityEntityOperationExecutor(
       'tangtang',
       entities,
-      new TargetContextOperationExecutor(
-        'tangtang',
-        {
-          execute: () => false,
-          evaluate: () => false,
-        },
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-      ),
+      new TargetContextOperationExecutor('tangtang', {
+        mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+        ownerSpawned: () => [],
+      }),
     );
     const blackboard = new ActionBlackboard();
     const precisionTarget = entities.spawn({
@@ -1710,17 +1669,29 @@ describe('AbilityEntityOperationExecutor', () => {
         parameters: expect.objectContaining({ eventName: 'selected-child' }),
       }),
       expect.anything(),
+      expect.anything(),
     );
     expect(entities.snapshot(entities.findAll()[1]!).childSkillId).toBe('child-b');
+
+    // 首个实体的定义只登记在它的创建动作上，后续施法仍应使用这份定义。
+    executor.execute(
+      { kind: 'startCurrentAbilityEntityChildSkillById', parameters: { childSkillId: 'child-b' } },
+      { blackboard: new ActionBlackboard(), currentTarget: entities.findAll()[0]! },
+    );
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        parameters: expect.objectContaining({ eventName: 'selected-child' }),
+      }),
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it('keeps the spawned entity alive when its requested child skill is unregistered', () => {
     const entities = new LogicalAbilityEntityRuntime({});
-    const execute = vi.fn(() => true);
     const executor = new AbilityEntityOperationExecutor('fixture', entities, {
-      execute,
       queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-      evaluate: () => false,
     });
     expect(
       executor.execute(
@@ -1739,7 +1710,6 @@ describe('AbilityEntityOperationExecutor', () => {
     ).toBe(true);
     expect(entities.findAll()).toHaveLength(1);
     expect(entities.snapshot(entities.findAll()[0]!).childSkillId).toBeUndefined();
-    expect(execute).not.toHaveBeenCalled();
   });
 
   it('applies child-skill timeline jumps on the ability entity local clock', () => {
@@ -1754,10 +1724,9 @@ describe('AbilityEntityOperationExecutor', () => {
       queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
       evaluate: () => true,
     };
-    let executor!: AbilityEntityOperationExecutor;
-    executor = new AbilityEntityOperationExecutor('fixture', entities, delegate, {
+    const executor = new AbilityEntityOperationExecutor('fixture', entities, delegate, {
       createCallbackSkillHost,
-      resolveOperations: () => executor,
+      resolveOperations: () => delegate,
     });
 
     executor.execute(
@@ -1822,27 +1791,21 @@ describe('AbilityEntityOperationExecutor', () => {
         parameters: expect.objectContaining({ eventName: 'destination' }),
       }),
       expect.anything(),
+      expect.anything(),
     );
   });
 
   it('allows an embedded child timeline to finish its own host entity', () => {
     const entities = new LogicalAbilityEntityRuntime({});
-    const delegate = new TargetContextOperationExecutor(
-      'fixture',
-      {
-        execute: () => false,
-        evaluate: () => false,
-      },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }), ownerSpawned: () => [] },
-    );
+    const delegate = new TargetContextOperationExecutor('fixture', {
+      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
+      ownerSpawned: () => [],
+    });
     let executor!: AbilityEntityOperationExecutor;
     executor = new AbilityEntityOperationExecutor('fixture', entities, delegate, {
       createCallbackSkillHost,
-      resolveOperations: () => executor,
+      resolveOperations: () =>
+        testCombatOperations({ abilityEntities: executor, targets: delegate }),
     });
 
     executor.execute(
@@ -1893,16 +1856,13 @@ describe('AbilityEntityOperationExecutor', () => {
       source: { kind: 'operator', operatorId: 'arcane' },
     });
     const execute = vi.fn(() => true);
-    let executor!: AbilityEntityOperationExecutor;
-    executor = new AbilityEntityOperationExecutor(
+    const executor = new AbilityEntityOperationExecutor(
       'arcane',
       entities,
       {
-        execute,
         queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-        evaluate: () => false,
       },
-      { createCallbackSkillHost, resolveOperations: () => executor },
+      { createCallbackSkillHost, resolveOperations: () => ({ execute, evaluate: () => false }) },
       () => ({
         lifetime: { kind: 'infinite' },
         childSkills: {
@@ -1966,6 +1926,7 @@ describe('AbilityEntityOperationExecutor', () => {
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'triggerCustomAbilityEvent' }),
       expect.objectContaining({ currentTarget: entity }),
+      expect.anything(),
     );
     if (mode === 'deferred') {
       expect(execute).toHaveBeenCalledTimes(1);
@@ -1975,6 +1936,7 @@ describe('AbilityEntityOperationExecutor', () => {
           actionInputTargets: singleTargetList({ kind: 'abilityEntity', instanceId: 21 }),
           actionOwnerAbilityEntity: entity,
         }),
+        expect.anything(),
       );
       expect(entities.childSkillHosts(entity).ability.runtimeState.postSkillCastRequest).toBeNull();
     }
@@ -1995,19 +1957,11 @@ it('自有实体按当前标签筛选后才截断，不限制生成期模板名�
   const second = spawn('owner', 'unlisted-second');
   spawn('other', 'unlisted-second');
   let matching = second.instanceId;
-  const delegate = new TargetContextOperationExecutor(
-    'owner',
-    { execute: () => false, evaluate: () => false },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
-      mainTarget: () => undefined,
-      ownerSpawned: query => entities.findOwnerSpawned(query),
-      matchesTags: target => target.kind === 'abilityEntity' && target.instanceId === matching,
-    },
-  );
+  const delegate = new TargetContextOperationExecutor('owner', {
+    mainTarget: () => undefined,
+    ownerSpawned: query => entities.findOwnerSpawned(query),
+    matchesTags: target => target.kind === 'abilityEntity' && target.instanceId === matching,
+  });
   const executor = new AbilityEntityOperationExecutor('owner', entities, delegate);
   const context = {
     blackboard: new ActionBlackboard(),

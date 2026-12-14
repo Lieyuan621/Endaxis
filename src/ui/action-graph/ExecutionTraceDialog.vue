@@ -28,9 +28,12 @@ import type { SkillGraphPresentation } from '../../core/project/graphPresentatio
 import type { ReferenceChoices } from '../definition-editor/fieldInputConfig';
 import { actionNodeTitle } from './nodePresentation';
 import { getCompiledGraphLocation } from '../../core/compiler/compileActionGraph';
-import type {
+import { createEditorSimulationService } from '../../application/simulation/editorSimulationService';
+import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
+import type { ScenarioDocument } from '../../core/project/schema';
+import {
   ActionExecutionTrace,
-  ExecutionTraceRecord,
+  type ExecutionTraceRecord,
 } from '../../core/combat/actions/actionExecutionTrace';
 import type { StandardPlayerDamageScenarioResult } from '../../application/simulation/runStandardPlayerDamageScenarioSimulation';
 
@@ -39,15 +42,16 @@ const props = defineProps<{
   definition: SkillDefinition;
   presentation?: SkillGraphPresentation;
   referenceChoices?: ReferenceChoices;
-  run: () => {
-    trace: ActionExecutionTrace;
-    result?: StandardPlayerDamageScenarioResult;
-    error?: string;
-  };
+  scenario: ScenarioDocument;
+  castId: string;
+  repository: GameDataRepository;
 }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, te } = useI18n();
-const data = shallowRef<ReturnType<typeof props.run>>();
+const data = shallowRef<{
+  trace: ActionExecutionTrace;
+  result?: StandardPlayerDamageScenarioResult;
+}>();
 const error = ref('');
 const busy = ref(true);
 const selected = ref(0);
@@ -318,10 +322,12 @@ onMounted(async () => {
   // 先呈现诊断窗口；本地完整重跑与普通预览结果相互独立。
   await new Promise(resolve => setTimeout(resolve, 30));
   if (disposed) return;
+  const trace = new ActionExecutionTrace(props.castId);
   try {
-    data.value = props.run();
-    error.value = data.value.error ?? '';
+    const service = createEditorSimulationService(props.repository);
+    data.value = { trace, result: service.diagnoseExecution(props.scenario, trace) };
   } catch (cause) {
+    data.value = { trace };
     error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
     busy.value = false;

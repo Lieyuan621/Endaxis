@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { prepareStandardPlayerDamageScenarioRuntime } from '../runStandardPlayerDamageScenarioSimulation';
 import { createStandardPlayerDamageCombatSession } from '../standardPlayerDamageCombatSession';
@@ -24,20 +25,7 @@ function run(
   firstScenarioEnemy(scenario).enemy.editable.hp = 1000000;
   scenario.battle.resourceRules = { maxSp: 1000, initialSp: 0, spRecoveryPerSecond: 8 };
   for (let i = 0; i < 2; i++)
-    scenario.tracks[i] = {
-      id: `op:${i}`,
-      operator: {
-        operatorSlug: 'perlica',
-        level: 90,
-        promoted: true,
-        potential: 0,
-        trustLevel: 4,
-        skillLevels: { basicAttack: 12, battleSkill: 12, comboSkill: 12, ultimate: 12 },
-        talentStates: {},
-      },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
+    scenario.tracks[i] = createTestTrack(`op:${i}`, 'perlica', {
       skillCasts: i
         ? []
         : skills.map((skill, j) => ({
@@ -56,7 +44,7 @@ function run(
             },
             placement: { startFrame: 450 + j * 60 },
           })),
-    };
+    });
   configure?.(scenario);
   scenario.mechanics.selections = [
     { id: 'contract', mechanicId: 'native-contract', enabled: true, parameters: {} },

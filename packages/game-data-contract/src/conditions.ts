@@ -763,7 +763,6 @@ export const COMBAT_CONDITION_KINDS = [
   'eventDamageTagsMatch',
   'eventTransferredPartTagsMatch',
   'eventDamageGameplayTagsMatch',
-  'eventDamageTagsMatch',
   'eventDamageTypeIn',
   'eventDamageSkillCastRecorded',
   'eventInflictionElementIn',

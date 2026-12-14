@@ -178,7 +178,9 @@ test('点击不同敌人头像同步显示各自的属性', async ({ page }) => 
   levelEnemies(project.scenarios[0]!.level)[1]!.enemy.editable.hp = 123456;
   await openProject(page, project);
   const avatars = page.locator('.life-avatar');
-  const hp = page.locator('.stats-summary .summary-value').first();
+  const summary = page.locator('.stats-summary');
+  await expect(summary).toHaveAttribute('aria-busy', 'false');
+  const hp = summary.locator('.summary-value').first();
   await expect(hp).toHaveText('100,000');
   await avatars.nth(1).click();
   await expect(hp).toHaveText('123,456');

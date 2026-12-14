@@ -1,46 +1,37 @@
+/** 图编译到战斗运行时的协议。等级与程序引用在编译时绑定，动态输入在执行时求值。 */
+import type { ActionSwitchOptionDefinition } from '../../../packages/game-data-contract/src/actions';
 import type { OperatorPassiveSkillDefinition } from '../../../packages/game-data-contract/src/operators';
 import type { AbilityEntityPassiveSkillDefinition } from '../../../packages/game-data-contract/src/skills';
-import type {
-  ComboSkillConditionDefinition,
-  DamageElement,
-  NativeSkillType,
-  PlayerSkillInput,
-  SkillDefinition,
-} from '../game-data/operatorDefinition';
-import type { CompiledActionGraph } from './compileActionGraph';
-import type { CompiledInputs } from './compiledGraphData';
-import type {
-  CompiledCondition,
-  CompiledStepParameters,
-  CompiledValueInput,
-} from './compiledGraphData.ts';
-/**
- * 游戏数据与战斗运行时之间的解析后协议。这里的值已经确定等级和引用，
- * 运行时可以直接消费，但不得修改或重新解释原始干员配置。
- */
-import type { ActionSwitchOptionDefinition } from '../../../packages/game-data-contract/src/actions.ts';
-import type { GameplayTag } from '../combat/tags/gameplayTags';
 import type {
   AbilityEntityDefinition,
   CombatEventTrigger,
   CombatResource,
   CombatStepKind,
-  DamageTag,
-  DamageType,
+  ComboSkillConditionDefinition,
+  DamageElement,
   ElementalReaction,
-  MultiplyAttributeCalculationAttribute,
+  NativeSkillType,
+  PlayerSkillInput,
   SkillBuffAbilityEventResponse,
   SkillBuffDefinition,
   SkillBuffIgniteEventResponse,
   SkillBuffLifecycleSequences,
   SkillBuffSlotReplacement,
+  SkillDefinition,
   SkillGlobalBuffDefinition,
   SkillType,
   StatusModifierDefinition,
   UpgradeEvent,
 } from '../game-data/operatorDefinition';
+import type { CompiledActionGraph } from './compileActionGraph';
+import type {
+  CompiledCondition,
+  CompiledGraphStepForKind,
+  CompiledInputs,
+  CompiledStepParameters,
+  CompiledValueInput,
+} from './compiledGraphData';
 
-/** 每种步骤经编译后允许进入运行时的参数映射。 */
 export type ResolvedSkillBuffLifecycleSequences = {
   readonly [K in keyof SkillBuffLifecycleSequences]?: readonly ResolvedActionSequence[];
 };
@@ -127,110 +118,41 @@ export interface ResolvedAbilityEntityDefinition {
   readonly passiveSkills?: readonly CompiledOperatorPassiveProgram[];
 }
 
-export interface ResolvedCombatStepParameters {
-  physicsCast: CompiledStepParameters['physicsCast'];
-  copyContextTargets: CompiledStepParameters['copyContextTargets'];
-  findTargets: CompiledStepParameters['findTargets'];
-  mergeContextTargets: CompiledStepParameters['mergeContextTargets'];
-  findCharacterTeamTargets: CompiledStepParameters['findCharacterTeamTargets'];
-  blowOffEnemy: CompiledStepParameters['blowOffEnemy'];
-  exitControlledState: CompiledStepParameters['exitControlledState'];
-  pushBack: CompiledStepParameters['pushBack'];
-  pull: CompiledStepParameters['pull'];
-  saveTargetDistance: CompiledStepParameters['saveTargetDistance'];
-  createSpatialPointTargets: CompiledStepParameters['createSpatialPointTargets'];
-  findOwnerSpawnedAbilityEntities: CompiledStepParameters['findOwnerSpawnedAbilityEntities'];
-  pickContextTarget: CompiledStepParameters['pickContextTarget'];
-  saveTransferredSource: CompiledStepParameters['saveTransferredSource'];
-  forEachContextTarget: CompiledStepParameters['forEachContextTarget'];
-  setAbilityEntityRemainingDuration: CompiledStepParameters['setAbilityEntityRemainingDuration'];
-  setAbilityEntityTarget: CompiledStepParameters['setAbilityEntityTarget'];
-  finishOwner: CompiledStepParameters['finishOwner'];
-  interruptCurrentSkill: CompiledStepParameters['interruptCurrentSkill'];
-  startCurrentAbilityEntityChildSkillById: CompiledStepParameters['startCurrentAbilityEntityChildSkillById'];
+/** 编译后，等级表已绑定为当前等级的值，图输入仍在执行时求值。 */
+type BoundLevelFields<T, Fields extends keyof T> = {
+  [K in keyof T]: K extends Fields ? Exclude<T[K], readonly number[]> : T[K];
+};
+
+type RecoveryFormulaFields = 'multiplier' | 'addition' | 'amount';
+
+/** 只列出需要绑定等级、回调或运行时定义的参数，其余参数沿用图输入类型。 */
+interface ResolvedParameters {
+  dealDamage: BoundLevelFields<
+    CompiledStepParameters['dealDamage'],
+    | 'attackScale'
+    | 'calculationMultiplier'
+    | 'calculationAddition'
+    | 'calculationValue'
+    | 'calculationValueScale'
+    | 'stagger'
+    | 'staggerMultiplier'
+  >;
+  dealStagger: BoundLevelFields<CompiledStepParameters['dealStagger'], 'value' | 'valueMultiplier'>;
+  heal: BoundLevelFields<CompiledStepParameters['heal'], RecoveryFormulaFields>;
+  recoverPoise: BoundLevelFields<CompiledStepParameters['recoverPoise'], RecoveryFormulaFields>;
+  changeResource: BoundLevelFields<
+    CompiledStepParameters['changeResource'],
+    'amount' | 'coefficient'
+  >;
+  gainSquadUltimateEnergyFromSkillCost: BoundLevelFields<
+    CompiledStepParameters['gainSquadUltimateEnergyFromSkillCost'],
+    'coefficient'
+  >;
   spawnAbilityEntity: Omit<CompiledStepParameters['spawnAbilityEntity'], 'definition'> & {
     readonly definition?: ResolvedAbilityEntityDefinition;
   };
-  triggerCharacterInflictionEvent: CompiledStepParameters['triggerCharacterInflictionEvent'];
-  applyCharacterInfliction: CompiledStepParameters['applyCharacterInfliction'];
-  applyElementalInfliction: CompiledStepParameters['applyElementalInfliction'];
-  triggerSpellBurst: CompiledStepParameters['triggerSpellBurst'];
-  triggerBuffConsumeEvent: CompiledStepParameters['triggerBuffConsumeEvent'];
-  triggerCustomAbilityEvent: CompiledStepParameters['triggerCustomAbilityEvent'];
-  applyPhysicalInfliction: CompiledStepParameters['applyPhysicalInfliction'];
-  forceSpellStatus: CompiledStepParameters['forceSpellStatus'];
-  dealDamage: {
-    alwaysNext?: CompiledStepParameters['dealDamage']['alwaysNext'];
-    attacker?: 'actionOwner' | 'actionSource';
-    target?: CompiledStepParameters['dealDamage']['target'];
-    damageType: DamageType;
-    calculation?: CompiledStepParameters['dealDamage']['calculation'];
-    attackScale: number | CompiledValueInput;
-    takeAttackSnapshot?: boolean;
-    calculationMultiplier?: number;
-    calculationAttribute?: string;
-    attributeSource?: CompiledStepParameters['dealDamage']['attributeSource'];
-    calculationAddition?: number | CompiledValueInput;
-    calculationValue?: number | CompiledValueInput;
-    calculationValueScale?: number | CompiledValueInput;
-    tags: readonly DamageTag[];
-    gameplayTags?: readonly GameplayTag[];
-    stagger?: number | CompiledValueInput;
-    staggerMultiplier?: number | CompiledValueInput;
-    staggerOnlyWhenCasterControlled?: boolean;
-    instantAttributeModifiers?: CompiledStepParameters['dealDamage']['instantAttributeModifiers'];
-    instantDamageScaleModifiers?: CompiledStepParameters['dealDamage']['instantDamageScaleModifiers'];
-  };
-  dealStagger: {
-    attacker?: CompiledStepParameters['dealStagger']['attacker'];
-    alwaysNext?: CompiledStepParameters['dealStagger']['alwaysNext'];
-    target?: CompiledStepParameters['dealStagger']['target'];
-    value: number | CompiledValueInput;
-    valueMultiplier?: number | CompiledValueInput;
-    tags?: readonly DamageTag[];
-  };
-  heal: {
-    target: CompiledStepParameters['heal']['target'];
-    healer: CompiledStepParameters['heal']['healer'];
-    alwaysNext?: boolean;
-    tags: readonly GameplayTag[];
-  } & (
-    | {
-        attribute: CompiledStepParameters['heal']['attribute'] & string;
-        attributeSource?: 'target';
-        multiplier: number | CompiledValueInput;
-        addition: number | CompiledValueInput;
-        amount?: never;
-      }
-    | {
-        amount: number | CompiledValueInput;
-        attribute?: never;
-        multiplier?: never;
-        addition?: never;
-      }
-  );
-  /** 原生 RecoverPoiseAction：恢复失衡值，不执行生命治疗修正与事件。 */
-  recoverPoise: {
-    target: CompiledStepParameters['recoverPoise']['target'];
-    healer: CompiledStepParameters['recoverPoise']['healer'];
-    alwaysNext?: boolean;
-  } & (
-    | {
-        attribute: MultiplyAttributeCalculationAttribute;
-        attributeSource?: 'target';
-        multiplier: number | CompiledValueInput;
-        addition: number | CompiledValueInput;
-        amount?: never;
-      }
-    | {
-        amount: number | CompiledValueInput;
-        attribute?: never;
-        multiplier?: never;
-        addition?: never;
-      }
-  );
   aura: Omit<CompiledStepParameters['aura'], 'buffs'> & {
-    readonly buffs: ResolvedCombatStepParameters['applyBuff']['buffs'];
+    readonly buffs: ResolvedParameters['applyBuff']['buffs'];
   };
   applyBuff: Omit<CompiledStepParameters['applyBuff'], 'buffs'> & {
     readonly buffs: readonly (Omit<
@@ -240,105 +162,11 @@ export interface ResolvedCombatStepParameters {
       readonly blackboardAssignments?: Readonly<Record<string, CompiledValueInput>>;
     })[];
   };
-  createGlobalBuff: Omit<CompiledStepParameters['createGlobalBuff'], 'definition'> & {
-    readonly definition: CompiledGlobalBuffDefinition;
-  };
-  finishParentGlobalBuff: CompiledStepParameters['finishParentGlobalBuff'];
-  finishGlobalBuffsById: CompiledStepParameters['finishGlobalBuffsById'];
-  readSkillSettingData: CompiledStepParameters['readSkillSettingData'];
-  readBuffBlackboard: CompiledStepParameters['readBuffBlackboard'];
-  readEventBuffBlackboard: CompiledStepParameters['readEventBuffBlackboard'];
-  readBuffRemainingDuration: CompiledStepParameters['readBuffRemainingDuration'];
-  setBuffRemainingDuration: CompiledStepParameters['setBuffRemainingDuration'];
-  setCurrentBuffRemainingDuration: CompiledStepParameters['setCurrentBuffRemainingDuration'];
-  saveDamageSkillCastId: CompiledStepParameters['saveDamageSkillCastId'];
-  refreshCurrentBuffAttributeModifiers: CompiledStepParameters['refreshCurrentBuffAttributeModifiers'];
-  readBuffStackCount: CompiledStepParameters['readBuffStackCount'];
-  dispelBuffs: CompiledStepParameters['dispelBuffs'];
-  finishBuffsByTag: CompiledStepParameters['finishBuffsByTag'];
-  finishBuffsById: CompiledStepParameters['finishBuffsById'];
-  finishCurrentBuff: CompiledStepParameters['finishCurrentBuff'];
-  skillAffix: CompiledStepParameters['skillAffix'];
-  setCurrentBuffTimePaused: CompiledStepParameters['setCurrentBuffTimePaused'];
-  igniteBuffs: CompiledStepParameters['igniteBuffs'];
-  adjustSkillCooldown: CompiledStepParameters['adjustSkillCooldown'];
-  holdBuffsById: CompiledStepParameters['holdBuffsById'];
-  inheritBuffById: CompiledStepParameters['inheritBuffById'];
-  createTimedMarker: CompiledStepParameters['createTimedMarker'];
-  setGlobalCooldown: CompiledStepParameters['setGlobalCooldown'];
-  startTimeDilation: CompiledStepParameters['startTimeDilation'];
-  startUltimateTimeDilation: CompiledStepParameters['startUltimateTimeDilation'];
-  changeOriginSkillToEventContextSkill: CompiledStepParameters['changeOriginSkillToEventContextSkill'];
-  terminateAddingBuff: CompiledStepParameters['terminateAddingBuff'];
-  storeCollectedBuffValue: CompiledStepParameters['storeCollectedBuffValue'];
-  modifyCollectedBuffValue: CompiledStepParameters['modifyCollectedBuffValue'];
-  hideUi: CompiledStepParameters['hideUi'];
-  setIgnoreGlobalTimeScale: CompiledStepParameters['setIgnoreGlobalTimeScale'];
-  storeSquadSlot: CompiledStepParameters['storeSquadSlot'];
-  storeProfession: CompiledStepParameters['storeProfession'];
-  storeCharacterTypeCode: CompiledStepParameters['storeCharacterTypeCode'];
-  storeCharacterTypeId: CompiledStepParameters['storeCharacterTypeId'];
-  findNextAliveCharacterBySquadSlot: CompiledStepParameters['findNextAliveCharacterBySquadSlot'];
-  findCharacterBySquadSlot: CompiledStepParameters['findCharacterBySquadSlot'];
-  storeCharacterTypeBySquadSlot: CompiledStepParameters['storeCharacterTypeBySquadSlot'];
-  storeCurrentTimelineFrame: CompiledStepParameters['storeCurrentTimelineFrame'];
-  storeEventSpGainAmount: CompiledStepParameters['storeEventSpGainAmount'];
-  storeEventHealValues: CompiledStepParameters['storeEventHealValues'];
-  storeEventDamageValue: CompiledStepParameters['storeEventDamageValue'];
-  storeShieldValue: CompiledStepParameters['storeShieldValue'];
-  modifyActionValue: CompiledStepParameters['modifyActionValue'];
-  storeRandomInteger: CompiledStepParameters['storeRandomInteger'];
-  calculateActionValue: CompiledStepParameters['calculateActionValue'];
-  storeSourceAttributeValue: CompiledStepParameters['storeSourceAttributeValue'];
-  storeEntityPropertyValue: CompiledStepParameters['storeEntityPropertyValue'];
-  setHealthFloor: CompiledStepParameters['setHealthFloor'];
-  overrideRawAttributes: CompiledStepParameters['overrideRawAttributes'];
-  changeResource: Omit<CompiledStepParameters['changeResource'], 'amount' | 'coefficient'> & {
-    amount: number | CompiledValueInput;
-    coefficient?: number | CompiledValueInput;
-  };
-  recoverDashEnergy: CompiledStepParameters['recoverDashEnergy'];
-  recordPerfectDodge: CompiledStepParameters['recordPerfectDodge'];
-  gainSquadUltimateEnergyFromSkillCost: { coefficient: number };
-  gainFinisherSp: CompiledStepParameters['gainFinisherSp'];
-  disableNormalSkill: CompiledStepParameters['disableNormalSkill'];
-  boneAttach: CompiledStepParameters['boneAttach'];
-  limitMovementGait: CompiledStepParameters['limitMovementGait'];
-  addEntityTags: CompiledStepParameters['addEntityTags'];
-  queueComboLock: CompiledStepParameters['queueComboLock'];
-  restrictUltimateEnergyRecovery: Omit<
-    CompiledStepParameters['restrictUltimateEnergyRecovery'],
-    'allowedRecoveryTags'
-  > & { readonly allowedRecoveryTags: readonly GameplayTag[] };
-  jumpTimeline: CompiledStepParameters['jumpTimeline'];
-  reachSkillOperableBoundary: CompiledStepParameters['reachSkillOperableBoundary'];
-  markCurrentSkillCanDash: CompiledStepParameters['markCurrentSkillCanDash'];
-  markCurrentSkillCanInterrupt: CompiledStepParameters['markCurrentSkillCanInterrupt'];
-  conditional: CompiledStepParameters['conditional'];
-  checkCondition: CompiledStepParameters['checkCondition'];
-  invertNextResult: CompiledStepParameters['invertNextResult'];
-  ifElse: CompiledStepParameters['ifElse'];
-  anyCondition: CompiledStepParameters['anyCondition'];
-  switch: CompiledStepParameters['switch'];
-  once: CompiledStepParameters['once'];
-  repeatEachTick: CompiledStepParameters['repeatEachTick'];
   launchProjectile: Omit<CompiledStepParameters['launchProjectile'], 'schedule'> & {
     schedule: NonNullable<CompiledStepParameters['launchProjectile']['schedule']>;
   };
-  openComboWindow: CompiledStepParameters['openComboWindow'];
-  playAnimation: CompiledStepParameters['playAnimation'];
-  showComboRingQte: CompiledStepParameters['showComboRingQte'];
   changeSkillSlot: CompiledStepParameters['changeSkillSlot'] &
     Pick<SkillBuffSlotReplacement, 'cacheTimeSeconds'>;
-  overrideBasicAttackMapping: CompiledStepParameters['overrideBasicAttackMapping'];
-  overrideMultiDashLimit: CompiledStepParameters['overrideMultiDashLimit'];
-  changePlayerActionMode: CompiledStepParameters['changePlayerActionMode'];
-  changeNativeSkillType: CompiledStepParameters['changeNativeSkillType'];
-  setCountShieldUi: CompiledStepParameters['setCountShieldUi'];
-  setCharacterPassiveUiValue: CompiledStepParameters['setCharacterPassiveUiValue'];
-  inheritSkillCastInfoForBasicAttack: CompiledStepParameters['inheritSkillCastInfoForBasicAttack'];
-  startTyphoeaArchery: CompiledStepParameters['startTyphoeaArchery'];
-  castSkillDuringAction: CompiledStepParameters['castSkillDuringAction'];
   listenForCombatEvents: {
     responses: readonly {
       readonly key: string;
@@ -354,60 +182,52 @@ export interface ResolvedCombatStepParameters {
   };
 }
 
+export type ResolvedCombatStepParameters = Omit<CompiledStepParameters, keyof ResolvedParameters> &
+  ResolvedParameters;
+
+interface ResolvedStepPorts {
+  physicsCast: {
+    readonly whenHit: ResolvedActionSequence;
+    readonly whenMiss: ResolvedActionSequence;
+  };
+  playAnimation: { readonly onEnd: ResolvedActionSequence };
+  showComboRingQte: { readonly triggeredAction: ResolvedActionSequence };
+  aura: { readonly onEnter: ResolvedActionSequence; readonly onExit: ResolvedActionSequence };
+  jumpTimeline: { readonly condition: CompiledCondition };
+  anyCondition: { readonly conditions: readonly CompiledCondition[] };
+  ifElse: {
+    readonly condition: CompiledCondition;
+    readonly whenTrue: ResolvedActionSequence;
+    readonly whenFalse: ResolvedActionSequence;
+  };
+  conditional: {
+    readonly whenTrue: ResolvedActionSequence;
+    readonly whenFalse?: ResolvedActionSequence;
+  };
+  setHealthFloor: { readonly afterSet?: ResolvedActionSequence };
+  once: { readonly body: ResolvedActionSequence };
+  repeatEachTick: { readonly body: ResolvedActionSequence };
+  forEachContextTarget: { readonly body: ResolvedActionSequence };
+  switch: {
+    readonly options: readonly (Omit<CompiledInputs<ActionSwitchOptionDefinition>, 'sequence'> & {
+      readonly sequence: ResolvedActionSequence;
+    })[];
+  };
+  launchProjectile: {
+    readonly callbacks: readonly {
+      readonly event: CompiledGraphStepForKind<'launchProjectile'>['callbacks'][number]['event'];
+      readonly skill: CompiledAbilityEntityChildSkillProgram;
+    }[];
+  };
+}
+
 type ResolvedCombatStepNode<K extends CombatStepKind> = {
   readonly key?: string;
-  /** 存档中的命中身份（放置时分配）；伤害回执凭它把伤害对应到具体命中点。 */
+  /** 放置时分配的命中身份，供回执定位命中点。 */
   readonly hitId?: string;
   readonly kind: K;
   readonly parameters: Readonly<ResolvedCombatStepParameters[K]>;
-} & (K extends 'physicsCast'
-  ? { readonly whenHit: ResolvedActionSequence; readonly whenMiss: ResolvedActionSequence }
-  : K extends 'playAnimation'
-    ? { readonly onEnd: ResolvedActionSequence }
-    : K extends 'showComboRingQte'
-      ? { readonly triggeredAction: ResolvedActionSequence }
-      : K extends 'aura'
-        ? { readonly onEnter: ResolvedActionSequence; readonly onExit: ResolvedActionSequence }
-        : K extends 'jumpTimeline'
-          ? { readonly condition: CompiledCondition }
-          : K extends 'anyCondition'
-            ? { readonly conditions: readonly CompiledCondition[] }
-            : K extends 'ifElse'
-              ? {
-                  readonly condition: CompiledCondition;
-                  readonly whenTrue: ResolvedActionSequence;
-                  readonly whenFalse: ResolvedActionSequence;
-                }
-              : K extends 'conditional'
-                ? {
-                    readonly whenTrue: ResolvedActionSequence;
-                    readonly whenFalse?: ResolvedActionSequence;
-                  }
-                : K extends 'setHealthFloor'
-                  ? { readonly afterSet?: ResolvedActionSequence }
-                  : K extends 'once'
-                    ? { readonly body: ResolvedActionSequence }
-                    : K extends 'switch'
-                      ? {
-                          readonly options: readonly (Omit<
-                            ActionSwitchOptionDefinition,
-                            'sequence'
-                          > & {
-                            readonly sequence: ResolvedActionSequence;
-                          })[];
-                        }
-                      : K extends 'repeatEachTick'
-                        ? { readonly body: ResolvedActionSequence }
-                        : K extends 'launchProjectile'
-                          ? {
-                              readonly callbacks: readonly {
-                                readonly event: 'launch' | 'hit' | 'block' | 'reach' | 'finish';
-                                readonly skill: CompiledAbilityEntityChildSkillProgram;
-                              }[];
-                            }
-                          : K extends 'forEachContextTarget'
-                            ? { readonly body: ResolvedActionSequence }
-                            : {});
+} & (K extends keyof ResolvedStepPorts ? ResolvedStepPorts[K] : {});
 
 /** 按成员逐一构造，联合kind仍保留parameters与子序列字段的判别关联。 */
 export type ResolvedCombatStepForKind<K extends CombatStepKind> = {
@@ -419,104 +239,104 @@ export type ResolvedCombatStep = ResolvedCombatStepForKind<CombatStepKind>;
 
 /** 每种节点必须明确执行归属；新增 kind 不得自动落入操作链。 */
 export const COMBAT_STEP_EXECUTION_ROUTES = {
-  physicsCast: 'operation',
-  copyContextTargets: 'operation',
-  findTargets: 'operation',
-  mergeContextTargets: 'operation',
-  findCharacterTeamTargets: 'operation',
-  blowOffEnemy: 'operation',
-  exitControlledState: 'operation',
-  pushBack: 'operation',
-  pull: 'operation',
-  saveTargetDistance: 'operation',
-  createSpatialPointTargets: 'operation',
-  findOwnerSpawnedAbilityEntities: 'operation',
-  pickContextTarget: 'operation',
-  saveTransferredSource: 'operation',
+  physicsCast: 'targets',
+  copyContextTargets: 'targets',
+  findTargets: 'targets',
+  mergeContextTargets: 'targets',
+  findCharacterTeamTargets: 'targets',
+  blowOffEnemy: 'targets',
+  exitControlledState: 'knockDown',
+  pushBack: 'targets',
+  pull: 'targets',
+  saveTargetDistance: 'targets',
+  createSpatialPointTargets: 'targets',
+  findOwnerSpawnedAbilityEntities: 'abilityEntities',
+  pickContextTarget: 'targets',
+  saveTransferredSource: 'targets',
   forEachContextTarget: 'sequence',
-  setAbilityEntityRemainingDuration: 'operation',
-  setAbilityEntityTarget: 'operation',
-  finishOwner: 'operation',
-  interruptCurrentSkill: 'operation',
-  startCurrentAbilityEntityChildSkillById: 'operation',
-  spawnAbilityEntity: 'operation',
-  triggerCharacterInflictionEvent: 'operation',
-  applyCharacterInfliction: 'operation',
-  applyElementalInfliction: 'operation',
-  triggerSpellBurst: 'operation',
-  triggerBuffConsumeEvent: 'operation',
-  triggerCustomAbilityEvent: 'operation',
-  castSkillDuringAction: 'operation',
-  applyPhysicalInfliction: 'operation',
-  forceSpellStatus: 'operation',
-  dealDamage: 'operation',
-  dealStagger: 'operation',
-  heal: 'operation',
-  recoverPoise: 'operation',
+  setAbilityEntityRemainingDuration: 'abilityEntities',
+  setAbilityEntityTarget: 'abilityEntities',
+  finishOwner: 'abilityEntities',
+  interruptCurrentSkill: 'skillCasts',
+  startCurrentAbilityEntityChildSkillById: 'abilityEntities',
+  spawnAbilityEntity: 'abilityEntities',
+  triggerCharacterInflictionEvent: 'buffs',
+  applyCharacterInfliction: 'buffs',
+  applyElementalInfliction: 'infliction',
+  triggerSpellBurst: 'infliction',
+  triggerBuffConsumeEvent: 'buffs',
+  triggerCustomAbilityEvent: 'customEvents',
+  castSkillDuringAction: 'skillCasts',
+  applyPhysicalInfliction: 'buffs',
+  forceSpellStatus: 'buffs',
+  dealDamage: 'damage',
+  dealStagger: 'damage',
+  heal: 'recovery',
+  recoverPoise: 'recovery',
   aura: 'sequence',
-  applyBuff: 'operation',
-  createGlobalBuff: 'operation',
-  finishParentGlobalBuff: 'operation',
-  finishGlobalBuffsById: 'operation',
-  readSkillSettingData: 'operation',
-  readBuffBlackboard: 'operation',
-  readEventBuffBlackboard: 'operation',
-  readBuffRemainingDuration: 'operation',
-  setBuffRemainingDuration: 'operation',
-  setCurrentBuffRemainingDuration: 'operation',
-  saveDamageSkillCastId: 'operation',
-  refreshCurrentBuffAttributeModifiers: 'operation',
-  skillAffix: 'operation',
-  readBuffStackCount: 'operation',
-  dispelBuffs: 'operation',
-  finishBuffsByTag: 'operation',
-  finishBuffsById: 'operation',
-  finishCurrentBuff: 'operation',
-  setCurrentBuffTimePaused: 'operation',
-  igniteBuffs: 'operation',
-  adjustSkillCooldown: 'operation',
-  holdBuffsById: 'operation',
-  inheritBuffById: 'operation',
-  disableNormalSkill: 'operation',
-  boneAttach: 'operation',
-  limitMovementGait: 'operation',
-  addEntityTags: 'operation',
-  queueComboLock: 'operation',
-  restrictUltimateEnergyRecovery: 'operation',
-  createTimedMarker: 'operation',
-  setGlobalCooldown: 'operation',
-  startTimeDilation: 'operation',
-  startUltimateTimeDilation: 'operation',
-  changeOriginSkillToEventContextSkill: 'operation',
-  terminateAddingBuff: 'operation',
-  storeCollectedBuffValue: 'operation',
-  modifyCollectedBuffValue: 'operation',
-  hideUi: 'operation',
-  setIgnoreGlobalTimeScale: 'operation',
-  storeSquadSlot: 'operation',
-  storeProfession: 'operation',
-  storeCharacterTypeCode: 'operation',
-  storeCharacterTypeId: 'operation',
-  findNextAliveCharacterBySquadSlot: 'operation',
-  findCharacterBySquadSlot: 'operation',
-  storeCharacterTypeBySquadSlot: 'operation',
-  storeCurrentTimelineFrame: 'operation',
-  storeEventSpGainAmount: 'operation',
-  storeEventHealValues: 'operation',
-  storeEventDamageValue: 'operation',
-  storeShieldValue: 'operation',
-  modifyActionValue: 'operation',
-  storeRandomInteger: 'operation',
-  calculateActionValue: 'operation',
-  storeSourceAttributeValue: 'operation',
-  storeEntityPropertyValue: 'operation',
-  setHealthFloor: 'operation',
-  overrideRawAttributes: 'operation',
-  changeResource: 'operation',
-  recoverDashEnergy: 'operation',
-  recordPerfectDodge: 'operation',
-  gainSquadUltimateEnergyFromSkillCost: 'operation',
-  gainFinisherSp: 'operation',
+  applyBuff: 'buffs',
+  createGlobalBuff: 'globalBuffs',
+  finishParentGlobalBuff: 'globalBuffs',
+  finishGlobalBuffsById: 'globalBuffs',
+  readSkillSettingData: 'blackboard',
+  readBuffBlackboard: 'buffs',
+  readEventBuffBlackboard: 'buffs',
+  readBuffRemainingDuration: 'buffs',
+  setBuffRemainingDuration: 'buffs',
+  setCurrentBuffRemainingDuration: 'buffs',
+  saveDamageSkillCastId: 'events',
+  refreshCurrentBuffAttributeModifiers: 'buffs',
+  skillAffix: 'buffs',
+  readBuffStackCount: 'buffs',
+  dispelBuffs: 'buffs',
+  finishBuffsByTag: 'buffs',
+  finishBuffsById: 'buffs',
+  finishCurrentBuff: 'buffs',
+  setCurrentBuffTimePaused: 'buffs',
+  igniteBuffs: 'buffs',
+  adjustSkillCooldown: 'cooldowns',
+  holdBuffsById: 'buffs',
+  inheritBuffById: 'buffs',
+  disableNormalSkill: 'buffs',
+  boneAttach: 'buffs',
+  limitMovementGait: 'skillSlots',
+  addEntityTags: 'entityTags',
+  queueComboLock: 'comboWindows',
+  restrictUltimateEnergyRecovery: 'resources',
+  createTimedMarker: 'timedMarkers',
+  setGlobalCooldown: 'timedMarkers',
+  startTimeDilation: 'timeDilation',
+  startUltimateTimeDilation: 'timeDilation',
+  changeOriginSkillToEventContextSkill: 'events',
+  terminateAddingBuff: 'events',
+  storeCollectedBuffValue: 'events',
+  modifyCollectedBuffValue: 'events',
+  hideUi: 'hideUi',
+  setIgnoreGlobalTimeScale: 'timeDilation',
+  storeSquadSlot: 'blackboard',
+  storeProfession: 'blackboard',
+  storeCharacterTypeCode: 'blackboard',
+  storeCharacterTypeId: 'blackboard',
+  findNextAliveCharacterBySquadSlot: 'targets',
+  findCharacterBySquadSlot: 'targets',
+  storeCharacterTypeBySquadSlot: 'blackboard',
+  storeCurrentTimelineFrame: 'blackboard',
+  storeEventSpGainAmount: 'blackboard',
+  storeEventHealValues: 'blackboard',
+  storeEventDamageValue: 'blackboard',
+  storeShieldValue: 'buffs',
+  modifyActionValue: 'blackboard',
+  storeRandomInteger: 'blackboard',
+  calculateActionValue: 'blackboard',
+  storeSourceAttributeValue: 'blackboard',
+  storeEntityPropertyValue: 'blackboard',
+  setHealthFloor: 'blackboard',
+  overrideRawAttributes: 'blackboard',
+  changeResource: 'resources',
+  recoverDashEnergy: 'resources',
+  recordPerfectDodge: 'resources',
+  gainSquadUltimateEnergyFromSkillCost: 'resources',
+  gainFinisherSp: 'resources',
   jumpTimeline: 'sequence',
   reachSkillOperableBoundary: 'sequence',
   markCurrentSkillCanDash: 'sequence',
@@ -530,37 +350,49 @@ export const COMBAT_STEP_EXECUTION_ROUTES = {
   once: 'sequence',
   repeatEachTick: 'sequence',
   launchProjectile: 'sequence',
-  openComboWindow: 'operation',
+  openComboWindow: 'comboWindows',
   playAnimation: 'sequence',
   showComboRingQte: 'sequence',
-  changeSkillSlot: 'operation',
-  overrideBasicAttackMapping: 'operation',
-  overrideMultiDashLimit: 'operation',
-  changePlayerActionMode: 'operation',
-  changeNativeSkillType: 'operation',
-  setCountShieldUi: 'operation',
-  setCharacterPassiveUiValue: 'operation',
-  inheritSkillCastInfoForBasicAttack: 'operation',
-  startTyphoeaArchery: 'operation',
+  changeSkillSlot: 'skillSlots',
+  overrideBasicAttackMapping: 'skillSlots',
+  overrideMultiDashLimit: 'skillSlots',
+  changePlayerActionMode: 'skillSlots',
+  changeNativeSkillType: 'skillSlots',
+  setCountShieldUi: 'countShieldUi',
+  setCharacterPassiveUiValue: 'passiveUi',
+  inheritSkillCastInfoForBasicAttack: 'skillCastInheritance',
+  startTyphoeaArchery: 'archery',
   listenForCombatEvents: 'sequence',
   listenForTagQuery: 'sequence',
-} as const satisfies Record<CombatStepKind, 'sequence' | 'operation'>;
+} as const satisfies Record<CombatStepKind, string>;
 
 type CombatOperationKind = {
-  [K in CombatStepKind]: (typeof COMBAT_STEP_EXECUTION_ROUTES)[K] extends 'operation' ? K : never;
+  [K in CombatStepKind]: (typeof COMBAT_STEP_EXECUTION_ROUTES)[K] extends 'sequence' ? never : K;
 }[CombatStepKind];
 
-/** 仅交给操作链的节点；监听器与控制流程由序列运行时持有生命周期。 */
+export type CombatOperationDomain = (typeof COMBAT_STEP_EXECUTION_ROUTES)[CombatOperationKind];
+
+/** 监听器与控制流程由序列运行时持有生命周期。 */
 export type ResolvedCombatOperationStep = {
   [K in CombatOperationKind]: K extends 'physicsCast'
     ? Omit<ResolvedCombatStepForKind<K>, 'whenHit' | 'whenMiss'>
     : ResolvedCombatStepForKind<K>;
 }[CombatOperationKind];
 
+/** 每个处理器只能接收自己负责的动作。 */
+export type OperationFor<D extends CombatOperationDomain> = Extract<
+  ResolvedCombatOperationStep,
+  {
+    kind: {
+      [K in CombatOperationKind]: (typeof COMBAT_STEP_EXECUTION_ROUTES)[K] extends D ? K : never;
+    }[CombatOperationKind];
+  }
+>;
+
 export function isCombatOperationStep(
   step: ResolvedCombatStep | ResolvedCombatOperationStep,
 ): step is ResolvedCombatOperationStep {
-  return COMBAT_STEP_EXECUTION_ROUTES[step.kind] === 'operation';
+  return COMBAT_STEP_EXECUTION_ROUTES[step.kind] !== 'sequence';
 }
 
 /** 图入口与只读程序共享；宿主保存引用，不能在此展开或复制节点。 */

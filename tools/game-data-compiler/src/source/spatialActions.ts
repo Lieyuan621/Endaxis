@@ -1,6 +1,8 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   nativeActionName,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -66,19 +68,7 @@ export function parseMoveColliderActionSource(
   const disables =
     typeof action.$type === 'string' &&
     nativeActionName(action.$type) === 'DisableMoveColliderAction';
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'mountPoint',
-      ...(disables ? ['includeChildren'] : []),
-    ]),
-    path,
-  );
+  requireActionRecord(action, ['mountPoint', ...(disables ? ['includeChildren'] : [])], path);
   return {
     kind: disables ? 'disableMoveCollider' : 'enableMoveCollider',
     mountPoint: readMountPoint(action.mountPoint, `${path}.mountPoint`),
@@ -93,21 +83,7 @@ export function parseDynamicBattleShapeActionSource(
   value: unknown,
   path: string,
 ): DynamicBattleShapeActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'shapeType',
-      'duration',
-      'interval',
-    ]),
-    path,
-  );
+  const action = requireActionRecord(value, ['shapeType', 'duration', 'interval'], path);
   const durationSeconds = requireNumber(action.duration, `${path}.duration`);
   const intervalSeconds = requireNumber(action.interval, `${path}.interval`);
   if (durationSeconds < 0 || intervalSeconds <= 0)
@@ -128,22 +104,16 @@ export function parseAdditionalBattleShapeActionSource(
   value: unknown,
   path: string,
 ): AdditionalBattleShapeActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'targetSettings',
       'shapeData',
       'releaseByAction',
       'duration',
       'followTargetPosition',
       'followTargetRotation',
-    ]),
+    ],
     path,
   );
   requireBoolean(action.isEnable, `${path}.isEnable`);
@@ -187,9 +157,7 @@ export interface TeleportActionSource {
   readonly radius: ScalarSource;
 }
 
-export interface DisableRootMotionActionSource {
-  readonly kind: 'disableRootMotion';
-}
+export type DisableRootMotionActionSource = ReturnType<typeof parseDisableRootMotionActionSource>;
 
 export interface TeleportPositionSelectionActionSource {
   readonly kind: 'teleportPositionSelection';
@@ -249,12 +217,7 @@ export interface SnapToTargetWithRangeActionSource {
   readonly totalTime: number;
 }
 
-export interface SaveTargetDistanceActionSource {
-  readonly kind: 'saveTargetDistance';
-  readonly source: TargetReferenceSource;
-  readonly target: TargetReferenceSource;
-  readonly outputKey: string;
-}
+export type SaveTargetDistanceActionSource = ReturnType<typeof parseSaveTargetDistanceActionSource>;
 
 export interface BoneAttachActionSource {
   readonly kind: 'boneAttach';
@@ -292,14 +255,9 @@ export interface SkillAiMoveActionSource {
  */
 export function parseSelfRotateActionSource(value: unknown, path: string): SelfRotateActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+    [
       'rotateType',
       'useAdvancedDirectionSetting',
       'targetSettings',
@@ -315,7 +273,7 @@ export function parseSelfRotateActionSource(value: unknown, path: string): SelfR
       'rotateDirType',
       'ignoreImmobilized',
       ...('updateTargetPerFrame' in action ? ['updateTargetPerFrame'] : []),
-    ]),
+    ],
     path,
   );
   requireRecord(action.advancedDirectionSettings, `${path}.advancedDirectionSettings`);
@@ -351,15 +309,9 @@ export function parseTeleportActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): TeleportActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'teleportTo',
       'radius',
       'allowCheckMainCharPosToDestPathAvailable',
@@ -369,7 +321,7 @@ export function parseTeleportActionSource(
       'maxDistance',
       'ignoreNavmeshLink',
       'snapToFloor',
-    ]),
+    ],
     path,
   );
   requireBoolean(
@@ -393,18 +345,7 @@ export function parseTeleportActionSource(
  * 原生动作仅在执行期添加禁止根运动的标签，并在 OnEnd 释放句柄。Data 没有额外载荷；
  * 来源层仍严格校验公共动作字段，避免把未来新增字段的变体静默当成相同动作。
  */
-export function parseDisableRootMotionActionSource(
-  value: unknown,
-  path: string,
-): DisableRootMotionActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex']),
-    path,
-  );
-  return { kind: 'disableRootMotion' };
-}
+export const parseDisableRootMotionActionSource = defineActionParser('disableRootMotion', {});
 
 /**
  * 原生动作根据目标和选点策略计算 NavMesh 位置，并把位置写入 contextKey。这里完整保留两种
@@ -415,21 +356,9 @@ export function parseTeleportPositionSelectionActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): TeleportPositionSelectionActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'targetSettings',
-      'teleportType',
-      'fixDistanceData',
-      'rangedData',
-      'contextKey',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['targetSettings', 'teleportType', 'fixDistanceData', 'rangedData', 'contextKey'],
     path,
   );
   const fixDistance = requireRecord(action.fixDistanceData, `${path}.fixDistanceData`);
@@ -477,14 +406,9 @@ export function parseReceiveMoveInputActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): ReceiveMoveInputActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+    [
       'duration',
       'inputDirection',
       'speedType',
@@ -514,7 +438,7 @@ export function parseReceiveMoveInputActionSource(
         : []),
       'useTeammateParam',
       'teammateParam',
-    ]),
+    ],
     path,
   );
   parseScalarSource(action.speed, `${path}.speed`, inheritedBlackboard);
@@ -616,14 +540,9 @@ export function parseMoveToActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): MoveToActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+    [
       'moveType',
       'totalTime',
       ...('manualTick' in action ? ['manualTick'] : []),
@@ -671,7 +590,7 @@ export function parseMoveToActionSource(
       'stopByCliff',
       'overrideStepOffset',
       'stepOffset',
-    ]),
+    ],
     path,
   );
   parseNumberVector3(action.fixAngle, `${path}.fixAngle`);
@@ -752,14 +671,9 @@ export function parseCustomRootMotionActionSource(
   inheritedBlackboard: BlackboardLevelValues,
 ): CustomRootMotionActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+    [
       'moveTo',
       'animKey',
       ...('manualTick' in action ? ['manualTick'] : []),
@@ -783,7 +697,7 @@ export function parseCustomRootMotionActionSource(
       'stopByCliff',
       'ignoreAllCollision',
       'ignoreCollisionLayer',
-    ]),
+    ],
     path,
   );
   // manualTick 进入原生 MoveRequest；只影响已省略的位移更新，不代表技能时间轴手动推进。
@@ -839,15 +753,9 @@ export function parseSnapToTargetWithRangeActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): SnapToTargetWithRangeActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'moveTo',
       'fixPositionWhenStart',
       'radius',
@@ -862,7 +770,7 @@ export function parseSnapToTargetWithRangeActionSource(
       'rootMotionAnimKey',
       'rootMotionMaxDistance',
       'chargePriority',
-    ]),
+    ],
     path,
   );
   requireBoolean(action.fixPositionWhenStart, `${path}.fixPositionWhenStart`);
@@ -889,32 +797,11 @@ export function parseSnapToTargetWithRangeActionSource(
  * 原生动作测量两个 battle-root 的三维距离并写入动作黑板。来源层保留真实端点，只有投影层
  * 才能依据 Endaxis 固定零距离模型把结果改写为 0。
  */
-export function parseSaveTargetDistanceActionSource(
-  value: unknown,
-  path: string,
-): SaveTargetDistanceActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'source',
-      'target',
-      'bbKey',
-    ]),
-    path,
-  );
-  return {
-    kind: 'saveTargetDistance',
-    source: parseTargetReferenceSource(action.source, `${path}.source`),
-    target: parseTargetReferenceSource(action.target, `${path}.target`),
-    outputKey: requireNonEmptyString(action.bbKey, `${path}.bbKey`),
-  };
-}
+export const parseSaveTargetDistanceActionSource = defineActionParser('saveTargetDistance', {
+  source: parseTargetReferenceSource,
+  target: parseTargetReferenceSource,
+  outputKey: ['bbKey', requireNonEmptyString],
+});
 
 /**
  * BoneAttachAction 会暂时接管目标移动、添加 BeCaught/Undeadable 并限制地图传送；
@@ -955,14 +842,9 @@ export function parseBoneAttachActionSource(value: unknown, path: string): BoneA
     if (action.useEnhancedAttach && !notAddUndeadableTag)
       throw new Error(`${path}: BoneAttach Undeadable lifecycle is not supported`);
   }
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+    [
       'targetSettings',
       'anchorSlot',
       'subSlot',
@@ -973,7 +855,7 @@ export function parseBoneAttachActionSource(value: unknown, path: string): BoneA
       'lerpTime',
       'alwaysFollowRotation',
       ...('useEnhancedAttach' in action ? extendedFields : []),
-    ]),
+    ],
     path,
   );
   requireBoolean(action.isEnable, `${path}.isEnable`);
@@ -1016,15 +898,9 @@ export function parseSkillAiMoveActionSource(
   value: unknown,
   path: string,
 ): SkillAiMoveActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+  const action = requireActionRecord(
+    value,
+    [
       'skillMoveTargetType',
       'radius',
       'targetSettings',
@@ -1037,7 +913,7 @@ export function parseSkillAiMoveActionSource(
       'mainCharLineBlockHalfAngle',
       'targetRefreshInterval',
       'markerInfo',
-    ]),
+    ],
     path,
   );
   const moveTargetType = requireNonEmptyString(

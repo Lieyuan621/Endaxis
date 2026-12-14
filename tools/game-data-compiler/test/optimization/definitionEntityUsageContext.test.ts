@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../../src/test/combatOperations';
 import type { SkillDefinition as PublishedSkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
 import { TargetContextOperationExecutor } from '../../../../src/core/combat/abilities/targetContextOperationExecutor.ts';
 import { extractDefinitionDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
@@ -8,11 +9,11 @@ import type {
   ActionGraphNode,
   ActionGraphReference,
   ActionGraphStep,
+  CombatStepForKind,
+  OperatorDefinition,
+  SkillDefinition,
+  AbilityEntityDefinition,
 } from '../../src/compiler/intermediateDefinitions.ts';
-import type { CombatStepForKind } from '../../src/compiler/intermediateDefinitions.ts';
-import type { OperatorDefinition } from '../../src/compiler/intermediateDefinitions.ts';
-import type { SkillDefinition } from '../../src/compiler/intermediateDefinitions.ts';
-import type { AbilityEntityDefinition } from '../../src/compiler/intermediateDefinitions.ts';
 import { compileGraphSequence } from '../support/graphSequence.ts';
 import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
 import { AbilityEntityOperationExecutor } from '../../../../src/core/combat/abilities/abilityEntityOperationExecutor.ts';
@@ -25,8 +26,10 @@ import { CombatAttributeSet } from '../../../../src/core/combat/attributes/comba
 import { compileCombatBuffDefinitions } from '../../../../src/core/combat/buffs/combatBuffDefinitions.ts';
 import { BuffDefinitionOperationTarget } from '../../../../src/core/combat/buffs/buffDefinitionOperationTarget.ts';
 import { CombatBuffContainer } from '../../../../src/core/combat/buffs/combatBuffs.ts';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard.ts';
-import { resolveActionValueOperand } from '../../../../src/core/combat/actions/actionBlackboard.ts';
+import {
+  ActionBlackboard,
+  resolveActionValueOperand,
+} from '../../../../src/core/combat/actions/actionBlackboard.ts';
 import { avywenna } from '../../../../src/data/operators/avywenna.generated.ts';
 import { analyzeGraphBuffDefinitionUsage } from '../../src/compiler/buffs/graphBuffValueUsage.ts';
 import {
@@ -36,8 +39,8 @@ import {
   type GraphSequenceSource,
   type GraphSharedEntityValueUsageCollector,
   type GraphSharedEntityValueUsageInput,
+  pruneUnusedGraphSkillValues,
 } from '../../src/compiler/optimization/graphValueOptimization.ts';
-import { pruneUnusedGraphSkillValues } from '../../src/compiler/optimization/graphValueOptimization.ts';
 import {
   finalizeDefinitionResources,
   finalizeOperatorDefinition,
@@ -138,9 +141,8 @@ const callback = (body: GraphSequenceSource): CombatStepForKind<'launchProjectil
   kind: 'launchProjectile',
   parameters: {
     projectileId: 'fixture_projectile',
-    schedule: { endFrame: 30, callbacks: [] },
+    schedule: { endFrame: 30, callbacks: [{ event: 'finish', triggerFrames: [30] }] },
     inheritActionBlackboard: true,
-
     recycleDelaySeconds: 1,
   },
   callbacks: [
@@ -457,24 +459,13 @@ function queryEntityValueStep(key: string): ActionGraphStep {
 /** Spawn 和子技能均由正式执行器创建，终端只记录资源动作的数值。 */
 function executeEntitySkill(value: SkillDefinition) {
   const amounts: number[] = [];
-  const actionOperations = new ActionBlackboardOperationExecutor({
-    execute(step, context) {
-      if (step.kind === 'changeResource')
-        amounts.push(
-          typeof step.parameters.amount === 'number'
-            ? step.parameters.amount
-            : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-        );
-      return true;
-    },
-    evaluate: () => true,
-  });
+  const targets = new TargetContextOperationExecutor('fixture');
   const entities = new LogicalAbilityEntityRuntime({});
   let nextCastId = 1;
-  const operations: AbilityEntityOperationExecutor = new AbilityEntityOperationExecutor(
+  const abilityEntities: AbilityEntityOperationExecutor = new AbilityEntityOperationExecutor(
     'fixture',
     entities,
-    new TargetContextOperationExecutor('fixture', actionOperations),
+    targets,
     {
       resolveOperations: () => operations,
       createCallbackSkillHost: createCallbackSkillHostFactory({
@@ -483,6 +474,21 @@ function executeEntitySkill(value: SkillDefinition) {
         definitionOperatorId: 'fixture',
         allocateSkillCastId: () => nextCastId++,
       }),
+    },
+  );
+  const operations = testCombatOperations(
+    { blackboard: new ActionBlackboardOperationExecutor(), targets, abilityEntities },
+    {
+      execute(step, context) {
+        if (step.kind === 'changeResource')
+          amounts.push(
+            typeof step.parameters.amount === 'number'
+              ? step.parameters.amount
+              : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
+          );
+        return true;
+      },
+      evaluate: () => true,
     },
   );
   const blackboard = new ActionBlackboard(
@@ -499,9 +505,7 @@ function executeEntitySkill(value: SkillDefinition) {
     actionSourceId: 'fixture',
   });
   for (const item of value.scheduledSequences)
-    runtime
-      .createSequence(compileGraphSequence(item.sequence, value.actionGraph))
-      .executeInstant({});
+    runtime.createSequence(compileGraphSequence(item.sequence, value.actionGraph)).executeInstant();
   return amounts;
 }
 
@@ -516,18 +520,21 @@ describe('跨技能黑板用途', () => {
     expect(result.report.retainedReason).toBeUndefined();
     const run = (source: SkillDefinition) => {
       const amounts: number[] = [];
-      const operations = new ActionBlackboardOperationExecutor({
-        execute(step, context) {
-          if (step.kind === 'changeResource')
-            amounts.push(
-              typeof step.parameters.amount === 'number'
-                ? step.parameters.amount
-                : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-            );
-          return true;
+      const operations = testCombatOperations(
+        { blackboard: new ActionBlackboardOperationExecutor() },
+        {
+          execute(step, context) {
+            if (step.kind === 'changeResource')
+              amounts.push(
+                typeof step.parameters.amount === 'number'
+                  ? step.parameters.amount
+                  : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
+              );
+            return true;
+          },
+          evaluate: () => true,
         },
-        evaluate: () => true,
-      });
+      );
       const blackboard = new ActionBlackboard(
         Object.fromEntries(
           Object.entries(source.blackboard ?? {}).map(([key, v]) => [
@@ -579,7 +586,7 @@ describe('跨技能黑板用途', () => {
             },
           ),
         )
-        .executeInstant({});
+        .executeInstant();
       blackboard.assign({ value: 100 });
       finish!();
       return amounts;
@@ -737,23 +744,23 @@ describe('跨技能黑板用途', () => {
       const executor = new AbilityEntityOperationExecutor(
         'caster',
         entities,
-        new TargetContextOperationExecutor('caster', {
-          execute: () => true,
-          evaluate: () => true,
-        }),
+        new TargetContextOperationExecutor('caster'),
       );
-      const runtime = new CombatActionSequenceRuntime(executor, {
-        actionOwnerId: 'caster',
-        actionSourceId: 'caster',
-        blackboard: new ActionBlackboard(
-          Object.fromEntries(
-            Object.entries(source.blackboard ?? {}).map(([key, item]) => [
-              key,
-              typeof item === 'number' ? item : item[0]!,
-            ]),
+      const runtime = new CombatActionSequenceRuntime(
+        testCombatOperations({ abilityEntities: executor }),
+        {
+          actionOwnerId: 'caster',
+          actionSourceId: 'caster',
+          blackboard: new ActionBlackboard(
+            Object.fromEntries(
+              Object.entries(source.blackboard ?? {}).map(([key, item]) => [
+                key,
+                typeof item === 'number' ? item : item[0]!,
+              ]),
+            ),
           ),
-        ),
-      });
+        },
+      );
       runtime
         .createSequence(
           compileGraphSequence(
@@ -766,7 +773,7 @@ describe('跨技能黑板用途', () => {
             },
           ),
         )
-        .executeInstant({});
+        .executeInstant();
       for (const slot of [0, 1])
         entities.spawn({
           abilityEntityId: 'entity',

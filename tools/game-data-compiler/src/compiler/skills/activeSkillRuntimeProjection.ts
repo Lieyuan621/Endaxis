@@ -6,7 +6,6 @@ import { collectNativeActionNodes, type NativeSequenceSource } from '../../sourc
 import { parseKnownSkillActionGraphSource } from '../../source/skillActionGraph.ts';
 import type { SkillPatchSource } from '../../source/skillPatch.ts';
 import { parseSkillTargetSelectionHeaderSource } from '../../source/skillTargetSelection.ts';
-import type { TargetReferenceSource } from '../../source/target.ts';
 import { requireBoolean } from '../../source/primitives.ts';
 import type { TargetGroupActionSource } from '../../source/targetGroup.ts';
 import { createActionGraphBuilder } from '../actions/actionGraphBuilder.ts';
@@ -16,11 +15,12 @@ import type {
   CompiledBuffStepSource,
 } from '../actions/combatActionProjectionTypes.ts';
 import { compileCombatActionSequenceSource } from '../buffs/buffRuntimeProjection.ts';
-import type {
-  CombatActionProjectionContextSource,
-  CombatActionProjectionExtensionsSource,
-} from '../combatProjectionCommon.ts';
 import {
+  type CombatActionProjectionContextSource,
+  type CombatActionProjectionExtensionsSource,
+  hasNoTargetFilters,
+  hasNoTargetSelection,
+  isPlainTargetReference,
   projectGameplayTags,
   isCurrentTargetRestrictedSingleEnemyTargetGroup,
   isDynamicSingleEnemyTagTargetGroup,
@@ -41,7 +41,7 @@ import {
   compareKnownNumbers,
   isStaticControlledOperatorWrite,
   isStaticZeroSpacePointWrite,
-  propagateGuaranteedSingletonZeroSpaceFacts,
+  singletonTargetsBeforeTimeline,
 } from '../optimization/targetGroupCardinalityAnalysis.ts';
 import { assertPresentationCalculationIsolation } from '../scenario/presentationCalculationIsolation.ts';
 import {
@@ -393,50 +393,40 @@ function collectReachableTargetGroupActions(
   return result;
 }
 
+function isInstantEnemySearch(input: TargetGroupActionSource['inputTargets'][number]): boolean {
+  return (
+    input.targetSource === 'InstantSearch' &&
+    (input.finderType === 'MainTargetFinder' ||
+      (input.finderType === 'HitBoxFinder' &&
+        input.finderFactionTarget === 'Anti' &&
+        (input.finderTargetObjectType === 'Normal' ||
+          input.finderTargetObjectType === 'NoInteractive') &&
+        input.finderCheckAlive !== null))
+  );
+}
+
 function isPlainStaticEnemyMerge(
   write: TargetGroupActionSource,
   staticEnemyTargetGroupKeys: ReadonlySet<string>,
 ): boolean {
   if (write.producerType !== 'MergeTargetAction' || write.inputTargets.length === 0) return false;
   let hasProvenEnemyInput = false;
-  const preservesEnemyIdentity = write.inputTargets.every(input => {
-    const noFilters =
-      input.validatorTypes.length === 0 &&
-      input.postProcessorTypes.length === 0 &&
-      input.priorityFilters.length === 0 &&
-      input.shuffleTargets.length === 0 &&
-      input.distanceValidators.length === 0 &&
-      input.finderSpawnedObjectType === null &&
-      input.validatorTagQueries.length === 0;
-    if (!noFilters) return false;
-    const plainInput = input.finderType === null;
-    if (input.targetSource === 'Target' || input.targetSource === 'MainTarget') {
+  for (const input of write.inputTargets) {
+    if (!hasNoTargetFilters(input)) return false;
+    if (
+      input.targetSource === 'Target' ||
+      input.targetSource === 'MainTarget' ||
+      isInstantEnemySearch(input)
+    ) {
       hasProvenEnemyInput = true;
-      return true;
+      continue;
     }
-    const instantEnemy =
-      input.targetSource === 'InstantSearch' &&
-      (input.finderType === 'MainTargetFinder' ||
-        (input.finderType === 'HitBoxFinder' &&
-          input.finderFactionTarget === 'Anti' &&
-          (input.finderTargetObjectType === 'Normal' ||
-            input.finderTargetObjectType === 'NoInteractive') &&
-          input.finderCheckAlive !== null));
-    if (instantEnemy) {
-      hasProvenEnemyInput = true;
-      return true;
-    }
-    if (!plainInput) return false;
-    if (input.targetSource !== 'Context') return false;
-    if (staticEnemyTargetGroupKeys.has(input.targetGroupKey)) {
-      hasProvenEnemyInput = true;
-      return true;
-    }
-    // MergeTargetAction 是目标集合并集。把结果组本身重新并入只会保留先前成员；
-    // 但仍要求同一写入至少含一个独立证明的敌人输入，不能用纯自引用凭空建立身份。
-    return input.targetGroupKey === write.targetGroupKey;
-  });
-  return preservesEnemyIdentity && hasProvenEnemyInput;
+    if (input.finderType !== null || input.targetSource !== 'Context') return false;
+    // 合并自身只保留先前成员，不能单靠自引用证明组内存在敌人。
+    if (staticEnemyTargetGroupKeys.has(input.targetGroupKey)) hasProvenEnemyInput = true;
+    else if (input.targetGroupKey !== write.targetGroupKey) return false;
+  }
+  return hasProvenEnemyInput;
 }
 
 function isAtMostSingleEnemyMerge(
@@ -445,32 +435,15 @@ function isAtMostSingleEnemyMerge(
 ): boolean {
   if (write.producerType !== 'MergeTargetAction' || write.inputTargets.length === 0) return false;
   return write.inputTargets.every(input => {
-    const noFilters =
-      input.validatorTypes.length === 0 &&
-      input.postProcessorTypes.length === 0 &&
-      input.priorityFilters.length === 0 &&
-      input.shuffleTargets.length === 0 &&
-      input.distanceValidators.length === 0 &&
-      input.finderSpawnedObjectType === null &&
-      input.validatorTagQueries.length === 0;
-    const plainInput = noFilters && input.finderType === null;
-    const instantMainTarget =
-      noFilters &&
-      input.targetSource === 'InstantSearch' &&
-      (input.finderType === 'MainTargetFinder' ||
-        (input.finderType === 'HitBoxFinder' &&
-          input.finderFactionTarget === 'Anti' &&
-          (input.finderTargetObjectType === 'Normal' ||
-            input.finderTargetObjectType === 'NoInteractive') &&
-          input.finderCheckAlive !== null));
+    if (!hasNoTargetFilters(input)) return false;
+    if (isInstantEnemySearch(input)) return true;
     return (
-      instantMainTarget ||
-      (plainInput &&
-        (input.targetSource === 'Target' ||
-          input.targetSource === 'MainTarget' ||
-          (input.targetSource === 'Context' &&
-            (input.targetGroupKey === write.targetGroupKey ||
-              singleEnemyTargetGroupKeys.has(input.targetGroupKey)))))
+      input.finderType === null &&
+      (input.targetSource === 'Target' ||
+        input.targetSource === 'MainTarget' ||
+        (input.targetSource === 'Context' &&
+          (input.targetGroupKey === write.targetGroupKey ||
+            singleEnemyTargetGroupKeys.has(input.targetGroupKey))))
     );
   });
 }
@@ -487,14 +460,7 @@ function isAtMostSingleEnemyConversion(
     input?.targetSource === 'Context' &&
     (input.targetGroupKey === write.targetGroupKey ||
       singleEnemyTargetGroupKeys.has(input.targetGroupKey)) &&
-    input.finderType === null &&
-    input.validatorTypes.length === 0 &&
-    input.postProcessorTypes.length === 0 &&
-    input.priorityFilters.length === 0 &&
-    input.shuffleTargets.length === 0 &&
-    input.distanceValidators.length === 0 &&
-    input.finderSpawnedObjectType === null &&
-    input.validatorTagQueries.length === 0
+    hasNoTargetSelection(input)
   );
 }
 
@@ -512,35 +478,6 @@ function isAtMostSingleEnemyFilteredFind(write: TargetGroupActionSource): boolea
     write.priorityFilters.length === 0 &&
     write.shuffleTargets.length === 0 &&
     write.distanceValidators.length === 0
-  );
-}
-
-function isPlainTargetReference(
-  target: TargetReferenceSource | null,
-  targetSource: string,
-  targetGroupKey: string,
-): boolean {
-  return (
-    target !== null &&
-    target.targetSource === targetSource &&
-    target.targetGroupKey === targetGroupKey &&
-    target.selectorOwner === 'ActionOwner' &&
-    target.ownerContextKey === '' &&
-    target.centerType === 'ActionSource' &&
-    target.centerContextKey === '' &&
-    !target.centerToGround &&
-    target.target === 'ActionSource' &&
-    target.targetContextKey === '' &&
-    !target.enableAdvancedDirection &&
-    target.selectorDirection === 'SourceForward' &&
-    target.finderType === null &&
-    target.validatorTypes.length === 0 &&
-    target.postProcessorTypes.length === 0 &&
-    target.priorityFilters.length === 0 &&
-    target.shuffleTargets.length === 0 &&
-    target.distanceValidators.length === 0 &&
-    target.finderSpawnedObjectType === null &&
-    target.validatorTagQueries.length === 0
   );
 }
 
@@ -1012,24 +949,14 @@ export function compileActiveSkillRuntimeProjectionSource(input: {
               write.pickIndexValue >= 0) ||
             (write.producerType === 'MergeTargetAction' &&
               write.inputTargets.length > 0 &&
-              write.inputTargets.every(input => {
-                const plainInput =
-                  input.finderType === null &&
-                  input.validatorTypes.length === 0 &&
-                  input.postProcessorTypes.length === 0 &&
-                  input.priorityFilters.length === 0 &&
-                  input.shuffleTargets.length === 0 &&
-                  input.distanceValidators.length === 0 &&
-                  input.finderSpawnedObjectType === null &&
-                  input.validatorTagQueries.length === 0;
-                return (
-                  plainInput &&
+              write.inputTargets.every(
+                input =>
+                  hasNoTargetSelection(input) &&
                   ((input.targetSource === 'Context' &&
                     staticZeroSpaceTargetGroupKeys.has(input.targetGroupKey)) ||
                     input.targetSource === 'Target' ||
-                    input.targetSource === 'MainTarget')
-                );
-              })),
+                    input.targetSource === 'MainTarget'),
+              )),
         )
       ) {
         staticZeroSpaceTargetGroupKeys.add(key);
@@ -1037,62 +964,14 @@ export function compileActiveSkillRuntimeProjectionSource(input: {
       }
     }
   }
-  const guaranteedSingletonZeroSpaceTargetGroupKeysByTimeline =
-    graph.actionGroup.timelineActions.map(() => new Set<string>());
-  let guaranteedSingletonZeroSpaceTargetGroupKeys = new Set<string>();
-  if (targeting.definition.smartTarget !== undefined) {
-    guaranteedSingletonZeroSpaceTargetGroupKeys.add('smart_target');
-  }
-  const orderedTimelineIndexes = graph.actionGroup.timelineActions
-    .map((timeline, timelineIndex) => ({ timeline, timelineIndex }))
-    .sort(
-      (left, right) =>
-        left.timeline.startFrame - right.timeline.startFrame ||
-        left.timelineIndex - right.timelineIndex,
-    );
-  for (const { timeline, timelineIndex } of orderedTimelineIndexes) {
-    guaranteedSingletonZeroSpaceTargetGroupKeysByTimeline[timelineIndex] = new Set(
-      guaranteedSingletonZeroSpaceTargetGroupKeys,
-    );
-    if (timeline.sequence.onlyExecuteWhenSourceIsGuard) continue;
-    const sequence = timeline.sequence.onlyExecuteWhenSourceIsMainCharacter
-      ? { ...timeline.sequence, onlyExecuteWhenSourceIsMainCharacter: false }
-      : timeline.sequence;
-    guaranteedSingletonZeroSpaceTargetGroupKeys = propagateGuaranteedSingletonZeroSpaceFacts(
-      sequence,
-      guaranteedSingletonZeroSpaceTargetGroupKeys,
-      {
-        atMostOneZeroSpaceKeys: atMostOneZeroSpaceTargetGroupKeys,
-        compareKnownNumbers,
-        writeProducesSingleton: (write, state) => {
-          if (
-            isStaticActiveSkillEnemyTargetGroup(write) ||
-            isStaticZeroSpacePointWrite(write) ||
-            isStaticControlledOperatorWrite(write)
-          ) {
-            return true;
-          }
-          const input = write.inputTargets[0];
-          return (
-            write.producerType === 'PickTargetAction' &&
-            write.inputTargets.length === 1 &&
-            input?.targetSource === 'Context' &&
-            state.has(input.targetGroupKey) &&
-            input.finderType === null &&
-            input.validatorTypes.length === 0 &&
-            input.postProcessorTypes.length === 0 &&
-            input.priorityFilters.length === 0 &&
-            input.shuffleTargets.length === 0 &&
-            input.distanceValidators.length === 0 &&
-            input.finderSpawnedObjectType === null &&
-            input.validatorTagQueries.length === 0 &&
-            write.pickIndexBlackboardKey === null &&
-            write.pickIndexValue === 0
-          );
-        },
-      },
-    );
-  }
+  const singletonTargetsByTimeline = singletonTargetsBeforeTimeline(
+    graph.actionGroup.timelineActions,
+    targeting.definition.smartTarget === undefined ? [] : ['smart_target'],
+    {
+      atMostOneZeroSpaceKeys: atMostOneZeroSpaceTargetGroupKeys,
+      isSingleEnemyWrite: isStaticActiveSkillEnemyTargetGroup,
+    },
+  );
   const exclusiveFrame = Number(prepared.root.exclusiveFrame);
   if (!Number.isInteger(exclusiveFrame) || exclusiveFrame < 0)
     throw new Error(`${input.sourcePath}.exclusiveFrame: expected non-negative integer`);
@@ -1227,9 +1106,7 @@ export function compileActiveSkillRuntimeProjectionSource(input: {
     const timelineAbilityEntityKeys = new Set(staticAbilityEntityTargetGroupKeys);
     const timelineOperatorKeys = new Set(input.context.operatorTargetGroupKeys);
     const timelineZeroSpaceKeys = new Set(staticZeroSpaceTargetGroupKeys);
-    const timelineSingletonZeroSpaceKeys = new Set(
-      guaranteedSingletonZeroSpaceTargetGroupKeysByTimeline[timelineIndex],
-    );
+    const timelineSingletonZeroSpaceKeys = new Set(singletonTargetsByTimeline[timelineIndex]);
     for (const [key, items] of latestWritesByKey) {
       const writes = items.map(item => item.write);
       if (

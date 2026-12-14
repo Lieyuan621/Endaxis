@@ -1,3 +1,4 @@
+import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { createEmptyScenario } from '../../../core/project/createProject';
@@ -6,30 +7,25 @@ import {
   projectPublishedTimelineDamageAnalysis,
 } from './timelineDamageAnalysis';
 import { computed, shallowRef } from 'vue';
-import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
 import { createTimelineSampleScenario } from '../timelineSampleScenario';
-import { CombatReceiptCollector } from '../../../core/combat/receipt/combatReceipt';
-
-function historyOf(entries: readonly CombatReceiptEntry[]) {
-  const receipt = new CombatReceiptCollector();
-  for (const { sequence: _sequence, ...entry } of entries) receipt.record(entry);
-  return receipt.history.snapshot();
-}
+import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 
 describe('projectTimelineDamageAnalysis', () => {
   it('全部敌人的伤害计入总量和贡献，能力实体转伤不重复计算', () => {
     const scenario = createTimelineSampleScenario();
     const sourceId = scenario.tracks[0]!.id;
     const result = projectTimelineDamageAnalysis(
-      ['enemy', 'enemy:second', 'track:1', 'ability-entity:1'].map((targetId, sequence) => ({
-        sequence,
-        frame: sequence * 30,
-        time: sequence,
-        event: 'DamageApplied',
-        sourceId,
-        targetId,
-        data: { value: (sequence + 1) * 100, damageType: 'physical' },
-      })),
+      new CombatObjectOrigins(
+        ['enemy', 'enemy:second', 'track:1', 'ability-entity:1'].map((targetId, sequence) => ({
+          sequence,
+          frame: sequence * 30,
+          time: sequence,
+          event: 'DamageApplied',
+          sourceId,
+          targetId,
+          data: { value: (sequence + 1) * 100, damageType: 'physical' },
+        })),
+      ),
       scenario,
       String,
       String,
@@ -43,7 +39,7 @@ describe('projectTimelineDamageAnalysis', () => {
     const attacker = scenario.tracks[0]!;
     const provider = scenario.tracks[1]!;
     const result = projectTimelineDamageAnalysis(
-      [
+      new CombatObjectOrigins([
         {
           sequence: 0,
           frame: 0,
@@ -63,7 +59,7 @@ describe('projectTimelineDamageAnalysis', () => {
             },
           ],
         },
-      ],
+      ]),
       scenario,
       String,
       String,
@@ -80,22 +76,12 @@ describe('projectTimelineDamageAnalysis', () => {
   it('keeps owner and analysis range paired with the published receipt across edits and publication', () => {
     const original = createEmptyScenario('snapshot', 'snapshot');
     original.battle.simulationRange = { startFrame: 0, endFrame: 300 };
-    original.tracks[0] = {
-      id: 'track:1',
+    original.tracks[0] = createTestTrack('track:1', 'perlica', {
       operator: {
-        operatorSlug: 'perlica',
-        level: 90,
-        promoted: true,
-        potential: 0,
         trustLevel: 0,
         skillLevels: { basicAttack: 1, battleSkill: 1, comboSkill: 1, ultimate: 1 },
-        talentStates: {},
       },
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
+    });
     const receipt: CombatReceiptEntry = {
       sequence: 1,
       frame: 90,
@@ -105,12 +91,9 @@ describe('projectTimelineDamageAnalysis', () => {
       targetId: 'enemy',
       data: { value: 300, damageType: 'electric' },
     };
-    const published = shallowRef<PublishedScenarioSimulation | null>({
+    const published = shallowRef<Parameters<typeof projectPublishedTimelineDamageAnalysis>[0]>({
       scenario: original,
-      // 本投影只读取回执，完整模拟发布单元由 useScenarioSimulation 的测试覆盖。
-      run: {
-        receiptHistory: historyOf([receipt]),
-      } as unknown as PublishedScenarioSimulation['run'],
+      origins: new CombatObjectOrigins([receipt]),
     });
     const analysis = computed(() =>
       projectPublishedTimelineDamageAnalysis(published.value, String, String),
@@ -123,9 +106,7 @@ describe('projectTimelineDamageAnalysis', () => {
     expect(analysis.value.dps).toBe(100);
     published.value = {
       scenario: edited,
-      run: {
-        receiptHistory: historyOf([receipt]),
-      } as unknown as PublishedScenarioSimulation['run'],
+      origins: new CombatObjectOrigins([receipt]),
     };
     expect(analysis.value.byOperator[0]?.label).toBe('arclight');
     expect(analysis.value.dps).toBe(300);
@@ -169,7 +150,7 @@ describe('projectTimelineDamageAnalysis', () => {
     });
 
     const result = projectTimelineDamageAnalysis(
-      [receipt(60, 100, 10), receipt(90, 200, 0)],
+      new CombatObjectOrigins([receipt(60, 100, 10), receipt(90, 200, 0)]),
       scenario,
       index => `干员 ${index + 1}`,
       type => type,
@@ -211,7 +192,12 @@ describe('projectTimelineDamageAnalysis', () => {
         data: { value: 80, damageType: 'physical' },
       },
     ];
-    const result = projectTimelineDamageAnalysis(entries, scenario, String, String);
+    const result = projectTimelineDamageAnalysis(
+      new CombatObjectOrigins(entries),
+      scenario,
+      String,
+      String,
+    );
     expect(result.totalDamage).toBe(80);
     expect(result.unattributedDamage).toBe(80);
   });
@@ -240,7 +226,12 @@ describe('projectTimelineDamageAnalysis', () => {
         data: { value: 80, damageType: 'physical' },
       },
     ];
-    const result = projectTimelineDamageAnalysis(entries, scenario, String, String);
+    const result = projectTimelineDamageAnalysis(
+      new CombatObjectOrigins(entries),
+      scenario,
+      String,
+      String,
+    );
     expect(result.totalDamage).toBe(80);
     expect(result.rotationSeconds).toBeCloseTo(5 / 30);
   });

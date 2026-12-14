@@ -162,6 +162,7 @@ export function layoutEnemyOverviewStatuses<T extends BuffTimelineSegment>(
     segments,
     hiddenIcons,
     laneCount: occupied.length,
+    attachmentRow: occupied.indexOf(layout.attachmentRow),
     markerPositions: layout.markerPositions.map(position => ({
       ...position,
       row: occupied.indexOf(position.row),

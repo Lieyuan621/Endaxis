@@ -1,6 +1,6 @@
 import {
   requireBoolean,
-  requireExactFields,
+  requireActionRecord,
   requireNonEmptyString,
   requireRecord,
 } from './primitives.ts';
@@ -48,12 +48,7 @@ export function parseSaveMoveAxisAngleActionSource(
   value: unknown,
   path: string,
 ): PresentationCalculationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set(['$type', 'isEnable', 'priorityLevel', 'priorityOffset', 'serverActionIndex', 'key']),
-    path,
-  );
+  const action = requireActionRecord(value, ['key'], path);
   return {
     kind: 'saveMoveAxisAngle',
     outputKey: requireNonEmptyString(action.key, `${path}.key`),
@@ -68,22 +63,9 @@ export function parseSaveCameraAngleActionSource(
   value: unknown,
   path: string,
 ): PresentationCalculationActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'target',
-      'mountPoint',
-      'yawKey',
-      'pitchKey',
-      'eulerPitchKey',
-      'distanceKey',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['target', 'mountPoint', 'yawKey', 'pitchKey', 'eulerPitchKey', 'distanceKey'],
     path,
   );
   const outputKeys = ['yawKey', 'pitchKey', 'eulerPitchKey', 'distanceKey']
@@ -107,14 +89,9 @@ export function parseSaveTwoDirectionAngleActionSource(
   path: string,
 ): SaveTwoDirectionAngleActionSource {
   const action = requireRecord(value, path);
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
+    [
       'dir1Source',
       'dir1Target',
       'dir1DirectionType',
@@ -123,7 +100,7 @@ export function parseSaveTwoDirectionAngleActionSource(
       'dir2DirectionType',
       ...(Object.hasOwn(action, 'clampToXZ') ? ['clampToXZ'] : []),
       'key',
-    ]),
+    ],
     path,
   );
   return {
@@ -146,21 +123,9 @@ export function parseCurveEvaluateFloatActionSource(
   path: string,
   inheritedBlackboard: BlackboardLevelValues,
 ): CurveEvaluateFloatActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'inputValue',
-      'useCustomCurve',
-      'customCurve',
-      'curveTemplate',
-      'key',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['inputValue', 'useCustomCurve', 'customCurve', 'curveTemplate', 'key'],
     path,
   );
   if (!requireBoolean(action.useCustomCurve, `${path}.useCustomCurve`))

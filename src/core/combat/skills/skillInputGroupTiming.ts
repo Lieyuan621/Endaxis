@@ -4,6 +4,7 @@
  * SkillSwitchedToBuff 表示同步旁路已经执行完毕，没有候选技能生命周期，从下一输入帧接续。
  */
 import type { CombatReceiptEntry } from '../receipt/combatReceipt';
+import { skillInputIssues } from './combatInputExecution';
 import type { CombatReceiptCursor, CombatReceiptHistory } from '../receipt/combatReceiptHistory';
 import type { ScheduledSkillInput } from '../state/environmentState';
 
@@ -28,12 +29,23 @@ export class SkillInputGroupTiming {
     return boundary !== undefined && boundary < currentFrame;
   }
 
+  /** 递归技能只在前一段无输入错误、刚到达可操作边界时追加。 */
+  canExtend(previous: ScheduledSkillInput, currentFrame: number): boolean {
+    this.#collect();
+    const facts = this.#facts.get(previous.castId!);
+    if (!facts || facts.get('SkillOperableBoundaryReached')?.frame !== currentFrame - 1)
+      return false;
+    for (const event of facts.keys()) if (skillInputIssues.has(event)) return false;
+    return true;
+  }
+
   find(castId: string | undefined, event: string): CombatReceiptEntry | undefined {
     this.#collect();
     return castId === undefined ? undefined : this.#facts.get(castId)?.get(event);
   }
 
   #collect(): void {
+    if (this.#cursor.nextSequence === this.history.length) return;
     const next = this.history.readSince(this.#cursor, INPUT_FACTS);
     this.#cursor = next.cursor;
     for (const entry of next.entries) {
@@ -54,6 +66,7 @@ export class SkillInputGroupTiming {
 }
 
 const INPUT_FACTS = new Set([
+  ...skillInputIssues.keys(),
   'SkillOperableBoundaryReached',
   'SkillSwitchedToBuff',
   'SkillInterrupted',

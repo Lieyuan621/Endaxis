@@ -4,7 +4,9 @@ import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
  * 时间轴单轨固定头部，只展示定义身份和稳定配装槽位。
  * 选择、排序和编辑动作由父层 command 处理，本组件不修改项目对象。
  */
-import { nextTick, ref, watch } from 'vue';
+import { primaryModifier } from '../../keyboard/primaryModifier';
+import { useI18n } from 'vue-i18n';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { TimelineTrackViewModel } from '../timelineEditorViewModel';
 import type { LoadoutGearSlot } from '../library/loadoutBuildViewModel';
 import OperatorSupportNotice from '../library/OperatorSupportNotice.vue';
@@ -17,6 +19,10 @@ import { EaButton, EaChevronIcon, EaNumberInput, EaPopover } from '@/design-syst
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
 
+const { t } = useI18n({ useScope: 'global' });
+const operatorTooltip = computed(() =>
+  t('timelineGrid.track.changeOperatorTooltip', { key: primaryModifier().label }),
+);
 const props = defineProps<{
   track: TimelineTrackViewModel;
   name: string;
@@ -26,7 +32,6 @@ const props = defineProps<{
   reorderTarget: boolean;
   weaponIcon: string | null;
   gearIcons: Readonly<Record<LoadoutGearSlot, string | null>>;
-  labels: Record<'operator' | 'weapon' | LoadoutGearSlot, string>;
   activeGearSetLabel: string;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -185,7 +190,7 @@ function startReorder(event: DragEvent): void {
     <span class="identity-body">
       <EaPopover
         v-if="track.operatorSlug"
-        v-model:visible="initialGaugeEditorOpen"
+        :visible="initialGaugeEditorOpen"
         placement="bottom-start"
         trigger="click"
         :disabled="scenarioReadOnly"
@@ -204,7 +209,7 @@ function startReorder(event: DragEvent): void {
             :aria-label="`${$t('timelineGrid.track.initialGaugeShort')}: ${track.initialUltimateEnergy}/${track.maxUltimateEnergy ?? '?'}`"
             :aria-expanded="initialGaugeEditorOpen"
             :data-keyboard-shortcut-scope="initialGaugeEditorOpen ? 'overlay' : undefined"
-            @click.stop
+            @click.stop="initialGaugeEditorOpen = !initialGaugeEditorOpen"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -244,8 +249,8 @@ function startReorder(event: DragEvent): void {
           type="button"
           class="avatar-shell avatar-trigger"
           :disabled="scenarioReadOnly"
-          :title="labels.operator"
-          :aria-label="labels.operator"
+          :title="operatorTooltip"
+          :aria-label="operatorTooltip"
           @click.stop="$emit('operator', $event)"
         >
           <OperatorAvatar
@@ -267,8 +272,8 @@ function startReorder(event: DragEvent): void {
           type="button"
           class="avatar-shell avatar-trigger"
           :disabled="scenarioReadOnly"
-          :title="labels.operator"
-          :aria-label="labels.operator"
+          :title="operatorTooltip"
+          :aria-label="operatorTooltip"
           @click.stop="$emit('operator', $event)"
         >
           <span class="empty-avatar" aria-hidden="true"></span>
@@ -347,8 +352,8 @@ function startReorder(event: DragEvent): void {
           class="weapon-slot"
           :disabled="scenarioReadOnly"
           :class="{ empty: weaponIcon === null }"
-          :title="labels.weapon"
-          :aria-label="labels.weapon"
+          :title="t('timelineGrid.track.selectWeaponTooltip')"
+          :aria-label="t('timelineGrid.track.selectWeaponTooltip')"
           @click.stop="$emit('weapon')"
         >
           <img v-if="weaponIcon" :src="weaponIcon" alt="" />
@@ -361,8 +366,8 @@ function startReorder(event: DragEvent): void {
           class="gear-slot"
           :disabled="scenarioReadOnly"
           :class="{ empty: gearIcons[slot] === null }"
-          :title="labels[slot]"
-          :aria-label="labels[slot]"
+          :title="t(`timelineGrid.equipmentSlot.${slot}`)"
+          :aria-label="t(`timelineGrid.equipmentSlot.${slot}`)"
           @click.stop="$emit('gear', slot)"
         >
           <img v-if="gearIcons[slot]" :src="gearIcons[slot]!" alt="" />

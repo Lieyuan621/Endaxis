@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
-import { roundHitDamage } from './hitDamageDisplay';
+import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { ElIcon } from 'element-plus';
-import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import {
   EaButton,
   EaCheckbox,
@@ -17,1137 +18,61 @@ import type { CombatObjectIconResolver } from './combatObjectIcons';
 import type { CombatObjectOwnName } from './combatObjectNames';
 import CombatObjectOriginGraph from './CombatObjectOriginGraph.vue';
 import InterruptStaggerInput from './InterruptStaggerInput.vue';
-/** 结构与视觉以旧版 HitDamageDetailDialog 为规格；UI 只投影回执冻结值。 */
 import { ArrowRight, Warning } from '@element-plus/icons-vue';
-import { computed, ref, watch } from 'vue';
+import { hitDetailLabels, type BuffStackLabel } from './hitDetailLabels';
 import {
-  ATTRIBUTE_MODIFIER_SLOTS,
-  type AttributeModifierSlot,
-  type DamageModifierSide,
-} from '../../../../packages/game-data-contract/src/modifiers';
-import { ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE } from '../../../core/combat/attributes/operatorAttackAttributes';
-import { POISE_BREAK_BUFF_ID } from '../../../core/combat/buffs/poiseBreakBuffRuntime';
+  componentNumber,
+  hitNumber,
+  signedNumber,
+  pct,
+  signedPercent,
+  attackSlotValue,
+  projectHitDamageDetail,
+  type HitDamageSources,
+} from './hitDamageDetail';
 import {
-  DAMAGE_SCALE_ZONES,
-  type AppliedDamageModifier,
-  type DamageScaleZone,
-} from '../../../core/combat/damage/damageScale';
-import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import type { ActionValueCalculation } from '../../../core/combat/state/foundationState';
-import type { OperatorPanelContributionReceipt } from '../../../core/compiler/resolveOperatorPanel';
-import type { OperatorAttribute } from '../../../core/game-data/operatorDefinition';
-import type { HitWeaknessBreak } from '../../../core/project/schema';
-import type { EnemyWeaknessBreakOption } from '../../../../packages/game-data-contract/src/enemies';
+  useHitDetailSelection,
+  type HitDetailEvents,
+  type HitSelectionProps,
+} from './useHitDetailSelection';
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
-
-const damageIndex = ref(0);
-const props = defineProps<{
-  visible: boolean;
-  randomMode: 'expected' | 'sampled';
-  criticalOverrides?: Readonly<Record<string, boolean>>;
-  weaknessBreaks?: Readonly<Record<string, HitWeaknessBreak>>;
-  weaknessBreakOptions?: (targetId: string) => readonly EnemyWeaknessBreakOption[];
-  sourceDescription?: (entry: CombatReceiptEntry) => string | undefined;
-  sourceLabel?: string;
-  targetLabel?: string;
-  damageZoneLabel?: (zone: DamageScaleZone) => string;
-  buffLabel?: (item: AppliedDamageModifier) => string;
-  entries: readonly CombatReceiptEntry[];
-  initialSequence?: number;
-  receiptEntries?: readonly CombatReceiptEntry[];
-  operatorLabel?: (operatorId: string) => string;
-  objectName?: CombatObjectOwnName;
-  objectIcon?: CombatObjectIconResolver;
-  actionPresentation?: (
-    ownerId: string,
-    actionId: string,
-  ) => { name: string; kind: string } | undefined;
-  contributionSourceLabel: (
-    entry: Pick<OperatorPanelContributionReceipt, 'source'>,
-    sequence?: number,
-  ) => string;
-  damageTypeLabel: (value: string) => string;
-  skillTypeLabel: (value: string) => string;
-  labels: {
-    breakWeakness: string;
-    interruptStagger: string;
-    defaultCritical: string;
-    forceCritical: string;
-    forceNonCritical: string;
-    previousHit: string;
-    nextHit: string;
-    dialogTitle: string;
-    context: string;
-    result: string;
-    base: string;
-    multipliers: string;
-    skillType: string;
-    element: string;
-    expectedDamage: string;
-    actualDamage: string;
-    forcedDamage: string;
-    forcedNonCriticalDamage: string;
-    criticalDamage: string;
-    nonCriticalDamage: string;
-    attack: string;
-    basicTotal: string;
-    baseAttack: string;
-    operatorAttack: string;
-    weaponAttack: string;
-    attackBonus: string;
-    flatAttack: string;
-    percentageAttack: string;
-    attackSlot: (slot: AttributeModifierSlot) => string;
-    attributeBonus: string;
-    scalingCoefficient: string;
-    attributeLabel: (attribute: string) => string;
-    fromSource: (name: string) => string;
-    skillMultiplier: string;
-    skillMultiplierKeyLabel: (key: string) => string | undefined;
-    buffStackSourceLabel?: (kind: 'id' | 'tag', key: string) => string | undefined;
-    multiplierAddition: string;
-    baseDamage: string;
-    damageBonus: string;
-    criticalExpectation: string;
-    criticalResult: string;
-    criticalRate: string;
-    criticalRateStat: string;
-    criticalDamageStat: string;
-    rawCriticalRate: string;
-    criticalRateCap: string;
-    criticalHit: string;
-    nonCriticalHit: string;
-    cannotCritical: string;
-    directMultiplier: string;
-    levelCoefficient: string;
-    artsIntensity: string;
-    levelDetail: (value: string) => string;
-    artsIntensityDetail: (value: string) => string;
-    staggerMultiplier: string;
-    finisherMultiplier: string;
-    additionalScale: string;
-    stacksDetail: (value: string) => string;
-    baseMultiplier: string;
-    fixedMultiplier: string;
-    hitFraction: string;
-    damageTaken: string;
-    defenseMultiplier: string;
-    resistanceMultiplier: string;
-    defenseDetail: (value: string) => string;
-  };
-}>();
-
-const emit = defineEmits<{
-  close: [];
-  setCriticalOverride: [key: string, value: boolean | undefined];
-  setWeaknessBreak: [key: string, value: boolean];
-  setWeaknessBreakStagger: [key: string, stagger: number];
-}>();
-const damageEntries = computed(() =>
-  props.entries.filter(entry => entry.event === 'DamageApplied'),
+const props = defineProps<
+  HitSelectionProps &
+    HitDamageSources & {
+      buffStackSourceLabel?: BuffStackLabel;
+      origins: CombatObjectOrigins;
+      objectName?: CombatObjectOwnName;
+      objectIcon?: CombatObjectIconResolver;
+    }
+>();
+const emit = defineEmits<HitDetailEvents>();
+const { t, te } = useI18n({ useScope: 'global' });
+const labels = computed(() => hitDetailLabels(t, te, props.buffStackSourceLabel));
+const {
+  damageEntries,
+  damageIndex,
+  selectedEntry,
+  criticalKey,
+  weaknessKey,
+  weaknessMark,
+  weaknessStagger,
+  enemySkillOptions,
+  criticalSelection,
+  setCriticalSelection,
+  setWeaknessSelection,
+  setWeaknessStagger,
+  expanded,
+  toggle,
+  onClose,
+} = useHitDetailSelection(props, emit);
+const detail = computed(
+  () => selectedEntry.value && projectHitDamageDetail(selectedEntry.value, props, labels.value),
 );
-const selectedEntry = computed(() => damageEntries.value[damageIndex.value]);
-function editableHitKey(permission: 'canCritical' | 'canBreakWeakness'): string | undefined {
-  const data = selectedEntry.value?.data;
-  return data?.[permission] === true && typeof data.hitIdentity === 'string'
-    ? data.hitIdentity
-    : undefined;
-}
-const criticalKey = computed(() => editableHitKey('canCritical'));
-const weaknessKey = computed(() => editableHitKey('canBreakWeakness'));
-const weaknessMark = computed(() =>
-  weaknessKey.value === undefined ? undefined : props.weaknessBreaks?.[weaknessKey.value],
-);
-const weaknessStagger = computed(() =>
-  typeof weaknessMark.value === 'object' ? weaknessMark.value.stagger : 0,
-);
-const enemySkillOptions = computed(() => {
-  const target = selectedEntry.value?.targetId;
-  if (!weaknessMark.value || !target) return [];
-  const options = props.weaknessBreakOptions?.(target) ?? [];
-  const prefix = options[0]?.skillId.match(/^eny_\d+_[^_]+_/)?.[0];
-  const sharedPrefixLength =
-    prefix && options.every(option => option.skillId.startsWith(prefix)) ? prefix.length : 0;
-  return options.map(option => ({
-    ...option,
-    label: `${option.skillId.slice(sharedPrefixLength)} · ${option.stagger}`,
-  }));
-});
-const criticalSelection = computed(() => {
-  return criticalKey.value === undefined
-    ? null
-    : (props.criticalOverrides?.[criticalKey.value] ?? null);
-});
 const criticalLabel = computed(() => {
-  if (criticalSelection.value === null) return props.labels.defaultCritical;
-  return criticalSelection.value ? props.labels.forceCritical : props.labels.forceNonCritical;
+  if (criticalSelection.value === null) return labels.value.defaultCritical;
+  return criticalSelection.value ? labels.value.forceCritical : labels.value.forceNonCritical;
 });
-function setCriticalSelection(value: boolean | null) {
-  if (criticalKey.value !== undefined)
-    emit('setCriticalOverride', criticalKey.value, value ?? undefined);
-}
-function setWeaknessSelection(value: boolean) {
-  if (weaknessKey.value !== undefined) emit('setWeaknessBreak', weaknessKey.value, value);
-}
-function setWeaknessStagger(value: number | null | undefined) {
-  const stagger = value ?? 0;
-  if (
-    weaknessKey.value !== undefined &&
-    weaknessMark.value &&
-    Number.isFinite(stagger) &&
-    stagger >= 0 &&
-    stagger !== weaknessStagger.value
-  )
-    emit('setWeaknessBreakStagger', weaknessKey.value, stagger);
-}
-const origins = computed(() => new CombatObjectOrigins(props.receiptEntries ?? props.entries));
-
-interface DetailRow {
-  readonly order?: number;
-  readonly expandsCriticalDetails?: boolean;
-  readonly factor?: number;
-  readonly tooltip?: string;
-  readonly label: string;
-  readonly detail?: string;
-  readonly value: string;
-}
-
-interface DamageDetail {
-  readonly attackFormulaTooltip?: string;
-  readonly attributeSources: Readonly<Record<string, readonly DetailRow[]>>;
-  readonly formulaTooltip?: string;
-  readonly key: number;
-  readonly headline: number;
-  readonly expectedDamage: number;
-  readonly criticalDamage: number;
-  readonly nonCriticalDamage: number;
-  readonly canCritical: boolean;
-  readonly headlineLabel: string;
-  readonly isForced: boolean;
-  readonly attackValue: string;
-  readonly criticalRateRaw: number;
-  readonly criticalRateEffective: number;
-  readonly criticalDamageIncrease: number;
-  readonly criticalRateSources: readonly DetailRow[];
-  readonly criticalDamageSources: readonly DetailRow[];
-  readonly attackSources: readonly DetailRow[];
-  readonly attackSlotValues: Readonly<Record<AttributeModifierSlot, number | null>>;
-  readonly attackSlotSources: Readonly<Record<AttributeModifierSlot, readonly DetailRow[]>>;
-  readonly otherAttackSlots: readonly AttributeModifierSlot[];
-  readonly attackDetail: AttackDetail | null;
-  readonly contextRows: readonly DetailRow[];
-  readonly baseRows: readonly DetailRow[];
-  readonly skillMultiplierSources: readonly DetailRow[];
-  readonly multiplierRows: readonly DetailRow[];
-}
-
-interface AttackAttributeContribution {
-  readonly coefficient: number;
-  readonly key: string;
-  readonly value: number;
-  readonly contribution: number;
-  readonly isMain: boolean;
-  readonly isSecondary: boolean;
-}
-
-interface AttackDetail {
-  readonly formula: string;
-  readonly basicTotal: number;
-  readonly baseAttackTotal: number;
-  readonly operatorBaseAttack: number;
-  readonly weaponBaseAttack: number;
-  readonly attackBonus: number;
-  readonly flatAttack: number;
-  readonly attackPercent: number;
-  readonly attributeBonus: number;
-  readonly attributeContributions: readonly AttackAttributeContribution[];
-}
-
-const openAttackDetails = ref<ReadonlySet<number>>(new Set());
-const openCriticalDetails = ref<ReadonlySet<number>>(new Set());
-const openSkillMultiplierDetails = ref<ReadonlySet<number>>(new Set());
-// 回执序号只在当前结果内有效；换一组结果后不能继承上一组的展开状态。
-watch(
-  [damageEntries, () => props.initialSequence, () => props.visible],
-  ([entries, initial, visible], [previous, oldInitial, wasVisible]) => {
-    const initialHit = entries.find(entry => entry.sequence === initial);
-    const oldAnchor = previous?.find(entry => entry.sequence === oldInitial)?.data?.hitIdentity;
-    const sameAnchor =
-      initial === oldInitial ||
-      (typeof oldAnchor === 'string' && initialHit?.data?.hitIdentity === oldAnchor);
-    const previousKey =
-      visible && wasVisible && sameAnchor
-        ? previous?.[damageIndex.value]?.data?.hitIdentity
-        : undefined;
-    const index =
-      typeof previousKey === 'string'
-        ? entries.findIndex(entry => entry.data?.hitIdentity === previousKey)
-        : -1;
-    damageIndex.value =
-      index >= 0 ? index : Math.max(0, initialHit ? entries.indexOf(initialHit) : 0);
-    openAttackDetails.value = new Set();
-    openCriticalDetails.value = new Set();
-    openSkillMultiplierDetails.value = new Set();
-  },
-  { immediate: true },
-);
-
-function finiteNumber(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-function num(value: unknown): string {
-  return Math.floor(finiteNumber(value)).toLocaleString();
-}
-
-function hitNumber(value: unknown): string {
-  return roundHitDamage(finiteNumber(value)).toLocaleString();
-}
-
-function componentNumber(value: number): string {
-  return value.toLocaleString(undefined, { maximumFractionDigits: 3 });
-}
-
-function pct(value: unknown): string {
-  return `${(finiteNumber(value) * 100).toLocaleString(undefined, {
-    useGrouping: false,
-    maximumFractionDigits: 3,
-  })}%`;
-}
-
-function mult(value: unknown): string {
-  return `x${finiteNumber(value).toLocaleString(undefined, {
-    useGrouping: false,
-    maximumFractionDigits: 3,
-  })}`;
-}
-
-function differsFromOne(value: number): boolean {
-  return Math.abs(value - 1) > 0.000_001;
-}
-
-function renderModifierTooltip(
-  items: readonly AppliedDamageModifier[],
-  sequence: number,
-): string | undefined {
-  if (items.length === 0) return undefined;
-  return renderModifierRows(items, sequence)
-    .map(row => `${row.label} ${row.value}`)
-    .join('\n');
-}
-
-function renderModifierRows(
-  items: readonly AppliedDamageModifier[],
-  sequence: number,
-): DetailRow[] {
-  return items.map(item => {
-    const name =
-      item.panelSource !== undefined
-        ? props.contributionSourceLabel({ source: item.panelSource }, sequence)
-        : item.buffId !== undefined
-          ? (props.buffLabel?.(item) ?? item.buffId)
-          : ((item.sourceActionId === undefined
-              ? undefined
-              : props.actionPresentation?.(item.sourceId, item.sourceActionId)?.name) ??
-            props.operatorLabel?.(item.sourceId) ??
-            item.sourceId);
-    let value: string;
-    if (item.kind === 'multiplyValue') value = mult(item.multiplier);
-    else if (item.kind === 'damageScale')
-      value =
-        item.zone === 'product'
-          ? mult(1 + item.addition)
-          : `${item.addition >= 0 ? '+' : ''}${pct(item.addition)}`;
-    else {
-      const signed = item.value >= 0 ? '+' : '';
-      const absolute = ['Atk', 'strength', 'agility', 'intellect', 'will'].includes(item.attribute);
-      value =
-        item.slot === 'finalMultiplier' || item.slot === 'baseFinalMultiplier'
-          ? mult(item.value)
-          : item.slot === 'multiplier' || item.slot === 'baseMultiplier'
-            ? `${signed}${pct(item.value)}`
-            : item.attribute.endsWith('Resistance')
-              ? `${signed}${item.value.toFixed(1)}%`
-              : absolute
-                ? `${signed}${componentNumber(item.value)}`
-                : `${signed}${pct(item.value)}`;
-      const factorAttribute = Object.entries(ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE).find(
-        ([, attribute]) => attribute === item.attribute,
-      )?.[0];
-      const label =
-        item.attribute === 'criticalRate'
-          ? props.labels.criticalRate
-          : item.attribute === 'criticalDamageIncrease'
-            ? props.labels.criticalDamage
-            : item.attribute === 'Atk'
-              ? props.labels.attack
-              : ['strength', 'agility', 'intellect', 'will'].includes(item.attribute)
-                ? props.labels.attributeLabel(item.attribute)
-                : factorAttribute !== undefined
-                  ? `${props.labels.attributeLabel(factorAttribute)} ${props.labels.scalingCoefficient}`
-                  : '';
-      if (label) value = `${label} ${value}`;
-    }
-    return { label: name, value };
-  });
-}
-
-function projectAttackDetail(data: CombatReceiptEntry['data']): AttackDetail | null {
-  if (data === undefined || typeof data.attackDetailMainAttribute !== 'string') return null;
-  if (typeof data.attackDetailSecondaryAttribute !== 'string') return null;
-  const required = [
-    data.attackDetailOperatorBase,
-    data.attackDetailWeaponBase,
-    data.attackDetailAttackPercent,
-    data.attackDetailFlatAttack,
-    data.attackDetailStrength,
-    data.attackDetailAgility,
-    data.attackDetailIntellect,
-    data.attackDetailWill,
-    data.attackDetailStrengthCoefficient,
-    data.attackDetailAgilityCoefficient,
-    data.attackDetailIntellectCoefficient,
-    data.attackDetailWillCoefficient,
-  ];
-  if (required.some(value => typeof value !== 'number' || !Number.isFinite(value))) return null;
-  const operatorBaseAttack = finiteNumber(data.attackDetailOperatorBase);
-  const weaponBaseAttack = finiteNumber(data.attackDetailWeaponBase);
-  const attackPercent = finiteNumber(data.attackDetailAttackPercent);
-  const flatAttack = finiteNumber(data.attackDetailFlatAttack);
-  const baseAttackTotal = operatorBaseAttack + weaponBaseAttack;
-  const attributes = ['strength', 'agility', 'intellect', 'will'] as const;
-  const values = {
-    strength: finiteNumber(data.attackDetailStrength),
-    agility: finiteNumber(data.attackDetailAgility),
-    intellect: finiteNumber(data.attackDetailIntellect),
-    will: finiteNumber(data.attackDetailWill),
-  };
-  const coefficients = {
-    strength: finiteNumber(data.attackDetailStrengthCoefficient),
-    agility: finiteNumber(data.attackDetailAgilityCoefficient),
-    intellect: finiteNumber(data.attackDetailIntellectCoefficient),
-    will: finiteNumber(data.attackDetailWillCoefficient),
-  };
-  const attributeContributions = attributes
-    .map(key => ({
-      key,
-      value: values[key],
-      coefficient: coefficients[key],
-      contribution: Math.floor(values[key]) * coefficients[key],
-      isMain: key === data.attackDetailMainAttribute,
-      isSecondary: key === data.attackDetailSecondaryAttribute,
-    }))
-    .filter(row => coefficients[row.key] !== 0)
-    .sort(
-      (left, right) =>
-        Number(right.isMain) - Number(left.isMain) ||
-        Number(right.isSecondary) - Number(left.isSecondary),
-    );
-  const basicTotal = finiteNumber(
-    data.attackDetailActualBase,
-    baseAttackTotal * (1 + attackPercent) + flatAttack,
-  );
-  const rawBase = finiteNumber(data.attackDetailRawBase, baseAttackTotal);
-  const precise = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 3 });
-  const attributeFormula = attributeContributions
-    .map(
-      row =>
-        `${props.labels.attributeLabel(row.key)} ${Math.floor(row.value)} × ${precise(row.coefficient)}`,
-    )
-    .join(' + ');
-  const formula = [
-    `${props.labels.attack} = ${props.labels.basicTotal} × (1 + ${props.labels.attributeBonus})`,
-    `≈ ${precise(basicTotal)} × (1 + ${attributeFormula || '0'})`,
-    `≈ ${precise(finiteNumber(data.attack))}`,
-  ];
-  // 基础四槽与最终四槽分阶段显示；不把 Buff 的最终乘数伪装成面板百分比加算。
-  const slot = (name: string, fallback = 0) =>
-    finiteNumber(data[`attackDetailSlot:${name}`], fallback);
-  const armed = finiteNumber(data.attackDetailArmedBase, basicTotal);
-  const bounded = (expression: string, value: number) => {
-    if (typeof data.attackDetailMinimum === 'number' && value < data.attackDetailMinimum)
-      return `max(${precise(data.attackDetailMinimum)}, ${expression})`;
-    if (typeof data.attackDetailMaximum === 'number' && value > data.attackDetailMaximum)
-      return `min(${precise(data.attackDetailMaximum)}, ${expression})`;
-    return expression;
-  };
-  const baseValue = Math.min(
-    finiteNumber(data.attackDetailMaximum, Infinity),
-    Math.max(finiteNumber(data.attackDetailMinimum, -Infinity), rawBase + slot('baseAddition')),
-  );
-  const baseExpression = bounded(
-    `(${precise(rawBase)} + ${precise(slot('baseAddition'))})`,
-    rawBase + slot('baseAddition'),
-  );
-  const baseMultiplier =
-    attackPercent < -1
-      ? `max(0, 1 + ${precise(attackPercent)})`
-      : `(1 + ${precise(attackPercent)})`;
-  formula.push('', `${props.labels.basicTotal}:`);
-  formula.push(`${baseExpression} × ${baseMultiplier} + ${precise(flatAttack)}`);
-  if (slot('baseFinalMultiplier', 1) !== 1)
-    formula[formula.length - 1] =
-      `(${formula[formula.length - 1]}) × ${precise(slot('baseFinalMultiplier', 1))}`;
-  formula[formula.length - 1] =
-    bounded(
-      formula[formula.length - 1]!,
-      (baseValue * Math.max(0, 1 + attackPercent) + flatAttack) * slot('baseFinalMultiplier', 1),
-    ) + ` ≈ ${precise(armed)}`;
-  if (
-    slot('addition') !== 0 ||
-    slot('multiplier') !== 0 ||
-    slot('finalAddition') !== 0 ||
-    slot('finalMultiplier', 1) !== 1
-  ) {
-    const multiplier =
-      slot('multiplier') < -1
-        ? `max(0, 1 + ${precise(slot('multiplier'))})`
-        : `(1 + ${precise(slot('multiplier'))})`;
-    const expression = `((${precise(armed)} + ${precise(slot('addition'))}) × ${multiplier} + ${precise(slot('finalAddition'))}) × ${precise(slot('finalMultiplier', 1))}`;
-    formula.push(
-      bounded(
-        expression,
-        ((armed + slot('addition')) * Math.max(0, 1 + slot('multiplier')) + slot('finalAddition')) *
-          slot('finalMultiplier', 1),
-      ) + ` ≈ ${precise(basicTotal)}`,
-    );
-  }
-  return {
-    formula: formula.join('\n'),
-    basicTotal,
-    baseAttackTotal,
-    operatorBaseAttack,
-    weaponBaseAttack,
-    attackBonus: baseAttackTotal * attackPercent + flatAttack,
-    flatAttack,
-    attackPercent,
-    attributeBonus: attributeContributions.reduce((sum, row) => sum + row.contribution, 0),
-    attributeContributions,
-  };
-}
-
-function signedNumber(value: number): string {
-  return `${value >= 0 ? '+' : ''}${Math.ceil(value).toLocaleString()}`;
-}
-
-function signedPercent(value: number): string {
-  return `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}%`;
-}
-
-function attackSlotValue(slot: AttributeModifierSlot, value: number | null): string {
-  if (value === null) return '—';
-  if (slot === 'baseFinalMultiplier' || slot === 'finalMultiplier') return mult(value);
-  if (slot === 'baseMultiplier' || slot === 'multiplier') return signedPercent(value);
-  return signedNumber(value);
-}
-
-function toggleAttackDetail(key: number): void {
-  const next = new Set(openAttackDetails.value);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  openAttackDetails.value = next;
-}
-
-function toggleCriticalDetail(key: number): void {
-  const next = new Set(openCriticalDetails.value);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  openCriticalDetails.value = next;
-}
-
-function toggleSkillMultiplierDetail(key: number): void {
-  const next = new Set(openSkillMultiplierDetails.value);
-  if (next.has(key)) next.delete(key);
-  else next.add(key);
-  openSkillMultiplierDetails.value = next;
-}
-
-function multiplierKeyLabel(key: string | undefined, fallback: string): string {
-  return key === undefined ? fallback : (props.labels.skillMultiplierKeyLabel(key) ?? fallback);
-}
-
-function isNeutralFactor(value: number): boolean {
-  return Number.isFinite(value) && Math.abs(value - 1) < 0.000001;
-}
-
-type MultiplierTerm =
-  | { readonly kind: 'base'; readonly value: number }
-  | {
-      readonly kind: 'addition' | 'factor';
-      readonly value: number;
-      readonly label: string;
-      readonly detail?: string;
-    }
-  | { readonly kind: 'hitShare'; readonly value: number };
-
-/** 各种倍率计算路径先转成同一套展示项；仅保留解释算式所需的明细。 */
-function multiplierTerms(
-  calculation: ActionValueCalculation,
-  sourceKey: string | undefined,
-): MultiplierTerm[] | undefined {
-  if (calculation.sourceKind === 'skillBlackboard') {
-    return [{ kind: 'base', value: calculation.result }];
-  }
-  if (calculation.sourceKind === 'skillSetting' && calculation.operation === 'multiply') {
-    return [
-      { kind: 'base', value: calculation.left },
-      ...(isNeutralFactor(calculation.right)
-        ? []
-        : [
-            {
-              kind: 'factor' as const,
-              label: props.labels.artsIntensity,
-              value: calculation.right,
-            },
-          ]),
-    ];
-  }
-  if (
-    calculation.sourceKind === 'buffIdStackCount' ||
-    calculation.sourceKind === 'buffTagStackCount'
-  )
-    return undefined;
-  if (calculation.operation === 'assign') {
-    return calculation.rightCalculation === undefined
-      ? [{ kind: 'base', value: calculation.result }]
-      : multiplierTerms(calculation.rightCalculation, calculation.rightKey ?? sourceKey);
-  }
-  if (
-    calculation.operation !== 'add' &&
-    calculation.operation !== 'multiply' &&
-    calculation.operation !== 'divide'
-  )
-    return undefined;
-  const terms =
-    calculation.leftCalculation === undefined
-      ? ([{ kind: 'base', value: calculation.left }] satisfies MultiplierTerm[])
-      : multiplierTerms(calculation.leftCalculation, calculation.leftKey ?? sourceKey);
-  if (terms === undefined) return undefined;
-  if (calculation.operation === 'add') {
-    if (Math.abs(calculation.right) < 0.000001) return terms;
-    const bonus = calculation.rightCalculation;
-    const stackDetail =
-      bonus?.operation === 'multiply' && /(?:cnt|count|num|layers?)$/i.test(bonus.rightKey ?? '')
-        ? `${props.labels.stacksDetail(componentNumber(bonus.right))} × ${pct(bonus.left)}`
-        : undefined;
-    return [
-      ...terms,
-      {
-        kind: 'addition',
-        label: multiplierKeyLabel(calculation.rightKey, props.labels.multiplierAddition),
-        value: calculation.right,
-        ...(stackDetail === undefined ? {} : { detail: stackDetail }),
-      },
-    ];
-  }
-  const factor = calculation.operation === 'divide' ? 1 / calculation.right : calculation.right;
-  if (!Number.isFinite(factor)) return undefined;
-  if (isNeutralFactor(factor)) return terms;
-  const stack = calculation.rightCalculation;
-  const stackKind =
-    stack?.sourceKind === 'buffIdStackCount'
-      ? 'id'
-      : stack?.sourceKind === 'buffTagStackCount'
-        ? 'tag'
-        : undefined;
-  const stackName =
-    stackKind === undefined || stack?.rightKey === undefined
-      ? undefined
-      : props.labels.buffStackSourceLabel?.(stackKind, stack.rightKey);
-  if (stackName !== undefined)
-    return [
-      ...terms,
-      {
-        kind: 'factor',
-        label: stackName,
-        detail: props.labels.stacksDetail(componentNumber(calculation.right)),
-        value: factor,
-      },
-    ];
-  if (
-    calculation.operation === 'multiply' &&
-    calculation.rightKey === undefined &&
-    calculation.rightCalculation === undefined &&
-    /^atk_scale(?:_|$)/.test(calculation.leftKey ?? sourceKey ?? '') &&
-    factor >= 0 &&
-    factor <= 1
-  )
-    return [...terms, { kind: 'hitShare', value: factor }];
-  return [
-    ...terms,
-    {
-      kind: 'factor',
-      label: multiplierKeyLabel(calculation.rightKey, props.labels.fixedMultiplier),
-      value: factor,
-    },
-  ];
-}
-
-function skillMultiplierCalculationRows(
-  calculation: ActionValueCalculation,
-  sourceKey: string | undefined,
-): DetailRow[] {
-  const terms = multiplierTerms(calculation, sourceKey);
-  if (terms === undefined || terms.length === 0) return [];
-  const displayedResult = terms.reduce(
-    (value, term) =>
-      term.kind === 'base'
-        ? term.value
-        : term.kind === 'addition'
-          ? value + term.value
-          : value * term.value,
-    0,
-  );
-  if (
-    !Number.isFinite(displayedResult) ||
-    Math.abs(displayedResult - calculation.result) >
-      0.0001 * Math.max(1, Math.abs(calculation.result))
-  )
-    return [];
-  // 只有基础倍率时，主行已给出结果；不额外显示无计算步骤的展开区。
-  if (terms.length === 1 && terms[0]?.kind === 'base') return [];
-  return terms.map(term =>
-    term.kind === 'base'
-      ? {
-          label: props.labels.baseMultiplier,
-          value: pct(term.value),
-        }
-      : term.kind === 'hitShare'
-        ? { label: props.labels.hitFraction, value: pct(term.value) }
-        : {
-            label: term.label,
-            ...(term.detail === undefined ? {} : { detail: term.detail }),
-            value:
-              term.kind === 'addition'
-                ? `${term.value >= 0 ? '+' : ''}${pct(term.value)}`
-                : mult(term.value),
-          },
-  );
-}
-
-const damageDetails = computed<readonly DamageDetail[]>(() =>
-  damageEntries.value.map(entry => {
-    const data = entry.data ?? {};
-    const actualValue = finiteNumber(data.value);
-    const expectedDamage = finiteNumber(data.expectedDamage, actualValue);
-    const nonCriticalDamage = finiteNumber(data.nonCriticalDamage, actualValue);
-    const criticalDamage = finiteNumber(data.criticalDamage, actualValue);
-    const skillType = typeof data.skillType === 'string' ? data.skillType : null;
-    const damageType = typeof data.damageType === 'string' ? data.damageType : null;
-    const standardCalculation = data.standardCalculation === true;
-    const damageScaleMultiplier = finiteNumber(data.damageScaleMultiplier, 1);
-    const criticalRate = finiteNumber(data.criticalRate);
-    const criticalRateEffective =
-      data.canCritical === false ? 0 : Math.min(Math.max(criticalRate, 0), 1);
-    const criticalDamageIncrease = finiteNumber(data.criticalDamageIncrease);
-    const criticalExpectation = finiteNumber(data.criticalExpectationMultiplier, 1);
-    const criticalMultiplier = finiteNumber(data.criticalMultiplier, 1);
-    const isCritical = data.isCritical === true;
-    const directMultiplier = finiteNumber(data.directDamageMultiplier, 1);
-    const damageTakenMultiplier = finiteNumber(data.damageTakenMultiplier, 1);
-    const resistanceMultiplier = finiteNumber(data.resistancePercentMultiplier, 1);
-    const contextRows: DetailRow[] = [];
-    if (entry.targetId && props.targetLabel) {
-      contextRows.push({
-        label: props.targetLabel,
-        value: props.operatorLabel?.(entry.targetId) ?? entry.targetId,
-      });
-    }
-    const sourceDescription = props.sourceDescription?.(entry);
-    if (sourceDescription && props.sourceLabel) {
-      contextRows.push({ label: props.sourceLabel, value: sourceDescription });
-    }
-    if (
-      skillType !== null &&
-      data.reactionDamageKind === undefined &&
-      data.spellBurstType === undefined
-    ) {
-      contextRows.push({ label: props.labels.skillType, value: props.skillTypeLabel(skillType) });
-    }
-    if (damageType !== null) {
-      contextRows.push({ label: props.labels.element, value: props.damageTypeLabel(damageType) });
-    }
-    const baseRows: DetailRow[] = [
-      ...(standardCalculation
-        ? [
-            {
-              label: props.labels.skillMultiplier,
-              value: pct(finiteNumber(data.skillMultiplierPercent) / 100),
-            },
-          ]
-        : []),
-      { label: props.labels.baseDamage, value: num(data.baseDamage) },
-    ];
-    const skillMultiplierSourceKey =
-      typeof data.skillMultiplierSourceKey === 'string' ? data.skillMultiplierSourceKey : undefined;
-    const skillMultiplierSources: DetailRow[] =
-      entry.skillMultiplierCalculation === undefined
-        ? []
-        : skillMultiplierCalculationRows(
-            entry.skillMultiplierCalculation,
-            skillMultiplierSourceKey,
-          );
-    const multiplierRows: DetailRow[] = [];
-    const modifiers = origins.value
-      .directModifiers(origins.value.get({ kind: 'receipt', sequence: entry.sequence }))
-      .map(item => item.modifier);
-    const attributes = (side: DamageModifierSide, keys: readonly string[]) =>
-      modifiers.filter(
-        item => item.kind === 'attribute' && item.side === side && keys.includes(item.attribute),
-      );
-    const modifierRows = (items: readonly AppliedDamageModifier[]) =>
-      renderModifierRows(items, entry.sequence);
-    const modifierTooltip = (items: readonly AppliedDamageModifier[]) =>
-      renderModifierTooltip(items, entry.sequence);
-    const criticalTooltip =
-      [...modifierRows(attributes('attacker', ['criticalRate', 'criticalDamageIncrease']))]
-        .map(row => `${row.label} ${row.value}`)
-        .join('\n') || undefined;
-    const criticalSources = (attribute: 'criticalRate' | 'criticalDamageIncrease') =>
-      attributes('attacker', [attribute]).map(item => {
-        const row = modifierRows([item])[0]!;
-        const value =
-          item.kind === 'attribute' &&
-          (item.slot === 'finalMultiplier' || item.slot === 'baseFinalMultiplier')
-            ? mult(item.value)
-            : item.kind === 'attribute'
-              ? `${item.value >= 0 ? '+' : ''}${pct(item.value)}`
-              : row.value;
-        return { label: row.label, value };
-      });
-    const criticalRateSources = criticalSources('criticalRate');
-    const criticalDamageSources = criticalSources('criticalDamageIncrease');
-    const hasZones = DAMAGE_SCALE_ZONES.some(
-      zone => typeof data[`damageScale:${zone}`] === 'number',
-    );
-    const staggerSources = modifiers.filter(
-      item =>
-        item.kind === 'damageScale' &&
-        item.zone === 'product' &&
-        item.buffId === POISE_BREAK_BUFF_ID,
-    );
-    const staggerMultiplier = staggerSources.reduce(
-      (value, item) => value * (item.kind === 'damageScale' ? 1 + item.addition : 1),
-      1,
-    );
-    const zoneOrder: Record<DamageScaleZone, number> = {
-      normal: 0,
-      abnormalAndBurst: 1,
-      race: 2,
-      enhanced: 4,
-      product: 5,
-      vulnerable: 7,
-      combo: 9,
-    };
-    if (hasZones) {
-      for (const zone of DAMAGE_SCALE_ZONES) {
-        if (zone === 'normal' && typeof data['damageScale:normal:attacker'] === 'number') {
-          for (const side of ['attacker', 'defender'] as const) {
-            const value = finiteNumber(data[`damageScale:normal:${side}`], 1);
-            const sources = modifiers.filter(
-              item => item.kind !== 'multiplyValue' && item.zone === zone && item.side === side,
-            );
-            if (!differsFromOne(value) && sources.length === 0) continue;
-            multiplierRows.push({
-              label: side === 'attacker' ? props.labels.damageBonus : props.labels.damageTaken,
-              order: side === 'attacker' ? 0 : 8,
-              detail: `${value >= 1 ? '+' : ''}${pct(value - 1)}`,
-              value: mult(value),
-              factor: value,
-              tooltip: modifierTooltip(sources),
-            });
-          }
-          continue;
-        }
-        const value =
-          finiteNumber(data[`damageScale:${zone}`], 1) /
-          (zone === 'product' && staggerMultiplier !== 0 ? staggerMultiplier : 1);
-        const sources = modifiers.filter(
-          item =>
-            item.kind !== 'multiplyValue' && item.zone === zone && !staggerSources.includes(item),
-        );
-        if (!differsFromOne(value) && sources.length === 0) continue;
-        const comboInstances = new Map(
-          sources
-            .filter(item => item.consumedStacks !== undefined)
-            .map(
-              item =>
-                [
-                  item.buff ? `${item.buff.ownerId}:${item.buff.instanceId}` : item,
-                  item.consumedStacks!,
-                ] as const,
-            ),
-        );
-        multiplierRows.push({
-          label: props.damageZoneLabel?.(zone) ?? props.labels.damageBonus,
-          order: zoneOrder[zone],
-          detail:
-            zone === 'combo' && comboInstances.size > 0
-              ? props.labels.stacksDetail(
-                  componentNumber(
-                    [...comboInstances.values()].reduce((sum, count) => sum + count, 0),
-                  ),
-                )
-              : `${value >= 1 ? '+' : ''}${pct(value - 1)}`,
-          value: mult(value),
-          factor: value,
-          tooltip: modifierTooltip(sources),
-        });
-      }
-    } else if (differsFromOne(damageScaleMultiplier)) {
-      multiplierRows.push({
-        label: props.labels.damageBonus,
-        order: 0,
-        detail: damageScaleMultiplier >= 1 ? `+${pct(damageScaleMultiplier - 1)}` : undefined,
-        value: mult(damageScaleMultiplier),
-        factor: damageScaleMultiplier,
-        tooltip: modifierTooltip(modifiers.filter(item => item.kind === 'damageScale')),
-      });
-    }
-    const forced = typeof data.hitCriticalOverride === 'boolean' && data.canCritical === true;
-    const useExpectation = props.randomMode === 'expected' && !forced;
-    if (useExpectation) {
-      multiplierRows.push({
-        expandsCriticalDetails: true,
-        label: props.labels.criticalExpectation,
-        order: 3,
-        tooltip: criticalTooltip,
-        detail: `${pct(criticalRateEffective)} × ${pct(criticalDamageIncrease)}`,
-        value: mult(criticalExpectation),
-        factor: criticalExpectation,
-      });
-    } else {
-      const criticalResult =
-        data.canCritical === false
-          ? props.labels.cannotCritical
-          : isCritical
-            ? props.labels.criticalHit
-            : props.labels.nonCriticalHit;
-      multiplierRows.push({
-        expandsCriticalDetails: !forced,
-        label: props.labels.criticalResult,
-        order: 3,
-        tooltip: forced ? undefined : criticalTooltip,
-        detail: forced
-          ? criticalResult
-          : `${props.labels.criticalRate} ${pct(criticalRateEffective)} · ${criticalResult}`,
-        value: mult(criticalMultiplier),
-        factor: criticalMultiplier,
-      });
-    }
-    if (differsFromOne(directMultiplier)) {
-      multiplierRows.push({
-        label: props.labels.directMultiplier,
-        order: 6,
-        tooltip: modifierTooltip([
-          ...modifiers.filter(item => item.kind === 'multiplyValue'),
-          ...attributes('attacker', ['weaknessDamageMultiplier']),
-          ...attributes('defender', ['shelterDamageMultiplier']),
-        ]),
-        value: mult(directMultiplier),
-        factor: directMultiplier,
-      });
-    }
-    if (differsFromOne(damageTakenMultiplier)) {
-      multiplierRows.push({
-        label: props.labels.damageTaken,
-        order: 8,
-        detail: damageTakenMultiplier >= 1 ? `+${pct(damageTakenMultiplier - 1)}` : undefined,
-        value: mult(damageTakenMultiplier),
-        factor: damageTakenMultiplier,
-      });
-    }
-    multiplierRows.push({
-      label: props.labels.defenseMultiplier,
-      order: 10,
-      detail: props.labels.defenseDetail(num(data.enemyDefense)),
-      value: mult(data.defenseMultiplier),
-      factor: finiteNumber(data.defenseMultiplier, 1),
-    });
-    if (typeof data.levelCoefficient === 'number') {
-      multiplierRows.push({
-        label: props.labels.levelCoefficient,
-        order: 14,
-        detail:
-          typeof data.sourceLevel === 'number'
-            ? props.labels.levelDetail(componentNumber(data.sourceLevel))
-            : undefined,
-        value: mult(data.levelCoefficient),
-        factor: data.levelCoefficient,
-        tooltip: modifierTooltip(
-          attributes('attacker', ['IgniteDamageScalar', 'PhysicalInflictionDamageScalar']),
-        ),
-      });
-    }
-    if (typeof data.artsIntensityMultiplier === 'number') {
-      multiplierRows.push({
-        label: props.labels.artsIntensity,
-        order: 15,
-        detail:
-          typeof data.artsIntensity === 'number'
-            ? props.labels.artsIntensityDetail(componentNumber(data.artsIntensity))
-            : undefined,
-        value: mult(data.artsIntensityMultiplier),
-        factor: data.artsIntensityMultiplier,
-      });
-    }
-    if (differsFromOne(resistanceMultiplier)) {
-      multiplierRows.push({
-        label: props.labels.resistanceMultiplier,
-        order: 11,
-        tooltip: modifierTooltip(
-          attributes('defender', [
-            (
-              {
-                physical: 'PhysicalResistance',
-                heat: 'FireResistance',
-                electric: 'PulseResistance',
-                cryo: 'CrystResistance',
-                nature: 'NaturalResistance',
-                ether: 'EtherResistance',
-              } as Record<string, string>
-            )[damageType ?? ''] ?? '',
-          ]),
-        ),
-        detail:
-          typeof data.enemyBaseResistancePercent === 'number' &&
-          data.enemyBaseResistancePercent !== data.enemyResistancePercent
-            ? `${pct(data.enemyBaseResistancePercent / 100)} → ${pct(finiteNumber(data.enemyResistancePercent) / 100)}`
-            : pct(finiteNumber(data.enemyResistancePercent) / 100),
-        value: mult(resistanceMultiplier),
-        factor: resistanceMultiplier,
-      });
-    }
-    for (const row of [
-      {
-        label: props.labels.staggerMultiplier,
-        order: 12,
-        factor: staggerMultiplier,
-        tooltip: modifierTooltip(staggerSources),
-      },
-      {
-        label: props.labels.finisherMultiplier,
-        order: 13,
-        factor: finiteNumber(data.finisherMultiplier, 1),
-      },
-      {
-        label: props.labels.additionalScale,
-        order: 16,
-        factor: finiteNumber(data.additionalScaleMultiplier, 1),
-      },
-    ]) {
-      if (differsFromOne(row.factor)) multiplierRows.push({ ...row, value: mult(row.factor) });
-    }
-    multiplierRows.sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
-    const formulaNumber = (value: number) =>
-      value.toLocaleString(undefined, { maximumFractionDigits: 3 });
-    const formulaFactors = multiplierRows.map(
-      row => `${row.label}（${formulaNumber(row.factor ?? 1)}）`,
-    );
-    const formulaBase = standardCalculation
-      ? `${props.labels.attack}（${formulaNumber(finiteNumber(data.attack))}）\n× ${props.labels.skillMultiplier}（${formulaNumber(finiteNumber(data.skillMultiplierPercent) / 100)}）`
-      : `${props.labels.baseDamage}（${formulaNumber(finiteNumber(data.baseDamage))}）`;
-    const formulaResult = useExpectation ? expectedDamage : actualValue;
-    let formulaLabel = useExpectation ? props.labels.expectedDamage : props.labels.actualDamage;
-    if (forced)
-      formulaLabel = data.hitCriticalOverride
-        ? props.labels.forcedDamage
-        : props.labels.forcedNonCriticalDamage;
-    const formulaTooltip =
-      typeof data.baseDamage === 'number'
-        ? [
-            formulaBase,
-            ...formulaFactors.map(factor => `× ${factor}`),
-            `≈ ${formulaLabel}（${num(formulaResult)}）`,
-          ].join('\n')
-        : undefined;
-    const attackDetail = projectAttackDetail(entry.data);
-    const attackModifiers = attributes('attacker', ['Atk']);
-    const attackSlotValues = Object.fromEntries(
-      ATTRIBUTE_MODIFIER_SLOTS.map(slot => {
-        const value = data[`attackDetailSlot:${slot}`];
-        return [slot, typeof value === 'number' && Number.isFinite(value) ? value : null];
-      }),
-    ) as Record<AttributeModifierSlot, number | null>;
-    const attackSlotSources = Object.fromEntries(
-      ATTRIBUTE_MODIFIER_SLOTS.map(slot => [
-        slot,
-        modifierRows(
-          attackModifiers.filter(item => item.kind === 'attribute' && item.slot === slot),
-        ),
-      ]),
-    ) as Record<AttributeModifierSlot, DetailRow[]>;
-    return {
-      formulaTooltip,
-      attackFormulaTooltip: attackDetail?.formula,
-      attributeSources: Object.fromEntries(
-        (attackDetail?.attributeContributions ?? []).map(row => [
-          row.key,
-          [
-            ...modifierRows(
-              attributes('attacker', [
-                row.key,
-                ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[row.key as OperatorAttribute],
-              ]),
-            ),
-          ],
-        ]),
-      ),
-      key: entry.sequence,
-      headlineLabel: formulaLabel,
-      headline: formulaResult,
-      isForced: forced,
-      expectedDamage,
-      criticalDamage,
-      nonCriticalDamage,
-      canCritical: data.canCritical !== false,
-      attackValue: num(data.attack),
-      criticalRateRaw: criticalRate,
-      criticalRateEffective,
-      criticalDamageIncrease,
-      criticalRateSources,
-      criticalDamageSources,
-      attackSources: modifierRows(attackModifiers),
-      attackSlotValues,
-      attackSlotSources,
-      otherAttackSlots: (
-        [
-          'baseAddition',
-          'baseMultiplier',
-          'baseFinalAddition',
-          'baseFinalMultiplier',
-          'addition',
-          'multiplier',
-          'finalAddition',
-          'finalMultiplier',
-        ] as const
-      ).filter(
-        slot =>
-          (attackSlotSources[slot].length > 0 ||
-            (attackSlotValues[slot] !== null &&
-              Math.abs(
-                attackSlotValues[slot] -
-                  (slot === 'baseFinalMultiplier' || slot === 'finalMultiplier' ? 1 : 0),
-              ) > 0.000_001)) &&
-          (attackDetail === null || (slot !== 'baseMultiplier' && slot !== 'baseFinalAddition')),
-      ),
-      attackDetail,
-      contextRows,
-      baseRows,
-      skillMultiplierSources,
-      multiplierRows,
-    };
-  }),
-);
-
-function onClose(): void {
-  damageIndex.value = 0;
-  openAttackDetails.value = new Set();
-  openCriticalDetails.value = new Set();
-  openSkillMultiplierDetails.value = new Set();
-  emit('close');
-}
 </script>
 
 <template>
@@ -1163,7 +88,7 @@ function onClose(): void {
       @close="onClose"
     >
       <slot name="status" />
-      <div v-if="damageDetails.length > 1" class="hit-detail-pager">
+      <div v-if="damageEntries.length > 1" class="hit-detail-pager">
         <EaButton
           size="sm"
           icon-only
@@ -1172,345 +97,335 @@ function onClose(): void {
           @click="damageIndex--"
           ><EaChevronIcon direction="left" :size="14"
         /></EaButton>
-        <span>{{ damageIndex + 1 }} / {{ damageDetails.length }}</span>
+        <span>{{ damageIndex + 1 }} / {{ damageEntries.length }}</span>
         <EaButton
           size="sm"
           icon-only
           :aria-label="labels.nextHit"
-          :disabled="damageIndex >= damageDetails.length - 1"
+          :disabled="damageIndex >= damageEntries.length - 1"
           @click="damageIndex++"
           ><EaChevronIcon :size="14"
         /></EaButton>
       </div>
-      <div v-if="damageDetails.length > 0" class="ea-detail-breakdown">
-        <template
-          v-for="detail in damageDetails.slice(damageIndex, damageIndex + 1)"
-          :key="detail.key"
-        >
-          <template v-if="detail.contextRows.length > 0">
-            <div class="section-label">{{ labels.context }}</div>
-            <table class="stat-table">
-              <tbody>
-                <tr v-for="row in detail.contextRows" :key="row.label">
-                  <td class="label-cell">{{ row.label }}</td>
-                  <td class="value-cell">{{ row.value }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </template>
+      <div v-if="detail" :key="detail.key" class="ea-detail-breakdown">
+        <template v-if="detail.contextRows.length > 0">
+          <div class="section-label">{{ labels.context }}</div>
+          <table class="stat-table">
+            <tbody>
+              <tr v-for="row in detail.contextRows" :key="row.label">
+                <td class="label-cell">{{ row.label }}</td>
+                <td class="value-cell">{{ row.value }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
 
-          <div class="section-label">{{ labels.result }}</div>
-          <div class="damage-result">
-            <div class="expected-damage">
-              <span class="damage-label"
-                >{{ detail.headlineLabel }}
+        <div class="section-label">{{ labels.result }}</div>
+        <div class="damage-result">
+          <div class="expected-damage">
+            <span class="damage-label"
+              >{{ detail.headlineLabel }}
+              <EaTooltip
+                v-if="detail.formulaTooltip"
+                :content="detail.formulaTooltip"
+                placement="top"
+                :show-after="80"
+                popper-class="hit-detail-source-tooltip"
+              >
+                <el-icon class="hint-icon" tabindex="0" :aria-label="labels.multipliers"
+                  ><Warning
+                /></el-icon>
+              </EaTooltip>
+            </span>
+            <span class="damage-result-value">
+              <span class="damage-value" :class="{ forced: detail.isForced }">{{
+                hitNumber(detail.headline)
+              }}</span>
+            </span>
+          </div>
+          <table class="stat-table">
+            <tbody>
+              <tr v-if="detail.canCritical" class="dim">
+                <td class="label-cell">{{ labels.criticalDamage }}</td>
+                <td class="value-cell">{{ hitNumber(detail.criticalDamage) }}</td>
+              </tr>
+              <tr v-if="randomMode === 'sampled'" class="dim">
+                <td class="label-cell">{{ labels.expectedDamage }}</td>
+                <td class="value-cell">{{ hitNumber(detail.expectedDamage) }}</td>
+              </tr>
+              <tr class="dim">
+                <td class="label-cell">{{ labels.nonCriticalDamage }}</td>
+                <td class="value-cell">{{ hitNumber(detail.nonCriticalDamage) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section-label">{{ labels.base }}</div>
+        <table class="stat-table">
+          <tbody>
+            <tr
+              class="expandable-row"
+              :class="{
+                'is-disabled': detail.attackDetail === null && !detail.hasAttackModifiers,
+              }"
+              @click="
+                detail.attackDetail !== null || detail.hasAttackModifiers
+                  ? toggle('attack', detail.key)
+                  : undefined
+              "
+            >
+              <td class="label-cell">
+                <el-icon
+                  v-if="detail.attackDetail !== null || detail.hasAttackModifiers"
+                  class="expand-icon"
+                  :class="{ 'is-open': expanded.attack.has(detail.key) }"
+                >
+                  <ArrowRight />
+                </el-icon>
+                {{ labels.attack }}
                 <EaTooltip
-                  v-if="detail.formulaTooltip"
-                  :content="detail.formulaTooltip"
+                  v-if="detail.attackFormulaTooltip"
+                  :content="detail.attackFormulaTooltip"
                   placement="top"
                   :show-after="80"
                   popper-class="hit-detail-source-tooltip"
                 >
-                  <el-icon class="hint-icon" tabindex="0" :aria-label="labels.multipliers"
+                  <el-icon class="hint-icon" tabindex="0" :aria-label="labels.attack" @click.stop
                     ><Warning
                   /></el-icon>
                 </EaTooltip>
-              </span>
-              <span class="damage-result-value">
-                <span class="damage-value" :class="{ forced: detail.isForced }">{{
-                  hitNumber(detail.headline)
-                }}</span>
-              </span>
-            </div>
-            <table class="stat-table">
-              <tbody>
-                <tr v-if="detail.canCritical" class="dim">
-                  <td class="label-cell">{{ labels.criticalDamage }}</td>
-                  <td class="value-cell">{{ hitNumber(detail.criticalDamage) }}</td>
+              </td>
+              <td class="value-cell">{{ detail.attackValue }}</td>
+            </tr>
+            <template v-if="expanded.attack.has(detail.key)">
+              <template v-if="detail.attackDetail !== null">
+                <tr class="sub-row">
+                  <td class="label-cell indent-1">{{ labels.basicTotal }}</td>
+                  <td class="value-cell">
+                    {{ componentNumber(detail.attackDetail.basicTotal) }}
+                  </td>
                 </tr>
-                <tr v-if="randomMode === 'sampled'" class="dim">
-                  <td class="label-cell">{{ labels.expectedDamage }}</td>
-                  <td class="value-cell">{{ hitNumber(detail.expectedDamage) }}</td>
+                <tr class="sub-row">
+                  <td class="label-cell indent-2">{{ labels.baseAttack }}</td>
+                  <td class="value-cell">
+                    {{ componentNumber(detail.attackDetail.baseAttackTotal) }}
+                  </td>
                 </tr>
-                <tr class="dim">
-                  <td class="label-cell">{{ labels.nonCriticalDamage }}</td>
-                  <td class="value-cell">{{ hitNumber(detail.nonCriticalDamage) }}</td>
+                <tr class="sub-row dim">
+                  <td class="label-cell indent-3">{{ labels.operatorAttack }}</td>
+                  <td class="value-cell">
+                    {{ componentNumber(detail.attackDetail.operatorBaseAttack) }}
+                  </td>
                 </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="section-label">{{ labels.base }}</div>
-          <table class="stat-table">
-            <tbody>
+                <tr class="sub-row dim">
+                  <td class="label-cell indent-3">{{ labels.weaponAttack }}</td>
+                  <td class="value-cell">
+                    {{ componentNumber(detail.attackDetail.weaponBaseAttack) }}
+                  </td>
+                </tr>
+                <tr class="sub-row">
+                  <td class="label-cell indent-2">{{ labels.attackBonus }}</td>
+                  <td class="value-cell">{{ signedNumber(detail.attackDetail.attackBonus) }}</td>
+                </tr>
+                <tr class="sub-row dim">
+                  <td class="label-cell indent-3">{{ labels.flatAttack }}</td>
+                  <td class="value-cell">{{ signedNumber(detail.attackDetail.flatAttack) }}</td>
+                </tr>
+                <tr
+                  v-for="(source, index) in detail.attackSlotSources.baseFinalAddition"
+                  :key="`flat-${index}`"
+                  class="sub-row dim"
+                >
+                  <td class="label-cell indent-4">{{ labels.fromSource(source.label) }}</td>
+                  <td class="value-cell">{{ source.value }}</td>
+                </tr>
+                <tr class="sub-row dim">
+                  <td class="label-cell indent-3">{{ labels.percentageAttack }}</td>
+                  <td class="value-cell">{{ pct(detail.attackDetail.attackPercent) }}</td>
+                </tr>
+                <tr
+                  v-for="(source, index) in detail.attackSlotSources.baseMultiplier"
+                  :key="`percent-${index}`"
+                  class="sub-row dim"
+                >
+                  <td class="label-cell indent-4">{{ labels.fromSource(source.label) }}</td>
+                  <td class="value-cell">{{ source.value }}</td>
+                </tr>
+                <tr class="sub-row">
+                  <td class="label-cell indent-1">{{ labels.attributeBonus }}</td>
+                  <td class="value-cell">
+                    {{ signedPercent(detail.attackDetail.attributeBonus) }}
+                  </td>
+                </tr>
+                <template
+                  v-for="attribute in detail.attackDetail.attributeContributions"
+                  :key="attribute.key"
+                >
+                  <tr
+                    class="sub-row dim"
+                    :class="{ 'is-main': attribute.isMain, 'is-sub': attribute.isSecondary }"
+                  >
+                    <td class="label-cell indent-2">
+                      {{ labels.fromSource(labels.attributeLabel(attribute.key)) }}
+                    </td>
+                    <td class="value-cell">{{ signedPercent(attribute.contribution) }}</td>
+                  </tr>
+                  <tr
+                    v-for="(source, index) in detail.attributeSources[attribute.key]"
+                    :key="index"
+                    class="sub-row dim"
+                  >
+                    <td class="label-cell indent-3">{{ labels.fromSource(source.label) }}</td>
+                    <td class="value-cell">{{ source.value }}</td>
+                  </tr>
+                </template>
+              </template>
+              <template v-for="slot in detail.otherAttackSlots" :key="slot">
+                <tr class="sub-row dim">
+                  <td class="label-cell indent-1">{{ labels.attackSlot(slot) }}</td>
+                  <td class="value-cell">
+                    {{ attackSlotValue(slot, detail.attackSlotValues[slot]) }}
+                  </td>
+                </tr>
+                <tr
+                  v-for="(source, index) in detail.attackSlotSources[slot]"
+                  :key="index"
+                  class="sub-row dim"
+                >
+                  <td class="label-cell indent-2">{{ labels.fromSource(source.label) }}</td>
+                  <td class="value-cell">{{ source.value }}</td>
+                </tr>
+              </template>
+            </template>
+            <template v-for="row in detail.baseRows" :key="row.label">
               <tr
-                class="expandable-row"
                 :class="{
-                  'is-disabled': detail.attackDetail === null && detail.attackSources.length === 0,
+                  bold: row.kind === 'baseDamage',
+                  'expandable-row':
+                    row.kind === 'skillMultiplier' && detail.skillMultiplierSources.length > 0,
                 }"
                 @click="
-                  detail.attackDetail !== null || detail.attackSources.length > 0
-                    ? toggleAttackDetail(detail.key)
+                  row.kind === 'skillMultiplier' && detail.skillMultiplierSources.length > 0
+                    ? toggle('multiplier', detail.key)
                     : undefined
                 "
               >
                 <td class="label-cell">
                   <el-icon
-                    v-if="detail.attackDetail !== null || detail.attackSources.length > 0"
+                    v-if="
+                      row.kind === 'skillMultiplier' && detail.skillMultiplierSources.length > 0
+                    "
                     class="expand-icon"
-                    :class="{ 'is-open': openAttackDetails.has(detail.key) }"
+                    :class="{ 'is-open': expanded.multiplier.has(detail.key) }"
+                    ><ArrowRight
+                  /></el-icon>
+                  {{ row.label }}
+                </td>
+                <td class="value-cell">{{ row.value }}</td>
+              </tr>
+              <template
+                v-if="row.kind === 'skillMultiplier' && expanded.multiplier.has(detail.key)"
+              >
+                <tr
+                  v-for="(source, index) in detail.skillMultiplierSources"
+                  :key="index"
+                  class="sub-row dim"
+                >
+                  <td class="label-cell indent-2 skill-source-label">
+                    {{ source.label }}
+                    <span v-if="source.detail" class="mult-detail">{{ source.detail }}</span>
+                  </td>
+                  <td class="value-cell">{{ source.value }}</td>
+                </tr>
+              </template>
+            </template>
+          </tbody>
+        </table>
+
+        <div class="section-label">{{ labels.multipliers }}</div>
+        <table class="stat-table">
+          <tbody>
+            <template v-for="row in detail.multiplierRows" :key="row.label">
+              <tr
+                :class="{ 'expandable-row': row.expandsCriticalDetails }"
+                @click="row.expandsCriticalDetails && toggle('critical', detail.key)"
+              >
+                <td class="label-cell">
+                  <el-icon
+                    v-if="row.expandsCriticalDetails"
+                    class="expand-icon"
+                    :class="{ 'is-open': expanded.critical.has(detail.key) }"
                   >
                     <ArrowRight />
                   </el-icon>
-                  {{ labels.attack }}
+                  {{ row.label }}
                   <EaTooltip
-                    v-if="detail.attackFormulaTooltip"
-                    :content="detail.attackFormulaTooltip"
+                    v-if="row.tooltip"
+                    :content="row.tooltip"
                     placement="top"
                     :show-after="80"
                     popper-class="hit-detail-source-tooltip"
                   >
-                    <el-icon class="hint-icon" tabindex="0" :aria-label="labels.attack" @click.stop
-                      ><Warning
-                    /></el-icon>
+                    <span class="hint-icon" aria-hidden="true">ⓘ</span>
                   </EaTooltip>
+                  <span v-if="row.detail" class="mult-detail">{{ row.detail }}</span>
                 </td>
-                <td class="value-cell">{{ detail.attackValue }}</td>
+                <td class="value-cell mult-value">{{ row.value }}</td>
               </tr>
-              <template v-if="openAttackDetails.has(detail.key)">
-                <template v-if="detail.attackDetail !== null">
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ labels.basicTotal }}</td>
-                    <td class="value-cell">
-                      {{ componentNumber(detail.attackDetail.basicTotal) }}
-                    </td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-2">{{ labels.baseAttack }}</td>
-                    <td class="value-cell">
-                      {{ componentNumber(detail.attackDetail.baseAttackTotal) }}
-                    </td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ labels.operatorAttack }}</td>
-                    <td class="value-cell">
-                      {{ componentNumber(detail.attackDetail.operatorBaseAttack) }}
-                    </td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ labels.weaponAttack }}</td>
-                    <td class="value-cell">
-                      {{ componentNumber(detail.attackDetail.weaponBaseAttack) }}
-                    </td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-2">{{ labels.attackBonus }}</td>
-                    <td class="value-cell">{{ signedNumber(detail.attackDetail.attackBonus) }}</td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ labels.flatAttack }}</td>
-                    <td class="value-cell">{{ signedNumber(detail.attackDetail.flatAttack) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in detail.attackSlotSources.baseFinalAddition"
-                    :key="`flat-${index}`"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-4">{{ labels.fromSource(source.label) }}</td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ labels.percentageAttack }}</td>
-                    <td class="value-cell">{{ pct(detail.attackDetail.attackPercent) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in detail.attackSlotSources.baseMultiplier"
-                    :key="`percent-${index}`"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-4">{{ labels.fromSource(source.label) }}</td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ labels.attributeBonus }}</td>
-                    <td class="value-cell">
-                      {{ signedPercent(detail.attackDetail.attributeBonus) }}
-                    </td>
-                  </tr>
-                  <template
-                    v-for="attribute in detail.attackDetail.attributeContributions"
-                    :key="attribute.key"
-                  >
-                    <tr
-                      class="sub-row dim"
-                      :class="{ 'is-main': attribute.isMain, 'is-sub': attribute.isSecondary }"
-                    >
-                      <td class="label-cell indent-2">
-                        {{ labels.fromSource(labels.attributeLabel(attribute.key)) }}
-                      </td>
-                      <td class="value-cell">{{ signedPercent(attribute.contribution) }}</td>
-                    </tr>
-                    <tr
-                      v-for="(source, index) in detail.attributeSources[attribute.key]"
-                      :key="index"
-                      class="sub-row dim"
-                    >
-                      <td class="label-cell indent-3">{{ labels.fromSource(source.label) }}</td>
-                      <td class="value-cell">{{ source.value }}</td>
-                    </tr>
-                  </template>
-                </template>
-                <template v-for="slot in detail.otherAttackSlots" :key="slot">
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-1">{{ labels.attackSlot(slot) }}</td>
-                    <td class="value-cell">
-                      {{ attackSlotValue(slot, detail.attackSlotValues[slot]) }}
-                    </td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in detail.attackSlotSources[slot]"
-                    :key="index"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-2">{{ labels.fromSource(source.label) }}</td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                </template>
-              </template>
-              <template v-for="row in detail.baseRows" :key="row.label">
-                <tr
-                  :class="{
-                    bold: row.label === labels.baseDamage,
-                    'expandable-row':
-                      row.label === labels.skillMultiplier &&
-                      detail.skillMultiplierSources.length > 0,
-                  }"
-                  @click="
-                    row.label === labels.skillMultiplier && detail.skillMultiplierSources.length > 0
-                      ? toggleSkillMultiplierDetail(detail.key)
-                      : undefined
-                  "
-                >
-                  <td class="label-cell">
-                    <el-icon
-                      v-if="
-                        row.label === labels.skillMultiplier &&
-                        detail.skillMultiplierSources.length > 0
-                      "
-                      class="expand-icon"
-                      :class="{ 'is-open': openSkillMultiplierDetails.has(detail.key) }"
-                      ><ArrowRight
-                    /></el-icon>
-                    {{ row.label }}
-                  </td>
-                  <td class="value-cell">{{ row.value }}</td>
+              <template v-if="row.expandsCriticalDetails && expanded.critical.has(detail.key)">
+                <tr class="sub-row">
+                  <td class="label-cell indent-1">{{ labels.criticalRateStat }}</td>
+                  <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
                 </tr>
-                <template
-                  v-if="
-                    row.label === labels.skillMultiplier &&
-                    openSkillMultiplierDetails.has(detail.key)
-                  "
-                >
-                  <tr
-                    v-for="(source, index) in detail.skillMultiplierSources"
-                    :key="index"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-2 skill-source-label">
-                      {{ source.label }}
-                      <span v-if="source.detail" class="mult-detail">{{ source.detail }}</span>
-                    </td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                </template>
-              </template>
-            </tbody>
-          </table>
-
-          <div class="section-label">{{ labels.multipliers }}</div>
-          <table class="stat-table">
-            <tbody>
-              <template v-for="row in detail.multiplierRows" :key="row.label">
-                <tr
-                  :class="{ 'expandable-row': row.expandsCriticalDetails }"
-                  @click="row.expandsCriticalDetails && toggleCriticalDetail(detail.key)"
-                >
-                  <td class="label-cell">
-                    <el-icon
-                      v-if="row.expandsCriticalDetails"
-                      class="expand-icon"
-                      :class="{ 'is-open': openCriticalDetails.has(detail.key) }"
-                    >
-                      <ArrowRight />
-                    </el-icon>
-                    {{ row.label }}
-                    <EaTooltip
-                      v-if="row.tooltip"
-                      :content="row.tooltip"
-                      placement="top"
-                      :show-after="80"
-                      popper-class="hit-detail-source-tooltip"
-                    >
-                      <span class="hint-icon" aria-hidden="true">ⓘ</span>
-                    </EaTooltip>
-                    <span v-if="row.detail" class="mult-detail">{{ row.detail }}</span>
-                  </td>
-                  <td class="value-cell mult-value">{{ row.value }}</td>
+                <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
+                  <td class="label-cell indent-2">{{ labels.rawCriticalRate }}</td>
+                  <td class="value-cell">{{ pct(detail.criticalRateRaw) }}</td>
                 </tr>
-                <template v-if="row.expandsCriticalDetails && openCriticalDetails.has(detail.key)">
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ labels.criticalRateStat }}</td>
-                    <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
-                  </tr>
-                  <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
-                    <td class="label-cell indent-2">{{ labels.rawCriticalRate }}</td>
-                    <td class="value-cell">{{ pct(detail.criticalRateRaw) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in detail.criticalRateSources"
-                    :key="`critical-rate-${index}`"
-                    class="sub-row dim"
+                <tr
+                  v-for="(source, index) in detail.criticalRateSources"
+                  :key="`critical-rate-${index}`"
+                  class="sub-row dim"
+                >
+                  <td
+                    class="label-cell"
+                    :class="
+                      detail.canCritical && detail.criticalRateRaw > 1 ? 'indent-3' : 'indent-2'
+                    "
                   >
-                    <td
-                      class="label-cell"
-                      :class="
-                        detail.canCritical && detail.criticalRateRaw > 1 ? 'indent-3' : 'indent-2'
-                      "
-                    >
-                      {{ source.label }}
-                    </td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                  <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
-                    <td class="label-cell indent-2">{{ labels.criticalRateCap }}</td>
-                    <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ labels.criticalDamageStat }}</td>
-                    <td class="value-cell">{{ pct(detail.criticalDamageIncrease) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in detail.criticalDamageSources"
-                    :key="`critical-damage-${index}`"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-2">{{ source.label }}</td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                </template>
+                    {{ source.label }}
+                  </td>
+                  <td class="value-cell">{{ source.value }}</td>
+                </tr>
+                <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
+                  <td class="label-cell indent-2">{{ labels.criticalRateCap }}</td>
+                  <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
+                </tr>
+                <tr class="sub-row">
+                  <td class="label-cell indent-1">{{ labels.criticalDamageStat }}</td>
+                  <td class="value-cell">{{ pct(detail.criticalDamageIncrease) }}</td>
+                </tr>
+                <tr
+                  v-for="(source, index) in detail.criticalDamageSources"
+                  :key="`critical-damage-${index}`"
+                  class="sub-row dim"
+                >
+                  <td class="label-cell indent-2">{{ source.label }}</td>
+                  <td class="value-cell">{{ source.value }}</td>
+                </tr>
               </template>
-            </tbody>
-          </table>
-          <CombatObjectOriginGraph
-            :object-name="objectName"
-            kind="damage"
-            :action-presentation="actionPresentation"
-            :object-icon="objectIcon"
-            :origins="origins"
-            :sequence="detail.key"
-            :operator-label="operatorLabel"
-          />
-        </template>
+            </template>
+          </tbody>
+        </table>
+        <CombatObjectOriginGraph
+          :object-name="objectName"
+          kind="damage"
+          :action-presentation="actionPresentation"
+          :object-icon="objectIcon"
+          :origins="origins"
+          :sequence="detail.key"
+          :operator-label="operatorLabel"
+        />
       </div>
       <div v-else class="hit-detail-empty">—</div>
 

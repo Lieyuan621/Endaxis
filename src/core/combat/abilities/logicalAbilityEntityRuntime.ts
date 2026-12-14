@@ -18,7 +18,8 @@ import {
 } from '../../game-data/logicalAbilityEntity';
 import { ActionBlackboard, type ActionBlackboardValue } from '../actions/actionBlackboard';
 import type { BuffApplicationHandle } from '../buffs/combatBuffs';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import { BuffChildren } from '../buffs/buffChildren';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 import { createTimedMarkerState, type TimedMarkerSnapshot } from '../state/environmentState';
 import type { ActionValueCalculation, CombatSkillCastInfo } from '../state/foundationState';
 import type {
@@ -34,7 +35,7 @@ import type { GameplayTag } from '../tags/gameplayTags';
 import { COMBAT_FRAME_INTERVAL } from '../time/combatClock';
 import { AbilityEntityInstanceIdAllocator } from './abilityEntityInstanceIdAllocator';
 import { EntitySkillHostGroup } from './callbackSkillHost';
-import { sameRuntimeTarget } from './runtimeTargetContext';
+import { includesRuntimeTarget, sameRuntimeTarget } from './runtimeTargetContext';
 import {
   advanceAbilityEntityLifetime,
   advanceAbilityEntityRelease,
@@ -48,6 +49,7 @@ export interface LogicalAbilityEntitySpawnRequest {
     readonly onlyHitByNormalAttack?: boolean;
     readonly halfBlockAngle?: number;
     readonly canBeDirectlyBuffed: boolean;
+    readonly asIndividualInExcludeTargetProcessor?: boolean;
     readonly damageTransferType: 'sharedDamage';
     readonly useMainBodyPoise?: boolean;
     readonly mainBody: RuntimeTargetRef;
@@ -89,24 +91,31 @@ export interface LogicalAbilityEntityChildRuntime {
   finish(): void;
 }
 
-export interface LogicalAbilityEntitySnapshot {
-  readonly skillCastInfo?: CombatSkillCastInfo | null;
-  readonly instanceId: number;
-  readonly abilityEntityId: string;
+/** 控制器的当前值。子技能在实际施放时才读取目标，不能锁定创建时的那一批。 */
+export type AbilityEntityController = Readonly<
+  Pick<LogicalAbilityEntityState, 'source' | 'target' | 'targets' | 'allowMultiInputTarget'>
+>;
+
+type AbilityEntityView = Readonly<
+  AbilityEntityController &
+    Pick<
+      LogicalAbilityEntityState,
+      | 'instanceId'
+      | 'abilityEntityId'
+      | 'ownerId'
+      | 'skillCastInfo'
+      | 'sourceSkillCastId'
+      | 'remainingDurationSeconds'
+      | 'elapsedDurationSeconds'
+      | 'dieWhenSourceDies'
+      | 'deathBoundTarget'
+      | 'isAlive'
+    >
+>;
+
+export interface LogicalAbilityEntitySnapshot extends AbilityEntityView {
   readonly bornTags: readonly GameplayTag[];
-  readonly ownerId: string;
-  readonly source: RuntimeTargetRef;
-  readonly sourceSkillCastId?: number;
-  readonly target?: RuntimeTargetRef;
-  readonly targets?: readonly RuntimeTargetRef[];
-  readonly allowMultiInputTarget?: boolean;
   readonly childSkillId?: string;
-  readonly remainingDurationSeconds: number | null;
-  readonly elapsedDurationSeconds: number;
-  readonly dieWhenSourceDies: boolean;
-  readonly deathBoundTarget?: RuntimeTargetRef;
-  /** FinishOwner 后到控制器回收 Tick 前实例仍在目录中，但已不存活。 */
-  readonly isAlive: boolean;
   readonly blackboard: Readonly<Record<string, ActionBlackboardValue>>;
 }
 
@@ -137,7 +146,9 @@ interface LogicalAbilityEntityInstance {
   readonly blackboard: ActionBlackboard;
   readonly timedMarkers: TimedMarkerContainer;
   readonly childRuntimes: LogicalAbilityEntityChildRuntime[];
-  readonly childBuffs: BuffApplicationHandle[];
+  childBuffs?: BuffChildren;
+  /** 结束通知可同步触发同一宿主的清理。只在当前调用栈内有效。 */
+  finishing: boolean;
   readonly resetCallbacks: Map<number, () => void>;
 }
 
@@ -185,7 +196,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       if (this.#instances.has(instanceId)) {
         throw new Error(`duplicate restored AbilityEntity instance id '${instanceId}'`);
       }
-      this.#instances.set(instanceId, this.#bindRestoredInstance(state));
+      this.#instances.set(instanceId, this.#bindInstance(state));
     }
   }
 
@@ -201,15 +212,15 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
     ) => LogicalAbilityEntityChildRuntime;
     readonly resolveChildBuff?: (
       reference: LogicalAbilityEntityState['childBuffs'][number],
-    ) => BuffApplicationHandle;
+    ) => BuffApplicationHandle | undefined;
   }): void {
     const prepared: Array<{
       readonly instance: LogicalAbilityEntityInstance;
       readonly childRuntimes: LogicalAbilityEntityChildRuntime[];
-      readonly childBuffs: BuffApplicationHandle[];
+      readonly bindChildren?: () => BuffChildren;
     }> = [];
     for (const instance of this.#instances.values()) {
-      if (instance.childRuntimes.length > 0 || instance.childBuffs.length > 0) {
+      if (instance.childRuntimes.length > 0 || instance.childBuffs) {
         throw new Error(`AbilityEntity '${instance.state.instanceId}' relations are already bound`);
       }
       const entity = { kind: 'abilityEntity' as const, instanceId: instance.state.instanceId };
@@ -226,14 +237,14 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       const childRuntimes = instance.state.childSkills.map(state =>
         options.createChildRuntime!(entity, instance.blackboard, state),
       );
-      const childBuffs = instance.state.childBuffs.map(reference =>
-        options.resolveChildBuff!(reference),
-      );
-      prepared.push({ instance, childRuntimes, childBuffs });
+      const bindChildren = instance.state.childBuffs.length
+        ? BuffChildren.prepareRestore(instance.state.childBuffs, options.resolveChildBuff!)
+        : undefined;
+      prepared.push({ instance, childRuntimes, bindChildren });
     }
-    for (const { instance, childRuntimes, childBuffs } of prepared) {
+    for (const { instance, childRuntimes, bindChildren } of prepared) {
       instance.childRuntimes.push(...childRuntimes);
-      instance.childBuffs.push(...childBuffs);
+      instance.childBuffs = bindChildren?.();
     }
   }
 
@@ -292,7 +303,8 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
     if (request.ownerId.length === 0) throw new Error('AbilityEntity owner id must not be empty');
     if (maxStackingCount !== undefined) {
       const matching = [...this.#instances.values()].filter(
-        instance => instance.state.abilityEntityId === request.abilityEntityId,
+        instance =>
+          !instance.finishing && instance.state.abilityEntityId === request.abilityEntityId,
       );
       while (matching.length >= maxStackingCount) {
         this.finish(
@@ -326,12 +338,8 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
     });
     if (request.blackboardValueCalculations !== undefined)
       blackboard.assign(undefined, undefined, request.blackboardValueCalculations);
-    let instance!: LogicalAbilityEntityInstance;
-    const timedMarkers = createTimedMarkerState();
-    instance = {
-      ...(soulVitals === undefined ? {} : { soulVitals }),
-      identity: Object.freeze({ instanceId, abilityEntityId: request.abilityEntityId }),
-      state: {
+    const instance = this.#bindInstance(
+      {
         ...(request.soul === undefined
           ? {}
           : {
@@ -340,6 +348,8 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
                 onlyHitByNormalAttack: request.soul.onlyHitByNormalAttack ?? false,
                 halfBlockAngle: request.soul.halfBlockAngle ?? 0,
                 canBeDirectlyBuffed: request.soul.canBeDirectlyBuffed,
+                asIndividualInExcludeTargetProcessor:
+                  request.soul.asIndividualInExcludeTargetProcessor ?? false,
                 damageTransferType: request.soul.damageTransferType,
                 useMainBodyPoise: request.soul.useMainBodyPoise ?? false,
                 mainBody: soulMainBody!,
@@ -358,7 +368,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         buffs: null,
         resetCallbackIds: [],
         nextResetCallbackId: 0,
-        timedMarkers,
+        timedMarkers: createTimedMarkerState(),
         ...(request.skillCastInfo === undefined ? {} : { skillCastInfo: request.skillCastInfo }),
         instanceId,
         abilityEntityId: request.abilityEntityId,
@@ -386,25 +396,8 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         pendingReleaseElapsedSeconds: 0,
       },
       blackboard,
-      timedMarkers: new TimedMarkerContainer(
-        logicalAbilityEntityRuntimeId(instanceId),
-        {
-          get time() {
-            return instance.state.elapsedDurationSeconds;
-          },
-        },
-        {
-          created: marker => this.#hooks.timedMarkerCreated?.(marker),
-          finished: (marker, reason) => this.#hooks.timedMarkerFinished?.(marker, reason),
-        },
-        timedMarkers,
-        this.#timedMarkerClocks,
-      ),
-      childRuntimes: [],
-      skillHosts: new EntitySkillHostGroup(),
-      childBuffs: [],
-      resetCallbacks: new Map(),
-    };
+      soulVitals,
+    );
     this.#instances.set(instance.state.instanceId, instance);
     this.runtimeState.instances.set(instance.state.instanceId, instance.state);
     if (soulMainBody !== undefined) {
@@ -413,12 +406,12 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         instanceId,
       });
     }
-    this.#bindSoulHealth(instance);
-    const snapshot = this.#snapshot(instance);
-    this.#hooks.spawned?.(snapshot, request.producedBy);
-    const target = { kind: 'abilityEntity' as const, instanceId: instance.state.instanceId };
+    const target = { kind: 'abilityEntity' as const, instanceId };
     try {
+      this.#hooks.spawned?.(this.#snapshot(instance), request.producedBy);
+      if (!this.isActive(target)) return target;
       request.initialize?.(target, instance.blackboard);
+      if (!this.isActive(target)) return target;
       if (request.createChildRuntime !== undefined) {
         this.startChildSkill(
           target,
@@ -426,7 +419,10 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
           request.createChildRuntime,
         );
       } else if (instance.state.definition.childSkill !== undefined) {
-        this.#hooks.childSkillRequested?.(snapshot, instance.state.definition.childSkill.skillId);
+        this.#hooks.childSkillRequested?.(
+          this.#snapshot(instance),
+          instance.state.definition.childSkill.skillId,
+        );
       }
     } catch (error) {
       try {
@@ -452,7 +448,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
     ) => LogicalAbilityEntityChildRuntime,
   ): void {
     this.#hooks.childSkillRequested?.(this.#snapshot(this.#requireInstance(entity)), skillId);
-    this.ensureChildSkill(entity, skillId, createRuntime).start();
+    if (this.isActive(entity)) this.ensureChildSkill(entity, skillId, createRuntime).start();
   }
 
   /** 仅登记子技能宿主；延迟施法和恢复不得借登记执行 Start。 */
@@ -481,8 +477,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
   /** 原生 asChildBuff：子 Buff 的寿命归当前能力实体所有。 */
   addChildBuff(entity: RuntimeTargetRef, child: BuffApplicationHandle): void {
     const instance = this.#requireInstance(entity);
-    instance.state.childBuffs.push(child.reference);
-    instance.childBuffs.push(child);
+    (instance.childBuffs ??= new BuffChildren(instance.state.childBuffs)).attach(child);
   }
 
   /** 零空间范围查找：返回全部活动实例，不应用距离、半径或形状裁剪。 */
@@ -510,6 +505,13 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       result.push({ kind: 'abilityEntity', instanceId: instance.state.instanceId });
     }
     return result;
+  }
+
+  /** 同步查询只读实例，不为读取身份、目标或时长复制黑板。 */
+  read(
+    target: RuntimeTargetRef,
+  ): AbilityEntityView & Pick<LogicalAbilityEntityState, 'definition' | 'definitionProgramId'> {
+    return this.#requireInstance(target).state;
   }
 
   snapshot(target: RuntimeTargetRef): LogicalAbilityEntitySnapshot {
@@ -544,7 +546,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
   }
 
   isMarkedDead(target: RuntimeTargetRef): boolean {
-    return this.runtimeState.deadSources.some(dead => sameRuntimeTarget(dead, target));
+    return includesRuntimeTarget(this.runtimeState.deadSources, target);
   }
 
   /** SetAbilityEntityDuration.Assign 限制到出生周期；不改变独立的实体局部时钟。 */
@@ -560,6 +562,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
 
   finish(entity: RuntimeTargetRef, reason: LogicalAbilityEntityFinishReason = 'explicit'): void {
     const instance = this.#requireInstance(entity);
+    if (instance.finishing) return;
     const resetCallbacks = instance.state.resetCallbackIds.map(id => {
       const callback = instance.resetCallbacks.get(id);
       if (callback === undefined) {
@@ -567,16 +570,18 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       }
       return callback;
     });
-    for (const runtime of instance.childRuntimes) runtime.finish();
-    // 实时读取长度，保留清理回调追加子 Buff 时同轮继续结束的行为。
-    for (let index = 0; index < instance.state.childBuffs.length; index++) {
-      instance.childBuffs[index]!.finish('other', null);
+    instance.finishing = true;
+    try {
+      for (const runtime of instance.childRuntimes) runtime.finish();
+      instance.childBuffs?.finish();
+      instance.timedMarkers.finishAll();
+      // Soul.OnRelease 无条件清空主体槽；不是按存活实例回退到另一只灵体。
+      if (instance.state.soul !== undefined)
+        this.runtimeState.soulParts.delete(runtimeTargetEntityId(instance.state.soul.mainBody)!);
+      this.#hooks.finished?.(this.#snapshot(instance), reason);
+    } finally {
+      instance.finishing = false;
     }
-    instance.timedMarkers.finishAll();
-    // Soul.OnRelease 无条件清空主体槽；不是按存活实例回退到另一只灵体。
-    if (instance.state.soul !== undefined)
-      this.runtimeState.soulParts.delete(runtimeTargetEntityId(instance.state.soul.mainBody)!);
-    this.#hooks.finished?.(this.#snapshot(instance), reason);
     this.#instances.delete(instance.state.instanceId);
     this.runtimeState.instances.delete(instance.state.instanceId);
     try {
@@ -644,7 +649,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
   }
 
   notifyEntityDied(source: RuntimeTargetRef): number {
-    if (!this.runtimeState.deadSources.some(dead => sameRuntimeTarget(dead, source))) {
+    if (!includesRuntimeTarget(this.runtimeState.deadSources, source)) {
       this.runtimeState.deadSources.push(source);
     }
     const targets = [...this.#instances.values()]
@@ -674,6 +679,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
   }
 
   advanceFrame(): void {
+    if (!this.#instances.size) return;
     for (const instance of [...this.#instances.values()]) {
       // 前一个宿主的Buff/技能回调可能已释放此实例；快照不延长宿主生命期。
       if (!this.#instances.has(instance.state.instanceId)) continue;
@@ -689,9 +695,10 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         continue;
       }
       const delta = this.#resolveDeltaSeconds(instance.identity);
-      if (
-        advanceAbilityEntityLifetime(instance.state, delta, () => instance.timedMarkers.sweep())
-      ) {
+      const expired = advanceAbilityEntityLifetime(instance.state, delta, instance.timedMarkers);
+      if (!this.#instances.has(instance.state.instanceId) || instance.state.pendingRelease)
+        continue;
+      if (expired) {
         this.finish(
           { kind: 'abilityEntity', instanceId: instance.state.instanceId },
           'durationExpired',
@@ -702,7 +709,12 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       if (!this.#instances.has(instance.state.instanceId) || instance.state.pendingRelease)
         continue;
       if (instance.skillHosts.hasSkills) instance.skillHosts.advance(delta);
-      else for (const runtime of instance.childRuntimes) runtime.advance(delta);
+      else
+        for (const runtime of instance.childRuntimes) {
+          runtime.advance(delta);
+          if (!this.#instances.has(instance.state.instanceId) || instance.state.pendingRelease)
+            break;
+        }
       if (this.#instances.has(instance.state.instanceId) && !instance.state.pendingRelease)
         this.#hooks.recycleBuffs?.(instance.identity);
     }
@@ -771,7 +783,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         (blocking.length === 1 ? blocking[0]! : group[0]!);
       removed.push(...group.filter(target => !sameRuntimeTarget(target, selected)));
     }
-    return targets.filter(target => !removed.some(item => sameRuntimeTarget(item, target)));
+    return targets.filter(target => !includesRuntimeTarget(removed, target));
   }
 
   /** ChannelingAction.OnTick 对非独立部位使用主体记录次数，但不替换子动作输入。 */
@@ -788,6 +800,15 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         ? this.#instances.get(target.instanceId)?.state.soul
         : undefined;
     return soul?.canBeDirectlyBuffed === false ? soul.mainBody : target;
+  }
+
+  /** ExcludeTarget 只替换比较用的身份，保留最终选中的部位句柄。 */
+  exclusionTarget(target: RuntimeTargetRef): RuntimeTargetRef {
+    if (target.kind !== 'abilityEntity') return target;
+    const soul = this.#instances.get(target.instanceId)?.state.soul;
+    return soul && !soul.canBeDirectlyBuffed && !soul.asIndividualInExcludeTargetProcessor
+      ? soul.mainBody
+      : target;
   }
 
   /** OwnerSoulFinder 读取主体当前关联；停用但尚未释放的灵体仍保留身份。 */
@@ -842,13 +863,14 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
     return instance;
   }
 
-  #bindRestoredInstance(state: LogicalAbilityEntityState): LogicalAbilityEntityInstance {
-    const blackboard = ActionBlackboard.bindRuntimeState(state.blackboard);
-    let instance!: LogicalAbilityEntityInstance;
-    instance = {
-      ...(state.soul === undefined
-        ? {}
-        : { soulVitals: CombatVitals.bindRuntimeState(state.soul.vitals) }),
+  #bindInstance(
+    state: LogicalAbilityEntityState,
+    blackboard = ActionBlackboard.bindRuntimeState(state.blackboard),
+    soulVitals = state.soul && CombatVitals.bindRuntimeState(state.soul.vitals),
+  ): LogicalAbilityEntityInstance {
+    const instance: LogicalAbilityEntityInstance = {
+      finishing: false,
+      soulVitals,
       identity: Object.freeze({
         instanceId: state.instanceId,
         abilityEntityId: state.abilityEntityId,
@@ -859,7 +881,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
         logicalAbilityEntityRuntimeId(state.instanceId),
         {
           get time() {
-            return instance.state.elapsedDurationSeconds;
+            return state.elapsedDurationSeconds;
           },
         },
         {
@@ -871,7 +893,6 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       ),
       childRuntimes: [],
       skillHosts: new EntitySkillHostGroup(),
-      childBuffs: [],
       resetCallbacks: new Map(),
     };
     this.#bindSoulHealth(instance);

@@ -2,6 +2,7 @@ import {
   nativeActionName,
   requireArray,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireInteger,
   requireNonEmptyString,
@@ -14,14 +15,6 @@ import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 import { parsePhysicsCastActionSource, type PhysicsCastActionSource } from './physicsCastAction.ts';
 import { DELAY_TRIGGER_INPUT_KEY } from './buffActions.ts';
-
-const ACTION_META_FIELDS = [
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
-];
 
 export interface NativeActionMetadataSource {
   readonly nativeType: string;
@@ -300,7 +293,7 @@ function parseNativeActionNodeSource<TLeaf>(
   } else if (nativeName === 'DoOnceAction' || nativeName === 'ExecuteDelayTriggerBuffActions') {
     const delayed = nativeName === 'ExecuteDelayTriggerBuffActions';
     const field = delayed ? 'actions' : 'sequenceActionData';
-    requireExactFields(action, new Set([...ACTION_META_FIELDS, field]), path);
+    requireActionRecord(action, [field], path);
     body = {
       kind: 'once',
       action: parseNativeSequenceSource(
@@ -314,7 +307,7 @@ function parseNativeActionNodeSource<TLeaf>(
   } else if (nativeName === 'IfElseAction') {
     body = parseIfElseBody(action, path, inheritedBlackboard, parseLeaf);
   } else if (nativeName === 'OrConditionAction') {
-    requireExactFields(action, new Set([...ACTION_META_FIELDS, 'conditionList']), path);
+    requireActionRecord(action, ['conditionList'], path);
     body = {
       kind: 'anyCondition',
       conditions: requireArray(action.conditionList, `${path}.conditionList`).map((value, index) =>
@@ -345,11 +338,7 @@ function parseNativeActionNodeSource<TLeaf>(
   } else if (nativeName === 'TickIntervalAction') {
     body = parseTickIntervalBody(action, path, inheritedBlackboard, parseLeaf);
   } else if (nativeName === 'ExecuteIntervalAction') {
-    requireExactFields(
-      action,
-      new Set([...ACTION_META_FIELDS, 'executeEachFrame', 'executeInterval', 'actionOnExecuting']),
-      path,
-    );
+    requireActionRecord(action, ['executeEachFrame', 'executeInterval', 'actionOnExecuting'], path);
     const interval = parseStrictBlackboardScalar(
       action.executeInterval,
       `${path}.executeInterval`,
@@ -375,7 +364,7 @@ function parseNativeActionNodeSource<TLeaf>(
   } else if (nativeName === 'TogglableAction') {
     body = parseTogglableBody(action, path, inheritedBlackboard, parseLeaf);
   } else if (nativeName === 'NotNextCheckAction') {
-    requireExactFields(action, new Set(ACTION_META_FIELDS), path);
+    requireActionRecord(action, [], path);
     body = { kind: 'negateNextResult' };
   } else {
     body = { kind: 'leaf', value: parseLeaf(value, path) };
@@ -389,7 +378,7 @@ function parseTogglableBody<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'condition', 'action']), path);
+  requireActionRecord(action, ['condition', 'action'], path);
   return {
     kind: 'togglable',
     condition: parseNativeSequenceSource(
@@ -413,17 +402,16 @@ function parseTickIntervalV2Body<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'tickMode',
       'tickInterval',
       'fixedTickCount',
       'totalTickCount',
       'totalDuration',
       'actionOnTick',
-    ]),
+    ],
     path,
   );
   const rawMode = requireNonEmptyString(action.tickMode, `${path}.tickMode`);
@@ -483,15 +471,9 @@ function parseIfElseBody<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
-      'conditionAction',
-      'succeedActions',
-      'failActions',
-      'alwaysNext',
-    ]),
+    ['conditionAction', 'succeedActions', 'failActions', 'alwaysNext'],
     path,
   );
   return {
@@ -524,11 +506,7 @@ function parseSwitchBody<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(
-    action,
-    new Set([...ACTION_META_FIELDS, 'choice', 'options', 'alwaysNext']),
-    path,
-  );
+  requireActionRecord(action, ['choice', 'options', 'alwaysNext'], path);
   return {
     kind: 'switch',
     choice: parseScalarSource(action.choice, `${path}.choice`, inheritedBlackboard),
@@ -556,7 +534,7 @@ function parseForEachBody<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(action, new Set([...ACTION_META_FIELDS, 'target', 'action']), path);
+  requireActionRecord(action, ['target', 'action'], path);
   return {
     kind: 'forEach',
     target: parseTargetReferenceSource(action.target, `${path}.target`),
@@ -576,17 +554,16 @@ function parseChannelingBody<TLeaf>(
   parseLeaf: NativeLeafParser<TLeaf>,
   catchUpMissedTicks: boolean,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'targetSettings',
       'executeEachFrame',
       'triggerInterval',
       'maxCountPerTarget',
       'targetTriggerInterval',
       'actionOnTick',
-    ]),
+    ],
     path,
   );
   return {
@@ -615,11 +592,7 @@ function parseTimelineJumpBody<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(
-    action,
-    new Set([...ACTION_META_FIELDS, 'conditionAction', 'destFrame']),
-    path,
-  );
+  requireActionRecord(action, ['conditionAction', 'destFrame'], path);
   return {
     kind: 'timelineJump',
     destinationFrame: requireInteger(action.destFrame, `${path}.destFrame`),
@@ -638,16 +611,15 @@ function parseTickIntervalBody<TLeaf>(
   inheritedBlackboard: BlackboardLevelValues,
   parseLeaf: NativeLeafParser<TLeaf>,
 ): NativeActionBodySource<TLeaf> {
-  requireExactFields(
+  requireActionRecord(
     action,
-    new Set([
-      ...ACTION_META_FIELDS,
+    [
       'executeEachFrame',
       'tickInterval',
       'tickIntervalBlackboardKey',
       'useTickIntervalBlackboardKey',
       'actionOnTick',
-    ]),
+    ],
     path,
   );
   const useIntervalBlackboardKey = requireBoolean(

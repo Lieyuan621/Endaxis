@@ -1,10 +1,12 @@
-import type { CompiledCondition, CompiledTargetQuery } from '../../compiler/compiledGraphData.ts';
+import type { OperationStepData } from '../state/actionState';
+import { requireOperationState } from '../actions/operationStepData';
+import type { OperationFor } from '../../compiler/combatProgram';
+import type { CompiledTargetQuery } from '../../compiler/compiledGraphData.ts';
 
 /**
  * 执行技能步骤中的普通时间膨胀动作，并按动作生命周期清理实例。
  * 曲线存储方式不决定作用范围；目标解析由整场战斗的装配根提供。
  */
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import type {
   AbilityEntityTargetQuery,
   TimeDilationEntityTarget,
@@ -12,17 +14,12 @@ import type {
 } from '../../game-data/operatorDefinition';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import { resolveTimeScaleCurve } from './timeScaleCurve';
 import type { TimeDilationRuntime } from './timeDilationRuntime';
-import { createTimeDilationActionState, type TimeDilationActionState } from '../state/actionState';
-import { CombatOperationPrograms } from '../actions/combatOperationPrograms';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import {
   firstRuntimeEntityTarget,
   runtimeTargetEntityId,
 } from '../../game-data/logicalAbilityEntity';
-
-type RuntimeOperation = ResolvedCombatOperationStep;
 
 export interface TimeDilationOperationDependencies {
   readonly queryTargets?: CombatOperationExecutor['queryTargets'];
@@ -32,41 +29,21 @@ export interface TimeDilationOperationDependencies {
   readonly resolveContextAbilityEntityId?: (instanceId: number) => string | null;
   readonly sourceId: string;
   readonly sourceActionId: string;
-  readonly delegate: CombatOperationExecutor;
 }
 
-export class TimeDilationOperationExecutor implements CombatOperationExecutor {
-  readonly runtimeState: ReturnType<typeof createTimeDilationActionState>;
-  readonly programs: CombatOperationPrograms;
+export class TimeDilationOperationExecutor {
+  constructor(readonly dependencies: TimeDilationOperationDependencies) {}
 
-  constructor(
-    readonly dependencies: TimeDilationOperationDependencies,
-    restored?: {
-      readonly state: ReturnType<typeof createTimeDilationActionState>;
-      readonly programs: CombatOperationPrograms;
-    },
-  ) {
-    this.runtimeState = restored?.state ?? createTimeDilationActionState();
-    this.programs = restored?.programs ?? new CombatOperationPrograms();
-  }
-
-  /** 过渡期的程序节点绑定；动作关系本身存入可复制状态。 */
-  #slot(step: RuntimeOperation): number {
-    return this.programs.slot(step);
-  }
-
-  execute(step: RuntimeOperation, context?: CombatOperationContext): boolean {
-    if (
-      step.kind !== 'startTimeDilation' &&
-      step.kind !== 'startUltimateTimeDilation' &&
-      step.kind !== 'setIgnoreGlobalTimeScale'
-    ) {
-      return context === undefined
-        ? this.dependencies.delegate.execute(step)
-        : this.dependencies.delegate.execute(step, context);
-    }
+  execute(
+    step: OperationFor<'timeDilation'>,
+    context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): boolean {
     if (context === undefined) throw new Error(`${step.kind} requires an operation context`);
     if (step.kind === 'setIgnoreGlobalTimeScale') {
+      const state = step.parameters.revertOnEnd
+        ? requireOperationState(data, step.kind)
+        : undefined;
       const entityIds =
         step.parameters.targets === undefined
           ? this.#resolveAbilityEntityTargetIds(step.parameters.abilityEntityTargets ?? [], context)
@@ -74,8 +51,7 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
       for (const entityId of entityIds) {
         this.dependencies.runtime.setIgnoreGlobalTimeScale(entityId, step.parameters.ignore);
       }
-      if (step.parameters.revertOnEnd)
-        this.runtimeState.ignoredEntityIds.set(this.#slot(step), entityIds);
+      if (state) state.entityIds = entityIds;
       return true;
     }
     const source = {
@@ -90,6 +66,7 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
         : { sourceCastId: context.skillCastInfo.originCastId }),
     };
     if (step.kind === 'startUltimateTimeDilation') {
+      const state = requireOperationState(data, step.kind);
       const id = this.dependencies.runtime.startUltimate(
         step.parameters.priority,
         resolveActionValueOperand(step.parameters.targetScale, context.blackboard),
@@ -106,7 +83,7 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
         ],
         source,
       );
-      this.runtimeState.instanceIds.set(this.#slot(step), [id]);
+      state.instanceIds = [id];
       return true;
     }
     const parameters = step.parameters;
@@ -130,7 +107,7 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
         parameters.durationSeconds,
         context.blackboard,
       );
-      const curve = resolveTimeScaleCurve(parameters.curve, this.dependencies.runtime);
+      const curve = this.dependencies.runtime.resolveCurve(parameters.curve);
       for (const entityId of entityIds)
         this.dependencies.runtime.startEntity({
           entityId,
@@ -142,11 +119,12 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
         });
       return true;
     }
+    const state = parameters.finishByAction ? requireOperationState(data, step.kind) : undefined;
     const durationSeconds = resolveActionValueOperand(
       parameters.durationSeconds,
       context.blackboard,
     );
-    const curve = resolveTimeScaleCurve(parameters.curve, this.dependencies.runtime);
+    const curve = this.dependencies.runtime.resolveCurve(parameters.curve);
     const ids =
       parameters.scope === 'global'
         ? [
@@ -201,13 +179,7 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
                 : { ignoreSlotCheck: parameters.ignoreSlotCheck }),
             }),
           );
-    if (parameters.finishByAction) {
-      const slot = this.#slot(step);
-      this.runtimeState.instanceIds.set(slot, [
-        ...(this.runtimeState.instanceIds.get(slot) ?? []),
-        ...ids,
-      ]);
-    }
+    if (state) state.instanceIds.push(...ids);
     return true;
   }
 
@@ -277,29 +249,28 @@ export class TimeDilationOperationExecutor implements CombatOperationExecutor {
     return result;
   }
 
-  end(step: RuntimeOperation, context?: CombatOperationContext): void {
+  end(
+    step: OperationFor<'timeDilation'>,
+    _context?: CombatOperationContext,
+    data?: OperationStepData,
+  ): void {
     if (step.kind === 'setIgnoreGlobalTimeScale') {
-      revertTimeDilationIgnoreAction(
-        this.runtimeState,
-        this.#slot(step),
-        step.parameters.ignore,
-        (entityId, ignore) => this.dependencies.runtime.setIgnoreGlobalTimeScale(entityId, ignore),
-      );
+      if (!step.parameters.revertOnEnd) return;
+      const state = requireOperationState(data, step.kind);
+      // 原生按本次设置的反值恢复。
+      for (const entityId of state.entityIds)
+        this.dependencies.runtime.setIgnoreGlobalTimeScale(entityId, !step.parameters.ignore);
+      state.entityIds = [];
       return;
     }
-    if (step.kind === 'startTimeDilation' || step.kind === 'startUltimateTimeDilation') {
-      finishTimeDilationAction(this.runtimeState, this.#slot(step), id =>
-        this.dependencies.runtime.stop(id),
-      );
+    if (
+      step.kind === 'startTimeDilation' &&
+      (step.parameters.scope === 'hitStop' || !step.parameters.finishByAction)
+    )
       return;
-    }
-    this.dependencies.delegate.end?.(step, context);
-  }
-
-  evaluate(condition: CompiledCondition, context?: CombatOperationContext): boolean {
-    return context === undefined
-      ? this.dependencies.delegate.evaluate(condition)
-      : this.dependencies.delegate.evaluate(condition, context);
+    const { instanceIds } = requireOperationState(data, step.kind);
+    for (const id of instanceIds) this.dependencies.runtime.stop(id);
+    instanceIds.length = 0;
   }
 }
 
@@ -319,27 +290,4 @@ function resolveSingleTargetId(
     throw new Error(`time-dilation entity target '${target}' must resolve to exactly one entity`);
   }
   return ids[0]!;
-}
-
-/** 动作结束时清理它登记的膨胀和忽略设置；实际运行时操作由当前分支提供。 */
-
-/** 保留注册顺序，全部停止成功后才删除动作关系。 */
-export function finishTimeDilationAction(
-  state: TimeDilationActionState,
-  slot: number,
-  stop: (instanceId: number) => void,
-): void {
-  for (const id of state.instanceIds.get(slot) ?? []) stop(id);
-  state.instanceIds.delete(slot);
-}
-
-/** 按原动作设置的反值恢复；不把它改成引用计数或推断此前状态。 */
-export function revertTimeDilationIgnoreAction(
-  state: TimeDilationActionState,
-  slot: number,
-  ignore: boolean,
-  setIgnore: (entityId: string, ignore: boolean) => void,
-): void {
-  for (const entityId of state.ignoredEntityIds.get(slot) ?? []) setIgnore(entityId, !ignore);
-  state.ignoredEntityIds.delete(slot);
 }

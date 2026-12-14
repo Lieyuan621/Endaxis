@@ -2,7 +2,7 @@
 import type { CombatClock } from '../time/combatClock';
 import type { CombatReceiptCollector } from '../receipt/combatReceipt';
 import type { PlayerSkillInput, SkillType } from '../../game-data/operatorDefinition';
-import type { FrameRuntime } from '../runtime/combatSimulation';
+import type { FrameRuntime } from '../runtime/combatFramePipeline';
 
 type ControlSwitchInput = {
   kind: 'manual' | 'automatic' | 'skill' | 'recorded';

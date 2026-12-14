@@ -1,32 +1,34 @@
+import { createOperationData } from './operationStepData';
 import { inheritCombatOperationContext } from './inheritCombatOperationContext';
-import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
-import type { CompiledCondition } from '../../compiler/compiledGraphData';
-import { conditionInputExpression } from '../../compiler/compiledGraphData';
+import {
+  type CompiledCondition,
+  type CompiledTargetQuery,
+  type CompiledValueInput,
+  type CompiledGraphStepForKind,
+  conditionInputExpression,
+} from '../../compiler/compiledGraphData';
 import type { RuntimeTargetGroup, RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { singleTargetList, runtimeTargetFromEntityId } from '../../game-data/logicalAbilityEntity';
 import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';
 import type {
-  BoneAttachState,
-  ActionBuffReferencesState,
   ActionRegistrationState,
-  ActionEntityTagsState,
+  ActionGraphExecutionState,
   ActionSequenceState,
-  ActionStepData,
+  TimelineRuntimeState,
+  ActionGraphNodeData,
   GraphLeafStepData,
   OperationStepData,
 } from '../state/actionState';
 import { createActionSequenceHostState } from '../state/actionState';
 import type { ProjectileCallbackState } from '../state/instanceState';
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
-import type { ExecutionTracePhase } from './actionExecutionTrace';
+import type { BuffReference } from '../state/foundationState';
 import { CombatActionEventListener } from './combatActionEventListener';
 
-/**
- * 把编译后的同步动作序列绑定到操作执行器和动作黑板。
- * 技能、Buff 等状态所有者应各自持有实例，避免共享 once 作用域或运行时黑板。
- */
 import type {
   CompiledTimelineAction,
+  ResolvedCombatStepForKind,
+  ResolvedCombatStepParameters,
   ResolvedActionSequence,
   ResolvedCombatOperationStep,
   ResolvedCombatStep,
@@ -39,42 +41,25 @@ import type {
 import type { AbilityEntityTargetRef } from '../../game-data/logicalAbilityEntity';
 import { ProjectileCallbackRuntime } from '../abilities/projectileCallbackRuntime';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
-import { DamageCalculationSnapshots } from '../damage/damageCalculationSnapshots';
 import type { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import type { ActionGraphExecutionState, TimelineRuntimeState } from '../state/actionState';
 import {
-  bindTimelineProgram,
   type TimelineActionLifecycleSink,
-  type TimelineActionProcessor,
+  TimelineActionProcessor,
 } from '../timeline/timelineActionProcessor';
 import { ActionBlackboard, resolveActionValueOperand } from './actionBlackboard';
 import { resolveProjectileSchedule } from '../abilities/resolveProjectileSchedule';
-import type { CombatActionExecution } from './actionGraphExecution';
 import { ActionGraphExecution, type ActionGraphExecutionHost } from './actionGraphExecution';
-import { CombatStep, type CombatExecutionContext } from './combatStep';
-
-/** 步骤自身没有可变数据；它调用的操作执行器仍须由所属宿主恢复。 */
-abstract class StatelessCombatStep extends CombatStep {
-  override get executionData(): OperationStepData {
-    return { kind: 'stateless' as const };
-  }
-  override bindExecutionData(data: ActionStepData | null): void {
-    if (data?.kind !== 'stateless') throw new Error('expected stateless step data');
-  }
-}
+import { CombatStep, type ActionResetReason } from './combatStep';
 
 export interface CombatActionSequenceRuntimeHooks {
   readonly stepReached?: (step: ResolvedCombatStep | ResolvedCombatOperationStep) => void;
   readonly conditionEvaluated?: (condition: CompiledCondition, passed: boolean) => void;
 }
 
-class OperationStep extends StatelessCombatStep {
-  #attachment: BoneAttachState | null = null;
-  #registrationState: ActionRegistrationState | null = null;
-  #buffReferencesState: ActionBuffReferencesState | null = null;
-  #entityTagsState: ActionEntityTagsState | null = null;
+class OperationStep extends CombatStep {
+  #data: OperationStepData;
 
   constructor(
     readonly step: ResolvedCombatOperationStep,
@@ -82,147 +67,16 @@ class OperationStep extends StatelessCombatStep {
     readonly operationContext: CombatOperationContext,
   ) {
     super();
-    if (step.kind === 'addEntityTags') this.#entityTagsState = { references: [] };
-    if (step.kind === 'boneAttach') this.#attachment = { targetId: null };
-    if (
-      step.kind === 'changePlayerActionMode' ||
-      step.kind === 'overrideBasicAttackMapping' ||
-      step.kind === 'overrideMultiDashLimit' ||
-      step.kind === 'disableNormalSkill' ||
-      step.kind === 'limitMovementGait' ||
-      step.kind === 'skillAffix' ||
-      step.kind === 'startTyphoeaArchery' ||
-      (step.kind === 'changeSkillSlot' && step.parameters.lifetime !== undefined)
-    )
-      this.#registrationState = { registrationIds: [] };
-    if (step.kind === 'applyBuff' && step.parameters.finishByAction === true)
-      this.#buffReferencesState = { active: false, references: [] };
-    if (step.kind === 'inheritBuffById')
-      this.#buffReferencesState = { active: false, references: [] };
-    if (step.kind === 'holdBuffsById')
-      this.#buffReferencesState = { active: false, references: [] };
+    this.#data = createOperationData(step);
   }
 
   override get executionData(): OperationStepData {
-    if (this.#entityTagsState) return { kind: 'entityTags', entityTags: this.#entityTagsState };
-    if (this.#attachment) return { kind: 'boneAttach', attachment: this.#attachment };
-
-    if (this.#registrationState !== null) {
-      return {
-        kind: this.#registrationKind(),
-        activation: this.#registrationState,
-      };
-    }
-    if (this.#buffReferencesState !== null) {
-      return {
-        kind: this.#buffReferencesKind(),
-        buffs: this.#buffReferencesState,
-      };
-    }
-    return super.executionData;
+    return this.#data;
   }
 
-  override bindExecutionData(data: ActionStepData | null): void {
-    if (this.#entityTagsState) {
-      if (data?.kind !== 'entityTags') throw new Error('expected entity tag action data');
-      this.#entityTagsState = data.entityTags;
-      return;
-    }
-    if (this.#attachment) {
-      if (data?.kind !== 'boneAttach') throw new Error('expected bone attachment data');
-      this.#attachment = data.attachment;
-      return;
-    }
-
-    if (this.step.kind === 'dealDamage' && this.step.parameters.takeAttackSnapshot === true) {
-      const snapshots = this.operationContext.damageCalculationSnapshots;
-      if (snapshots === undefined) {
-        throw new Error('restored attack snapshot requires a stateful action host');
-      }
-      snapshots.bindProgramStep(this.step);
-    }
-    if (this.#registrationState !== null) {
-      const expected = this.#registrationKind();
-      if (data?.kind !== expected) throw new Error('expected matching action registration data');
-      this.#registrationState = data.activation;
-      return;
-    }
-    if (this.#buffReferencesState !== null) {
-      const expected = this.#buffReferencesKind();
-      if (data?.kind !== expected) throw new Error('expected matching action Buff data');
-      this.#buffReferencesState = data.buffs;
-      return;
-    }
-    super.bindExecutionData(data);
-  }
-
-  #withState<T>(operation: () => T): T {
-    if (
-      this.#registrationState === null &&
-      this.#buffReferencesState === null &&
-      this.#entityTagsState === null &&
-      this.#attachment === null
-    )
-      return operation();
-    const context = this.operationContext;
-    const previousAttachment = context.boneAttachState;
-    if (this.#attachment) context.boneAttachState = this.#attachment;
-    const previous = context.actionRegistrationState;
-    const previousBuffs = context.actionBuffReferencesState;
-    const previousTags = context.actionEntityTagsState;
-    if (this.#entityTagsState) context.actionEntityTagsState = this.#entityTagsState;
-    if (this.#registrationState !== null) context.actionRegistrationState = this.#registrationState;
-    if (this.#buffReferencesState !== null)
-      context.actionBuffReferencesState = this.#buffReferencesState;
-    try {
-      return operation();
-    } finally {
-      if (previousTags === undefined) delete context.actionEntityTagsState;
-      else context.actionEntityTagsState = previousTags;
-      if (previousAttachment === undefined) delete context.boneAttachState;
-      else context.boneAttachState = previousAttachment;
-      if (previous === undefined) delete context.actionRegistrationState;
-      else context.actionRegistrationState = previous;
-      if (previousBuffs === undefined) delete context.actionBuffReferencesState;
-      else context.actionBuffReferencesState = previousBuffs;
-    }
-  }
-
-  #registrationKind():
-    | 'playerActionMode'
-    | 'basicAttackMapping'
-    | 'multiDashLimit'
-    | 'skillSlotReplacement'
-    | 'normalSkillRestriction'
-    | 'movementGait'
-    | 'skillAffix'
-    | 'typhoeaArchery' {
-    switch (this.step.kind) {
-      case 'changePlayerActionMode':
-        return 'playerActionMode';
-      case 'overrideBasicAttackMapping':
-        return 'basicAttackMapping';
-      case 'overrideMultiDashLimit':
-        return 'multiDashLimit';
-      case 'changeSkillSlot':
-        return 'skillSlotReplacement';
-      case 'disableNormalSkill':
-        return 'normalSkillRestriction';
-      case 'limitMovementGait':
-        return 'movementGait';
-      case 'skillAffix':
-        return 'skillAffix';
-      case 'startTyphoeaArchery':
-        return 'typhoeaArchery';
-      default:
-        throw new Error('operation does not own a registration');
-    }
-  }
-
-  #buffReferencesKind(): 'actionDurationBuffs' | 'inheritedBuff' | 'buffHold' {
-    if (this.step.kind === 'inheritBuffById') return 'inheritedBuff';
-    if (this.step.kind === 'holdBuffsById') return 'buffHold';
-    return 'actionDurationBuffs';
+  override bindExecutionData(data: ActionGraphNodeData): void {
+    if (data.kind !== this.#data.kind) throw new Error(`expected ${this.#data.kind} step data`);
+    this.#data = data;
   }
 
   execute(): void {
@@ -231,25 +85,22 @@ class OperationStep extends StatelessCombatStep {
 
   override tryExecute(): boolean {
     this.runtime.hooks.stepReached?.(this.step);
-    return this.#withState(() => this.runtime.operations.execute(this.step, this.operationContext));
+    return this.runtime.operations.execute(this.step, this.operationContext, this.#data);
   }
 
   override end(): void {
-    this.#withState(() => this.runtime.operations.end?.(this.step, this.operationContext));
+    this.runtime.operations.end?.(this.step, this.operationContext, this.#data);
   }
 
   override reset(): void {
-    // OverrideRawAttributeAction.OnReset 与 OnEnd 都释放句柄；外层执行器不必支持 prepare。
-    if (this.step.kind === 'overrideRawAttributes') this.end();
-    this.#withState(() => this.runtime.operations.prepare?.(this.step, this.operationContext));
+    this.runtime.operations.prepare?.(this.step, this.operationContext, this.#data);
   }
 }
 
 /** SetHpFloor持有句柄；回调即时结束，父End仅回收句柄，Reset重置同一子程序。 */
 class HealthFloorStep extends CombatStep {
   readonly operation: OperationStep;
-  #data: Extract<GraphLeafStepData, { kind: 'healthFloor' }> = { kind: 'healthFloor', body: null };
-  #body: CombatActionExecution | undefined;
+  #body: ActionGraphExecution | undefined;
   constructor(
     readonly step: ResolvedCombatStepForKind<'setHealthFloor'>,
     readonly runtime: CombatActionSequenceRuntime,
@@ -259,14 +110,15 @@ class HealthFloorStep extends CombatStep {
     this.operation = new OperationStep(step, runtime, context);
   }
   override get executionData() {
-    return this.#data;
+    const data = this.operation.executionData;
+    if (data.kind !== 'setHealthFloor') throw new Error('expected health floor callback state');
+    return data;
   }
-  override bindExecutionData(data: ActionStepData | null): void {
-    if (data?.kind !== 'healthFloor') throw new Error('expected health floor callback state');
-    this.#data = data;
-    if (data.body !== null) this.#getBody();
+  override bindExecutionData(data: ActionGraphNodeData): void {
+    this.operation.bindExecutionData(data);
+    if (this.executionData.body !== null) this.#getBody();
   }
-  #getBody(): CombatActionExecution | undefined {
+  #getBody(): ActionGraphExecution | undefined {
     if (!this.step.afterSet) return undefined;
     if (!this.#body) {
       this.#body = this.runtime.createSequence(
@@ -277,26 +129,26 @@ class HealthFloorStep extends CombatStep {
           eventSkillCastInfo: undefined,
           modifierContext: undefined,
         },
-        this.#data.body ?? undefined,
+        this.executionData.body ?? undefined,
       );
-      this.#data.body = this.#body.runtimeState;
+      this.executionData.body = this.#body.runtimeState;
     }
     return this.#body;
   }
-  execute(context: CombatExecutionContext): void {
-    this.tryExecute(context);
+  execute(): void {
+    this.tryExecute();
   }
-  override tryExecute(context: CombatExecutionContext): boolean {
+  override tryExecute(): boolean {
     this.operation.tryExecute();
-    this.#getBody()?.executeInstant(context);
+    this.#getBody()?.executeInstant();
     return true;
   }
   override end(): void {
     this.operation.end();
   }
-  override reset(context: CombatExecutionContext): void {
+  override reset(reason?: ActionResetReason): void {
     this.operation.reset();
-    this.#getBody()?.reset(context);
+    this.#getBody()?.reset(reason);
   }
 }
 
@@ -318,8 +170,8 @@ class ContinuousTargetQueryStep extends CombatStep {
   override get executionData() {
     return this.#data;
   }
-  override bindExecutionData(data: ActionStepData | null): void {
-    if (data?.kind !== 'continuousTargetQuery')
+  override bindExecutionData(data: ActionGraphNodeData): void {
+    if (data.kind !== 'continuousTargetQuery')
       throw new Error('expected continuous target query state');
     this.#data = data;
   }
@@ -356,7 +208,7 @@ class ContinuousTargetQueryStep extends CombatStep {
   }
 }
 
-class ProjectileLaunchStep extends StatelessCombatStep {
+class ProjectileLaunchStep extends CombatStep {
   constructor(
     readonly step: ResolvedCombatStepForKind<'launchProjectile'>,
     readonly runtime: CombatActionSequenceRuntime,
@@ -435,7 +287,6 @@ class ProjectileLaunchStep extends StatelessCombatStep {
         throw new Error('projectile callback requires a skill host and definition operator');
       const context: CombatOperationContext = {
         blackboard: blackboard.detachedSnapshot(),
-        damageCalculationSnapshots: new DamageCalculationSnapshots(),
         targetContext: new RuntimeTargetContext(),
         skillCastInfo:
           parent.skillCastInfo === undefined
@@ -475,7 +326,7 @@ class ProjectileLaunchStep extends StatelessCombatStep {
       projectileId: this.step.parameters.projectileId,
       faction: this.step.parameters.faction,
       schedule: resolveProjectileSchedule(this.step.parameters.schedule, input =>
-        typeof input === 'number' ? input : resolveActionValueOperand(input, parent.blackboard),
+        resolveActionValueOperand(input, parent.blackboard),
       ),
       entityBlackboard: blackboard.runtimeState.entity!,
       onlyHitTargets,
@@ -506,15 +357,15 @@ class ProjectileLaunchStep extends StatelessCombatStep {
   }
 }
 
-class SkillOperableBoundaryStep extends StatelessCombatStep {
+class SkillOperableBoundaryStep extends CombatStep {
   #activation: ActionRegistrationState = { registrationIds: [] };
 
-  override get executionData(): OperationStepData {
+  override get executionData(): GraphLeafStepData {
     return { kind: 'allowedNextSkills', activation: this.#activation };
   }
 
-  override bindExecutionData(data: ActionStepData | null): void {
-    if (data?.kind !== 'allowedNextSkills')
+  override bindExecutionData(data: ActionGraphNodeData): void {
+    if (data.kind !== 'allowedNextSkills')
       throw new Error('expected allowed-next-skill registration');
     this.#activation = data.activation;
   }
@@ -542,7 +393,7 @@ class SkillOperableBoundaryStep extends StatelessCombatStep {
   }
 }
 
-class MarkCurrentSkillInputStep extends StatelessCombatStep {
+class MarkCurrentSkillInputStep extends CombatStep {
   constructor(
     readonly step: ResolvedCombatStepForKind<
       'markCurrentSkillCanDash' | 'markCurrentSkillCanInterrupt'
@@ -561,14 +412,9 @@ class MarkCurrentSkillInputStep extends StatelessCombatStep {
   }
 }
 
+/** 绑定动作执行器与黑板，技能及 Buff 实例分别持有自己的调用状态。 */
 export class CombatActionSequenceRuntime {
-  readonly #sequenceHostState: ReturnType<typeof createActionSequenceHostState>;
-
-  /** 宿主下动作共用的黑板作用域。 */
-  get sequenceHostState(): ReturnType<typeof createActionSequenceHostState> {
-    return this.#sequenceHostState;
-  }
-  // 相同子技能 ID/静态路径在不同投射物中不能复用同一块 direct/entity 板。
+  readonly #host: SequenceGraphHost;
 
   constructor(
     readonly operations: CombatOperationExecutor,
@@ -576,9 +422,9 @@ export class CombatActionSequenceRuntime {
     readonly hooks: CombatActionSequenceRuntimeHooks = {},
     readonly semanticEvents?: CombatSemanticEventRuntime,
     readonly ownerOperatorId?: string,
-    sequenceHostState = createActionSequenceHostState(),
+    readonly sequenceHostState = createActionSequenceHostState(),
   ) {
-    this.#sequenceHostState = sequenceHostState;
+    this.#host = new SequenceGraphHost(this, context);
   }
 
   /** 图入口直接绑定现有操作执行器；不经过序列树或展开器。 */
@@ -593,200 +439,228 @@ export class CombatActionSequenceRuntime {
       program,
       entry,
       invocation,
-      this.#graphHost(operationContext),
+      this.#host.forContext(operationContext),
       state,
     );
-  }
-
-  #graphHost(operationContext: CombatOperationContext): ActionGraphExecutionHost {
-    const trace = this.operations.executionTrace;
-    return {
-      frame: this.operations.frame,
-      channelingCountTarget: this.operations.channelingCountTarget,
-      get inputTarget() {
-        return operationContext.actionInputTargets?.[0];
-      },
-      selectTargets: (selection, input) => {
-        if (selection.kind === 'context')
-          return operationContext.targetContext?.getOptional(selection.key) ?? [];
-        if (selection.kind === 'inputTarget') return input === null ? [] : [input];
-        if (selection.kind !== 'owner' && selection.kind !== 'source') {
-          if (!this.operations.queryTargets) throw new Error('channeling requires a target query');
-          return this.operations.queryTargets(selection, operationContext);
-        }
-        const id =
-          selection.kind === 'owner'
-            ? operationContext.actionOwnerId
-            : operationContext.actionSourceId;
-        return id === undefined ? [] : [runtimeTargetFromEntityId(id)];
-      },
-      executionPolicy: this.#sequenceHostState.executionPolicy,
-      requestTimelineJump: operationContext.requestTimelineJump,
-      ...(trace === undefined
-        ? {}
-        : {
-            trace: <T>(
-              program: CompiledActionGraph,
-              nodeId: string,
-              invocation: string,
-              phase: ExecutionTracePhase,
-              execute: () => T,
-            ) =>
-              trace.recorder.run(
-                operationContext,
-                trace.frame(),
-                program,
-                nodeId,
-                invocation,
-                phase,
-                trace.receiptCount,
-                execute,
-                this,
-              ),
-          }),
-      listener: (responses, state, create) =>
-        new CombatActionEventListener(
-          responses,
-          state,
-          this.operations,
-          operationContext,
-          this.semanticEvents,
-          operationContext.actionOwnerId ?? this.ownerOperatorId,
-          (reference, context, index, saved) =>
-            create(reference, index, this.#graphHost(context), saved),
-        ),
-      observeOwnerTags: changed => {
-        if (!this.operations.ownerTagQuery) throw new Error('owner tag query is not configured');
-        return this.operations.ownerTagQuery(operationContext).observe(changed);
-      },
-      ownerTagsMatch: parameters => {
-        if (!this.operations.ownerTagQuery) throw new Error('owner tag query is not configured');
-        return this.operations.ownerTagQuery(operationContext).matches(parameters);
-      },
-      withTarget: (target, asInput) =>
-        this.#graphHost(
-          inheritCombatOperationContext(operationContext, {
-            currentTarget: target,
-            ...(asInput ? { actionInputTargets: singleTargetList(target) } : {}),
-          }),
-        ),
-      withSavedInput: target =>
-        this.#graphHost(
-          inheritCombatOperationContext(operationContext, {
-            actionInputTargets: singleTargetList(target ?? undefined),
-            currentTarget: target ?? undefined,
-            event: undefined,
-            eventSkillCastInfo: undefined,
-          }),
-        ),
-      comboQte: {
-        register: (early, active) => {
-          const windows = this.operations.comboWindows;
-          const owner = operationContext.actionSourceId ?? this.ownerOperatorId;
-          if (!windows || owner === undefined)
-            throw new Error('QTE requires a character source and combo runtime');
-          return windows.registerRingQte(
-            owner,
-            Math.fround(early) * COMBAT_FRAMES_PER_SECOND,
-            Math.fround(active) * COMBAT_FRAMES_PER_SECOND,
-          );
-        },
-        bind: (registration, triggered) => {
-          if (!this.operations.comboWindows) throw new Error('QTE runtime is not configured');
-          this.operations.comboWindows.bindRingQte(registration, triggered);
-        },
-        end: registration => this.operations.comboWindows?.unregisterRingQte(registration),
-      },
-      aura: parameters => {
-        const operations = this.operations.aura;
-        if (!operations) throw new Error('Aura Buff operations are not configured');
-        return {
-          activeChanged: (active: boolean) =>
-            operations.activeChanged?.(parameters, operationContext, active),
-          targets: opening => operations.targets(parameters, operationContext, opening),
-          apply: target => operations.apply(parameters, target, operationContext),
-          finish: references => operations.finish(references),
-        };
-      },
-      targets: parameters => this.resolveLoopTargets(parameters, operationContext),
-      bindOperation: action => this.#createLeafStep(action, operationContext),
-      canExecute: () => operationContext.canExecuteAction?.() !== false,
-      ...(trace === undefined
-        ? {}
-        : {
-            observeCondition: (input: CompiledCondition, passed: boolean) =>
-              trace.recorder.observe('condition', conditionInputExpression(input), passed),
-          }),
-      evaluate: input => {
-        const condition = conditionInputExpression(input);
-        const passed = this.operations.evaluate(condition, operationContext);
-        this.hooks.conditionEvaluated?.(condition, passed);
-        return passed;
-      },
-      value: operand => {
-        const value = resolveActionValueOperand(operand, operationContext.blackboard);
-        trace?.recorder.observe('value', operand, value);
-        return value;
-      },
-    };
   }
 
   createSequence(
     sequence: ResolvedActionSequence,
     operationContext: CombatOperationContext = this.context,
     state?: ActionSequenceState,
-  ): CombatActionExecution {
+  ): ActionGraphExecution {
     const invocation =
-      state?.invocation ?? `call:${this.#sequenceHostState.nextGraphInvocationId++}`;
+      state?.invocation ?? `call:${this.sequenceHostState.nextGraphInvocationId++}`;
     return new ActionGraphExecution(
       sequence.graph,
       sequence.entry,
       invocation,
-      this.#graphHost(operationContext),
+      this.#host.forContext(operationContext),
       state,
       sequence.callSite,
     );
   }
 
-  resolveLoopTargets(
-    parameters: ResolvedCombatStepForKind<'forEachContextTarget'>['parameters'],
-    context: CombatOperationContext,
-  ): RuntimeTargetGroup {
-    const direct = resolveDirectActionTargets(parameters.targets, context, this.ownerOperatorId);
-    if (direct !== undefined) return direct;
-    if (!this.operations.queryTargets) throw new Error('forEach requires a target query');
-    return this.operations.queryTargets(parameters.targets, context);
-  }
-
-  /** Independent interval state, but one host context/blackboard across all intervals. */
+  /** 同一时间线共用宿主上下文，各区间单独保存动作状态。 */
   createTimeline(
     actions: readonly CompiledTimelineAction[],
     lifecycle: TimelineActionLifecycleSink = {},
     state?: TimelineRuntimeState,
   ): TimelineActionProcessor {
-    return bindTimelineProgram(
+    return TimelineActionProcessor.bind(
       actions,
-      (sequence, _index, saved) => this.createSequence(sequence, this.context, saved),
+      (sequence, saved) => this.createSequence(sequence, this.context, saved),
       lifecycle,
       state,
     );
   }
+}
 
-  #createLeafStep(
-    step: CompiledGraphOperation,
-    operationContext: CombatOperationContext,
-  ): CombatStep & { readonly executionData: GraphLeafStepData } {
-    if (step.kind === 'setHealthFloor') return new HealthFloorStep(step, this, operationContext);
+/** 同一序列宿主按上下文绑定一次。执行器和程序共用，输入目标从当前事件读取。 */
+class SequenceGraphHost implements ActionGraphExecutionHost {
+  readonly trace?: ActionGraphExecutionHost['trace'];
+  readonly observeCondition?: ActionGraphExecutionHost['observeCondition'];
+
+  constructor(
+    readonly runtime: CombatActionSequenceRuntime,
+    readonly context: CombatOperationContext,
+  ) {
+    const trace = runtime.operations.executionTrace;
+    if (trace) {
+      this.trace = (program, nodeId, invocation, phase, execute) =>
+        trace.recorder.run(
+          context,
+          trace.frame(),
+          program,
+          nodeId,
+          invocation,
+          phase,
+          trace.receiptCount,
+          execute,
+          runtime,
+        );
+      this.observeCondition = (input, passed) =>
+        trace.recorder.observe('condition', conditionInputExpression(input), passed);
+    }
+  }
+
+  forContext(context: CombatOperationContext): SequenceGraphHost {
+    return context === this.context ? this : new SequenceGraphHost(this.runtime, context);
+  }
+
+  get frame() {
+    return this.runtime.operations.frame;
+  }
+  get channelingCountTarget() {
+    return this.runtime.operations.channelingCountTarget;
+  }
+  get inputTarget() {
+    return this.context.actionInputTargets?.[0];
+  }
+  get executionPolicy() {
+    return this.runtime.sequenceHostState.executionPolicy;
+  }
+  get requestTimelineJump() {
+    return this.context.requestTimelineJump;
+  }
+
+  canExecute(): boolean {
+    return this.context.canExecuteAction?.() !== false;
+  }
+
+  withTarget(target: RuntimeTargetRef, asInput = false) {
+    return this.forContext(
+      inheritCombatOperationContext(this.context, {
+        currentTarget: target,
+        ...(asInput ? { actionInputTargets: singleTargetList(target) } : {}),
+      }),
+    );
+  }
+
+  withSavedInput(target: RuntimeTargetRef | null) {
+    return this.forContext(
+      inheritCombatOperationContext(this.context, {
+        actionInputTargets: singleTargetList(target ?? undefined),
+        currentTarget: target ?? undefined,
+        event: undefined,
+        eventSkillCastInfo: undefined,
+      }),
+    );
+  }
+
+  selectTargets(
+    selection: CompiledTargetQuery,
+    input: RuntimeTargetRef | null,
+  ): RuntimeTargetGroup {
+    if (selection.kind === 'context')
+      return this.context.targetContext?.getOptional(selection.key) ?? [];
+    if (selection.kind === 'inputTarget') return singleTargetList(input ?? undefined);
+    if (selection.kind !== 'owner' && selection.kind !== 'source') {
+      const { operations } = this.runtime;
+      if (!operations.queryTargets) throw new Error('channeling requires a target query');
+      return operations.queryTargets(selection, this.context);
+    }
+    const id =
+      selection.kind === 'owner' ? this.context.actionOwnerId : this.context.actionSourceId;
+    return id === undefined ? [] : [runtimeTargetFromEntityId(id)];
+  }
+
+  targets(
+    parameters: ResolvedCombatStepForKind<'forEachContextTarget'>['parameters'],
+  ): RuntimeTargetGroup {
+    const { operations, ownerOperatorId } = this.runtime;
+    const direct = resolveDirectActionTargets(parameters.targets, this.context, ownerOperatorId);
+    if (direct !== undefined) return direct;
+    if (!operations.queryTargets) throw new Error('forEach requires a target query');
+    return operations.queryTargets(parameters.targets, this.context);
+  }
+
+  listener(...[responses, state, create]: Parameters<ActionGraphExecutionHost['listener']>) {
+    const { operations, semanticEvents, ownerOperatorId } = this.runtime;
+    return new CombatActionEventListener(
+      responses,
+      state,
+      operations,
+      this.context,
+      semanticEvents,
+      this.context.actionOwnerId ?? ownerOperatorId,
+      (reference, context, index, saved) =>
+        create(reference, index, this.forContext(context), saved),
+    );
+  }
+
+  #ownerTags() {
+    const { operations } = this.runtime;
+    if (!operations.ownerTagQuery) throw new Error('owner tag query is not configured');
+    return operations.ownerTagQuery(this.context);
+  }
+
+  observeOwnerTags(changed: () => void) {
+    return this.#ownerTags().observe(changed);
+  }
+  ownerTagsMatch(parameters: CompiledGraphStepForKind<'listenForTagQuery'>['parameters']) {
+    return this.#ownerTags().matches(parameters);
+  }
+
+  get comboQte(): NonNullable<ActionGraphExecutionHost['comboQte']> {
+    const windows = this.runtime.operations.comboWindows;
+    return {
+      register: (early, active) => {
+        const owner = this.context.actionSourceId ?? this.runtime.ownerOperatorId;
+        if (!windows || owner === undefined)
+          throw new Error('QTE requires a character source and combo runtime');
+        return windows.registerRingQte(
+          owner,
+          Math.fround(early) * COMBAT_FRAMES_PER_SECOND,
+          Math.fround(active) * COMBAT_FRAMES_PER_SECOND,
+        );
+      },
+      bind: (registration, triggered) => {
+        if (!windows) throw new Error('QTE runtime is not configured');
+        windows.bindRingQte(registration, triggered);
+      },
+      end: registration => windows?.unregisterRingQte(registration),
+    };
+  }
+
+  aura(parameters: ResolvedCombatStepParameters['aura']) {
+    const operations = this.runtime.operations.aura;
+    if (!operations) throw new Error('Aura Buff operations are not configured');
+    return {
+      activeChanged: (active: boolean) =>
+        operations.activeChanged?.(parameters, this.context, active),
+      targets: (opening: boolean) => operations.targets(parameters, this.context, opening),
+      apply: (target: RuntimeTargetRef) => operations.apply(parameters, target, this.context),
+      finish: (references: readonly BuffReference[]) => operations.finish(references),
+    };
+  }
+
+  evaluate(input: CompiledCondition): boolean {
+    const condition = conditionInputExpression(input);
+    const passed = this.runtime.operations.evaluate(condition, this.context);
+    this.runtime.hooks.conditionEvaluated?.(condition, passed);
+    return passed;
+  }
+
+  value(operand: CompiledValueInput): number {
+    const value = resolveActionValueOperand(operand, this.context.blackboard);
+    this.runtime.operations.executionTrace?.recorder.observe('value', operand, value);
+    return value;
+  }
+
+  bindOperation(step: CompiledGraphOperation): CombatStep {
+    if (step.kind === 'setHealthFloor')
+      return new HealthFloorStep(step, this.runtime, this.context);
     if (step.kind === 'findTargets' && step.parameters.continuousIntervalSeconds !== undefined)
-      return new ContinuousTargetQueryStep(step, this, operationContext);
-    if (isCombatOperationStep(step)) return new OperationStep(step, this, operationContext);
+      return new ContinuousTargetQueryStep(step, this.runtime, this.context);
+    if (isCombatOperationStep(step)) return new OperationStep(step, this.runtime, this.context);
     if (step.kind === 'launchProjectile')
-      return new ProjectileLaunchStep(step, this, operationContext);
+      return new ProjectileLaunchStep(step, this.runtime, this.context);
     if (step.kind === 'reachSkillOperableBoundary') {
-      return new SkillOperableBoundaryStep(step, this, operationContext);
+      return new SkillOperableBoundaryStep(step, this.runtime, this.context);
     }
     if (step.kind === 'markCurrentSkillCanDash' || step.kind === 'markCurrentSkillCanInterrupt') {
-      return new MarkCurrentSkillInputStep(step, this, operationContext);
+      return new MarkCurrentSkillInputStep(step, this.runtime, this.context);
     }
 
     const unhandled: never = step;

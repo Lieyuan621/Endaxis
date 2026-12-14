@@ -1,7 +1,24 @@
+import { watch } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { createInteractionSession } from './interactionSession';
 
 describe('workbench interaction ownership', () => {
+  it('a synchronous dialog may cancel the gesture during acquisition', () => {
+    const session = createInteractionSession();
+    const cancel = vi.fn();
+    const stop = watch(
+      () => session.current,
+      gesture => {
+        if (gesture) session.block()();
+      },
+      { flush: 'sync' },
+    );
+    expect(session.tryStart('drag', cancel)).toBeNull();
+    expect(session.current).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+    stop();
+  });
+
   it('blocks keyboard shortcuts by default but permits pointer-only ownership', () => {
     const session = createInteractionSession();
     const gesture = session.tryStart('drag', vi.fn())!;

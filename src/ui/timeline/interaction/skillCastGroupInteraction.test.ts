@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { SkillCastDocument } from '../../../core/project/schema';
-import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import {
   findSkillCastGroupInsertion,
-  matchingPublishedSkillCastIds,
+  matchPublishedSkillCasts,
   projectCompatibleHitFrames,
   projectMovingSkillCastStartFrames,
-  projectSkillCastInputFacts,
   resolveSkillCastGroupSelection,
 } from './skillCastGroupInteraction';
 import { createSkillCastGroup } from './timelineDocumentCommands';
+import { collectTimelineItems, planTimelineItemMove, timelineItemKey } from './timelineItems';
 
 function cast(id: string, placement: SkillCastDocument['placement']): SkillCastDocument {
   return {
@@ -45,13 +44,15 @@ describe('连续组选择与移动', () => {
       ['a', 10],
       ['b', 40],
       ['c', 90],
-      ['insert', 25],
+      ['insert', 100], // 上一次模拟仍停在组外，刚刚松手的位置是 25。
     ]);
     expect(findSkillCastGroupInsertion(value, 'insert', frames)).toBe('b');
     expect(findSkillCastGroupInsertion(value, 'b', frames)).toBeUndefined();
-    expect(
-      findSkillCastGroupInsertion(value, 'insert', new Map([...frames, ['insert', 100]])),
-    ).toBeUndefined();
+    const item = value.tracks[0]!.skillCasts[3]!;
+    item.placement = { startFrame: 100 };
+    frames.set('insert', 25);
+    expect(findSkillCastGroupInsertion(value, 'insert', frames)).toBeUndefined();
+    item.placement = { startFrame: 25 };
     value.tracks[0]!.skillCasts[2]!.presentation = { locked: true };
     expect(findSkillCastGroupInsertion(value, 'insert', frames)).toBeUndefined();
   });
@@ -142,12 +143,14 @@ describe('连续组选择与移动', () => {
       ['b', 40],
       ['other', 70],
     ]);
-    const move = {
-      anchorId: 'a',
-      castIds: ['a', 'b'],
-      baseStartFrames: base,
-      previewActualFrame: 20,
-    };
+    const scenario = fixture([
+      cast('a', { startFrame: 10 }),
+      cast('b', { afterCastId: 'a' }),
+      cast('other', { startFrame: 60 }),
+    ]);
+    const items = collectTimelineItems(scenario, base);
+    const selected = new Set(['b', 'other'].map(id => timelineItemKey({ kind: 'skill', id })));
+    const move = { plan: planTimelineItemMove(items, selected)!, delta: 10 };
     expect(projectMovingSkillCastStartFrames(base, move)).toEqual(
       new Map([
         ['a', 20],
@@ -162,11 +165,11 @@ describe('连续组选择与移动', () => {
       ['other', 70],
     ]);
     expect(projectMovingSkillCastStartFrames(fresh, move)).toEqual(fresh);
-    expect(projectMovingSkillCastStartFrames(fresh, { ...move, previewActualFrame: 22 })).toEqual(
+    expect(projectMovingSkillCastStartFrames(fresh, { ...move, delta: 12 })).toEqual(
       new Map([
         ['a', 22],
         ['b', 77],
-        ['other', 70],
+        ['other', 72],
       ]),
     );
     expect(base.get('b')).toBe(40);
@@ -182,12 +185,25 @@ describe('连续组执行事实', () => {
     ]);
     const grouped = structuredClone(fixed);
     grouped.tracks[0]!.skillCasts[1]!.placement = { afterCastId: 'a' };
-    expect(matchingPublishedSkillCastIds(grouped, fixed)).toEqual(new Set(['c']));
-    expect(matchingPublishedSkillCastIds(fixed, grouped)).toEqual(new Set(['c']));
+    expect(matchPublishedSkillCasts(grouped.tracks, fixed.tracks).ids).toEqual(new Set(['c']));
+    expect(matchPublishedSkillCasts(fixed.tracks, grouped.tracks).ids).toEqual(new Set(['c']));
     const moved = structuredClone(grouped);
     moved.tracks[0]!.skillCasts[0]!.placement = { startFrame: 20 };
-    expect(matchingPublishedSkillCastIds(moved, grouped)).toEqual(new Set(['a', 'b', 'c']));
-    expect(matchingPublishedSkillCastIds(grouped, undefined).size).toBe(0);
+    const match = matchPublishedSkillCasts(moved.tracks, grouped.tracks);
+    expect(match.ids).toEqual(new Set(['a', 'b', 'c']));
+    expect(match.placementOffsets).toEqual(
+      new Map([
+        ['a', 10],
+        ['b', 10],
+      ]),
+    );
+    expect(matchPublishedSkillCasts(grouped.tracks, moved.tracks).placementOffsets).toEqual(
+      new Map([
+        ['a', -10],
+        ['b', -10],
+      ]),
+    );
+    expect(matchPublishedSkillCasts(grouped.tracks, undefined).ids.size).toBe(0);
   });
 
   it('成员顺序改变也失效，不靠组首ID或成员数量认作同组', () => {
@@ -201,36 +217,7 @@ describe('连续组执行事实', () => {
       cast('b', { afterCastId: 'c' }),
       cast('c', { afterCastId: 'a' }),
     ]);
-    expect(matchingPublishedSkillCastIds(after, before).size).toBe(0);
-  });
-
-  it('被拒绝但已处理的输入有尝试帧，不把SkillStarted或阻断后缀当作输入发生', () => {
-    const entries: CombatReceiptEntry[] = [
-      {
-        sequence: 0,
-        frame: 10,
-        time: 0,
-        event: 'SkillInputProcessed',
-        data: { castId: 'a', status: 'rejected' },
-      },
-      { sequence: 1, frame: 11, time: 0, event: 'SkillStarted', data: { castId: 'other' } },
-      { sequence: 2, frame: 12, time: 0, event: 'SkillInputGroupBlocked', data: { castId: 'b' } },
-    ];
-    expect(projectSkillCastInputFacts(entries)).toEqual({
-      frames: new Map([['a', 10]]),
-      switchedToBuff: new Set(),
-    });
-  });
-
-  it('即时Buff旁路用输入回执和完成事实确认，不依赖SkillStarted', () => {
-    const entries: CombatReceiptEntry[] = [
-      { sequence: 0, frame: 10, time: 0, event: 'SkillSwitchedToBuff', data: { castId: 'a' } },
-      { sequence: 1, frame: 10, time: 0, event: 'SkillInputProcessed', data: { castId: 'a' } },
-    ];
-    expect(projectSkillCastInputFacts(entries)).toEqual({
-      frames: new Map([['a', 10]]),
-      switchedToBuff: new Set(['a']),
-    });
+    expect(matchPublishedSkillCasts(after.tracks, before.tracks).ids.size).toBe(0);
   });
 
   it('建组后不把旧B@100的命中110帧投影到预计B@30，并保留未改组的事实', () => {
@@ -246,11 +233,17 @@ describe('连续组执行事实', () => {
       { castId: 'c', hitId: 'hit-c', frame: 205 },
     ];
     expect(
-      projectCompatibleHitFrames(hits, matchingPublishedSkillCastIds(current, previous)),
+      projectCompatibleHitFrames(
+        hits,
+        matchPublishedSkillCasts(current.tracks, previous.tracks).ids,
+      ),
     ).toEqual(new Map([['hit-c', 205]]));
     const freshHits = [{ castId: 'b', hitId: 'hit-b', frame: 40 }, hits[1]!];
     expect(
-      projectCompatibleHitFrames(freshHits, matchingPublishedSkillCastIds(current, current)),
+      projectCompatibleHitFrames(
+        freshHits,
+        matchPublishedSkillCasts(current.tracks, current.tracks).ids,
+      ),
     ).toEqual(
       new Map([
         ['hit-b', 40],

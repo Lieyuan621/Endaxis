@@ -1,6 +1,7 @@
 import {
   nativeActionName,
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNonEmptyString,
   requireNumber,
@@ -10,12 +11,7 @@ import {
 import { parseScalarSource, type BlackboardLevelValues, type ScalarSource } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
-const PHYSICS_CAST_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
+const PHYSICS_CAST_FIELDS = [
   'succeedActions',
   'failActions',
   'hitPositionTargetGroupKey',
@@ -32,7 +28,7 @@ const PHYSICS_CAST_FIELDS = new Set([
   'needTick',
   'tickInterval',
   'stopTickWhenHit',
-]);
+];
 
 export interface PhysicsCastActionSource {
   readonly sourceToTarget: {
@@ -65,7 +61,7 @@ export function parsePhysicsCastActionSource(
   if (nativeActionName(requireString(action.$type, `${path}.$type`)) !== 'PhysicsCastAction') {
     throw new Error(`${path}: expected PhysicsCastAction`);
   }
-  requireExactFields(action, PHYSICS_CAST_FIELDS, path);
+  requireActionRecord(action, PHYSICS_CAST_FIELDS, path);
 
   const sourceForward = requireRecord(action.sourceForwardData, `${path}.sourceForwardData`);
   requireExactFields(

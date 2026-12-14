@@ -1,67 +1,56 @@
 /** 验证真实序列内核在兄弟分支中恢复进度，以及同步结束不会继续执行后续步骤。 */
 import { describe, expect, it } from 'vitest';
 import { createStateTestSession } from '../../../test/stateTestSession';
-import { COMBAT_STEP_STATE, type ActionStepState } from '../state/actionState';
 import {
-  endActionSequence,
-  executeActionSequence,
-  tickActionSequence,
-  type ActionSequenceExecutionHost,
-} from './actionSequenceExecution';
-import type { CombatExecutionContext } from './combatStep';
-import { STEP_RESULT_MODE } from '../state/actionState';
-
-/** 共享内核状态的测试夹具：与图执行器同样按 `entries()` 枚举步骤生命周期。 */
-function createActionSequenceState(stepCount: number): { entries: ActionStepState[] } {
-  return {
-    entries: Array.from({ length: stepCount }, () => ({
-      state: COMBAT_STEP_STATE.pending,
-      executeResult: false,
-      executionPermitted: false,
-    })),
-  };
-}
+  createActionStepState,
+  createActionSequenceHostState,
+  STEP_RESULT_MODE,
+} from '../state/actionState';
+import { actionSequenceProbe } from '../../../test/actionSequenceProbe';
 
 function createSession() {
   return createStateTestSession(
     {
-      sequence: createActionSequenceState(2),
-      context: { sequence: { resultMode: STEP_RESULT_MODE.normal } } as CombatExecutionContext,
+      sequence: [createActionStepState(), createActionStepState()],
+      policy: createActionSequenceHostState().executionPolicy,
       calls: [] as string[],
       enabled: true,
     },
     (step, input: 'execute' | 'tick' | 'interrupt' | 'invert') => {
       const state = step.state;
-      const host: ActionSequenceExecutionHost = {
-        canExecute: () => state.enabled,
-        executeStep: index => {
-          state.calls.push(`execute:${index}`);
-          if (input === 'interrupt')
-            endActionSequence(state.sequence.entries.entries(), state.context, host);
+      const run = actionSequenceProbe(
+        state.sequence,
+        (phase, index) => {
+          state.calls.push(`${phase}:${index}`);
+          if (phase === 'execute' && input === 'interrupt') run('end');
           return input !== 'invert';
         },
-        resetStep: index => {
-          state.calls.push(`reset:${index}`);
-        },
-        tickStep: index => {
-          state.calls.push(`tick:${index}`);
-        },
-        endStep: index => {
-          state.calls.push(`end:${index}`);
-        },
-      };
-      if (input === 'tick')
-        tickActionSequence(state.sequence.entries.entries(), 1, state.context, host);
-      else {
-        if (input === 'invert')
-          state.context.sequence!.resultMode = STEP_RESULT_MODE.invertNextResult;
-        executeActionSequence(state.sequence.entries.entries(), state.context, host);
-      }
+        state.policy,
+        () => state.enabled,
+      );
+      if (input === 'invert') state.policy.resultMode = STEP_RESULT_MODE.invertNextResult;
+      if (input === 'tick') run('tick', 1);
+      else run('execute');
     },
   );
 }
 
 describe('action sequence data branches', () => {
+  it('结束回调同步要求结束同一序列时，每项只清理一次', () => {
+    const calls: number[] = [];
+    const run = actionSequenceProbe(
+      [createActionStepState(), createActionStepState()],
+      (phase, index) => {
+        if (phase !== 'end') return;
+        calls.push(index);
+        if (calls.length === 1) run('end');
+      },
+    );
+    run('execute');
+    run('end');
+    expect(calls).toEqual([0, 1]);
+  });
+
   it('restores independent running and synchronously interrupted branches', () => {
     const session = createSession();
     const root = session.save();
@@ -85,7 +74,7 @@ describe('action sequence data branches', () => {
     const session = createSession();
     session.step('invert');
     const branch = session.save();
-    expect(session.read().context.sequence!.resultMode).toBe(STEP_RESULT_MODE.normal);
+    expect(session.read().policy.resultMode).toBe(STEP_RESULT_MODE.normal);
     session.step('tick');
     expect(session.read().calls).toEqual(['execute:0', 'execute:1', 'tick:0']);
     const expected = session.read();

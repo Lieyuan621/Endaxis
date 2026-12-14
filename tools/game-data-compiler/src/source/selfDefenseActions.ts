@@ -1,5 +1,6 @@
 import {
   requireBoolean,
+  requireActionRecord,
   requireExactFields,
   requireNumber,
   requireRecord,
@@ -19,19 +20,9 @@ export function parseSetSuperArmorActionSource(
   value: unknown,
   path: string,
 ): SetSuperArmorActionSource {
-  const action = requireRecord(value, path);
-  requireExactFields(
-    action,
-    new Set([
-      '$type',
-      'isEnable',
-      'priorityLevel',
-      'priorityOffset',
-      'serverActionIndex',
-      'targetSettings',
-      'superArmorValue',
-      'impactResistance',
-    ]),
+  const action = requireActionRecord(
+    value,
+    ['targetSettings', 'superArmorValue', 'impactResistance'],
     path,
   );
   const staticValue = (raw: unknown, field: string) => {

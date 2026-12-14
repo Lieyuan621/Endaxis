@@ -10,6 +10,7 @@ import {
   renderOperatorDefinitionBatch,
   type OperatorDefinitionCandidateArguments,
 } from './generateOperatorDefinitionCandidates.ts';
+import { OperatorPlanningSources } from './operatorPlanningSources.ts';
 import { compileEntityValueConsumers } from './compileEntityValueConsumers.ts';
 import { renderWeaponDefinitionsFromCompiled } from './generateWeaponDefinitions.ts';
 import { formatGeneratedSource } from '../src/compiler/publication/formatGeneratedSource.ts';
@@ -83,7 +84,8 @@ export async function generateCombatDefinitionCandidates(args: CombatDefinitionC
   const pendingRendering: ((
     usage: GraphSharedEntityValueUsage | undefined,
   ) => void | Promise<void>)[] = [];
-  const externalUsage = await compileEntityValueConsumers(args, {
+  const sources = new OperatorPlanningSources(args);
+  const externalUsage = await compileEntityValueConsumers(args, sources, {
     consumables(batch) {
       pendingRendering.push(async sharedUsage => {
         const rendered = await renderConsumableDefinitionsFromCompiled(
@@ -163,6 +165,7 @@ export async function generateCombatDefinitionCandidates(args: CombatDefinitionC
       includeCommonBuffs: true,
     },
     externalUsage,
+    sources,
   );
   while (pendingRendering.length > 0) await pendingRendering.shift()!(operators.sharedEntityUsage);
   if (operators.commonBuffs === undefined || consumableBuffFile === undefined)

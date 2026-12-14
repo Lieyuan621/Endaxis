@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
+import type { OperationFor } from '../../compiler/combatProgram';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatClock } from '../time/combatClock';
 import { HideUiOperationExecutor } from './hideUiOperationExecutor';
 import { UltimatePresentationRuntime } from './ultimatePresentationRuntime';
 
-const step = (onlyBlockInput = false): ResolvedCombatOperationStep => ({
+const step = (onlyBlockInput = false): OperationFor<'hideUi'> => ({
   kind: 'hideUi',
   parameters: { onlyBlockInput },
 });
@@ -14,10 +14,7 @@ function fixture() {
   const clock = new CombatClock();
   const receipt = new CombatReceiptCollector();
   const runtime = new UltimatePresentationRuntime(clock, receipt);
-  const executor = new HideUiOperationExecutor(runtime, 'operator', 'cast', {
-    execute: () => false,
-    evaluate: () => false,
-  });
+  const executor = new HideUiOperationExecutor(runtime, 'operator', 'cast');
   return { clock, receipt, runtime, executor };
 }
 

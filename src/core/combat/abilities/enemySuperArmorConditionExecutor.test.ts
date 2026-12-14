@@ -1,22 +1,16 @@
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { numberInput } from '../../../test/compiledGraphInputs';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import {
   EnemyRankConditionExecutor,
   EnemySuperArmorConditionExecutor,
 } from './targetConditionExecutors';
 
-const delegate = {
-  execute: vi.fn(() => false),
-  evaluate: vi.fn(() => false),
-};
-
 describe('EnemySuperArmorConditionExecutor', () => {
   it('compares the captured enemy value with a dynamic action operand', () => {
     const executor = new EnemySuperArmorConditionExecutor(
       () => 30,
-      delegate,
       () => [
         { kind: 'spatialPoint', pointId: 1 },
         { kind: 'enemy', enemyId: 'enemy' },
@@ -39,7 +33,6 @@ describe('EnemySuperArmorConditionExecutor', () => {
   it('requires the skill action blackboard for operand resolution', () => {
     const executor = new EnemySuperArmorConditionExecutor(
       () => 30,
-      delegate,
       () => [],
     );
 
@@ -77,7 +70,6 @@ it('目标切换时按实例读取阶级与超级护甲，未知敌人不借用�
           : value.enemyId === 'enemy:boss'
             ? 90
             : undefined,
-    delegate,
     query,
   );
   const rank = new EnemyRankConditionExecutor(
@@ -89,7 +81,6 @@ it('目标切换时按实例读取阶级与超级护甲，未知敌人不借用�
           : value.enemyId === 'enemy:boss'
             ? 'boss'
             : undefined,
-    armor,
     query,
   );
   const context = { blackboard: new ActionBlackboard() };
@@ -98,7 +89,7 @@ it('目标切换时按实例读取阶级与超级护甲，未知敌人不借用�
       { kind: 'enemyRankIn', target: { kind: 'inputTarget' }, ranks: ['boss'] },
       context,
     ),
-    rank.evaluate(
+    armor.evaluate(
       {
         kind: 'enemySuperArmorCompare',
         target: { kind: 'inputTarget' },

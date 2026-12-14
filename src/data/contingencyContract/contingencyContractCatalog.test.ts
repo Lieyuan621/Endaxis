@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
-import { imageCatalog } from '../../imageCatalog.generated';
+import { indexGameImages } from '../../core/game-data/imageCatalog';
+import { imagePaths } from '../../imageCatalog.generated';
 import {
   contingencyContractTags,
   isContingencyContractTagLocked,
@@ -8,7 +9,7 @@ import {
 } from './contingencyContractCatalog';
 describe('contingencyContractCatalog', () => {
   it('registers every contract icon and includes its public file', () => {
-    const images = new Map(imageCatalog.map(image => [image.ref, image.path]));
+    const images = indexGameImages(imagePaths);
     for (const tag of contingencyContractTags) {
       const path = images.get(tag.icon);
       expect(path, `tag ${tag.tagId}: ${tag.icon}`).toBeDefined();

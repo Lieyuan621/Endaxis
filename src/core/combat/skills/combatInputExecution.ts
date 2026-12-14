@@ -3,6 +3,20 @@ import type { CombatReceiptSink } from '../receipt/combatReceipt';
 import type { CombatSkillInput, ScheduledSkillInput } from '../state/environmentState';
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
 
+/** 玩家技能输入的诊断回执。递归放置在这些诊断上停止，普通手排仍保留原输入。 */
+const inputIssues = [
+  ['SkillInputBlockedByDashWindow', 'attackDuringDashWindow'],
+  ['SkillInputBlockedByPresentation', 'skillInputDuringPresentation'],
+  ['SkillInputBlockedByCommonTag', 'skillCommonTagUnavailable'],
+  ['SkillInputBlockedByTypeTag', 'skillTypeTagUnavailable'],
+  ['SkillInputResolvedToDifferentSkill', 'skillInputMismatch'],
+  ['SkillInputResolutionUnknown', 'skillInputUnknown'],
+  ['SkillInputCannotInterruptCurrentSkill', 'skillInterruptUnavailable'],
+  ['SkillInputInterruptionUnknown', 'skillInterruptUnknown'],
+] as const;
+export type SkillInputIssue = (typeof inputIssues)[number][1];
+export const skillInputIssues: ReadonlyMap<string, SkillInputIssue> = new Map(inputIssues);
+
 export type TryStartCombatSkill = (
   operatorId: string,
   skillId: string,

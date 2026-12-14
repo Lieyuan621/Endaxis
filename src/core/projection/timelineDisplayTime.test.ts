@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import {
   projectCastTimeDilationSegments,
-  projectSkillCastActualDurationFrames,
-  projectSkillCastActualStartFrames,
-  projectSkillCastInterruptionFrames,
+  projectSkillCastTiming,
   projectTimelineTimeDilationBands,
 } from './timelineDisplayTime';
 
@@ -64,13 +62,30 @@ describe('timeline display time', () => {
     expect(bands[0]).toMatchObject({ sourceCastId: 'u1', startFrame: 1, endFrame: 8 });
     expect(bands[1]).toMatchObject({ sourceCastId: 'u2', startFrame: 4, endFrame: 100 });
   });
-  it('keeps one input frame for a boundary reached at cast start', () => {
-    expect([
-      ...projectSkillCastActualDurationFrames([
-        receipt(0, 10, 'SkillStarted', { castId: 'instant' }),
-        receipt(1, 10, 'SkillOperableBoundaryReached', { castId: 'instant', durationFrames: 0 }),
+  it('保留拒绝输入的尝试帧，即时转成 Buff 和起手到达边界都占一帧', () => {
+    const timing = projectSkillCastTiming([
+      receipt(0, 5, 'SkillInputProcessed', { castId: 'rejected', status: 'rejected' }),
+      receipt(1, 6, 'SkillInputGroupBlocked', { castId: 'blocked' }),
+      receipt(2, 7, 'SkillSwitchedToBuff', { castId: 'buff' }),
+      receipt(3, 7, 'SkillInputProcessed', { castId: 'buff' }),
+      receipt(4, 8, 'SkillInputProcessed', { castId: 'instant' }),
+      receipt(5, 10, 'SkillOperableBoundaryReached', { castId: 'instant' }),
+      receipt(6, 10, 'SkillStarted', { castId: 'instant' }),
+    ]);
+    expect([...timing.starts]).toEqual([['instant', 10]]);
+    expect(timing.placements).toEqual(
+      new Map([
+        ['rejected', 5],
+        ['buff', 7],
+        ['instant', 10],
       ]),
-    ]).toEqual([['instant', 1]]);
+    );
+    expect(timing.durations).toEqual(
+      new Map([
+        ['instant', 1],
+        ['buff', 1],
+      ]),
+    );
   });
   it('separates confirmed interruption from natural end and local display boundary', () => {
     const entries = [
@@ -81,14 +96,15 @@ describe('timeline display time', () => {
       receipt(4, 20, 'SkillOperableBoundaryReached', { castId: 'a' }),
       receipt(5, 30, 'SkillOperableBoundaryReached', { castId: 'b' }),
     ];
-    expect([...projectSkillCastInterruptionFrames(entries)]).toEqual([['a', -10]]);
-    expect([...projectSkillCastActualDurationFrames(entries)]).toEqual([
+    const { durations, interruptions } = projectSkillCastTiming(entries);
+    expect([...interruptions]).toEqual([['a', -10]]);
+    expect([...durations]).toEqual([
       ['a', 31],
       ['b', 31],
     ]);
   });
   it('takes each cast start from the first matching SkillStarted receipt', () => {
-    const starts = projectSkillCastActualStartFrames([
+    const { starts } = projectSkillCastTiming([
       receipt(0, 12, 'SkillStarted', { castId: 'cast:1' }),
       receipt(1, 14, 'SkillEnded', { castId: 'cast:1' }),
       receipt(2, 20, 'SkillStarted', { castId: 'cast:2' }),
@@ -101,7 +117,7 @@ describe('timeline display time', () => {
   });
 
   it('projects block width from the cast instance local boundary in actual frames', () => {
-    const durations = projectSkillCastActualDurationFrames([
+    const { durations } = projectSkillCastTiming([
       receipt(0, 10, 'SkillStarted', { castId: 'cast:normal' }),
       receipt(1, 40, 'SkillOperableBoundaryReached', {
         castId: 'cast:normal',
@@ -202,10 +218,12 @@ describe('timeline display time', () => {
             sourceCastId: 'cast:other',
           },
         ],
-        'cast:ultimate',
-        10,
-        12,
-      ),
+        new Map([
+          ['cast:ultimate', 10],
+          ['cast:other', 10],
+        ]),
+        () => 12,
+      ).get('cast:ultimate'),
     ).toEqual([
       { offsetFrames: 0, durationFrames: 4 },
       { offsetFrames: 8, durationFrames: 4 },

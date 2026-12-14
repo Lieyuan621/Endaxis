@@ -1,3 +1,5 @@
+import { testCombatOperations } from '../../../test/combatOperations';
+import { createTestResources } from '../resources/fixtures/resources';
 import { SkillSlotOperationExecutor } from './skillSlotOperationExecutor';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -20,7 +22,6 @@ import { createTestBuffReference } from '../buffs/buffTestFixtures';
 import type { AbilitySkillPayload } from '../events/combatAbilityEvent';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatResources } from '../resources/combatResources';
-import { CombatSimulation } from '../runtime/combatSimulation';
 import { CombatClock } from '../time/combatClock';
 import { SkillRuntime, type CombatOperationExecutor } from './skillRuntime';
 
@@ -125,6 +126,13 @@ function defineSkillFixture(options: {
   });
 }
 
+function advanceSkill(clock: CombatClock, runtime: SkillRuntime, frames: number) {
+  for (let i = 0; i < frames; i++) {
+    clock.advanceFrame();
+    runtime.advanceFrame();
+  }
+}
+
 function createBattleSkillRuntime(
   initialSp: number,
   costFrame?: number,
@@ -137,24 +145,14 @@ function createBattleSkillRuntime(
   emitSkillInterrupted?: ConstructorParameters<typeof SkillRuntime>[1]['emitSkillInterrupted'],
 ) {
   const clock = new CombatClock();
-  const resources = new CombatResources({
-    sp: initialSp,
-    maxSp: 300,
-    returnedSp: 0,
-    sharedSpGain: { baseGainEfficiency: 1 },
-    spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
-    ultimateEnergySystemUnlocked: true,
-    normalSkillUltimateEnergy: { selfGainPerSp: 0.1, otherGainPerSp: 0.2 },
-    squad: [
-      {
-        operatorId: 'perlica',
-        ultimateEnergy: 0,
-        maxUltimateEnergy: 100,
-        ultimateEnergyGainMultiplier: 1,
-        allowedUltimateEnergyRecoveryTags: null,
-      },
-    ],
-  });
+  const resources = new CombatResources(
+    createTestResources({
+      sp: initialSp,
+      spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
+      normalSkillUltimateEnergy: { selfGainPerSp: 0.1, otherGainPerSp: 0.2 },
+      squad: [{ operatorId: 'perlica' }],
+    }),
+  );
   const receipt = new CombatReceiptCollector();
   const { semanticEvents, emitAddedBuff, emitOutputDamage } = createNativeEventFixture();
   const operations: CombatOperationExecutor = {
@@ -181,15 +179,17 @@ function createBattleSkillRuntime(
     clock,
     resources,
     receipt,
-    operations: new SkillSlotOperationExecutor({ changeSkillSlot: () => {}, delegate: operations }),
+    createOperations: () =>
+      testCombatOperations(
+        { skillSlots: new SkillSlotOperationExecutor({ changeSkillSlot: () => {} }) },
+        operations,
+      ),
     allocateSkillCastId: () => nextSkillCastId++,
     semanticEvents,
     emitSkillEnd,
     emitSkillInterrupted,
     emitAfterSkillApplyCost,
   });
-  const simulation = new CombatSimulation(clock);
-  simulation.add(runtime);
   return {
     clock,
     resources,
@@ -197,7 +197,7 @@ function createBattleSkillRuntime(
     operations,
     runtime,
     semanticEvents,
-    simulation,
+    advanceFrames: (count: number) => advanceSkill(clock, runtime, count),
     emitAddedBuff,
     emitOutputDamage,
     compiledProgram,
@@ -205,26 +205,32 @@ function createBattleSkillRuntime(
 }
 
 describe('SkillRuntime', () => {
-  it('只给技能初始倍率附加来源记录，施放数值保持不变', () => {
+  it('初始倍率标记技能来源，同值覆盖与父动作的计算来源分别保留', () => {
     const program: CompiledSkillExecutionProgram = {
       operatorId: 'operator',
       skillId: 'chr_0032_lizhiyan_combo_skill',
       skillLevel: 12,
-      initialBlackboard: { atk_scale_laser2: 2.6 },
+      initialBlackboard: { atk_scale_laser2: 2.6, override: 9, carried: 0 },
       costs: [],
       naturalDurationFrames: 1,
       timelineActions: [],
     };
+    const actionBlackboard = new ActionBlackboard({ override: 9, carried: 3 });
+    const source = { operation: 'assign', left: 0, right: 3, result: 3 } as const;
+    actionBlackboard.setValueCalculation('carried', source);
     const skill = new SkillRuntime(program, {
+      actionBlackboard,
       clock: new CombatClock(),
       receipt: new CombatReceiptCollector(),
       resources: null,
-      operations: { execute: () => true, evaluate: () => true },
+      createOperations: () => ({ execute: () => true, evaluate: () => true }),
       allocateSkillCastId: () => 1,
     });
     expect(skill.tryStart()).toBe(true);
     expect(skill.runtimeState.blackboard.values.get('atk_scale_laser2')).toBe(2.6);
-    expect(skill.runtimeState.blackboard.valueCalculations?.get('atk_scale_laser2')).toMatchObject({
+    expect(actionBlackboard.getValueCalculation('override')).toBeUndefined();
+    expect(actionBlackboard.getValueCalculation('carried')).toEqual(source);
+    expect(actionBlackboard.getValueCalculation('atk_scale_laser2')).toMatchObject({
       result: 2.6,
       sourceKind: 'skillBlackboard',
       sourceSkillId: program.skillId,
@@ -261,20 +267,24 @@ describe('SkillRuntime', () => {
         { startFrame: 0, endFrame: 2, sequence: { graph, entry: 'flag', callSite: 'early' } },
       ],
     };
-    const createDependencies = () => ({
-      castId: 'cast',
-      clock: new CombatClock(),
-      receipt: new CombatReceiptCollector(),
-      resources: null,
-      operations: {
+    const createDependencies = () => {
+      const operations = {
         execute: vi.fn(() => true),
         evaluate: () => true,
         prepare: vi.fn(),
         end: vi.fn(),
-      },
-      allocateSkillCastId: vi.fn(() => 7),
-      emitSkillEnd: vi.fn(),
-    });
+      };
+      return {
+        castId: 'cast',
+        clock: new CombatClock(),
+        receipt: new CombatReceiptCollector(),
+        resources: null,
+        operations,
+        createOperations: () => operations,
+        allocateSkillCastId: vi.fn(() => 7),
+        emitSkillEnd: vi.fn(),
+      };
+    };
     const original = createDependencies();
     const skill = new SkillRuntime(program, original);
     expect(skill.tryStart()).toBe(true);
@@ -285,7 +295,6 @@ describe('SkillRuntime', () => {
     const restored = createDependencies();
     const resumed = new SkillRuntime(program, restored, {
       state: saved,
-      damageSnapshotProgram: skill.damageSnapshotProgram,
       resolveAttachedBuff: () => undefined,
     });
     expect(resumed.skillCastInfo).toEqual(skill.skillCastInfo);
@@ -321,7 +330,7 @@ describe('SkillRuntime', () => {
       const dependencies = {
         clock: new CombatClock(),
         receipt: new CombatReceiptCollector(),
-        operations: { execute: () => true, evaluate: () => true },
+        createOperations: () => ({ execute: () => true, evaluate: () => true }),
         resources: null,
         allocateSkillCastId: () => nextId++,
       };
@@ -348,7 +357,6 @@ describe('SkillRuntime', () => {
       expect(runtime.runtimeState.execution.preparedInputTargets).toBeUndefined();
       const restored = new SkillRuntime(program, dependencies, {
         state: structuredClone(runtime.runtimeState),
-        damageSnapshotProgram: runtime.damageSnapshotProgram,
         resolveAttachedBuff: () => undefined,
       });
       expect(restored.operationContext.actionInputTargets).toEqual(expected);
@@ -379,7 +387,7 @@ describe('SkillRuntime', () => {
     const dependencies = {
       clock,
       receipt,
-      operations,
+      createOperations: () => operations,
       resources: null,
       allocateSkillCastId: () => nextId++,
     };
@@ -404,7 +412,6 @@ describe('SkillRuntime', () => {
       { ...dependencies, castId: 'first' },
       {
         state: saved,
-        damageSnapshotProgram: first.damageSnapshotProgram,
         resolveAttachedBuff: () => undefined,
       },
     );
@@ -425,7 +432,6 @@ describe('SkillRuntime', () => {
           { ...dependencies, castId: 'second' },
           {
             state: structuredClone(saved),
-            damageSnapshotProgram: first.damageSnapshotProgram,
             resolveAttachedBuff: () => undefined,
           },
         ),
@@ -490,7 +496,7 @@ describe('SkillRuntime', () => {
     const original = new SkillRuntime(program, {
       clock,
       receipt,
-      operations,
+      createOperations: () => operations,
       resources: null,
       allocateSkillCastId: () => 1,
     });
@@ -520,13 +526,12 @@ describe('SkillRuntime', () => {
       {
         clock: restoredClock,
         receipt: restoredReceipt,
-        operations,
+        createOperations: () => operations,
         resources: null,
         allocateSkillCastId,
       },
       {
         state: saved.skill,
-        damageSnapshotProgram: original.damageSnapshotProgram,
         resolveAttachedBuff: () => restoredBuff,
       },
     );
@@ -571,7 +576,7 @@ describe('SkillRuntime', () => {
         clock: fixture.clock,
         resources: fixture.resources,
         receipt: fixture.receipt,
-        operations: fixture.operations,
+        createOperations: () => fixture.operations,
         allocateSkillCastId: () => nextId++,
         cooldown,
         entityBlackboard,
@@ -609,10 +614,27 @@ describe('SkillRuntime', () => {
     fixture.runtime.tryStart();
     fixture.runtime.interrupt('dash');
     expect(order).toEqual(['dash', 'end']);
+    expect(fixture.runtime.runtimeState.timeline).toBeNull();
     fixture.runtime.tryStart();
     fixture.runtime.end();
     expect(order).toEqual(['dash', 'end', 'end']);
     expect(interrupted).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.runtimeState.timeline).toBeNull();
+  });
+
+  it('结束回调同步重开技能时，保留新施放的时间线', () => {
+    const restart = vi.fn<() => void>();
+    const { runtime } = createBattleSkillRuntime(300, undefined, undefined, undefined, restart);
+    restart.mockImplementationOnce(() => {
+      expect(runtime.runtimeState.timeline).toBeNull();
+      runtime.tryStart();
+    });
+    runtime.tryStart();
+    const first = runtime.runtimeState.timeline;
+    runtime.end();
+    expect(runtime.runtimeState.timeline).not.toBe(first);
+    expect(runtime.runtimeState.timeline).not.toBeNull();
+    expect(runtime.state).toBe('casting');
   });
 
   it('零费用技能无需账户，仍执行费用阶段事件与正常结束，不生成余额', () => {
@@ -623,7 +645,7 @@ describe('SkillRuntime', () => {
     const dependencies = {
       clock: fixture.clock,
       receipt: fixture.receipt,
-      operations: fixture.operations,
+      createOperations: () => fixture.operations,
       allocateSkillCastId: () => 1,
       resources: null,
       hostIdentity: {
@@ -692,7 +714,7 @@ describe('SkillRuntime', () => {
             clock: fixture.clock,
             resources: fixture.resources,
             receipt: fixture.receipt,
-            operations: fixture.operations,
+            createOperations: () => fixture.operations,
             allocateSkillCastId: () => 1,
             hostIdentity: {
               actionOwnerId: 'ability-entity:1',
@@ -722,7 +744,7 @@ describe('SkillRuntime', () => {
         clock: fixture.clock,
         resources: fixture.resources,
         receipt: fixture.receipt,
-        operations: fixture.operations,
+        createOperations: () => fixture.operations,
         allocateSkillCastId: () => 1,
         emitSkillEnd: ended,
       },
@@ -768,7 +790,7 @@ describe('SkillRuntime', () => {
         clock: fixture.clock,
         resources: null,
         receipt: fixture.receipt,
-        operations: fixture.operations,
+        createOperations: () => fixture.operations,
         allocateSkillCastId: () => 1,
         emitSkillEnd: ended,
         emitAfterSkillApplyCost: paid,
@@ -888,12 +910,12 @@ describe('SkillRuntime', () => {
     };
     callback.runtime.attachBuffToCast(77, attached);
     source.nonReturnedSpCost = 99;
-    callback.simulation.advanceFrames(2);
+    callback.advanceFrames(2);
     expect(seen).toEqual([1, 2]);
     expect(contexts[0]).toBe(contexts[1]);
     expect(callback.runtime.skillCastInfo).toEqual({ ...source, nonReturnedSpCost: 12 });
     expect(ended).not.toHaveBeenCalled();
-    callback.simulation.advanceFrames(2);
+    callback.advanceFrames(2);
     expect(attached.finish).toHaveBeenCalledExactlyOnceWith('other', null);
     expect(ended).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -1044,10 +1066,10 @@ describe('SkillRuntime', () => {
       }),
     );
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(10);
+    fixture.advanceFrames(10);
     expect(fixture.operations.execute).toHaveBeenCalledOnce();
     expect(fixture.runtime.state).toBe('casting');
-    fixture.simulation.advanceFrames(10);
+    fixture.advanceFrames(10);
     expect(fixture.runtime.state).toBe('ended');
   });
 
@@ -1074,9 +1096,9 @@ describe('SkillRuntime', () => {
       }),
     );
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(5);
+    fixture.advanceFrames(5);
     fixture.runtime.interrupt('castNextSkill');
-    fixture.simulation.advanceFrames(20);
+    fixture.advanceFrames(20);
     expect(fixture.operations.execute).not.toHaveBeenCalled();
     expect(
       fixture.receipt.entries.filter(entry => entry.event === 'SkillInterrupted'),
@@ -1087,7 +1109,7 @@ describe('SkillRuntime', () => {
     const fixture = createBattleSkillRuntime(0, costFrame);
     fixture.clock.initializeFrame(-1);
     expect(fixture.runtime.tryStart()).toBe(true);
-    fixture.simulation.advanceFrames(4);
+    fixture.advanceFrames(4);
     expect(fixture.resources.sp).toBe(0);
     expect(fixture.resources.spRecoveryPauseRemaining).toBe(0);
     expect(fixture.runtime.skillCastInfo.nonReturnedSpCost).toBe(0);
@@ -1210,6 +1232,7 @@ describe('SkillRuntime', () => {
         }),
       }),
       expect.objectContaining({ skillCastInfo: currentCast }),
+      expect.anything(),
     );
     expect(ending.receipt.entries.map(entry => entry.event)).toEqual([
       'CombatStepReached',
@@ -1265,6 +1288,7 @@ describe('SkillRuntime', () => {
           originSkillType: 'battleSkill',
         }),
       }),
+      expect.anything(),
     );
   });
 
@@ -1305,7 +1329,7 @@ describe('SkillRuntime', () => {
     expect(() => ending.runtime.trySwitchToBuffCast({ ...input(), skillType: undefined })).toThrow(
       'SwitchToBuffCast player-type condition requires the current skill player type',
     );
-    current.simulation.advanceFrames(11);
+    current.advanceFrames(11);
     expect(ending.runtime.trySwitchToBuffCast(input())).toBe(false);
   });
 
@@ -1377,7 +1401,7 @@ describe('SkillRuntime', () => {
     fixture.runtime.tryStart();
     expect(observed).toEqual([4]);
     expect(() => fixture.runtime.prepareAfterCastStart(callback)).toThrow('already casting');
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     fixture.runtime.tryStart();
     expect(observed).toEqual([4, 0]);
   });
@@ -1558,7 +1582,7 @@ describe('SkillRuntime', () => {
       expect(fixture.runtime.canInterrupt).toBe(false);
       expect(fixture.runtime.canDash).toBe(false);
 
-      fixture.simulation.advanceFrames(1);
+      fixture.advanceFrames(1);
 
       expect(fixture.runtime.canInterrupt).toBe(kind === 'markCurrentSkillCanInterrupt');
       expect(fixture.runtime.canDash).toBe(true);
@@ -1595,10 +1619,10 @@ describe('SkillRuntime', () => {
     fixture.runtime.prepareForcedTimelineCast();
     fixture.runtime.tryStart();
 
-    fixture.simulation.advanceFrames(47);
+    fixture.advanceFrames(47);
     expect(fixture.runtime.canDash).toBe(false);
 
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     expect(fixture.runtime.canDash).toBe(true);
     expect(fixture.runtime.canInterrupt).toBe(false);
   });
@@ -1686,9 +1710,9 @@ describe('SkillRuntime', () => {
     );
 
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(4);
+    fixture.advanceFrames(4);
     expect(fixture.runtime.state).toBe('casting');
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     expect(fixture.runtime.state).toBe('ended');
     expect(fixture.runtime.passedFrames).toBe(5);
   });
@@ -1820,7 +1844,7 @@ describe('SkillRuntime', () => {
     fixture.runtime.tryStart();
     expect(fixture.runtime.basicAttackMappings.size).toBe(0);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual([]);
-    fixture.simulation.advanceFrames(2);
+    fixture.advanceFrames(2);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual(['next', 'next']);
     expect(fixture.runtime.basicAttackMappings.values().next().value?.skillId).toBe('next');
     const restored = new SkillRuntime(
@@ -1830,14 +1854,18 @@ describe('SkillRuntime', () => {
         resources: null,
         receipt: new CombatReceiptCollector(),
         allocateSkillCastId: () => 2,
-        operations: new SkillSlotOperationExecutor({
-          changeSkillSlot: () => {},
-          delegate: fixture.operations,
-        }),
+        createOperations: () =>
+          testCombatOperations(
+            {
+              skillSlots: new SkillSlotOperationExecutor({
+                changeSkillSlot: () => {},
+              }),
+            },
+            fixture.operations,
+          ),
       },
       {
         state: structuredClone(fixture.runtime.runtimeState),
-        damageSnapshotProgram: fixture.runtime.damageSnapshotProgram,
         resolveAttachedBuff: () => undefined,
       },
     );
@@ -1849,7 +1877,7 @@ describe('SkillRuntime', () => {
     restored.interrupt('default');
     expect(restored.basicAttackMappings.size).toBe(0);
     expect(restored.activeAllowedNextSkillIds).toEqual([]);
-    fixture.simulation.advanceFrames(2);
+    fixture.advanceFrames(2);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual(['next']);
     expect(fixture.runtime.basicAttackMappings.values().next().value?.skillId).toBe('later');
     fixture.runtime.interrupt('castNextSkill');
@@ -1857,9 +1885,9 @@ describe('SkillRuntime', () => {
     fixture.runtime.tryStart();
     expect(fixture.runtime.basicAttackMappings.size).toBe(0);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual([]);
-    fixture.simulation.advanceFrames(2);
+    fixture.advanceFrames(2);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual(['next', 'next']);
-    fixture.simulation.advanceFrames(4);
+    fixture.advanceFrames(4);
     expect(fixture.runtime.activeAllowedNextSkillIds).toEqual([]);
   });
 
@@ -1939,7 +1967,7 @@ describe('SkillRuntime', () => {
     );
 
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
 
     expect(fixture.runtime.passedFrames).toBe(5);
     expect(fixture.operations.execute).not.toHaveBeenCalled();
@@ -1950,7 +1978,7 @@ describe('SkillRuntime', () => {
       }),
     );
 
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
 
     expect(fixture.operations.execute).toHaveBeenCalledTimes(1);
     expect(fixture.operations.execute).toHaveBeenCalledWith(
@@ -1958,6 +1986,7 @@ describe('SkillRuntime', () => {
         kind: 'triggerCustomAbilityEvent',
         parameters: expect.objectContaining({ eventName: 'destination' }),
       }),
+      expect.anything(),
       expect.anything(),
     );
   });
@@ -1998,10 +2027,10 @@ describe('SkillRuntime', () => {
     );
     fixture.operations.end = vi.fn();
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     expect(fixture.runtime.passedFrames).toBe(5);
     expect(fixture.receipt.entries.some(entry => entry.event === 'SkillEnded')).toBe(false);
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     expect(fixture.runtime.passedFrames).toBe(6);
     expect(fixture.receipt.entries.filter(entry => entry.event === 'SkillEnded')).toHaveLength(1);
     expect(fixture.operations.end).toHaveBeenCalledTimes(1);
@@ -2078,7 +2107,7 @@ describe('SkillRuntime', () => {
     fixture.operations.end = vi.fn(() => fixture.runtime.operationContext.requestTimelineJump!(3));
     ended.mockImplementation(() => fixture.runtime.operationContext.requestTimelineJump!(4));
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     expect(fixture.runtime.state).toBe('ended');
     expect(fixture.runtime.passedFrames).toBe(1);
     expect(ended).toHaveBeenCalledTimes(1);
@@ -2087,7 +2116,7 @@ describe('SkillRuntime', () => {
     expect(fixture.receipt.entries.some(entry => entry.event === 'SkillTimelineJumped')).toBe(
       false,
     );
-    fixture.simulation.advanceFrames(2);
+    fixture.advanceFrames(2);
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
@@ -2156,7 +2185,7 @@ describe('SkillRuntime', () => {
     emit();
     expect(fixture.operations.execute).not.toHaveBeenCalled();
 
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     emit();
     expect(evaluated).toContainEqual([
       { kind: 'combatActive' },
@@ -2250,7 +2279,7 @@ describe('SkillRuntime', () => {
     );
 
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     vi.mocked(fixture.operations.evaluate).mockReturnValueOnce(false);
     fixture.emitAddedBuff({
       targetId: 'perlica',
@@ -2276,7 +2305,7 @@ describe('SkillRuntime', () => {
       }),
     );
 
-    fixture.simulation.advanceFrames(2);
+    fixture.advanceFrames(2);
     const evaluationCount = vi.mocked(fixture.operations.evaluate).mock.calls.length;
     fixture.emitAddedBuff({
       targetId: 'perlica',
@@ -2323,7 +2352,7 @@ describe('SkillRuntime', () => {
     vi.mocked(fixture.operations.execute).mockReturnValueOnce(false);
 
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(1);
+    fixture.advanceFrames(1);
     expect(fixture.operations.execute).toHaveBeenCalledTimes(3);
 
     fixture.runtime.end();
@@ -2400,7 +2429,7 @@ describe('SkillRuntime', () => {
     const ability = new AbilitySystemRuntime({ skills: [fixture.runtime] });
     expect(ability.tryStartTimelineSkill(fixture.runtime.skillId)).toBe(true);
     expect(fixture.resources.sp).toBe(costFrame === 0 ? -100 : 0);
-    fixture.simulation.advanceFrames(costFrame + 1);
+    fixture.advanceFrames(costFrame + 1);
     const payments = fixture.receipt.entries.filter(e => e.event === 'SkillCostApplied');
     expect(payments).toHaveLength(1);
     expect(payments[0]).toMatchObject({
@@ -2504,7 +2533,7 @@ describe('SkillRuntime', () => {
     expect(fixture.runtime.skillCastInfo.nonReturnedSpCost).toBe(0);
     expect(fixture.resources.sp).toBe(300);
 
-    fixture.simulation.advanceFrames(3);
+    fixture.advanceFrames(3);
     expect(fixture.runtime.skillCastInfo.nonReturnedSpCost).toBe(100);
     expect(fixture.resources.sp).toBe(200);
   });
@@ -2532,9 +2561,10 @@ describe('SkillRuntime', () => {
         .map(entry => entry.event),
     ).toEqual(['SkillCostUnavailableAtStart', 'SkillStarted', 'SkillCostRejected']);
 
-    fixture.simulation.advanceFrames(13);
+    fixture.advanceFrames(13);
     expect(fixture.operations.execute).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'dealDamage' }),
+      expect.anything(),
       expect.anything(),
     );
     expect(
@@ -2552,16 +2582,13 @@ describe('SkillRuntime', () => {
       skill: { ...findPerlicaSkill('chr_0004_pelica_normal_skill'), costFrame: 3 },
     });
     const clock = new CombatClock();
-    const resources = new CombatResources({
-      sp: 100,
-      maxSp: 300,
-      returnedSp: 0,
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.1, otherGainPerSp: 0.2 },
-      squad: [],
-    });
+    const resources = new CombatResources(
+      createTestResources({
+        sp: 100,
+        spRecovery: { valuePerSecond: 10, pauseDuration: 1, pauseRemaining: 0 },
+        normalSkillUltimateEnergy: { selfGainPerSp: 0.1, otherGainPerSp: 0.2 },
+      }),
+    );
     const receipt = new CombatReceiptCollector();
     const operations: CombatOperationExecutor = {
       execute: vi.fn(() => true),
@@ -2571,21 +2598,20 @@ describe('SkillRuntime', () => {
       clock,
       resources,
       receipt,
-      operations,
+      createOperations: () => operations,
       allocateSkillCastId: () => 1,
     });
-    const simulation = new CombatSimulation(clock);
-    simulation.add(runtime);
     expect(runtime.tryStart()).toBe(true);
     expect(resources.pay('other', [{ resource: 'sp', value: 100 }]).paid).toBe(true);
 
-    simulation.advanceFrames(155);
+    advanceSkill(clock, runtime, 155);
 
     expect(runtime.appliedCost).toBe(false);
     // 扣费失败不阻止时间轴动作，技能仍在原生自然寿命结束。
     expect(runtime.state).toBe('ended');
     expect(operations.execute).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'dealDamage' }),
+      expect.anything(),
       expect.anything(),
     );
     expect(receipt.entries.some(entry => entry.event === 'SkillCostRejected')).toBe(true);
@@ -2596,7 +2622,7 @@ describe('SkillRuntime', () => {
     const fixture = createBattleSkillRuntime(300, 3, 10);
 
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(2);
+    fixture.advanceFrames(2);
     fixture.runtime.interrupt('castNextSkill');
 
     expect(fixture.runtime.cooldown.ready).toBe(true);
@@ -2607,7 +2633,7 @@ describe('SkillRuntime', () => {
     const fixture = createBattleSkillRuntime(300, 3, 10);
 
     fixture.runtime.tryStart();
-    fixture.simulation.advanceFrames(3);
+    fixture.advanceFrames(3);
     fixture.runtime.interrupt('castNextSkill');
     expect(fixture.runtime.cooldown.remainingFrames).toBe(7);
 
@@ -2618,7 +2644,7 @@ describe('SkillRuntime', () => {
       'SkillCooldownUnavailableAtStart',
     );
 
-    fixture.simulation.advanceFrames(7);
+    fixture.advanceFrames(7);
     expect(fixture.runtime.cooldown.ready).toBe(true);
     expect(fixture.receipt.entries.map(entry => entry.event)).toContain('SkillCooldownReady');
   });
@@ -2642,7 +2668,7 @@ it('技能定义标签经过编译进入施法事件和来源身份', () => {
     clock: new CombatClock(),
     receipt: new CombatReceiptCollector(),
     resources: null,
-    operations: { execute: () => true, evaluate: () => true },
+    createOperations: () => ({ execute: () => true, evaluate: () => true }),
     allocateSkillCastId: () => 1,
     emitAfterSkillApplyCost: payload => emitted.push(payload),
   });

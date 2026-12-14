@@ -2,7 +2,7 @@ import {
   nativeActionName,
   requireArray,
   requireBoolean,
-  requireExactFields,
+  requireActionRecord,
   requireNonEmptyString,
   requireNumber,
   requireRecord,
@@ -10,12 +10,7 @@ import {
 } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
-const RAY_CAST_EFFECT_FIELDS = new Set([
-  '$type',
-  'isEnable',
-  'priorityLevel',
-  'priorityOffset',
-  'serverActionIndex',
+const RAY_CAST_EFFECT_FIELDS = [
   'targetGroupKey',
   'saveAllHitTargets',
   'hitPosGroupKey',
@@ -45,7 +40,7 @@ const RAY_CAST_EFFECT_FIELDS = new Set([
   'rayRadius',
   'useRealHitLength',
   'useLastHitForEffect',
-]);
+];
 
 /**
  * RayCastEffectAction is not merely presentation: its two TargetHandles are
@@ -81,7 +76,7 @@ export function parseRayCastTargetGroupActionSource(
   if (nativeActionName(requireString(action.$type, `${path}.$type`)) !== 'RayCastEffectAction') {
     throw new Error(`${path}: expected RayCastEffectAction`);
   }
-  requireExactFields(action, RAY_CAST_EFFECT_FIELDS, path);
+  requireActionRecord(action, RAY_CAST_EFFECT_FIELDS, path);
 
   // These fields do not enter the combat IR, but validating their container
   // shape prevents a changed export schema from being silently accepted.

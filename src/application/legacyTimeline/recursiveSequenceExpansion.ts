@@ -5,12 +5,9 @@
  * 不在转换器里复制干员技能路由，也不向项目存档增加旧版专用字段。
  */
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
-import type { EndaxisProjectDocument, ScenarioDocument } from '../../core/project/schema';
-import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
-import {
-  planRecursiveSkillChain,
-  type RecursiveSkillChain,
-} from '../simulation/recursiveSkillChain';
+import type { EndaxisProjectDocument } from '../../core/project/schema';
+import type { RecursiveSkillChain } from '../simulation/recursiveSkillChain';
+import type { ScenarioSimulationService } from '../simulation/scenarioSimulationService';
 import { resolveSkillGroupPlacementSkills } from '../editor/skillGroupPlacement';
 
 type UnknownRecord = Record<string, unknown>;
@@ -38,12 +35,7 @@ export function expandLegacyRecursiveSkillSequences(
   project: EndaxisProjectDocument,
   preparedSource: unknown,
   repository: GameDataRepository,
-  runSimulation: (
-    scenario: ScenarioDocument,
-    endFrame: number,
-  ) => {
-    readonly receiptEntries: readonly CombatReceiptEntry[];
-  },
+  simulation: ScenarioSimulationService,
 ): { expansions: LegacySequenceExpansion[]; issues: { path: string; message: string }[] } {
   const root = record(preparedSource);
   const sourceScenarios = records(root?.scenarioList);
@@ -81,14 +73,12 @@ export function expandLegacyRecursiveSkillSequences(
             (_, index) => `${seedCastId}:sequence:${index + 1}`,
           ),
         };
-        const planned = planRecursiveSkillChain({
+        const planned = simulation.planRecursiveSkillChain(
           scenario,
           seedCastId,
           extension,
-          endFrame: scenario.battle.durationFrames,
-          run: runSimulation,
-          checkCancelled: () => {},
-        });
+          scenario.battle.durationFrames,
+        );
         if (!planned.complete) {
           issues.push({ path, message: '当前原生递归输入未能到达收尾技能，不能展开旧技能块' });
           continue;

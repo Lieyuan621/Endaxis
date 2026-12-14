@@ -4,21 +4,14 @@ import { createKillEvent } from './killEventTestFixture';
 import { createEventBuff } from './buffEventTestFixture';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { EventContextConditionExecutor } from './eventContextConditionExecutor';
-import { GameplayTagRegistry } from '../tags/gameplayTags';
-import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
-
-const terminal = {
-  execute: () => true,
-  evaluate: () => false,
-};
 
 describe('EventContextConditionExecutor', () => {
   it.each(['collectAddedBuffBlackboard', 'collectOutputBuffBlackboard'] as const)(
     '%s 只修改当前收集黑板，并从监听器实时读取操作数',
     event => {
-      const executor = new EventContextConditionExecutor(terminal);
+      const executor = new EventContextConditionExecutor();
       const blackboard = new ActionBlackboard({ extend: 5 });
       const collected = new ActionBlackboard({ duration: 3 });
       const modifiedKeys = new Set<string>();
@@ -84,7 +77,7 @@ describe('EventContextConditionExecutor', () => {
   it.each(['finishedBuff', 'buffEndsEarly', 'buffEnhanceChanged'] as const)(
     '读取 %s 载荷中的 Buff 结束原因',
     event => {
-      const executor = new EventContextConditionExecutor(terminal);
+      const executor = new EventContextConditionExecutor();
       const condition = { kind: 'eventBuffFinishReasonIn', reasons: ['lifetime'] } as const;
       const payload = {
         buff: createEventBuff(),
@@ -109,7 +102,7 @@ describe('EventContextConditionExecutor', () => {
 
   it('伤害施法记录属于 Buff 实例，复制状态后的记录互不影响，缺少伤害上下文不回退施法来源', () => {
     const buff = createEventBuff();
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = { kind: 'eventDamageSkillCastRecorded' } as const;
     const step = { kind: 'saveDamageSkillCastId', parameters: {} } as const;
     const context = (ids: Set<number>, skillCastId: number) => ({
@@ -151,16 +144,17 @@ describe('EventContextConditionExecutor', () => {
     let matches = true;
     const inspected: RuntimeTargetRef[] = [];
     const executor = new EventContextConditionExecutor({
-      execute: () => true,
-      evaluate: (condition, context) => {
-        expect(condition).toEqual({
-          kind: 'entityTagMatch',
-          target: { kind: 'inputTarget' },
-          tagQueryType: 'hasAny',
-          tags: ['Soul'],
-        });
-        inspected.push(context!.actionInputTargets?.[0]!);
-        return matches;
+      entityTags: {
+        evaluate: (condition, context) => {
+          expect(condition).toEqual({
+            kind: 'entityTagMatch',
+            target: { kind: 'inputTarget' },
+            tagQueryType: 'hasAny',
+            tags: ['Soul'],
+          });
+          inspected.push(context!.actionInputTargets?.[0]!);
+          return matches;
+        },
       },
     });
     const condition = {
@@ -201,7 +195,7 @@ describe('EventContextConditionExecutor', () => {
     expect(inspected).toHaveLength(2);
   });
   it('结束原因只读取当前能力实体事件，不把其他事件当成普通结束', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = {
       kind: 'eventAbilityEntityFinishReasonIn',
       reasons: ['soulMainBodyDied'],
@@ -231,19 +225,17 @@ describe('EventContextConditionExecutor', () => {
   it('战技子类型按被检查的技能查询，非战技跳过子类型筛选', () => {
     let subtype: 'normal' | 'additionalNormalSkill' | undefined = 'additionalNormalSkill';
     const reads: string[] = [];
-    const executor = new EventContextConditionExecutor(
-      terminal,
-      undefined,
-      () => 'battleSkill',
-      target => {
+    const executor = new EventContextConditionExecutor({
+      resolveCurrentSkillType: () => 'battleSkill',
+      resolveNormalSkillSubType: target => {
         reads.push(target);
         return subtype;
       },
-      query => [
+      queryTargets: query => [
         { kind: 'spatialPoint', pointId: 1 },
         { kind: 'operator', operatorId: query.kind === 'owner' ? 'owner' : 'controlled' },
       ],
-    );
+    });
     const context = {
       blackboard: new ActionBlackboard(),
       event: {
@@ -290,7 +282,7 @@ describe('EventContextConditionExecutor', () => {
     expect(new Set(reads)).toEqual(new Set(['event', 'owner', 'controlled']));
   });
   it('中断原因只读取当前事件载荷，切换技能与闪避分别判断', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = {
       kind: 'skillInterruptReasonIn' as const,
       reasons: ['castNextSkill'] as const,
@@ -317,7 +309,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('技能属性读取事件技能，再回退执行技能，不读取命中属性', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = { kind: 'skillDamageTypeIn' as const, damageTypes: ['heat'] as const };
     const context = {
       blackboard: new ActionBlackboard(),
@@ -354,7 +346,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('伤害 GameplayTag 为空时排除查询也失败，不把无标签解释为匹配', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const input = {
       side: 'attacker' as const,
       sourceId: 'a',
@@ -379,7 +371,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('伤害检查不能读取治疗修正上下文，也不能导致模拟失败', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       modifierContext: {
@@ -403,7 +395,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('物理异常事件按 Buff 的 affix 编号匹配，不能拿普通创建来源代替', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const cast = {
       skillCastId: 42,
       originSkillId: 'combo',
@@ -441,7 +433,7 @@ describe('EventContextConditionExecutor', () => {
     expect(() => executor.evaluate(condition, context)).toThrow('current Buff affix identity');
   });
   it('实体技能事件不能借来源分类参与玩家技能类型判断', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     expect(() =>
       executor.evaluate(
         { kind: 'eventSkillTypeIn', skillTypes: ['comboSkill'] },
@@ -469,7 +461,7 @@ describe('EventContextConditionExecutor', () => {
   it.each(['abilityEntitySpawned', 'abilityEntityFinished'] as const)(
     '%s 来源条件读取控制器保存的来源，不回退宿主',
     event => {
-      const executor = new EventContextConditionExecutor(terminal);
+      const executor = new EventContextConditionExecutor();
       const skillCastInfo = {
         skillCastId: 42,
         originSkillId: 'origin',
@@ -506,7 +498,7 @@ describe('EventContextConditionExecutor', () => {
     },
   );
   it('同步伤害条件读取临时包，不借环境中残留的 AbilitySystem 事件', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       event: {
@@ -572,7 +564,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches a custom ability event name exactly', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       event: {
@@ -630,20 +622,13 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('queries the current AbilitySystem skill without requiring an event payload', () => {
-    const terminal: CombatOperationExecutor = {
-      execute: () => false,
-      evaluate: () => false,
-    };
-    const executor = new EventContextConditionExecutor(
-      terminal,
-      undefined,
-      target => (target === 'liino' ? 'battleSkill' : undefined),
-      undefined,
-      (_query, context) =>
+    const executor = new EventContextConditionExecutor({
+      resolveCurrentSkillType: target => (target === 'liino' ? 'battleSkill' : undefined),
+      queryTargets: (_query, context) =>
         context.actionOwnerId === undefined
           ? []
           : [{ kind: 'operator', operatorId: context.actionOwnerId }],
-    );
+    });
 
     expect(
       executor.evaluate(
@@ -658,7 +643,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches the event origin, never the listening Buff origin or damage tags', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       skillCastInfo: {
@@ -756,7 +741,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches the physical-infliction type carried by a source output event', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       event: {
@@ -781,7 +766,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('物理异常类型匹配后按原生枚举值写入动作黑板', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const blackboard = new ActionBlackboard({ physicalType: -1 });
     const context = {
       blackboard,
@@ -827,7 +812,7 @@ describe('EventContextConditionExecutor', () => {
   ] as const)(
     '爆发 %s 复用原生附着 Context 的元素条件和 savedKey',
     (burstType, expected, value) => {
-      const executor = new EventContextConditionExecutor(terminal);
+      const executor = new EventContextConditionExecutor();
       const blackboard = new ActionBlackboard({ saved: -1 });
       const event = {
         event: 'beforeOutputSpellBurst' as const,
@@ -852,7 +837,7 @@ describe('EventContextConditionExecutor', () => {
   );
 
   it('matches only the requested element on an enemy infliction event', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = {
       kind: 'eventInflictionElementIn',
       elements: ['cryo', 'nature'],
@@ -884,7 +869,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches an explicitly typed external operator hit and rejects an unspecified type', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = { kind: 'eventDamageTypeIn', damageTypes: ['heat'] } as const;
 
     expect(
@@ -919,7 +904,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches the Buff identity carried by an application event', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       event: {
@@ -950,11 +935,7 @@ describe('EventContextConditionExecutor', () => {
   it('matches an applied Buff child tag through the versioned GameplayTag hierarchy', () => {
     const parentPath = 'Skill/Character/Common/PhysicalStatus';
     const childPath = `${parentPath}/FractureStatus`;
-    const registry = new GameplayTagRegistry([parentPath, childPath]);
-    const executor = new EventContextConditionExecutor(
-      terminal,
-      (_targetId, ownedTags, requiredTags, match) => registry.query(ownedTags, requiredTags, match),
-    );
+    const executor = new EventContextConditionExecutor();
 
     expect(
       executor.evaluate(
@@ -985,7 +966,7 @@ describe('EventContextConditionExecutor', () => {
     ['absorbed', false],
     ['other', false],
   ] as const)('classifies finished Buff reason %s', (reason, expected) => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     expect(
       executor.evaluate(
         { kind: 'eventBuffEndedEarly' },
@@ -1008,7 +989,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('uses the same Buff-tag condition for applied and finished Ability events', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = {
       kind: 'eventBuffTagsMatch',
       match: 'hasAny',
@@ -1041,7 +1022,7 @@ describe('EventContextConditionExecutor', () => {
     ['exceptAny', ['normalSkill'], true],
     ['exceptAll', ['comboSkill', 'powerAttack'], true],
   ] as const)('evaluates %s against damage tags', (match, tags, expected) => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     expect(
       executor.evaluate(
         { kind: 'eventDamageTagsMatch', match, tags },
@@ -1054,7 +1035,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('rejects use outside an event response and returns false for unrelated events', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const condition = {
       kind: 'eventDamageTagsMatch',
       match: 'hasAny',
@@ -1081,7 +1062,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('evaluates damage tags independently from skill tags', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     expect(
       executor.evaluate(
         {
@@ -1106,7 +1087,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches heal tags and writes native overheal outputs before returning', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const blackboard = new ActionBlackboard();
     const context = {
       blackboard,
@@ -1181,7 +1162,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('matches consumed Buff tags and writes the event Buff identity', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const blackboard = new ActionBlackboard({ buffid: '' });
     expect(
       executor.evaluate(
@@ -1215,7 +1196,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('按 OnObtainAtb 的来源和获得方式筛选技力事件，并允许未勾选维度作为通配符', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const context = {
       blackboard: new ActionBlackboard(),
       event: {
@@ -1243,7 +1224,7 @@ describe('EventContextConditionExecutor', () => {
   });
 
   it('compares the consumed layer snapshot and writes the configured output key', () => {
-    const executor = new EventContextConditionExecutor(terminal);
+    const executor = new EventContextConditionExecutor();
     const blackboard = new ActionBlackboard({ count: 0 });
     const context = {
       blackboard,
@@ -1306,7 +1287,7 @@ describe('EventContextConditionExecutor', () => {
   it.each(['buffEnhanceChanged', 'buffAbsorbedFrameEnd', 'buffConsumedFrameEnd'] as const)(
     '%s compares signed layer changes and only writes after a match',
     eventName => {
-      const executor = new EventContextConditionExecutor(terminal);
+      const executor = new EventContextConditionExecutor();
       const blackboard = new ActionBlackboard({ count: 7 });
       const context = {
         blackboard,
@@ -1340,7 +1321,7 @@ describe('EventContextConditionExecutor', () => {
 });
 
 describe('事件技能标签', () => {
-  const executor = new EventContextConditionExecutor(terminal);
+  const executor = new EventContextConditionExecutor();
   const source = {
     skillCastId: 1,
     originSkillId: 'source',

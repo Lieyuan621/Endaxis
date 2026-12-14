@@ -14,7 +14,8 @@ import {
 } from '../../src/ui/action-graph/actionNodeSchemas.generated.ts';
 import { describeNodeFields, generateActionNodeSchemas } from './generateActionNodeSchema.ts';
 
-const schemas = generateActionNodeSchemas();
+const generatedData: Record<string, NodeSchema> = {};
+const schemas = generateActionNodeSchemas(generatedData);
 
 function field(kind: ActionGraphStep['kind'], ...path: string[]) {
   const result = schemas[kind].fields.find(item => item.path.join('.') === path.join('.'));
@@ -28,8 +29,8 @@ test('covers every contract action and graph-only call without using data instan
     [...COMBAT_STEP_KINDS, 'callMacro', 'callResource'].sort(),
   );
   assert.deepEqual(
-    renderSharedSchemaValues([schemas]),
-    renderSharedSchemaValues([actionNodeSchemas]),
+    renderSharedSchemaValues(Object.entries(schemas)),
+    renderSharedSchemaValues(Object.entries(actionNodeSchemas)),
   );
   for (const [kind, schema] of Object.entries(schemas)) {
     assert.deepEqual(Object.keys(schema), ['fields']);
@@ -85,17 +86,16 @@ test('distinguishes operand, primitive and complex data without guessing values'
 });
 
 test('derives the string data family from the actual contract operand without a second expression shape', () => {
-  const generated: Record<string, NodeSchema> = {};
-  generateActionNodeSchemas(generated);
   assert.deepEqual(
-    renderSharedSchemaValues([generated]),
-    renderSharedSchemaValues([dataNodeSchemas]),
+    renderSharedSchemaValues(Object.entries(generatedData)),
+    renderSharedSchemaValues(Object.entries(dataNodeSchemas)),
   );
-  for (const schema of Object.values(generated)) assert.deepEqual(Object.keys(schema), ['fields']);
-  const expression = generated['string:stringOperand']!.fields[0]!;
+  for (const schema of Object.values(generatedData))
+    assert.deepEqual(Object.keys(schema), ['fields']);
+  const expression = generatedData['string:stringOperand']!.fields[0]!;
   assert.deepEqual(expression.path, ['expression']);
   assert.ok(expression.valueSchema);
-  assert.equal(generated['string:blackboardString'], undefined);
+  assert.equal(generatedData['string:blackboardString'], undefined);
 });
 
 test('shared values preserve complete catalogs, field order and distinct source/scope metadata', () => {

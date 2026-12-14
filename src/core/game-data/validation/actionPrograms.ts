@@ -1,15 +1,13 @@
+import { validateProjectileAction } from './projectile';
 import { validateTimeScaleCurve } from './timeScaleCurve.ts';
 import { COMBAT_FACTIONS } from '../../../../packages/game-data-contract/src/primitives';
-/**
- * 动作程序的严格结构校验。序列、内联能力实体和子技能互相递归，保留同一校验入口；
- * 条件和值规则独立复用，Buff 安装校验通过回调继续检查嵌套程序。
- */
 import { DIRECT_COMBAT_EVENT_TRIGGER_EVENTS } from '../../../../packages/game-data-contract/src/actions';
 import {
   ACTION_VALUE_CALCULATION_OPERATIONS,
   ACTION_VALUE_OPERATIONS,
   BUFF_SINGLE_TARGETS,
   COMBAT_STEP_KINDS,
+  type CombatStepKind,
   DAMAGE_CALCULATIONS,
   OPERATOR_ATTRIBUTES,
   SP_GAIN_KINDS,
@@ -26,6 +24,7 @@ import {
   DAMAGE_SCALE_ZONES,
 } from '../../../../packages/game-data-contract/src/modifiers';
 import {
+  DefinitionFields,
   type SkillDefinitionValidationIssue,
   DAMAGE_TYPES_SET,
   DAMAGE_TAGS_SET,
@@ -41,6 +40,7 @@ import {
   requireNonNegativeInteger,
   requireBoolean,
   requireEnum,
+  validateBlackboardAssignments,
   validateLevelValues,
   validateActionValueOperand,
   validateActionStringOperand,
@@ -54,7 +54,7 @@ import {
   requireInteger,
 } from './definitionValues';
 import { validateCombatCondition, validateTargetQuery } from './combatConditions';
-import { validateGraphDataReferences } from '../../action-graph/actionGraphData';
+import { validateActionGraph } from '../../action-graph/actionGraphValidation';
 import type { ActionGraphDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
 import { validateBuffApplication } from './buffApplication';
 import {
@@ -224,10 +224,6 @@ function validateResourceChangeMetadata(
   }
 }
 
-/**
- * CombatStep 的严格验证，覆盖全部 kind 及其参数、互斥/条件字段。
- * dealDamage 的非空 key 由调用方通过 collectDamageStepKeys 统一报告。
- */
 function validateAbilityEntityChildSkill(
   value: unknown,
   path: string,
@@ -546,16 +542,32 @@ function validateAbilityEntityDefinitionNumber(
   }
 }
 
-function validateCombatStep(
-  value: unknown,
+function validateDamageTarget(
+  parameters: Record<string, unknown>,
   path: string,
   out: SkillDefinitionValidationIssue[],
-  currentTargetAvailable = false,
 ): void {
-  const record = asRecord(value, path, out);
-  if (record === null) return;
+  if (parameters.attacker !== undefined)
+    requireEnum(parameters, 'attacker', new Set(['actionOwner', 'actionSource']), path, out);
+  if (parameters.alwaysNext !== undefined) requireBoolean(parameters, 'alwaysNext', path, out);
+  if (typeof parameters.target === 'object' && parameters.target !== null)
+    validateTargetQuery(parameters.target, `${path}.target`, out);
+  else if (parameters.target !== undefined)
+    requireEnum(parameters, 'target', new Set(['enemy', 'actionInputTarget']), path, out);
+}
+
+function isCombatStepKind(kind: string): kind is CombatStepKind {
+  return STEP_KINDS.has(kind);
+}
+
+/** 同一处分派参数和子图入口。入口可用的执行上下文由 validateActionGraphContexts 按路径检查。 */
+function validateCombatStep(
+  record: Record<string, unknown>,
+  path: string,
+  out: SkillDefinitionValidationIssue[],
+): void {
   const kind = requireString(record, 'kind', path, out);
-  if (kind === null || !STEP_KINDS.has(kind)) {
+  if (kind === null || !isCombatStepKind(kind)) {
     if (kind !== null) push(out, `${path}.kind`, 'unknown combat step kind');
     return;
   }
@@ -563,12 +575,10 @@ function validateCombatStep(
     push(out, `${path}.key`, 'expected a string');
   }
 
-  const parameters = asRecord(record.parameters, `${path}.parameters`, out);
+  const parameterPath = `${path}.parameters`;
+  const parameters = asRecord(record.parameters, parameterPath, out);
   if (parameters === null) return;
-
-  const requireTarget = (): void => {
-    requireEnum(parameters, 'target', COMBAT_TARGETS_SET, `${path}.parameters`, out);
-  };
+  const fields = new DefinitionFields(parameters, parameterPath, out);
 
   switch (kind) {
     case 'findTargets': {
@@ -576,44 +586,40 @@ function validateCombatStep(
         const interval = requireFiniteNumber(
           parameters,
           'continuousIntervalSeconds',
-          `${path}.parameters`,
+          parameterPath,
           out,
         );
         if (interval !== null && interval <= 0)
-          push(out, `${path}.parameters.continuousIntervalSeconds`, 'expected a positive number');
+          push(out, `${parameterPath}.continuousIntervalSeconds`, 'expected a positive number');
       }
-      if (parameters.center !== undefined)
-        validateTargetQuery(parameters.center, `${path}.parameters.center`, out);
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
-      validateTargetQuery(parameters.owner, `${path}.parameters.owner`, out);
-      validateTargetQuery(parameters.query, `${path}.parameters.query`, out);
+      fields.optional('center', validateTargetQuery);
+      fields.string('saveToContextKey');
+      fields.check('owner', validateTargetQuery);
+      fields.check('query', validateTargetQuery);
       break;
     }
     case 'copyContextTargets': {
-      if (parameters.convertEntitiesToPositions !== undefined)
-        requireBoolean(parameters, 'convertEntitiesToPositions', `${path}.parameters`, out);
-      if (parameters.excludeTargets !== undefined)
-        validateTargetQuery(parameters.excludeTargets, `${path}.parameters.excludeTargets`, out);
-      if (parameters.replacePartsWithMainBodies !== undefined)
-        requireBoolean(parameters, 'replacePartsWithMainBodies', `${path}.parameters`, out);
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
+      fields.optionalBooleans('convertEntitiesToPositions');
+      fields.optional('excludeTargets', validateTargetQuery);
+      fields.optionalBooleans('replacePartsWithMainBodies');
+      fields.string('saveToContextKey');
+      fields.check('source', validateTargetQuery);
       break;
     }
     case 'mergeContextTargets':
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
+      fields.string('saveToContextKey');
       if (!Array.isArray(parameters.sources)) {
-        push(out, `${path}.parameters.sources`, 'expected an array');
+        push(out, `${parameterPath}.sources`, 'expected an array');
       } else {
         parameters.sources.forEach((source, index) => {
-          const sourcePath = `${path}.parameters.sources[${index}]`;
+          const sourcePath = `${parameterPath}.sources[${index}]`;
           validateTargetQuery(source, sourcePath, out);
         });
       }
       break;
     case 'findCharacterTeamTargets': {
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
-      const selectionPath = `${path}.parameters.selection`;
+      fields.string('saveToContextKey');
+      const selectionPath = `${parameterPath}.selection`;
       const selection = asRecord(parameters.selection, selectionPath, out);
       if (selection !== null) {
         const selectionKind = requireString(selection, 'kind', selectionPath, out);
@@ -663,33 +669,34 @@ function validateCombatStep(
       break;
     }
     case 'blowOffEnemy':
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
+      fields.check('source', validateTargetQuery);
+      fields.check('targets', validateTargetQuery);
       if (parameters.deadOption !== 'OnlyDead')
-        push(out, `${path}.parameters.deadOption`, 'only OnlyDead is currently supported');
+        push(out, `${parameterPath}.deadOption`, 'only OnlyDead is currently supported');
       break;
     case 'exitControlledState':
       break;
     case 'pushBack':
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateTargetQuery(parameters.sourcePoint, `${path}.parameters.sourcePoint`, out);
+      fields.check('source', validateTargetQuery);
+      fields.check('targets', validateTargetQuery);
+      fields.check('sourcePoint', validateTargetQuery);
       break;
     case 'pull':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateTargetQuery(parameters.destination, `${path}.parameters.destination`, out);
-      requireBoolean(parameters, 'alwaysNext', `${path}.parameters`, out);
+      fields.check('targets', validateTargetQuery);
+      fields.check('destination', validateTargetQuery);
+      fields.boolean('alwaysNext');
       if (parameters.targetType !== 'Enemy' && parameters.targetType !== 'Character')
-        push(out, `${path}.parameters.targetType`, 'expected Enemy or Character');
+        push(out, `${parameterPath}.targetType`, 'expected Enemy or Character');
       break;
     case 'saveTargetDistance':
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+      fields.string('outputKey');
+      fields.check('source', validateTargetQuery);
+      fields.check('target', validateTargetQuery);
       break;
     case 'createSpatialPointTargets':
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
-      validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
+      fields.optional('origin', validateTargetQuery);
+      fields.string('saveToContextKey');
+      fields.check('count', validateActionValueOperand);
       break;
     case 'findOwnerSpawnedAbilityEntities': {
       if (
@@ -697,20 +704,18 @@ function validateCombatStep(
         parameters.objectType !== 'abilityEntity' &&
         parameters.objectType !== 'none'
       ) {
-        push(out, `${path}.parameters.objectType`, 'expected abilityEntity or none');
+        push(out, `${parameterPath}.objectType`, 'expected abilityEntity or none');
       }
-      validateEntityTagFilters(parameters.tagFilters, `${path}.parameters.tagFilters`, out);
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
-      validateTargetQuery(parameters.owner, `${path}.parameters.owner`, out);
+      fields.check('tagFilters', validateEntityTagFilters);
+      fields.string('saveToContextKey');
+      fields.check('owner', validateTargetQuery);
 
-      if (parameters.sameSourceSkillCast !== undefined) {
-        requireBoolean(parameters, 'sameSourceSkillCast', `${path}.parameters`, out);
-      }
+      fields.optionalBooleans('sameSourceSkillCast');
       if (parameters.maxTargets !== undefined) {
-        requireNonNegativeInteger(parameters, 'maxTargets', `${path}.parameters`, out);
+        requireNonNegativeInteger(parameters, 'maxTargets', parameterPath, out);
       }
       if (parameters.circularOrder !== undefined) {
-        const orderPath = `${path}.parameters.circularOrder`;
+        const orderPath = `${parameterPath}.circularOrder`;
         const order = asRecord(parameters.circularOrder, orderPath, out);
         if (order !== null) {
           requireString(order, 'indexBlackboardKey', orderPath, out);
@@ -723,362 +728,197 @@ function validateCombatStep(
       break;
     }
     case 'pickContextTarget':
-      requireString(parameters, 'sourceContextKey', `${path}.parameters`, out);
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
-      validateActionValueOperand(parameters.index, `${path}.parameters.index`, out);
+      fields.string('sourceContextKey');
+      fields.string('saveToContextKey');
+      fields.check('index', validateActionValueOperand);
       break;
     case 'saveTransferredSource':
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
+      fields.check('source', validateTargetQuery);
+      fields.string('saveToContextKey');
       break;
     case 'forEachContextTarget':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
+      validateActionGraphReference(record.body, `${path}.body`, out);
+      fields.check('targets', validateTargetQuery);
       break;
     case 'setAbilityEntityRemainingDuration':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      validateActionValueOperand(parameters.value, `${path}.parameters.value`, out);
-      break;
-    case 'setAbilityEntityTarget':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      break;
-    case 'setCountShieldUi':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      requireBoolean(parameters, 'remove', `${path}.parameters`, out);
-      validateActionValueOperand(parameters.maximum, `${path}.parameters.maximum`, out);
-      validateActionValueOperand(parameters.current, `${path}.parameters.current`, out);
-      break;
-    case 'setCharacterPassiveUiValue':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      validateActionValueOperand(parameters.value, `${path}.parameters.value`, out);
+      fields.check('target', validateTargetQuery);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'interruptCurrentSkill':
     case 'finishOwner':
+    case 'setAbilityEntityTarget':
+      fields.check('targets', validateTargetQuery);
+      break;
+    case 'setCountShieldUi':
+      fields.check('target', validateTargetQuery);
+      fields.boolean('remove');
+      fields.check('maximum', validateActionValueOperand);
+      fields.check('current', validateActionValueOperand);
+      break;
+    case 'setCharacterPassiveUiValue':
+      fields.check('target', validateTargetQuery);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'startCurrentAbilityEntityChildSkillById':
-      requireString(parameters, 'childSkillId', `${path}.parameters`, out);
-      if (!currentTargetAvailable) push(out, path, 'requires a forEachContextTarget body');
+      fields.string('childSkillId');
       break;
     case 'spawnAbilityEntity': {
-      validateTargetQuery(parameters.bornAt, `${path}.parameters.bornAt`, out);
+      fields.check('bornAt', validateTargetQuery);
       if (parameters.source !== undefined) {
         if (typeof parameters.source === 'object' && parameters.source !== null)
-          validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-        else
-          requireEnum(
-            parameters,
-            'source',
-            new Set(['caster', 'currentAbilityEntity']),
-            `${path}.parameters`,
-            out,
-          );
+          fields.check('source', validateTargetQuery);
+        else fields.oneOf('source', ['caster', 'currentAbilityEntity']);
       }
-      requireString(parameters, 'abilityEntityId', `${path}.parameters`, out);
+      fields.string('abilityEntityId');
       if (parameters.childSkillId !== undefined) {
-        requireString(parameters, 'childSkillId', `${path}.parameters`, out);
+        fields.string('childSkillId');
       }
-      const definitionPath = `${path}.parameters.definition`;
+      const definitionPath = `${parameterPath}.definition`;
       const definition =
         parameters.definition === undefined
           ? null
           : asRecord(parameters.definition, definitionPath, out);
       if (definition !== null)
         out.push(...validateAbilityEntityDefinition(definition, definitionPath));
-      if (parameters.inheritActionBlackboard !== undefined) {
-        requireBoolean(parameters, 'inheritActionBlackboard', `${path}.parameters`, out);
-      }
-      if (parameters.allowMultiInputTarget !== undefined)
-        requireBoolean(parameters, 'allowMultiInputTarget', `${path}.parameters`, out);
+      fields.optionalBooleans(
+        'inheritActionBlackboard',
+        'inheritSourceSkillCastInfo',
+        'allowMultiInputTarget',
+      );
       if (parameters.target !== undefined) {
-        if (parameters.target === 'currentAbilityEntity') {
-          if (!currentTargetAvailable) push(out, path, 'requires a forEachContextTarget body');
-        } else if (typeof parameters.target === 'object' && parameters.target !== null) {
-          validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-        } else if (parameters.target !== 'actionInputTarget') {
-          requireTarget();
+        if (typeof parameters.target === 'object' && parameters.target !== null) {
+          fields.check('target', validateTargetQuery);
+        } else if (
+          parameters.target !== 'actionInputTarget' &&
+          parameters.target !== 'currentAbilityEntity'
+        ) {
+          fields.oneOf('target', COMBAT_TARGETS_SET);
         }
       }
-      if (parameters.overrideDurationSeconds !== undefined) {
-        validateActionValueOperand(
-          parameters.overrideDurationSeconds,
-          `${path}.parameters.overrideDurationSeconds`,
-          out,
-        );
-      }
+      fields.optional('overrideDurationSeconds', validateActionValueOperand);
       if (parameters.saveToContextKey !== undefined) {
-        requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
+        fields.string('saveToContextKey');
       }
-      requireBoolean(parameters, 'dieWhenSourceDies', `${path}.parameters`, out);
-      if (parameters.finishByAction !== undefined) {
-        requireBoolean(parameters, 'finishByAction', `${path}.parameters`, out);
-      }
-      if (parameters.blackboardAssignments !== undefined) {
-        const assignments = asRecord(
-          parameters.blackboardAssignments,
-          `${path}.parameters.blackboardAssignments`,
-          out,
-        );
-        if (assignments !== null) {
-          for (const [key, operand] of Object.entries(assignments)) {
-            if (key.length === 0) {
-              push(out, `${path}.parameters.blackboardAssignments`, 'contains an empty key');
-            }
-            validateActionValueOperand(
-              operand,
-              `${path}.parameters.blackboardAssignments.${key}`,
-              out,
-            );
-          }
-        }
-      }
-      if (parameters.keywordEnhancements !== undefined) {
-        const enhancementsPath = `${path}.parameters.keywordEnhancements`;
-        if (!Array.isArray(parameters.keywordEnhancements)) {
-          push(out, enhancementsPath, 'expected an array');
-        } else {
-          parameters.keywordEnhancements.forEach((value, index) => {
-            const enhancementPath = `${enhancementsPath}[${index}]`;
-            const enhancement = asRecord(value, enhancementPath, out);
-            if (enhancement === null) return;
-            if (
-              !Array.isArray(enhancement.triggerBuffIds) ||
-              enhancement.triggerBuffIds.length === 0
-            ) {
-              push(out, `${enhancementPath}.triggerBuffIds`, 'expected a non-empty array');
-            } else {
-              enhancement.triggerBuffIds.forEach((id, idIndex) => {
-                if (typeof id !== 'string' || id.length === 0)
-                  push(
-                    out,
-                    `${enhancementPath}.triggerBuffIds[${idIndex}]`,
-                    'expected non-empty string',
-                  );
-              });
-            }
-            requireEnum(
-              enhancement,
-              'operation',
-              new Set(['assign', 'add', 'multiply']),
-              enhancementPath,
-              out,
-            );
-            validateActionValueOperand(enhancement.value, `${enhancementPath}.value`, out);
-          });
-        }
-      }
-      if (parameters.stringBlackboardAssignments !== undefined) {
-        const assignments = asRecord(
-          parameters.stringBlackboardAssignments,
-          `${path}.parameters.stringBlackboardAssignments`,
-          out,
-        );
-        if (assignments !== null) {
-          for (const [key, value] of Object.entries(assignments)) {
-            if (key.trim().length === 0) {
-              push(out, `${path}.parameters.stringBlackboardAssignments`, 'contains an empty key');
-            }
-            if (typeof value !== 'string' || value.trim().length === 0) {
-              push(
-                out,
-                `${path}.parameters.stringBlackboardAssignments.${key}`,
-                'expected a non-empty string',
-              );
-            }
-          }
-        }
-      }
-      if (parameters.copiedBlackboardAssignments !== undefined) {
-        const assignments = asRecord(
-          parameters.copiedBlackboardAssignments,
-          `${path}.parameters.copiedBlackboardAssignments`,
-          out,
-        );
-        if (assignments !== null) {
-          for (const [key, value] of Object.entries(assignments)) {
-            if (key.trim().length === 0) {
-              push(out, `${path}.parameters.copiedBlackboardAssignments`, 'contains an empty key');
-            }
-            if (typeof value !== 'string' || value.trim().length === 0) {
-              push(
-                out,
-                `${path}.parameters.copiedBlackboardAssignments.${key}`,
-                'expected a non-empty source key',
-              );
-            }
-          }
-        }
-      }
+      fields.boolean('dieWhenSourceDies');
+      fields.optionalBooleans('dieWhenTargetDies', 'finishByAction');
+      validateBlackboardAssignments(parameters, parameterPath, out, validateActionValueOperand);
       break;
     }
     case 'triggerCharacterInflictionEvent':
-      requireEnum(
-        parameters,
-        'event',
-        new Set(['afterTakeSpellInfliction', 'beforeTakeSpellAbnormal', 'afterTakeSpellAbnormal']),
-        `${path}.parameters`,
-        out,
-      );
-      requireEnum(
-        parameters,
-        'eventSource',
-        BUFF_APPLICATION_SOURCES_SET,
-        `${path}.parameters`,
-        out,
-      );
-      requireEnum(parameters, 'element', INFLICTION_ELEMENTS_SET, `${path}.parameters`, out);
+      fields.oneOf('event', [
+        'afterTakeSpellInfliction',
+        'beforeTakeSpellAbnormal',
+        'afterTakeSpellAbnormal',
+      ]);
+      fields.oneOf('eventSource', BUFF_APPLICATION_SOURCES_SET);
+      fields.oneOf('element', INFLICTION_ELEMENTS_SET);
       break;
     case 'applyCharacterInfliction':
-      requireEnum(parameters, 'element', INFLICTION_ELEMENTS_SET, `${path}.parameters`, out);
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
-      requireBoolean(parameters, 'directToTriggered', `${path}.parameters`, out);
-      requireBoolean(parameters, 'ignoreWeakImmune', `${path}.parameters`, out);
-      requireBoolean(parameters, 'ignoreAddingCooldown', `${path}.parameters`, out);
+      fields.oneOf('element', INFLICTION_ELEMENTS_SET);
+      fields.check('source', validateTargetQuery);
+      fields.check('target', validateTargetQuery);
+      fields.check('count', validateActionValueOperand);
+      fields.boolean('directToTriggered');
+      fields.boolean('ignoreWeakImmune');
+      fields.boolean('ignoreAddingCooldown');
       break;
     case 'forceSpellStatus':
-      if (parameters.source !== undefined)
-        validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      if (typeof parameters.target === 'object')
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      else requireEnum(parameters, 'target', new Set(['enemy']), `${path}.parameters`, out);
-      requireEnum(parameters, 'element', INFLICTION_ELEMENTS_SET, `${path}.parameters`, out);
-      requireEnum(
-        parameters,
-        'consumedElement',
-        INFLICTION_ELEMENTS_SET,
-        `${path}.parameters`,
-        out,
-      );
-      validateActionValueOperand(
-        parameters.consumedLayers,
-        `${path}.parameters.consumedLayers`,
-        out,
-      );
-      validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
-      requireBoolean(parameters, 'isExtra', `${path}.parameters`, out);
+      fields.optional('source', validateTargetQuery);
+      if (typeof parameters.target === 'object') fields.check('target', validateTargetQuery);
+      else fields.oneOf('target', ['enemy']);
+      fields.oneOf('element', INFLICTION_ELEMENTS_SET);
+      fields.oneOf('consumedElement', INFLICTION_ELEMENTS_SET);
+      fields.check('consumedLayers', validateActionValueOperand);
+      fields.check('count', validateActionValueOperand);
+      fields.boolean('isExtra');
       break;
     case 'applyElementalInfliction':
-      if (parameters.source !== undefined)
-        validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      if (parameters.inverseReaction !== undefined)
-        requireBoolean(parameters, 'inverseReaction', `${path}.parameters`, out);
-      requireEnum(parameters, 'element', INFLICTION_ELEMENTS_SET, `${path}.parameters`, out);
-      requireBoolean(parameters, 'isExtra', `${path}.parameters`, out);
+      fields.optional('source', validateTargetQuery);
+      fields.optionalBooleans('inverseReaction');
+      fields.oneOf('element', INFLICTION_ELEMENTS_SET);
+      fields.boolean('isExtra');
       if (
         parameters.target !== undefined &&
         typeof parameters.target !== 'object' &&
         !['enemy', 'buffOwner'].includes(parameters.target as string)
       ) {
-        push(out, `${path}.parameters.target`, "expected 'enemy' or 'buffOwner'");
+        push(out, `${parameterPath}.target`, "expected 'enemy' or 'buffOwner'");
       }
-      if (typeof parameters.target === 'object')
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+      if (typeof parameters.target === 'object') fields.check('target', validateTargetQuery);
       break;
     case 'triggerSpellBurst':
-      requireEnum(
-        parameters,
-        'burstType',
-        new Set(['Fire', 'Pulse', 'Cryst', 'Natural']),
-        `${path}.parameters`,
-        out,
-      );
+      fields.oneOf('burstType', ['Fire', 'Pulse', 'Cryst', 'Natural']);
       break;
     case 'dealDamage': {
-      if (parameters.alwaysNext !== undefined)
-        requireBoolean(parameters, 'alwaysNext', `${path}.parameters`, out);
-      if (typeof parameters.target === 'object' && parameters.target !== null) {
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      } else if (parameters.target !== undefined)
-        requireEnum(
-          parameters,
-          'target',
-          new Set(['enemy', 'actionInputTarget']),
-          `${path}.parameters`,
-          out,
-        );
-      requireEnum(parameters, 'damageType', DAMAGE_TYPES_SET, `${path}.parameters`, out);
-      if (parameters.attacker !== undefined)
-        requireEnum(
-          parameters,
-          'attacker',
-          new Set(['actionOwner', 'actionSource']),
-          `${path}.parameters`,
-          out,
-        );
+      validateDamageTarget(parameters, parameterPath, out);
+      fields.oneOf('damageType', DAMAGE_TYPES_SET);
       if (parameters.calculation !== undefined) {
-        requireEnum(parameters, 'calculation', DAMAGE_CALCULATIONS_SET, `${path}.parameters`, out);
+        fields.oneOf('calculation', DAMAGE_CALCULATIONS_SET);
       }
-      validateLevelValuesOrActionValueOperand(
-        parameters.attackScale,
-        `${path}.parameters.attackScale`,
-        out,
-      );
+      fields.check('attackScale', validateLevelValuesOrActionValueOperand);
       if (
         parameters.takeAttackSnapshot !== undefined &&
         typeof parameters.takeAttackSnapshot !== 'boolean'
       )
-        push(out, `${path}.parameters.takeAttackSnapshot`, 'expected boolean');
+        push(out, `${parameterPath}.takeAttackSnapshot`, 'expected boolean');
       if (parameters.calculationMultiplier !== undefined) {
         // 破防倍率与定值倍率是不同的原生计算参数。
-        validateLevelValues(
-          parameters.calculationMultiplier,
-          `${path}.parameters.calculationMultiplier`,
-          out,
-        );
+        fields.check('calculationMultiplier', validateLevelValues);
         if (parameters.calculation !== 'breakingAttack') {
           push(
             out,
-            `${path}.parameters.calculationMultiplier`,
+            `${parameterPath}.calculationMultiplier`,
             "requires calculation 'breakingAttack'",
           );
         }
       }
-      validateDamageTags(parameters.tags, `${path}.parameters.tags`, out, false);
+      if (parameters.calculation === 'attribute') {
+        fields.string('calculationAttribute');
+        if (parameters.attributeSource !== undefined && parameters.attributeSource !== 'target')
+          push(out, `${parameterPath}.attributeSource`, "expected 'target'");
+        fields.optional('calculationAddition', validateLevelValuesOrActionValueOperand);
+      } else {
+        for (const field of ['calculationAttribute', 'attributeSource', 'calculationAddition']) {
+          if (parameters[field] !== undefined)
+            push(out, `${parameterPath}.${field}`, "requires calculation 'attribute'");
+        }
+      }
+      validateDamageTags(parameters.tags, `${parameterPath}.tags`, out, false);
       for (const field of ['calculationValue', 'calculationValueScale'] as const) {
         if (parameters[field] !== undefined) {
           validateLevelValuesOrActionValueOperand(
             parameters[field],
-            `${path}.parameters.${field}`,
+            `${parameterPath}.${field}`,
             out,
           );
           if (parameters.calculation !== 'definite')
-            push(out, `${path}.parameters.${field}`, "requires calculation 'definite'");
+            push(out, `${parameterPath}.${field}`, "requires calculation 'definite'");
         }
       }
       if (parameters.calculation === 'definite' && parameters.calculationValue === undefined)
-        push(out, `${path}.parameters.calculationValue`, 'required for definite calculation');
+        push(out, `${parameterPath}.calculationValue`, 'required for definite calculation');
       if (parameters.gameplayTags !== undefined) {
-        validateGameplayTags(parameters.gameplayTags, `${path}.parameters.gameplayTags`, out, true);
+        validateGameplayTags(parameters.gameplayTags, `${parameterPath}.gameplayTags`, out, true);
       }
-      if (parameters.stagger !== undefined) {
-        validateLevelValuesOrActionValueOperand(
-          parameters.stagger,
-          `${path}.parameters.stagger`,
-          out,
-        );
-      }
+      fields.optional('stagger', validateLevelValuesOrActionValueOperand);
       if (parameters.staggerMultiplier !== undefined) {
-        validateLevelValuesOrActionValueOperand(
-          parameters.staggerMultiplier,
-          `${path}.parameters.staggerMultiplier`,
-          out,
-        );
+        fields.check('staggerMultiplier', validateLevelValuesOrActionValueOperand);
         if (parameters.stagger === undefined) {
-          push(out, `${path}.parameters.staggerMultiplier`, 'requires stagger');
+          push(out, `${parameterPath}.staggerMultiplier`, 'requires stagger');
         }
       }
       if (
         parameters.staggerOnlyWhenCasterControlled !== undefined &&
         typeof parameters.staggerOnlyWhenCasterControlled !== 'boolean'
       ) {
-        push(out, `${path}.parameters.staggerOnlyWhenCasterControlled`, 'expected boolean');
+        push(out, `${parameterPath}.staggerOnlyWhenCasterControlled`, 'expected boolean');
       }
       if (parameters.instantAttributeModifiers !== undefined) {
         if (!Array.isArray(parameters.instantAttributeModifiers)) {
-          push(out, `${path}.parameters.instantAttributeModifiers`, 'expected array');
+          push(out, `${parameterPath}.instantAttributeModifiers`, 'expected array');
         } else {
           parameters.instantAttributeModifiers.forEach((rawModifier, index) => {
-            const modifierPath = `${path}.parameters.instantAttributeModifiers[${index}]`;
+            const modifierPath = `${parameterPath}.instantAttributeModifiers[${index}]`;
             const modifier = asRecord(rawModifier, modifierPath, out);
             if (modifier === null) return;
             requireEnum(modifier, 'targetSide', DAMAGE_MODIFIER_SIDES_SET, modifierPath, out);
@@ -1097,10 +937,10 @@ function validateCombatStep(
       }
       if (parameters.instantDamageScaleModifiers !== undefined) {
         if (!Array.isArray(parameters.instantDamageScaleModifiers)) {
-          push(out, `${path}.parameters.instantDamageScaleModifiers`, 'expected array');
+          push(out, `${parameterPath}.instantDamageScaleModifiers`, 'expected array');
         } else {
           parameters.instantDamageScaleModifiers.forEach((rawModifier, index) => {
-            const modifierPath = `${path}.parameters.instantDamageScaleModifiers[${index}]`;
+            const modifierPath = `${parameterPath}.instantDamageScaleModifiers[${index}]`;
             const modifier = asRecord(rawModifier, modifierPath, out);
             if (modifier === null) return;
             requireEnum(modifier, 'side', DAMAGE_SCALE_SIDES_SET, modifierPath, out);
@@ -1112,99 +952,56 @@ function validateCombatStep(
       break;
     }
     case 'dealStagger':
-      if (parameters.attacker !== undefined)
-        requireEnum(
-          parameters,
-          'attacker',
-          new Set(['actionOwner', 'actionSource']),
-          `${path}.parameters`,
-          out,
-        );
-      if (parameters.alwaysNext !== undefined)
-        requireBoolean(parameters, 'alwaysNext', `${path}.parameters`, out);
-      if (typeof parameters.target === 'object' && parameters.target !== null) {
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      } else if (parameters.target !== undefined)
-        requireEnum(
-          parameters,
-          'target',
-          new Set(['enemy', 'actionInputTarget']),
-          `${path}.parameters`,
-          out,
-        );
-      validateLevelValuesOrActionValueOperand(parameters.value, `${path}.parameters.value`, out);
-      if (parameters.valueMultiplier !== undefined) {
-        validateLevelValuesOrActionValueOperand(
-          parameters.valueMultiplier,
-          `${path}.parameters.valueMultiplier`,
-          out,
-        );
-      }
+      validateDamageTarget(parameters, parameterPath, out);
+      if (parameters.tags !== undefined)
+        validateDamageTags(parameters.tags, `${parameterPath}.tags`, out, false);
+      fields.check('value', validateLevelValuesOrActionValueOperand);
+      fields.optional('valueMultiplier', validateLevelValuesOrActionValueOperand);
       break;
     case 'recoverPoise':
     case 'heal':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      const healer = asRecord(parameters.healer, `${path}.parameters.healer`, out);
+      fields.check('target', validateTargetQuery);
+      const healer = asRecord(parameters.healer, `${parameterPath}.healer`, out);
       if (healer) {
         requireEnum(
           healer,
           'kind',
           new Set(['source', 'owner', 'inputTarget', 'currentTarget', 'context', 'mainCharacter']),
-          `${path}.parameters.healer`,
+          `${parameterPath}.healer`,
           out,
         );
-        if (healer.kind === 'context')
-          requireString(healer, 'key', `${path}.parameters.healer`, out);
+        if (healer.kind === 'context') requireString(healer, 'key', `${parameterPath}.healer`, out);
       }
-      if (parameters.alwaysNext !== undefined) {
-        requireBoolean(parameters, 'alwaysNext', `${path}.parameters`, out);
-      }
+      fields.optionalBooleans('alwaysNext');
       if (parameters.amount === undefined) {
         if (kind === 'heal' && parameters.attribute === 'MaxUltimateSp')
-          push(out, `${path}.parameters.attribute`, 'unsupported healing calculation attribute');
+          push(out, `${parameterPath}.attribute`, 'unsupported healing calculation attribute');
         if (parameters.attributeSource !== undefined && parameters.attributeSource !== 'target') {
-          push(out, `${path}.parameters.attributeSource`, "expected 'target'");
+          push(out, `${parameterPath}.attributeSource`, "expected 'target'");
         }
-        requireEnum(
-          parameters,
-          'attribute',
-          MULTIPLY_ATTRIBUTE_CALCULATION_ATTRIBUTES_SET,
-          `${path}.parameters`,
-          out,
-        );
-        validateLevelValuesOrActionValueOperand(
-          parameters.multiplier,
-          `${path}.parameters.multiplier`,
-          out,
-        );
-        validateLevelValuesOrActionValueOperand(
-          parameters.addition,
-          `${path}.parameters.addition`,
-          out,
-        );
+        fields.oneOf('attribute', MULTIPLY_ATTRIBUTE_CALCULATION_ATTRIBUTES_SET);
+        fields.check('multiplier', validateLevelValuesOrActionValueOperand);
+        fields.check('addition', validateLevelValuesOrActionValueOperand);
       } else {
-        validateLevelValuesOrActionValueOperand(
-          parameters.amount,
-          `${path}.parameters.amount`,
-          out,
-        );
+        fields.check('amount', validateLevelValuesOrActionValueOperand);
         for (const key of ['attribute', 'attributeSource', 'multiplier', 'addition'] as const) {
           if (parameters[key] !== undefined) {
-            push(out, `${path}.parameters.${key}`, 'cannot be combined with definite amount');
+            push(out, `${parameterPath}.${key}`, 'cannot be combined with definite amount');
           }
         }
       }
       if (kind === 'heal')
-        validateGameplayTags(parameters.tags, `${path}.parameters.tags`, out, true);
+        validateGameplayTags(parameters.tags, `${parameterPath}.tags`, out, true);
       break;
     case 'aura': {
       validateBuffApplication(parameters, path, out, 'aura');
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
+      validateActionGraphReference(record.onEnter, `${path}.onEnter`, out);
+      validateActionGraphReference(record.onExit, `${path}.onExit`, out);
       if (
         parameters.maxInfluenceCountPerTarget !== undefined &&
         !Number.isInteger(parameters.maxInfluenceCountPerTarget)
       )
-        push(out, `${path}.parameters.maxInfluenceCountPerTarget`, 'expected an integer');
+        push(out, `${parameterPath}.maxInfluenceCountPerTarget`, 'expected an integer');
       break;
     }
     case 'applyBuff': {
@@ -1212,92 +1009,79 @@ function validateCombatStep(
       break;
     }
     case 'createGlobalBuff': {
-      requireString(parameters, 'globalBuffId', `${path}.parameters`, out);
-      if (parameters.count !== undefined) {
-        validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
+      fields.string('globalBuffId');
+      fields.optional('count', validateActionValueOperand);
+      if (parameters.source !== undefined && parameters.source !== 'battle') {
+        fields.oneOf('source', BUFF_APPLICATION_SOURCES_SET);
       }
-      if (parameters.source !== undefined) {
-        requireEnum(parameters, 'source', BUFF_APPLICATION_SOURCES_SET, `${path}.parameters`, out);
-      }
-      if (parameters.finishByAction !== undefined) {
-        requireBoolean(parameters, 'finishByAction', `${path}.parameters`, out);
-      }
+      fields.optionalBooleans('finishByAction');
       if (parameters.blackboardAssignments !== undefined) {
         const assignments = asRecord(
           parameters.blackboardAssignments,
-          `${path}.parameters.blackboardAssignments`,
+          `${parameterPath}.blackboardAssignments`,
           out,
         );
         if (assignments !== null) {
           for (const [key, value] of Object.entries(assignments)) {
-            validateActionValueOperand(
-              value,
-              `${path}.parameters.blackboardAssignments.${key}`,
-              out,
-            );
+            validateActionValueOperand(value, `${parameterPath}.blackboardAssignments.${key}`, out);
           }
         }
       }
-      const definition = asRecord(parameters.definition, `${path}.parameters.definition`, out);
+      const definition = asRecord(parameters.definition, `${parameterPath}.definition`, out);
       if (definition !== null) {
         requireEnum(
           definition,
           'stackingType',
           new Set(['unlimited', 'stack']),
-          `${path}.parameters.definition`,
+          `${parameterPath}.definition`,
           out,
         );
         if (definition.maxStackCount !== undefined) {
           const maximum = requireNonNegativeInteger(
             definition,
             'maxStackCount',
-            `${path}.parameters.definition`,
+            `${parameterPath}.definition`,
             out,
           );
           if (maximum === 0)
-            push(out, `${path}.parameters.definition.maxStackCount`, 'expected positive integer');
+            push(out, `${parameterPath}.definition.maxStackCount`, 'expected positive integer');
         }
         if (definition.durationSeconds !== undefined) {
           if (typeof definition.durationSeconds === 'number') {
-            requireFiniteNumber(
-              definition,
-              'durationSeconds',
-              `${path}.parameters.definition`,
-              out,
-            );
+            requireFiniteNumber(definition, 'durationSeconds', `${parameterPath}.definition`, out);
           } else {
             const duration = asRecord(
               definition.durationSeconds,
-              `${path}.parameters.definition.durationSeconds`,
+              `${parameterPath}.definition.durationSeconds`,
               out,
             );
             if (duration !== null)
               requireString(
                 duration,
                 'blackboardKey',
-                `${path}.parameters.definition.durationSeconds`,
+                `${parameterPath}.definition.durationSeconds`,
                 out,
               );
           }
         }
         const blackboard = asRecord(
           definition.blackboard,
-          `${path}.parameters.definition.blackboard`,
+          `${parameterPath}.definition.blackboard`,
           out,
         );
         if (blackboard !== null) {
           for (const [key, value] of Object.entries(blackboard)) {
             if (typeof value !== 'number' && typeof value !== 'string' && value !== null) {
-              push(out, `${path}.parameters.definition.blackboard.${key}`, 'invalid value');
+              push(out, `${parameterPath}.definition.blackboard.${key}`, 'invalid value');
             }
           }
         }
         if (definition.sharedSpModifiers !== undefined) {
           if (!Array.isArray(definition.sharedSpModifiers)) {
-            push(out, `${path}.parameters.definition.sharedSpModifiers`, 'expected an array');
+            push(out, `${parameterPath}.definition.sharedSpModifiers`, 'expected an array');
           } else {
             definition.sharedSpModifiers.forEach((value, index) => {
-              const modifierPath = `${path}.parameters.definition.sharedSpModifiers[${index}]`;
+              const modifierPath = `${parameterPath}.definition.sharedSpModifiers[${index}]`;
               const modifier = asRecord(value, modifierPath, out);
               if (modifier === null) return;
               requireEnum(
@@ -1325,10 +1109,10 @@ function validateCombatStep(
           }
         }
         if (!Array.isArray(definition.children) || definition.children.length === 0) {
-          push(out, `${path}.parameters.definition.children`, 'expected a non-empty array');
+          push(out, `${parameterPath}.definition.children`, 'expected a non-empty array');
         } else {
           definition.children.forEach((value, index) => {
-            const childPath = `${path}.parameters.definition.children[${index}]`;
+            const childPath = `${parameterPath}.definition.children[${index}]`;
             const child = asRecord(value, childPath, out);
             if (child === null) return;
             requireString(child, 'buffId', childPath, out);
@@ -1352,26 +1136,26 @@ function validateCombatStep(
       break;
     }
     case 'finishParentGlobalBuff':
-      requireEnum(parameters, 'reason', new Set(['early', 'other']), `${path}.parameters`, out);
+      fields.oneOf('reason', ['early', 'other']);
       break;
     case 'finishGlobalBuffsById':
       if (!Array.isArray(parameters.globalBuffIds) || parameters.globalBuffIds.length === 0) {
-        push(out, `${path}.parameters.globalBuffIds`, 'expected a non-empty array');
+        push(out, `${parameterPath}.globalBuffIds`, 'expected a non-empty array');
       } else {
         parameters.globalBuffIds.forEach((id, index) => {
           if (typeof id !== 'string' || id.length === 0) {
-            push(out, `${path}.parameters.globalBuffIds[${index}]`, 'expected a non-empty string');
+            push(out, `${parameterPath}.globalBuffIds[${index}]`, 'expected a non-empty string');
           }
         });
       }
-      requireEnum(parameters, 'reason', new Set(['early', 'other']), `${path}.parameters`, out);
+      fields.oneOf('reason', ['early', 'other']);
       break;
     case 'readSkillSettingData':
       if (!Array.isArray(parameters.items)) {
-        push(out, `${path}.parameters.items`, 'expected an array');
+        push(out, `${parameterPath}.items`, 'expected an array');
       } else {
         parameters.items.forEach((value, index) => {
-          const itemPath = `${path}.parameters.items[${index}]`;
+          const itemPath = `${parameterPath}.items[${index}]`;
           const item = asRecord(value, itemPath, out);
           if (item === null) return;
           if (!Array.isArray(item.values) || item.values.length !== 4) {
@@ -1422,89 +1206,60 @@ function validateCombatStep(
       ) {
         push(
           out,
-          `${path}.parameters.type`,
+          `${parameterPath}.type`,
           "expected 'fracture', 'crush', 'airborne', or 'knockDown'",
         );
       }
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      requireBoolean(parameters, 'isExtra', `${path}.parameters`, out);
+      fields.check('source', validateTargetQuery);
+      fields.check('target', validateTargetQuery);
+      fields.boolean('isExtra');
       if (parameters.type === 'crush') {
-        validateActionValueOperand(
-          parameters.damageMultiplier,
-          `${path}.parameters.damageMultiplier`,
-          out,
-        );
-        requireBoolean(parameters, 'ignoreHitEffect', `${path}.parameters`, out);
+        fields.check('damageMultiplier', validateActionValueOperand);
+        fields.boolean('ignoreHitEffect');
       }
       if (parameters.type === 'airborne' || parameters.type === 'knockDown') {
-        validateActionValueOperand(parameters.duration, `${path}.parameters.duration`, out);
+        fields.check('duration', validateActionValueOperand);
         if (parameters.type === 'airborne') {
-          validateActionValueOperand(parameters.height, `${path}.parameters.height`, out);
-          requireFiniteNumber(parameters, 'speedFactorMultiplier', `${path}.parameters`, out);
+          fields.check('height', validateActionValueOperand);
+          requireFiniteNumber(parameters, 'speedFactorMultiplier', parameterPath, out);
         }
-        requireBoolean(parameters, 'force', `${path}.parameters`, out);
-        requireEnum(
-          parameters,
-          'targetFilter',
-          new Set(['aliveOnly', 'skipAll']),
-          `${path}.parameters`,
-          out,
-        );
-        requireEnum(
-          parameters,
-          'returnWhen',
-          new Set(['always', 'successAndInterrupted', 'success', 'interrupted']),
-          `${path}.parameters`,
-          out,
-        );
+        fields.boolean('force');
+        fields.oneOf('targetFilter', ['aliveOnly', 'skipAll']);
+        fields.oneOf('returnWhen', ['always', 'successAndInterrupted', 'success', 'interrupted']);
       }
       break;
     }
     case 'storeCollectedBuffValue':
-      requireString(parameters, 'key', `${path}.parameters`, out);
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.string('key');
+      fields.string('outputKey');
       break;
     case 'modifyCollectedBuffValue':
-      requireString(parameters, 'key', `${path}.parameters`, out);
-      requireBoolean(parameters, 'useDirectValue', `${path}.parameters`, out);
+      fields.string('key');
+      fields.boolean('useDirectValue');
       for (const key of ['multiplier', 'addition', 'directValue'])
-        validateActionValueOperand(parameters[key], `${path}.parameters.${key}`, out);
+        validateActionValueOperand(parameters[key], `${parameterPath}.${key}`, out);
       break;
     case 'readEventBuffBlackboard':
-      requireString(parameters, 'desiredKey', `${path}.parameters`, out);
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.string('desiredKey');
+      fields.string('outputKey');
       break;
     case 'setBuffRemainingDuration': {
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      const query = asRecord(parameters.query, `${path}.parameters.query`, out);
+      fields.check('target', validateTargetQuery);
+      const query = asRecord(parameters.query, `${parameterPath}.query`, out);
       if (query?.kind === 'id')
-        validateNonEmptyStringArray(query.buffIds, `${path}.parameters.query.buffIds`, out);
+        validateNonEmptyStringArray(query.buffIds, `${parameterPath}.query.buffIds`, out);
       else if (query?.kind === 'tag') {
-        requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.parameters.query`, out);
-        validateGameplayTags(query.buffTags, `${path}.parameters.query.buffTags`, out);
-      } else push(out, `${path}.parameters.query`, 'expected ID or tag query');
-      requireEnum(
-        parameters,
-        'operation',
-        new Set(['assign', 'add', 'multiply']),
-        `${path}.parameters`,
-        out,
-      );
-      validateActionValueOperand(parameters.value, `${path}.parameters.value`, out);
+        requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${parameterPath}.query`, out);
+        validateGameplayTags(query.buffTags, `${parameterPath}.query.buffTags`, out);
+      } else push(out, `${parameterPath}.query`, 'expected ID or tag query');
+      fields.oneOf('operation', ['assign', 'add', 'multiply']);
+      fields.check('value', validateActionValueOperand);
       break;
     }
     case 'setCurrentBuffRemainingDuration':
-      if (parameters.target !== undefined)
-        requireEnum(parameters, 'target', BUFF_SINGLE_TARGETS_SET, `${path}.parameters`, out);
-      requireEnum(
-        parameters,
-        'operation',
-        new Set(['assign', 'add', 'multiply']),
-        `${path}.parameters`,
-        out,
-      );
-      validateActionValueOperand(parameters.value, `${path}.parameters.value`, out);
+      if (parameters.target !== undefined) fields.oneOf('target', BUFF_SINGLE_TARGETS_SET);
+      fields.oneOf('operation', ['assign', 'add', 'multiply']);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'saveDamageSkillCastId':
     case 'refreshCurrentBuffAttributeModifiers':
@@ -1515,36 +1270,28 @@ function validateCombatStep(
       // Buff 事件序列可从事件载荷解析 eventTarget；普通技能步骤仍会在运行时缺少
       // 对应事件上下文时失败关闭。这里按公开类型校验单体 Buff 目标，不误缩成战斗目标。
       if (kind === 'readBuffRemainingDuration' || typeof parameters.target === 'object')
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      else requireEnum(parameters, 'target', BUFF_SINGLE_TARGETS_SET, `${path}.parameters`, out);
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+        fields.check('target', validateTargetQuery);
+      else fields.oneOf('target', BUFF_SINGLE_TARGETS_SET);
+      fields.string('outputKey');
       if (kind === 'readBuffBlackboard') {
-        requireString(parameters, 'desiredKey', `${path}.parameters`, out);
+        fields.string('desiredKey');
       }
-      if (parameters.sameSourceSkillCast !== undefined) {
-        requireBoolean(parameters, 'sameSourceSkillCast', `${path}.parameters`, out);
-      }
+      fields.optionalBooleans('sameSourceSkillCast');
       if (kind === 'readBuffStackCount' && parameters.countType !== undefined) {
-        requireEnum(
-          parameters,
-          'countType',
-          new Set(['enhance', 'instance']),
-          `${path}.parameters`,
-          out,
-        );
+        fields.oneOf('countType', ['enhance', 'instance']);
       }
-      const query = asRecord(parameters.query, `${path}.parameters.query`, out);
+      const query = asRecord(parameters.query, `${parameterPath}.query`, out);
       if (query === null) break;
-      const queryKind = requireString(query, 'kind', `${path}.parameters.query`, out);
+      const queryKind = requireString(query, 'kind', `${parameterPath}.query`, out);
       if (queryKind === 'id') {
-        validateNonEmptyStringArray(query.buffIds, `${path}.parameters.query.buffIds`, out);
+        validateNonEmptyStringArray(query.buffIds, `${parameterPath}.query.buffIds`, out);
       } else if (queryKind === 'tag') {
-        requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.parameters.query`, out);
-        validateGameplayTags(query.buffTags, `${path}.parameters.query.buffTags`, out);
+        requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${parameterPath}.query`, out);
+        validateGameplayTags(query.buffTags, `${parameterPath}.query.buffTags`, out);
       } else if (queryKind === 'environment' && kind === 'readBuffBlackboard') {
-        push(out, `${path}.parameters.query.kind`, 'environment is only valid for stack count');
+        push(out, `${parameterPath}.query.kind`, 'environment is only valid for stack count');
       } else if (queryKind !== 'environment' && queryKind !== null) {
-        push(out, `${path}.parameters.query.kind`, "expected 'id', 'tag', or 'environment'");
+        push(out, `${parameterPath}.query.kind`, "expected 'id', 'tag', or 'environment'");
       }
       if (
         kind === 'readBuffStackCount' &&
@@ -1553,229 +1300,149 @@ function validateCombatStep(
       ) {
         push(
           out,
-          `${path}.parameters.countType`,
+          `${parameterPath}.countType`,
           'environment query only exposes the current Buff enhance count',
         );
       }
       break;
     }
     case 'dispelBuffs': {
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      requireNonNegativeInteger(parameters, 'level', `${path}.parameters`, out);
+      fields.check('targets', validateTargetQuery);
+      fields.check('source', validateTargetQuery);
+      requireNonNegativeInteger(parameters, 'level', parameterPath, out);
       if (parameters.query !== undefined) {
-        const query = asRecord(parameters.query, `${path}.parameters.query`, out);
+        const query = asRecord(parameters.query, `${parameterPath}.query`, out);
         if (query !== null) {
-          requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.parameters.query`, out);
-          validateGameplayTags(query.buffTags, `${path}.parameters.query.buffTags`, out);
+          requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${parameterPath}.query`, out);
+          validateGameplayTags(query.buffTags, `${parameterPath}.query.buffTags`, out);
         }
       }
       break;
     }
     case 'finishBuffsByTag':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateTargetQuery(parameters.finishSource, `${path}.parameters.finishSource`, out);
-      requireEnum(parameters, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.parameters`, out);
-      validateGameplayTags(parameters.buffTags, `${path}.parameters.buffTags`, out);
-      requireEnum(parameters, 'reason', BUFF_FINISH_REASONS_SET, `${path}.parameters`, out);
-      if (parameters.count !== undefined) {
-        validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
-      }
+      fields.check('targets', validateTargetQuery);
+      fields.check('finishSource', validateTargetQuery);
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('buffTags', validateGameplayTags);
+      fields.oneOf('reason', BUFF_FINISH_REASONS_SET);
+      fields.optional('count', validateActionValueOperand);
       break;
     case 'finishBuffsById':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateTargetQuery(parameters.finishSource, `${path}.parameters.finishSource`, out);
-      validateNonEmptyStringArray(parameters.buffIds, `${path}.parameters.buffIds`, out);
-      requireEnum(parameters, 'reason', BUFF_FINISH_REASONS_SET, `${path}.parameters`, out);
-      if (parameters.count !== undefined) {
-        validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
-      }
+      fields.check('targets', validateTargetQuery);
+      fields.check('finishSource', validateTargetQuery);
+      fields.check('buffIds', validateNonEmptyStringArray);
+      fields.oneOf('reason', BUFF_FINISH_REASONS_SET);
+      fields.optional('count', validateActionValueOperand);
       break;
     case 'skillAffix':
       break;
     case 'finishCurrentBuff':
-      requireEnum(parameters, 'reason', BUFF_FINISH_REASONS_SET, `${path}.parameters`, out);
-      requireEnum(
-        parameters,
-        'finishSource',
-        new Set(['actionSource', 'actionOwner', 'none']),
-        `${path}.parameters`,
-        out,
-      );
+      fields.oneOf('reason', BUFF_FINISH_REASONS_SET);
+      fields.oneOf('finishSource', ['actionSource', 'actionOwner', 'none']);
       break;
     case 'setCurrentBuffTimePaused':
-      requireBoolean(parameters, 'paused', `${path}.parameters`, out);
+      fields.boolean('paused');
       break;
     case 'igniteBuffs':
-      if (typeof parameters.target === 'string')
-        requireEnum(parameters, 'target', BUFF_SINGLE_TARGETS_SET, `${path}.parameters`, out);
-      else validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+      if (typeof parameters.target === 'string') fields.oneOf('target', BUFF_SINGLE_TARGETS_SET);
+      else fields.check('target', validateTargetQuery);
       if (typeof parameters.source === 'string')
-        requireEnum(
-          parameters,
-          'source',
-          new Set([...BUFF_SINGLE_TARGETS, 'currentBuffSource']),
-          `${path}.parameters`,
-          out,
-        );
-      else validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      requireString(parameters, 'igniteType', `${path}.parameters`, out);
+        fields.oneOf('source', [...BUFF_SINGLE_TARGETS, 'currentBuffSource']);
+      else fields.check('source', validateTargetQuery);
+      fields.string('igniteType');
       if (parameters.successTargetContextKey !== undefined)
-        requireString(parameters, 'successTargetContextKey', `${path}.parameters`, out);
+        fields.string('successTargetContextKey');
       break;
     case 'adjustSkillCooldown':
       if (parameters.target !== 'caster') {
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+        fields.check('target', validateTargetQuery);
       }
       {
-        const skill = asRecord(parameters.skill, `${path}.parameters.skill`, out);
+        const skill = asRecord(parameters.skill, `${parameterPath}.skill`, out);
         if (skill !== null) {
           if (skill.kind === 'type') {
-            requireEnum(skill, 'skillType', SKILL_TYPES_SET, `${path}.parameters.skill`, out);
+            requireEnum(skill, 'skillType', SKILL_TYPES_SET, `${parameterPath}.skill`, out);
           } else if (skill.kind === 'id') {
-            requireString(skill, 'skillId', `${path}.parameters.skill`, out);
+            requireString(skill, 'skillId', `${parameterPath}.skill`, out);
           } else {
-            push(out, `${path}.parameters.skill.kind`, "expected 'type' or 'id'");
+            push(out, `${parameterPath}.skill.kind`, "expected 'type' or 'id'");
           }
         }
       }
       if (parameters.operation !== 'reduce' && parameters.operation !== 'set') {
-        push(out, `${path}.parameters.operation`, "expected 'reduce' or 'set'");
+        push(out, `${parameterPath}.operation`, "expected 'reduce' or 'set'");
       }
       if (parameters.basis !== 'baseDurationRatio' && parameters.basis !== 'absoluteSeconds') {
-        push(out, `${path}.parameters.basis`, "expected 'baseDurationRatio' or 'absoluteSeconds'");
+        push(out, `${parameterPath}.basis`, "expected 'baseDurationRatio' or 'absoluteSeconds'");
       }
-      if (parameters.operation === 'reduce' && parameters.basis === 'absoluteSeconds') {
-        push(out, `${path}.parameters.basis`, "absoluteSeconds is unsupported for 'reduce'");
-      }
-      validateActionValueOperand(parameters.value, `${path}.parameters.value`, out);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'holdBuffsById':
       if (parameters.target !== 'caster') {
-        push(out, `${path}.parameters.target`, "expected 'caster'");
+        push(out, `${parameterPath}.target`, "expected 'caster'");
       }
-      validateNonEmptyStringArray(parameters.buffIds, `${path}.parameters.buffIds`, out);
+      fields.check('buffIds', validateNonEmptyStringArray);
       break;
     case 'inheritBuffById':
       if (parameters.target !== 'caster') {
-        push(out, `${path}.parameters.target`, "expected 'caster'");
+        push(out, `${parameterPath}.target`, "expected 'caster'");
       }
-      requireString(parameters, 'buffId', `${path}.parameters`, out);
-      validateStringArray(
-        parameters.inheritToNextSkillIds,
-        `${path}.parameters.inheritToNextSkillIds`,
-        out,
-      );
-      requireBoolean(parameters, 'finishByAction', `${path}.parameters`, out);
-      requireBoolean(parameters, 'finishWithNextSkillIfNotInherited', `${path}.parameters`, out);
+      fields.string('buffId');
+      fields.check('inheritToNextSkillIds', validateStringArray);
+      fields.boolean('finishByAction');
+      fields.boolean('finishWithNextSkillIfNotInherited');
       break;
     case 'restrictUltimateEnergyRecovery':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+      fields.check('target', validateTargetQuery);
       validateGameplayTags(
         parameters.allowedRecoveryTags,
-        `${path}.parameters.allowedRecoveryTags`,
+        `${parameterPath}.allowedRecoveryTags`,
         out,
         true,
       );
-      requireBoolean(parameters, 'clearUltimateEnergyOnEnd', `${path}.parameters`, out);
+      fields.boolean('clearUltimateEnergyOnEnd');
       break;
     case 'boneAttach':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      validateTargetQuery(parameters.anchor, `${path}.parameters.anchor`, out);
+      fields.check('target', validateTargetQuery);
+      fields.check('anchor', validateTargetQuery);
       break;
     case 'disableNormalSkill':
-      requireBoolean(parameters, 'normalOnly', `${path}.parameters`, out);
+      fields.boolean('normalOnly');
       break;
     case 'queueComboLock':
-      validateActionValueOperand(
-        parameters.durationSeconds,
-        `${path}.parameters.durationSeconds`,
-        out,
-      );
+      fields.check('durationSeconds', validateActionValueOperand);
       break;
     case 'setGlobalCooldown':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      requireString(parameters, 'markerId', `${path}.parameters`, out);
-      validateActionValueOperand(
-        parameters.durationSeconds,
-        `${path}.parameters.durationSeconds`,
-        out,
-      );
+      fields.check('target', validateTargetQuery);
+      fields.string('markerId');
+      fields.check('durationSeconds', validateActionValueOperand);
       break;
     case 'createTimedMarker':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateActionStringOperand(parameters.markerId, `${path}.parameters.markerId`, out);
-      validateActionValueOperand(
-        parameters.durationSeconds,
-        `${path}.parameters.durationSeconds`,
-        out,
-      );
-      requireBoolean(parameters, 'autoFinishByAction', `${path}.parameters`, out);
-      requireEnum(
-        parameters,
-        'timeDomain',
-        new Set(['globalScaled', 'self']),
-        `${path}.parameters`,
-        out,
-      );
+      fields.check('targets', validateTargetQuery);
+      fields.check('markerId', validateActionStringOperand);
+      fields.check('durationSeconds', validateActionValueOperand);
+      fields.boolean('autoFinishByAction');
+      fields.oneOf('timeDomain', ['globalScaled', 'self']);
       break;
     case 'startTimeDilation': {
-      const parameterPath = `${path}.parameters`;
-      const scope = requireEnum(
-        parameters,
-        'scope',
-        new Set(['global', 'entity', 'hitStop']),
-        parameterPath,
-        out,
-      );
-      validateActionValueOperand(
-        parameters.durationSeconds,
-        `${parameterPath}.durationSeconds`,
-        out,
-      );
+      const scope = fields.oneOf('scope', ['global', 'entity', 'hitStop']);
+      fields.check('durationSeconds', validateActionValueOperand);
       requireInteger(parameters, 'priority', parameterPath, out);
-      validateTimeScaleCurve(parameters.curve, `${parameterPath}.curve`, out);
+      fields.check('curve', validateTimeScaleCurve);
       if (scope === 'hitStop') {
-        validateTargetQuery(parameters.attacker, `${parameterPath}.attacker`, out);
-        validateTargetQuery(parameters.targets, `${parameterPath}.targets`, out);
-        requireEnum(
-          parameters,
-          'affectType',
-          new Set(['OnlyAttacker', 'OnlyTarget', 'Both']),
-          parameterPath,
-          out,
-        );
+        fields.check('attacker', validateTargetQuery);
+        fields.check('targets', validateTargetQuery);
+        fields.oneOf('affectType', ['OnlyAttacker', 'OnlyTarget', 'Both']);
         break;
       }
-      validateGameplayTag(parameters.slot, `${parameterPath}.slot`, out);
-      requireBoolean(parameters, 'finishByAction', parameterPath, out);
+      fields.check('slot', validateGameplayTag);
+      fields.boolean('finishByAction');
       if (scope === 'global') {
-        validateTimeDilationIgnoredTargets(
-          parameters.ignoredTargets,
-          `${parameterPath}.ignoredTargets`,
-          out,
-        );
-        if (parameters.ignoredAbilityEntityTargets !== undefined) {
-          validateAbilityEntityTargetQueries(
-            parameters.ignoredAbilityEntityTargets,
-            `${parameterPath}.ignoredAbilityEntityTargets`,
-            out,
-          );
-        }
-        if (parameters.influenceSkillCooldownSeconds !== undefined) {
-          validateActionValueOperand(
-            parameters.influenceSkillCooldownSeconds,
-            `${parameterPath}.influenceSkillCooldownSeconds`,
-            out,
-          );
-        }
+        fields.check('ignoredTargets', validateTimeDilationIgnoredTargets);
+        fields.optional('ignoredAbilityEntityTargets', validateAbilityEntityTargetQueries);
+        fields.optional('influenceSkillCooldownSeconds', validateActionValueOperand);
       } else if (scope === 'entity') {
-        if (parameters.abilityEntityTargets !== undefined)
-          validateAbilityEntityTargetQueries(
-            parameters.abilityEntityTargets,
-            `${parameterPath}.abilityEntityTargets`,
-            out,
-          );
+        fields.optional('abilityEntityTargets', validateAbilityEntityTargetQueries);
         if (Array.isArray(parameters.targets)) {
           parameters.targets.forEach((target, index) => {
             const targetPath = `${parameterPath}.targets[${index}]`;
@@ -1785,9 +1452,7 @@ function validateCombatStep(
             } else validateTargetQuery(target, targetPath, out);
           });
         } else push(out, `${parameterPath}.targets`, 'expected array');
-        if (parameters.ignoreSlotCheck !== undefined) {
-          requireBoolean(parameters, 'ignoreSlotCheck', parameterPath, out);
-        }
+        fields.optionalBooleans('ignoreSlotCheck');
       }
       break;
     }
@@ -1795,81 +1460,57 @@ function validateCombatStep(
     case 'terminateAddingBuff':
       break;
     case 'hideUi':
-      requireBoolean(parameters, 'onlyBlockInput', `${path}.parameters`, out);
+      fields.boolean('onlyBlockInput');
       break;
     case 'startUltimateTimeDilation': {
-      const parameterPath = `${path}.parameters`;
       requireInteger(parameters, 'priority', parameterPath, out);
-      validateActionValueOperand(parameters.targetScale, `${parameterPath}.targetScale`, out);
-      validateTimeDilationIgnoredTargets(
-        parameters.ignoredTargets,
-        `${parameterPath}.ignoredTargets`,
-        out,
-      );
-      if (parameters.ignoredAbilityEntityTargets !== undefined) {
-        validateAbilityEntityTargetQueries(
-          parameters.ignoredAbilityEntityTargets,
-          `${parameterPath}.ignoredAbilityEntityTargets`,
-          out,
-        );
-      }
+      fields.check('targetScale', validateActionValueOperand);
+      fields.check('ignoredTargets', validateTimeDilationIgnoredTargets);
+      fields.optional('ignoredAbilityEntityTargets', validateAbilityEntityTargetQueries);
       break;
     }
     case 'setIgnoreGlobalTimeScale': {
-      const parameterPath = `${path}.parameters`;
       if ((parameters.targets === undefined) === (parameters.abilityEntityTargets === undefined))
         push(out, parameterPath, 'expected exactly one target query form');
-      if (parameters.targets !== undefined)
-        validateTargetQuery(parameters.targets, `${parameterPath}.targets`, out);
-      if (parameters.abilityEntityTargets !== undefined)
-        validateAbilityEntityTargetQueries(
-          parameters.abilityEntityTargets,
-          `${parameterPath}.abilityEntityTargets`,
-          out,
-        );
-      requireBoolean(parameters, 'ignore', parameterPath, out);
-      requireBoolean(parameters, 'revertOnEnd', parameterPath, out);
+      fields.optional('targets', validateTargetQuery);
+      fields.optional('abilityEntityTargets', validateAbilityEntityTargetQueries);
+      fields.boolean('ignore');
+      fields.boolean('revertOnEnd');
       break;
     }
     case 'findNextAliveCharacterBySquadSlot':
     case 'findCharacterBySquadSlot':
-      validateActionValueOperand(parameters.slotIndex, `${path}.parameters.slotIndex`, out);
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
+      fields.check('slotIndex', validateActionValueOperand);
+      fields.string('saveToContextKey');
       break;
     case 'storeCharacterTypeBySquadSlot':
-      validateActionValueOperand(parameters.slotIndex, `${path}.parameters.slotIndex`, out);
-      requireFiniteNumber(parameters, 'defaultValue', `${path}.parameters`, out);
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.check('slotIndex', validateActionValueOperand);
+      requireFiniteNumber(parameters, 'defaultValue', parameterPath, out);
+      fields.string('outputKey');
       break;
     case 'storeSquadSlot':
     case 'storeProfession':
     case 'storeCharacterTypeCode':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.check('target', validateTargetQuery);
+      fields.string('outputKey');
       break;
     case 'storeCharacterTypeId':
-      requireEnum(
-        parameters,
-        'target',
-        new Set(['caster', 'buffOwner', 'buffSource', 'currentTarget', 'enemy']),
-        `${path}.parameters`,
-        out,
-      );
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.oneOf('target', ['caster', 'buffOwner', 'buffSource', 'currentTarget', 'enemy']);
+      fields.string('outputKey');
       break;
     case 'storeCurrentTimelineFrame':
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.string('outputKey');
       break;
     case 'storeEventSpGainAmount':
       if (parameters.outputKey === undefined && parameters.realDeltaOutputKey === undefined) {
-        push(out, `${path}.parameters`, 'requires outputKey or realDeltaOutputKey');
+        push(out, parameterPath, 'requires outputKey or realDeltaOutputKey');
         break;
       }
       if (parameters.outputKey !== undefined) {
-        requireString(parameters, 'outputKey', `${path}.parameters`, out);
+        fields.string('outputKey');
       }
       if (parameters.realDeltaOutputKey !== undefined) {
-        requireString(parameters, 'realDeltaOutputKey', `${path}.parameters`, out);
+        fields.string('realDeltaOutputKey');
       }
       break;
     case 'storeEventHealValues':
@@ -1877,57 +1518,43 @@ function validateCombatStep(
         parameters.finalHealOutputKey === undefined &&
         parameters.realHealOutputKey === undefined
       ) {
-        push(out, `${path}.parameters`, 'requires finalHealOutputKey or realHealOutputKey');
+        push(out, parameterPath, 'requires finalHealOutputKey or realHealOutputKey');
         break;
       }
       if (parameters.finalHealOutputKey !== undefined) {
-        requireString(parameters, 'finalHealOutputKey', `${path}.parameters`, out);
+        fields.string('finalHealOutputKey');
       }
       if (parameters.realHealOutputKey !== undefined) {
-        requireString(parameters, 'realHealOutputKey', `${path}.parameters`, out);
+        fields.string('realHealOutputKey');
       }
       break;
     case 'storeEventDamageValue':
-      requireEnum(
-        parameters,
-        'value',
-        new Set(['final', 'real', 'overflow']),
-        `${path}.parameters`,
-        out,
-      );
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.oneOf('value', ['final', 'real', 'overflow']);
+      fields.string('outputKey');
       break;
     case 'storeShieldValue':
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      requireEnum(parameters, 'value', new Set(['gained', 'current']), `${path}.parameters`, out);
-      requireString(parameters, 'outputKey', `${path}.parameters`, out);
+      fields.check('target', validateTargetQuery);
+      fields.oneOf('value', ['gained', 'current']);
+      fields.string('outputKey');
       break;
     case 'modifyActionValue':
-      requireString(parameters, 'key', `${path}.parameters`, out);
-      requireEnum(parameters, 'operation', ACTION_VALUE_OPERATIONS_SET, `${path}.parameters`, out);
-      validateActionValueOperand(parameters.value, `${path}.parameters.value`, out);
+      fields.string('key');
+      fields.oneOf('operation', ACTION_VALUE_OPERATIONS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'storeRandomInteger':
-      requireString(parameters, 'key', `${path}.parameters`, out);
-      validateActionValueOperand(parameters.minimum, `${path}.parameters.minimum`, out);
-      validateActionValueOperand(parameters.maximum, `${path}.parameters.maximum`, out);
+      fields.string('key');
+      fields.check('minimum', validateActionValueOperand);
+      fields.check('maximum', validateActionValueOperand);
       break;
     case 'calculateActionValue':
-      requireString(parameters, 'key', `${path}.parameters`, out);
-      requireEnum(
-        parameters,
-        'operation',
-        ACTION_VALUE_CALCULATION_OPERATIONS_SET,
-        `${path}.parameters`,
-        out,
-      );
-      validateActionValueOperand(parameters.left, `${path}.parameters.left`, out);
-      validateActionValueOperand(parameters.right, `${path}.parameters.right`, out);
+      fields.string('key');
+      fields.oneOf('operation', ACTION_VALUE_CALCULATION_OPERATIONS_SET);
+      fields.check('left', validateActionValueOperand);
+      fields.check('right', validateActionValueOperand);
       break;
     case 'storeSourceAttributeValue': {
-      const parameterPath = `${path}.parameters`;
-      if (parameters.target !== undefined)
-        validateTargetQuery(parameters.target, `${parameterPath}.target`, out);
+      fields.optional('target', validateTargetQuery);
       const attribute = asRecord(parameters.attribute, `${parameterPath}.attribute`, out);
       if (attribute !== null) {
         const attributeKind = requireString(attribute, 'kind', `${parameterPath}.attribute`, out);
@@ -1937,41 +1564,26 @@ function validateCombatStep(
           push(out, `${parameterPath}.attribute.kind`, 'unknown attribute selection kind');
         }
       }
-      requireEnum(
-        parameters,
-        'stage',
-        new Set(['armedNonConverted', 'finalNonConverted']),
-        parameterPath,
-        out,
-      );
-      requireBoolean(parameters, 'useFloor', parameterPath, out);
-      validateActionValueOperand(parameters.divisor, `${parameterPath}.divisor`, out);
-      validateActionValueOperand(parameters.multiplier, `${parameterPath}.multiplier`, out);
-      validateActionValueOperand(parameters.base, `${parameterPath}.base`, out);
-      requireString(parameters, 'targetKey', parameterPath, out);
+      fields.oneOf('stage', ['armedNonConverted', 'finalNonConverted']);
+      fields.boolean('useFloor');
+      fields.check('divisor', validateActionValueOperand);
+      fields.check('multiplier', validateActionValueOperand);
+      fields.check('base', validateActionValueOperand);
+      fields.string('targetKey');
       break;
     }
     case 'storeEntityPropertyValue': {
-      const parameterPath = `${path}.parameters`;
-      if (parameters.target !== 'actionOwner')
-        validateTargetQuery(parameters.target, `${parameterPath}.target`, out);
-      requireEnum(
-        parameters,
-        'property',
-        new Set(['currentHealth', 'maxHealth', 'currentPoise']),
-        parameterPath,
-        out,
-      );
-      requireBoolean(parameters, 'useFloor', parameterPath, out);
-      validateActionValueOperand(parameters.divisor, `${parameterPath}.divisor`, out);
-      validateActionValueOperand(parameters.multiplier, `${parameterPath}.multiplier`, out);
-      validateActionValueOperand(parameters.base, `${parameterPath}.base`, out);
-      requireString(parameters, 'targetKey', parameterPath, out);
+      if (parameters.target !== 'actionOwner') fields.check('target', validateTargetQuery);
+      fields.oneOf('property', ['currentHealth', 'maxHealth', 'currentPoise']);
+      fields.boolean('useFloor');
+      fields.check('divisor', validateActionValueOperand);
+      fields.check('multiplier', validateActionValueOperand);
+      fields.check('base', validateActionValueOperand);
+      fields.string('targetKey');
       break;
     }
     case 'overrideRawAttributes': {
-      const parameterPath = `${path}.parameters`;
-      validateTargetQuery(parameters.targets, `${parameterPath}.targets`, out);
+      fields.check('targets', validateTargetQuery);
       if (!Array.isArray(parameters.attributes)) {
         push(out, `${parameterPath}.attributes`, 'expected array');
         break;
@@ -1989,74 +1601,87 @@ function validateCombatStep(
       break;
     }
     case 'setHealthFloor': {
-      const parameterPath = `${path}.parameters`;
-      requireEnum(parameters, 'target', new Set(['actionOwner']), parameterPath, out);
-      requireEnum(parameters, 'mode', new Set(['absolute', 'maxHealthRatio']), parameterPath, out);
-      validateActionValueOperand(parameters.value, `${parameterPath}.value`, out);
+      fields.oneOf('target', ['actionOwner']);
+      fields.oneOf('mode', ['absolute', 'maxHealthRatio']);
+      fields.check('value', validateActionValueOperand);
+      if (record.afterSet !== undefined)
+        validateActionGraphReference(record.afterSet, `${path}.afterSet`, out);
       break;
     }
     case 'changeResource':
-      validateLevelValuesOrActionValueOperand(parameters.amount, `${path}.parameters.amount`, out);
-      if (parameters.coefficient !== undefined)
-        validateLevelValuesOrActionValueOperand(
-          parameters.coefficient,
-          `${path}.parameters.coefficient`,
-          out,
-        );
-      if (parameters.onlyMainOperator !== undefined)
-        requireBoolean(parameters, 'onlyMainOperator', `${path}.parameters`, out);
-      validateResourceChangeMetadata(parameters, `${path}.parameters`, out);
+      fields.check('amount', validateLevelValuesOrActionValueOperand);
+      fields.optional('coefficient', validateLevelValuesOrActionValueOperand);
+      fields.optionalBooleans('onlyMainOperator');
+      validateResourceChangeMetadata(parameters, parameterPath, out);
+      break;
+    case 'recoverDashEnergy':
+      fields.check('amount', validateActionValueOperand);
+      fields.boolean('canRecoverWhenOverdraft');
       break;
     case 'gainSquadUltimateEnergyFromSkillCost':
-      validateLevelValues(parameters.coefficient, `${path}.parameters.coefficient`, out);
+      fields.check('coefficient', validateLevelValues);
       break;
     case 'gainFinisherSp':
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
-      validateActionValueOperand(parameters.factor, `${path}.parameters.factor`, out);
+      fields.check('source', validateTargetQuery);
+      fields.check('target', validateTargetQuery);
+      fields.check('factor', validateActionValueOperand);
       break;
     case 'jumpTimeline':
-      requireNonNegativeInteger(parameters, 'destinationFrame', `${path}.parameters`, out);
+      requireNonNegativeInteger(parameters, 'destinationFrame', parameterPath, out);
+      validateCombatCondition(record.condition, `${path}.condition`, out);
       break;
+    case 'recordPerfectDodge':
+    case 'invertNextResult':
     case 'markCurrentSkillCanDash':
     case 'markCurrentSkillCanInterrupt':
       break;
     case 'reachSkillOperableBoundary':
-      if (!Array.isArray(parameters.skillIds) || parameters.skillIds.length === 0) {
-        push(out, `${path}.parameters.skillIds`, 'expected a non-empty array');
-      } else {
-        parameters.skillIds.forEach((skillId, index) => {
-          if (typeof skillId !== 'string' || skillId.length === 0) {
-            push(out, `${path}.parameters.skillIds[${index}]`, 'expected a non-empty string');
-          }
-        });
+      fields.check('skillIds', validateStringArray);
+      break;
+    case 'switch': {
+      fields.check('choice', validateActionValueOperand);
+      fields.boolean('alwaysNext');
+      const optionsPath = `${path}.options`;
+      if (!Array.isArray(record.options)) {
+        push(out, optionsPath, 'expected an array');
+        return;
       }
+      record.options.forEach((option, optionIndex) => {
+        const optionPath = `${optionsPath}[${optionIndex}]`;
+        const entry = asRecord(option, optionPath, out);
+        if (entry === null) return;
+        validateActionValueOperand(entry.value, `${optionPath}.value`, out);
+        validateActionGraphReference(entry.sequence, `${optionPath}.sequence`, out);
+      });
       break;
-    case 'switch':
-      validateActionValueOperand(parameters.choice, `${path}.parameters.choice`, out);
-      requireBoolean(parameters, 'alwaysNext', `${path}.parameters`, out);
-      break;
-    case 'invertNextResult':
+    }
     case 'anyCondition':
+      if (!Array.isArray(record.conditions)) push(out, `${path}.conditions`, 'expected an array');
+      else
+        record.conditions.forEach((condition, index) =>
+          validateCombatCondition(condition, `${path}.conditions[${index}]`, out),
+        );
       break;
     case 'ifElse':
-      requireBoolean(parameters, 'alwaysNext', `${path}.parameters`, out);
+      fields.boolean('alwaysNext');
+      validateCombatCondition(record.condition, `${path}.condition`, out);
+      validateActionGraphReference(record.whenTrue, `${path}.whenTrue`, out);
+      validateActionGraphReference(record.whenFalse, `${path}.whenFalse`, out);
       break;
     case 'checkCondition':
     case 'conditional':
-      validateCombatCondition(
-        parameters.condition,
-        `${path}.parameters.condition`,
-        out,
-        currentTargetAvailable,
-      );
-      if (parameters.alwaysNext !== undefined && typeof parameters.alwaysNext !== 'boolean') {
-        push(out, `${path}.parameters.alwaysNext`, 'expected a boolean');
+      fields.check('condition', validateCombatCondition);
+      if (kind === 'conditional') {
+        fields.optionalBooleans('alwaysNext');
+        validateActionGraphReference(record.whenTrue, `${path}.whenTrue`, out);
+        if (record.whenFalse !== undefined) {
+          validateActionGraphReference(record.whenFalse, `${path}.whenFalse`, out);
+        }
       }
       break;
     case 'once':
-      if (parameters.delayedTriggerInputKey !== undefined)
-        requireString(parameters, 'delayedTriggerInputKey', `${path}.parameters`, out);
+      if (parameters.delayedTriggerInputKey !== undefined) fields.string('delayedTriggerInputKey');
+      validateActionGraphReference(record.body, `${path}.body`, out);
       break;
     case 'repeatEachTick': {
       if (
@@ -2067,10 +1692,10 @@ function validateCombatStep(
           parameters.nativeExecuteInterval,
         ].filter(value => value !== undefined).length > 1
       ) {
-        push(out, `${path}.parameters`, 'native repeat modes are exclusive');
+        push(out, parameterPath, 'native repeat modes are exclusive');
       }
       if (parameters.nativeChanneling !== undefined) {
-        const channelingPath = `${path}.parameters.nativeChanneling`;
+        const channelingPath = `${parameterPath}.nativeChanneling`;
         const channeling = asRecord(parameters.nativeChanneling, channelingPath, out);
         if (channeling !== null) {
           validateTargetQuery(channeling.target, `${channelingPath}.target`, out);
@@ -2087,7 +1712,7 @@ function validateCombatStep(
         'nativeTickIntervalV2',
       ] as const) {
         if (parameters[key] === undefined) continue;
-        const tickPath = `${path}.parameters.${key}`;
+        const tickPath = `${parameterPath}.${key}`;
         const tick = asRecord(parameters[key], tickPath, out);
         if (tick !== null) {
           requireBoolean(tick, 'executeEachFrame', tickPath, out);
@@ -2101,158 +1726,113 @@ function validateCombatStep(
           }
         }
       }
+      validateActionGraphReference(record.body, `${path}.body`, out);
       break;
     }
-    case 'launchProjectile': {
-      if (parameters.onlyHitTargets !== undefined)
-        validateTargetQuery(parameters.onlyHitTargets, `${path}.parameters.onlyHitTargets`, out);
-      requireBoolean(parameters, 'inheritActionBlackboard', `${path}.parameters`, out);
-      validateEntityBlackboardAssignments(parameters, path, out);
-      for (const field of ['targets', 'emitters']) {
-        if (parameters[field] === undefined) continue;
-        const targetsPath = `${path}.parameters.${field}`;
-        const targets = asRecord(parameters[field], targetsPath, out);
-        if (targets?.kind === 'context') requireString(targets, 'contextKey', targetsPath, out);
-        else if (targets) push(out, `${targetsPath}.kind`, 'expected context');
-      }
-      if (
-        parameters.source !== undefined &&
-        parameters.source !== 'actionSource' &&
-        parameters.source !== 'actionOwner'
-      )
-        push(out, `${path}.parameters.source`, 'expected actionSource or actionOwner');
-      if (parameters.syncTimeScale !== undefined)
-        requireBoolean(parameters, 'syncTimeScale', `${path}.parameters`, out);
-      if (parameters.recycleDelaySeconds !== undefined) {
-        const delay = requireFiniteNumber(
-          parameters,
-          'recycleDelaySeconds',
-          `${path}.parameters`,
-          out,
-        );
-        if (delay !== null && delay < 0)
-          push(out, `${path}.parameters.recycleDelaySeconds`, 'expected a non-negative number');
-      }
-      if (
-        parameters.hitTarget !== undefined &&
-        parameters.hitTarget !== 'controlledOperator' &&
-        parameters.hitTarget !== 'currentTarget'
-      )
-        push(out, `${path}.parameters.hitTarget`, 'expected controlledOperator or currentTarget');
+    case 'launchProjectile':
+      validateProjectileAction(
+        parameters,
+        record.callbacks,
+        path,
+        out,
+        validateAbilityEntityChildSkill,
+      );
       break;
-    }
     case 'openComboWindow':
       for (const key of ['owner', 'target', 'trigger'] as const) {
         if (parameters[key] !== undefined) {
-          validateTargetQuery(parameters[key], `${path}.parameters.${key}`, out);
+          validateTargetQuery(parameters[key], `${parameterPath}.${key}`, out);
           if (parameters.nextSkillKeyFromSlot !== 'comboSkill')
-            push(out, `${path}.parameters.${key}`, 'requires current combo slot lookup');
+            push(out, `${parameterPath}.${key}`, 'requires current combo slot lookup');
         }
       }
       if (parameters.owner !== undefined && parameters.target === undefined)
-        push(out, `${path}.parameters.target`, 'required for native owner query');
+        push(out, `${parameterPath}.target`, 'required for native owner query');
       if (
         (parameters.target !== undefined || parameters.trigger !== undefined) &&
         parameters.owner === undefined
       )
-        push(out, `${path}.parameters.owner`, 'required for native target or trigger query');
+        push(out, `${parameterPath}.owner`, 'required for native target or trigger query');
       if (parameters.owner !== undefined && parameters.ownerContextKey !== undefined)
-        push(out, `${path}.parameters.ownerContextKey`, 'must be omitted for native owner query');
+        push(out, `${parameterPath}.ownerContextKey`, 'must be omitted for native owner query');
       if (parameters.ownerContextKey !== undefined) {
-        requireString(parameters, 'ownerContextKey', `${path}.parameters`, out);
+        fields.string('ownerContextKey');
         if (parameters.nextSkillKeyFromSlot !== 'comboSkill')
-          push(out, `${path}.parameters.ownerContextKey`, 'requires current combo slot lookup');
+          push(out, `${parameterPath}.ownerContextKey`, 'requires current combo slot lookup');
       }
       if (parameters.nextSkillKeyFromSlot === 'comboSkill') {
         if (parameters.nextSkillKey !== undefined)
-          push(out, `${path}.parameters.nextSkillKey`, 'must be omitted for slot lookup');
+          push(out, `${parameterPath}.nextSkillKey`, 'must be omitted for slot lookup');
       } else {
-        requireString(parameters, 'nextSkillKey', `${path}.parameters`, out);
+        fields.string('nextSkillKey');
         if (parameters.nextSkillKeyFromSlot !== undefined)
-          push(out, `${path}.parameters.nextSkillKeyFromSlot`, "expected 'comboSkill'");
+          push(out, `${parameterPath}.nextSkillKeyFromSlot`, "expected 'comboSkill'");
       }
       break;
     case 'physicsCast':
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      requireFiniteNumber(parameters, 'startHeightOffset', `${path}.parameters`, out);
-      requireFiniteNumber(parameters, 'maxDistance', `${path}.parameters`, out);
+      fields.check('source', validateTargetQuery);
+      requireFiniteNumber(parameters, 'startHeightOffset', parameterPath, out);
+      requireFiniteNumber(parameters, 'maxDistance', parameterPath, out);
       if (typeof parameters.maxDistance === 'number' && parameters.maxDistance <= 0)
-        push(out, `${path}.parameters.maxDistance`, 'expected positive distance');
-      requireString(parameters, 'saveToContextKey', `${path}.parameters`, out);
+        push(out, `${parameterPath}.maxDistance`, 'expected positive distance');
+      fields.string('saveToContextKey');
+      validateActionGraphReference(record.whenHit, `${path}.whenHit`, out);
+      validateActionGraphReference(record.whenMiss, `${path}.whenMiss`, out);
       break;
     case 'playAnimation':
-      requireFiniteNumber(parameters, 'durationSeconds', `${path}.parameters`, out);
-      requireFiniteNumber(parameters, 'blendOutSeconds', `${path}.parameters`, out);
-      requireBoolean(parameters, 'executeOnNormalEndOnly', `${path}.parameters`, out);
+      requireFiniteNumber(parameters, 'durationSeconds', parameterPath, out);
+      requireFiniteNumber(parameters, 'blendOutSeconds', parameterPath, out);
+      fields.boolean('executeOnNormalEndOnly');
+      validateActionGraphReference(record.onEnd, `${path}.onEnd`, out);
       break;
     case 'showComboRingQte':
-      validateActionValueOperand(
-        parameters.earlyDurationSeconds,
-        `${path}.parameters.earlyDurationSeconds`,
-        out,
-      );
-      validateActionValueOperand(
-        parameters.activeDurationSeconds,
-        `${path}.parameters.activeDurationSeconds`,
-        out,
-      );
+      fields.check('earlyDurationSeconds', validateActionValueOperand);
+      fields.check('activeDurationSeconds', validateActionValueOperand);
+      validateActionGraphReference(record.triggeredAction, `${path}.triggeredAction`, out);
       break;
     case 'triggerBuffConsumeEvent':
-      requireString(parameters, 'buffId', `${path}.parameters`, out);
-      validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-      validateTargetQuery(parameters.owner, `${path}.parameters.owner`, out);
-      validateActionValueOperand(parameters.layers, `${path}.parameters.layers`, out);
+      fields.string('buffId');
+      fields.check('source', validateTargetQuery);
+      fields.check('owner', validateTargetQuery);
+      fields.check('layers', validateActionValueOperand);
       break;
     case 'triggerCustomAbilityEvent':
-      requireString(parameters, 'eventName', `${path}.parameters`, out);
+      fields.string('eventName');
       if (typeof parameters.eventParam === 'number')
-        requireFiniteNumber(parameters, 'eventParam', `${path}.parameters`, out);
-      else validateActionValueOperand(parameters.eventParam, `${path}.parameters.eventParam`, out);
+        requireFiniteNumber(parameters, 'eventParam', parameterPath, out);
+      else fields.check('eventParam', validateActionValueOperand);
       if (typeof parameters.target === 'object') {
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+        fields.check('target', validateTargetQuery);
       } else {
-        requireEnum(parameters, 'target', new Set(['caster']), `${path}.parameters`, out);
+        fields.oneOf('target', ['caster']);
       }
       if (typeof parameters.source === 'object') {
-        validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
+        fields.check('source', validateTargetQuery);
       } else if (parameters.source !== undefined) {
-        requireEnum(
-          parameters,
-          'source',
-          new Set(['caster', 'currentAbilityEntity']),
-          `${path}.parameters`,
-          out,
-        );
+        fields.oneOf('source', ['caster', 'currentAbilityEntity']);
       }
       break;
     case 'castSkillDuringAction':
-      if (parameters.caster !== undefined)
-        validateTargetQuery(parameters.caster, `${path}.parameters.caster`, out);
-      validateActionStringOperand(parameters.skillId, `${path}.parameters.skillId`, out);
+      fields.optional('caster', validateTargetQuery);
+      fields.check('skillId', validateActionStringOperand);
       if (typeof parameters.target === 'object') {
-        validateTargetQuery(parameters.target, `${path}.parameters.target`, out);
+        fields.check('target', validateTargetQuery);
       } else {
-        requireEnum(
-          parameters,
-          'target',
-          new Set(['caster', 'enemy', 'actionInputTarget', 'context']),
-          `${path}.parameters`,
-          out,
-        );
+        fields.oneOf('target', ['caster', 'enemy', 'actionInputTarget', 'context']);
       }
-      requireBoolean(parameters, 'skipApplyCost', `${path}.parameters`, out);
-      if (parameters.target === 'context')
-        requireString(parameters, 'targetContextKey', `${path}.parameters`, out);
-      requireBoolean(parameters, 'inheritSourceSkillCastInfo', `${path}.parameters`, out);
+      fields.boolean('skipApplyCost');
+      if (parameters.target === 'context') fields.string('targetContextKey');
+      fields.boolean('inheritSourceSkillCastInfo');
+      fields.optionalBooleans('interruptCurrentSkillOnlyWhenTargetCastable');
       break;
     case 'changeSkillSlot':
-      requireString(parameters, 'skillSlotKey', `${path}.parameters`, out);
-      requireString(parameters, 'targetSkillKey', `${path}.parameters`, out);
+      fields.string('skillSlotKey');
+      fields.string('targetSkillKey');
       if (
         parameters.inheritOriginSkillCooldownProgress !== undefined &&
         typeof parameters.inheritOriginSkillCooldownProgress !== 'boolean'
       ) {
-        push(out, `${path}.parameters.inheritOriginSkillCooldownProgress`, 'expected a boolean');
+        push(out, `${parameterPath}.inheritOriginSkillCooldownProgress`, 'expected a boolean');
       }
       if (
         parameters.lifetime !== undefined &&
@@ -2262,97 +1842,81 @@ function validateCombatStep(
       ) {
         push(
           out,
-          `${path}.parameters.lifetime`,
+          `${parameterPath}.lifetime`,
           "expected 'infinite', 'finishByAction' or 'specificTime'",
         );
       }
       if (parameters.lifetime === 'specificTime') {
-        validateActionValueOperand(
-          parameters.durationSeconds,
-          `${path}.parameters.durationSeconds`,
-          out,
-        );
+        fields.check('durationSeconds', validateActionValueOperand);
       } else if (parameters.durationSeconds !== undefined) {
-        push(out, `${path}.parameters.durationSeconds`, 'requires specificTime lifetime');
+        push(out, `${parameterPath}.durationSeconds`, 'requires specificTime lifetime');
       }
       if (parameters.revertedSkillKey !== undefined) {
-        requireString(parameters, 'revertedSkillKey', `${path}.parameters`, out);
+        fields.string('revertedSkillKey');
         if (parameters.lifetime === undefined) {
           push(
             out,
-            `${path}.parameters.revertedSkillKey`,
+            `${parameterPath}.revertedSkillKey`,
             'requires an explicit native replacement lifetime',
           );
         }
       }
       break;
     case 'overrideBasicAttackMapping':
-      if (parameters.cacheTimeSeconds !== undefined)
-        validateActionValueOperand(
-          parameters.cacheTimeSeconds,
-          `${path}.parameters.cacheTimeSeconds`,
-          out,
-        );
+      fields.optional('cacheTimeSeconds', validateActionValueOperand);
       for (const field of ['cacheEndByAction', 'clearOffsetTargetSkillIdOnEnd']) {
         if (parameters[field] !== undefined && typeof parameters[field] !== 'boolean')
-          push(out, `${path}.parameters.${field}`, 'expected a boolean');
+          push(out, `${parameterPath}.${field}`, 'expected a boolean');
       }
-      if (parameters.priority !== undefined)
-        requireEnum(parameters, 'priority', new Set(['skill']), `${path}.parameters`, out);
+      if (parameters.priority !== undefined) fields.oneOf('priority', ['skill']);
       if (
         !Array.isArray(parameters.skillIds) ||
         parameters.skillIds.length === 0 ||
         parameters.skillIds.some(id => typeof id !== 'string' || id.length === 0)
       ) {
-        push(out, `${path}.parameters.skillIds`, 'expected a non-empty list of skill IDs');
+        push(out, `${parameterPath}.skillIds`, 'expected a non-empty list of skill IDs');
       }
       break;
     case 'overrideMultiDashLimit':
-      validateActionValueOperand(parameters.dashCount, `${path}.parameters.dashCount`, out);
+      fields.check('dashCount', validateActionValueOperand);
       break;
     case 'limitMovementGait':
-      requireEnum(parameters, 'min', new Set(['Walk', 'Run', 'Sprint']), `${path}.parameters`, out);
-      requireEnum(parameters, 'max', new Set(['Walk', 'Run', 'Sprint']), `${path}.parameters`, out);
+      fields.oneOf('min', ['Walk', 'Run', 'Sprint']);
+      fields.oneOf('max', ['Walk', 'Run', 'Sprint']);
       break;
     case 'addEntityTags':
-      validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-      validateGameplayTags(parameters.tags, `${path}.parameters.tags`, out);
+      fields.check('targets', validateTargetQuery);
+      fields.check('tags', validateGameplayTags);
       break;
     case 'changePlayerActionMode':
-      requireString(parameters, 'modeId', `${path}.parameters`, out);
-      requireEnum(parameters, 'lifetime', new Set(['finishByAction']), `${path}.parameters`, out);
+      fields.string('modeId');
+      fields.oneOf('lifetime', ['finishByAction']);
       break;
     case 'changeNativeSkillType':
-      requireString(parameters, 'targetSkillKey', `${path}.parameters`, out);
-      requireEnum(parameters, 'nativeSkillType', NATIVE_SKILL_TYPES_SET, `${path}.parameters`, out);
+      fields.string('targetSkillKey');
+      fields.oneOf('nativeSkillType', NATIVE_SKILL_TYPES_SET);
       break;
     case 'startTyphoeaArchery':
-      validateActionValueOperand(parameters.targetCount, `${path}.parameters.targetCount`, out);
-      requireString(parameters, 'markBuffId', `${path}.parameters`, out);
-      requireEnum(
-        parameters,
-        'priorityTagQueryType',
-        TAG_QUERY_TYPES_SET,
-        `${path}.parameters`,
-        out,
-      );
-      validateGameplayTags(parameters.priorityTags, `${path}.parameters.priorityTags`, out);
+      fields.check('targetCount', validateActionValueOperand);
+      fields.string('markBuffId');
+      fields.oneOf('priorityTagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('priorityTags', validateGameplayTags);
       break;
     case 'inheritSkillCastInfoForBasicAttack':
       break;
     case 'listenForTagQuery':
-      validateGameplayTags(parameters.tags, `${path}.parameters.tags`, out);
-      requireEnum(parameters, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.parameters`, out);
-      requireBoolean(parameters, 'executeOnMatch', `${path}.parameters`, out);
-      validateActionGraphReference(parameters.sequence, `${path}.parameters.sequence`, out);
+      fields.check('tags', validateGameplayTags);
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.boolean('executeOnMatch');
+      fields.check('sequence', validateActionGraphReference);
       break;
     case 'listenForCombatEvents':
       if (!Array.isArray(parameters.responses) || parameters.responses.length === 0) {
-        push(out, `${path}.parameters.responses`, 'expected a non-empty array');
+        push(out, `${parameterPath}.responses`, 'expected a non-empty array');
       } else {
         const keys = new Set<string>();
         parameters.responses.forEach((response, index) => {
-          const responsePath = `${path}.parameters.responses[${index}]`;
+          const responsePath = `${parameterPath}.responses[${index}]`;
           const record = asRecord(response, responsePath, out);
           if (record === null) return;
           const key = requireString(record, 'key', responsePath, out);
@@ -2376,84 +1940,14 @@ function validateCombatStep(
             }
           }
           if (record.condition !== undefined) {
-            validateCombatCondition(
-              record.condition,
-              `${responsePath}.condition`,
-              out,
-              currentTargetAvailable,
-            );
+            validateCombatCondition(record.condition, `${responsePath}.condition`, out);
           }
           validateActionGraphReference(record.sequence, `${responsePath}.sequence`, out);
         });
       }
       break;
-  }
-}
-
-function validateActionChildren(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
-  const recordStep = asRecord(value, path, out);
-  if (recordStep === null) return;
-  const stepKind = recordStep.kind;
-  if (stepKind === 'jumpTimeline') {
-    validateCombatCondition(recordStep.condition, `${path}.condition`, out);
-  } else if (stepKind === 'anyCondition') {
-    if (!Array.isArray(recordStep.conditions)) push(out, `${path}.conditions`, 'expected an array');
-    else
-      recordStep.conditions.forEach((condition, index) =>
-        validateCombatCondition(condition, `${path}.conditions[${index}]`, out),
-      );
-  } else if (stepKind === 'setHealthFloor') {
-    if (recordStep.afterSet !== undefined)
-      validateActionGraphReference(recordStep.afterSet, `${path}.afterSet`, out);
-  } else if (stepKind === 'physicsCast') {
-    validateActionGraphReference(recordStep.whenHit, `${path}.whenHit`, out);
-    validateActionGraphReference(recordStep.whenMiss, `${path}.whenMiss`, out);
-  } else if (stepKind === 'ifElse') {
-    validateCombatCondition(recordStep.condition, `${path}.condition`, out);
-    validateActionGraphReference(recordStep.whenTrue, `${path}.whenTrue`, out);
-    validateActionGraphReference(recordStep.whenFalse, `${path}.whenFalse`, out);
-  } else if (stepKind === 'conditional') {
-    validateActionGraphReference(recordStep.whenTrue, `${path}.whenTrue`, out);
-    if (recordStep.whenFalse !== undefined) {
-      validateActionGraphReference(recordStep.whenFalse, `${path}.whenFalse`, out);
-    }
-  } else if (stepKind === 'switch') {
-    const optionsPath = `${path}.options`;
-    if (!Array.isArray(recordStep.options)) {
-      push(out, optionsPath, 'expected an array');
-      return;
-    }
-    recordStep.options.forEach((option, optionIndex) => {
-      const optionPath = `${optionsPath}[${optionIndex}]`;
-      const entry = asRecord(option, optionPath, out);
-      if (entry === null) return;
-      validateActionValueOperand(entry.value, `${optionPath}.value`, out);
-      validateActionGraphReference(entry.sequence, `${optionPath}.sequence`, out);
-    });
-  } else if (stepKind === 'launchProjectile') {
-    if (!Array.isArray(recordStep.callbacks)) {
-      push(out, `${path}.callbacks`, 'expected an array');
-      return;
-    }
-    recordStep.callbacks.forEach((value, callbackIndex) => {
-      const entryPath = `${path}.callbacks[${callbackIndex}]`;
-      const entry = asRecord(value, entryPath, out);
-      if (entry === null) return;
-      if (!['launch', 'hit', 'block', 'reach', 'finish'].includes(String(entry.event)))
-        push(out, `${entryPath}.event`, 'expected hit, block, reach or finish');
-      const skill = lenientRecord(entry.skill);
-      if (skill !== null && '$skill' in skill)
-        requireString(skill, '$skill', `${entryPath}.skill`, out);
-      else validateAbilityEntityChildSkill(entry.skill, `${entryPath}.skill`, out);
-    });
-  } else if (stepKind === 'once' || stepKind === 'repeatEachTick') {
-    validateActionGraphReference(recordStep.body, `${path}.body`, out);
-  } else if (stepKind === 'forEachContextTarget') {
-    validateActionGraphReference(recordStep.body, `${path}.body`, out);
+    default:
+      return kind satisfies never;
   }
 }
 
@@ -2658,8 +2152,7 @@ export function validateActionGraphStepDefinition(
     }
     return out;
   }
-  validateCombatStep(value, path, out, true);
-  validateActionChildren(value, path, out);
+  validateCombatStep(record, path, out);
   return out;
 }
 
@@ -2675,7 +2168,7 @@ export function validateActionGraphActions(
     try {
       if (value && typeof value === 'object' && 'dataNodes' in value) {
         const graph = value as ActionGraphDefinition;
-        validateGraphDataReferences(graph);
+        validateActionGraph(graph);
         for (const [id, node] of Object.entries(graph.dataNodes ?? {})) {
           const expression = node.expression;
           if (node.type === 'boolean')
@@ -2968,24 +2461,3 @@ export function validateActionGraphContexts(
 }
 
 /** 发射时写入实体黑板的赋值。 */
-function validateEntityBlackboardAssignments(
-  parameters: Record<string, unknown>,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
-  if (parameters.entityAssignments !== undefined) {
-    const entityAssignments = asRecord(
-      parameters.entityAssignments,
-      `${path}.parameters.entityAssignments`,
-      out,
-    );
-    if (entityAssignments !== null) {
-      Object.entries(entityAssignments).forEach(([key, value]) => {
-        if (!key.startsWith('EntityBB_')) {
-          push(out, `${path}.parameters.entityAssignments.${key}`, "expected an 'EntityBB_' key");
-        }
-        validateActionValueOperand(value, `${path}.parameters.entityAssignments.${key}`, out);
-      });
-    }
-  }
-}

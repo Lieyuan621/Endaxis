@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { TyphoeaArcheryRuntime } from '../abilities/typhoeaArcherySelection';
 import { TyphoeaArcheryOperationExecutor } from '../abilities/typhoeaArcheryOperationExecutor';
@@ -61,13 +62,16 @@ it('来源替换写回宿主，循环内外读取新施法且快照保留，非�
     },
   };
   const seen: unknown[] = [];
-  const executor = new EventContextConditionExecutor({
-    execute: (_step, current) => {
-      seen.push(current?.skillCastInfo);
-      return true;
+  const executor = testCombatOperations(
+    { events: new EventContextConditionExecutor() },
+    {
+      execute: (_step, current) => {
+        seen.push(current?.skillCastInfo);
+        return true;
+      },
+      evaluate: () => false,
     },
-    evaluate: () => false,
-  });
+  );
   const runtime = new CombatActionSequenceRuntime(executor, context);
   const entry = compileGraphEntry('origin-change', 'loop', {
     loop: {
@@ -97,7 +101,7 @@ it('来源替换写回宿主，循环内外读取新施法且快照保留，非�
       next: null,
     },
   });
-  expect(runtime.createSequence(entry).executeInstant({})).toBe(true);
+  expect(runtime.createSequence(entry).executeInstant()).toBe(true);
   expect(seen).toEqual([info, info]);
   expect(buff.affixSkillCastId).toBe(34);
   expect(structuredClone(buff.runtimeState).skillCastInfo).toEqual(info);
@@ -110,21 +114,23 @@ it('来源替换写回宿主，循环内外读取新施法且快照保留，非�
   expect(buff.skillCastInfo).toEqual(info);
 });
 
-it('raw attribute overrides release on graph reset even through an executor without prepare', () => {
-  let active = false;
-  const runtime = new CombatActionSequenceRuntime(
-    {
-      execute: () => {
-        active = true;
-        return true;
-      },
-      end: () => {
-        active = false;
-      },
-      evaluate: () => false,
-    },
-    { blackboard: new ActionBlackboard() },
+it('属性覆盖随图重置释放一次，重复重置或结束不再撤销', () => {
+  const attributes = new CombatAttributeSet<string>();
+  attributes.define('PhysicalResistance', 10, {});
+  const pop = vi.fn((_id: string, key: string, token: number) =>
+    attributes.popRawOverride(key, token),
   );
+  const blackboard = new ActionBlackboardOperationExecutor({
+    entityProperties: {
+      read: () => 0,
+      queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
+      pushRawOverride: (_id, key, value) => attributes.pushRawOverride(key, value),
+      popRawOverride: pop,
+    },
+  });
+  const runtime = new CombatActionSequenceRuntime(testCombatOperations({ blackboard }), {
+    blackboard: new ActionBlackboard(),
+  });
   const entry = compileGraphEntry('raw', 'override', {
     override: {
       action: {
@@ -138,10 +144,13 @@ it('raw attribute overrides release on graph reset even through an executor with
     },
   });
   const sequence = runtime.createSequence(entry);
-  expect(sequence.tryExecute({})).toBe(true);
-  expect(active).toBe(true);
-  sequence.reset({});
-  expect(active).toBe(false);
+  expect(sequence.tryExecute()).toBe(true);
+  expect(attributes.get('PhysicalResistance')).toBe(20);
+  sequence.reset();
+  expect(attributes.get('PhysicalResistance')).toBe(10);
+  sequence.reset();
+  sequence.end();
+  expect(pop).toHaveBeenCalledOnce();
 });
 
 function operation(flag: string): ActionGraphStep {
@@ -195,15 +204,15 @@ it.each([
       hit: { action: operation('hit'), next: null },
     });
     const action = runtime.createSequence(program);
-    action.execute({});
+    action.execute();
     frame = 3;
-    action.tick(0.375, {});
+    action.tick(0.375);
     expect(hits).toBe(expected);
     const restored = runtime.createSequence(program, context, structuredClone(action.runtimeState));
-    restored.tick(0, {});
+    restored.tick(0);
     expect(hits).toBe(expected);
     frame = 4;
-    restored.tick(0.125, {});
+    restored.tick(0.125);
     expect(hits).toBe(expected + 1);
   },
 );
@@ -259,19 +268,19 @@ it('OR 条件组按序即时执行并短路；恢复后保留独立子序列状�
     },
   );
   const original = runtime.createSequence(program);
-  expect(original.executeInstant({})).toBe(true);
+  expect(original.executeInstant()).toBe(true);
   expect(seen).toEqual(['execute:fail', 'end:fail', 'execute:pass', 'end:pass']);
   seen.length = 0;
   const restored = runtime.createSequence(program, context, structuredClone(original.runtimeState));
   expect(seen).toEqual([]);
-  expect(restored.executeInstant({})).toBe(true);
+  expect(restored.executeInstant()).toBe(true);
   expect(seen).toEqual(['execute:fail', 'end:fail', 'execute:pass', 'end:pass']);
   expect(
     runtime
       .createSequence(
         chainEntry('empty-or', [{ kind: 'anyCondition', parameters: {}, conditions: [] }]),
       )
-      .executeInstant({}),
+      .executeInstant(),
   ).toBe(false);
 });
 
@@ -332,7 +341,7 @@ it.each([false, true])(
       },
     );
     const action = runtime.createSequence(program);
-    expect(action.tryExecute({})).toBe(alwaysNext);
+    expect(action.tryExecute()).toBe(alwaysNext);
     expect(seen).toEqual([
       'execute:condition',
       'end:condition',
@@ -342,7 +351,7 @@ it.each([false, true])(
     ]);
     seen.length = 0;
     const restored = runtime.createSequence(program, context, structuredClone(action.runtimeState));
-    restored.end({});
+    restored.end();
     expect(seen).toEqual(['end:true', ...(alwaysNext ? ['end:after'] : [])]);
   },
 );
@@ -397,7 +406,7 @@ it.each([true, false])('纯条件移除行为包装后仍在原位置消费 NotN
       },
     );
     const sequence = runtime.createSequence(program);
-    const result = sequence.executeInstant({});
+    const result = sequence.executeInstant();
     return { result, seen };
   };
   expect(run(false)).toEqual(run(true));
@@ -425,8 +434,8 @@ it.each([true, false])('NotNext 反转普通动作返回值 %s，且下次执行
       operation('after'),
     ]),
   );
-  expect(sequence.executeInstant({})).toBe(!result);
-  expect(sequence.executeInstant({})).toBe(!result);
+  expect(sequence.executeInstant()).toBe(!result);
+  expect(sequence.executeInstant()).toBe(!result);
   expect(seen).toEqual(result ? ['first', 'first'] : ['first', 'after', 'first', 'after']);
 });
 
@@ -443,10 +452,10 @@ it('独立条件动作失败时短路，检查通过才执行后继', () => {
       operation('after'),
     ]),
   );
-  expect(sequence.executeInstant({})).toBe(false);
+  expect(sequence.executeInstant()).toBe(false);
   expect(execute).not.toHaveBeenCalled();
   permitted = true;
-  expect(sequence.executeInstant({})).toBe(true);
+  expect(sequence.executeInstant()).toBe(true);
   expect(execute).toHaveBeenCalledTimes(1);
 });
 
@@ -460,14 +469,14 @@ it('恢复条件动作的执行状态，不重新检查或重放后继', () => {
     operation('after'),
   ]);
   const original = runtime.createSequence(program);
-  expect(original.tryExecute({})).toBe(true);
+  expect(original.tryExecute()).toBe(true);
   const restored = runtime.createSequence(program, context, structuredClone(original.runtimeState));
-  restored.tick(1, {});
-  restored.end({});
+  restored.tick(1);
+  restored.end();
   expect(evaluate).toHaveBeenCalledTimes(1);
   expect(execute).toHaveBeenCalledTimes(1);
-  restored.reset({});
-  expect(restored.tryExecute({})).toBe(true);
+  restored.reset();
+  expect(restored.tryExecute()).toBe(true);
   expect(evaluate).toHaveBeenCalledTimes(2);
   expect(execute).toHaveBeenCalledTimes(2);
 });
@@ -564,26 +573,26 @@ describe('CombatActionSequenceRuntime', () => {
         body: { action: operation('hit'), next: null },
       });
       const action = runtime.createSequence(program);
-      action.execute({});
+      action.execute();
       targets.set('targets', [target('a'), target('b')]);
-      action.tick(0, {});
+      action.tick(0);
       expect(seen).toEqual([target('a')]);
       // 同帧仍检查周期；不能无条件跳过。
-      action.tick(0.1, {});
+      action.tick(0.1);
       expect(seen).toHaveLength(2);
       const saved = structuredClone(action.runtimeState);
       const restored = runtime.createSequence(program, context, saved);
       expect(seen).toHaveLength(2);
       frame++;
-      restored.tick(0, {});
+      restored.tick(0);
       expect(seen).toHaveLength(2);
-      const state = saved.nodes.get('channel')!.data;
+      const state = saved.nodes.find(node => node.id === 'channel')!.data;
       if (state.kind !== 'channeling') throw new Error('expected channeling');
-      restored.reset({});
+      restored.reset();
       expect(state.channeling.targets.size).toBe(2);
-      restored.execute({});
+      restored.execute();
       expect(seen).toHaveLength(4);
-      restored.end({});
+      restored.end();
       expect(state.channeling.targets.size).toBe(0);
     },
   );
@@ -594,12 +603,16 @@ describe('CombatActionSequenceRuntime', () => {
       const replace = vi.fn(() => 12);
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
-        new SkillSlotOperationExecutor({
-          changeSkillSlot: vi.fn(),
-          replaceSkillSlot: replace,
-          finishSkillSlotReplacement: finish,
-          delegate: { execute: () => true, evaluate: () => true },
-        }),
+        testCombatOperations(
+          {
+            skillSlots: new SkillSlotOperationExecutor({
+              changeSkillSlot: vi.fn(),
+              replaceSkillSlot: replace,
+              finishSkillSlotReplacement: finish,
+            }),
+          },
+          { execute: () => true, evaluate: () => true },
+        ),
         context,
       );
       return { runtime, context, finish, replace };
@@ -627,9 +640,9 @@ describe('CombatActionSequenceRuntime', () => {
     });
     const original = bind();
     const action = original.runtime.createSequence(definition);
-    action.reset({});
-    action.execute({});
-    action.tick(0.25, {});
+    action.reset();
+    action.execute();
+    action.tick(0.25);
     expect(original.replace).toHaveBeenCalledTimes(1);
     expect(original.finish).not.toHaveBeenCalled();
     const branch = bind();
@@ -639,13 +652,13 @@ describe('CombatActionSequenceRuntime', () => {
       structuredClone(action.runtimeState),
     );
     expect(branch.replace).not.toHaveBeenCalled();
-    restored.tick(0.25, {});
+    restored.tick(0.25);
     expect(branch.finish).toHaveBeenCalledExactlyOnceWith('battle', 12);
     expect(branch.replace).toHaveBeenCalledTimes(1);
-    restored.end({});
+    restored.end();
     expect(branch.finish).toHaveBeenCalledTimes(2);
     expect(original.finish).not.toHaveBeenCalled();
-    action.end({});
+    action.end();
     expect(original.finish).toHaveBeenCalledTimes(1);
   });
 
@@ -656,11 +669,12 @@ describe('CombatActionSequenceRuntime', () => {
       const replace = vi.fn(() => 12);
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
-        new SkillSlotOperationExecutor({
-          changeSkillSlot: vi.fn(),
-          replaceSkillSlot: replace,
-          finishSkillSlotReplacement: finish,
-          delegate: { execute: () => false, evaluate: () => false },
+        testCombatOperations({
+          skillSlots: new SkillSlotOperationExecutor({
+            changeSkillSlot: vi.fn(),
+            replaceSkillSlot: replace,
+            finishSkillSlotReplacement: finish,
+          }),
         }),
         context,
       );
@@ -678,16 +692,16 @@ describe('CombatActionSequenceRuntime', () => {
     ]);
     const first = bind(firstFinish);
     const action = first.runtime.createSequence(definition);
-    action.execute({});
+    action.execute();
     const saved = structuredClone(action.runtimeState);
     const second = bind(secondFinish);
     const restored = second.runtime.createSequence(definition, second.context, saved);
     expect(second.replace).not.toHaveBeenCalled();
-    restored.end({});
-    restored.end({});
+    restored.end();
+    restored.end();
     expect(secondFinish).toHaveBeenCalledExactlyOnceWith('battle', 12);
     expect(firstFinish).not.toHaveBeenCalled();
-    action.end({});
+    action.end();
     expect(firstFinish).toHaveBeenCalledExactlyOnceWith('battle', 12);
   });
 
@@ -699,11 +713,12 @@ describe('CombatActionSequenceRuntime', () => {
       );
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
-        new SkillSlotOperationExecutor({
-          changeSkillSlot: vi.fn(),
-          overrideBasicAttackMapping: register,
-          finishBasicAttackMapping: id => ability.finishBasicAttackMapping(id),
-          delegate: { execute: () => false, evaluate: () => false },
+        testCombatOperations({
+          skillSlots: new SkillSlotOperationExecutor({
+            changeSkillSlot: vi.fn(),
+            overrideBasicAttackMapping: register,
+            finishBasicAttackMapping: id => ability.finishBasicAttackMapping(id),
+          }),
         }),
         context,
       );
@@ -719,7 +734,7 @@ describe('CombatActionSequenceRuntime', () => {
       },
     ]);
     const action = first.runtime.createSequence(definition);
-    action.execute({});
+    action.execute();
     const saved = structuredClone({ ability: original.runtimeState, action: action.runtimeState });
     const restored = new AbilitySystemRuntime({ skills: [] }, saved.ability);
     const second = bind(restored);
@@ -727,15 +742,14 @@ describe('CombatActionSequenceRuntime', () => {
     expect(second.register).not.toHaveBeenCalled();
     expect(saved.ability.nextBasicAttackMappingId).toBe(3);
     restored.overrideBasicAttackMapping({ skillId: 'later' });
-    resumed.end({});
-    resumed.end({});
+    resumed.end();
+    resumed.end();
     expect(
       [...saved.ability.buffBasicAttackMappings.values()].map(mapping => mapping.skillId),
     ).toEqual(['earlier', 'later']);
     expect(
       [...original.runtimeState.buffBasicAttackMappings.values()].map(mapping => mapping.skillId),
     ).toEqual(['earlier', 'current', 'current.next']);
-    expect(second.context).not.toHaveProperty('actionRegistrationState');
   });
 
   it('恢复形态动作后按保存的编号结束，不重放切换或触碰旧分支', () => {
@@ -750,11 +764,12 @@ describe('CombatActionSequenceRuntime', () => {
       const activate = vi.fn((id: string) => ability.activatePlayerActionMode(id).registrationId);
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
-        new SkillSlotOperationExecutor({
-          changeSkillSlot: vi.fn(),
-          activatePlayerActionMode: activate,
-          finishPlayerActionMode: id => ability.finishPlayerActionModeActivation(id),
-          delegate: { execute: () => false, evaluate: () => false },
+        testCombatOperations({
+          skillSlots: new SkillSlotOperationExecutor({
+            changeSkillSlot: vi.fn(),
+            activatePlayerActionMode: activate,
+            finishPlayerActionMode: id => ability.finishPlayerActionModeActivation(id),
+          }),
         }),
         context,
       );
@@ -769,20 +784,18 @@ describe('CombatActionSequenceRuntime', () => {
     const original = new AbilitySystemRuntime(options);
     const first = bind(original);
     const action = first.runtime.createSequence(definition);
-    action.execute({});
-    expect(first.context).not.toHaveProperty('actionRegistrationState');
+    action.execute();
     const saved = structuredClone({ ability: original.runtimeState, action: action.runtimeState });
     const restored = new AbilitySystemRuntime(options, saved.ability);
     const second = bind(restored);
     const resumed = second.runtime.createSequence(definition, second.context, saved.action);
     expect(second.activate).not.toHaveBeenCalled();
     expect(saved.ability.nextPlayerActionModeActivationId).toBe(1);
-    resumed.end({});
-    resumed.end({});
+    resumed.end();
+    resumed.end();
     expect(saved.ability.activePlayerActionModeByLayer.get('mode')).toBe('base');
     expect(original.runtimeState.activePlayerActionModeByLayer.get('mode')).toBe('special');
-    expect(second.context).not.toHaveProperty('actionRegistrationState');
-    action.end({});
+    action.end();
     expect(original.runtimeState.activePlayerActionModeByLayer.get('mode')).toBe('base');
   });
 
@@ -807,13 +820,11 @@ describe('CombatActionSequenceRuntime', () => {
         context,
         register,
         runtime: new CombatActionSequenceRuntime(
-          new TyphoeaArcheryOperationExecutor(
-            { execute: () => false, evaluate: () => false },
-            register,
-            id => {
+          testCombatOperations({
+            archery: new TyphoeaArcheryOperationExecutor(register, id => {
               registry.unregister(id);
-            },
-          ),
+            }),
+          }),
           context,
         ),
       };
@@ -822,8 +833,8 @@ describe('CombatActionSequenceRuntime', () => {
     const original = create(registry);
     const first = original.runtime.createSequence(definition);
     const second = original.runtime.createSequence(definition);
-    first.execute({});
-    second.execute({});
+    first.execute();
+    second.execute();
     expect([...registry.runtimeState.registrations]).toEqual([1, 2]);
     const snapshot = structuredClone({
       registry: registry.runtimeState,
@@ -842,14 +853,13 @@ describe('CombatActionSequenceRuntime', () => {
       restored.context,
       snapshot.second,
     );
-    restoredFirst.end({});
-    restoredFirst.end({});
+    restoredFirst.end();
+    restoredFirst.end();
     expect([...restoredRegistry.runtimeState.registrations]).toEqual([2]);
-    restoredSecond.end({});
+    restoredSecond.end();
     expect(restoredRegistry.runtimeState.registrations.size).toBe(0);
     expect(restored.register).not.toHaveBeenCalled();
     expect([...registry.runtimeState.registrations]).toEqual([1, 2]);
-    expect(original.context).not.toHaveProperty('actionRegistrationState');
   });
 
   it('恢复 SkillAffix 动作后按保存编号结束且不重新安装', () => {
@@ -859,18 +869,15 @@ describe('CombatActionSequenceRuntime', () => {
         context,
         runtime: new CombatActionSequenceRuntime(
           {
-            execute: (step, operationContext) => {
+            execute: (step, _context, state) => {
               if (step.kind !== 'skillAffix') return false;
-              const state = operationContext?.actionRegistrationState;
-              if (state === undefined) throw new Error('missing SkillAffix action data');
+              if (state?.kind !== 'skillAffix') throw new Error('missing SkillAffix action data');
               state.registrationIds = [17];
               installed.push(17);
               return true;
             },
-            end: (step, operationContext) => {
-              if (step.kind !== 'skillAffix') return;
-              const state = operationContext?.actionRegistrationState;
-              if (state === undefined) return;
+            end: (step, _context, state) => {
+              if (step.kind !== 'skillAffix' || state?.kind !== 'skillAffix') return;
               finished.push(...state.registrationIds);
               state.registrationIds = [];
             },
@@ -885,20 +892,20 @@ describe('CombatActionSequenceRuntime', () => {
     const oldFinished: number[] = [];
     const first = create(oldInstalled, oldFinished);
     const action = first.runtime.createSequence(definition);
-    action.execute({});
+    action.execute();
     const saved = structuredClone(action.runtimeState);
 
     const newInstalled: number[] = [];
     const newFinished: number[] = [];
     const second = create(newInstalled, newFinished);
     const restored = second.runtime.createSequence(definition, second.context, saved);
-    restored.end({});
+    restored.end();
 
     expect(oldInstalled).toEqual([17]);
     expect(newInstalled).toEqual([]);
     expect(newFinished).toEqual([17]);
     expect(oldFinished).toEqual([]);
-    action.end({});
+    action.end();
     expect(oldFinished).toEqual([17]);
   });
 
@@ -936,7 +943,7 @@ describe('CombatActionSequenceRuntime', () => {
       },
     });
     const listener = original.createSequence(definition);
-    listener.execute({});
+    listener.execute();
     const saved = structuredClone({
       sequence: listener.runtimeState,
       parent: parent.runtimeState,
@@ -969,7 +976,7 @@ describe('CombatActionSequenceRuntime', () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
     expect(saved.native.nextRegistrationId).toBe(nextId);
-    listener.end({});
+    listener.end();
     const event = {
       event: 'addedBuff' as const,
       payload: {
@@ -981,7 +988,7 @@ describe('CombatActionSequenceRuntime', () => {
     };
     dispatcher.dispatch(event, []);
     expect(execute).toHaveBeenCalledTimes(1);
-    resumed.end({});
+    resumed.end();
     dispatcher.dispatch(event, []);
     expect(execute).toHaveBeenCalledTimes(1);
   });
@@ -1010,9 +1017,9 @@ describe('CombatActionSequenceRuntime', () => {
     ];
     const original = createFixture();
     const timeline = original.runtime.createTimeline(actions);
-    timeline.reset({});
-    timeline.tick(0, 0, {});
-    timeline.tick(1, 1 / 30, {});
+    timeline.reset();
+    timeline.tick(0, 0);
+    timeline.tick(1, 1 / 30);
     const saved = structuredClone(timeline.runtimeState);
     const restored = createFixture();
     const lifecycle = { started: vi.fn(), ended: vi.fn() };
@@ -1023,8 +1030,8 @@ describe('CombatActionSequenceRuntime', () => {
     expect(lifecycle.started).not.toHaveBeenCalled();
     original.executed.length = 0;
     for (let frame = 2; frame <= 5; frame++) {
-      timeline.tick(frame, 1 / 30, {});
-      resumed.tick(frame, 1 / 30, {});
+      timeline.tick(frame, 1 / 30);
+      resumed.tick(frame, 1 / 30);
       expect(resumed.runtimeState).toEqual(timeline.runtimeState);
     }
     expect(restored.executed).toEqual(original.executed);
@@ -1053,7 +1060,7 @@ describe('CombatActionSequenceRuntime', () => {
       },
     });
     const originalSequence = original.runtime.createSequence(definition);
-    originalSequence.executeInstant({});
+    originalSequence.executeInstant();
     const saved = structuredClone({
       execution: originalSequence.runtimeState,
       parent: parent.runtimeState,
@@ -1071,12 +1078,14 @@ describe('CombatActionSequenceRuntime', () => {
     );
     expect(restored.sequenceHostState).toBe(saved.sequenceHost);
     const restoredSequence = restored.createSequence(definition, undefined, saved.execution);
-    restoredSequence.executeInstant({});
+    restoredSequence.executeInstant();
     expect(execute).not.toHaveBeenCalled();
-    restoredSequence.reset({});
-    restoredSequence.executeInstant({});
+    restoredSequence.reset();
+    restoredSequence.executeInstant();
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(originalSequence.runtimeState.nodes.get('once')!.data).toMatchObject({
+    expect(
+      originalSequence.runtimeState.nodes.find(node => node.id === 'once')!.data,
+    ).toMatchObject({
       kind: 'graphOnce',
       executed: true,
     });
@@ -1136,7 +1145,7 @@ describe('CombatActionSequenceRuntime', () => {
     };
     const original = bind();
     const action = original.runtime.createSequence(definition);
-    action.execute({});
+    action.execute();
     expect(original.execute).toHaveBeenCalledTimes(1);
     const next = bind();
     const restored = next.runtime.createSequence(
@@ -1144,12 +1153,12 @@ describe('CombatActionSequenceRuntime', () => {
       next.context,
       structuredClone(action.runtimeState),
     );
-    restored.tick(1, {});
-    restored.end({});
+    restored.tick(1);
+    restored.end();
     expect(next.execute).not.toHaveBeenCalled();
     expect(next.boundary).not.toHaveBeenCalled();
-    restored.reset({});
-    restored.execute({});
+    restored.reset();
+    restored.execute();
     expect(next.execute).toHaveBeenCalledTimes(1);
     expect(next.boundary).toHaveBeenCalledExactlyOnceWith(['native']);
   });
@@ -1192,19 +1201,19 @@ describe('CombatActionSequenceRuntime', () => {
     );
     const original = createFixture(true);
     const action = original.runtime.createSequence(definition);
-    action.execute({});
-    action.tick(0, {});
+    action.execute();
+    action.tick(0);
     const saved = structuredClone(action.runtimeState);
-    action.tick(1 / 30, {});
+    action.tick(1 / 30);
     const restored = createFixture(false);
     const resumed = restored.runtime.createSequence(definition, undefined, structuredClone(saved));
     expect(restored.executed).toEqual([]);
     expect(restored.operations.evaluate).not.toHaveBeenCalled();
-    resumed.tick(1 / 30, {});
+    resumed.tick(1 / 30);
     expect(restored.executed).toEqual(['tick']);
     expect(resumed.runtimeState).toEqual(action.runtimeState);
-    resumed.end({});
-    expect(saved.nodes.get('branch')!.lifecycle.state).not.toBe('ended');
+    resumed.end();
+    expect(saved.nodes.find(node => node.id === 'branch')!.state).not.toBe('ended');
   });
 
   it('从父序列保存分支内的循环进度，后续执行不会修改已保存的数据', () => {
@@ -1241,23 +1250,23 @@ describe('CombatActionSequenceRuntime', () => {
         { input_1: { type: 'boolean', expression: { kind: 'combatActive' } } },
       ),
     );
-    action.execute({});
-    const branch = action.runtimeState.nodes.get('branch');
+    action.execute();
+    const branch = action.runtimeState.nodes.find(node => node.id === 'branch');
     if (branch?.data.kind !== 'graphBranch') throw new Error('expected branch data');
-    expect(branch.data.selection.activeBranch).toBe(0);
-    const loopEntry = branch.data.branches.get(0)!.nodes.get('loop');
+    expect(branch.data.activeBranch).toBe(0);
+    const loopEntry = branch.data.branches.get(0)!.nodes.find(node => node.id === 'loop');
     if (loopEntry?.data.kind !== 'repeat') throw new Error('expected repeat data');
     expect(loopEntry.data.repetition.skipInitialTick).toBe(true);
     const saved = structuredClone(action.runtimeState);
-    action.tick(0, {});
+    action.tick(0);
     expect(loopEntry.data.repetition.skipInitialTick).toBe(false);
-    const savedBranch = saved.nodes.get('branch');
+    const savedBranch = saved.nodes.find(node => node.id === 'branch');
     if (savedBranch?.data.kind !== 'graphBranch') throw new Error('expected saved branch');
-    const savedLoop = savedBranch.data.branches.get(0)!.nodes.get('loop');
+    const savedLoop = savedBranch.data.branches.get(0)!.nodes.find(node => node.id === 'loop');
     expect(savedLoop).toMatchObject({
       data: { kind: 'repeat', repetition: { skipInitialTick: true } },
     });
-    expect(savedLoop!.lifecycle.state).toBe('started');
+    expect(savedLoop!.state).toBe('started');
   });
 
   it('回调的 Channeling 子序列即时清理，不把 finishByAction 延长到回调时间轴结束', () => {
@@ -1314,12 +1323,12 @@ describe('CombatActionSequenceRuntime', () => {
         }),
       },
     ]);
-    timeline.reset({});
-    timeline.tick(0, 0, {});
+    timeline.reset();
+    timeline.tick(0, 0);
     expect(seen).toEqual(['apply', 'finish']);
     expect(timeline.isComplete).toBe(false);
-    for (let frame = 1; frame <= 30; frame++) timeline.tick(frame, 1 / 30, {});
-    timeline.end(30, {});
+    for (let frame = 1; frame <= 30; frame++) timeline.tick(frame, 1 / 30);
+    timeline.end(30);
     expect(timeline.isComplete).toBe(true);
     expect(seen).toEqual(['apply', 'finish']);
   });
@@ -1374,8 +1383,8 @@ describe('CombatActionSequenceRuntime', () => {
     );
     const emit = () =>
       emitAddedBuff({ sourceId: 'owner', targetId: 'owner', buffId: 'signal', buffTags: [] });
-    listener.execute({});
-    const listenerData = listener.runtimeState.nodes.get('listen')!.data;
+    listener.execute();
+    const listenerData = listener.runtimeState.nodes.find(node => node.id === 'listen')!.data;
     if (listenerData.kind !== 'graphListener') throw new Error('expected listener data');
     expect(listenerData.listener.responses).toHaveLength(1);
     const copied = structuredClone({ listenerData, events: dispatcher.runtimeState });
@@ -1396,7 +1405,7 @@ describe('CombatActionSequenceRuntime', () => {
     expect(evaluate).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
     enabled = false;
-    listener.end({});
+    listener.end();
     expect(listenerData.listener.responses).toHaveLength(0);
     expect(savedListener.listener.responses).toHaveLength(1);
     enabled = true;
@@ -1437,17 +1446,17 @@ describe('CombatActionSequenceRuntime', () => {
     ];
     const timeline = runtime.createTimeline(actions);
     const other = runtime.createTimeline(actions);
-    timeline.reset({});
-    timeline.tick(0, 0, {});
+    timeline.reset();
+    timeline.tick(0, 0);
     expect(trace).toEqual(['start:first', 'start:second']);
-    timeline.tick(1, 1 / 30, {});
+    timeline.tick(1, 1 / 30);
     expect(trace).toEqual(['start:first', 'start:second', 'end:first']);
-    timeline.tick(3, 2 / 30, {});
+    timeline.tick(3, 2 / 30);
     expect(trace.at(-1)).toBe('end:second');
     expect(timeline.isComplete).toBe(true);
     expect(other.isComplete).toBe(false);
-    other.reset({});
-    other.tick(0, 0, {});
+    other.reset();
+    other.tick(0, 0);
     expect(trace.slice(-2)).toEqual(['start:first', 'start:second']);
   });
 
@@ -1496,11 +1505,11 @@ describe('CombatActionSequenceRuntime', () => {
         },
       }),
     );
-    expect(() => listener.execute({})).toThrow('registration failed');
+    expect(() => listener.execute()).toThrow('registration failed');
     emitAddedBuff({ sourceId: 'owner', targetId: 'owner', buffId: 'signal', buffTags: [] });
     expect(execute).not.toHaveBeenCalled();
     expect(persistent).toHaveBeenCalledTimes(1);
-    expect(() => listener.end({})).not.toThrow();
+    expect(() => listener.end()).not.toThrow();
   });
 
   it('临时原生动作与常驻动作同阶段执行，结束后仅移除自身注册', () => {
@@ -1554,10 +1563,10 @@ describe('CombatActionSequenceRuntime', () => {
         buffId: 'signal',
         buffTags: [],
       });
-    listener.execute({});
+    listener.execute();
     emit();
     expect(calls).toEqual(['persistent', 'temporary', 'skill']);
-    listener.end({});
+    listener.end();
     calls.length = 0;
     emit();
     expect(calls).toEqual(['persistent', 'skill']);
@@ -1656,7 +1665,7 @@ describe('CombatActionSequenceRuntime', () => {
         },
       ),
     );
-    listener.execute({});
+    listener.execute();
     emit('first');
     emit('second');
     expect(calls).toEqual([
@@ -1669,7 +1678,7 @@ describe('CombatActionSequenceRuntime', () => {
       'check:nested',
       'tail:second',
     ]);
-    listener.end({});
+    listener.end();
     emit('after-end');
     expect(calls).toHaveLength(8);
   });
@@ -1734,10 +1743,10 @@ describe('CombatActionSequenceRuntime', () => {
         },
       }),
     );
-    launches.executeInstant({});
+    launches.executeInstant();
     expect(schedule).toHaveBeenCalledTimes(count);
     // 下一次执行读取已清空的组，不重复发射上一批目标。
-    launches.executeInstant({});
+    launches.executeInstant();
     expect(schedule).toHaveBeenCalledTimes(count);
     if (count > 0)
       expect(schedule).toHaveBeenCalledWith(
@@ -1796,7 +1805,7 @@ describe('CombatActionSequenceRuntime', () => {
           },
         }),
       )
-      .executeInstant({});
+      .executeInstant();
     selected.length = 0;
     expect(queryTargets).toHaveBeenCalledOnce();
     expect(launchProjectile).toHaveBeenCalledTimes(4);
@@ -1864,7 +1873,7 @@ describe('CombatActionSequenceRuntime', () => {
             { input_1: { type: 'boolean', expression: { kind: 'combatActive' } } },
           ),
         )
-        .executeInstant({}),
+        .executeInstant(),
     ).toBe(true);
     expect(seen).toEqual([['outside-after-loop', undefined]]);
   });
@@ -1946,7 +1955,7 @@ describe('CombatActionSequenceRuntime', () => {
             { input_1: { type: 'boolean', expression: { kind: 'combatActive' } } },
           ),
         )
-        .executeInstant({}),
+        .executeInstant(),
     ).toBe(true);
     expect(seen).toEqual([
       ['accepted', { kind: 'abilityEntity', instanceId: 2 }],
@@ -1981,9 +1990,9 @@ describe('CombatActionSequenceRuntime', () => {
         next: null,
       },
     });
-    expect(runtime.createSequence(definition).executeInstant({})).toBe(true);
+    expect(runtime.createSequence(definition).executeInstant()).toBe(true);
     targetContext.set('items', [{ kind: 'abilityEntity', instanceId: 1 }]);
-    expect(() => runtime.createSequence(definition).executeInstant({})).toThrow('invalid data');
+    expect(() => runtime.createSequence(definition).executeInstant()).toThrow('invalid data');
   });
 
   it('每个目标的循环体即时结束，外层 End 不重复清理', () => {
@@ -2014,11 +2023,11 @@ describe('CombatActionSequenceRuntime', () => {
       }),
     );
 
-    action.execute({});
-    action.tick(1 / 30, {});
+    action.execute();
+    action.tick(1 / 30);
     expect(end).toHaveBeenCalledTimes(1);
 
-    action.end({});
+    action.end();
     expect(end).toHaveBeenCalledTimes(1);
   });
 
@@ -2027,7 +2036,7 @@ describe('CombatActionSequenceRuntime', () => {
 
     fixture.runtime
       .createSequence(chainEntry('ordered-steps', [operation('first'), operation('second')]))
-      .executeInstant({});
+      .executeInstant();
 
     expect(fixture.executed).toEqual(['first', 'second']);
   });
@@ -2069,7 +2078,7 @@ describe('CombatActionSequenceRuntime', () => {
           },
         ),
       )
-      .executeInstant({});
+      .executeInstant();
 
     expect(fixture.executed).toEqual(['false']);
     expect(fixture.operations.evaluate).toHaveBeenCalledTimes(1);
@@ -2116,11 +2125,11 @@ describe('CombatActionSequenceRuntime', () => {
       ),
     );
 
-    expect(action.tryExecute({})).toBe(true);
+    expect(action.tryExecute()).toBe(true);
     expect(lifecycle).toEqual(['execute:held']);
-    action.tick(1 / 30, {});
+    action.tick(1 / 30);
     expect(lifecycle).toEqual(['execute:held']);
-    action.end({});
+    action.end();
     expect(lifecycle).toEqual(['execute:held', 'end:held']);
   });
 
@@ -2161,7 +2170,7 @@ describe('CombatActionSequenceRuntime', () => {
           },
         ),
       )
-      .executeInstant({});
+      .executeInstant();
 
     expect(result).toBe(true);
     expect(fixture.executed).toEqual(['after']);
@@ -2185,12 +2194,12 @@ describe('CombatActionSequenceRuntime', () => {
     });
 
     const sequence = fixture.runtime.createSequence(action);
-    sequence.executeInstant({});
-    sequence.executeInstant({});
+    sequence.executeInstant();
+    sequence.executeInstant();
     expect(fixture.executed).toEqual(['once']);
 
-    sequence.reset({});
-    sequence.executeInstant({});
+    sequence.reset();
+    sequence.executeInstant();
     expect(fixture.executed).toEqual(['once', 'once']);
   });
 
@@ -2213,10 +2222,10 @@ describe('CombatActionSequenceRuntime', () => {
       }),
     );
 
-    action.execute({});
-    action.tick(0, {});
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
+    action.execute();
+    action.tick(0);
+    action.tick(1 / 30);
+    action.tick(1 / 30);
 
     expect(fixture.executed).toEqual(['frame', 'frame', 'frame']);
   });
@@ -2240,13 +2249,13 @@ describe('CombatActionSequenceRuntime', () => {
         apply: { action: operation('apply'), next: null },
       }),
     );
-    action.execute({});
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
+    action.execute();
+    action.tick(1 / 30);
+    action.tick(1 / 30);
     expect(fixture.executed).toEqual(['apply']);
-    action.end({});
-    action.reset({});
-    action.execute({});
+    action.end();
+    action.reset();
+    action.execute();
     expect(fixture.executed).toEqual(['apply', 'apply']);
   });
 
@@ -2278,13 +2287,13 @@ describe('CombatActionSequenceRuntime', () => {
       }),
     );
 
-    action.execute({});
-    action.tick(0, {});
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
+    action.execute();
+    action.tick(0);
+    action.tick(1 / 30);
+    action.tick(1 / 30);
+    action.tick(1 / 30);
+    action.tick(1 / 30);
+    action.tick(1 / 30);
 
     expect(fixture.executed).toEqual(['channel', 'channel', 'channel']);
   });
@@ -2339,9 +2348,9 @@ describe('CombatActionSequenceRuntime', () => {
     );
 
     expect(() => {
-      action.execute({});
-      action.tick(0, {});
-      action.tick(0.1, {});
+      action.execute();
+      action.tick(0);
+      action.tick(0.1);
     }).not.toThrow();
     expect(fixture.executed).toEqual([]);
   });
@@ -2367,11 +2376,11 @@ describe('CombatActionSequenceRuntime', () => {
       }),
     );
 
-    action.execute({});
+    action.execute();
     expect(fixture.executed).toEqual(['interval']);
-    action.tick(0, {});
-    action.tick(0.5, {});
-    action.tick(0, {});
+    action.tick(0);
+    action.tick(0.5);
+    action.tick(0);
 
     // 0.5 秒已经跨过多个周期，但原生每次宿主更新最多只追赶一次。
     expect(fixture.executed).toEqual(['interval', 'interval', 'interval']);
@@ -2413,15 +2422,15 @@ describe('CombatActionSequenceRuntime', () => {
           }),
         },
       ]);
-      timeline.reset({});
-      timeline.tick(1, 1 / 30, {});
+      timeline.reset();
+      timeline.tick(1, 1 / 30);
       expect(fixture.executed).toEqual(['interval']);
-      timeline.tick(2, 1 / 30, {});
+      timeline.tick(2, 1 / 30);
       expect(fixture.executed).toEqual(['interval', 'interval']);
-      timeline.tick(3, 1 / 30, {});
+      timeline.tick(3, 1 / 30);
       expect(fixture.executed).toEqual(['interval', 'interval', 'interval']);
       expect(timeline.isComplete).toBe(true);
-      timeline.tick(4, 1 / 30, {});
+      timeline.tick(4, 1 / 30);
       expect(fixture.executed).toEqual(['interval', 'interval', 'interval']);
     },
   );
@@ -2464,7 +2473,7 @@ describe('CombatActionSequenceRuntime', () => {
           },
         }),
       )
-      .executeInstant({});
+      .executeInstant();
 
     expect(visited).toEqual([3, 7]);
   });
@@ -2486,9 +2495,9 @@ describe('CombatActionSequenceRuntime', () => {
       ]),
     );
 
-    action.execute({});
-    action.tick(0, {});
-    action.tick(1 / 30, {});
+    action.execute();
+    action.tick(0);
+    action.tick(1 / 30);
 
     expect(requestTimelineJump).toHaveBeenCalledTimes(1);
     expect(requestTimelineJump).toHaveBeenCalledWith(150);
@@ -2513,7 +2522,7 @@ describe('CombatActionSequenceRuntime', () => {
     ]);
     const action = runtime.createSequence(program);
 
-    action.execute({});
+    action.execute();
 
     expect(reachSkillOperableBoundary).toHaveBeenCalledOnce();
     expect(reachSkillOperableBoundary).toHaveBeenCalledWith(['native.attack5']);
@@ -2523,11 +2532,11 @@ describe('CombatActionSequenceRuntime', () => {
       undefined,
       structuredClone(action.runtimeState),
     );
-    restored.end({});
+    restored.end();
     expect(registerAllowedNextSkills).toHaveBeenCalledOnce();
     expect(finishAllowedNextSkills).toHaveBeenCalledExactlyOnceWith(12);
-    restored.reset({});
-    restored.execute({});
+    restored.reset();
+    restored.execute();
     expect(registerAllowedNextSkills).toHaveBeenCalledTimes(2);
   });
 
@@ -2568,12 +2577,12 @@ describe('CombatActionSequenceRuntime', () => {
     );
     const action = runtime.createSequence(program);
 
-    action.execute({});
-    action.tick(0, {});
+    action.execute();
+    action.tick(0);
     expect(requestTimelineJump).not.toHaveBeenCalled();
 
-    action.tick(1 / 30, {});
-    action.tick(1 / 30, {});
+    action.tick(1 / 30);
+    action.tick(1 / 30);
 
     expect(operations.evaluate).toHaveBeenCalledTimes(2);
     expect(operations.execute).toHaveBeenCalledTimes(2);
@@ -2582,8 +2591,8 @@ describe('CombatActionSequenceRuntime', () => {
       undefined,
       structuredClone(action.runtimeState),
     );
-    restored.tick(1 / 30, {});
-    restored.end({});
+    restored.tick(1 / 30);
+    restored.end();
     expect(operations.evaluate).toHaveBeenCalledTimes(2);
     expect(requestTimelineJump).toHaveBeenCalledTimes(1);
     expect(requestTimelineJump).toHaveBeenCalledWith(89);
@@ -2639,7 +2648,7 @@ it('循环查询一次并捕获列表，子序列失败不阻止后继', () => {
       outside: { action: operation('after'), next: null },
     }),
   );
-  action.execute({});
+  action.execute();
   expect(query).toHaveBeenCalledTimes(1);
   expect(calls).toEqual([
     'execute:body:first',
@@ -2648,7 +2657,7 @@ it('循环查询一次并捕获列表，子序列失败不阻止后继', () => {
     'end:body:second',
     'execute:after:outside',
   ]);
-  action.end({});
+  action.end();
   expect(calls.at(-1)).toBe('end:after:outside');
   expect(calls).toHaveLength(6);
 });
@@ -2673,12 +2682,12 @@ it('末尾 NotNext 跨同一环境入口保留；切面恢复保留待消费策�
   const context = { blackboard: new ActionBlackboard() };
   const runtime = new CombatActionSequenceRuntime(operations, context);
   const invert = runtime.createSequence(program.compileEntry({ $sequence: 'invert' }, 'invert'));
-  expect(invert.executeInstant({})).toBe(true);
-  invert.reset({});
+  expect(invert.executeInstant()).toBe(true);
+  invert.reset();
   const saved = structuredClone(runtime.sequenceHostState);
   const probe = program.compileEntry({ $sequence: 'pass' }, 'probe');
   expect(
-    new CombatActionSequenceRuntime(operations, context).createSequence(probe).executeInstant({}),
+    new CombatActionSequenceRuntime(operations, context).createSequence(probe).executeInstant(),
   ).toBe(true);
   const restored = new CombatActionSequenceRuntime(
     operations,
@@ -2689,9 +2698,9 @@ it('末尾 NotNext 跨同一环境入口保留；切面恢复保留待消费策�
     saved,
   );
   const resumed = restored.createSequence(probe);
-  expect(resumed.executeInstant({})).toBe(false);
-  expect(resumed.executeInstant({})).toBe(true);
-  expect(runtime.createSequence(probe).executeInstant({})).toBe(false);
+  expect(resumed.executeInstant()).toBe(false);
+  expect(resumed.executeInstant()).toBe(true);
+  expect(runtime.createSequence(probe).executeInstant()).toBe(false);
 });
 
 it('生命下限在回调前安装，回调不继承事件且失败不截断父后继，恢复不重放', () => {
@@ -2721,27 +2730,23 @@ it('生命下限在回调前安装，回调不继承事件且失败不截断父�
     },
     evaluate: () => false,
   };
-  const operations = new ActionBlackboardOperationExecutor(
-    delegate,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
+  const operations = new ActionBlackboardOperationExecutor({
+    entityProperties: {
       read: () => vitals.health,
       setHealthFloor: (_id, _mode, value) => vitals.requestHealthFloor(value),
       removeHealthFloor: (_id, handle) => vitals.removeHealthFloor(handle),
     },
-  );
+  });
   const context = {
     blackboard: new ActionBlackboard(),
     actionOwnerId: 'owner',
     actionInputTargets: singleTargetList({ kind: 'enemy', enemyId: 'enemy' } as const),
     event: createKillEvent(),
   };
-  const runtime = new CombatActionSequenceRuntime(operations, context);
+  const runtime = new CombatActionSequenceRuntime(
+    testCombatOperations({ blackboard: operations }, delegate),
+    context,
+  );
   const entry = compileGraphEntry('floor', 'floor', {
     floor: {
       action: {
@@ -2759,36 +2764,30 @@ it('生命下限在回调前安装，回调不继承事件且失败不截断父�
     after: { action: operation('after'), next: null },
   });
   const sequence = runtime.createSequence(entry);
-  expect(sequence.tryExecute({})).toBe(true);
+  expect(sequence.tryExecute()).toBe(true);
   expect(calls).toBe(2);
   const saved = createStateTestSession(
     {
       vitals: vitals.runtimeState,
-      operations: operations.runtimeState,
       sequence: sequence.runtimeState,
     },
     () => undefined,
   ).read();
   const copiedVitals = CombatVitals.bindRuntimeState(saved.vitals);
-  const copiedOperations = new ActionBlackboardOperationExecutor(
-    delegate,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
+  const copiedOperations = new ActionBlackboardOperationExecutor({
+    entityProperties: {
       read: () => copiedVitals.health,
       setHealthFloor: (_id, _mode, value) => copiedVitals.requestHealthFloor(value),
       removeHealthFloor: (_id, handle) => copiedVitals.removeHealthFloor(handle),
     },
-    { state: saved.operations, programs: operations.programs },
+  });
+  const copiedRuntime = new CombatActionSequenceRuntime(
+    testCombatOperations({ blackboard: copiedOperations }, delegate),
+    context,
   );
-  const copiedRuntime = new CombatActionSequenceRuntime(copiedOperations, context);
   const restored = copiedRuntime.createSequence(entry, context, saved.sequence);
   expect(calls).toBe(2);
-  restored.end({});
+  restored.end();
   expect(copiedVitals.takeDamage(1000).currentHealth).toBe(0);
   expect(vitals.takeDamage(1000).currentHealth).toBe(400);
 });
@@ -2827,23 +2826,23 @@ it('持续目标查询遵循严格间隔，保存输入身份，恢复后不补�
     },
   ]);
   const action = runtime.createSequence(program);
-  expect(action.tryExecute({})).toBe(true);
-  action.tick(0.5, {});
+  expect(action.tryExecute()).toBe(true);
+  action.tick(0.5);
   expect(seen).toHaveLength(1);
   const saved = structuredClone(action.runtimeState);
   context.actionInputTargets = [{ kind: 'enemy', enemyId: 'enemy:third' }];
   const resumed = runtime.createSequence(program, context, saved);
-  resumed.tick(0.125, {});
+  resumed.tick(0.125);
   expect(seen).toEqual([
     { kind: 'enemy', enemyId: 'enemy:second' },
     { kind: 'enemy', enemyId: 'enemy:second' },
   ]);
-  resumed.tick(2, {});
+  resumed.tick(2);
   expect(seen).toHaveLength(3);
-  resumed.tick(0.5, {});
+  resumed.tick(0.5);
   expect(seen).toHaveLength(3);
-  resumed.end({});
-  resumed.tick(1, {});
+  resumed.end();
+  resumed.tick(1);
   expect(seen).toHaveLength(3);
   expect(context.targetContext.get('found')).toEqual([{ kind: 'enemy', enemyId: 'enemy:second' }]);
 });

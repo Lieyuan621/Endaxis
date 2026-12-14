@@ -59,7 +59,7 @@ export function renderSharedSchemaValues(values: readonly unknown[]): {
     const part: Part = {
       kind,
       propertyNames,
-      depth: children.length === 0 ? 0 : 1 + Math.max(...children.map(child => child.depth)),
+      depth: children.reduce((depth, child) => Math.max(depth, child.depth + 1), 0),
       key,
       children,
       name,
@@ -82,7 +82,9 @@ export function renderSharedSchemaValues(values: readonly unknown[]): {
     for (const part of ordered) part.count = 0;
     for (const part of roots) part.count++;
     for (const part of ordered) {
-      const copies = part.shared ? Math.min(part.count, 1) : part.count;
+      // 所有父值都排在子值之前。此时引用数已定，取消共享后直接把真实次数传给子值。
+      if (part.shared && !worthwhile(part)) part.shared = false;
+      const copies = part.shared ? 1 : part.count;
       for (const child of part.children) child.count += copies;
     }
   }
@@ -102,20 +104,8 @@ export function renderSharedSchemaValues(values: readonly unknown[]): {
   }
   countUses();
   for (const part of [...ordered].reverse()) part.shared = worthwhile(part);
-  // 父对象共享后，子值实际出现次数会减少；移除已不再节省体积的声明。
-  let changed: boolean;
-  do {
-    countUses();
-    changed = false;
-    for (const part of ordered) {
-      if (part.shared && !worthwhile(part)) {
-        part.shared = false;
-        changed = true;
-        // 展开父值会增加子值的使用次数；必须重新计数后再决定是否展开子值。
-        break;
-      }
-    }
-  } while (changed);
+  // 最初按完全展开的引用数选候选项，再扣掉父值共享节省的次数。
+  countUses();
   const declarations = [...ordered]
     .reverse()
     .filter(part => part.shared)

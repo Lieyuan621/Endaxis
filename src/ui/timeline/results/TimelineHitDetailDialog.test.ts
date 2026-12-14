@@ -1,18 +1,27 @@
 import { expect, it, vi } from 'vitest';
-import {
-  createSSRApp,
-  effectScope,
-  h,
-  nextTick,
-  reactive,
-  ssrContextKey,
-  type ComponentOptions,
-} from 'vue';
-import { renderToString } from 'vue/server-renderer';
-import Dialog from './TimelineHitDetailDialog.vue';
+import { reactive, effectScope, nextTick } from 'vue';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import {
+  projectHitDamageDetail,
+  skillMultiplierCalculationRows,
+  type HitDamageSources,
+} from './hitDamageDetail';
+import { hitDetailLabels, type HitDetailLabels } from './hitDetailLabels';
+import { useHitDetailSelection } from './useHitDetailSelection';
 
-it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次', async () => {
+const sources: HitDamageSources = {
+  randomMode: 'expected',
+  contributionSourceLabel: () => '',
+  damageTypeLabel: String,
+  skillTypeLabel: String,
+  damageZoneLabel: String,
+};
+const labels = hitDetailLabels(
+  key => key,
+  () => false,
+);
+
+it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次', () => {
   const entry: CombatReceiptEntry = {
     sequence: 1,
     frame: 0,
@@ -82,56 +91,36 @@ it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次'
       },
     ],
   };
-  let state: any;
-  await renderToString(
-    createSSRApp({
-      render: () =>
-        h(
-          {
-            ...(Dialog as ComponentOptions),
-            setup(props: any, context: any) {
-              state = (Dialog as any).setup(props, context);
-              return state;
-            },
-            ssrRender: () => {},
-          },
-          {
-            visible: true,
-            randomMode: 'expected',
-            entries: [entry, { ...entry, sequence: 2 }],
-            initialSequence: 2,
-            targetLabel: '伤害对象',
-            operatorLabel: (id: string) => (id === 'enemy:second' ? '第二目标' : id),
-            contributionSourceLabel: () => '',
-            damageTypeLabel: (s: string) => s,
-            skillTypeLabel: (s: string) => s,
-            damageZoneLabel: (zone: string) => zone,
-            labels: {
-              damageBonus: 'bonus',
-              criticalExpectation: 'critical',
-              directMultiplier: 'direct',
-              damageTaken: 'taken',
-              defenseMultiplier: 'defense',
-              resistanceMultiplier: 'resistance',
-              staggerMultiplier: 'stagger',
-              finisherMultiplier: 'finisher',
-              levelCoefficient: 'level',
-              artsIntensity: 'arts',
-              additionalScale: 'effectiveness',
-              defenseDetail: () => '',
-              stacksDetail: (count: string) => `${count} 层`,
-            },
-          },
-        ),
-    }),
+  const detail = projectHitDamageDetail(
+    entry,
+    {
+      ...sources,
+      targetLabel: '伤害对象',
+      operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id),
+    },
+    {
+      ...labels,
+      damageBonus: 'bonus',
+      criticalExpectation: 'critical',
+      directMultiplier: 'direct',
+      damageTaken: 'taken',
+      defenseMultiplier: 'defense',
+      resistanceMultiplier: 'resistance',
+      staggerMultiplier: 'stagger',
+      finisherMultiplier: 'finisher',
+      levelCoefficient: 'level',
+      artsIntensity: 'arts',
+      additionalScale: 'effectiveness',
+      defenseDetail: () => '',
+      stacksDetail: (count: string) => `${count} 层`,
+    },
   );
-  expect(state.damageIndex.value).toBe(1);
-  const rows = state.damageDetails.value[0].multiplierRows;
-  expect(state.damageDetails.value[0].contextRows).toContainEqual({
+  const rows = detail.multiplierRows;
+  expect(detail.contextRows).toContainEqual({
     label: '伤害对象',
     value: '第二目标',
   });
-  expect(rows.map((row: any) => row.label)).toEqual([
+  expect(rows.map(row => row.label)).toEqual([
     'bonus',
     'critical',
     'enhanced',
@@ -148,18 +137,18 @@ it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次'
     'arts',
     'effectiveness',
   ]);
-  expect(rows.find((row: any) => row.label === 'bonus').detail).toBe('+32%');
-  expect(rows.find((row: any) => row.label === 'combo').detail).toBe('3 层');
-  expect(rows.find((row: any) => row.label === 'critical').detail).toBe('5% × 50%');
-  expect(rows.find((row: any) => row.label === 'resistance').detail).toBe('40% → 20%');
-  expect(rows.find((row: any) => row.label === 'product').factor).toBeCloseTo(1.2);
-  expect(rows.find((row: any) => row.label === 'stagger').factor).toBeCloseTo(1.3);
-  expect(rows.reduce((value: number, row: any) => value * row.factor, 1)).toBeCloseTo(
+  expect(rows.find(row => row.label === 'bonus')!.detail).toBe('+32%');
+  expect(rows.find(row => row.label === 'combo')!.detail).toBe('3 层');
+  expect(rows.find(row => row.label === 'critical')!.detail).toBe('5% × 50%');
+  expect(rows.find(row => row.label === 'resistance')!.detail).toBe('40% → 20%');
+  expect(rows.find(row => row.label === 'product')!.factor).toBeCloseTo(1.2);
+  expect(rows.find(row => row.label === 'stagger')!.factor).toBeCloseTo(1.3);
+  expect(rows.reduce((value: number, row) => value * row.factor!, 1)).toBeCloseTo(
     1.452 * 1.025 * 1.2 * 1.56 * 1.05 * 1.1 * 1.3 * 0.5 * 0.8 * 1.5 * 1.454 * 1.72 * 1.1,
   );
 });
 
-it('keeps flat, additive percentage and independent attack sources separate without changing receipts', async () => {
+it('keeps flat, additive percentage and independent attack sources separate without changing receipts', () => {
   const entry: CombatReceiptEntry = {
     sequence: 1,
     frame: 0,
@@ -222,51 +211,30 @@ it('keeps flat, additive percentage and independent attack sources separate with
     ],
   };
   const before = structuredClone(entry);
-  let state: any;
-  await renderToString(
-    createSSRApp({
-      render: () =>
-        h(
-          {
-            ...(Dialog as ComponentOptions),
-            setup(props: any, context: any) {
-              state = (Dialog as any).setup(props, context);
-              return state;
-            },
-            ssrRender: () => {},
-          },
-          {
-            visible: true,
-            randomMode: 'expected',
-            entries: [entry],
-            contributionSourceLabel: () => '武器词条',
-            damageTypeLabel: (s: string) => s,
-            skillTypeLabel: (s: string) => s,
-            labels: {
-              attack: 'ATK',
-              criticalRate: 'CRIT',
-              levelCoefficient: '等级系数',
-              defenseMultiplier: '防御修正',
-              artsIntensity: '源石技艺强度',
-              levelDetail: (value: string) => `等级 ${value}`,
-              artsIntensityDetail: (value: string) => {
-                expect(typeof value).toBe('string');
-                return `${value} 点`;
-              },
-              directMultiplier: '其他倍率',
-              defenseDetail: () => '',
-            },
-          },
-        ),
-    }),
+  const detail = projectHitDamageDetail(
+    entry,
+    { ...sources, contributionSourceLabel: () => '武器词条' },
+    {
+      ...labels,
+      attack: 'ATK',
+      criticalRate: 'CRIT',
+      levelCoefficient: '等级系数',
+      defenseMultiplier: '防御修正',
+      artsIntensity: '源石技艺强度',
+      levelDetail: (value: string) => `等级 ${value}`,
+      artsIntensityDetail: (value: string) => {
+        expect(typeof value).toBe('string');
+        return `${value} 点`;
+      },
+      directMultiplier: '其他倍率',
+      defenseDetail: () => '',
+    },
   );
-  const detail = state.damageDetails.value[0];
-  expect(detail.contextRows.some((row: any) => row.value === 'battleSkill')).toBe(false);
-  expect(state.criticalKey.value).toBeUndefined();
-  const defenseIndex = detail.multiplierRows.findIndex((row: any) => row.label === '防御修正');
-  expect(
-    detail.multiplierRows.slice(defenseIndex, defenseIndex + 3).map((row: any) => row.label),
-  ).toEqual(['防御修正', '等级系数', '源石技艺强度']);
+  expect(detail.contextRows.some(row => row.value === 'battleSkill')).toBe(false);
+  const defenseIndex = detail.multiplierRows.findIndex(row => row.label === '防御修正');
+  expect(detail.multiplierRows.slice(defenseIndex, defenseIndex + 3).map(row => row.label)).toEqual(
+    ['防御修正', '等级系数', '源石技艺强度'],
+  );
   expect(detail.multiplierRows).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
@@ -297,11 +265,11 @@ it('keeps flat, additive percentage and independent attack sources separate with
     'baseFinalAddition',
     'finalMultiplier',
   ]);
-  expect(detail.attackSources).toHaveLength(3);
+  expect(detail.hasAttackModifiers).toBe(true);
   expect(entry).toEqual(before);
 });
 
-it('projects the full attack breakdown from the frozen hit receipt instead of a static panel', async () => {
+it('projects the full attack breakdown from the frozen hit receipt instead of a static panel', () => {
   const entry: CombatReceiptEntry = {
     sequence: 2,
     frame: 0,
@@ -327,39 +295,15 @@ it('projects the full attack breakdown from the frozen hit receipt instead of a 
       attackDetailWillCoefficient: 0,
     },
   };
-  let state: any;
-  await renderToString(
-    createSSRApp({
-      render: () =>
-        h(
-          {
-            ...(Dialog as ComponentOptions),
-            setup(props: any, context: any) {
-              state = (Dialog as any).setup(props, context);
-              return state;
-            },
-            ssrRender: () => {},
-          },
-          {
-            visible: true,
-            randomMode: 'expected',
-            entries: [entry],
-            contributionSourceLabel: () => '',
-            damageTypeLabel: (s: string) => s,
-            skillTypeLabel: (s: string) => s,
-            labels: {
-              attack: 'ATK',
-              basicTotal: 'Basic Total',
-              attributeBonus: 'Attribute Bonus',
-              attributeLabel: (s: string) => s,
-              criticalRate: 'CRIT',
-              defenseDetail: () => '',
-            },
-          },
-        ),
-    }),
-  );
-  const detail = state.damageDetails.value[0].attackDetail;
+  const detail = projectHitDamageDetail(entry, sources, {
+    ...labels,
+    attack: 'ATK',
+    basicTotal: 'Basic Total',
+    attributeBonus: 'Attribute Bonus',
+    attributeLabel: (s: string) => s,
+    criticalRate: 'CRIT',
+    defenseDetail: () => '',
+  }).attackDetail!;
   expect(detail).toMatchObject({
     basicTotal: 319,
     baseAttackTotal: 319,
@@ -377,7 +321,7 @@ it('projects the full attack breakdown from the frozen hit receipt instead of a 
   expect(detail.formula).toContain('≈ 716.474');
 });
 
-it('projects expandable crit rows from the frozen hit facts', async () => {
+it('projects expandable crit rows from the frozen hit facts', () => {
   const entry: CombatReceiptEntry = {
     sequence: 3,
     frame: 0,
@@ -435,64 +379,42 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
       },
     ],
   };
-  let state: any;
-  await renderToString(
-    createSSRApp({
-      render: () =>
-        h(
-          {
-            ...(Dialog as ComponentOptions),
-            setup(props: any, context: any) {
-              state = (Dialog as any).setup(props, context);
-              return state;
-            },
-            ssrRender: () => {},
-          },
-          {
-            visible: true,
-            randomMode: 'expected',
-            entries: [entry],
-            contributionSourceLabel: () => '',
-            damageTypeLabel: (s: string) => s,
-            skillTypeLabel: (s: string) => s,
-            labels: {
-              skillMultiplier: 'Skill Multiplier',
-              baseMultiplier: '基础倍率',
-              fixedMultiplier: '额外倍率',
-              hitFraction: '本次命中占比',
-              fromSource: (name: string) => `from ${name}`,
-              skillMultiplierKeyLabel: (key: string) =>
-                (
-                  ({
-                    atk_scale: '基础倍率',
-                    atk_scale_enhence: '强化倍率',
-                    damage_enhence: '伤害强化',
-                    atk_scale_final: '计算后倍率',
-                    atk_up_per_conduct: '每层导电倍率加成',
-                    conductCnt: '导电层数',
-                    atk_up_final: '导电倍率加成',
-                    final_rate: '末段雷击倍率',
-                  }) as Record<string, string>
-                )[key],
-              multiplierAddition: '倍率加算',
-              buffStackSourceLabel: (kind: string, key: string) =>
-                kind === 'tag' && key === 'Skill/Character/Common/SpellInflict/CrystInflict'
-                  ? '寒冷附着'
-                  : undefined,
-              artsIntensity: '技艺强度',
-              stacksDetail: (stacks: string) => `${stacks} 层`,
-              criticalRate: 'CRIT',
-              criticalDamage: 'CRIT DMG',
-              defenseDetail: () => '',
-            },
-          },
-        ),
-    }),
-  );
-  const detail = state.damageDetails.value[0];
+  const testLabels: HitDetailLabels = {
+    ...labels,
+    skillMultiplier: 'Skill Multiplier',
+    baseMultiplier: '基础倍率',
+    fixedMultiplier: '额外倍率',
+    hitFraction: '本次命中占比',
+    fromSource: (name: string) => `from ${name}`,
+    skillMultiplierKeyLabel: (key: string) =>
+      (
+        ({
+          atk_scale: '基础倍率',
+          atk_scale_enhence: '强化倍率',
+          damage_enhence: '伤害强化',
+          atk_scale_final: '计算后倍率',
+          atk_up_per_conduct: '每层导电倍率加成',
+          conductCnt: '导电层数',
+          atk_up_final: '导电倍率加成',
+          final_rate: '末段雷击倍率',
+        }) as Record<string, string>
+      )[key],
+    multiplierAddition: '倍率加算',
+    buffStackSourceLabel: (kind: string, key: string) =>
+      kind === 'tag' && key === 'Skill/Character/Common/SpellInflict/CrystInflict'
+        ? '寒冷附着'
+        : undefined,
+    artsIntensity: '技艺强度',
+    stacksDetail: (stacks: string) => `${stacks} 层`,
+    criticalRate: 'CRIT',
+    criticalDamage: 'CRIT DMG',
+    defenseDetail: () => '',
+  };
+  const detail = projectHitDamageDetail(entry, sources, testLabels);
   for (const layers of [0, 1, 3]) {
     expect(
-      state.skillMultiplierCalculationRows(
+      skillMultiplierCalculationRows(
+        testLabels,
         {
           operation: 'multiply',
           left: 2.4,
@@ -520,20 +442,26 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
           ]),
     ]);
   }
-  expect(detail.baseRows[0]).toEqual({ label: 'Skill Multiplier', value: '324%' });
+  expect(detail.baseRows[0]).toMatchObject({
+    kind: 'skillMultiplier',
+    label: 'Skill Multiplier',
+    value: '324%',
+  });
   expect(detail.skillMultiplierSources).toEqual([
     { label: '基础倍率', value: '45%' },
     { label: '导电倍率加成', detail: '1 层 × 9%', value: '+9%' },
     { label: '末段雷击倍率', value: 'x6' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
-      entry.skillMultiplierCalculation!.leftCalculation,
+    skillMultiplierCalculationRows(
+      testLabels,
+      entry.skillMultiplierCalculation!.leftCalculation!,
       'atk_scale_final',
     ),
   ).toEqual(detail.skillMultiplierSources.slice(0, 2));
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1,
@@ -542,10 +470,11 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
         leftKey: 'unknown_internal_key',
       },
       'another_unknown_key',
-    )[0].label,
+    )[0]!.label,
   ).not.toMatch(/unknown_internal_key|another_unknown_key/);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1.5,
@@ -560,7 +489,8 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '本次命中占比', value: '10%' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1.5,
@@ -575,7 +505,8 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '本次命中占比', value: '10%' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1.92,
@@ -590,7 +521,8 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '本次命中占比', value: '40%' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1.5,
@@ -605,7 +537,8 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '额外倍率', value: 'x1.2' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       { operation: 'divide', left: 1.5, right: 2, result: 0.75, leftKey: 'atk_scale' },
       'atk_scale',
     ),
@@ -614,13 +547,15 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '额外倍率', value: 'x0.5' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       { operation: 'multiply', left: 1.5, right: 2, result: 7, leftKey: 'atk_scale' },
       'atk_scale',
     ),
   ).toEqual([]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1,
@@ -636,7 +571,8 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '强化倍率', value: 'x1.6' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 1,
@@ -675,9 +611,10 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
       leftKey: 'potential_damage_rate',
     },
   });
-  expect(state.skillMultiplierCalculationRows(burstScale(1), 'atk_scale')).toEqual([]);
+  expect(skillMultiplierCalculationRows(testLabels, burstScale(1), 'atk_scale')).toEqual([]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'assign',
         left: 0,
@@ -691,12 +628,13 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
       'atk_scale_laser2',
     ),
   ).toEqual([]);
-  expect(state.skillMultiplierCalculationRows(burstScale(1.1), 'atk_scale')).toEqual([
+  expect(skillMultiplierCalculationRows(testLabels, burstScale(1.1), 'atk_scale')).toEqual([
     { label: '基础倍率', value: '160%' },
     { label: '伤害强化', value: 'x1.1' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 0.45,
@@ -720,19 +658,25 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '额外倍率', value: 'x6' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows({ ...burstBase, right: 1.25, result: 2 }, 'atk_scale'),
+    skillMultiplierCalculationRows(
+      testLabels,
+      { ...burstBase, right: 1.25, result: 2 },
+      'atk_scale',
+    ),
   ).toEqual([
     { label: '基础倍率', value: '160%' },
     { label: '技艺强度', value: 'x1.25' },
   ]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       { operation: 'multiply', left: 1.6, right: 1, result: 1.6, leftKey: 'atk_scale' },
       'atk_scale',
     ),
   ).toEqual([]);
   expect(
-    state.skillMultiplierCalculationRows(
+    skillMultiplierCalculationRows(
+      testLabels,
       {
         operation: 'multiply',
         left: 2,
@@ -753,7 +697,8 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '基础倍率', value: '200%' },
     { label: '额外倍率', value: 'x1.2' },
   ]);
-  const complexBurstRows = state.skillMultiplierCalculationRows(
+  const complexBurstRows = skillMultiplierCalculationRows(
+    testLabels,
     {
       operation: 'multiply',
       left: 1.6,
@@ -775,8 +720,6 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
     { label: '基础倍率', value: '160%' },
     { label: '伤害强化', value: 'x1.2' },
   ]);
-  state.toggleSkillMultiplierDetail(3);
-  expect(state.openSkillMultiplierDetails.value.has(3)).toBe(true);
   expect(detail.criticalRateRaw).toBe(1.25);
   expect(detail.criticalRateEffective).toBe(1);
   expect(
@@ -787,11 +730,6 @@ it('projects expandable crit rows from the frozen hit facts', async () => {
   expect(detail.criticalDamageIncrease).toBe(0.6);
   expect(detail.criticalRateSources).toEqual([{ label: 'rate-buff', value: '+25%' }]);
   expect(detail.criticalDamageSources).toEqual([{ label: 'damage-buff', value: '+10%' }]);
-  state.toggleCriticalDetail(3);
-  expect(state.openCriticalDetails.value.has(3)).toBe(true);
-  state.onClose();
-  expect(state.openCriticalDetails.value.size).toBe(0);
-  expect(state.openSkillMultiplierDetails.value.size).toBe(0);
 });
 
 it('按当前页的身份设置标记，重算后跟随同一命中并显示已结算的非暴击结果', async () => {
@@ -816,10 +754,10 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
   const first = hit(5, 'first', false),
     second = hit(7, 'second', true);
   const props = reactive({
-    entries: [first, second],
+    entries: [second, first],
     visible: true,
     initialSequence: 5,
-    randomMode: 'expected',
+    randomMode: 'expected' as HitDamageSources['randomMode'],
     criticalOverrides: { second: false },
     weaknessBreaks: {},
     labels: {
@@ -838,19 +776,17 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
   const scope = effectScope();
   try {
     const emit = vi.fn();
-    const app = createSSRApp({});
-    app.provide(ssrContextKey, { modules: new Set() });
-    const state = app.runWithContext(() =>
-      scope.run(() => (Dialog as any).setup(props, { emit, expose: () => {} })),
-    );
+    const state = scope.run(() => useHitDetailSelection(props, emit))!;
+    expect(state.damageIndex.value).toBe(1);
     expect(state.criticalKey.value).toBeUndefined();
     expect(state.weaknessKey.value).toBeUndefined();
     state.setCriticalSelection(true);
     state.setWeaknessSelection(true);
     expect(emit).not.toHaveBeenCalled();
-    state.damageIndex.value = 1;
+    state.damageIndex.value = 0;
     expect(state.criticalSelection.value).toBe(false);
-    expect(state.criticalLabel.value).toBe('强制不暴击');
+    state.toggle('critical', 7);
+    expect(state.expanded.critical.has(7)).toBe(true);
     state.setCriticalSelection(null);
     state.setWeaknessSelection(true);
     expect(emit.mock.calls).toEqual([
@@ -862,19 +798,24 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
     await nextTick();
     expect(state.damageIndex.value).toBe(0);
     expect(state.criticalKey.value).toBe('second');
-    const detail = state.damageDetails.value[0];
-    expect(detail).toMatchObject({ headline: 85, headlineLabel: '强制非暴击伤害', isForced: true });
-    const resultRow = (index: number) =>
-      state.damageDetails.value[index].multiplierRows.find(
-        (row: { label: string }) => row.label === '结果',
+    expect(state.expanded.critical.size).toBe(0);
+    const current = () =>
+      projectHitDamageDetail(
+        state.selectedEntry.value!,
+        { ...sources, randomMode: props.randomMode },
+        { ...labels, ...props.labels },
       );
-    expect(resultRow(0)).toMatchObject({
+    const detail = current();
+    expect(detail).toMatchObject({ headline: 85, headlineLabel: '强制非暴击伤害', isForced: true });
+    const resultRow = () => current().multiplierRows.find(row => row.label === '结果')!;
+    expect(resultRow()).toMatchObject({
       detail: '未暴击',
       expandsCriticalDetails: false,
       tooltip: undefined,
       factor: 1,
     });
-    expect(state.damageDetails.value[1].headlineLabel).toBe('期望伤害');
+    state.damageIndex.value = 1;
+    expect(current().headlineLabel).toBe('期望伤害');
     props.randomMode = 'sampled';
     const critical = hit(8, 'second', true);
     props.entries[0] = {
@@ -886,17 +827,16 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
         criticalMultiplier: 1.5,
       },
     };
-    expect(state.damageDetails.value.map((item: any) => item.headlineLabel)).toEqual([
-      '强制暴击伤害',
-      '本次伤害',
-    ]);
-    expect(resultRow(0)).toMatchObject({
+    expect(current().headlineLabel).toBe('本次伤害');
+    expect(resultRow().expandsCriticalDetails).toBe(true);
+    state.damageIndex.value = 0;
+    expect(current().headlineLabel).toBe('强制暴击伤害');
+    expect(resultRow()).toMatchObject({
       detail: '暴击',
       expandsCriticalDetails: false,
       tooltip: undefined,
       factor: 1.5,
     });
-    expect(resultRow(1).expandsCriticalDetails).toBe(true);
   } finally {
     scope.stop();
   }
@@ -927,17 +867,13 @@ it('打断失衡值与命中绑定，参考招式取自当前目标，选用后�
   const scope = effectScope();
   try {
     const emit = vi.fn();
-    const app = createSSRApp({});
-    app.provide(ssrContextKey, { modules: new Set() });
-    const state = app.runWithContext(() =>
-      scope.run(() => (Dialog as any).setup(props, { emit, expose: () => {} })),
-    );
+    const state = scope.run(() => useHitDetailSelection(props, emit))!;
     expect(state.weaknessStagger.value).toBe(0);
     expect(state.enemySkillOptions.value.map((option: { label: string }) => option.label)).toEqual([
       'skill02 · 10',
       'skill02 · 25',
     ]);
-    state.setWeaknessStagger(state.enemySkillOptions.value[1].stagger);
+    state.setWeaknessStagger(state.enemySkillOptions.value[1]!.stagger);
     state.setWeaknessStagger(3.5);
     expect(emit.mock.calls).toEqual([
       ['setWeaknessBreakStagger', 'hit-1', 25],

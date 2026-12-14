@@ -58,7 +58,6 @@ const chainSequence = (
   return compileGraphEntry(revision, actions.length === 0 ? null : 'step-0', nodes);
 };
 
-// Each isolated fixture advances its clock after the Battle pass, as CombatSimulation does.
 const createTestHost: CallbackSkillHostFactory = (program, context, operations) => {
   const clock = new CombatClock();
   const create = createCallbackSkillHostFactory({
@@ -224,7 +223,7 @@ describe('projectile callback action lifecycle', () => {
         },
       },
     });
-    runtime.createSequence(entry).executeInstant({});
+    runtime.createSequence(entry).executeInstant();
     const instance = [...projectiles.runtimeState.instances.values()][0]!;
     expect(instance.callbacks[0]!.skillCastInfo?.originCastId).toBe('block:1');
     expect(
@@ -292,7 +291,7 @@ describe('projectile callback action lifecycle', () => {
         },
       },
     });
-    runtime.createSequence(entry).executeInstant({});
+    runtime.createSequence(entry).executeInstant();
     const data = [...projectiles.runtimeState.instances.values()][0]!.callbacks[0]!;
     expect(data.skillId).toBe('callback');
     expect(projectiles.callbackPrograms.resolve(data.programId!).skillId).toBe('callback');
@@ -563,7 +562,7 @@ describe('projectile callback action lifecycle', () => {
         },
       }),
     );
-    parent.executeInstant({});
+    parent.executeInstant();
     source.assignDynamic('seed', 99);
     const tick = () => {
       frame++;
@@ -669,13 +668,13 @@ describe('projectile callback action lifecycle', () => {
         },
       }),
     );
-    parent.executeInstant({});
-    parent.end({});
+    parent.executeInstant();
+    parent.end();
     expect(trace).toEqual([]);
     scheduler.advanceFrame();
     // 首次启动只有 Execute；本夹具不推进回调技能，End 留到投射物回收清理。
     expect(trace).toEqual(['callback']);
-    parent.end({});
+    parent.end();
     scheduler.advanceFrame();
     expect(trace).toEqual(['callback']);
     scheduler.advanceFrame();
@@ -742,13 +741,13 @@ describe('projectile callback action lifecycle', () => {
       },
     );
 
-    runtime.createSequence(branched).executeInstant({});
+    runtime.createSequence(branched).executeInstant();
     expect(scheduler.activeCount).toBe(0);
 
     passed = true;
     const parent = runtime.createSequence(branched);
-    parent.executeInstant({});
-    parent.end({});
+    parent.executeInstant();
+    parent.end();
     expect(scheduler.activeCount).toBe(1);
     scheduler.advanceFrame();
     expect(executions).toBe(0);
@@ -828,7 +827,7 @@ describe('projectile callback action lifecycle', () => {
       };
       runtime
         .createSequence(compileGraphEntry('multi-target', 'launch', selectedNodes))
-        .executeInstant({});
+        .executeInstant();
       expect(captured).toEqual([
         [7, 7, 4],
         [7, 7, 4],
@@ -836,7 +835,7 @@ describe('projectile callback action lifecycle', () => {
       expect(scheduler.activeCount).toBe(2);
       runtime
         .createSequence(compileGraphEntry('empty-target', 'launch', selectedNodes))
-        .executeInstant({});
+        .executeInstant();
       expect(scheduler.activeCount).toBe(2);
     },
   );
@@ -885,10 +884,10 @@ describe('projectile callback action lifecycle', () => {
       'source',
     );
 
-    runtime.createSequence(delayedProbe()).executeInstant({});
+    runtime.createSequence(delayedProbe()).executeInstant();
     blackboard.assignDynamic('launchValue', 99);
     blackboard.assignDynamic('EntityBB_source', 22);
-    runtime.createSequence(delayedProbe()).executeInstant({});
+    runtime.createSequence(delayedProbe()).executeInstant();
     blackboard.assignDynamic('launchValue', 100);
     blackboard.assignDynamic('EntityBB_source', 33);
     // 回调动作宿主是投射物，不继承发射动作宿主的启用状态。

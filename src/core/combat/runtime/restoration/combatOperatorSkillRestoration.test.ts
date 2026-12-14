@@ -4,10 +4,8 @@ import { CombatReceiptCollector } from '../../receipt/combatReceipt';
 import { AbilitySystemRuntime } from '../../abilities/abilitySystemRuntime';
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { CombatClock } from '../../time/combatClock';
-import { createCombatOperationHostState } from '../../state/actionState';
-import { CombatOperationPrograms } from '../../actions/combatOperationPrograms';
 import { bindRestoredCombatOperatorSkills } from './combatOperatorSkillRestoration';
-import { bindRestoredCombatSkillCooldowns } from './combatSkillCooldownRestoration';
+import { bindOperatorSkillCooldowns } from '../operatorSkillCooldowns';
 import { CombatSkillPrograms } from '../../skills/combatSkillPrograms';
 import { SkillCooldown } from '../../skills/skillCooldown';
 import { SkillRuntime, type CombatOperationExecutor } from '../../skills/skillRuntime';
@@ -29,9 +27,8 @@ const program: CompiledSkillProgram = {
   costFrame: 0,
 };
 
-function operations(state: ReturnType<typeof createCombatOperationHostState>) {
+function operations() {
   const executor: CombatOperationExecutor = {
-    operationHost: { state, programs: new CombatOperationPrograms() },
     execute: () => true,
     evaluate: () => true,
   };
@@ -47,18 +44,16 @@ it.each(['active', 'finished', 'recycled'] as const)(
     const originalReceipt = new CombatReceiptCollector();
     const originalBlackboard = new ActionBlackboard({ shared: 7 });
     const originalCooldown = new SkillCooldown(30, 0);
-    const originalOperationState = createCombatOperationHostState();
+
     const original = new SkillRuntime(program, {
       clock: originalClock,
       receipt: originalReceipt,
-      operations: operations(originalOperationState),
+      createOperations: operations,
       resources: null,
       allocateSkillCastId: () => 1,
       entityBlackboard: originalBlackboard,
       cooldown: originalCooldown,
       advancesCooldown: false,
-      damageSnapshotProgram: fixed.damageSnapshots,
-      operationState: originalOperationState,
     });
     const originalAbility = new AbilitySystemRuntime({ skills: [original] });
     expect(originalAbility.tryStartSkill('skill')).toBe(true);
@@ -84,22 +79,16 @@ it.each(['active', 'finished', 'recycled'] as const)(
     const restoredBuffs = new CombatBuffContainer(
       'operator',
       new CombatAttributeSet(saved.buffs.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.buffs.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved.buffs,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.buffs.entityBlackboard),
+        restoredState: saved.buffs,
+      },
     );
     restoredBuffs.bindRestoredInstances(() => definition);
     const restoredClock = new CombatClock(saved.clock);
     const restoredReceipt = new CombatReceiptCollector(originalReceipt.history.snapshot());
     const restoredBlackboard = ActionBlackboard.bindRuntimeState(saved.blackboard);
-    const cooldowns = bindRestoredCombatSkillCooldowns(
+    const cooldowns = bindOperatorSkillCooldowns(
       { operatorId: 'operator', skills: [program] },
       saved.cooldowns,
     );
@@ -110,10 +99,10 @@ it.each(['active', 'finished', 'recycled'] as const)(
       operatorId: 'operator',
       skills: [{ program, fixed, state: saved.skill }],
       cooldowns,
-      createDependencies: binding => ({
+      createDependencies: () => ({
         clock: restoredClock,
         receipt: restoredReceipt,
-        operations: operations(binding.state.operations),
+        createOperations: operations,
         resources: null,
         allocateSkillCastId: allocate,
         entityBlackboard: restoredBlackboard,
@@ -142,37 +131,3 @@ it.each(['active', 'finished', 'recycled'] as const)(
     expect(restoredBuffs.getInstance(survivor.instanceId)!.isFinished).toBe(false);
   },
 );
-
-it('技能宿主拒绝未绑定保存动作状态的当前执行链', () => {
-  const fixed = new CombatSkillPrograms().register(program);
-  const cooldownState = new SkillCooldown(30, 0).runtimeState;
-  const state = new SkillRuntime(program, {
-    clock: new CombatClock(),
-    receipt: new CombatReceiptCollector(),
-    operations: operations(createCombatOperationHostState()),
-    resources: null,
-    allocateSkillCastId: () => 1,
-    cooldown: new SkillCooldown(30, 0, undefined, cooldownState),
-    advancesCooldown: false,
-  }).runtimeState;
-  const cooldowns = bindRestoredCombatSkillCooldowns(
-    { operatorId: 'operator', skills: [program] },
-    new Map([['skill', state.cooldown]]),
-  );
-
-  expect(() =>
-    bindRestoredCombatOperatorSkills({
-      operatorId: 'operator',
-      skills: [{ program, fixed, state }],
-      cooldowns,
-      createDependencies: () => ({
-        clock: new CombatClock(),
-        receipt: new CombatReceiptCollector(),
-        operations: operations(createCombatOperationHostState()),
-        resources: null,
-        allocateSkillCastId: () => 1,
-      }),
-      resolveAttachedBuff: () => undefined,
-    }),
-  ).toThrow('has no matching operation host');
-});

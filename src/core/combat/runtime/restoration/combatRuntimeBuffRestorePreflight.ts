@@ -5,16 +5,13 @@
  */
 import { logicalAbilityEntityRuntimeId } from '../../../game-data/logicalAbilityEntity';
 import { buffReferenceKey, resolveBuffReferenceState } from '../../buffs/buffReference';
+import type { PassiveAbilityEventState, SkillRuntimeState } from '../../state/abilityState';
 import type { ActionSequenceState, TimelineRuntimeState } from '../../state/actionState';
 import type { CombatStateGraph } from '../../state/combatState';
 import { type BuffReference } from '../../state/foundationState';
 import type { BuffContainerState } from '../../state/instanceState';
 
-export interface PreparedCombatBuffRestore {
-  readonly instanceKeys: ReadonlySet<string>;
-  readonly operatorSourceChildren: ReadonlyMap<string, BuffReference>;
-  readonly abilityEntityChildren: ReadonlyMap<string, BuffReference>;
-}
+type BuffContainers = ReadonlyMap<string, BuffContainerState<string>>;
 
 function addContainer(
   containers: Map<string, BuffContainerState<string>>,
@@ -26,38 +23,33 @@ function addContainer(
   containers.set(ownerId, state);
 }
 
-function collectOwnedReferences(
+function validateOwnedReferences(
   references: Iterable<BuffReference>,
-  instanceKeys: ReadonlySet<string>,
+  containers: BuffContainers,
   label: string,
-): ReadonlyMap<string, BuffReference> {
-  const result = new Map<string, BuffReference>();
+): void {
+  const owners = new Set<string>();
   for (const reference of references) {
+    requireReference(reference, containers, label);
     const key = buffReferenceKey(reference);
-    if (!instanceKeys.has(key)) throw new Error(`restored ${label} '${key}' is missing`);
-    if (result.has(key)) throw new Error(`restored ${label} '${key}' has multiple owners`);
-    result.set(key, reference);
+    if (owners.has(key)) throw new Error(`restored ${label} '${key}' has multiple owners`);
+    owners.add(key);
   }
-  return result;
 }
 
 function requireReference(
   reference: BuffReference,
-  instanceKeys: ReadonlySet<string>,
+  containers: BuffContainers,
   label: string,
-  savedKey?: string,
 ): void {
-  const key = buffReferenceKey(reference);
-  if (savedKey !== undefined && savedKey !== key) {
-    throw new Error(`restored ${label} key '${savedKey}' does not match '${key}'`);
-  }
-  if (!instanceKeys.has(key)) throw new Error(`restored ${label} '${key}' is missing`);
+  if (!containers.get(reference.ownerId)?.instances.has(reference.instanceId))
+    throw new Error(`restored ${label} '${buffReferenceKey(reference)}' is missing`);
 }
 
 /** ObjectPtr 可以已经失效，但宿主、分配记录及引用键必须真实存在。 */
 function validateAttachedReference(
   reference: BuffReference,
-  containers: ReadonlyMap<string, BuffContainerState<string>>,
+  containers: BuffContainers,
   savedKey: string,
 ): void {
   if (savedKey !== buffReferenceKey(reference))
@@ -80,35 +72,23 @@ function collectRequiredActionSequenceReferences(
   if (sequence === null) return;
   for (const evaluation of sequence.evaluations?.values() ?? [])
     collectRequiredActionSequenceReferences(evaluation, references);
-  const dataItems = [...sequence.nodes.values()].map(node => node.data);
-  for (const data of dataItems) {
-    if (data === null) continue;
-    if (data.kind === 'buffHold') {
-      references.push(...data.buffs.references);
-    } else if (data.kind === 'graphMacro') {
+  for (const { data } of sequence.nodes) {
+    if (data.kind === 'holdBuffsById') {
+      references.push(...data.references);
+    } else if ('body' in data) {
       collectRequiredActionSequenceReferences(data.body, references);
     } else if (data.kind === 'graphBranch') {
       for (const branch of data.branches.values())
         collectRequiredActionSequenceReferences(branch, references);
     } else if (data.kind === 'channeling') {
       collectRequiredActionSequenceReferences(data.channeling.body, references);
-    } else if (
-      data.kind === 'graphGuard' ||
-      data.kind === 'graphComboQte' ||
-      data.kind === 'graphAnimation'
-    ) {
-      collectRequiredActionSequenceReferences(data.body, references);
     } else if (data.kind === 'graphAura') {
       for (const influence of data.influences) {
         collectRequiredActionSequenceReferences(influence.enter, references);
         collectRequiredActionSequenceReferences(influence.exit, references);
       }
-    } else if (
-      data.kind === 'graphTargets' ||
-      data.kind === 'graphOnce' ||
-      data.kind === 'healthFloor'
-    ) {
-      collectRequiredActionSequenceReferences(data.body, references);
+    } else if (data.kind === 'graphTagListener') {
+      collectRequiredActionSequenceReferences(data.listener.body, references);
     } else if (data.kind === 'repeat') {
       collectRequiredActionSequenceReferences(data.repetition.body, references);
     } else if (data.kind === 'graphListener') {
@@ -128,8 +108,7 @@ function collectTimelineReferences(
   }
 }
 
-/** 返回的目录仍引用候选图，只供后续对象阶段解析当前分支句柄。 */
-export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedCombatBuffRestore {
+export function validateCombatBuffRestore(graph: CombatStateGraph): void {
   const containers = new Map<string, BuffContainerState<string>>();
   for (const [id, enemy] of graph.enemies) addContainer(containers, id, enemy.buffs);
   for (const [operatorId, operator] of graph.operators) {
@@ -144,7 +123,6 @@ export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedComba
     if (projectile.buffs !== null)
       addContainer(containers, logicalAbilityEntityRuntimeId(instanceId), projectile.buffs);
   }
-  const instanceKeys = new Set<string>();
   for (const [ownerId, container] of containers) {
     for (const [instanceId, instance] of container.instances) {
       if (instance.identity.ownerId !== ownerId || instance.identity.instanceId !== instanceId) {
@@ -152,14 +130,6 @@ export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedComba
           `restored Buff target '${ownerId}' instance key '${instanceId}' does not match its identity`,
         );
       }
-      const key = buffReferenceKey(instance.identity);
-      if (instanceKeys.has(key)) throw new Error(`duplicate restored Buff instance '${key}'`);
-      instanceKeys.add(key);
-    }
-  }
-
-  for (const container of containers.values()) {
-    for (const instance of container.instances.values()) {
       if (
         instance.sourceAttributeOwnerId !== null &&
         !containers.has(instance.sourceAttributeOwnerId)
@@ -168,27 +138,24 @@ export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedComba
           `restored Buff '${buffReferenceKey(instance.identity)}' source attribute owner '${instance.sourceAttributeOwnerId}' is missing`,
         );
       }
-      for (const [key, reference] of instance.children.members) {
-        requireReference(reference, instanceKeys, 'Buff child', key);
-      }
+      for (const reference of instance.children)
+        requireReference(reference, containers, 'Buff child');
       for (const affix of instance.actionHost?.affixes ?? []) {
         for (const objectReference of affix.objectReferences.values()) {
           if (objectReference.kind === 'buff') {
-            requireReference(objectReference.reference, instanceKeys, 'SkillAffix Buff');
+            requireReference(objectReference.reference, containers, 'SkillAffix Buff');
           }
         }
       }
     }
   }
 
-  const globalChildren = [...graph.instances.globalBuffs.groups.values()].flatMap(group =>
-    group.flatMap(instance => instance.children),
-  );
-  for (const reference of globalChildren) {
-    requireReference(reference, instanceKeys, 'global Buff child');
+  for (const instance of graph.instances.globalBuffs.instances.values()) {
+    for (const reference of instance.children)
+      requireReference(reference, containers, 'global Buff child');
   }
 
-  const operatorSourceChildren = collectOwnedReferences(
+  validateOwnedReferences(
     [...graph.operators.values()].flatMap(state => [
       ...[...state.passives.values()].flatMap(passive => passive.host.childBuffs),
       ...(state.equipment === null
@@ -197,45 +164,34 @@ export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedComba
             contribution => contribution.host.childBuffs,
           )),
     ]),
-    instanceKeys,
+    containers,
     'source child Buff',
   );
 
-  const abilityEntityChildren = collectOwnedReferences(
+  validateOwnedReferences(
     [...graph.instances.abilityEntities.instances.values()].flatMap(state => [
       ...state.childBuffs,
       ...[...state.passiveAbilities.values()].flatMap(passive => passive.host.childBuffs),
     ]),
-    instanceKeys,
+    containers,
     'AbilityEntity child Buff',
   );
 
-  for (const operator of graph.operators.values()) {
-    for (const skill of operator.skills.values()) {
-      for (const [key, reference] of skill.execution.attachedBuffs) {
-        validateAttachedReference(reference, containers, key);
-      }
-    }
-  }
-  for (const projectile of graph.instances.projectiles.instances.values()) {
-    for (const [key, reference] of projectile.callbacks.flatMap(callback => [
-      ...(callback.host?.skill.execution.attachedBuffs ?? []),
-    ])) {
-      validateAttachedReference(reference, containers, key);
-    }
-  }
-
   const actionReferences: BuffReference[] = [];
+  // 三种技能宿主都能把 Buff 挂在单次施放上，独立于能力实体持有的子 Buff。
+  function checkSkill(skill: SkillRuntimeState): void {
+    for (const [key, reference] of skill.execution.attachedBuffs)
+      validateAttachedReference(reference, containers, key);
+    collectTimelineReferences(skill.timeline, actionReferences);
+  }
+  function checkPassive(passive: PassiveAbilityEventState): void {
+    collectRequiredActionSequenceReferences(passive.enableSequence, actionReferences);
+    for (const response of passive.responses)
+      collectRequiredActionSequenceReferences(response, actionReferences);
+  }
   for (const operator of graph.operators.values()) {
-    for (const skill of operator.skills.values()) {
-      collectTimelineReferences(skill.timeline, actionReferences);
-    }
-    for (const passive of operator.passives.values()) {
-      collectRequiredActionSequenceReferences(passive.enableSequence, actionReferences);
-      for (const response of passive.responses) {
-        collectRequiredActionSequenceReferences(response, actionReferences);
-      }
-    }
+    for (const skill of operator.skills.values()) checkSkill(skill);
+    for (const passive of operator.passives.values()) checkPassive(passive);
     for (const contribution of operator.equipment?.contributions.values() ?? []) {
       for (const response of contribution.responses) {
         collectRequiredActionSequenceReferences(response.sequence, actionReferences);
@@ -250,15 +206,8 @@ export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedComba
     }
   }
   for (const entity of graph.instances.abilityEntities.instances.values()) {
-    for (const child of entity.childSkills) {
-      collectTimelineReferences(child.host.skill.timeline, actionReferences);
-    }
-    for (const passive of entity.passiveAbilities.values()) {
-      collectRequiredActionSequenceReferences(passive.enableSequence, actionReferences);
-      for (const response of passive.responses) {
-        collectRequiredActionSequenceReferences(response, actionReferences);
-      }
-    }
+    for (const child of entity.childSkills) checkSkill(child.host.skill);
+    for (const passive of entity.passiveAbilities.values()) checkPassive(passive);
   }
   for (const container of containers.values()) {
     for (const instance of container.instances.values()) {
@@ -277,13 +226,9 @@ export function prepareCombatBuffRestore(graph: CombatStateGraph): PreparedComba
     }
   }
   for (const projectile of graph.instances.projectiles.instances.values()) {
-    projectile.callbacks.forEach(callback =>
-      collectTimelineReferences(callback.host?.skill.timeline ?? null, actionReferences),
-    );
+    for (const callback of projectile.callbacks) if (callback.host) checkSkill(callback.host.skill);
   }
   for (const reference of actionReferences) {
-    requireReference(reference, instanceKeys, 'action-owned Buff');
+    requireReference(reference, containers, 'action-owned Buff');
   }
-
-  return Object.freeze({ instanceKeys, operatorSourceChildren, abilityEntityChildren });
 }

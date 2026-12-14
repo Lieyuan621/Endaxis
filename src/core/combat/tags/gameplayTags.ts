@@ -1,8 +1,7 @@
 import {
   type GameplayTag,
-  type GameplayTagQueryType,
+  type GameplayTagMatchType,
 } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
-import { assertGameplayTag } from '../../game-data/definitionGuards.ts';
 export { GAMEPLAY_TAG_QUERY_TYPES } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
 export { assertGameplayTag } from '../../game-data/definitionGuards.ts';
 export type {
@@ -10,34 +9,43 @@ export type {
   GameplayTagQueryType,
 } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
 
-/** 路径本身表达层级；运行时不需要数字身份、哈希函数或反查目录。 */
-export class GameplayTagRegistry {
-  constructor(paths: readonly string[] = []) {
-    paths.forEach(assertGameplayTag);
-  }
+/** 非精确匹配允许子路径命中父标签。相同前缀必须以路径分隔符为界。 */
+export function matchesGameplayTag(
+  owned: GameplayTag,
+  required: GameplayTag,
+  exactPath = false,
+): boolean {
+  return (
+    owned === required ||
+    (!exactPath && owned[required.length] === '/' && owned.startsWith(required))
+  );
+}
 
-  matches(owned: GameplayTag, required: GameplayTag, exact = false): boolean {
-    return owned === required || (!exact && owned.startsWith(required + '/'));
+/** exact 比较两个集合；exactPath 只决定逐项比较时是否允许子路径。 */
+export function queryGameplayTags(
+  ownedTags: Iterable<GameplayTag>,
+  required: readonly GameplayTag[],
+  type: GameplayTagMatchType,
+  exactPath = false,
+): boolean {
+  if (type === 'exact') {
+    const actual = new Set(ownedTags);
+    return required.every(tag => actual.has(tag)) && actual.size === new Set(required).size;
   }
-
-  query(
-    ownedTags: Iterable<GameplayTag>,
-    requiredTags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact = false,
-  ): boolean {
-    const owned = [...ownedTags];
-    const matches = (required: GameplayTag) =>
-      owned.some(candidate => this.matches(candidate, required, exact));
-    switch (type) {
-      case 'hasAny':
-        return requiredTags.some(matches);
-      case 'hasAll':
-        return requiredTags.every(matches);
-      case 'exceptAny':
-        return !requiredTags.some(matches);
-      case 'exceptAll':
-        return !requiredTags.every(matches);
-    }
+  // 实体标签来自 Map.keys()。需要多次遍历时才展开一次性迭代器。
+  const owned = required.length > 1 && !Array.isArray(ownedTags) ? [...ownedTags] : ownedTags;
+  const has = (tag: GameplayTag) => {
+    for (const candidate of owned) if (matchesGameplayTag(candidate, tag, exactPath)) return true;
+    return false;
+  };
+  switch (type) {
+    case 'hasAny':
+      return required.some(has);
+    case 'hasAll':
+      return required.every(has);
+    case 'exceptAny':
+      return !required.some(has);
+    case 'exceptAll':
+      return !required.every(has);
   }
 }

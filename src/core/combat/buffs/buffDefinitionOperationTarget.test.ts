@@ -117,17 +117,9 @@ describe('BuffDefinitionOperationTarget', () => {
     const container = new CombatBuffContainer<string>(
       'operator',
       new CombatAttributeSet<string>(),
-      undefined,
-      null,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      born,
+      {
+        onBuffCreated: born,
+      },
     );
     const applied = vi.fn();
     let target: BuffDefinitionOperationTarget<string>;
@@ -196,16 +188,10 @@ describe('BuffDefinitionOperationTarget', () => {
     const restoredContainer = new CombatBuffContainer(
       'operator',
       new CombatAttributeSet<string>(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     const restored = new BuffDefinitionOperationTarget(restoredContainer, {
       get: () => undefined,
@@ -265,16 +251,10 @@ describe('BuffDefinitionOperationTarget', () => {
     const restoredContainer = new CombatBuffContainer(
       'enemy',
       new CombatAttributeSet<string>(saved.attributes),
-      undefined,
-      null,
-      ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      saved,
+      {
+        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
+        restoredState: saved,
+      },
     );
     const restored = new BuffDefinitionOperationTarget(restoredContainer, {
       // 元素系统可能预先缓存同身份的静态定义；它不能接管带动作宿主的实例。
@@ -882,10 +862,7 @@ it.each(['source', 'recipient'] as const)(
       undefined,
       () => regular.push('beforeAdded'),
     );
-    const writer = new EventContextConditionExecutor({
-      execute: () => false,
-      evaluate: () => false,
-    });
+    const writer = new EventContextConditionExecutor();
     const seen: string[] = [];
     target.configureBeforeImmunityEvents({
       beforeOutput: event => {

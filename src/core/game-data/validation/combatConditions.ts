@@ -1,5 +1,5 @@
-import { COMBAT_FACTIONS } from '../../../../packages/game-data-contract/src/primitives';
 import {
+  type CombatConditionKind,
   BUFF_FINISH_REASONS,
   SKILL_INTERRUPT_REASONS,
   ABILITY_ENTITY_FINISH_REASONS,
@@ -10,13 +10,18 @@ import {
   COMBAT_CONDITION_KINDS,
   COMPARISON_OPERATORS,
   OPERATOR_ROLES,
+  SP_GAIN_KINDS,
+  SP_GAIN_SOURCES,
 } from '../operatorDefinition';
 import { ENEMY_RANKS } from '../enemyRank';
 import {
+  COMBAT_FACTIONS,
   OPERATOR_WEAPON_TYPES,
   COMBAT_OBJECT_TYPES,
 } from '../../../../packages/game-data-contract/src/primitives';
 import {
+  DefinitionFields,
+  requireInteger,
   type SkillDefinitionValidationIssue,
   DAMAGE_ELEMENTS_SET,
   DAMAGE_TYPES_SET,
@@ -42,6 +47,9 @@ import {
 } from './definitionValues';
 
 const CONDITION_KINDS = new Set<string>(COMBAT_CONDITION_KINDS);
+function isConditionKind(kind: string): kind is CombatConditionKind {
+  return CONDITION_KINDS.has(kind);
+}
 
 const ENEMY_RANKS_SET = new Set<string>(ENEMY_RANKS);
 
@@ -60,16 +68,16 @@ export function validateCombatCondition(
   value: unknown,
   path: string,
   out: SkillDefinitionValidationIssue[],
-  currentTargetAvailable = false,
 ): void {
   const record = asRecord(value, path, out);
   if (record === null) return;
-  const kind = requireString(record, 'kind', path, out);
+  const fields = new DefinitionFields(record, path, out);
+  const kind = fields.string('kind');
   if (kind === 'conditionNode') {
-    requireString(record, 'nodeId', path, out);
+    fields.string('nodeId');
     return;
   }
-  if (kind === null || !CONDITION_KINDS.has(kind)) {
+  if (kind === null || !isConditionKind(kind)) {
     if (kind !== null) push(out, `${path}.kind`, 'unknown condition kind');
     return;
   }
@@ -87,8 +95,21 @@ export function validateCombatCondition(
         push(out, `${path}.action`, 'expected an action graph reference');
       break;
     }
+    case 'eventProjectilePerfectDodgeCooldownEquals':
     case 'constant':
       if (typeof record.value !== 'boolean') push(out, `${path}.value`, 'expected boolean');
+      break;
+    case 'eventProjectileIgnoreImmuneLevelCompare':
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      requireInteger(record, 'value', path, out);
+      break;
+    case 'eventCustomAbilityNameMatch':
+      fields.string('eventName');
+      if (record.outputKey !== undefined) fields.string('outputKey');
+      break;
+    case 'eventSpGainMatch':
+      if (record.sources !== undefined) fields.listOf('sources', SP_GAIN_SOURCES, 'any');
+      if (record.gainKinds !== undefined) fields.listOf('gainKinds', SP_GAIN_KINDS, 'any');
       break;
     case 'skillHasHit':
     case 'combatActive':
@@ -97,122 +118,82 @@ export function validateCombatCondition(
       break;
     case 'checkMainCharacter':
     case 'comboSkillPending':
-      validateTargetQuery(record.target, `${path}.target`, out);
+      fields.check('target', validateTargetQuery);
       break;
     case 'ownerSpawnedAbilityEntityPresent':
-      if (
-        record.sameSourceSkillCast !== undefined &&
-        typeof record.sameSourceSkillCast !== 'boolean'
-      ) {
-        push(out, `${path}.sameSourceSkillCast`, 'expected a boolean');
-      }
+      fields.optionalBooleans('sameSourceSkillCast');
       break;
     case 'characterTypeIn':
-      requireEnum(record, 'target', new Set(['caster', 'buffOwner']), path, out);
-      if (!Array.isArray(record.characterTypes) || record.characterTypes.length === 0) {
-        push(out, `${path}.characterTypes`, 'expected a non-empty array');
-      } else {
-        record.characterTypes.forEach((value, index) => {
-          if (typeof value !== 'string' || !DAMAGE_ELEMENTS_SET.has(value)) {
-            push(out, `${path}.characterTypes[${index}]`, 'unknown character type');
-          }
-        });
-      }
-      if (record.outputKey !== undefined) requireString(record, 'outputKey', path, out);
+      fields.oneOf('target', ['caster', 'buffOwner']);
+      fields.listOf('characterTypes', DAMAGE_ELEMENTS_SET);
+      if (record.outputKey !== undefined) fields.string('outputKey');
       break;
     case 'operatorRoleIn':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      if (!Array.isArray(record.roles) || record.roles.length === 0) {
-        push(out, `${path}.roles`, 'expected a non-empty array');
-      } else {
-        const roles = new Set<string>(OPERATOR_ROLES);
-        record.roles.forEach((value, index) => {
-          if (typeof value !== 'string' || !roles.has(value)) {
-            push(out, `${path}.roles[${index}]`, 'unknown operator role');
-          }
-        });
-      }
+      fields.check('target', validateTargetQuery);
+      fields.listOf('roles', OPERATOR_ROLES);
       break;
     case 'operatorWeaponTypeIn':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      if (!Array.isArray(record.weaponTypes)) {
-        push(out, `${path}.weaponTypes`, 'expected an array');
-      } else {
-        const types = new Set<string>(OPERATOR_WEAPON_TYPES);
-        record.weaponTypes.forEach((value, index) => {
-          if (typeof value !== 'string' || !types.has(value))
-            push(out, `${path}.weaponTypes[${index}]`, 'unknown weapon type');
-        });
-      }
+      fields.check('target', validateTargetQuery);
+      fields.listOf('weaponTypes', OPERATOR_WEAPON_TYPES, 'any');
       break;
     case 'targetContains':
-      validateTargetQuery(record.parent, `${path}.parent`, out);
-      validateTargetQuery(record.child, `${path}.child`, out);
+      fields.check('parent', validateTargetQuery);
+      fields.check('child', validateTargetQuery);
       break;
     case 'targetsEqual':
-      validateTargetQuery(record.first, `${path}.first`, out);
-      validateTargetQuery(record.second, `${path}.second`, out);
+      fields.check('first', validateTargetQuery);
+      fields.check('second', validateTargetQuery);
       break;
     case 'enemyRankIn':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      if (!Array.isArray(record.ranks)) {
-        push(out, `${path}.ranks`, 'expected an array');
-      } else {
-        record.ranks.forEach((rank, index) => {
-          if (typeof rank === 'string' && !ENEMY_RANKS_SET.has(rank)) {
-            push(out, `${path}.ranks[${index}]`, 'unknown enemy rank');
-          } else if (typeof rank !== 'string') {
-            push(out, `${path}.ranks[${index}]`, 'unknown enemy rank');
-          }
-        });
-      }
+      fields.check('target', validateTargetQuery);
+      fields.listOf('ranks', ENEMY_RANKS_SET, 'any');
       break;
     case 'enemySuperArmorCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.check('target', validateTargetQuery);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'targetDistance':
       requireFiniteNumber(record, 'distance', path, out);
       for (const field of ['lessThan', 'includeTargetRadius', 'containsHittableObject'])
-        requireBoolean(record, field, path, out);
+        fields.boolean(field);
       for (const field of ['source', 'target'])
         validateTargetQuery(record[field], `${path}.${field}`, out);
       break;
     case 'targetStaggered':
-      requireEnum(record, 'target', COMBAT_TARGETS_SET, path, out);
+      fields.oneOf('target', COMBAT_TARGETS_SET);
       break;
     case 'healthCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireEnum(record, 'valueType', HEALTH_VALUE_TYPES_SET, path, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.check('target', validateTargetQuery);
+      fields.oneOf('valueType', HEALTH_VALUE_TYPES_SET);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'poiseCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireBoolean(record, 'returnValueIfMissing', path, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.check('target', validateTargetQuery);
+      fields.boolean('returnValueIfMissing');
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'probability':
-      validateActionValueOperand(record.probability, `${path}.probability`, out);
+      fields.check('probability', validateActionValueOperand);
       break;
     case 'stringEquals':
-      validateActionStringOperand(record.left, `${path}.left`, out);
-      validateActionStringOperand(record.right, `${path}.right`, out);
+      fields.check('left', validateActionStringOperand);
+      fields.check('right', validateActionStringOperand);
       break;
     case 'globalBuffCountCompare':
-      requireString(record, 'globalBuffId', path, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.string('globalBuffId');
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'actionValueCompare':
-      validateActionValueOperand(record.left, `${path}.left`, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.right, `${path}.right`, out);
+      fields.check('left', validateActionValueOperand);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('right', validateActionValueOperand);
       break;
     case 'buffBlackboardValueCompare': {
-      requireEnum(record, 'target', BUFF_CONDITION_TARGETS_SET, path, out);
+      fields.oneOf('target', BUFF_CONDITION_TARGETS_SET);
       const query = asRecord(record.query, `${path}.query`, out);
       if (query !== null) {
         const queryKind = requireEnum(query, 'kind', new Set(['id', 'tag']), `${path}.query`, out);
@@ -223,22 +204,22 @@ export function validateCombatCondition(
           validateGameplayTags(query.buffTags, `${path}.query.buffTags`, out);
         }
       }
-      requireString(record, 'desiredKey', path, out);
-      requireString(record, 'outputKey', path, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.string('desiredKey');
+      fields.string('outputKey');
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     }
     case 'entityCountCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireBoolean(record, 'containsHittableTarget', path, out);
-      requireBoolean(record, 'excludeDeadEntity', path, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
+      fields.check('target', validateTargetQuery);
+      fields.boolean('containsHittableTarget');
+      fields.boolean('excludeDeadEntity');
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
       if (!Number.isInteger(record.value)) push(out, `${path}.value`, 'expected integer');
-      if (record.outputKey !== undefined) requireString(record, 'outputKey', path, out);
+      if (record.outputKey !== undefined) fields.string('outputKey');
       break;
     case 'targetObjectTypeMatch':
-      validateTargetQuery(record.target, `${path}.target`, out);
+      fields.check('target', validateTargetQuery);
       if (
         record.objectTypes !== 'all' &&
         (!Array.isArray(record.objectTypes) ||
@@ -248,200 +229,138 @@ export function validateCombatCondition(
       }
       break;
     case 'abilityEntityRemainingDurationCompare':
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
-      validateTargetQuery(record.target, `${path}.target`, out);
-      if (record.outputKey !== undefined) requireString(record, 'outputKey', path, out);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
+      fields.check('target', validateTargetQuery);
+      if (record.outputKey !== undefined) fields.string('outputKey');
       break;
     case 'buffStackCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireBoolean(record, 'compareZeroWhenTargetMissing', path, out);
-      requireEnum(record, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.buffTags, `${path}.buffTags`, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
-      if (record.sameSourceSkillCast !== undefined) {
-        requireBoolean(record, 'sameSourceSkillCast', path, out);
-      }
+      fields.check('target', validateTargetQuery);
+      fields.boolean('compareZeroWhenTargetMissing');
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('buffTags', validateGameplayTags);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
+      fields.optionalBooleans('sameSourceSkillCast');
       break;
     case 'buffTagIdCountCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireBoolean(record, 'compareZeroWhenTargetMissing', path, out);
-      requireEnum(record, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.buffTags, `${path}.buffTags`, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.check('target', validateTargetQuery);
+      fields.boolean('compareZeroWhenTargetMissing');
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('buffTags', validateGameplayTags);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'currentBuffStackCompare':
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
       break;
     case 'entityTagMatch':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireEnum(record, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.tags, `${path}.tags`, out);
+      fields.optionalBooleans('checkPartTags');
+      fields.check('target', validateTargetQuery);
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('tags', validateGameplayTags);
       break;
     case 'buffIdStackCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireBoolean(record, 'compareZeroWhenTargetMissing', path, out);
-      validateNonEmptyStringArray(record.buffIds, `${path}.buffIds`, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateLevelValuesOrActionValueOperand(record.value, `${path}.value`, out);
-      if (record.sameSourceSkillCast !== undefined) {
-        requireBoolean(record, 'sameSourceSkillCast', path, out);
-      }
+      fields.check('target', validateTargetQuery);
+      fields.boolean('compareZeroWhenTargetMissing');
+      fields.check('buffIds', validateNonEmptyStringArray);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateLevelValuesOrActionValueOperand);
+      fields.optionalBooleans('sameSourceSkillCast');
       break;
     case 'timedMarkerPresent':
-      requireBoolean(record, 'returnTrueIfNotExists', path, out);
-      validateTargetQuery(record.target, `${path}.target`, out);
-      validateActionStringOperand(record.markerId, `${path}.markerId`, out);
+      fields.boolean('returnTrueIfNotExists');
+      fields.check('target', validateTargetQuery);
+      fields.check('markerId', validateActionStringOperand);
       break;
     case 'globalCooldownPresent':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      requireBoolean(record, 'returnTrueIfNotExists', path, out);
-      requireString(record, 'markerId', path, out);
+      fields.check('target', validateTargetQuery);
+      fields.boolean('returnTrueIfNotExists');
+      fields.string('markerId');
       break;
     case 'eventDamageTagsMatch':
-      requireEnum(record, 'match', TAG_QUERY_TYPES_WITH_EXACT_SET, path, out);
+      fields.oneOf('match', TAG_QUERY_TYPES_WITH_EXACT_SET);
       validateDamageTags(record.tags, `${path}.tags`, out, false);
       break;
     case 'eventSkillTagsMatch':
-      requireEnum(record, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.tags, `${path}.tags`, out);
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('tags', validateGameplayTags);
       break;
     case 'eventTransferredPartTagsMatch':
-      requireEnum(record, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.tags, `${path}.tags`, out);
-      if (record.saveToContextKey !== undefined)
-        requireString(record, 'saveToContextKey', path, out);
+      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+      fields.check('tags', validateGameplayTags);
+      if (record.saveToContextKey !== undefined) fields.string('saveToContextKey');
       break;
     case 'eventDamageGameplayTagsMatch':
-      requireEnum(record, 'match', TAG_QUERY_TYPES_WITH_EXACT_SET, path, out);
-      validateGameplayTags(record.tags, `${path}.tags`, out);
+      fields.oneOf('match', TAG_QUERY_TYPES_WITH_EXACT_SET);
+      fields.check('tags', validateGameplayTags);
       break;
     case 'skillDamageTypeIn':
     case 'eventDamageTypeIn':
-      if (!Array.isArray(record.damageTypes) || record.damageTypes.length === 0) {
-        push(out, `${path}.damageTypes`, 'expected a non-empty array');
-      } else {
-        record.damageTypes.forEach((damageType, index) => {
-          if (typeof damageType !== 'string' || !DAMAGE_TYPES_SET.has(damageType)) {
-            push(out, `${path}.damageTypes[${index}]`, 'unknown damage type');
-          }
-        });
-      }
+      fields.listOf(
+        'damageTypes',
+        kind === 'skillDamageTypeIn' ? DAMAGE_ELEMENTS_SET : DAMAGE_TYPES_SET,
+      );
       break;
     case 'eventInflictionElementIn':
       // 原生 mask=0 合法且恒不匹配；不能把它扩大为全部元素。
-      if (!Array.isArray(record.elements)) {
-        push(out, `${path}.elements`, 'expected an array');
-      } else {
-        record.elements.forEach((element, index) => {
-          if (typeof element !== 'string' || !INFLICTION_ELEMENTS_SET.has(element)) {
-            push(out, `${path}.elements[${index}]`, 'unknown infliction element');
-          }
-        });
-      }
-      if (record.outputKey !== undefined) requireString(record, 'outputKey', path, out);
+      fields.listOf('elements', INFLICTION_ELEMENTS_SET, 'any');
+      if (record.outputKey !== undefined) fields.string('outputKey');
       break;
     case 'eventPhysicalInflictionTypeIn': {
-      if (!Array.isArray(record.types) || record.types.length === 0) {
-        push(out, `${path}.types`, 'expected a non-empty array');
-      } else {
-        record.types.forEach((type, index) => {
-          if (typeof type !== 'string' || !PHYSICAL_INFLICTION_TYPES_SET.has(type)) {
-            push(out, `${path}.types[${index}]`, 'unknown physical infliction type');
-          }
-        });
-      }
-      if (record.outputKey !== undefined) requireString(record, 'outputKey', path, out);
+      fields.listOf('types', PHYSICAL_INFLICTION_TYPES_SET);
+      if (record.outputKey !== undefined) fields.string('outputKey');
       break;
     }
     case 'currentSkillTypeIn':
-      if (record.normalSkillSubType !== undefined)
-        requireEnum(record, 'normalSkillSubType', NORMAL_SKILL_SUB_TYPES_SET, path, out);
-      validateTargetQuery(record.target, `${path}.target`, out);
-      if (!Array.isArray(record.skillTypes) || record.skillTypes.length === 0) {
-        push(out, `${path}.skillTypes`, 'expected a non-empty array');
-      } else {
-        record.skillTypes.forEach((value, index) => {
-          if (!SKILL_TYPES_SET.has(value as never)) {
-            push(out, `${path}.skillTypes[${index}]`, 'expected a known skill type');
-          }
-        });
-      }
-      break;
     case 'eventSkillTypeIn':
     case 'originSkillTypeIn':
-      if (record.kind === 'eventSkillTypeIn' && record.normalSkillSubType !== undefined)
-        requireEnum(record, 'normalSkillSubType', NORMAL_SKILL_SUB_TYPES_SET, path, out);
-      if (!Array.isArray(record.skillTypes) || record.skillTypes.length === 0) {
-        push(out, `${path}.skillTypes`, 'expected a non-empty array');
-      } else {
-        record.skillTypes.forEach((value, index) => {
-          if (!SKILL_TYPES_SET.has(value as never)) {
-            push(out, `${path}.skillTypes[${index}]`, 'expected a known skill type');
-          }
-        });
-      }
+      if (kind !== 'originSkillTypeIn' && record.normalSkillSubType !== undefined)
+        fields.oneOf('normalSkillSubType', NORMAL_SKILL_SUB_TYPES_SET);
+      if (kind === 'currentSkillTypeIn') fields.check('target', validateTargetQuery);
+      fields.listOf('skillTypes', SKILL_TYPES_SET);
       break;
     case 'skillInterruptReasonIn':
-      if (!Array.isArray(record.reasons)) {
-        push(out, `${path}.reasons`, 'expected an array');
-      } else {
-        record.reasons.forEach((value, index) => {
-          if (!(SKILL_INTERRUPT_REASONS as readonly unknown[]).includes(value))
-            push(out, `${path}.reasons[${index}]`, 'expected a known skill interrupt reason');
-        });
-      }
+      fields.listOf('reasons', SKILL_INTERRUPT_REASONS, 'any');
       break;
     case 'eventSkillIdIn':
-      validateNonEmptyStringArray(record.skillIds, `${path}.skillIds`, out);
+      fields.check('skillIds', validateNonEmptyStringArray);
       break;
     case 'eventBuffIdMatch':
-      validateNonEmptyStringArray(record.buffIds, `${path}.buffIds`, out);
-      if (record.buffIdOutputKey !== undefined) requireString(record, 'buffIdOutputKey', path, out);
+      fields.check('buffIds', validateNonEmptyStringArray);
+      if (record.buffIdOutputKey !== undefined) fields.string('buffIdOutputKey');
       break;
     case 'eventBuffEndedEarly':
       break;
     case 'eventBuffFinishReasonIn':
-      if (!Array.isArray(record.reasons)) push(out, `${path}.reasons`, 'expected an array');
-      else
-        record.reasons.forEach((reason, index) => {
-          if (!BUFF_FINISH_REASONS.some(value => value === reason))
-            push(out, `${path}.reasons[${index}]`, 'unsupported Buff finish reason');
-        });
+      fields.listOf('reasons', BUFF_FINISH_REASONS, 'any');
       break;
     case 'eventAbilityEntityFinishReasonIn':
-      if (!Array.isArray(record.reasons)) push(out, `${path}.reasons`, 'expected an array');
-      else
-        record.reasons.forEach((reason, index) => {
-          if (!ABILITY_ENTITY_FINISH_REASONS.some(value => value === reason))
-            push(out, `${path}.reasons[${index}]`, 'expected a known ability entity finish reason');
-        });
+      fields.listOf('reasons', ABILITY_ENTITY_FINISH_REASONS, 'any');
       break;
     case 'eventBuffTagsMatch':
-      requireEnum(record, 'match', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.buffTags, `${path}.buffTags`, out);
-      if (record.buffIdOutputKey !== undefined) requireString(record, 'buffIdOutputKey', path, out);
+      fields.oneOf('match', TAG_QUERY_TYPES_SET);
+      fields.check('buffTags', validateGameplayTags);
+      if (record.buffIdOutputKey !== undefined) fields.string('buffIdOutputKey');
       break;
     case 'eventConsumedBuffLayerCompare':
     case 'eventBuffEnhanceLayerCompare':
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      validateActionValueOperand(record.value, `${path}.value`, out);
-      if (record.outputKey !== undefined) requireString(record, 'outputKey', path, out);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      fields.check('value', validateActionValueOperand);
+      if (record.outputKey !== undefined) fields.string('outputKey');
       break;
     case 'eventHealTagsMatch':
-      requireEnum(record, 'match', TAG_QUERY_TYPES_SET, path, out);
-      validateGameplayTags(record.tags, `${path}.tags`, out);
+      fields.oneOf('match', TAG_QUERY_TYPES_SET);
+      fields.check('tags', validateGameplayTags);
       break;
     case 'eventOverheal':
       for (const key of ['overHealKey', 'finalHealKey', 'realHealKey'] as const) {
-        if (record[key] !== undefined) requireString(record, key, path, out);
+        if (record[key] !== undefined) fields.string(key);
       }
       break;
     case 'not':
-      validateCombatCondition(record.condition, `${path}.condition`, out, currentTargetAvailable);
+      fields.check('condition', validateCombatCondition);
       break;
     case 'all':
     case 'any':
@@ -449,25 +368,20 @@ export function validateCombatCondition(
         push(out, `${path}.conditions`, 'expected a non-empty array');
       } else {
         record.conditions.forEach((condition, index) => {
-          validateCombatCondition(
-            condition,
-            `${path}.conditions[${index}]`,
-            out,
-            currentTargetAvailable,
-          );
+          validateCombatCondition(condition, `${path}.conditions[${index}]`, out);
         });
       }
       break;
     case 'deckAttributeCompare':
-      validateTargetQuery(record.target, `${path}.target`, out);
-      if (typeof record.left === 'string')
-        requireEnum(record, 'left', OPERATOR_ATTRIBUTES_SET, path, out);
-      else validateActionValueOperand(record.left, `${path}.left`, out);
-      requireEnum(record, 'operator', COMPARISON_OPERATORS_SET, path, out);
-      if (typeof record.right === 'string')
-        requireEnum(record, 'right', OPERATOR_ATTRIBUTES_SET, path, out);
-      else validateActionValueOperand(record.right, `${path}.right`, out);
+      fields.check('target', validateTargetQuery);
+      if (typeof record.left === 'string') fields.oneOf('left', OPERATOR_ATTRIBUTES_SET);
+      else fields.check('left', validateActionValueOperand);
+      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
+      if (typeof record.right === 'string') fields.oneOf('right', OPERATOR_ATTRIBUTES_SET);
+      else fields.check('right', validateActionValueOperand);
       break;
+    default:
+      return kind satisfies never;
   }
 }
 
@@ -526,7 +440,7 @@ export function validateTargetQuery(
   }
   if (query.kind === 'enemyByTags' || query.kind === 'smartTargetByTag') {
     requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-    validateGameplayTags(query.tags, `${path}.tags`, out);
+    validateGameplayTags(query.tags, `${path}.tags`, out, query.kind === 'enemyByTags');
   }
   if (query.kind === 'enemyByTags' && query.scope !== undefined && query.scope !== 'global')
     push(out, `${path}.scope`, 'expected global');
@@ -611,5 +525,8 @@ export function validateTargetQuery(
     requireBoolean(query, 'containsUnmarkable', path, out);
     requireBoolean(query, 'replacePartsWithMainBodies', path, out);
   }
-  if (query.kind === 'ownerSpawned') requireBoolean(query, 'sameSourceSkillCast', path, out);
+  if (query.kind === 'ownerSpawned') {
+    requireEnum(query, 'objectType', ['abilityEntity', 'all'], path, out);
+    requireBoolean(query, 'sameSourceSkillCast', path, out);
+  }
 }

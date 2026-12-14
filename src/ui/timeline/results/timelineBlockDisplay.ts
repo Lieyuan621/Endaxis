@@ -1,0 +1,68 @@
+export interface TimelineBlockDisplay {
+  label: string;
+  warningText: string;
+  showDecorations: boolean;
+  durationBars?: readonly TimelineDurationBar[];
+}
+
+export interface TimelineDurationBar {
+  kind: 'cooldown' | 'enhancement';
+  row: number;
+  offsetFrames: number;
+  durationFrames: number;
+  completed: boolean;
+}
+
+export interface SkillDurationSegment {
+  readonly castId: string;
+  readonly startFrame: number;
+  readonly endFrame: number;
+  readonly completed: boolean;
+}
+
+const noDurationBars = [] as const;
+
+export function projectDurationBars(
+  ultimate: boolean,
+  cooldowns: readonly SkillDurationSegment[] | undefined,
+  start: number,
+  enhancements?: readonly SkillDurationSegment[],
+  enhancementStart = start,
+): readonly TimelineDurationBar[] {
+  if (!cooldowns && !enhancements) return noDurationBars;
+  const bars: TimelineDurationBar[] = [];
+  // 冷却清零后重新计时仍占同一行。强化效果可同时存在，逐条向下排。
+  for (const segment of cooldowns ?? []) {
+    bars.push({
+      kind: 'cooldown',
+      row: ultimate ? 1 : 0,
+      offsetFrames: segment.startFrame - start,
+      durationFrames: segment.endFrame - segment.startFrame,
+      completed: segment.completed,
+    });
+  }
+  let row = ultimate ? 2 : bars.length ? 1 : 0;
+  for (const segment of enhancements ?? []) {
+    bars.push({
+      kind: 'enhancement',
+      row: row++,
+      offsetFrames: segment.startFrame - enhancementStart,
+      durationFrames: segment.endFrame - segment.startFrame,
+      completed: segment.completed,
+    });
+  }
+  return bars;
+}
+
+// 模拟回执会重新投影整条轴。只把内容有变化的标记和持续条交给技能块刷新。
+export function stableBlockItems<T extends object>(items: readonly T[], previous?: readonly T[]) {
+  if (items === previous || items.length !== previous?.length) return items;
+  for (const [i, item] of items.entries()) {
+    const old = previous[i]!;
+    if (Object.keys(item).length !== Object.keys(old).length) return items;
+    for (const key in item) {
+      if (!Object.hasOwn(old, key) || item[key] !== old[key]) return items;
+    }
+  }
+  return previous;
+}

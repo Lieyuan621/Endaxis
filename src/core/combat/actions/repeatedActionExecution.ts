@@ -71,14 +71,7 @@ function scanRepeatedAction(
   parameters: RepeatedActionParameters,
   executeBody: () => void,
 ): void {
-  if (
-    parameters.nativeTickInterval !== undefined ||
-    parameters.nativeExecuteInterval !== undefined
-  ) {
-    state.scanCount += 1;
-    executeBody();
-    return;
-  }
+  if (parameters.nativeTickInterval || parameters.nativeExecuteInterval) state.scanCount++;
   executeBody();
 }
 
@@ -102,8 +95,10 @@ function tickIntervalV2(
       state.timerSeconds < Math.fround(state.scanCount * Math.fround(parameters.intervalSeconds))
     )
       break;
-    state.scanCount++;
+    // 执行体可能同步结束宿主，此时 End 已经结清或取消了后续轮次。
+    const scan = ++state.scanCount;
     body();
+    if (state.scanCount !== scan) break;
   }
 }
 

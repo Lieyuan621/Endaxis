@@ -1,3 +1,4 @@
+import { testCombatOperations } from '../../../../src/test/combatOperations';
 import { expect, it, vi } from 'vitest';
 import type { ActionGraphDefinition } from '../../src/compiler/intermediateDefinitions';
 import { extractGraphDataNodes } from '../../src/compiler/extractGraphDataNodes';
@@ -106,10 +107,9 @@ it.each(['off', 'report'] as const)(
     ]);
     const samples = new ExplicitProbabilitySampleSource([0.25, 0.75]);
     const sample = vi.spyOn(samples, 'nextProbabilitySample');
-    const executor = new ActionBlackboardOperationExecutor(
-      { execute: () => false, evaluate: () => false },
-      samples,
-    );
+    const executor = testCombatOperations({
+      blackboard: new ActionBlackboardOperationExecutor({ probabilitySamples: samples }),
+    });
     const blackboard = new ActionBlackboard({ count: 0 });
     expect(executor.evaluate(condition, { blackboard })).toBe(false);
     expect(sample).not.toHaveBeenCalled();
