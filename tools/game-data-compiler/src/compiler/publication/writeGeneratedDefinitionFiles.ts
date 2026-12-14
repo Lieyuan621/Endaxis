@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createCompilerTemporaryDirectory, renameWithRetry } from '../../io.ts';
+import { cleanupPublicationWorkspace } from './publicationWorkspace.ts';
 
 export interface RenderedDefinitionFileSource {
   readonly relativePath: string;
@@ -22,7 +23,7 @@ export async function writeGeneratedDefinitionFile(
     await writeFile(temporary, file.content, { encoding: 'utf8', flag: 'wx' });
     await renameWithRetry(temporary, destination);
   } finally {
-    await rm(workspace, { recursive: true, force: true });
+    await cleanupPublicationWorkspace(workspace);
   }
 }
 
@@ -73,10 +74,9 @@ export async function writeGeneratedDefinitionFiles(
   const workspace = await createCompilerTemporaryDirectory('definition-directory', parent);
   const staging = join(workspace, 'staging');
   const backup = join(workspace, 'backup');
-  await mkdir(staging, { recursive: false });
   let movedExistingTarget = false;
-  let installedNewTarget = false;
   try {
+    await mkdir(staging, { recursive: false });
     const seen = new Set<string>();
     for (const file of [...files].sort((left, right) =>
       left.relativePath.localeCompare(right.relativePath),
@@ -95,17 +95,22 @@ export async function writeGeneratedDefinitionFiles(
       movedExistingTarget = true;
     }
     await renameWithRetry(staging, target);
-    installedNewTarget = true;
-    if (movedExistingTarget) await rm(backup, { recursive: true, force: false });
   } catch (error) {
-    if (movedExistingTarget && !installedNewTarget && !(await pathExists(target))) {
-      await renameWithRetry(backup, target);
-      movedExistingTarget = false;
+    if (movedExistingTarget) {
+      try {
+        if (await pathExists(target)) throw new Error(`rollback target is occupied: ${target}`);
+        await renameWithRetry(backup, target);
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          `failed to restore ${target}; backup retained at ${backup}`,
+        );
+      }
     }
+    await cleanupPublicationWorkspace(workspace);
     throw error;
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
   }
+  await cleanupPublicationWorkspace(workspace);
 }
 
 function resolveGeneratedPath(root: string, relativePath: string): string {
@@ -114,7 +119,12 @@ function resolveGeneratedPath(root: string, relativePath: string): string {
   }
   const destination = resolve(root, relativePath);
   const fromRoot = relative(root, destination);
-  if (fromRoot === '' || fromRoot === '..' || fromRoot.startsWith(`..${sep}`)) {
+  if (
+    fromRoot === '' ||
+    isAbsolute(fromRoot) ||
+    fromRoot === '..' ||
+    fromRoot.startsWith(`..${sep}`)
+  ) {
     throw new Error(`unsafe rendered definition path ${JSON.stringify(relativePath)}`);
   }
   return destination;
@@ -136,9 +146,10 @@ function normalizeLineEndings(value: string): string {
 
 async function pathExists(path: string): Promise<boolean> {
   try {
-    await access(path);
+    await lstat(path);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
   }
 }

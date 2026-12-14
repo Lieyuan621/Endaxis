@@ -181,7 +181,8 @@ describe('projectDefinitionLibrary', () => {
     const secondScenario = structuredClone(next);
     secondScenario.id = 'scenario:second';
     secondScenario.tracks[0]!.id = 'track:weapon:second';
-    const projectWithScenario = { ...project, scenarios: [next, secondScenario] };
+    const unrelated = { ...scenario, id: 'unrelated' };
+    const projectWithScenario = { ...project, scenarios: [next, secondScenario, unrelated] };
     const replacement: WeaponDefinition = {
       ...custom,
       displayName: '调整后的武器',
@@ -198,6 +199,7 @@ describe('projectDefinitionLibrary', () => {
     expect(getProjectDefinitionLibrary(replaced).weapons[custom.slug]?.name).toBe('调整后的武器');
     expect(replaced.scenarios[0]?.tracks[0]?.weapon?.traitLevels[0]).toBe(2);
     expect(replaced.scenarios[1]?.tracks[0]?.weapon?.traitLevels[0]).toBe(2);
+    expect(replaced.scenarios[2]).toBe(unrelated);
     expect(projectWithScenario.scenarios[0]?.tracks[0]?.weapon?.traitLevels[0]).toBe(9);
     expect(projectWithScenario.scenarios[1]?.tracks[0]?.weapon?.traitLevels[0]).toBe(9);
   });
@@ -250,7 +252,8 @@ describe('projectDefinitionLibrary', () => {
     const secondScenario = structuredClone(switched);
     secondScenario.id = 'scenario:gear:second';
     secondScenario.tracks[0]!.id = 'track:gear:second';
-    const projectWithScenarios = { ...project, scenarios: [switched, secondScenario] };
+    const unrelated = { ...scenario, id: 'unrelated' };
+    const projectWithScenarios = { ...project, scenarios: [switched, secondScenario, unrelated] };
     const replaced = replaceProjectGearTemplateDefinition(
       projectWithScenarios,
       custom.slug,
@@ -262,6 +265,7 @@ describe('projectDefinitionLibrary', () => {
     expect(replacedGear?.artificingLevels[0]).toBe(1);
     expect(replacedGear?.artificingLevels).toHaveLength(custom.traits.length);
     expect(replaced.scenarios[1]?.tracks[0]?.gears.armor?.artificingLevels[0]).toBe(1);
+    expect(replaced.scenarios[2]).toBe(unrelated);
     expect(projectWithScenarios.scenarios[0]?.tracks[0]?.gears.armor?.artificingLevels[0]).toBe(3);
     expect(projectWithScenarios.scenarios[1]?.tracks[0]?.gears.armor?.artificingLevels[0]).toBe(3);
     expect(getProjectDefinitionLibrary(replaced).gears[custom.slug]?.name).toBe('调整后的装备');

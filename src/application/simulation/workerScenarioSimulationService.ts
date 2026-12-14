@@ -168,7 +168,8 @@ export class WorkerScenarioSimulationService {
     options: RecordingReplayRequest['options'],
     signal?: AbortSignal,
   ): Promise<RecordedPlayerActions> {
-    return this.enqueue(scenario, options.endFrame ?? scenario.battle.durationFrames, signal, {
+    const { inputRecording: _previous, ...inputs } = scenario;
+    return this.enqueue(inputs, options.endFrame ?? scenario.battle.durationFrames, signal, {
       replay: { recording, offsetFrames, options },
     }) as Promise<RecordedPlayerActions>;
   }

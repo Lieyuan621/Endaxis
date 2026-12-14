@@ -57,7 +57,13 @@ it('录制推演只返回受理的操作，后续普通模拟沿用场景定义'
   const scenario = createEmptyScenario('replay', '回放');
   const recording = parseBattleInputRecording(recordingFile);
   const options = { fromFrame: 3, endFrame: 60 };
-  const inferred = service.inferRecordedActions(scenario, recording, 2, options);
+  const inferred = service.inferRecordedActions(
+    { ...scenario, inputRecording: { startFrame: 1, recording } },
+    recording,
+    2,
+    options,
+  );
+  expect(worker.postMessage.mock.lastCall![0].scenario).not.toHaveProperty('inputRecording');
   expect(worker.postMessage.mock.lastCall![0]).toMatchObject({
     scenario,
     endFrame: 60,

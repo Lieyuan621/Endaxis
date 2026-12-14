@@ -46,6 +46,7 @@ function createProjectWithDefinitionReferences() {
     enabled: true,
     parameters: {},
   });
+  scenario.globalConfig.effects = [{ effectId: 'project:globalEffect:missing', enabled: false }];
   firstScenarioEnemy(scenario).enemy.source = {
     kind: 'prefab',
     enemyId: 'missing-enemy',
@@ -67,7 +68,7 @@ describe('validateProjectWithGameData', () => {
     expect(getWeapon).not.toHaveBeenCalled();
   });
 
-  it('combines build and mechanic index issues after structural validation', () => {
+  it('checks build, mechanic and global effect references after structural validation', () => {
     const result = validateProjectWithGameData(
       createProjectWithDefinitionReferences(),
       createMissingRepository(),
@@ -87,6 +88,10 @@ describe('validateProjectWithGameData', () => {
         {
           path: '$.scenarios[0].mechanics.selections[0].mechanicId',
           message: 'unknown mechanic',
+        },
+        {
+          path: '$.scenarios[0].globalConfig.effects[0].effectId',
+          message: 'unknown global effect',
         },
       ],
     });
@@ -109,6 +114,7 @@ describe('parseProjectDocument index validation', () => {
           expect.objectContaining({ message: 'unknown weapon' }),
           expect.objectContaining({ message: 'unknown enemy' }),
           expect.objectContaining({ message: 'unknown mechanic' }),
+          expect.objectContaining({ message: 'unknown global effect' }),
         ]),
       }),
     );

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createEmptyProject } from '../core/project/createProject';
 import { deriveProjectGearTemplate } from '../core/project/projectDefinitionLibrary';
 import { withProjectOperatorTemplate } from '../test/projectOperatorTemplateFixture';
@@ -172,5 +172,63 @@ describe('project game data repository', () => {
     const repository = await createProjectGameDataRepository(project);
     expect(repository.getGearSets().map(value => value.slug)).toContain(generatedGear.gearSetSlug);
     expect(openProject(project, { gameDataRepository: repository }).ok).toBe(true);
+  });
+
+  it('loads independent modules and gear dependencies before a delayed first operator finishes', async () => {
+    const loaded = new Set<string>();
+    const moduleFor = (slug: string) => {
+      loaded.add(slug);
+      return { default: { slug } };
+    };
+    vi.doMock('./operators/typhoeus.generated.ts', async () => {
+      await vi.waitFor(() =>
+        expect(loaded).toEqual(new Set(['arcane', 'wpn_sword_0026', 'suit_agi01'])),
+      );
+      return moduleFor('typhoeus');
+    });
+    vi.doMock('./operators/arcane.generated.ts', () => moduleFor('arcane'));
+    vi.doMock('./equipment/generated-weapons/sword/wpn_sword_0026.generated.ts', () =>
+      moduleFor('wpn_sword_0026'),
+    );
+    vi.doMock('./equipment/generated-gear-sets/suit_agi01.generated.ts', () =>
+      moduleFor('suit_agi01'),
+    );
+    try {
+      const repository = await createProjectGameDataRepository([
+        { operatorSlug: 'typhoeus', weaponSlug: 'wpn_sword_0026', gearSetSlug: 'suit_wisdwill01' },
+        { operatorSlug: 'arcane', gearSlug: 'item_equip_t2_suit_agi01_hand_01' },
+        { operatorSlug: 'arcane', weaponSlug: 'wpn_sword_0026', gearSlug: generatedGear.slug },
+        { gearSlug: 'item_equip_t2_suit_agi01_hand_01' },
+      ]);
+      expect([...loaded].at(-1)).toBe('typhoeus');
+      expect(repository.getOperators().map(value => value.slug)).toEqual(['typhoeus', 'arcane']);
+      expect(repository.getWeapons().map(value => value.slug)).toEqual(['wpn_sword_0026']);
+      expect(repository.getGears().map(value => value.slug)).toEqual([
+        'item_equip_t2_suit_agi01_hand_01',
+        generatedGear.slug,
+      ]);
+      expect(repository.getGearSets().map(value => value.slug)).toEqual([
+        'suit_wisdwill01',
+        'suit_agi01',
+      ]);
+    } finally {
+      vi.doUnmock('./operators/typhoeus.generated.ts');
+      vi.doUnmock('./operators/arcane.generated.ts');
+      vi.doUnmock('./equipment/generated-weapons/sword/wpn_sword_0026.generated.ts');
+      vi.doUnmock('./equipment/generated-gear-sets/suit_agi01.generated.ts');
+    }
+  });
+
+  it('reports the kind and slug when parallel references cannot be resolved', async () => {
+    await expect(
+      createProjectGameDataRepository({
+        operatorSlug: 'missing-operator',
+        weaponSlug: 'missing-weapon',
+        gearSlug: 'missing-gear',
+      }),
+    ).rejects.toThrow("missing operator definition loader 'missing-operator'");
+    await expect(createProjectGameDataRepository({ gearSetSlug: 'missing-set' })).rejects.toThrow(
+      "missing gear set definition loader 'missing-set'",
+    );
   });
 });

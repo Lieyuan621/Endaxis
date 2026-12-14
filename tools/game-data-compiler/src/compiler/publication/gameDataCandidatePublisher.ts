@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { renameWithRetry } from '../../io.ts';
+import { cleanupPublicationWorkspace } from './publicationWorkspace.ts';
 
 export interface PublishGameDataCandidateArguments {
   readonly projectRoot: string;
@@ -88,12 +89,6 @@ async function readTree(root: string): Promise<TreeEntry[]> {
   return result;
 }
 
-async function installFile(source: string, target: string) {
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.rm(target, { force: true });
-  await renameWithRetry(source, target);
-}
-
 /** Synchronize one already-validated directory without renaming its watched root. */
 async function installDirectory(source: string, target: string) {
   const sourceEntries = await readTree(source);
@@ -103,28 +98,15 @@ async function installDirectory(source: string, target: string) {
   const targetEntries = await readTree(target);
   const sourceByRelative = new Map(sourceEntries.map(entry => [entry.relative, entry.kind]));
 
-  for (const entry of [...targetEntries].sort(
-    (left, right) => right.relative.length - left.relative.length,
-  )) {
-    const wanted = sourceByRelative.get(entry.relative);
-    if (wanted && wanted !== entry.kind)
+  // readTree 按父目录在前的顺序返回。先清理子项，避免目录已替换为文件后再访问子路径。
+  for (const entry of targetEntries.reverse()) {
+    if (sourceByRelative.get(entry.relative) !== entry.kind)
       await fs.rm(path.join(target, entry.relative), { recursive: true, force: true });
   }
   for (const entry of sourceEntries.filter(entry => entry.kind === 'directory'))
     await fs.mkdir(path.join(target, entry.relative), { recursive: true });
   for (const entry of sourceEntries.filter(entry => entry.kind === 'file'))
-    await installFile(path.join(source, entry.relative), path.join(target, entry.relative));
-
-  for (const entry of targetEntries.filter(entry => entry.kind === 'file')) {
-    if (!sourceByRelative.has(entry.relative))
-      await fs.rm(path.join(target, entry.relative), { force: true });
-  }
-  for (const entry of targetEntries
-    .filter(entry => entry.kind === 'directory')
-    .sort((left, right) => right.relative.length - left.relative.length)) {
-    if (!sourceByRelative.has(entry.relative))
-      await fs.rm(path.join(target, entry.relative), { recursive: true, force: true });
-  }
+    await renameWithRetry(path.join(source, entry.relative), path.join(target, entry.relative));
 }
 
 async function installPath(kind: 'directory' | 'file', source: string, target: string) {
@@ -132,7 +114,7 @@ async function installPath(kind: 'directory' | 'file', source: string, target: s
   else {
     const targetKind = await pathKind(target);
     if (targetKind === 'directory') await fs.rm(target, { recursive: true, force: true });
-    await installFile(source, target);
+    await renameWithRetry(source, target);
   }
 }
 
@@ -165,11 +147,10 @@ export async function publishGameDataCandidate(args: PublishGameDataCandidateArg
   );
   const stagedRoot = path.join(transactionRoot, 's');
   const backupRoot = path.join(transactionRoot, 'b');
-  await fs.mkdir(stagedRoot, { recursive: true });
-  await fs.mkdir(backupRoot, { recursive: true });
-
   const prepared: PreparedOutput[] = [];
   try {
+    await fs.mkdir(stagedRoot, { recursive: true });
+    await fs.mkdir(backupRoot, { recursive: true });
     // Finish all source and target validation and backup I/O before formal mutation begins.
     for (const [index, specification] of specifications.entries()) {
       const source = resolveContained(candidateRoot, specification.relative, 'candidate output');
@@ -209,33 +190,40 @@ export async function publishGameDataCandidate(args: PublishGameDataCandidateArg
       output.mutationStarted = true;
       await installPath(output.kind, output.staged, output.target);
     }
-
-    await fs.rm(transactionRoot, { recursive: true, force: true });
-    return {
-      directoryCount: args.directoryOutputs.length,
-      fileCount: args.fileOutputs.length,
-      outputs: specifications.map(item => item.relative),
-    };
   } catch (error) {
-    const rollbackErrors: string[] = [];
+    const rollbackErrors: Error[] = [];
     for (const output of [...prepared].reverse()) {
       if (!output.mutationStarted) continue;
       try {
-        if (output.previousKind)
-          await installPath(output.previousKind, output.backup, output.target);
-        else await fs.rm(output.target, { recursive: true, force: true });
+        if (output.previousKind) {
+          // 安装会移走源文件。始终从副本恢复，确保回滚中断后原备份仍完整。
+          const restore = `${output.staged}-restore`;
+          await fs.cp(output.backup, restore, { recursive: true });
+          await installPath(output.previousKind, restore, output.target);
+        } else await fs.rm(output.target, { recursive: true, force: true });
       } catch (rollbackError) {
         rollbackErrors.push(
-          `${output.relative}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+          new Error(
+            output.previousKind
+              ? `failed to restore ${output.relative} from ${output.backup}`
+              : `failed to remove new output ${output.relative}`,
+            { cause: rollbackError },
+          ),
         );
       }
     }
     if (rollbackErrors.length)
       throw new AggregateError(
-        [error, ...rollbackErrors.map(message => new Error(message))],
-        `game-data publication failed and rollback was incomplete; backups retained at ${transactionRoot}`,
+        [error, ...rollbackErrors],
+        `game-data publication failed and rollback was incomplete; backups retained at ${transactionRoot}: ${rollbackErrors.map(failure => failure.message).join('; ')}`,
       );
-    await fs.rm(transactionRoot, { recursive: true, force: true });
+    await cleanupPublicationWorkspace(transactionRoot);
     throw error;
   }
+  await cleanupPublicationWorkspace(transactionRoot);
+  return {
+    directoryCount: args.directoryOutputs.length,
+    fileCount: args.fileOutputs.length,
+    outputs: specifications.map(item => item.relative),
+  };
 }

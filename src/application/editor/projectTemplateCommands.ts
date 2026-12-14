@@ -10,6 +10,7 @@ import {
   deriveProjectGearTemplate,
   deriveProjectGearSetTemplate,
   deriveProjectGlobalEffectTemplate,
+  getProjectDefinitionLibrary,
   replaceProjectOperatorTemplateDefinition,
   replaceProjectWeaponTemplateDefinition,
   replaceProjectGearTemplateDefinition,
@@ -17,14 +18,24 @@ import {
   replaceProjectGlobalEffectTemplateDefinition,
 } from '../../core/project/projectDefinitionLibrary.ts';
 import type { GlobalEffectDefinition } from '../../core/game-data/globalEffectDefinition.ts';
-import type { EndaxisProjectDocument } from '../../core/project/schema.ts';
-import { getProjectDefinitionLibrary } from '../../core/project/projectDefinitionLibrary.ts';
+import type {
+  EndaxisProjectDocument,
+  ProjectDefinitionLibraryDocument,
+} from '../../core/project/schema.ts';
 import {
   readGraphPresentation,
   type SkillGraphPresentation,
 } from '../../core/project/graphPresentation.ts';
 
 export type ProjectTemplateKind = 'operator' | 'weapon' | 'gear' | 'gearSet' | 'globalEffect';
+const templateCollections = {
+  operator: 'operators',
+  weapon: 'weapons',
+  gear: 'gears',
+  gearSet: 'gearSets',
+  globalEffect: 'globalEffects',
+} as const satisfies Record<ProjectTemplateKind, keyof ProjectDefinitionLibraryDocument>;
+
 export type ProjectTemplateDefinition =
   | OperatorDefinition
   | WeaponDefinition
@@ -119,64 +130,16 @@ export function saveProjectTemplateDefinition(
   const presentation = Object.fromEntries(
     Object.entries(graphPresentations).map(([key, value]) => [key, readGraphPresentation(value)]),
   );
-  switch (edit.kind) {
-    case 'operator':
-      return {
-        ...saved,
-        definitionLibrary: {
-          ...library,
-          operators: {
-            ...library.operators,
-            [targetId]: { ...library.operators[targetId]!, graphPresentations: presentation },
-          },
-        },
-      };
-    case 'weapon':
-      return {
-        ...saved,
-        definitionLibrary: {
-          ...library,
-          weapons: {
-            ...library.weapons,
-            [targetId]: { ...library.weapons[targetId]!, graphPresentations: presentation },
-          },
-        },
-      };
-    case 'gear':
-      return {
-        ...saved,
-        definitionLibrary: {
-          ...library,
-          gears: {
-            ...library.gears,
-            [targetId]: { ...library.gears[targetId]!, graphPresentations: presentation },
-          },
-        },
-      };
-    case 'gearSet':
-      return {
-        ...saved,
-        definitionLibrary: {
-          ...library,
-          gearSets: {
-            ...library.gearSets,
-            [targetId]: { ...library.gearSets[targetId]!, graphPresentations: presentation },
-          },
-        },
-      };
-    case 'globalEffect':
-      return {
-        ...saved,
-        definitionLibrary: {
-          ...library,
-          globalEffects: {
-            ...library.globalEffects,
-            [targetId]: {
-              ...library.globalEffects![targetId]!,
-              graphPresentations: presentation,
-            },
-          },
-        },
-      };
-  }
+  const collection = templateCollections[edit.kind];
+  const templates = library[collection]!;
+  return {
+    ...saved,
+    definitionLibrary: {
+      ...library,
+      [collection]: {
+        ...templates,
+        [targetId]: { ...templates[targetId]!, graphPresentations: presentation },
+      },
+    },
+  };
 }

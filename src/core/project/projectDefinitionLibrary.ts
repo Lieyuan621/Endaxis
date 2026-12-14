@@ -311,6 +311,21 @@ export function switchTrackToCompatibleWeaponTemplate(
   return { ...scenario, tracks };
 }
 
+/** 保留未引用该模板的方案对象，避免将无关的只读方案判定为已修改。 */
+function updateEquipmentBuilds(
+  project: EndaxisProjectDocument,
+  update: (track: TrackDocument) => TrackDocument,
+): ScenarioDocument[] {
+  return project.scenarios.map(scenario => {
+    const tracks = scenario.tracks.map(
+      track => track && update(track),
+    ) as ScenarioDocument['tracks'];
+    return tracks.every((track, index) => track === scenario.tracks[index])
+      ? scenario
+      : { ...scenario, tracks };
+  });
+}
+
 /** Replace one materialized weapon definition and keep every referencing build structurally valid. */
 export function replaceProjectWeaponTemplateDefinition(
   project: EndaxisProjectDocument,
@@ -345,21 +360,19 @@ export function replaceProjectWeaponTemplateDefinition(
         },
       },
     },
-    scenarios: project.scenarios.map(scenario => ({
-      ...scenario,
-      tracks: scenario.tracks.map(track => {
-        if (track?.weapon?.weaponSlug !== templateId) return track;
-        return {
-          ...track,
-          weapon: {
-            ...track.weapon,
-            traitLevels: nextDefinition.traits.map((trait, index) =>
-              Math.min(Math.max(track.weapon?.traitLevels[index] ?? 1, 1), trait.levelCount),
-            ),
-          },
-        };
-      }) as ScenarioDocument['tracks'],
-    })),
+    scenarios: updateEquipmentBuilds(project, track => {
+      const weapon = track.weapon;
+      if (weapon?.weaponSlug !== templateId) return track;
+      return {
+        ...track,
+        weapon: {
+          ...weapon,
+          traitLevels: nextDefinition.traits.map((trait, index) =>
+            Math.min(Math.max(weapon.traitLevels[index] ?? 1, 1), trait.levelCount),
+          ),
+        },
+      };
+    }),
   };
 }
 
@@ -421,26 +434,22 @@ export function replaceProjectGearTemplateDefinition(
         },
       },
     },
-    scenarios: project.scenarios.map(scenario => ({
-      ...scenario,
-      tracks: scenario.tracks.map(track => {
-        if (track === null) return track;
-        let changed = false;
-        const gears = { ...track.gears };
-        for (const slot of slots) {
-          const gear = track.gears[slot];
-          if (gear?.gearSlug !== templateId) continue;
-          changed = true;
-          gears[slot] = {
-            ...gear,
-            artificingLevels: nextDefinition.traits.map((trait, index) =>
-              Math.min(Math.max(gear.artificingLevels[index] ?? 0, 0), trait.levelCount - 1),
-            ),
-          };
-        }
-        return changed ? { ...track, gears } : track;
-      }) as ScenarioDocument['tracks'],
-    })),
+    scenarios: updateEquipmentBuilds(project, track => {
+      let changed = false;
+      const gears = { ...track.gears };
+      for (const slot of slots) {
+        const gear = track.gears[slot];
+        if (gear?.gearSlug !== templateId) continue;
+        changed = true;
+        gears[slot] = {
+          ...gear,
+          artificingLevels: nextDefinition.traits.map((trait, index) =>
+            Math.min(Math.max(gear.artificingLevels[index] ?? 0, 0), trait.levelCount - 1),
+          ),
+        };
+      }
+      return changed ? { ...track, gears } : track;
+    }),
   };
 }
 

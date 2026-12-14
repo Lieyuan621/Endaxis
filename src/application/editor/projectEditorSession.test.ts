@@ -53,6 +53,10 @@ describe('ProjectEditorSession', () => {
     expect(active.snapshot.scenario.id).toBe('second');
     expect(session.snapshot.project.scenarios[0]!.name).toBe('A');
     expect(session.snapshot.project.scenarios[1]!.name).toBe('C');
+    expect(active.undo()).toBe(true);
+    expect(active.snapshot.scenario).toBe(second);
+    expect(active.redo()).toBe(true);
+    expect(active.snapshot.scenario.name).toBe('C');
   });
 
   it('protects a read-only scenario in project commands, replacement and history while siblings remain editable', () => {
@@ -76,6 +80,9 @@ describe('ProjectEditorSession', () => {
     expect(active.commit('rename', s => ({ ...s, name: 'C' }))).toBe(true);
     const before = session.snapshot.project;
     expect(session.commit('deleteOther', p => ({ ...p, scenarios: p.scenarios.slice(1) }))).toBe(
+      false,
+    );
+    expect(session.commit('duplicateId', p => ({ ...p, scenarios: [...p.scenarios, first] }))).toBe(
       false,
     );
     expect(session.commitScenarioReplacement('resetAll', () => initial)).toBe(false);

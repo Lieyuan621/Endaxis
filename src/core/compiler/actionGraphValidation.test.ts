@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import type { ActionGraphDefinition } from '../../../packages/game-data-contract/src/actionGraph';
-import { validateActionGraph } from '../action-graph/actionGraphValidation';
+import type {
+  ActionGraphDefinition,
+  ActionGraphNode,
+  ActionGraphResourceCall,
+  ActionGraphResourceDefinition,
+} from '../../../packages/game-data-contract/src/actionGraph';
+import {
+  validateActionGraph,
+  validateActionGraphOwner,
+} from '../action-graph/actionGraphValidation';
 
 describe('公共图结构校验', () => {
   it('沿消费方向检查跨数据和行为的调用，并将间接行为纳入编译依赖', () => {
@@ -84,5 +92,92 @@ describe('公共图结构校验', () => {
       ),
     };
     expect(() => validateActionGraph(graph)).not.toThrow();
+  });
+});
+
+describe('动作图宿主与入口', () => {
+  const leaf: ActionGraphResourceDefinition = {
+    main: {
+      nodes: {
+        end: { action: { kind: 'markCurrentSkillCanInterrupt', parameters: {} }, next: null },
+      },
+    },
+    macros: {},
+  };
+  function call(resource: ActionGraphResourceCall['resource']): ActionGraphNode {
+    return { action: { kind: 'callResource', resource }, next: null };
+  }
+
+  it('主图与宏共享的子资源每次只校验一次，下一次校验仍检查修改后的入口', () => {
+    let reads = 0;
+    const entry = { $sequence: 'end' };
+    const shared = {
+      id: 'child',
+      actionGraph: leaf,
+      get entry() {
+        reads++;
+        return entry;
+      },
+    };
+    const owner = {
+      actionGraph: {
+        main: { nodes: { first: call(shared), second: call(shared) } },
+        macros: {
+          helper: { graph: { nodes: { again: call(shared) } }, entry: { $sequence: 'again' } },
+        },
+      },
+    };
+    validateActionGraphOwner(owner, 'skill');
+    expect(reads).toBe(1);
+    entry.$sequence = 'missing';
+    expect(() => validateActionGraphOwner(owner, 'skill')).toThrow(
+      'skill: main.first.action.resource.entry: missing action graph node: missing',
+    );
+  });
+
+  it('共享一张图的不同宿主各自校验入口', () => {
+    const valid = { id: 'one', actionGraph: leaf, entry: { $sequence: 'end' } };
+    const invalid = { id: 'two', actionGraph: leaf, entry: { $sequence: 'unknown' } };
+    const owner = { actionGraph: { nodes: { first: call(valid), second: call(invalid) } } };
+    expect(() => validateActionGraphOwner(owner, 'skill')).toThrow(
+      'skill: graph.second.action.resource.entry: missing action graph node: unknown',
+    );
+  });
+
+  it('拒绝子资源循环调用并报告调用路径', () => {
+    const nodes: Record<string, ActionGraphNode> = {};
+    const root = {
+      id: 'root',
+      actionGraph: { main: { nodes }, macros: {} },
+      entry: { $sequence: 'child' },
+    };
+    nodes.child = call({
+      id: 'child',
+      actionGraph: { main: { nodes: { back: call(root) } }, macros: {} },
+      entry: { $sequence: 'back' },
+    });
+    expect(() => validateActionGraphOwner(root, 'skill')).toThrow(
+      'skill: main.child.action.resource: main.back.action.resource: recursive action graph owner',
+    );
+  });
+
+  it('宏入口不借用主图的节点或宿主入口的错误路径', () => {
+    const owner = {
+      actionGraph: {
+        main: leaf.main,
+        macros: { helper: { graph: { nodes: {} }, entry: { $sequence: 'end' } } },
+      },
+      initializationSequence: { $sequence: 'end' },
+    };
+    expect(() => validateActionGraphOwner(owner, 'skill')).toThrow(
+      'skill: macro.helper.entry: missing action graph node: end',
+    );
+  });
+
+  it.each([leaf, leaf.main])('宿主的非法入口保留具体字段路径', actionGraph => {
+    const owner = { actionGraph, handlers: [{ sequence: { $sequence: 'unknown' } }] };
+    expect(() => validateActionGraphOwner(owner, 'skill')).toThrow(
+      'skill.handlers.0.sequence: missing action graph node: unknown',
+    );
   });
 });

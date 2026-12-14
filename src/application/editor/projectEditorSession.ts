@@ -104,11 +104,14 @@ export class ProjectEditorSession {
   }
 
   #canReplaceScenarios(before: EndaxisProjectDocument, after: EndaxisProjectDocument): boolean {
-    return (
-      this.access.readOnlyScenarioIds?.every(
-        id => before.scenarios.find(s => s.id === id) === after.scenarios.find(s => s.id === id),
-      ) ?? true
-    );
+    const ids = this.access.readOnlyScenarioIds;
+    if (!ids?.length || before.scenarios === after.scenarios) return true;
+    const locked = new Set(ids);
+    const retained = new Set(before.scenarios.filter(scenario => locked.has(scenario.id)));
+    for (const scenario of after.scenarios) {
+      if (locked.has(scenario.id) && !retained.delete(scenario)) return false;
+    }
+    return retained.size === 0;
   }
 
   get canUndo(): boolean {
@@ -138,10 +141,10 @@ export class ProjectEditorSession {
   #commit(commandName: string, command: ProjectCommand, replacedScenarioId?: string): boolean {
     if (commandName.length === 0) throw new Error('project command name must not be empty');
     if (this.readOnly) return false;
-    const before = this.#snapshot.project;
-    const current = this.viewedProject;
-    const after = command(current);
-    if (after === current || !this.#canReplaceScenarios(before, after)) return false;
+    // 从只读预览恢复编辑后，撤销应回到本次编辑所在的页签。
+    const before = this.viewedProject;
+    const after = command(before);
+    if (after === before || !this.#canReplaceScenarios(before, after)) return false;
     this.#checkScenarios(after, replacedScenarioId);
     this.#undoStack.push({ commandName, before, after });
     if (this.#undoStack.length > this.historyLimit) this.#undoStack.shift();

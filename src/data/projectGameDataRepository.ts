@@ -125,21 +125,25 @@ async function loadReferencedDefinitions(
   current?: ReturnType<typeof createLoadoutCatalog>,
 ) {
   const refs = collectProjectDefinitionReferences(project);
-  const [operators, weapons, gears] = await Promise.all([
+  async function loadEquipment() {
+    const gears = await loadDefinitions(gearLoaders, refs.gears, 'gear', current?.getGear);
+    for (const gear of gears) {
+      if (gear.gearSetSlug !== undefined) refs.gearSets.add(gear.gearSetSlug);
+    }
+    const gearSets = await loadDefinitions(
+      gearSetLoaders,
+      refs.gearSets,
+      'gear set',
+      current?.getGearSet,
+    );
+    return { gears, gearSets };
+  }
+  const [operators, weapons, equipment] = await Promise.all([
     loadDefinitions(operatorLoaders, refs.operators, 'operator', current?.getOperator),
     loadDefinitions(weaponLoaders, refs.weapons, 'weapon', current?.getWeapon),
-    loadDefinitions(gearLoaders, refs.gears, 'gear', current?.getGear),
+    loadEquipment(),
   ]);
-  for (const gear of gears) {
-    if (gear.gearSetSlug !== undefined) refs.gearSets.add(gear.gearSetSlug);
-  }
-  const gearSets = await loadDefinitions(
-    gearSetLoaders,
-    refs.gearSets,
-    'gear set',
-    current?.getGearSet,
-  );
-  return { operators, weapons, gears, gearSets };
+  return { operators, weapons, ...equipment };
 }
 
 /** 建立可原地扩充的页面仓库，已有项目会话始终持有同一个查询对象。 */

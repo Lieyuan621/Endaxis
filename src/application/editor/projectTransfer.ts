@@ -4,7 +4,7 @@ import { sameDocumentValue } from './sameDocumentValue';
 
 export type ExportScenarioScope = 'all' | 'current' | { scenarioIds: readonly string[] };
 
-/** 部分方案沿用项目存档格式及原有模板收集规则。 */
+/** 部分导出只携带所选方案引用的自定义模板，包括暂未启用的全局效果。 */
 export function selectProjectExportScope(
   project: EndaxisProjectDocument,
   scope: ExportScenarioScope,

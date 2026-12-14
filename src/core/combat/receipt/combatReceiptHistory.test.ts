@@ -24,6 +24,53 @@ it('freezes nested skill multiplier provenance at the receipt boundary', () => {
   expect(structuredClone(saved).result).toBe(3);
 });
 
+it('伤害条件和装备贡献的嵌套数据与原对象隔离，跨线程恢复后仍然不可写', () => {
+  const collector = new CombatReceiptCollector();
+  const requirements: 'crush'[] = ['crush'];
+  const contribution = { kind: 'gearSet' as const, slug: 'set' };
+  collector.record({
+    event: 'DamageApplied',
+    frame: 0,
+    time: 0,
+    buffDamageEffects: [
+      {
+        side: 'attacker',
+        zone: 'normal',
+        addition: 0.2,
+        conditional: true,
+        conditionSummary: { requirements, partial: false },
+      },
+    ],
+    appliedDamageModifiers: [
+      {
+        kind: 'damageScale',
+        sourceId: 'ally',
+        side: 'attacker',
+        zone: 'normal',
+        addition: 0.2,
+        panelSource: { kind: 'equipment', contribution },
+      },
+    ],
+  });
+  contribution.slug = 'changed';
+  requirements.length = 0;
+  for (const view of [
+    collector.history.snapshot(),
+    restoreCombatReceiptView(structuredClone(collector.entries)),
+  ]) {
+    const fact = view.get(0)!;
+    const summary = fact.buffDamageEffects![0]!.conditionSummary!;
+    expect(summary.requirements).toEqual(['crush']);
+    expect(Object.isFrozen(summary.requirements)).toBe(true);
+    const source = fact.appliedDamageModifiers![0]!.panelSource!;
+    expect(source.kind === 'equipment' && source.contribution).toEqual({
+      kind: 'gearSet',
+      slug: 'set',
+    });
+    expect(source.kind === 'equipment' && Object.isFrozen(source.contribution)).toBe(true);
+  }
+});
+
 it('preserves frozen direct bonus results through structured clone and restore', () => {
   const collector = new CombatReceiptCollector();
   const item = {

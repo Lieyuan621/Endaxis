@@ -110,7 +110,7 @@ it.each([
   );
 });
 
-it('艾尔黛拉的影子按实体计数，手动拾取一个或在可拾取首帧自动拾取', () => {
+it('艾尔黛拉的影子按实体计数，手动拾取一个或在可拾取首帧自动拾取', async () => {
   const scenario = scenarioFor('ardelia', 'battleSkill', 'chr_0025_ardelia_normal_skill');
   const rule = gameDataRepository.getOperator('ardelia')!.timelineInteractions!.ardeliaDollyShadow!;
   const track = scenario.tracks[0]!;
@@ -132,6 +132,20 @@ it('艾尔黛拉的影子按实体计数，手动拾取一个或在可拾取首�
   const manual = simulate(scenario, 150);
   expect(manual.filter(entry => entry.event === 'PickupEntered')).toHaveLength(1);
   expect(count(manual, 150)).toBe(2);
+
+  scenario.markers.push({
+    kind: 'pickup',
+    group: 'ardeliaDollyShadow',
+    id: 'pick-two',
+    frame: 120,
+    owner: operatorOwner(scenario, 0),
+  });
+  const two = simulate(scenario, 150);
+  expect(two.filter(e => e.event === 'PickupEntered').map(e => e.frame)).toEqual([120, 120]);
+  expect(count(two, 150)).toBe(1);
+  const service = createScenarioSimulationService(gameDataRepository, true);
+  const live = await service.simulate(scenario, 150);
+  expect(live.receiptEntries).toEqual(two);
 
   scenario.battle.automaticPickup = true;
   const automatic = simulate(scenario, 150);

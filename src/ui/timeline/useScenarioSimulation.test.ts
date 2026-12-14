@@ -472,6 +472,30 @@ describe('useScenarioSimulation', () => {
     }
   });
 
+  it('定义换代取消模拟时，同一方案改名后排队的刷新不能复用换代前的结果', async () => {
+    const updated = { frame: 3 };
+    const simulate = vi
+      .fn()
+      .mockResolvedValueOnce({ frame: 1 })
+      .mockRejectedValueOnce(new DOMException('缓存换代', 'AbortError'))
+      .mockResolvedValueOnce(updated);
+    const harness = createHarness(createPerlicaScenario(), {
+      simulate,
+    } as unknown as ScenarioSimulationService);
+    try {
+      await harness.result.ensureCurrentSimulation();
+      const cancelled = harness.result.simulateNow();
+      harness.scenario.value = { ...harness.scenario.value, name: '改名' };
+      const refresh = harness.result.simulateNow();
+      expect(await cancelled).toBe(false);
+      expect(await refresh).toBe(true);
+      expect(harness.result.run.value).toBe(updated);
+      expect(harness.result.stale.value).toBe(false);
+    } finally {
+      harness.stop();
+    }
+  });
+
   it('缓存换代取消当前请求时不显示失败，并发布随后排队的新结果', async () => {
     const initial = createPerlicaScenario();
     const scenario = shallowRef(initial);

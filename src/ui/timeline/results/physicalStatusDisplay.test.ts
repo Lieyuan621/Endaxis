@@ -314,6 +314,65 @@ it.each([
   },
 );
 
+it('同名敌人同帧受击时按实例分别取破防层数和霸体，切换轨道顺序不影响详情', () => {
+  const enemies = [
+    { id: 'enemy:a', name: '蚀影噪雷', armor: 29 },
+    { id: 'enemy:b', name: '蚀影噪雷', armor: 30 },
+  ];
+  const entries = enemies.flatMap(({ id: targetId }, i) => [
+    applied(1 + i, 0, guardId, 1, 1 + i, {}, { targetId }),
+    applied(
+      3 + i,
+      20,
+      'buff_physical_airborne',
+      2,
+      1,
+      { physicalInflictionType: 'airborne' },
+      { targetId },
+    ),
+    receipt(
+      5 + i,
+      20,
+      'BuffStackChanged',
+      guardId,
+      1,
+      { layers: 3 + i, delta: 2 },
+      {
+        targetId,
+        producedBy: { kind: 'buff', ownerId: targetId, instanceId: 2 },
+      },
+    ),
+    receipt(
+      7 + i,
+      60,
+      'BuffFinished',
+      'buff_physical_airborne',
+      2,
+      { reason: 'lifetime' },
+      { targetId },
+    ),
+  ]);
+  for (const order of [enemies, [...enemies].reverse()]) {
+    const armor = new Map(order.map(enemy => [enemy.id, enemy.armor]));
+    const display = projectPhysicalStatusDisplay(entries, 100, id => armor.get(id));
+    const byTarget = (id: string) => display.filter(segment => segment.targetId === id);
+    expect(byTarget('enemy:a')).toMatchObject([{ layers: 3, durationEndFrame: 60 }]);
+    expect(byTarget('enemy:b')).toMatchObject([{ layers: 4, durationEndFrame: 20 }]);
+    for (const enemy of enemies) {
+      const detail = projectPhysicalStatusDisplay(entries, 100, () => enemy.armor);
+      expect(byTarget(enemy.id)).toEqual(detail.filter(segment => segment.targetId === enemy.id));
+      expect(byTarget(enemy.id)[0]!.windows.every(segment => segment.targetId === enemy.id)).toBe(
+        true,
+      );
+    }
+  }
+  expect(
+    projectPhysicalStatusDisplay(entries, 100, id => (id === 'enemy:a' ? 29 : undefined)).map(
+      segment => segment.targetId,
+    ),
+  ).toEqual(['enemy:a']);
+});
+
 it('keeps physical markers on one row and selects the Main priority at the same frame', () => {
   const entries = [
     applied(1, 10, guardId, 1, 1, { physicalInflictionType: 'crush' }),

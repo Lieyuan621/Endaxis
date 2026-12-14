@@ -294,6 +294,39 @@ describe('skill hit occurrences and details', () => {
     expect(marker('enemy')?.hasOverride).toBe(false);
   });
 
+  it('同帧按完整身份首次出现的顺序绘制，组内保留先到的伤害及同次释放的附着', () => {
+    const first = damageEntry(1, 60);
+    const entries: CombatReceiptEntry[] = [
+      {
+        ...first,
+        data: { ...baseDamage(), castId: 'cast:1', hitId: first.data!.hitId!, value: 5 },
+      },
+      damageEntry(2, 60, 'other'),
+      {
+        ...damageEntry(3, 60),
+        targetId: 'second',
+        producedBy: { kind: 'abilityEntity', instanceId: 7 },
+      },
+      inflictionEntry(4, 60),
+      { ...inflictionEntry(5, 60), targetId: 'second' },
+      damageEntry(6, 60, 'step:damage', 'cast:2'),
+    ];
+    const receipts = projectTimelineHitReceipts(entries);
+    const all = projectTimelineHitOccurrences(receipts);
+    const hits = all.get('cast:1')!;
+    expect(hits.map(hit => [hit.stepKey, hit.stackIndex])).toEqual([
+      ['other', 0],
+      ['step:damage', 1],
+    ]);
+    expect(hits[1]!.entityInstanceId).toBe(7);
+    expect(hits[1]!.label.damage.map(d => d.value)).toEqual([5, first.data!.value]);
+    expect(hits.map(hit => hit.label.infliction.length)).toEqual([2, 2]);
+    expect(all.get('cast:2')![0]!.label.infliction).toEqual([]);
+    const filtered = projectTimelineHitOccurrences(receipts, 'enemy').get('cast:1')!;
+    expect(filtered.map(hit => hit.stepKey)).toEqual(['other']);
+    expect(filtered[0]!.label.infliction.map(x => x.targetId)).toEqual(['enemy']);
+  });
+
   it('marks only the hit that actually received the common combo damage Buff', () => {
     const ownDamage: CombatReceiptEntry = {
       ...damageEntry(1, 60),
@@ -395,5 +428,11 @@ it('选中敌人时仅聚合其命中，详情也不混入同帧其他敌人的�
     entries[0],
   ]);
   expect(projectTimelineHitOccurrences(projection, 'enemy:absent').size).toBe(0);
+  expect(
+    projectTimelineHitOccurrences(projection, 'enemy:b')
+      .get('cast')
+      ?.map(hit => hit.label.damage[0]!.targetId),
+  ).toEqual(['enemy:b', 'enemy:b']);
   expect(projectTimelineHitOccurrences(projection).get('cast')).toHaveLength(2);
+  expect(projectTimelineHitOccurrences(projection, 'enemy:a').get('cast')).toEqual(selected);
 });

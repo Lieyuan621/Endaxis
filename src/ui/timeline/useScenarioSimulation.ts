@@ -120,6 +120,7 @@ export function useScenarioSimulation(
     const scenario = options.scenario.value;
     const runId = ++latestRunId;
     const epoch = publicationEpoch;
+    let aborted = false;
     activeRunCount += 1;
     running.value = true;
     stale.value = true;
@@ -150,7 +151,8 @@ export function useScenarioSimulation(
       if (runId !== latestRunId || !sameScenarioSimulationInputs(options.scenario.value, scenario))
         return false;
       // Worker 缓存换代和待算位置替换都会主动结束旧请求。这属于调度流程，不能显示成模拟失败。
-      if (isExpectedSimulationAbort(caught)) {
+      aborted = isExpectedSimulationAbort(caught);
+      if (aborted) {
         stale.value = !hasCurrentPublication();
         return false;
       }
@@ -165,7 +167,7 @@ export function useScenarioSimulation(
         rerunRequested = false;
         const resolvers = queuedResolvers.splice(0);
         // 等待期间没有新的模拟输入时，本次发布已经满足请求，不再重复计算。
-        if (error.value === null && hasCurrentPublication()) {
+        if (!aborted && error.value === null && hasCurrentPublication()) {
           stale.value = false;
           for (const resolve of resolvers) resolve(true);
         } else {

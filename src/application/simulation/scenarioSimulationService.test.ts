@@ -178,6 +178,38 @@ describe('ScenarioSimulationService', () => {
     ]);
   });
 
+  it('切面之后按完整队伍槽位查找存活干员，包含空槽', () => {
+    const scenario = createPerlicaScenario();
+    const skill = graphFixtureSkillOf({
+      key: perlicaBattleSkill.key,
+      skillType: 'battleSkill',
+      levelSource: 'battleSkill',
+      timelineBlockFrames: 1,
+      steps: [
+        {
+          kind: 'findCharacterBySquadSlot',
+          parameters: { slotIndex: { kind: 'constant', value: 0 }, saveToContextKey: 'member' },
+        },
+        {
+          kind: 'findNextAliveCharacterBySquadSlot',
+          parameters: { slotIndex: { kind: 'constant', value: 0 }, saveToContextKey: 'next' },
+        },
+      ],
+    });
+    scenario.tracks[0]!.skillCasts.push({
+      id: 'next',
+      placement: { startFrame: 12 },
+      source: { kind: 'operatorSkill', skillGroupKey: 'battleSkill', skillKey: skill.key },
+      customDefinition: skill,
+    });
+    const original = createService().createCombatSession(scenario);
+    original.advanceToFrame(11);
+    const branch = original.fork(original.runtime.save());
+    original.advanceToFrame(14);
+    branch.advanceToFrame(14);
+    expect(branch.collectResult().receiptEntries).toEqual(original.collectResult().receiptEntries);
+  });
+
   it('自动切人身份随切面恢复，后续手动切人和完整重算一致', async () => {
     let now = 0;
     const service = createService(() => (now += 30), true);
@@ -286,6 +318,9 @@ describe('ScenarioSimulationService', () => {
       expect(samples.at(-1)?.resumedFromFrame).toBe(resumed);
     };
     await check(scenario, null);
+    const styled = structuredClone(scenario);
+    styled.tracks[0]!.skillCasts[0]!.presentation = { locked: true, color: '#cc4400' };
+    await check(styled, 150);
     const moved = structuredClone(scenario);
     moved.tracks[0]!.skillCasts.at(-1)!.placement = { startFrame: 220 };
     await check(moved, 150);

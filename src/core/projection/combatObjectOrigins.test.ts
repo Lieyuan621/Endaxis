@@ -8,6 +8,67 @@ const action: CombatObjectRef = { kind: 'action', ownerId: 'caster', actionId: '
 const buff: CombatObjectRef = { kind: 'buff', ownerId: 'caster', instanceId: 1 };
 const entity = (instanceId: number): CombatObjectRef => ({ kind: 'abilityEntity', instanceId });
 const hasBuff = (node: { ref: CombatObjectRef }) => node.ref.kind === 'buff';
+
+it('乱序回执按序号查询层数，首次施加前的变动、刷新和空变动均不改写历史', () => {
+  const c = new CombatReceiptCollector();
+  append(c, 'BuffCreated', action, buff);
+  for (const delta of [1, null, 0, -1, null, 1]) {
+    c.record({
+      frame: 0,
+      time: 0,
+      event: delta === null ? 'BuffApplied' : 'BuffStackChanged',
+      targetId: 'caster',
+      data: { instanceId: 1, delta, castId: 'cast' },
+    });
+  }
+  c.record({
+    frame: 0,
+    time: 0,
+    event: 'SkillStarted',
+    sourceId: 'caster',
+    data: { castId: 'cast' },
+  });
+  const q = new CombatObjectOrigins([...c.entries].reverse());
+  const node = q.get(buff);
+  expect([Infinity, 0, 1, 2, 3, 4, 5, 6].map(end => q.buffState(node, end).fact?.sequence)).toEqual(
+    [6, 0, 1, 2, 2, 4, 4, 6],
+  );
+  expect(
+    q
+      .relations(node)
+      .filter(link => link.relation === 'buffEvent')
+      .map(link => link.sequence),
+  ).toEqual([6, 5, 4, 3, 2, 1]);
+  expect(q.relations(q.get(action)).filter(link => link.relation === 'castEvent')).toHaveLength(6);
+  expect(
+    q.relations(q.get({ ...action, ownerId: 'other' })).some(link => link.relation === 'castEvent'),
+  ).toBe(false);
+  expect(
+    q.findAncestor(node, n => n.ref.kind === 'receipt', {
+      relations: ['stackedBy'],
+      throughSequence: 5,
+    }),
+  ).toMatchObject({
+    status: 'found',
+    node: { fact: { sequence: 4 } },
+  });
+  expect(q.findAncestor(node, n => n.ref.kind === 'receipt')).toEqual({ status: 'notFound' });
+});
+
+it('按需读取对象不改变枚举顺序和句柄身份', () => {
+  const c = new CombatReceiptCollector();
+  append(c, 'BuffCreated', action, buff);
+  append(c, 'AbilityEntitySpawned', buff, entity(1));
+  append(c, 'DamageApplied', entity(1));
+  const q = new CombatObjectOrigins(c.entries);
+  const hit = q.get({ kind: 'receipt', sequence: 2 });
+  const unknown = q.get(entity(2));
+  const objects = [...q.objects()];
+  expect(objects.map(node => node.ref)).toEqual([buff, action, entity(1), hit.ref, unknown.ref]);
+  expect(objects[3]).toBe(hit);
+  expect(objects[4]).toBe(unknown);
+});
+
 it('同号 Buff 在不同敌人上的归属节点保持独立', () => {
   const q = new CombatObjectOrigins([]);
   const first = q

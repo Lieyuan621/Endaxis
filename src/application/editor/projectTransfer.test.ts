@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyProject, createEmptyScenario } from '../../core/project/createProject';
 import { deriveProjectGlobalEffectTemplate } from '../../core/project/projectDefinitionLibrary';
+import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
+import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { GLOBAL_EFFECT_PRESETS } from '../../data/globalEffectPresets';
 import {
   appendProjectScenarios,
@@ -35,6 +37,13 @@ it('导出单个方案时保留引用的全局效果，包括暂时关闭的效�
   project.scenarios.push(createEmptyScenario('other', 'Other'));
   const selected = selectProjectExportScope(project, 'current');
   expect(selected.definitionLibrary?.globalEffects?.[effectId]?.definition.id).toBe(effectId);
+  const gameDataRepository = createGameDataRepository({
+    revision: 'test',
+    globalEffects: GLOBAL_EFFECT_PRESETS,
+  });
+  expect(parseProjectDocument(serializeProjectDocument(selected), { gameDataRepository }).ok).toBe(
+    true,
+  );
   const other = selectProjectExportScope(project, { scenarioIds: ['other'] });
   expect(other.definitionLibrary?.globalEffects?.[effectId]).toBeUndefined();
 
@@ -48,6 +57,8 @@ it('导出单个方案时保留引用的全局效果，包括暂时关闭的效�
     buff: { stackingType: 'unlimited' },
   };
   expect(() => append(target)).toThrow(ProjectTemplateMismatch);
+  delete project.definitionLibrary!.globalEffects![effectId];
+  expect(() => selectProjectExportScope(project, 'current')).toThrow(effectId);
 });
 
 describe('追加方案', () => {

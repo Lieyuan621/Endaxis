@@ -115,7 +115,8 @@ export function projectTimelineHitOccurrences(projected: TimelineHitReceipts, ta
     damages.delete(key);
     const list = byCast.get(hit.castId) ?? [];
     const sources = group.map(item => origins.get({ kind: 'receipt', sequence: item.sequence }));
-    const producer = sources[0]!.fact?.producedBy;
+    // 同帧更早的伤害记录可能缺少步骤信息，来源跟随实际用于绘制命中点的记录。
+    const producer = origins.get({ kind: 'receipt', sequence: hit.sequence }).fact?.producedBy;
     list.push({
       ...(producer?.kind === 'abilityEntity' ? { entityInstanceId: producer.instanceId } : {}),
       triggered: sources.some(

@@ -39,11 +39,25 @@ function dependencyOrder(edges: ReadonlyMap<string, readonly string[]>, cycle: s
   return done;
 }
 
+type GraphOwner = { readonly actionGraph?: ActionGraphDefinition | ActionGraphResourceDefinition };
+type GraphScope = { readonly path: string; readonly parameters?: ReadonlySet<string> };
+// 只在一次校验内复用结果。共享同一张图的不同宿主各自声明入口，不能按图跳过宿主。
+type OwnerStates = WeakMap<object, 'visiting' | 'complete'>;
+
 /** 每条数据线只解析一次。条件可以引用动作，其间接依赖也要参与动作环检查。 */
 export function validateActionGraph(
   graph: ActionGraphDefinition,
   entries: readonly ActionGraphReference[] = [],
-  scope?: { readonly path: string; readonly parameters?: ReadonlySet<string> },
+  scope?: GraphScope,
+) {
+  return validateGraph(graph, entries, new WeakMap(), scope);
+}
+
+function validateGraph(
+  graph: ActionGraphDefinition,
+  entries: readonly ActionGraphReference[],
+  owners: OwnerStates,
+  scope?: GraphScope,
 ) {
   const dataEdges = new Map<string, string[]>();
   const dataCalls = new Map<string, string[]>();
@@ -57,7 +71,7 @@ export function validateActionGraph(
   function collect(value: unknown, path: string, data: string[], calls: string[]): void {
     if (!value || typeof value !== 'object') return;
     if ('actionGraph' in value) {
-      validateActionGraphOwner(value as { actionGraph: ActionGraphResourceDefinition }, path);
+      validateOwner(value as GraphOwner, path, owners);
       return;
     }
     if (isGraphDataReference(value)) {
@@ -125,7 +139,9 @@ export function validateActionGraph(
     } else collect(node.action, `${name}.${id}.action`, data, calls);
     dependencies.set(id, includeCalls(data, calls));
   }
-  entries.forEach((entry, index) => reference(entry.$sequence, `entries[${index}]`));
+  entries.forEach((entry, index) =>
+    reference(entry.$sequence, scope?.parameters ? `${name}.entry` : `entries[${index}]`),
+  );
   dependencyOrder(dependencies, 'recursive action graph');
   return { dataOrder, dependencies };
 }
@@ -135,7 +151,15 @@ export function validateActionGraphResource(
   resource: ActionGraphResourceDefinition,
   entries: readonly ActionGraphReference[] = [],
 ) {
-  const main = validateActionGraph(resource.main, entries, { path: 'main' });
+  return validateResource(resource, entries, new WeakMap());
+}
+
+function validateResource(
+  resource: ActionGraphResourceDefinition,
+  entries: readonly ActionGraphReference[],
+  owners: OwnerStates,
+) {
+  const main = validateGraph(resource.main, entries, owners, { path: 'main' });
   const macros = new Map<string, ReturnType<typeof validateActionGraph>>();
   const dependencies = new Map<string, string[]>();
   const inspect = (graph: ActionGraphDefinition, owner: string): string[] => {
@@ -203,7 +227,7 @@ export function validateActionGraphResource(
     });
     macros.set(
       id,
-      validateActionGraph(macro.graph, [macro.entry], { path: `macro.${id}`, parameters: seen }),
+      validateGraph(macro.graph, [macro.entry], owners, { path: `macro.${id}`, parameters: seen }),
     );
     dependencies.set(id, inspect(macro.graph, `macro.${id}`));
   }
@@ -212,9 +236,15 @@ export function validateActionGraphResource(
 }
 
 /** 校验宿主的所有图入口均属于自己的图，包括嵌套 Buff、实体和养成效果。 */
-export function validateActionGraphOwner<
-  T extends { readonly actionGraph?: ActionGraphDefinition | ActionGraphResourceDefinition },
->(owner: T, path: string): void {
+export function validateActionGraphOwner<T extends GraphOwner>(owner: T, path: string): void {
+  validateOwner(owner, path, new WeakMap());
+}
+
+function validateOwner(owner: GraphOwner, path: string, owners: OwnerStates): void {
+  const state = owners.get(owner);
+  if (state === 'complete') return;
+  if (state === 'visiting') throw new Error(`${path}: recursive action graph owner`);
+  owners.set(owner, 'visiting');
   const entries: ActionGraphReference[] = [];
   const entryPaths: string[] = [];
   const pending: { value: unknown; path: string }[] = [{ value: owner, path: '' }];
@@ -222,16 +252,14 @@ export function validateActionGraphOwner<
   while (pending.length > 0) {
     const current = pending.pop()!;
     const value = current.value;
-    if (value === null || typeof value !== 'object' || seen.has(value)) continue;
-    seen.add(value);
+    if (value === null || typeof value !== 'object') continue;
     // 嵌套资源独立校验自身图，不能拿外层过渡图解析它的入口。
-    if (value !== owner && Object.hasOwn(value, 'actionGraph')) {
-      validateActionGraphOwner(
-        value as { readonly actionGraph: ActionGraphDefinition | ActionGraphResourceDefinition },
-        `${path}${current.path}`,
-      );
+    if (current.path !== '' && Object.hasOwn(value, 'actionGraph')) {
+      validateOwner(value as GraphOwner, `${path}${current.path}`, owners);
       continue;
     }
+    if (seen.has(value)) continue;
+    seen.add(value);
     if (Object.hasOwn(value, '$sequence')) {
       const reference = value as Record<string, unknown>;
       if (
@@ -253,17 +281,18 @@ export function validateActionGraphOwner<
   if (owner.actionGraph === undefined) {
     if (entries.length > 0)
       throw new Error(`${path}${entryPaths[0]}: graph entry without an owning action graph`);
-    return;
+  } else {
+    try {
+      if ('main' in owner.actionGraph) validateResource(owner.actionGraph, entries, owners);
+      else validateGraph(owner.actionGraph, entries, owners);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const entryMessage = message.replace(
+        /^entries\[(\d+)\]/,
+        (_, index: string) => entryPaths[Number(index)] ?? `entries[${index}]`,
+      );
+      throw new Error(entryMessage === message ? `${path}: ${message}` : `${path}${entryMessage}`);
+    }
   }
-  try {
-    if ('main' in owner.actionGraph) validateActionGraphResource(owner.actionGraph, entries);
-    else validateActionGraph(owner.actionGraph, entries);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const entryMessage = message.replace(
-      /^entries\[(\d+)\]/,
-      (_, index: string) => entryPaths[Number(index)] ?? `entries[${index}]`,
-    );
-    throw new Error(entryMessage === message ? `${path}: ${message}` : `${path}${entryMessage}`);
-  }
+  owners.set(owner, 'complete');
 }

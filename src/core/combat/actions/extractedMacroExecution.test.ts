@@ -173,6 +173,15 @@ describe('提取宏保留原动作身份与顺序', () => {
     expect(run(true)).toEqual(run(false));
   });
 
+  it('恢复时拒绝节点顺序与执行图不一致的切面', () => {
+    const test = fixture(false);
+    const original = test.make();
+    original.tryExecute();
+    const state = structuredClone(original.runtimeState);
+    state.nodes.reverse();
+    expect(() => test.make(state)).toThrow('checkpoint sequence is out of order');
+  });
+
   it('反转下一动作结果由原首个动作消费，不被宏调用包装提前消费', () => {
     const run = (extracted: boolean) => {
       const test = fixture(extracted);

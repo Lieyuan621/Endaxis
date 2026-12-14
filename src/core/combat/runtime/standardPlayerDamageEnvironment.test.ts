@@ -3838,6 +3838,19 @@ describe('StandardPlayerDamageEnvironment', () => {
           value: 0.02,
         },
       ],
+      damageModifiers: [
+        {
+          enabledSide: 'attacker',
+          processors: [
+            {
+              kind: 'damageScale',
+              side: 'attacker',
+              zone: 'normal',
+              addition: { blackboardKey: 'rate' },
+            },
+          ],
+        },
+      ],
       attributeModifiers: [
         {
           attribute: 'electricDamageIncrease',
@@ -3846,12 +3859,6 @@ describe('StandardPlayerDamageEnvironment', () => {
         },
       ],
       presentation: { showInSquadIcon: true },
-      damageModifiers: [
-        {
-          enabledSide: 'attacker',
-          processors: [{ kind: 'damageScale', side: 'attacker', zone: 'normal', addition: 0.2 }],
-        },
-      ],
       childPresentations: [{ buffId: 'carrier-icon', presentation: { showInSquadIcon: true } }],
     };
     runtime.apply({ buffId: 'carrier', sourceId: 'operator', blackboardValues: {}, definition });
@@ -3885,7 +3892,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     restoredRuntime.bindRestoredDefinitionInstances(id =>
       id === 'carrier' ? definition : { stackingType: 'stack' },
     );
-    expect(restoredReceipt.entries).toEqual(originalPrefix);
+    // 恢复后的首次刷新仍是原值，不能重复发布伤害修正、挤占后续回执序号。
     const restoredCarrier = restoredRuntime.container.findFirstByIds(['carrier'])!;
     restoredCarrier.refreshAttributeModifierValues();
     expect(restoredReceipt.entries).toEqual(originalPrefix);
@@ -3901,6 +3908,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(changes).toHaveLength(2);
     expect(changes[0]!.data!.simpleModifierValue).toBeCloseTo(0.2);
     expect(changes[1]!.data!.simpleModifierValue).toBeCloseTo(0.22);
+    expect(changes[1]!.buffDamageEffects?.[0]?.addition).toBeCloseTo(0.22);
     const segments = projectBuffTimelineViz(restoredReceipt.entries, 10);
     for (const buffId of ['carrier', 'carrier-icon']) {
       const values = segments.filter(segment => segment.buffId === buffId);
