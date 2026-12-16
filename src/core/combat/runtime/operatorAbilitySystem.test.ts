@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { CompiledSkillProgram } from '../../compiler/combatProgram';
-import type { CombatOperatorProgram } from './combatRuntimeAssembly';
+import type { CombatOperatorProgram } from './combatRuntimeProgram';
 import { bindOperatorAbilitySystem } from './operatorAbilitySystem';
 import { bindOperatorSkillCooldowns } from './operatorSkillCooldowns';
 import { createAbilitySystemState } from '../state/abilityState';
@@ -41,10 +41,9 @@ it('恢复能力系统继续推进没有施放实例的共享冷却，并只发�
   const ready = vi.fn();
 
   const ability = bindOperatorAbilitySystem({
-    operator,
+    operator: { ...operator, cooldowns },
     state,
     skills: [],
-    cooldowns,
     runtime: {},
     onCooldownReady: ready,
   });
@@ -61,10 +60,9 @@ it('恢复能力系统继续推进没有施放实例的共享冷却，并只发�
   incomplete.nativeSkillTypeBySkillId.clear();
   expect(() =>
     bindOperatorAbilitySystem({
-      operator,
+      operator: { ...operator, cooldowns },
       state: incomplete,
       skills: [],
-      cooldowns,
       runtime: {},
     }),
   ).toThrow("restored ability has no native type for 'unplaced'");
@@ -77,10 +75,9 @@ it('恢复能力系统拒绝保存状态中无法解析的当前技能', () => {
 
   expect(() =>
     bindOperatorAbilitySystem({
-      operator,
+      operator: { ...operator, cooldowns: new Map() },
       state,
       skills: [],
-      cooldowns: new Map(),
       runtime: {},
     }),
   ).toThrow("missing ability skill binding 'missing");

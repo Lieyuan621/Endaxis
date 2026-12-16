@@ -1,5 +1,6 @@
 /** 把连携窗口生命周期回执投影成轨道持续段；不从技能位置反推窗口。 */
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { requireString, requireNonNegativeInteger } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 
 export type ComboWindowTimelineOutcome = 'consumed' | 'expired' | 'pending';
 
@@ -12,37 +13,6 @@ export interface ComboWindowTimelineSegment {
   readonly outcome: ComboWindowTimelineOutcome;
   readonly perfectTiming?: boolean;
   readonly locked?: boolean;
-}
-
-function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
-  if (entry.data === undefined) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no data`);
-  }
-  return entry.data;
-}
-
-function requireString(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): string {
-  const value = data[key];
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no ${key}`);
-  }
-  return value;
-}
-
-function requireInteger(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): number {
-  const value = data[key];
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no non-negative ${key}`);
-  }
-  return value;
 }
 
 /**
@@ -70,7 +40,7 @@ export function projectComboWindowTimelineViz(
 
   for (const entry of entries) {
     if (entry.event === 'ComboLockQueued' || entry.event === 'ComboLockExpired') {
-      const sequence = requireInteger(entry, requireData(entry), 'lockSequence');
+      const sequence = requireNonNegativeInteger(entry, 'lockSequence');
       if (entry.event === 'ComboLockQueued')
         locks.set(sequence, { startFrame: entry.frame, endFrame });
       else {
@@ -89,11 +59,10 @@ export function projectComboWindowTimelineViz(
     if (entry.sourceId === undefined || entry.sourceId.length === 0) {
       throw new Error(`receipt ${entry.sequence} '${entry.event}' has no sourceId`);
     }
-    const data = requireData(entry);
-    const sequence = requireInteger(entry, data, 'windowSequence');
+    const sequence = requireNonNegativeInteger(entry, 'windowSequence');
 
     if (entry.event === 'ComboWindowOpened') {
-      const nextSkillKey = requireString(entry, data, 'nextSkillKey');
+      const nextSkillKey = requireString(entry, 'nextSkillKey');
       const active = activeByOperator.get(entry.sourceId);
       if (active === undefined) {
         activeByOperator.set(entry.sourceId, {

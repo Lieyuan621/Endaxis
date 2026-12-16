@@ -17,13 +17,16 @@ describe('ActionBlackboardOperationExecutor', () => {
     attributes.define('PhysicalResistance', 10, {});
     const ports = (values: CombatAttributeSet<string>) => ({
       read: () => 0,
-      queryTargets: () => [{ kind: 'enemy' as const, enemyId: 'enemy' }],
       pushRawOverride: (_id: string, key: string, value: number) =>
         values.pushRawOverride(key, value),
       popRawOverride: (_id: string, key: string, token: number) =>
         values.popRawOverride(key, token),
     });
-    const executor = new ActionBlackboardOperationExecutor({ entityProperties: ports(attributes) });
+    const queryTargets = () => [{ kind: 'enemy' as const, enemyId: 'enemy' }];
+    const executor = new ActionBlackboardOperationExecutor({
+      queryTargets,
+      entityProperties: ports(attributes),
+    });
     const step = {
       kind: 'overrideRawAttributes' as const,
       parameters: {
@@ -47,7 +50,10 @@ describe('ActionBlackboardOperationExecutor', () => {
       () => undefined,
     ).read();
     const branch = new CombatAttributeSet(copied.attributes);
-    const restored = new ActionBlackboardOperationExecutor({ entityProperties: ports(branch) });
+    const restored = new ActionBlackboardOperationExecutor({
+      queryTargets,
+      entityProperties: ports(branch),
+    });
     restored.prepare(step, undefined, copied.actions);
     expect(branch.get('PhysicalResistance')).toBe(10);
     expect(attributes.get('PhysicalResistance')).toBe(30);
@@ -81,11 +87,9 @@ describe('ActionBlackboardOperationExecutor', () => {
   });
   it('固定槽位读取元素编号，空槽写默认值且每次重新读取槽位变量', () => {
     const executor = new ActionBlackboardOperationExecutor({
-      characterTypes: {
-        sourceId: 'caster',
-        resolve: () => 'electric',
-        readSquadSlot: index => (index === 2 ? 'ally' : undefined),
-      },
+      casterId: 'caster',
+      readOperator: () => ({ element: 'electric' }),
+      readSquadSlot: index => (index === 2 ? 'ally' : undefined),
     });
     const blackboard = new ActionBlackboard({ slot: 2 });
     const step = {
@@ -107,10 +111,14 @@ describe('ActionBlackboardOperationExecutor', () => {
       { kind: 'spatialPoint', pointId: 1 },
       { kind: 'operator', operatorId: 'caster' },
     ];
-    const resolve = vi.fn((id: string) => (id === 'caster' ? ('nature' as const) : undefined));
+    const resolve = vi.fn((id: string) =>
+      id === 'caster' ? { element: 'nature' as const } : undefined,
+    );
     const queryTargets = vi.fn(() => targets);
     const executor = new ActionBlackboardOperationExecutor({
-      characterTypes: { sourceId: 'caster', resolve, queryTargets },
+      casterId: 'caster',
+      readOperator: resolve,
+      queryTargets,
     });
     const blackboard = new ActionBlackboard({ code: -1 });
     const step = {
@@ -138,16 +146,14 @@ describe('ActionBlackboardOperationExecutor', () => {
     let target: RuntimeTargetRef = { kind: 'operator', operatorId: 'caster' };
     const queryTargets = (): RuntimeTargetRef[] => [{ kind: 'spatialPoint', pointId: 1 }, target];
     const executor = new ActionBlackboardOperationExecutor({
-      characterTypes: {
-        sourceId: 'caster',
-        resolve: () => 'electric',
-        queryTargets,
-        readSquadSlotIndex: id => (id === 'caster' ? 2 : undefined),
-      },
-      operatorIdentity: {
-        queryTargets,
-        resolve: id => (id === 'caster' ? 'vanguard' : id === 'ally' ? 'caster' : undefined),
-      },
+      casterId: 'caster',
+      queryTargets,
+      readOperator: id =>
+        id === 'caster'
+          ? { element: 'electric', squadSlotIndex: 2, operatorRole: 'vanguard' }
+          : id === 'ally'
+            ? { element: 'electric', operatorRole: 'caster' }
+            : undefined,
     });
     const blackboard = new ActionBlackboard({ role: -1, slot: -1 });
     const parameters = { target: { kind: 'owner' }, outputKey: 'role' } as const;
@@ -177,11 +183,9 @@ describe('ActionBlackboardOperationExecutor', () => {
 
   it('读取角色原生类型，只写成功目标；重复执行和缺失目标不改写语义', () => {
     const executor = new ActionBlackboardOperationExecutor({
-      characterTypes: {
-        sourceId: 'caster',
-        resolve: () => 'electric',
-        readTypeId: id => (id === 'caster' ? 'Pulse' : undefined),
-      },
+      casterId: 'caster',
+      readOperator: id =>
+        id === 'caster' ? { element: 'electric', characterTypeId: 'Pulse' } : undefined,
     });
     const blackboard = new ActionBlackboard();
     const step = {
@@ -223,15 +227,36 @@ describe('ActionBlackboardOperationExecutor', () => {
     ).toThrow("missing string variable 'missing'");
   });
 
+  it('武器筛选取首个实体，跳过位置但不跳过敌人', () => {
+    const ally = { kind: 'operator', operatorId: 'a' } as const;
+    let targets: RuntimeTargetRef[] = [{ kind: 'enemy', enemyId: 'enemy' }, ally];
+    const readOperator = vi.fn(() => ({ weaponType: 'sword' as const }));
+    const executor = new ActionBlackboardOperationExecutor({
+      queryTargets: () => targets,
+      readOperator,
+    });
+    const context = { blackboard: new ActionBlackboard() };
+    const condition = {
+      kind: 'operatorWeaponTypeIn',
+      target: { kind: 'inputTarget' },
+      weaponTypes: ['sword'],
+    } as const;
+    expect(executor.evaluate(condition, context)).toBe(false);
+    expect(readOperator).not.toHaveBeenCalled();
+    targets = [{ kind: 'spatialPoint', pointId: 1 }, ally];
+    expect(executor.evaluate(condition, context)).toBe(true);
+    expect(readOperator).toHaveBeenCalledWith('a');
+    expect(executor.evaluate({ ...condition, weaponTypes: [] }, context)).toBe(false);
+  });
+
   it('checks the queried character profession and rejects non-character or missing targets', () => {
     const executor = new ActionBlackboardOperationExecutor({
-      operatorIdentity: {
-        queryTargets: (_query, context) =>
-          context.actionInputTargets?.[0]
-            ? [{ kind: 'spatialPoint', pointId: 1 }, context.actionInputTargets?.[0]]
-            : [],
-        resolve: entityId => (entityId === 'gilberta-target' ? 'guard' : undefined),
-      },
+      queryTargets: (_query, context) =>
+        context.actionInputTargets?.[0]
+          ? [{ kind: 'spatialPoint', pointId: 1 }, context.actionInputTargets?.[0]]
+          : [],
+      readOperator: entityId =>
+        entityId === 'gilberta-target' ? { operatorRole: 'guard' } : undefined,
     });
     const condition = {
       kind: 'operatorRoleIn',
@@ -342,12 +367,10 @@ describe('ActionBlackboardOperationExecutor', () => {
     const reads: unknown[] = [];
     const blackboard = new ActionBlackboard({ multiplier: 2, base: 3 });
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: {
-        sourceId: 'fallback',
-        read: (sourceId, request) => {
-          reads.push([sourceId, request.attribute, request.stage]);
-          return 7.75;
-        },
+      casterId: 'fallback',
+      readSourceAttribute: (sourceId, request) => {
+        reads.push([sourceId, request.attribute, request.stage]);
+        return 7.75;
       },
     });
 
@@ -377,10 +400,8 @@ describe('ActionBlackboardOperationExecutor', () => {
   it('does not read the divisor when StoreAttributeValue floor mode is disabled', () => {
     const blackboard = new ActionBlackboard();
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: {
-        sourceId: 'source',
-        read: () => 7.75,
-      },
+      casterId: 'source',
+      readSourceAttribute: () => 7.75,
     });
 
     executor.execute(
@@ -411,11 +432,9 @@ describe('ActionBlackboardOperationExecutor', () => {
     const read = vi.fn(() => 0.123456789);
     const queryTargets = vi.fn(() => targets);
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: {
-        sourceId: 'caster',
-        read,
-        queryTargets,
-      },
+      queryTargets,
+      casterId: 'caster',
+      readSourceAttribute: read,
     });
     const blackboard = new ActionBlackboard();
     const context = { blackboard, actionOwnerId: 'owner', buffSourceId: 'different-source' };
@@ -453,8 +472,8 @@ describe('ActionBlackboardOperationExecutor', () => {
       { kind: 'abilityEntity' as const, instanceId: 8 },
     ]);
     const executor = new ActionBlackboardOperationExecutor({
+      queryTargets,
       entityProperties: {
-        queryTargets,
         read: (entityId, property) => {
           reads.push([entityId, property]);
           return 17;
@@ -840,12 +859,10 @@ describe('ActionBlackboardOperationExecutor', () => {
     const reads: string[] = [];
     const blackboard = new ActionBlackboard();
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: {
-        sourceId: 'akekuri',
-        read: sourceId => {
-          reads.push(sourceId);
-          return sourceId === 'akekuri' ? 2 : 3;
-        },
+      casterId: 'akekuri',
+      readSourceAttribute: sourceId => {
+        reads.push(sourceId);
+        return sourceId === 'akekuri' ? 2 : 3;
       },
     });
 
@@ -877,17 +894,15 @@ describe('ActionBlackboardOperationExecutor', () => {
 
     expect(blackboard.getNumber('linear')).toBeCloseTo(15);
     expect(blackboard.getNumber('saturating')).toBeCloseTo(20);
-    expect(blackboard.getArtsIntensityFactor('linear')).toBeCloseTo(1.5);
-    expect(blackboard.getArtsIntensityFactor('saturating')).toBeCloseTo(2);
+    expect(blackboard.getArtsIntensityFactor('linear')?.multiplier).toBeCloseTo(1.5);
+    expect(blackboard.getArtsIntensityFactor('saturating')?.multiplier).toBeCloseTo(2);
     expect(reads).toEqual(['akekuri', 'party-member']);
   });
 
   it('保留技能表基础倍率，逐次记录实际乘数，零倍率与切面恢复不需要反除', () => {
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: {
-        sourceId: 'caster',
-        read: () => 72,
-      },
+      casterId: 'caster',
+      readSourceAttribute: () => 72,
     });
     const context = { blackboard: new ActionBlackboard() };
     executor.execute(
@@ -919,19 +934,19 @@ describe('ActionBlackboardOperationExecutor', () => {
         },
         context,
       );
-    expect(context.blackboard.getArtsIntensityDetail('scale')).toMatchObject({
+    expect(context.blackboard.getArtsIntensityFactor('scale')).toMatchObject({
       baseValue: 1.6,
       multiplier: 1.72,
       intensity: 72,
     });
-    expect(context.blackboard.getArtsIntensityDetail('scale')?.additionalMultiplier).toBeCloseTo(
+    expect(context.blackboard.getArtsIntensityFactor('scale')?.additionalMultiplier).toBeCloseTo(
       2.6,
     );
     const restored = ActionBlackboard.bindRuntimeState(
       structuredClone(context.blackboard.runtimeState),
     );
-    expect(restored.getArtsIntensityDetail('scale')).toEqual(
-      context.blackboard.getArtsIntensityDetail('scale'),
+    expect(restored.getArtsIntensityFactor('scale')).toEqual(
+      context.blackboard.getArtsIntensityFactor('scale'),
     );
     const copied = { blackboard: restored.createLocalScope({}, true) };
     executor.execute(
@@ -957,7 +972,7 @@ describe('ActionBlackboardOperationExecutor', () => {
       copied,
     );
     expect(copied.blackboard.getNumber('copy')).toBe(0);
-    expect(copied.blackboard.getArtsIntensityDetail('copy')).toMatchObject({
+    expect(copied.blackboard.getArtsIntensityFactor('copy')).toMatchObject({
       baseValue: 1.6,
       additionalMultiplier: 0,
     });
@@ -972,15 +987,13 @@ describe('ActionBlackboardOperationExecutor', () => {
       },
       copied,
     );
-    expect(copied.blackboard.getArtsIntensityDetail('copy')).toBeUndefined();
+    expect(copied.blackboard.getArtsIntensityFactor('copy')).toBeUndefined();
   });
 
   it('treats an all-one enhanced skill-setting column as a factor, not the attack scale base', () => {
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: {
-        sourceId: 'mifu',
-        read: () => 72,
-      },
+      casterId: 'mifu',
+      readSourceAttribute: () => 72,
     });
     const context = { blackboard: new ActionBlackboard({ scale: 6 }) };
     executor.execute(
@@ -999,7 +1012,7 @@ describe('ActionBlackboardOperationExecutor', () => {
       },
       context,
     );
-    expect(context.blackboard.getArtsIntensityDetail('artsFactor')).toMatchObject({
+    expect(context.blackboard.getArtsIntensityFactor('artsFactor')).toMatchObject({
       baseValue: 1,
       multiplier: 1.72,
       unitEnhancementFactor: true,
@@ -1027,7 +1040,7 @@ describe('ActionBlackboardOperationExecutor', () => {
       },
       context,
     );
-    expect(context.blackboard.getArtsIntensityDetail('scale')).toMatchObject({
+    expect(context.blackboard.getArtsIntensityFactor('scale')).toMatchObject({
       baseValue: 6,
       multiplier: 1.72,
       additionalMultiplier: 1.5,
@@ -1102,6 +1115,25 @@ describe('ActionBlackboardOperationExecutor', () => {
         { blackboard: new ActionBlackboard() },
       ),
     ).toThrow("action blackboard value 'missing' is missing");
+  });
+
+  it('期望样本按施术者分流，Buff 来源优先，无需装配属性读取', () => {
+    const nextProbabilitySample = vi.fn(() => 0.2);
+    const executor = new ActionBlackboardOperationExecutor({
+      casterId: 'caster',
+      probabilitySamples: { nextProbabilitySample },
+    });
+    const condition = {
+      kind: 'probability',
+      probability: { kind: 'constant', value: 0.4 },
+    } as const;
+    const blackboard = new ActionBlackboard();
+    executor.evaluate(condition, { blackboard });
+    executor.evaluate(condition, { blackboard, buffSourceId: 'other' });
+    expect(nextProbabilitySample.mock.calls).toEqual([
+      [{ expectedSequenceId: 'caster' }],
+      [{ expectedSequenceId: 'other' }],
+    ]);
   });
 
   it('evaluates probability with the native tolerance and an explicit sample stream', () => {
@@ -1219,16 +1251,14 @@ describe('ActionBlackboardOperationExecutor', () => {
 
   it('Deck 查询取首角色快照，属性保留 double 而黑板按 float 读取', () => {
     const executor = new ActionBlackboardOperationExecutor({
-      deckAttributes: {
-        queryTargets: (query, context) => [
-          { kind: 'spatialPoint', pointId: 1 },
-          ...(resolveDirectActionTargets(query, context) ?? []),
-        ],
-        resolve: id =>
-          id === 'caster'
-            ? { strength: 1000, agility: 1000.00002, intellect: 100, will: 100 }
-            : { strength: 20, agility: 10, intellect: 50, will: 100 },
-      },
+      queryTargets: (query, context) => [
+        { kind: 'spatialPoint', pointId: 1 },
+        ...(resolveDirectActionTargets(query, context) ?? []),
+      ],
+      readDeckAttributes: id =>
+        id === 'caster'
+          ? { strength: 1000, agility: 1000.00002, intellect: 100, will: 100 }
+          : { strength: 20, agility: 10, intellect: 50, will: 100 },
     });
     const context = {
       blackboard: new ActionBlackboard({ value: 1000.00002 }),

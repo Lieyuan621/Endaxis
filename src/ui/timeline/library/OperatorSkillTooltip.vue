@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PROJECT_FPS } from '../../../core/project/schema';
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { EaButton } from '../../../design-system/index';
 import { useI18n } from 'vue-i18n';
@@ -176,7 +177,7 @@ const rows = computed(() => {
     result.push({
       key: 'cooldown',
       label: t('armory.operator.skillTooltip.cooldown'),
-      value: `${Math.round((cooldownFrames / 30) * 100) / 100}${t('armory.operator.skillTooltip.seconds')}`,
+      value: `${Math.round((cooldownFrames / PROJECT_FPS) * 100) / 100}${t('armory.operator.skillTooltip.seconds')}`,
     });
   }
   return result;
@@ -269,7 +270,7 @@ const visibleRows = computed(() =>
   box-sizing: border-box;
   width: min(380px, calc(100vw - 48px));
   max-width: min(440px, calc(100vw - 48px));
-  color: #f1f1f1;
+  color: var(--ea-operator-tip-fg, #f1f1f1);
 }
 .operator-skill-tooltip-viewport {
   max-height: var(--skill-tooltip-max-height, calc(100dvh - 48px));
@@ -300,7 +301,7 @@ const visibleRows = computed(() =>
   justify-content: space-between;
   gap: 14px;
   padding-bottom: 7px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid var(--ea-operator-tip-border, rgba(255, 255, 255, 0.14));
 }
 .operator-skill-tooltip-title-block {
   display: flex;
@@ -309,20 +310,20 @@ const visibleRows = computed(() =>
   min-width: 0;
 }
 .operator-skill-tooltip-title {
-  color: #fff;
+  color: var(--ea-operator-tip-title, #fff);
   font-size: 15px;
   font-weight: 800;
   line-height: 1.25;
 }
 .operator-skill-tooltip-rank {
-  color: rgba(255, 255, 255, 0.48);
+  color: var(--ea-operator-tip-muted, rgba(255, 255, 255, 0.48));
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 1px;
   line-height: 1.2;
 }
 .operator-skill-tooltip-type {
-  color: rgba(255, 255, 255, 0.48);
+  color: var(--ea-operator-tip-muted, rgba(255, 255, 255, 0.48));
   font-size: 12px;
   font-weight: 700;
   line-height: 1.25;
@@ -351,20 +352,12 @@ const visibleRows = computed(() =>
   line-height: 1.1;
 }
 
-.operator-skill-tooltip-form[aria-pressed='true'] {
+.operator-skill-tooltip-form[aria-pressed='true'],
+.operator-skill-tooltip-form[aria-pressed='true']:hover:not(:disabled) {
   color: #fff;
   border-bottom-color: #fff;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
   box-shadow: inset 0 -2px 0 #fff;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .operator-skill-tooltip-form[aria-pressed='true']:hover:not(:disabled) {
-    color: #fff;
-    border-bottom-color: #fff;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.12));
-    box-shadow: inset 0 -2px 0 #fff;
-  }
 }
 
 .operator-skill-tooltip-form[data-active='true'] {
@@ -391,7 +384,7 @@ const visibleRows = computed(() =>
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 .operator-skill-tooltip-desc {
-  color: rgba(255, 255, 255, 0.84);
+  color: var(--ea-operator-tip-body, rgba(255, 255, 255, 0.84));
   font-size: 13px;
   font-weight: 500;
   line-height: 1.45;
@@ -402,14 +395,14 @@ const visibleRows = computed(() =>
   flex-direction: column;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-top: 1px solid var(--ea-operator-tip-border, rgba(255, 255, 255, 0.14));
 }
 .operator-skill-tooltip-resource {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 20px;
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--ea-operator-tip-body, rgba(255, 255, 255, 0.88));
   font-size: 13px;
   font-weight: 700;
   line-height: 1.2;
@@ -430,5 +423,36 @@ const visibleRows = computed(() =>
   max-width: 65%;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+</style>
+
+<style>
+html[data-theme='light'] .operator-skill-tooltip {
+  --ea-operator-tip-fg: var(--ea-fg);
+  --ea-operator-tip-title: var(--ea-dialog-title);
+  --ea-operator-tip-body: var(--ea-dialog-body);
+  --ea-operator-tip-muted: var(--ea-fg-muted);
+  --ea-operator-tip-border: var(--ea-border);
+}
+html[data-theme='light'] .operator-skill-tooltip-form {
+  border-color: var(--ea-border, rgba(26, 27, 30, 0.16)) !important;
+  border-bottom-color: var(--ea-border-strong, rgba(26, 27, 30, 0.26)) !important;
+  background: linear-gradient(180deg, var(--ea-surface-soft), var(--ea-surface-row)) !important;
+  color: var(--ea-fg-secondary, rgba(26, 27, 30, 0.84)) !important;
+}
+
+html[data-theme='light'] .operator-skill-tooltip-form[aria-pressed='true'] {
+  color: var(--ea-fg, #1a1b1e) !important;
+  border-bottom-color: var(--ea-fg, #1a1b1e) !important;
+  background: linear-gradient(180deg, #ffffff, var(--ea-surface-soft)) !important;
+  box-shadow: inset 0 -2px 0 var(--ea-fg, #1a1b1e) !important;
+}
+
+html[data-theme='light'] .operator-skill-tooltip-form[data-active='true'] {
+  color: var(--ea-fg, #1a1b1e) !important;
+}
+
+html[data-theme='light'] .operator-skill-tooltip-desc .game-rich-text {
+  color: var(--ea-dialog-body);
 }
 </style>

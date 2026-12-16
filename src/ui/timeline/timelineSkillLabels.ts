@@ -29,48 +29,30 @@ export function skillLibraryNameEntry(
   );
 }
 
-function sequenceIndex(entry: TimelineSkillLibraryEntryViewModel, skillKey: string): number | null {
-  if (entry.groupPlacementSkillKeys.length < 2) return null;
-  const index = entry.groupPlacementSkillKeys.indexOf(skillKey);
-  return index < 0 ? null : index;
-}
-
-/** 技能库使用操作键语言，让玩家能快速识别连续技能的第几段。 */
-export function skillLibrarySegmentLabel(
+/** 技能库用操作键标段号，时间轴显示本地化的技能类型。 */
+export function skillSegmentLabel(
   entry: TimelineSkillLibraryEntryViewModel,
   skillKey: string,
   labels: TimelineSkillSegmentLabels,
+  mode: 'library' | 'timeline',
 ): string | null {
-  const index = sequenceIndex(entry, skillKey);
-  if (index === null) return null;
-  if (entry.operationType === 'basicAttack') {
-    return index === entry.groupPlacementSkillKeys.length - 1
-      ? labels.heavyAttack
-      : `A${index + 1}`;
+  if (entry.skills.length < 2) return null;
+  const index = entry.skills.findIndex(skill => skill.skillKey === skillKey);
+  if (index < 0) return null;
+  const number = index + 1;
+  const short = mode === 'library';
+  switch (entry.operationType) {
+    case 'basicAttack':
+      return number === entry.skills.length ? labels.heavyAttack : `A${number}`;
+    case 'battleSkill':
+      return short ? `C${number}` : `${labels.battleSkill} ${number}`;
+    case 'comboSkill':
+      return short ? `E${number}` : `${labels.comboSkill} ${number}`;
+    case 'ultimate':
+      return short ? `U${number}` : `${labels.ultimate} ${number}`;
+    default:
+      return null;
   }
-  if (entry.operationType === 'battleSkill') return `C${index + 1}`;
-  if (entry.operationType === 'comboSkill') return `E${index + 1}`;
-  if (entry.operationType === 'ultimate') return `U${index + 1}`;
-  return null;
-}
-
-/** 时间轴实例按所属操作段显示名称；段号不代表执行技能类别。 */
-export function timelineSkillSegmentLabel(
-  entry: TimelineSkillLibraryEntryViewModel,
-  skillKey: string,
-  labels: TimelineSkillSegmentLabels,
-): string | null {
-  const index = sequenceIndex(entry, skillKey);
-  if (index === null) return null;
-  if (entry.operationType === 'basicAttack') {
-    return index === entry.groupPlacementSkillKeys.length - 1
-      ? labels.heavyAttack
-      : `A${index + 1}`;
-  }
-  if (entry.operationType === 'battleSkill') return `${labels.battleSkill} ${index + 1}`;
-  if (entry.operationType === 'comboSkill') return `${labels.comboSkill} ${index + 1}`;
-  if (entry.operationType === 'ultimate') return `${labels.ultimate} ${index + 1}`;
-  return null;
 }
 
 /** 段号先由操作序列确定，再套用入口的短名称模板。 */
@@ -80,7 +62,7 @@ export function timelineSkillBlockLabel(
   labels: TimelineSkillSegmentLabels,
   fallbackLabel: string,
 ): string {
-  const label = timelineSkillSegmentLabel(entry, skillKey, labels) ?? fallbackLabel;
+  const label = skillSegmentLabel(entry, skillKey, labels, 'timeline') ?? fallbackLabel;
   return labels.formatName(entry.nameKey, label, true);
 }
 

@@ -1,3 +1,4 @@
+import { panelAttackBreakdown } from '../projection/attackBreakdown';
 import { describe, expect, it } from 'vitest';
 import { arcane } from '../../data/operators/arcane.generated';
 import { endministrator } from '../../data/operators/endministrator.generated';
@@ -52,6 +53,30 @@ function resolvedBuild(
 }
 
 describe('resolveOperatorPanel', () => {
+  it('includes attack from non-primary attributes with a runtime coefficient', () => {
+    const original = resolveOperatorPanel(resolvedBuild(endministrator));
+    const breakdown = panelAttackBreakdown(
+      { ...original, mainAttribute: 'will', secondaryAttribute: 'agility' },
+      {
+        Atk: 320,
+        will: 20,
+        agility: 12,
+        strength: 99.99,
+        intellect: 8,
+        AtkIncreaseFactorFromStr: 0.003,
+        AtkIncreaseFactorFromAgi: 0.01,
+        AtkIncreaseFactorFromWill: 0.02,
+      },
+    )!;
+    expect(breakdown.basicTotal).toBe(320);
+    expect(breakdown.attributeContributions.map(row => row.key)).toEqual([
+      'will',
+      'agility',
+      'strength',
+    ]);
+    expect(breakdown.attributeBonus).toBeCloseTo(0.4 + 0.12 + 0.297);
+  });
+
   it('图武器的面板只读取静态修正，不加载被动程序', () => {
     const base = resolvedBuild(endministrator);
     const weapon: WeaponDefinition = {

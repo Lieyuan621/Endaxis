@@ -667,8 +667,6 @@
       "dps": "DPS（仅供参考）",
       "noData": "暂无伤害数据。请先在排轴中添加技能。",
       "contributionByOperator": "干员贡献",
-      "damage": "伤害",
-      "buff": "增益",
       "warning": "伤害统计仅供优化配队使用，请勿用来拉踩攻击他人。",
       "unattributedDamage": "未归属伤害 {value}：回执没有技能块或轨道来源。",
       "faqTitle": "常见问题",
@@ -699,6 +697,7 @@
       "hudSectionTitle": "当前方案的游戏内提示",
       "exportHud": "导出 HUD 提示包",
       "exportHudDescription": "打包操作、模拟资源和图标，供 Endaxis HUD 播放或练习",
+      "imageChanged": "方案已更改，请重新导出图片",
       "hudChanged": "方案已更改，请重新导出 HUD 提示包",
       "hudSimulationFailed": "无法获得当前方案的完整模拟结果",
       "hudSizeLimit": "提示包超过大小限制，请缩短模拟区间或减少动作",
@@ -2271,12 +2270,6 @@
       "outcome": "结果",
       "reaction": "反应",
       "level": "等级"
-    },
-    "simGuide": {
-      "enemyHp": "敌人生命",
-      "poise": "失衡",
-      "poiseRecovering": "破防中",
-      "poiseBrokenEndWindow": "破防结束"
     }
   },
   "timelineGrid": {

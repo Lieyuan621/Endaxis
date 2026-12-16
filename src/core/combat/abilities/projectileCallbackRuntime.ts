@@ -1,6 +1,11 @@
-import { singleTargetList, runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
-import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
-import type { ProjectileHitTargets } from '../state/instanceState';
+import type { CompiledAbilityEntityChildSkillProgram } from '../../compiler/combatProgram';
+import {
+  logicalAbilityEntityRuntimeId,
+  singleTargetList,
+  runtimeTargetEntityId,
+  type AbilityEntityTargetRef,
+  type RuntimeTargetRef,
+} from '../../game-data/logicalAbilityEntity';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import type { BuffApplicationHandle } from '../buffs/buffOperationExecutor';
 import type {
@@ -9,7 +14,7 @@ import type {
 } from '../skills/skillRuntime';
 import type { CallbackSkillHostState } from '../state/abilityState';
 import type { BuffReference } from '../state/foundationState';
-import type { ProjectileCallbackState } from '../state/instanceState';
+import type { ProjectileCallbackState, ProjectileHitTargets } from '../state/instanceState';
 import type { CallbackSkillHost } from './callbackSkillHost';
 import type { CallbackSkillPrograms } from './callbackSkillPrograms';
 import type { ProjectileHostPorts } from './projectileLifecycleRuntime';
@@ -70,14 +75,53 @@ export function bindProjectileCallbackLifecycle(
   };
 }
 
+interface ProjectileCallbackBindings {
+  readonly operations: CombatOperationExecutor;
+  readonly projectiles: ProjectileRuntimeDependencies;
+}
+
+export type BindProjectileCallback = (state: ProjectileCallbackState) => ProjectileCallbackBindings;
+type ResolveAttachedBuff = (reference: BuffReference) => BuffApplicationHandle | undefined;
+
+/** 在实际创建回调宿主时取目标。恢复未命中的投射物时，命中目标还没有选定。 */
+export function bindProjectileCallback(
+  state: ProjectileCallbackState,
+  program: CompiledAbilityEntityChildSkillProgram,
+  { operations, projectiles }: ProjectileCallbackBindings,
+  owner: {
+    readonly target: AbilityEntityTargetRef | undefined;
+    readonly sourceId?: string;
+    readonly resolveAttachedBuff?: ResolveAttachedBuff;
+  },
+): ProjectileCallbackRuntime {
+  return new ProjectileCallbackRuntime(state, saved => {
+    const { target, sourceId, resolveAttachedBuff } = owner;
+    if (!target) throw new Error('projectile callback started before launch');
+    const ownerId = logicalAbilityEntityRuntimeId(target.instanceId);
+    return projectiles.createCallbackSkillHost(
+      program,
+      {
+        ...projectiles,
+        actionInputTargets: singleTargetList(state.inputTarget),
+        blackboard: ActionBlackboard.bindRuntimeState(state.blackboard),
+        skillCastInfo: state.skillCastInfo ?? undefined,
+        actionOwnerAbilityEntity: target,
+        actionOwnerId: ownerId,
+        actionSourceId: sourceId ?? ownerId,
+      },
+      operations,
+      saved && resolveAttachedBuff ? { state: saved, resolveAttachedBuff } : undefined,
+    );
+  });
+}
+
 /** 用已保存的输入重建回调绑定。执行器与 Buff 查找必须来自恢复分支。 */
 export function restoreProjectileCallback(
   state: ProjectileCallbackState,
   instanceId: number,
   programs: CallbackSkillPrograms,
-  operations: CombatOperationExecutor,
-  dependencies: ProjectileRuntimeDependencies,
-  resolveAttachedBuff: (reference: BuffReference) => BuffApplicationHandle | undefined,
+  bind: BindProjectileCallback,
+  resolveAttachedBuff: ResolveAttachedBuff,
   sourceId?: string,
 ): ProjectileCallbackRuntime {
   if (state.programId === null) throw new Error('projectile callback has no fixed program');
@@ -86,28 +130,11 @@ export function restoreProjectileCallback(
   const program = programs.resolve(state.programId, state.skillId);
   if (!Number.isSafeInteger(instanceId) || instanceId <= 0)
     throw new Error('invalid projectile identity');
-  const context = {
-    actionInputTargets: singleTargetList(state.inputTarget),
-    blackboard: ActionBlackboard.bindRuntimeState(state.blackboard),
-    skillCastInfo: state.skillCastInfo ?? undefined,
-    actionOwnerAbilityEntity: { kind: 'abilityEntity' as const, instanceId },
-    actionOwnerId: `ability-entity:${instanceId}`,
-    actionSourceId: sourceId ?? `ability-entity:${instanceId}`,
-    ...dependencies,
-  };
-  return new ProjectileCallbackRuntime(state, saved =>
-    dependencies.createCallbackSkillHost(
-      program,
-      context,
-      operations,
-      saved === null
-        ? undefined
-        : {
-            state: saved,
-            resolveAttachedBuff,
-          },
-    ),
-  );
+  return bindProjectileCallback(state, program, bind(state), {
+    target: { kind: 'abilityEntity', instanceId },
+    sourceId,
+    resolveAttachedBuff,
+  });
 }
 
 export class ProjectileCallbackRuntime {

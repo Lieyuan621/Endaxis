@@ -36,5 +36,13 @@ describe('attachment continuations', () => {
     ]);
     expect(projectAttachmentConversionLinks([head, decoy], [conversion]).size).toBe(0);
     expect(projectAttachmentConversionLinks([head, tail], []).size).toBe(0);
+    const other = { ...head, targetId: 'differentEnemy' };
+    const instant = { ...head, startFrame: 10 };
+    expect([
+      ...projectAttachmentConversionLinks([other, instant, head, tail], [conversion]),
+    ]).toEqual([[head, tail]]);
+    for (const duplicate of [head, tail]) {
+      expect(projectAttachmentConversionLinks([head, tail, duplicate], [conversion]).size).toBe(0);
+    }
   });
 });

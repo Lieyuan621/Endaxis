@@ -6,7 +6,7 @@ import type {
 } from '../../../../packages/game-data-contract/src/actionGraph';
 import type { CompiledSkillProgram, ResolvedActionSequence } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
-import type { CombatOperatorProgram } from './combatRuntimeAssembly';
+import type { CombatOperatorProgram } from './combatRuntimeProgram';
 import { inspectStandardPlayerDamageCompatibility } from './standardPlayerDamageCompatibility';
 
 const compileGraphEntry = (
@@ -485,6 +485,32 @@ describe('standardPlayerDamageCompatibility', () => {
         endFrame: 10,
       }),
     ).toEqual([]);
+  });
+
+  it('换槽候选共用施放 ID 时只检查本次输入对应的技能', () => {
+    const safe = program(chainEntry('compat-safe', []));
+    const variant = {
+      ...program(
+        chainEntry('compat-variant', [
+          { kind: 'applyElementalInfliction', parameters: { element: 'heat', isExtra: false } },
+        ]),
+      ),
+      skillId: 'variant',
+    };
+    const inspect = (skillId: string) =>
+      inspectStandardPlayerDamageCompatibility({
+        operators: [
+          {
+            operatorId: 'operator:1',
+            skills: [safe, variant],
+            skillCasts: [safe, variant].map(program => ({ castId: 'same', program })),
+          },
+        ],
+        inputs: [{ frame: 0, operatorId: 'operator:1', skillId, castId: 'same' }],
+        endFrame: 10,
+      }).map(issue => issue.code);
+    expect(inspect(safe.skillId)).toEqual([]);
+    expect(inspect(variant.skillId)).toEqual(['unsupported-step']);
   });
 
   it('checks each submitted cast program independently from the fixed definition and other casts', () => {

@@ -1,11 +1,9 @@
 /** 生成器和应用共用的数据读取校验。只检查传入值，不加载游戏资料或战斗运行状态。 */
-import type { CombatBuffPresentation } from '../../../packages/game-data-contract/src/buffs.ts';
 import type { GameplayTag } from '../../../packages/game-data-contract/src/gameplayTags.ts';
 import {
   OPERATOR_PASSIVE_ABILITY_EVENTS,
   type OperatorPassiveAbilityEvent,
 } from '../../../packages/game-data-contract/src/operators.ts';
-import type { ImageRef } from '../../../packages/game-data-contract/src/primitives';
 import type { SkillSettingResources } from '../../../packages/game-data-contract/src/skillSettingResources.ts';
 
 /** 判断外部值是否是受支持的干员被动事件名。 */
@@ -58,51 +56,6 @@ export function parseSkillSettingResources(value: unknown): SkillSettingResource
     atbConsumedDefaultUspGainOther: read('atbConsumedDefaultUspGainOther'),
   };
 }
-/** 图片身份的语法校验；是否存在由应用资源目录或候选发布校验负责。 */
-export function isImageRef(value: unknown): value is ImageRef {
-  return (
-    typeof value === 'string' &&
-    /^[a-z][a-z0-9_-]*:[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(value)
-  );
-}
-
-const BUFF_PRESENTATION_FIELDS: Readonly<Record<string, 'string' | 'boolean'>> = {
-  nameKey: 'string',
-  icon: 'string',
-  visible: 'boolean',
-  showInHeadBarCommon: 'boolean',
-  showInHeadBarAttached: 'boolean',
-  showInSquadIcon: 'boolean',
-  iconStyleInSquad: 'string',
-  abnormalColorType: 'string',
-} satisfies {
-  [K in keyof Required<CombatBuffPresentation>]: Required<CombatBuffPresentation>[K] extends string
-    ? 'string'
-    : 'boolean';
-};
-
-/** 编辑校验收集每个字段的问题，载入运行时定义时遇到第一处错误就停止。 */
-export function readBuffPresentation(
-  input: Readonly<Record<string, unknown>>,
-  path: string,
-  report: (path: string, message: string) => void,
-): CombatBuffPresentation {
-  const result: Record<string, string | boolean> = {};
-  for (const [key, value] of Object.entries(input)) {
-    const field = `${path}.${key}`;
-    if (!Object.hasOwn(BUFF_PRESENTATION_FIELDS, key)) {
-      report(field, 'unknown Buff presentation field');
-    } else if (value !== undefined) {
-      if (BUFF_PRESENTATION_FIELDS[key] === 'string') {
-        if (typeof value === 'string' && value.length > 0) result[key] = value;
-        else report(field, 'expected a non-empty string');
-      } else if (typeof value === 'boolean') result[key] = value;
-      else report(field, 'expected a boolean');
-    }
-  }
-  return result;
-}
-
 /** 配置、定义校验和发射求值共用。上一时点与结束帧只在已知时参与比较。 */
 export function projectileFrameIssue(
   frame: number,

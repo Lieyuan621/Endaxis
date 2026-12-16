@@ -1,3 +1,4 @@
+import { copyBlackboardLayer } from './actionBlackboardExecution';
 import { numberInput } from '../../../test/compiledGraphInputs';
 import { describe, expect, it } from 'vitest';
 import { ActionBlackboard, resolveActionValueOperand } from './actionBlackboard';
@@ -5,13 +6,15 @@ import { ActionBlackboard, resolveActionValueOperand } from './actionBlackboard'
 describe('ActionBlackboard', () => {
   it('preserves enhancement factors through scope and checkpoint copies, clearing overwritten values', () => {
     const board = new ActionBlackboard({ scale: 3 });
-    board.setArtsIntensityFactor('scale', 1.5, 50);
+    board.setArtsIntensityFactor('scale', { multiplier: 1.5, intensity: 50 });
     board.setValueCalculation('scale', { operation: 'multiply', left: 2, right: 1.5, result: 3 });
     const fork = ActionBlackboard.bindRuntimeState(structuredClone(board.runtimeState));
-    expect(fork.getArtsIntensityFactor('scale')).toBe(1.5);
-    expect(fork.getArtsIntensityDetail('scale')?.intensity).toBe(50);
-    expect(board.detachedSnapshot().getArtsIntensityFactor('scale')).toBe(1.5);
-    expect(board.createLocalScope({}, true).getArtsIntensityFactor('scale')).toBe(1.5);
+    expect(fork.getArtsIntensityFactor('scale')?.multiplier).toBe(1.5);
+    expect(fork.getArtsIntensityFactor('scale')?.intensity).toBe(50);
+    expect(
+      copyBlackboardLayer(board.runtimeState).artsIntensityFactors?.get('scale')?.multiplier,
+    ).toBe(1.5);
+    expect(board.createLocalScope({}, true).getArtsIntensityFactor('scale')?.multiplier).toBe(1.5);
     expect(fork.getValueCalculation('scale')).toEqual({
       operation: 'multiply',
       left: 2,
@@ -22,10 +25,38 @@ describe('ActionBlackboard', () => {
       fork.getValueCalculation('scale'),
     );
     board.assignDynamic('scale', 4);
-    expect(board.getArtsIntensityFactor('scale')).toBeUndefined();
+    expect(board.getArtsIntensityFactor('scale')?.multiplier).toBeUndefined();
     expect(board.getValueCalculation('scale')).toBeUndefined();
-    expect(fork.getArtsIntensityFactor('scale')).toBe(1.5);
+    expect(fork.getArtsIntensityFactor('scale')?.multiplier).toBe(1.5);
   });
+  it('派生回调共享实体板，新发射的实体保留发射时的数值和倍率来源', () => {
+    const entity = new ActionBlackboard({ EntityBB_attack: 40 });
+    const board = new ActionBlackboard({ local: 3, empty: null }, entity);
+    const calculation = {
+      operation: 'assign' as const,
+      left: 0,
+      right: 40,
+      result: 40,
+      sourceKey: 'attack',
+    };
+    board.setValueCalculation('EntityBB_attack', calculation);
+    board.setArtsIntensityFactor('EntityBB_attack', { multiplier: 2 });
+    const callback = ActionBlackboard.bindRuntimeState(copyBlackboardLayer(board.runtimeState));
+    const projectile = board.forkEntityScope();
+    const local = board.createLocalScope({ local: 4, extra: 1, empty: 8 }, true);
+    board.assignDynamic('local', 10);
+    callback.assignDynamic('EntityBB_attack', 25);
+    expect(local.snapshot()).toEqual({ local: 3, extra: 1, empty: null });
+    expect(board.getNumber('EntityBB_attack')).toBe(25);
+    expect(local.getValueCalculation('EntityBB_attack')).toBeUndefined();
+    expect(projectile.getNumber('EntityBB_attack')).toBe(40);
+    expect(projectile.getValueCalculation('EntityBB_attack')).toEqual(calculation);
+    expect(projectile.getArtsIntensityFactor('EntityBB_attack')?.multiplier).toBe(2);
+    expect(callback.getNumber('local')).toBe(3);
+    projectile.assignDynamic('EntityBB_attack', 50);
+    expect(callback.getNumber('EntityBB_attack')).toBe(25);
+  });
+
   it('applies runtime values over definition defaults with typed reads', () => {
     const blackboard = new ActionBlackboard({ count: 1, label: 'default', empty: null });
     blackboard.assign({ count: 3, label: 5 });

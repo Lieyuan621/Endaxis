@@ -1,8 +1,10 @@
 /** 图编译到战斗运行时的协议。等级与程序引用在编译时绑定，动态输入在执行时求值。 */
+import type { BuffDefinitionProperties } from '../../../packages/game-data-contract/src/buffs';
 import type { ActionSwitchOptionDefinition } from '../../../packages/game-data-contract/src/actions';
 import type { OperatorPassiveSkillDefinition } from '../../../packages/game-data-contract/src/operators';
 import type { AbilityEntityPassiveSkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type {
+  AbilityEvent,
   AbilityEntityDefinition,
   CombatEventTrigger,
   CombatResource,
@@ -12,6 +14,7 @@ import type {
   ElementalReaction,
   NativeSkillType,
   PlayerSkillInput,
+  OperatorSkillSlotDefinition,
   SkillBuffAbilityEventResponse,
   SkillBuffDefinition,
   SkillBuffIgniteEventResponse,
@@ -36,12 +39,15 @@ export type ResolvedSkillBuffLifecycleSequences = {
   readonly [K in keyof SkillBuffLifecycleSequences]?: readonly ResolvedActionSequence[];
 };
 
-export type ResolvedSkillBuffAbilityEventResponse = Omit<
-  SkillBuffAbilityEventResponse,
-  'sequence'
-> & {
+export interface CompiledAbilityEventResponse<Event extends AbilityEvent> {
+  readonly event: Event;
+  readonly priority: number;
   readonly sequence: ResolvedActionSequence;
-};
+}
+
+export type ResolvedSkillBuffAbilityEventResponse = CompiledAbilityEventResponse<
+  SkillBuffAbilityEventResponse['event']
+>;
 
 export type ResolvedSkillBuffIgniteEventResponse = Omit<
   SkillBuffIgniteEventResponse,
@@ -51,34 +57,13 @@ export type ResolvedSkillBuffIgniteEventResponse = Omit<
 };
 
 /** 技能等级已经展开、可用于创建 Buff 实例的内联定义。 */
-export type ResolvedSkillBuffDefinition = Omit<
-  SkillBuffDefinition,
-  | 'scheduledSequences'
-  | 'lifecycleSequences'
-  | 'abilityEventResponses'
-  | 'igniteEventResponses'
-  | 'damageModifiers'
-  | 'healModifiers'
-  | 'poiseModifiers'
-  | 'actionGraph'
-> & {
-  readonly damageModifiers?: readonly (Omit<
-    NonNullable<SkillBuffDefinition['damageModifiers']>[number],
-    'condition'
-  > & { readonly condition?: ResolvedActionSequence })[];
-  readonly healModifiers?: readonly (Omit<
-    NonNullable<SkillBuffDefinition['healModifiers']>[number],
-    'condition'
-  > & { readonly condition?: ResolvedActionSequence })[];
-  readonly poiseModifiers?: readonly (Omit<
-    NonNullable<SkillBuffDefinition['poiseModifiers']>[number],
-    'condition'
-  > & { readonly condition?: ResolvedActionSequence })[];
-  readonly scheduledSequences?: readonly CompiledTimelineAction[];
-  readonly lifecycleSequences?: ResolvedSkillBuffLifecycleSequences;
-  readonly abilityEventResponses?: readonly ResolvedSkillBuffAbilityEventResponse[];
-  readonly igniteEventResponses?: readonly ResolvedSkillBuffIgniteEventResponse[];
-};
+export type ResolvedSkillBuffDefinition = BuffDefinitionProperties<ResolvedActionSequence> &
+  Pick<SkillBuffDefinition, 'maxStackCount' | 'skillSlotReplacements'> & {
+    readonly scheduledSequences?: readonly CompiledTimelineAction[];
+    readonly lifecycleSequences?: ResolvedSkillBuffLifecycleSequences;
+    readonly abilityEventResponses?: readonly ResolvedSkillBuffAbilityEventResponse[];
+    readonly igniteEventResponses?: readonly ResolvedSkillBuffIgniteEventResponse[];
+  };
 
 /** 各宿主共用、等级已经展开的动作数据，不附带施法或对象身份。 */
 export interface CompiledSkillActionProgram {
@@ -409,14 +394,13 @@ export interface CompiledOperatorPassiveProgram {
   readonly key: string;
   readonly initialBlackboard: Readonly<Record<string, number>>;
   readonly enableSequence: ResolvedActionSequence;
-  readonly abilityEventResponses?: readonly (Omit<
+  readonly abilityEventResponses?: readonly CompiledAbilityEventResponse<
     NonNullable<
       (
         OperatorPassiveSkillDefinition | AbilityEntityPassiveSkillDefinition
       )['abilityEventResponses']
-    >[number],
-    'sequence'
-  > & { readonly sequence: ResolvedActionSequence })[];
+    >[number]['event']
+  >[];
 }
 
 /** 构筑启用的养成初始化程序；由战斗装配层执行一次，不伪装成被动技能。 */
@@ -458,16 +442,27 @@ export interface CompiledSkillStatModifiers {
   readonly damageToStaggeredEnemyIncrease?: number;
 }
 
-/** 已解析等级的执行程序；非时间轴宿主不需要伪造分组、养成等级或块宽。 */
-export interface CompiledSkillExecutionProgram extends CompiledSkillActionProgram {
+/**
+ * 解释动作归属和技能专属修正所需的信息。
+ * 投射物回调执行自己的动作表，仍然可以沿用发射技能的身份。
+ */
+export interface CompiledSkillEffectSource {
   readonly operatorId: string;
   readonly skillId: string;
-  readonly skillLevel?: number;
   /** 路由包装器的行为养成补丁按真实执行体身份匹配；费用和冷却仍使用槽位身份。 */
 
   readonly executionSkillId?: string;
   /** 只有玩家操作、伤害分类或对应事件确实需要时才存在；原生实体技能不得伪造。 */
   readonly skillType?: SkillType;
+  readonly statModifiers?: CompiledSkillStatModifiers;
+  /** 当前技能等级下实际引用到的能力实体闭包；支持子技能递归生成同一蓝图。 */
+  readonly abilityEntityDefinitions?: Readonly<Record<string, ResolvedAbilityEntityDefinition>>;
+}
+
+/** 已解析等级的执行程序；非时间轴宿主不需要伪造分组、养成等级或块宽。 */
+export interface CompiledSkillExecutionProgram
+  extends CompiledSkillActionProgram, CompiledSkillEffectSource {
+  readonly skillLevel?: number;
   /** 原生技能实例的初始可变分类；不同于伤害/养成使用的 Endaxis skillType。 */
   readonly nativeSkillType?: NativeSkillType;
   readonly normalSkillSubType?: SkillDefinition['normalSkillSubType'];
@@ -494,9 +489,6 @@ export interface CompiledSkillExecutionProgram extends CompiledSkillActionProgra
     readonly asSkillCast: boolean;
     readonly sequence: ResolvedActionSequence;
   };
-  readonly statModifiers?: CompiledSkillStatModifiers;
-  /** 当前技能等级下实际引用到的能力实体闭包；支持子技能递归生成同一蓝图。 */
-  readonly abilityEntityDefinitions?: Readonly<Record<string, ResolvedAbilityEntityDefinition>>;
 }
 
 /** 时间轴编译产物保留完整编辑身份；运行实例仅消费其执行程序部分。 */
@@ -522,15 +514,8 @@ export type CompiledSkillCooldownProgram = Pick<
 >;
 
 /** 原生技能槽及成员关系，不是技能库展示组。换槽只影响后续输入选择。 */
-export interface CompiledSkillSlotGroup {
-  readonly skillSlotKey: string;
-  readonly input?: PlayerSkillInput;
-  /** 处决和下落同属普攻操作，但不是无条件默认映射。 */
-  readonly defaultForInput?: boolean;
-  /** 未发生槽位覆盖时保持各自时间轴存档身份的可放置入口；省略表示只有 baseSkillKey。 */
-  readonly stableInputSkillKeys?: readonly string[];
-  readonly baseSkillKey: string;
-  readonly replacementSkillKeys: readonly string[];
+export interface CompiledSkillSlotGroup extends OperatorSkillSlotDefinition {
+  readonly input: PlayerSkillInput;
 }
 
 /** 原生附着事件的常驻条件环境；不与旧语义事件连携规则混用。 */

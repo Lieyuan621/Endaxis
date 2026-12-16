@@ -5,11 +5,8 @@ import { firstScenarioEnemy } from '../../src/core/project/level';
  */
 import { createHash } from 'node:crypto';
 import { gameDataRepository } from '../../src/data/gameDataRepository.ts';
-import { skillSettings, skillSettingResources } from '../../src/data/combat/skillSettings.ts';
-import {
-  ScenarioSimulationService,
-  type ScenarioSimulationRun,
-} from '../../src/application/simulation/scenarioSimulationService.ts';
+import { createScenarioSimulationService } from '../../src/application/simulation/createScenarioSimulationService.ts';
+import type { ScenarioSimulationRun } from '../../src/application/simulation/scenarioSimulationService.ts';
 import { createEmptyScenario } from '../../src/core/project/createProject.ts';
 import { listOperatorSkillDefinitionBindings } from '../../src/core/game-data/operatorSkillDefinitions.ts';
 import type { OperatorDefinition } from '../../packages/game-data-contract/src/operators.ts';
@@ -90,21 +87,7 @@ export function optimizationSimulationService(
   index: GameDataRepository = gameDataRepository,
   random = createOptimizationRandomSamples(),
 ) {
-  return new ScenarioSimulationService({
-    index,
-    criticalSamples: random.criticalSamples,
-    probabilitySamples: random.probabilitySamples,
-    spellInflictionSettings: skillSettings,
-    resources: {
-      sharedSpGain: { baseGainEfficiency: skillSettingResources.atbGainEfficiency },
-      spRecoveryPauseDuration: skillSettingResources.atbRecoverInterval,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: {
-        selfGainPerSp: skillSettingResources.atbConsumedDefaultUspGainSelf,
-        otherGainPerSp: skillSettingResources.atbConsumedDefaultUspGainOther,
-      },
-    },
-  });
+  return createScenarioSimulationService(index, random);
 }
 
 /** 仅排除动作访问记录；重映射所有可见产物的回执引用，战斗事件和诊断完整比较。 */

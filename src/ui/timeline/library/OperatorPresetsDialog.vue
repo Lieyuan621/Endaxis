@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { loadoutText } from './loadoutText';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { createUuid } from '../../../platform/uuid';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -18,7 +19,7 @@ import {
   EaTooltip,
 } from '@/design-system';
 import { EditPen, Refresh, Search } from '@element-plus/icons-vue';
-import { getOperatorGameName, getWeaponGameName, getGearPieceGameName } from '../../gameText';
+
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import OperatorPresetBuildSummary from './OperatorPresetBuildSummary.vue';
 import OperatorPresetOperatorFilter from './OperatorPresetOperatorFilter.vue';
@@ -32,7 +33,7 @@ import {
   loadOperatorBuildPresets,
   saveOperatorBuildPresets,
 } from '../../../data/browserOperatorBuildPresets';
-import { orderByOperatorDirectory } from '../../appearance/operatorGroups';
+import { orderByOperatorDirectory } from '../../appearance/loadout';
 import type {
   GameDataRepository,
   GameDataBrowser,
@@ -53,6 +54,7 @@ const emit = defineEmits<{
   exportPresets: [operatorSlug: string | undefined];
 }>();
 const { t, locale } = useI18n();
+const names = computed(() => loadoutText(props.gameData, locale.value));
 const panel = ref<HTMLElement>();
 let scrollPosition = 0;
 const currentExpanded = ref(false);
@@ -82,11 +84,9 @@ const filteredPresets = computed(() => {
       !query ||
       [
         preset.name,
-        getOperatorGameName(operator.operatorSlug, locale.value),
-        weapon ? getWeaponGameName(weapon.weaponSlug, locale.value) : '',
-        ...Object.values(gears).map(gear =>
-          gear ? getGearPieceGameName(gear.gearSlug, locale.value) : '',
-        ),
+        names.value.operator(operator.operatorSlug),
+        weapon ? names.value.weapon(weapon.weaponSlug) : '',
+        ...Object.values(gears).map(gear => (gear ? names.value.gear(gear.gearSlug) : '')),
       ].some(value => value.toLocaleLowerCase().includes(query))
     );
   });
@@ -107,11 +107,11 @@ const groups = computed(() => {
 });
 function beginSave() {
   const base = t('operatorPresets.defaultName', {
-    operator: getOperatorGameName(props.track!.operator!.operatorSlug, locale.value),
+    operator: names.value.operator(props.track!.operator!.operatorSlug),
   });
   let index = 1;
-  const names = new Set(presets.value.map(p => p.name));
-  while (names.has(`${base} ${index}`)) index++;
+  const used = new Set(presets.value.map(p => p.name));
+  while (used.has(`${base} ${index}`)) index++;
   name.value = `${base} ${index}`;
   saving.value = true;
 }
@@ -303,7 +303,7 @@ async function apply(preset: OperatorBuildPreset) {
               <span class="operator-presets__identity">
                 <strong
                   >{{ t('operatorPresets.current') }} ·
-                  {{ getOperatorGameName(current.operator.operatorSlug, locale) }}</strong
+                  {{ names.operator(current.operator.operatorSlug) }}</strong
                 >
                 <span class="operator-presets__hint"
                   >{{ t('operatorPresets.levelValue', { level: current.operator.level }) }} ·
@@ -387,7 +387,7 @@ async function apply(preset: OperatorBuildPreset) {
           </div>
           <section v-for="group in groups" :key="group.slug" class="operator-presets__group">
             <h3 v-if="selectedOperator === 'all'">
-              {{ getOperatorGameName(group.slug, locale) }} ({{ group.items.length }})
+              {{ names.operator(group.slug) }} ({{ group.items.length }})
             </h3>
             <article v-for="preset in group.items" :key="preset.id" class="operator-presets__card">
               <header class="operator-presets__heading">
@@ -418,7 +418,7 @@ async function apply(preset: OperatorBuildPreset) {
                     >{{
                       current && current.operator.operatorSlug !== group.slug
                         ? t('operatorPresets.replaceAndApply', {
-                            operator: getOperatorGameName(group.slug, locale),
+                            operator: names.operator(group.slug),
                           })
                         : t('operatorPresets.apply')
                     }}</EaButton

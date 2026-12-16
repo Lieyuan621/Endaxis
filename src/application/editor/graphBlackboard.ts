@@ -1,7 +1,7 @@
 /** 编辑器的黑板清单与调用环境分析。只说明静态可知的来源，不推测运行时的值。 */
 import type { ActionGraphDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import { globalBuffBoardEvidence, isGlobalBuffDefinitionPath } from './globalBuffFieldContext';
-import { listGraphPorts } from './actionGraphEditing';
+import { listGraphPorts } from './actionGraphPorts';
 import { dataNodeInputs, listDataInputs } from '../../core/action-graph/actionGraphDataNodes';
 
 export interface BlackboardScope {

@@ -1,26 +1,32 @@
 <script setup lang="ts">
+import { type resolveBattleSettings } from '../../../core/project/battleSettings';
+import TimelineProjectFiles from './TimelineProjectFiles.vue';
+import TimelineScenarioButtons from './TimelineScenarioButtons.vue';
+import { useScenarioRename, type TimelineProjectMenu } from '../useTimelineProjectMenu';
+import { MAX_PROJECT_SCENARIOS } from '../scenarioProjectCommands';
+import TimelineToggleRow from './TimelineToggleRow.vue';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import TimelinePickupIcon from '../interaction/TimelinePickupIcon.vue';
-import { EaPopover } from '@/design-system';
-/** 时间轴顶部方案栏。DOM 分区与视觉契约以旧版 TimelineEditor 为准。 */
 import {
+  EaPopover,
   EaButton,
-  EaCopyIcon,
-  EaDeleteIcon,
   EaDiceIcon,
-  EaExportIcon,
-  EaImportIcon,
   EaInput,
   EaNumberInput,
   EaPlusIcon,
 } from '@/design-system';
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import TimelineDurationBarColorControls from '../results/TimelineDurationBarColorControls.vue';
 import TimelineAppearanceIcon from './TimelineAppearanceIcon.vue';
 import ComboSkillPrioritySettings from './ComboSkillPrioritySettings.vue';
 import { resolveScenarioTabsScrollMask } from '../scenarioTabsScrollMask';
-import type { TimelineViewLayerId, TimelineViewLayers } from '../results/timelineViewLayers';
+import type { BattleSettingsCommands } from '../interaction/battleSettingsEditor';
+import {
+  TIMELINE_VIEW_LAYER_IDS,
+  type TimelineViewLayerId,
+  type TimelineViewLayers,
+} from '../results/timelineViewLayers';
 import type { OperationKeycapMode } from '../timelineOperationMarkers';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
@@ -30,17 +36,13 @@ const { projectReadOnly, scenarioReadOnly } = useTimelineEditorAccess();
 const isDev = import.meta.env.DEV;
 
 const props = defineProps<{
-  scenarioName: string;
-  scenarios: readonly { readonly id: string; readonly name: string }[];
-  activeScenarioId: string;
-  maxScenarios: number;
+  menu: TimelineProjectMenu;
   cursorGuideEnabled: boolean;
   boxSelectEnabled: boolean;
   connectionToolEnabled: boolean;
   buffLayoutMode: 'compact' | 'loose';
   keycapMode: OperationKeycapMode;
   viewLayers: TimelineViewLayers;
-  viewLayerIds: readonly TimelineViewLayerId[];
   operatorEffects: readonly {
     readonly trackIndex: number;
     readonly name: string;
@@ -49,19 +51,15 @@ const props = defineProps<{
   }[];
   locale: string;
   appearance: 'light' | 'dark';
-  randomMode: 'expected' | 'sampled';
-  automaticControlSwitches: boolean;
-  automaticPickup: boolean;
+  settings: ReturnType<typeof resolveBattleSettings>;
+  settingsCommands: BattleSettingsCommands;
   multiEnemyEnabled: boolean;
   multiEnemyRequired: boolean;
-  enemyAutomaticDeath: boolean;
-  comboSkillPriorityEnabled: boolean;
   comboSkillPriorityOperators: readonly {
     id: string | null;
     name: string;
     avatar: string | null;
   }[];
-  globalRandomSeed: number;
 }>();
 
 const emit = defineEmits<{
@@ -70,86 +68,43 @@ const emit = defineEmits<{
   toggleConnectionTool: [];
   setBuffLayout: [mode: 'compact' | 'loose'];
   setKeycapMode: [mode: OperationKeycapMode];
-  reset: [];
-  open: [];
-  receive: [];
   assetWorkspace: [];
-  export: [];
-  rename: [name: string];
-  duplicate: [];
-  delete: [];
-  add: [];
-  select: [scenarioId: string];
   analysis: [];
   shortcuts: [];
   toggleViewLayer: [layerId: TimelineViewLayerId];
   toggleOperatorEffects: [trackIndex: number];
   setLocale: [locale: 'zh-CN' | 'en'];
   setAppearance: [appearance: 'light' | 'dark'];
-  setRandomMode: [mode: 'expected' | 'sampled'];
-  toggleAutomaticControlSwitches: [];
-  toggleAutomaticPickup: [];
   toggleMultiEnemy: [];
-  toggleEnemyAutomaticDeath: [];
-  toggleComboSkillPriority: [];
-  setComboSkillPriorityOrder: [order: string[]];
-  setGlobalRandomSeed: [seed: number];
-  rollGlobalRandomSeed: [];
   clearSelection: [];
 }>();
 
-const renaming = ref(false);
 const { t } = useI18n({ useScope: 'global' });
-const renameDraft = ref('');
-const renameInput = ref<{ focus: () => void; select: () => void } | null>(null);
-const projectMenuOpen = ref(false);
-const moreMenuOpen = ref(false);
-const displayMenuOpen = ref(false);
-const scenarioSettingsOpen = ref(false);
+type HeaderMenu = 'project' | 'more' | 'display' | 'settings';
+const activeMenu = ref<HeaderMenu | null>(null);
+function menuVisibility(name: HeaderMenu) {
+  return computed({
+    get: () => activeMenu.value === name,
+    set(open: boolean) {
+      if (open) activeMenu.value = name;
+      // 旧菜单的关闭通知可能晚于新菜单的打开。
+      else if (activeMenu.value === name) activeMenu.value = null;
+    },
+  });
+}
+const projectMenuOpen = menuVisibility('project');
+const moreMenuOpen = menuVisibility('more');
+const displayMenuOpen = menuVisibility('display');
+const scenarioSettingsOpen = menuVisibility('settings');
 usePopoverInteractionBoundary(
   useInteractionSession(),
-  () =>
-    projectMenuOpen.value ||
-    moreMenuOpen.value ||
-    displayMenuOpen.value ||
-    scenarioSettingsOpen.value,
+  () => activeMenu.value !== null,
   () => {
-    projectMenuOpen.value = false;
-    moreMenuOpen.value = false;
-    displayMenuOpen.value = false;
-    scenarioSettingsOpen.value = false;
+    activeMenu.value = null;
   },
 );
-watch(projectMenuOpen, open => {
-  if (open) {
-    displayMenuOpen.value = false;
-    moreMenuOpen.value = false;
-    scenarioSettingsOpen.value = false;
-  }
-});
-watch(displayMenuOpen, open => {
-  if (open) {
-    projectMenuOpen.value = false;
-    moreMenuOpen.value = false;
-    scenarioSettingsOpen.value = false;
-  }
-});
-watch(moreMenuOpen, open => {
-  if (open) {
-    projectMenuOpen.value = false;
-    displayMenuOpen.value = false;
-    scenarioSettingsOpen.value = false;
-  }
-});
-watch(scenarioSettingsOpen, open => {
-  if (open) {
-    projectMenuOpen.value = false;
-    displayMenuOpen.value = false;
-    moreMenuOpen.value = false;
-  }
-});
 watch(
-  () => props.activeScenarioId,
+  () => props.menu.activeId,
   () => {
     scenarioSettingsOpen.value = false;
   },
@@ -164,54 +119,20 @@ function updateScenarioTabsScrollMask(): void {
   scenarioTabsMaskStyle.value = resolveScenarioTabsScrollMask(element);
 }
 
-function beginRename(): void {
-  if (scenarioReadOnly.value) return;
-  scenarioSettingsOpen.value = false;
-  renameDraft.value = props.scenarioName;
-  renaming.value = true;
-  void nextTick(() => {
-    renameInput.value?.focus();
-    renameInput.value?.select();
-  });
-}
-
-function finishRename(): void {
-  if (!renaming.value) return;
-  renaming.value = false;
-  const name = renameDraft.value.trim();
-  if (name.length > 0 && name !== props.scenarioName) emit('rename', name);
-}
-
-function cancelRename(): void {
-  renaming.value = false;
-  renameDraft.value = props.scenarioName;
-}
-
-function runProjectAction(
-  action: 'open' | 'receive' | 'export' | 'reset' | 'assetWorkspace',
-): void {
-  projectMenuOpen.value = false;
-  moreMenuOpen.value = false;
-  if (action === 'open') emit('open');
-  else if (action === 'receive') emit('receive');
-  else if (action === 'export') emit('export');
-  else if (action === 'assetWorkspace') emit('assetWorkspace');
-  else emit('reset');
-}
+const { renaming, renameDraft, beginRename, finishRename, cancelRename } = useScenarioRename(
+  () => props.menu,
+  () => {
+    scenarioSettingsOpen.value = false;
+  },
+);
 
 const localeIds = ['zh-CN', 'en'] as const;
 function localeLabel(id: (typeof localeIds)[number]): string {
   return id === 'zh-CN' ? t('locale.zhCNShort') : t('locale.enShort');
 }
 
-function commitGlobalRandomSeed(value: number | undefined): void {
-  if (value !== undefined && Number.isInteger(value) && value >= 0 && value <= 0xffffffff) {
-    emit('setGlobalRandomSeed', value);
-  }
-}
-
 watch(
-  () => props.scenarios.length,
+  () => props.menu.scenarios.length,
   async () => {
     await nextTick();
     updateScenarioTabsScrollMask();
@@ -272,13 +193,12 @@ onBeforeUnmount(() => {
                 {{ t('timeline.header.sectionScenarioSettings') }}
               </h4>
               <div class="header-more-checklist">
-                <EaButton
-                  type="button"
-                  class="header-more-check-row header-more-tool-row"
+                <TimelineToggleRow
                   :title="t('timeline.header.automaticControlSwitchesHelp')"
-                  :aria-pressed="automaticControlSwitches"
+                  :checked="settings.automaticControlSwitches"
                   :disabled="scenarioReadOnly"
-                  @click="$emit('toggleAutomaticControlSwitches')"
+                  @click="settingsCommands.toggleAutomaticControlSwitches()"
+                  :label="t('timeline.header.automaticControlSwitches')"
                 >
                   <svg
                     class="header-more-tool-row__icon"
@@ -294,64 +214,30 @@ onBeforeUnmount(() => {
                   >
                     <path d="M4 7h13m-3-3 3 3-3 3M20 17H7m3-3-3 3 3 3" />
                   </svg>
-                  <span class="header-more-tool-row__label">{{
-                    t('timeline.header.automaticControlSwitches')
-                  }}</span>
-                  <svg
-                    class="header-more-tool-row__check"
-                    viewBox="0 0 16 16"
-                    width="13"
-                    height="13"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline v-if="automaticControlSwitches" points="3,8 6.5,11.5 13,4.5" />
-                  </svg>
-                </EaButton>
+                </TimelineToggleRow>
               </div>
               <div class="header-more-checklist">
-                <EaButton
-                  type="button"
-                  class="header-more-check-row header-more-tool-row"
+                <TimelineToggleRow
                   :title="t('timeline.header.automaticPickupHelp')"
-                  :aria-pressed="automaticPickup"
+                  :checked="settings.automaticPickup"
                   :disabled="scenarioReadOnly"
-                  @click="$emit('toggleAutomaticPickup')"
+                  @click="settingsCommands.toggleAutomaticPickup()"
+                  :label="t('timeline.header.automaticPickup')"
                 >
                   <TimelinePickupIcon hand-only class="header-more-tool-row__icon" />
-                  <span class="header-more-tool-row__label">{{
-                    t('timeline.header.automaticPickup')
-                  }}</span>
-                  <svg
-                    class="header-more-tool-row__check"
-                    viewBox="0 0 16 16"
-                    width="13"
-                    height="13"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline v-if="automaticPickup" points="3,8 6.5,11.5 13,4.5" />
-                  </svg>
-                </EaButton>
+                </TimelineToggleRow>
               </div>
               <div class="header-more-checklist">
-                <EaButton
-                  type="button"
-                  class="header-more-check-row header-more-tool-row"
+                <TimelineToggleRow
                   :title="
                     multiEnemyRequired
                       ? t('timeline.header.multiEnemyRequired')
                       : t('timeline.header.multiEnemy')
                   "
-                  :aria-pressed="multiEnemyEnabled"
+                  :checked="multiEnemyEnabled"
                   :disabled="scenarioReadOnly || multiEnemyRequired"
                   @click="$emit('toggleMultiEnemy')"
+                  :label="t('timeline.header.multiEnemy')"
                 >
                   <svg
                     class="header-more-tool-row__icon"
@@ -368,32 +254,15 @@ onBeforeUnmount(() => {
                     <circle cx="9" cy="7" r="3" />
                     <path d="M3 21v-3a6 6 0 0 1 12 0v3M17 4a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4v3" />
                   </svg>
-                  <span class="header-more-tool-row__label">{{
-                    t('timeline.header.multiEnemy')
-                  }}</span>
-                  <svg
-                    class="header-more-tool-row__check"
-                    viewBox="0 0 16 16"
-                    width="13"
-                    height="13"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline v-if="multiEnemyEnabled" points="3,8 6.5,11.5 13,4.5" />
-                  </svg>
-                </EaButton>
+                </TimelineToggleRow>
               </div>
               <div v-if="multiEnemyEnabled" class="header-more-checklist">
-                <EaButton
-                  type="button"
-                  class="header-more-check-row header-more-tool-row"
+                <TimelineToggleRow
                   :title="t('timeline.header.enemyAutomaticDeathHelp')"
-                  :aria-pressed="enemyAutomaticDeath"
+                  :checked="settings.enemyAutomaticDeath"
                   :disabled="scenarioReadOnly"
-                  @click="$emit('toggleEnemyAutomaticDeath')"
+                  @click="settingsCommands.toggleEnemyAutomaticDeath()"
+                  :label="t('timeline.header.enemyAutomaticDeath')"
                 >
                   <svg
                     class="header-more-tool-row__icon"
@@ -418,29 +287,13 @@ onBeforeUnmount(() => {
                       />
                     </g>
                   </svg>
-                  <span class="header-more-tool-row__label">{{
-                    t('timeline.header.enemyAutomaticDeath')
-                  }}</span>
-                  <svg
-                    class="header-more-tool-row__check"
-                    viewBox="0 0 16 16"
-                    width="13"
-                    height="13"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline v-if="enemyAutomaticDeath" points="3,8 6.5,11.5 13,4.5" />
-                  </svg>
-                </EaButton>
+                </TimelineToggleRow>
               </div>
               <ComboSkillPrioritySettings
-                :enabled="comboSkillPriorityEnabled"
+                :enabled="settings.comboSkillPriorityEnabled"
                 :operators="comboSkillPriorityOperators"
-                @toggle="$emit('toggleComboSkillPriority')"
-                @reorder="$emit('setComboSkillPriorityOrder', $event)"
+                @toggle="settingsCommands.toggleComboSkillPriority()"
+                @reorder="settingsCommands.setComboSkillPriorityOrder"
               />
               <div class="header-more-mode-row">
                 <span>{{ t('timeline.random.mode') }}</span>
@@ -453,15 +306,15 @@ onBeforeUnmount(() => {
                     v-for="mode in ['expected', 'sampled'] as const"
                     :key="mode"
                     type="button"
-                    @click="$emit('setRandomMode', mode)"
+                    @click="settingsCommands.setRandomMode(mode)"
                     :disabled="scenarioReadOnly"
-                    :pressed="randomMode === mode"
+                    :pressed="settings.random.mode === mode"
                   >
                     {{ t(`timeline.random.${mode}`) }}
                   </EaButton>
                 </div>
               </div>
-              <div v-if="randomMode === 'sampled'" class="header-more-pref-row">
+              <div v-if="settings.random.mode === 'sampled'" class="header-more-pref-row">
                 <span>{{ t('timeline.random.globalSeed') }}</span>
                 <EaNumberInput
                   class="header-more-number-input"
@@ -470,8 +323,8 @@ onBeforeUnmount(() => {
                   :step="1"
                   size="sm"
                   controls-position="right"
-                  :model-value="globalRandomSeed"
-                  @change="commitGlobalRandomSeed"
+                  :model-value="settings.random.globalSeed"
+                  @change="settingsCommands.setGlobalRandomSeed"
                   :disabled="scenarioReadOnly"
                 />
                 <EaButton
@@ -480,7 +333,7 @@ onBeforeUnmount(() => {
                   type="button"
                   :title="t('timeline.random.roll')"
                   :aria-label="t('timeline.random.roll')"
-                  @click="$emit('rollGlobalRandomSeed')"
+                  @click="settingsCommands.rollGlobalRandomSeed()"
                   :disabled="scenarioReadOnly"
                 >
                   <EaDiceIcon />
@@ -489,53 +342,8 @@ onBeforeUnmount(() => {
             </section>
           </div>
         </EaPopover>
-        <EaButton
-          variant="ghost"
-          size="sm"
-          icon-only
-          type="button"
-          class="toolbar-no-shrink"
-          :title="t('timeline.scenario.renameTooltip')"
-          :aria-label="t('timeline.scenario.renameTooltip')"
-          :disabled="scenarioReadOnly"
-          @click="beginRename"
-        >
-          <svg class="ts-rename-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"
-            />
-          </svg>
-        </EaButton>
-        <EaButton
-          variant="ghost"
-          size="sm"
-          icon-only
-          type="button"
-          class="toolbar-no-shrink"
-          :title="t('timeline.scenario.duplicateTooltip')"
-          :aria-label="t('timeline.scenario.duplicateTooltip')"
-          :disabled="projectReadOnly"
-          @click="$emit('duplicate')"
-        >
-          <EaCopyIcon />
-        </EaButton>
-
-        <EaButton
-          v-if="scenarios.length > 1"
-          variant="danger"
-          size="sm"
-          icon-only
-          type="button"
-          class="toolbar-no-shrink"
-          :title="t('timeline.scenario.deleteTooltip')"
-          :aria-label="t('timeline.scenario.deleteTooltip')"
-          :disabled="projectReadOnly || scenarioReadOnly"
-          @click="$emit('delete')"
-        >
-          <EaDeleteIcon />
-        </EaButton>
-
-        <div class="ts-title-wrapper" :title="scenarioName">
+        <TimelineScenarioButtons :menu="menu" @rename="beginRename" />
+        <div class="ts-title-wrapper" :title="menu.name">
           <span class="ts-deco-bracket">[</span>
           <EaInput
             v-if="renaming"
@@ -553,7 +361,7 @@ onBeforeUnmount(() => {
             class="ts-title-text"
             :class="{ 'is-editable': !scenarioReadOnly }"
             @dblclick="beginRename"
-            >{{ scenarioName }}</strong
+            >{{ menu.name }}</strong
           >
           <span class="ts-deco-bracket">]</span>
         </div>
@@ -565,22 +373,22 @@ onBeforeUnmount(() => {
         @scroll="updateScenarioTabsScrollMask"
       >
         <EaButton
-          v-for="(scenario, index) in scenarios"
+          v-for="(scenario, index) in menu.scenarios"
           :key="scenario.id"
           type="button"
           class="ts-tab-item"
           variant="ghost"
           size="sm"
-          :pressed="scenario.id === activeScenarioId"
+          :pressed="scenario.id === menu.activeId"
           :title="scenario.name"
           :aria-label="scenario.name"
-          :aria-current="scenario.id === activeScenarioId ? 'page' : undefined"
-          @click="$emit('select', scenario.id)"
+          :aria-current="scenario.id === menu.activeId ? 'page' : undefined"
+          @click="menu.select(scenario.id)"
         >
           {{ String(index + 1).padStart(2, '0') }}
         </EaButton>
         <EaButton
-          v-if="scenarios.length < maxScenarios"
+          v-if="menu.scenarios.length < MAX_PROJECT_SCENARIOS"
           size="sm"
           icon-only
           type="button"
@@ -588,7 +396,7 @@ onBeforeUnmount(() => {
           :title="t('timeline.scenario.addTooltip')"
           :aria-label="t('timeline.scenario.addTooltip')"
           :disabled="projectReadOnly"
-          @click="$emit('add')"
+          @click="menu.add()"
         >
           <EaPlusIcon />
         </EaButton>
@@ -629,40 +437,7 @@ onBeforeUnmount(() => {
         <div class="header-more-panel header-project-panel" data-keyboard-shortcut-scope="overlay">
           <section class="header-more-section">
             <div class="header-project-actions">
-              <EaButton
-                size="sm"
-                type="button"
-                class="header-more-action header-project-action"
-                :title="t('timeline.header.loadTooltip')"
-                :disabled="projectReadOnly"
-                @click="runProjectAction('open')"
-              >
-                <EaImportIcon :size="14" />
-                <span>{{ t('common.load') }}</span>
-              </EaButton>
-              <EaButton
-                size="sm"
-                type="button"
-                class="header-more-action header-project-action"
-                :title="t('timeline.header.receiveTooltip')"
-                :disabled="projectReadOnly"
-                @click="runProjectAction('receive')"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <polyline points="9 11 12 14 22 4" />
-                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-                </svg>
-                <span>{{ t('common.receive') }}</span>
-              </EaButton>
-              <EaButton
-                size="sm"
-                type="button"
-                class="header-more-action header-project-action header-project-action--wide"
-                @click="runProjectAction('export')"
-              >
-                <EaExportIcon :size="14" />
-                <span>{{ t('common.export') }}</span>
-              </EaButton>
+              <TimelineProjectFiles :menu="menu" @close="activeMenu = null" />
             </div>
           </section>
           <section class="header-more-section">
@@ -673,7 +448,10 @@ onBeforeUnmount(() => {
               class="header-more-action header-project-action"
               :title="t('timeline.header.resetTooltip')"
               :disabled="scenarioReadOnly"
-              @click="runProjectAction('reset')"
+              @click="
+                activeMenu = null;
+                menu.reset();
+              "
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <polyline points="3 6 5 6 21 6" />
@@ -782,28 +560,13 @@ onBeforeUnmount(() => {
                 {{ t('timeline.header.sectionViewLayers') }}
               </h4>
               <div class="header-more-checklist header-more-checklist--grid">
-                <EaButton
-                  v-for="layerId in viewLayerIds"
+                <TimelineToggleRow
+                  v-for="layerId in TIMELINE_VIEW_LAYER_IDS"
                   :key="layerId"
-                  type="button"
-                  class="header-more-check-row header-more-check-row--compact"
-                  :aria-pressed="viewLayers[layerId]"
+                  :checked="viewLayers[layerId]"
                   @click="$emit('toggleViewLayer', layerId)"
-                >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="12"
-                    height="12"
-                    fill="none"
-                    stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline v-if="viewLayers[layerId]" points="3,8 6.5,11.5 13,4.5" />
-                  </svg>
-                  <span>{{ t(`timeline.header.viewLayers.${layerId}`) }}</span>
-                </EaButton>
+                  :label="t(`timeline.header.viewLayers.${layerId}`)"
+                />
               </div>
             </section>
             <section class="timeline-display-section timeline-display-section--follow">
@@ -814,28 +577,14 @@ onBeforeUnmount(() => {
                 v-if="operatorEffects.length > 0"
                 class="header-more-checklist header-more-checklist--grid"
               >
-                <EaButton
+                <TimelineToggleRow
                   v-for="operator in operatorEffects"
                   :key="operator.trackIndex"
-                  type="button"
-                  class="header-more-check-row header-more-check-row--compact"
-                  :aria-pressed="operator.visible"
+                  :checked="operator.visible"
                   @click="$emit('toggleOperatorEffects', operator.trackIndex)"
-                >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="12"
-                    height="12"
-                    fill="none"
-                    :stroke="operator.color"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline v-if="operator.visible" points="3,8 6.5,11.5 13,4.5" />
-                  </svg>
-                  <span>{{ operator.name }}</span>
-                </EaButton>
+                  :color="operator.color"
+                  :label="operator.name"
+                />
               </div>
               <p v-else class="timeline-display-empty">
                 {{ t('timeline.header.hideEffectsEmpty') }}
@@ -935,7 +684,10 @@ onBeforeUnmount(() => {
               size="sm"
               type="button"
               class="header-more-action"
-              @click="runProjectAction('assetWorkspace')"
+              @click="
+                activeMenu = null;
+                emit('assetWorkspace');
+              "
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="m12 3 9 5v8l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v8" />
@@ -1214,16 +966,6 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
 }
 
-.ts-header-group .ea-button .ts-rename-icon {
-  fill: currentColor;
-  stroke: none;
-}
-
-.ts-header-group .ea-button .ea-copy-icon {
-  width: 16px;
-  height: 16px;
-}
-
 .ts-header-group .ts-settings-button.ea-button svg {
   width: 18px;
   height: 18px;
@@ -1331,11 +1073,11 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.header-project-action--wide {
+:deep(.header-project-action--wide) {
   grid-column: 1 / -1;
 }
 
-.header-more-action.ea-button {
+:deep(.header-more-action.ea-button) {
   width: auto;
   flex: 0 0 auto;
   justify-content: flex-start;
@@ -1348,7 +1090,7 @@ onBeforeUnmount(() => {
   backdrop-filter: none;
 }
 
-.header-project-action.ea-button {
+:deep(.header-project-action.ea-button) {
   width: 100%;
   min-width: 0;
 }

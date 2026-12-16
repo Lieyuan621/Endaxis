@@ -21,7 +21,6 @@ import type { ElementalInflictionEventPayload } from '../infliction/elementalInf
 import type {
   AbilityEntityPair,
   AbilityOriginPayload,
-  AbilityResponseEventName,
   BuffFinishReason,
   CombatSkillCastInfo,
   EnemyPartTransferInfo,
@@ -29,171 +28,6 @@ import type {
 } from '../state/foundationState';
 import type { AbilityEventFromMap } from './abilityEventDispatcher';
 import type { BuffFrameEndPayloadState } from '../state/environmentState';
-
-/** 已发布的强类型事件，或仅供兼容路由识别的手工语义标记；不是外部数据解析器。 */
-type AbilityEventCandidate = CombatAbilityEvent | { readonly kind: string; readonly event?: never };
-
-export type SpellBurstAbilityEvent = CombatAbilityEvent<'beforeOutputSpellBurst'> & {
-  readonly kind?: never;
-};
-export type CharacterInflictionAbilityEvent = CombatAbilityEvent<
-  | 'beforeTakeSpellInfliction'
-  | 'afterTakeSpellInfliction'
-  | 'beforeTakeSpellAbnormal'
-  | 'afterTakeSpellAbnormal'
-  | 'squadTakeSpellAbnormal'
-> & {
-  readonly kind?: never;
-};
-export function spellBurstAbilityEvent(
-  event: AbilityEventCandidate,
-): SpellBurstAbilityEvent | undefined {
-  if (!('event' in event) || event.event !== 'beforeOutputSpellBurst') return undefined;
-  return event;
-}
-/** 角色承术与敌人附着四阶段分开；允许原载荷未提供元素。 */
-export function characterInflictionAbilityEvent(
-  event: AbilityEventCandidate,
-): CharacterInflictionAbilityEvent | undefined {
-  if (
-    !('event' in event) ||
-    (event.event !== 'beforeTakeSpellInfliction' &&
-      event.event !== 'afterTakeSpellInfliction' &&
-      event.event !== 'beforeTakeSpellAbnormal' &&
-      event.event !== 'afterTakeSpellAbnormal' &&
-      event.event !== 'squadTakeSpellAbnormal')
-  )
-    return undefined;
-  return event;
-}
-
-export type SkillAbilityEvent = CombatAbilityEvent<
-  'beforeCastSkill' | 'afterSkillApplyCost' | 'skillEnd' | 'skillInterrupted'
-> & { readonly kind?: never };
-/** 当前施法身份和继承来源相互独立；保留原始挂载端口，不重建技能对象。 */
-export function skillAbilityEvent(event: AbilityEventCandidate): SkillAbilityEvent | undefined {
-  if (
-    !('event' in event) ||
-    (event.event !== 'beforeCastSkill' &&
-      event.event !== 'afterSkillApplyCost' &&
-      event.event !== 'skillEnd' &&
-      event.event !== 'skillInterrupted')
-  )
-    return undefined;
-  return event;
-}
-
-export type LifecycleAbilityEvent = CombatAbilityEvent<
-  | 'enterFight'
-  | 'enemyEnterFight'
-  | 'ownerSwitchToCenter'
-  | 'ownerSwitchToGuard'
-  | 'ownerHpZero'
-  | 'beforeSetHpDirectly'
-  | 'ownerDead'
-  | 'hpChanged'
-  | 'abilityEntitySpawned'
-  | 'abilityEntityFinished'
-  | 'abilityEntitySelfFinished'
-  | 'soulDisabled'
-> & { readonly kind?: never };
-/** 生命周期只识别原始发布身份，不合并事件或重建出生/结束时的实体关系。 */
-export function lifecycleAbilityEvent(
-  event: AbilityEventCandidate,
-): LifecycleAbilityEvent | undefined {
-  if (!('event' in event)) return undefined;
-  switch (event.event) {
-    case 'enterFight':
-    case 'enemyEnterFight':
-    case 'ownerSwitchToCenter':
-    case 'ownerSwitchToGuard':
-    case 'ownerHpZero':
-    case 'beforeSetHpDirectly':
-    case 'ownerDead':
-    case 'hpChanged':
-    case 'abilityEntitySpawned':
-    case 'abilityEntitySelfFinished':
-    case 'soulDisabled':
-    case 'abilityEntityFinished': {
-      return event;
-    }
-    default:
-      return undefined;
-  }
-}
-
-export type WeaknessAbilityEvent = CombatAbilityEvent<
-  'weaknessSet' | 'afterOutputWeaknessTriggered'
-> & { readonly kind?: never };
-export type CustomAbilityEvent = CombatAbilityEvent<'customAbilityEvent'> & {
-  readonly kind?: never;
-};
-/** 设置与触发是两个原生事件；此处仅识别，不互相转换。 */
-export function weaknessAbilityEvent(
-  event: AbilityEventCandidate,
-): WeaknessAbilityEvent | undefined {
-  if (
-    !('event' in event) ||
-    (event.event !== 'weaknessSet' && event.event !== 'afterOutputWeaknessTriggered')
-  )
-    return undefined;
-  return event;
-}
-/** 自定义事件的名称和参数保持原值，不推测名称语义。 */
-export function customAbilityEvent(event: AbilityEventCandidate): CustomAbilityEvent | undefined {
-  if (!('event' in event) || event.event !== 'customAbilityEvent') return undefined;
-  return event;
-}
-
-export type PoiseAbilityEvent = CombatAbilityEvent<'poiseZero' | 'poiseKnotBreak'> & {
-  readonly kind?: never;
-};
-export type ShieldAbilityEvent = CombatAbilityEvent<'afterAddedShield'> & { readonly kind?: never };
-/** 失衡事件保留发布端载荷，不压平来源、目标或施法信息。 */
-export function poiseAbilityEvent(event: AbilityEventCandidate): PoiseAbilityEvent | undefined {
-  if (!('event' in event) || (event.event !== 'poiseZero' && event.event !== 'poiseKnotBreak'))
-    return undefined;
-  return event;
-}
-/** 护盾新增量与当前值保持独立；识别事件不重新计算或复制它们。 */
-export function shieldAbilityEvent(event: AbilityEventCandidate): ShieldAbilityEvent | undefined {
-  if (!('event' in event) || event.event !== 'afterAddedShield') return undefined;
-  return event;
-}
-
-/**
- * 发布和消费共用的事件载荷。事件身份在外层，载荷不再另造 kind 或重命名字段。
- * 原生依据：combo-event-gates-and-pending、origin-skill-event-context、buff-ability-event-actions。
- * 对象由发布者持有；同步修改端口和嵌套对象仍是原始引用，不序列化/复制。
- */
-export type NativeKillEvent = CombatAbilityEvent<'afterKillEntity'> & { readonly kind?: never };
-
-/** 击杀沿用结算载荷与发布对象，不经 Buff 专用事件适配。 */
-export function killAbilityEvent(event: AbilityEventCandidate): NativeKillEvent | undefined {
-  return 'event' in event && event.event === 'afterKillEntity' ? event : undefined;
-}
-
-/** 附着四阶段使用生产者的完整载荷，保留 isExtra 与施法来源，不压平为第二套事件。 */
-export type InflictionAbilityEvent = CombatAbilityEvent<
-  | 'beforeOutputInfliction'
-  | 'beforeTakeInfliction'
-  | 'afterOutputInfliction'
-  | 'afterTakeInfliction'
-> & { readonly kind?: never };
-export function inflictionAbilityEvent(
-  event: AbilityEventCandidate,
-): InflictionAbilityEvent | undefined {
-  if (!('event' in event)) return undefined;
-  switch (event.event) {
-    case 'beforeOutputInfliction':
-    case 'beforeTakeInfliction':
-    case 'afterOutputInfliction':
-    case 'afterTakeInfliction':
-      return event;
-    default:
-      return undefined;
-  }
-}
 
 /** 仅返回事件实际携带的目标；无目标事件不得补造敌人或自身。 */
 export function abilityEventTargetId(event: CombatAbilityEvent): string | undefined {
@@ -326,11 +160,6 @@ export interface AbilitySpGainPayload {
   readonly amount: number;
 }
 
-export type SpGainAbilityEvent = CombatAbilityEvent<'skillSpGained'> & { readonly kind?: never };
-export function spGainAbilityEvent(event: AbilityEventCandidate): SpGainAbilityEvent | undefined {
-  return 'event' in event && event.event === 'skillSpGained' ? event : undefined;
-}
-
 /** Buff.Reset 收集阶段共享即将创建的实例黑板和修改记录。 */
 export interface CollectedBuffBlackboardPayload extends BuffAppliedEvent {
   readonly blackboard: ActionBlackboard;
@@ -423,86 +252,15 @@ export type CombatAbilityEvent<Event extends AbilityEvent = AbilityEvent> = Abil
   AbilityEventPayloadMap
 >;
 
-/** 内部强类型事件的来源读取；不解析任意对象，不回退动作宿主或外层事件。 */
+/**
+ * 仅读取当前响应的来源施法，独立于宿主或外层事件。载荷明确无来源时为 null，
+ * 未发布事件或未提供此字段时为 undefined。
+ */
 export function abilityEventSkillCastInfo(
-  event: CombatAbilityEvent,
+  event?: CombatAbilityEvent,
 ): CombatSkillCastInfo | null | undefined {
-  return 'skillCastInfo' in event.payload ? event.payload.skillCastInfo : undefined;
+  return event && 'skillCastInfo' in event.payload ? event.payload.skillCastInfo : undefined;
 }
-/** 保留统一事件与载荷的关联；kind 仅用于和手工语义标记进行类型判别。 */
-export type AbilityResponseEvent = CombatAbilityEvent<AbilityResponseEventName> & {
-  readonly kind?: never;
-};
-
-/** 施加阶段共享Buff身份，免疫前阶段另外携带独立的可取消上下文。 */
-export type BuffApplicationAbilityEvent = CombatAbilityEvent<
-  | 'beforeOutputBuffBeforeImmune'
-  | 'beforeAddedBuffBeforeImmune'
-  | 'beforeOutputBuff'
-  | 'beforeAddedBuff'
-  | 'addedBuff'
-  | 'outputBuff'
-> & { readonly kind?: never };
-
-export function buffApplicationEvent(
-  event: CombatAbilityEvent,
-): BuffApplicationAbilityEvent | undefined {
-  switch (event.event) {
-    case 'beforeOutputBuffBeforeImmune':
-    case 'beforeAddedBuffBeforeImmune':
-    case 'beforeOutputBuff':
-    case 'beforeAddedBuff':
-    case 'addedBuff':
-    case 'outputBuff':
-      return event;
-    default:
-      return undefined;
-  }
-}
-
-/** Buff 通知共用身份与数据读取；结束与消耗的不同字段仍由事件名判别。 */
-export type BuffAbilityEvent =
-  | BuffApplicationAbilityEvent
-  | CombatAbilityEvent<'collectAddedBuffBlackboard' | 'collectOutputBuffBlackboard'>
-  | (CombatAbilityEvent<
-      | 'finishedBuff'
-      | 'buffEndsEarly'
-      | 'buffConsumed'
-      | 'buffAbsorbed'
-      | 'buffEnhanceChanged'
-      | 'buffAbsorbedFrameEnd'
-      | 'buffConsumedFrameEnd'
-    > & {
-      readonly kind?: never;
-    });
-
-export function buffAbilityEvent(event: CombatAbilityEvent): BuffAbilityEvent | undefined {
-  switch (event.event) {
-    case 'collectAddedBuffBlackboard':
-    case 'collectOutputBuffBlackboard':
-    case 'finishedBuff':
-    case 'buffEndsEarly':
-    case 'buffConsumed':
-    case 'buffAbsorbed':
-    case 'buffAbsorbedFrameEnd':
-    case 'buffConsumedFrameEnd':
-    case 'buffEnhanceChanged':
-      return event;
-    default:
-      return buffApplicationEvent(event);
-  }
-}
-
-/** 两侧成功治疗通知共享载荷结构，但发布者与事件身份保持独立。 */
-export type HealAbilityEvent = CombatAbilityEvent<'outputHeal' | 'receiveHeal'> & {
-  readonly kind?: never;
-};
-export function healAbilityEvent(event: AbilityEventCandidate): HealAbilityEvent | undefined {
-  return 'event' in event && (event.event === 'outputHeal' || event.event === 'receiveHeal')
-    ? event
-    : undefined;
-}
-
 /** 伤害动作与单元的原生准备通知；不提供伤害值修改接口。 */
 export interface BeforeDamageActionPayload {
   readonly sourceId: string;
@@ -520,34 +278,6 @@ export interface BeforeCalculateDamagePayload {
   readonly damageType: DamageType;
 }
 
-/** 准备阶段只读元数据与结算结果按事件类型区分。 */
-export type DamageAbilityEvent = CombatAbilityEvent<
-  | 'beforeDamageAction'
-  | 'beforeCalculateDamage'
-  | 'beforeOutputDamage'
-  | 'beforeTakeDamage'
-  | 'takeDamage'
-  | 'takeCriticalDamage'
-  | 'outputDamage'
-  | 'outputCriticalDamage'
-> & { readonly kind?: never };
-export function damageAbilityEvent(event: AbilityEventCandidate): DamageAbilityEvent | undefined {
-  if (!('event' in event)) return undefined;
-  switch (event.event) {
-    case 'beforeDamageAction':
-    case 'beforeCalculateDamage':
-    case 'beforeOutputDamage':
-    case 'beforeTakeDamage':
-    case 'takeDamage':
-    case 'takeCriticalDamage':
-    case 'outputDamage':
-    case 'outputCriticalDamage':
-      return event;
-    default:
-      return undefined;
-  }
-}
-
 /** 极限闪避标记声明的可闪避受击：只通知监听器，不写入生命或伤害结果。 */
 export interface ExternalOperatorHitPayload {
   readonly external: true;
@@ -559,48 +289,102 @@ export interface ExternalOperatorHitPayload {
   readonly skillCastInfo?: never;
 }
 
-/** 通用物理异常与控制组件专属通知保留不同载荷，不混成同一种“击倒”。 */
-export type PhysicalAbilityEvent = CombatAbilityEvent<
-  | 'beforeTakePhysicalInfliction'
-  | 'beforeOutputPhysicalInfliction'
-  | 'afterTakePhysicalInfliction'
-  | 'afterOutputPhysicalInfliction'
-> & { readonly kind?: never };
-export type KnockDownAbilityEvent = CombatAbilityEvent<
-  'beforeOutputKnockDown' | 'afterOutputKnockDown'
-> & { readonly kind?: never };
-export function physicalAbilityEvent(
-  event: AbilityEventCandidate,
-): PhysicalAbilityEvent | undefined {
-  if (!('event' in event)) return undefined;
-  switch (event.event) {
-    case 'beforeTakePhysicalInfliction':
-    case 'beforeOutputPhysicalInfliction':
-    case 'afterTakePhysicalInfliction':
-    case 'afterOutputPhysicalInfliction':
-      return event;
-    default:
-      return undefined;
+/**
+ * 发布者保留载荷及其可写端口。条件与动作只按事件名收窄类型，读取同一个发布对象。
+ * 手工标记只有 kind，不参与事件匹配。此处只接收内部已校验的数据。
+ */
+type AbilityEventCandidate = CombatAbilityEvent | { readonly kind: string; readonly event?: never };
+
+function readAbilityEvent<Name extends AbilityEvent>(...names: Name[]) {
+  const accepted: readonly AbilityEvent[] = names;
+  function matches(value?: AbilityEventCandidate): value is CombatAbilityEvent<Name> {
+    return value?.event !== undefined && accepted.includes(value.event);
   }
-}
-export function knockDownAbilityEvent(
-  event: AbilityEventCandidate,
-): KnockDownAbilityEvent | undefined {
-  if (
-    !('event' in event) ||
-    (event.event !== 'beforeOutputKnockDown' && event.event !== 'afterOutputKnockDown')
-  )
-    return undefined;
-  return event;
+  return (value?: AbilityEventCandidate) => (matches(value) ? value : undefined);
 }
 
-/** 正向增强尝试固定+1（包括满层），结束/减层为负数；不是当前总层数或统一的实际层差。 */
-export type BuffEnhanceAbilityEvent = CombatAbilityEvent<'buffEnhanceChanged'> & {
-  readonly kind?: never;
-};
-export function buffEnhanceAbilityEvent(
-  event: AbilityEventCandidate,
-): BuffEnhanceAbilityEvent | undefined {
-  if (!('event' in event) || event.event !== 'buffEnhanceChanged') return undefined;
-  return event;
-}
+export const skillAbilityEvent = readAbilityEvent(
+  'beforeCastSkill',
+  'afterSkillApplyCost',
+  'skillEnd',
+  'skillInterrupted',
+);
+export const lifecycleAbilityEvent = readAbilityEvent(
+  'enterFight',
+  'enemyEnterFight',
+  'ownerSwitchToCenter',
+  'ownerSwitchToGuard',
+  'ownerHpZero',
+  'beforeSetHpDirectly',
+  'ownerDead',
+  'hpChanged',
+  'abilityEntitySpawned',
+  'abilityEntityFinished',
+  'abilityEntitySelfFinished',
+  'soulDisabled',
+);
+
+export const damageAbilityEvent = readAbilityEvent(
+  'beforeDamageAction',
+  'beforeCalculateDamage',
+  'beforeOutputDamage',
+  'beforeTakeDamage',
+  'takeDamage',
+  'takeCriticalDamage',
+  'outputDamage',
+  'outputCriticalDamage',
+);
+const healEvents = ['outputHeal', 'receiveHeal'] as const;
+export type HealAbilityEvent = CombatAbilityEvent<(typeof healEvents)[number]>;
+export const healAbilityEvent = readAbilityEvent(...healEvents);
+export const shieldAbilityEvent = readAbilityEvent('afterAddedShield');
+export const killAbilityEvent = readAbilityEvent('afterKillEntity');
+export const customAbilityEvent = readAbilityEvent('customAbilityEvent');
+export const weaknessAbilityEvent = readAbilityEvent('weaknessSet', 'afterOutputWeaknessTriggered');
+export const poiseAbilityEvent = readAbilityEvent('poiseZero', 'poiseKnotBreak');
+export const spGainAbilityEvent = readAbilityEvent('skillSpGained');
+
+// 角色承术允许缺少元素，与敌人附着、物理异常、独立击倒通知分开读取。
+export const characterInflictionAbilityEvent = readAbilityEvent(
+  'beforeTakeSpellInfliction',
+  'afterTakeSpellInfliction',
+  'beforeTakeSpellAbnormal',
+  'afterTakeSpellAbnormal',
+  'squadTakeSpellAbnormal',
+);
+export const inflictionAbilityEvent = readAbilityEvent(
+  'beforeOutputInfliction',
+  'beforeTakeInfliction',
+  'afterOutputInfliction',
+  'afterTakeInfliction',
+);
+export const spellBurstAbilityEvent = readAbilityEvent('beforeOutputSpellBurst');
+export const physicalAbilityEvent = readAbilityEvent(
+  'beforeTakePhysicalInfliction',
+  'beforeOutputPhysicalInfliction',
+  'afterTakePhysicalInfliction',
+  'afterOutputPhysicalInfliction',
+);
+export const knockDownAbilityEvent = readAbilityEvent(
+  'beforeOutputKnockDown',
+  'afterOutputKnockDown',
+);
+
+export const buffAbilityEvent = readAbilityEvent(
+  'beforeOutputBuffBeforeImmune',
+  'beforeAddedBuffBeforeImmune',
+  'beforeOutputBuff',
+  'beforeAddedBuff',
+  'addedBuff',
+  'outputBuff',
+  'collectAddedBuffBlackboard',
+  'collectOutputBuffBlackboard',
+  'finishedBuff',
+  'buffEndsEarly',
+  'buffConsumed',
+  'buffAbsorbed',
+  'buffEnhanceChanged',
+  'buffAbsorbedFrameEnd',
+  'buffConsumedFrameEnd',
+);
+export const buffEnhanceAbilityEvent = readAbilityEvent('buffEnhanceChanged');

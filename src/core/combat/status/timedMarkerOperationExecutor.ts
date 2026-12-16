@@ -2,10 +2,8 @@ import type { OperationStepData } from '../state/actionState';
 import { requireOperationState } from '../actions/operationStepData';
 import type { ConditionFor } from '../actions/combatOperationDispatch';
 import type { OperationFor } from '../../compiler/combatProgram';
-import type { CompiledTargetQuery, CompiledStringInput } from '../../compiler/compiledGraphData';
-import { stringInputExpression } from '../../compiler/compiledGraphData';
 
-import type { CombatOperationContext } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 /**
  * 执行定时标记的创建、条件查询与动作结束清理。
  * 目标到实体容器的映射由装配层提供；动态时长只读取当前技能实例黑板。
@@ -13,19 +11,15 @@ import type { CombatOperationContext } from '../skills/skillRuntime';
 import {
   firstRuntimeEntityTarget,
   runtimeTargetEntityId,
-  type RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
 
 import type { GlobalCooldowns } from '../skills/globalCooldowns';
-import { resolveActionValueOperand } from '../actions/actionBlackboard';
+import { resolveActionValueOperand, resolveActionStringOperand } from '../actions/actionBlackboard';
 import type { TimedMarkerClock, TimedMarkerContainer } from './timedMarkers';
 
 export interface TimedMarkerOperationDependencies {
   readonly resolveEventTarget: (targetId: string) => TimedMarkerContainer;
-  readonly queryTargets: (
-    query: CompiledTargetQuery,
-    context: CombatOperationContext,
-  ) => readonly RuntimeTargetRef[];
+  readonly queryTargets: QueryCombatTargets;
   readonly globalScaledClock: TimedMarkerClock;
   readonly globalCooldowns?: GlobalCooldowns;
 }
@@ -76,7 +70,11 @@ export class TimedMarkerOperationExecutor {
       if (ownerId === undefined) continue;
       const target = this.#resolveOwner(ownerId);
       // 原生逐个有效目标读取 ID 和时长，不能提升到目标查询或遍历之前。
-      const markerId = resolveMarkerId(step.parameters.markerId, context);
+      const markerId = resolveActionStringOperand(
+        step.parameters.markerId,
+        context?.blackboard,
+        'marker id',
+      );
       const duration = resolveActionValueOperand(
         step.parameters.durationSeconds,
         context.blackboard,
@@ -132,24 +130,13 @@ export class TimedMarkerOperationExecutor {
     );
     const id = target === undefined ? undefined : runtimeTargetEntityId(target);
     if (id === undefined) return false;
-    const exists = this.#resolveOwner(id).has(resolveMarkerId(condition.markerId, context));
+    const exists = this.#resolveOwner(id).has(
+      resolveActionStringOperand(condition.markerId, context?.blackboard, 'marker id'),
+    );
     return condition.returnTrueIfNotExists ? !exists : exists;
   }
 
   #resolveOwner(ownerId: string): TimedMarkerContainer {
     return this.dependencies.resolveEventTarget(ownerId);
   }
-}
-
-function resolveMarkerId(
-  operand: CompiledStringInput,
-  context: CombatOperationContext | undefined,
-): string {
-  const expression = stringInputExpression(operand);
-  if (typeof expression === 'string') return expression;
-  const value = context?.blackboard.getString(expression.blackboardKey);
-  if (value === undefined || value.length === 0) {
-    throw new Error(`marker id blackboard '${expression.blackboardKey}' is missing`);
-  }
-  return value;
 }

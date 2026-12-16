@@ -1,5 +1,8 @@
 import type { CompiledAbilityEntityChildSkillProgram } from '../../compiler/combatProgram';
-import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
+import {
+  logicalAbilityEntityRuntimeId,
+  type RuntimeTargetRef,
+} from '../../game-data/logicalAbilityEntity';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import type { BuffApplicationHandle } from '../buffs/buffOperationExecutor';
 import type { AbilitySkillPayload } from '../events/combatAbilityEvent';
@@ -129,31 +132,23 @@ export function createCallbackSkillHostFactory(dependencies: {
     const target = context.actionOwnerAbilityEntity;
     const source = context.skillCastInfo;
     if (target === undefined) throw new Error('entity skill requires its entity identity');
+    const { castResource, ...actions } = program;
     if (
-      program.castResource.cost.availabilityThreshold !== 0 ||
-      program.castResource.cost.value !== 0 ||
-      program.castResource.maxChargeTime !== 1
+      castResource.cost.availabilityThreshold !== 0 ||
+      castResource.cost.value !== 0 ||
+      castResource.maxChargeTime !== 1
     )
       throw new Error('entity skill requires unsupported costs or multiple charges');
-    const ownerId = `ability-entity:${target.instanceId}`;
+    const ownerId = logicalAbilityEntityRuntimeId(target.instanceId);
     const skill = new SkillRuntime(
       {
+        ...actions,
         operatorId: dependencies.definitionOperatorId,
-        skillId: program.skillId,
-        ...(program.skillLevel === undefined ? {} : { skillLevel: program.skillLevel }),
-        nativeSkillType: program.nativeSkillType,
-        ...(program.normalSkillSubType === undefined
-          ? {}
-          : { normalSkillSubType: program.normalSkillSubType }),
-        naturalDurationFrames: program.naturalDurationFrames,
-        skillTags: program.skillTags,
-        initialBlackboard: program.initialBlackboard,
-        timelineActions: program.timelineActions,
-        costFrame: program.castResource.costFrame,
-        ...(program.castResource.cooldownSeconds > 0
-          ? { cooldownFrames: program.castResource.cooldownSeconds * COMBAT_FRAMES_PER_SECOND }
+        costFrame: castResource.costFrame,
+        ...(castResource.cooldownSeconds > 0
+          ? { cooldownFrames: castResource.cooldownSeconds * COMBAT_FRAMES_PER_SECOND }
           : {}),
-        costs: [program.castResource.cost],
+        costs: [castResource.cost],
       },
       {
         clock: dependencies.clock,

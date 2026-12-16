@@ -39,6 +39,16 @@ function dependencyOrder(edges: ReadonlyMap<string, readonly string[]>, cycle: s
   return done;
 }
 
+export function isActionGraphReference(value: object): value is ActionGraphReference {
+  return (
+    '$sequence' in value &&
+    Object.hasOwn(value, '$sequence') &&
+    Object.keys(value).length === 1 &&
+    (value.$sequence === null ||
+      (typeof value.$sequence === 'string' && value.$sequence.length > 0))
+  );
+}
+
 type GraphOwner = { readonly actionGraph?: ActionGraphDefinition | ActionGraphResourceDefinition };
 type GraphScope = { readonly path: string; readonly parameters?: ReadonlySet<string> };
 // 只在一次校验内复用结果。共享同一张图的不同宿主各自声明入口，不能按图跳过宿主。
@@ -261,15 +271,9 @@ function validateOwner(owner: GraphOwner, path: string, owners: OwnerStates): vo
     if (seen.has(value)) continue;
     seen.add(value);
     if (Object.hasOwn(value, '$sequence')) {
-      const reference = value as Record<string, unknown>;
-      if (
-        Object.keys(reference).length !== 1 ||
-        (reference.$sequence !== null &&
-          (typeof reference.$sequence !== 'string' || reference.$sequence.length === 0))
-      ) {
+      if (!isActionGraphReference(value))
         throw new Error(`${path}${current.path}: invalid action graph reference`);
-      }
-      entries.push({ $sequence: reference.$sequence as string | null });
+      entries.push(value);
       entryPaths.push(current.path);
       continue;
     }

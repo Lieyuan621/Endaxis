@@ -19,7 +19,7 @@ import gloves from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_
 import accessory from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_suit_atb01_edc_01.generated';
 import weapon from '../../src/data/equipment/generated-weapons/funnel/wpn_funnel_0001.generated';
 import { tangtang } from '../../src/data/operators/tangtang.generated';
-import { setTrackOperator } from '../../src/ui/timeline/interaction/timelineDocumentCommands';
+import { setTrackOperator } from '../../src/application/editor/trackCommands';
 
 function equippedPerlicaProject() {
   const project = perlicaProject();
@@ -100,12 +100,10 @@ test('暴击方框保留标签并同步三态的原生勾选状态', async ({ pa
 test('干员资料与天赋并排、技能独占一行且窄屏不溢出', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 878 });
   const project = createEmptyProject({ createdWith: 'build-layout-test' });
-  project.scenarios[0] = setTrackOperator(
-    project.scenarios[0]!,
-    0,
-    createDefaultOperatorInstance(tangtang),
-    'track:0',
-  );
+  project.scenarios[0] = setTrackOperator(project.scenarios[0]!, 0, {
+    operator: createDefaultOperatorInstance(tangtang),
+    id: 'track:0',
+  });
   await openProject(page, project);
   await page.locator('.track-header .loadout-adjust-button').first().click();
   const buildDialog = page.locator('.loadout-build-dialog');
@@ -170,12 +168,10 @@ test('状态调整窗口在常见桌面高度下容纳四件装备与套装说�
 
 test('轨道上的状态按钮打开对应干员', async ({ page }) => {
   const project = perlicaProject();
-  project.scenarios[0] = setTrackOperator(
-    project.scenarios[0]!,
-    1,
-    createDefaultOperatorInstance(tangtang),
-    'tangtang-track',
-  );
+  project.scenarios[0] = setTrackOperator(project.scenarios[0]!, 1, {
+    operator: createDefaultOperatorInstance(tangtang),
+    id: 'tangtang-track',
+  });
   await openProject(page, project);
   const header = page.locator('.track-header').first();
   await expect(header.locator('.initial-gauge-button')).toHaveText(/0\/\d+/);
@@ -207,12 +203,28 @@ test('轨道上的状态按钮打开对应干员', async ({ page }) => {
   await expect(page.locator('.loadout-build-dialog .el-dialog__title')).toContainText('汤汤');
 });
 
-test.describe('移动端原有养成入口', () => {
+test.describe('移动端操作', () => {
   test.use({
     userAgent:
       'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
     hasTouch: true,
     viewport: { width: 740, height: 900 },
+  });
+
+  test('取消重命名后，下次打开时仍选中已保存的方案名', async ({ page }) => {
+    const project = perlicaProject();
+    await openProject(page, project);
+    const rename = page.getByRole('button', { name: '重命名当前方案' });
+    const input = page.locator('input.mobile-rename');
+    await rename.click();
+    await input.fill('未提交的名字');
+    await input.press('Escape');
+    await rename.click();
+    await expect(input).toHaveValue(project.scenarios[0]!.name);
+    await expect(input).toBeFocused();
+    await input.fill('新方案');
+    await input.press('Enter');
+    await expect(page.locator('.mobile-scenario-select')).toContainText('新方案');
   });
 
   test('干员状态按钮仍能打开独立编辑窗口', async ({ page }) => {
@@ -225,6 +237,24 @@ test.describe('移动端原有养成入口', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('.armory-dialog')).not.toBeVisible();
   });
+});
+
+test('完整覆盖时，即使方案 ID 相同也不沿用上一个项目的滚动位置', async ({ page }) => {
+  const project = perlicaProject();
+  await openProject(page, project);
+  const timeline = page.locator('.timeline-scroll');
+  await timeline.evaluate(el => (el.scrollLeft = 430));
+  expect(await timeline.evaluate(el => el.scrollLeft)).toBeGreaterThan(300);
+  project.scenarios[0]!.name = '来自文件的方案';
+  await page.locator('input.project-file-input').setInputFiles({
+    name: 'other.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(project)),
+  });
+  await page.getByRole('radio', { name: '完整覆盖' }).click();
+  await page.getByRole('button', { name: '确认完整覆盖' }).click();
+  await expect(page.locator('.ts-title-wrapper')).toHaveAttribute('title', '来自文件的方案');
+  await expect(timeline).toHaveJSProperty('scrollLeft', 0, { timeout: 1100 });
 });
 
 test('桌面项目菜单集中加载、接收、导出与重置，并与显示菜单互斥', async ({ page }) => {
@@ -367,6 +397,30 @@ test('准备时长为零或极短时，时轴原点没有遮挡控件', async ({
   expect(width).toBeGreaterThan(50);
 });
 
+test('已有连线的点击区不遮挡同一端口的下一次拖动', async ({ page }) => {
+  const project = perlicaProject('basicAttack');
+  const scenario = project.scenarios[0]!;
+  const [source, first, second] = scenario.tracks[0]!.skillCasts;
+  scenario.connections.push({
+    id: 'existing',
+    consumption: false,
+    from: { kind: 'skillCast', skillCastId: source!.id, port: 'bottom' },
+    to: { kind: 'skillCast', skillCastId: first!.id, port: 'bottom' },
+  });
+  await openProject(page, project);
+  const lines = page.locator('.connection-hit-area');
+  await expect(lines).toHaveCount(1);
+  await page.keyboard.press('Alt+L');
+  const cast = (id: string) => page.locator(`[data-timeline-action-id="${id}"]`);
+  await cast(source!.id).hover();
+  await cast(source!.id).locator('.connection-port--bottom').hover();
+  await page.mouse.down();
+  const target = await box(cast(second!.id));
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect(lines).toHaveCount(2);
+});
+
 test('拖入连续组后确认插入，并能撤销加入操作', async ({ page }) => {
   await openPerlica(page, perlicaProject('basicAttack', 135));
   const first = await box(page.locator('.timeline-action-block').nth(0));
@@ -399,7 +453,11 @@ test('技能库整组和单段放置、取消及横向滚动', async ({ page, br
   await expect(page.locator('#custom-drag-ghost')).toHaveCount(0);
   await expect(page.locator('.timeline-action-block')).toHaveCount(4);
 
-  await startPlacement(page, page.locator('.attack-segment-chip[aria-disabled="false"]').first());
+  const firstAttack = page
+    .locator('.attack-segment-row')
+    .first()
+    .getByRole('button', { name: /^A1\b/, disabled: false });
+  await startPlacement(page, firstAttack);
   const lane = await box(page.locator('.track-lane').first());
   await page.mouse.move(lane.x + 400, lane.y + 25, { steps: 3 });
   await page.mouse.up();
@@ -451,6 +509,17 @@ for (const [menuName, cancel] of [
   });
 }
 
+test('删除锁定技能只提示位置已锁定', async ({ page }) => {
+  await openProject(page, perlicaProject('battleSkill', 60));
+  const block = page.locator('.timeline-action-block').first();
+  await block.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '锁定位置' }).click();
+  await page.keyboard.press('Delete');
+  await expect(page.getByText('该动作已锁定位置', { exact: true })).toBeVisible();
+  await expect(page.getByText('已删除', { exact: true })).toHaveCount(0);
+  await expect(block).toBeVisible();
+});
+
 test('普通方案单个技能块与轨道空白处共用标记菜单，已有标记只显示选区操作', async ({ page }) => {
   await openProject(page, perlicaProject('battleSkill', 60));
   const lane = page.locator('.track-lane').first();
@@ -472,4 +541,29 @@ test('普通方案单个技能块与轨道空白处共用标记菜单，已有�
   await expect(group).toHaveCount(0);
   await page.getByRole('menuitem', { name: /删除/ }).click();
   await expect(marker).toHaveCount(0);
+});
+
+test('短窗口右侧的轨道菜单允许滚动并向左展开切换干员选项', async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 400 });
+  await openProject(page, perlicaProject('battleSkill', 60));
+  const lane = page.locator('.track-lane').first();
+  const bounds = await box(lane);
+  const viewport = await box(page.locator('.timeline-scroll'));
+  await page.mouse.click(viewport.x + viewport.width - 12, bounds.y + 12, { button: 'right' });
+  const menu = page.locator('.marker-context-menu');
+  const trigger = menu.locator('.has-submenu');
+  await trigger.hover();
+  const submenu = trigger.locator('.submenu-list');
+  await expect(submenu).toBeVisible();
+  const child = await box(submenu);
+  const parent = await box(menu);
+  expect(child.x).toBeGreaterThanOrEqual(0);
+  expect(child.x).toBeLessThan(parent.x);
+  expect(parent.y + parent.height).toBeLessThanOrEqual(400);
+  await submenu.getByRole('menuitem').first().hover();
+  const last = menu.getByRole('menuitem').last();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 });

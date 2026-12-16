@@ -1,16 +1,13 @@
 import type { EnemyStageDefinition } from '../../../packages/game-data-contract/src/enemies';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
-import {
-  captureScenarioSimulationGameData,
-  restoreScenarioSimulationGameData,
-} from '../simulation/scenarioSimulationGameData';
+import { ScenarioGameDataSelection } from '../simulation/scenarioSimulationGameData';
 import { generatedEnemyStages } from '../../data/enemies/generated/stages.generated';
 import { enemyBirthOptions } from '../../core/project/enemyBirthEffects';
 import { compileScenarioEnemy } from '../../core/compiler/compileScenarioEnemy';
 import type { EnemyDefinition } from '../../core/game-data/enemyDefinition';
 import { resolveEnemyBirthValues } from '../../core/project/enemyBirthEffects';
 import { validateEnemy } from '../../core/project/scenarioValidation';
-import type { ValidationIssue } from '../../core/project/validationHelpers';
+import type { ValidationIssue } from '../../core/validationFields';
 import { getEnemyHpAtLevel } from '../../core/game-data/enemyDefinition';
 import { expect, it } from 'vitest';
 import { generatedEnemyDefinitions as generated } from '../../data/enemies/generated/index.generated';
@@ -215,10 +212,10 @@ it('同一敌人的出生配置按关卡隔离，Worker 不串用相同局部 ID
     enemies: [definition],
     enemyStages: stages,
   });
-  const packet = captureScenarioSimulationGameData(scenario, repository);
+  const packet = new ScenarioGameDataSelection(scenario).capture(repository);
   expect(packet.enemies).toHaveLength(1);
   expect(packet.enemyStages).toHaveLength(2);
-  const restored = restoreScenarioSimulationGameData(structuredClone(packet));
+  const restored = createGameDataRepository(structuredClone(packet));
   expect(
     scenario.level.enemies.map(({ enemy }) => compileScenarioEnemy(enemy, restored).health),
   ).toEqual([200, 400]);

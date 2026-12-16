@@ -667,8 +667,6 @@
       "dps": "DPS",
       "noData": "No damage data available. Add actions to the timeline first.",
       "contributionByOperator": "Contribution by Operator",
-      "damage": "Damage",
-      "buff": "Buff",
       "warning": "Damage analysis is for team optimization only. Please do not use it to attack others.",
       "unattributedDamage": "Unattributed damage {value}: the receipt has no skill-block or track source.",
       "faqTitle": "FAQ",
@@ -699,6 +697,7 @@
       "hudSectionTitle": "In-Game Prompts for the Current Scenario",
       "exportHud": "Export HUD Package",
       "exportHudDescription": "Package actions, simulated resources, and icons for playback or practice in Endaxis HUD",
+      "imageChanged": "The scenario changed. Export the image again.",
       "hudChanged": "The scenario changed. Export the HUD package again.",
       "hudSimulationFailed": "Could not obtain a complete simulation of the current scenario",
       "hudSizeLimit": "The HUD package exceeds the size limit. Shorten the simulation or remove some actions.",
@@ -2271,12 +2270,6 @@
       "outcome": "Outcome",
       "reaction": "Reaction",
       "level": "Level"
-    },
-    "simGuide": {
-      "enemyHp": "Enemy HP",
-      "poise": "Poise",
-      "poiseRecovering": "Broken",
-      "poiseBrokenEndWindow": "Break ending"
     }
   },
   "timelineGrid": {

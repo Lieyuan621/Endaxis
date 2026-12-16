@@ -8,34 +8,19 @@ const arcanePartColor = (part: 1 | 2) => {
 };
 </script>
 <template>
-  <span class="passive-ui-skin">
-    <template v-if="value > 0">
-      <span class="arcane-frame" />
-      <span
-        class="arcane-energy arcane-energy--part-1"
-        :style="{ backgroundColor: arcanePartColor(1) }"
-      />
-      <span
-        class="arcane-energy arcane-energy--part-2"
-        :style="{ backgroundColor: arcanePartColor(2) }"
-      />
-    </template>
-  </span>
+  <template v-if="value > 0">
+    <span class="arcane-frame" />
+    <span
+      class="arcane-energy arcane-energy--part-1"
+      :style="{ backgroundColor: arcanePartColor(1) }"
+    />
+    <span
+      class="arcane-energy arcane-energy--part-2"
+      :style="{ backgroundColor: arcanePartColor(2) }"
+    />
+  </template>
 </template>
 <style scoped>
-.passive-ui-skin {
-  display: contents;
-}
-img {
-  position: absolute;
-  display: block;
-}
-.native-fill {
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-}
 .arcane-energy {
   position: absolute;
   display: block;

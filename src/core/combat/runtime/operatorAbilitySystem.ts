@@ -1,43 +1,30 @@
 /** 组装干员能力系统。每个技能按定义顺序推进一次共享冷却，再推进已激活的施放。 */
-import type { CombatOperatorProgram } from './combatRuntimeAssembly';
-import {
-  AbilitySystemRuntime,
-  type AbilitySystemRuntimeOptions,
-} from '../abilities/abilitySystemRuntime';
+import type { CombatRuntimeOperator } from './combatRuntimeEnvironment';
+import { AbilitySystemRuntime, type AbilitySystemHooks } from '../abilities/abilitySystemRuntime';
 import type { AbilitySystemState } from '../state/abilityState';
-import type { SkillCooldownBinding } from './operatorSkillCooldowns';
+import type { OperatorHost } from './operatorHost';
 import type { SkillRuntime } from '../skills/skillRuntime';
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
 
-export interface OperatorAbilitySystemOptions {
-  readonly operator: CombatOperatorProgram;
+interface OperatorAbilitySystemOptions {
+  readonly operator: CombatRuntimeOperator & Pick<OperatorHost, 'cooldowns'>;
   readonly state?: AbilitySystemState;
   readonly skills: readonly SkillRuntime[];
-  readonly cooldowns: ReadonlyMap<string, SkillCooldownBinding>;
-  readonly runtime: Omit<
-    AbilitySystemRuntimeOptions,
-    | 'skills'
-    | 'skillDefinitions'
-    | 'skillTickPlan'
-    | 'skillSlotGroups'
-    | 'playerActionRoutes'
-    | 'playerActionModes'
-    | 'buffRuntime'
-    | 'actionRuntime'
-  >;
+  readonly runtime: AbilitySystemHooks;
   readonly onCooldownReady?: (skillId: string) => void;
 }
 
 export function bindOperatorAbilitySystem(
   options: OperatorAbilitySystemOptions,
 ): AbilitySystemRuntime {
+  const { operator } = options;
   return new AbilitySystemRuntime(
     {
       ...options.runtime,
-      buffRuntime: options.operator.buffRuntime,
+      buffRuntime: operator.buffRuntime,
       skills: options.skills,
-      skillDefinitions: Array.from(options.cooldowns.values(), binding => binding.program),
-      skillTickPlan: Array.from(options.cooldowns, ([skillId, binding]) => {
+      skillDefinitions: Array.from(operator.cooldowns.values(), binding => binding.program),
+      skillTickPlan: Array.from(operator.cooldowns, ([skillId, binding]) => {
         if (binding.cooldown.runtimeState.timer === undefined) return { skillId };
         return {
           skillId,
@@ -45,13 +32,12 @@ export function bindOperatorAbilitySystem(
             if (binding.cooldown.ready) return;
             const recoveryScalar =
               binding.program.skillType === 'comboSkill'
-                ? (options.operator.buffRuntime?.getAttributeValue?.(
-                    'ComboSkillCooldownRecoveryScalar',
-                  ) ?? 1)
+                ? (operator.buffRuntime?.getAttributeValue?.('ComboSkillCooldownRecoveryScalar') ??
+                  1)
                 : 1;
             if (!Number.isFinite(recoveryScalar) || recoveryScalar < 0) {
               throw new RangeError(
-                `combo skill cooldown recovery scalar of '${options.operator.operatorId}' must be non-negative and finite, received ${recoveryScalar}`,
+                `combo skill cooldown recovery scalar of '${operator.operatorId}' must be non-negative and finite, received ${recoveryScalar}`,
               );
             }
             if (
@@ -62,10 +48,10 @@ export function bindOperatorAbilitySystem(
           },
         };
       }),
-      skillSlotGroups: options.operator.skillSlotGroups,
-      playerActionRoutes: options.operator.playerActionRoutes,
-      playerActionModes: options.operator.playerActionModes,
-      actionRuntime: options.operator.actionRuntime,
+      skillSlotGroups: operator.skillSlotGroups,
+      playerActionRoutes: operator.playerActionRoutes,
+      playerActionModes: operator.playerActionModes,
+      actionRuntime: operator.actionRuntime,
     },
     options.state,
   );

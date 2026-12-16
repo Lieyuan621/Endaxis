@@ -1,41 +1,24 @@
-import type { EnemyPartTransferInfo } from '../state/foundationState';
-import type { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
-import type { BuffLookupQuery } from '../../../../packages/game-data-contract/src/conditions';
 import { publishBeforeBuffImmunity, type BeforeBuffImmunityEvents } from './buffApplicationEvents';
 /**
  * 把只读 Buff 定义与单场战斗的 Buff 容器组合成技能操作端口。
  * 定义负责稳定身份解析，容器只持有实例；未知身份必须在施加点明确失败。
  */
-import type { CombatBuffDefinitionEntry } from '../../../../packages/game-data-contract/src/buffs';
+import { bindBuffDefinition } from './combatBuffDefinitions';
 import type { ResolvedSkillBuffDefinition } from '../../compiler/combatProgram';
-import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { ActionBlackboard } from '../actions/actionBlackboard';
 import { copyEnemyPartTransferInfo } from '../abilities/runtimeTargetContext';
 import type { AbilityOutputBuffPayload } from '../events/combatAbilityEvent';
 import type { FrameRuntime } from '../runtime/combatFramePipeline';
-import type {
-  CombatOperationExecutor,
-  ProjectileRuntimeDependencies,
-} from '../skills/skillRuntime';
-import type {
-  BuffFinishReason,
-  BuffReference,
-  CombatSkillCastInfo,
-} from '../state/foundationState';
+import type { CombatOperationExecutor } from '../skills/skillRuntime';
+import type { CombatSkillCastInfo, BuffReference } from '../state/foundationState';
 import type { BuffInstanceState } from '../state/instanceState';
-import {
-  queryGameplayTags,
-  type GameplayTag,
-  type GameplayTagQueryType,
-} from '../tags/gameplayTags';
+import type { GameplayTag } from '../tags/gameplayTags';
 import { COMBAT_FRAME_INTERVAL } from '../time/combatClock';
 import type { AbilityTickDeltas } from '../time/timeDilationRuntime';
 import {
-  attachBuffLifecycleSequences,
   type BindRestoredSkillAffixObjectReference,
-  type RegisterBuffAbilityEventAction,
-  type RegisterBuffAbilityEventCallback,
-  type RegisterPostSkillCastRequest,
+  bindBuffOperations,
+  type BuffLifecycleBindings,
 } from './buffLifecycleSequenceRuntime';
 import type {
   BuffApplicationHandle,
@@ -44,7 +27,6 @@ import type {
   BuffConsumedEvent,
   BuffLifecycleOperationSource,
   BuffOperationTarget,
-  BuffQueryResult,
 } from './buffOperationExecutor';
 import {
   CombatBuffContainer,
@@ -55,7 +37,14 @@ import {
 
 export interface CombatBuffDefinitionResolver<Key extends string> {
   get(id: string): CombatBuffDefinition<Key> | undefined;
-  compile?(entry: CombatBuffDefinitionEntry): CombatBuffDefinition<Key>;
+}
+
+interface BuffTargetBindings<Key extends string> extends BuffLifecycleBindings {
+  readonly beforeImmunityEvents?: BeforeBuffImmunityEvents;
+  readonly onBuffApplied?: (event: BuffAppliedEvent, buff: CombatBuff<Key>) => void;
+  readonly onBeforeBuffApplied?: (event: BuffAppliedEvent) => void;
+  readonly onOutputBuff?: (event: AbilityOutputBuffPayload) => void;
+  readonly onBeforeBuffAdded?: (event: BuffAppliedEvent) => void;
 }
 
 export class BuffDefinitionOperationTarget<Key extends string>
@@ -66,33 +55,16 @@ export class BuffDefinitionOperationTarget<Key extends string>
     CombatBuffDefinition<Key>
   >();
   #resolveLifecycleOperations:
-    ((source: BuffLifecycleOperationSource) => CombatOperationExecutor) | null = null;
+    ((source: BuffLifecycleOperationSource) => CombatOperationExecutor) | undefined;
   #bindRestoredSkillAffixObjectReference: BindRestoredSkillAffixObjectReference | undefined;
   #resolveApplicationRecipient:
     ((applyTags: readonly GameplayTag[]) => BuffOperationTarget | undefined) | undefined;
   constructor(
     readonly container: CombatBuffContainer<Key>,
     readonly definitions: CombatBuffDefinitionResolver<Key>,
-    readonly currentTarget?: RuntimeTargetRef,
-    readonly registerAbilityEventAction?: RegisterBuffAbilityEventAction,
-    readonly onBuffApplied?: (event: BuffAppliedEvent, buff: CombatBuff<Key>) => void,
-    readonly onBeforeBuffApplied?: (event: BuffAppliedEvent) => void,
-    readonly onOutputBuff?: (event: AbilityOutputBuffPayload) => void,
-    readonly onBeforeBuffAdded?: (event: BuffAppliedEvent) => void,
-    readonly registerAbilityEventCallback?: RegisterBuffAbilityEventCallback,
-    readonly registerPostSkillCastRequest?: RegisterPostSkillCastRequest,
-    readonly resolveProjectileRuntimeDependencies?: (
-      definitionOwnerId: string,
-    ) => ProjectileRuntimeDependencies,
-    bindRestoredSkillAffixObjectReference?: BindRestoredSkillAffixObjectReference,
-    readonly resolveCombatSemanticEvents?: () => CombatSemanticEventRuntime | undefined,
+    readonly bindings: BuffTargetBindings<Key> = {},
   ) {
-    this.#bindRestoredSkillAffixObjectReference = bindRestoredSkillAffixObjectReference;
-  }
-
-  #beforeImmunityEvents: BeforeBuffImmunityEvents | undefined;
-  configureBeforeImmunityEvents(events: BeforeBuffImmunityEvents): void {
-    this.#beforeImmunityEvents = events;
+    this.#bindRestoredSkillAffixObjectReference = bindings.bindRestoredSkillAffixObjectReference;
   }
 
   definitionTags(id: string): readonly GameplayTag[] | undefined {
@@ -114,10 +86,6 @@ export class BuffDefinitionOperationTarget<Key extends string>
     this.container.attributes.bindChangeObserver(attribute, observer);
   }
 
-  get currentFiniteShieldValue(): number {
-    return this.container.currentFiniteShieldValue;
-  }
-
   get entityBlackboard() {
     return this.container.entityBlackboard;
   }
@@ -129,7 +97,7 @@ export class BuffDefinitionOperationTarget<Key extends string>
   }
 
   /**
-   * 用当前目标已经配置好的定义编译器和生命周期端口重建保存实例。
+   * 为恢复的实例绑定当前目标的定义和生命周期端口。
    * 此阶段不解析父子 Buff 或 SkillAffix 的对象引用。
    */
   bindRestoredDefinitionInstances(
@@ -149,15 +117,8 @@ export class BuffDefinitionOperationTarget<Key extends string>
         return configured;
       }
       const source = resolveDefinition(id, state.definitionOwnerId);
-      return source === undefined ? configured : this.#compileInlineDefinition(id, source);
+      return source === undefined ? configured : this.#bindInlineDefinition(id, source);
     }, resolveOptions);
-  }
-
-  /** 所有容器实例完成后，再按保存引用接回跨容器关系。 */
-  bindRestoredRelations(
-    resolveHandle: (reference: BuffReference) => BuffApplicationHandle | undefined,
-  ): void {
-    this.container.bindRestoredRelations(resolveHandle);
   }
 
   configureRestoredSkillAffixObjectReferenceBinder(
@@ -212,7 +173,7 @@ export class BuffDefinitionOperationTarget<Key extends string>
     const definition =
       request.definition === undefined
         ? this.definitions.get(request.buffId)
-        : this.#compileInlineDefinition(request.buffId, request.definition);
+        : this.#bindInlineDefinition(request.buffId, request.definition);
     if (definition === undefined) throw new Error(`unknown combat buff '${request.buffId}'`);
     const recipient = this.#resolveApplicationRecipient?.(definition.applyTags ?? []);
     if (recipient !== undefined && recipient !== this) {
@@ -246,39 +207,20 @@ export class BuffDefinitionOperationTarget<Key extends string>
         : { iconDurationSourceTargetId: request.iconDurationSourceTargetId }),
     };
     try {
-      if (!publishBeforeBuffImmunity(event, this.#beforeImmunityEvents)) return null;
+      if (!publishBeforeBuffImmunity(event, this.bindings.beforeImmunityEvents)) return null;
       return this.container.add(
         definition,
         request.sourceId,
-        {
-          partTransferInfo: request.partTransferInfo,
-          inheritedTargetGroups: request.inheritedTargetGroups,
-          blackboardValues: request.blackboardValues,
-          blackboardArtsIntensityFactors: request.blackboardArtsIntensityFactors,
-          blackboardValueCalculations: request.blackboardValueCalculations,
-          producedBy: request.producedBy,
-          sourceActionId: request.sourceActionId ?? request.buffId,
-          definitionOwnerId: request.definitionOwnerId ?? request.sourceId,
-          ...(request.skillCastInfo === undefined ? {} : { skillCastInfo: request.skillCastInfo }),
-          ...(request.finishParentGlobalBuff === undefined
-            ? {}
-            : { finishParentGlobalBuff: request.finishParentGlobalBuff }),
-          ...(request.getSourceAttributeValue === undefined
-            ? {}
-            : {
-                getSourceAttributeValue: request.getSourceAttributeValue,
-                sourceAttributeOwnerId: request.sourceAttributeOwnerId,
-              }),
-        },
+        request,
         buff => {
           // 接收侧 Added → 来源侧 Output → 容器执行已有关键词增强。
-          this.onBuffApplied?.(event, buff);
-          this.onOutputBuff?.({ ...event, buff });
+          this.bindings.onBuffApplied?.(event, buff);
+          this.bindings.onOutputBuff?.({ ...event, buff });
         },
         () => {
           // 通过添加冷却后，先来源侧 BeforeOutput，再接收侧 BeforeAdded。
-          this.onBeforeBuffApplied?.(event);
-          this.onBeforeBuffAdded?.(event);
+          this.bindings.onBeforeBuffApplied?.(event);
+          this.bindings.onBeforeBuffAdded?.(event);
         },
       );
     } catch (error) {
@@ -292,41 +234,31 @@ export class BuffDefinitionOperationTarget<Key extends string>
     }
   }
 
-  configureEntityTagAdded(observer: (tag: GameplayTag) => void): void {
-    this.container.configureEntityTagAdded(observer);
-  }
-  observeEntityTags(observer: () => void): () => void {
-    return this.container.observeEntityTags(observer);
+  #consumptionListener(observer: (event: BuffConsumedEvent) => void) {
+    return (
+      buff: CombatBuff<Key>,
+      sourceOperatorId: string,
+      layers: number,
+      skillCastInfo?: CombatSkillCastInfo | null,
+    ) =>
+      observer({
+        buff,
+        sourceOperatorId,
+        ...(skillCastInfo === undefined ? {} : { skillCastInfo }),
+        targetId: this.ownerId,
+        buffId: buff.definition.id,
+        layers,
+        buffTags: buff.definition.applyTags ?? [],
+        blackboardValues: buff.blackboard.snapshot(),
+      });
   }
 
   configureBuffConsumedObserver(observer: (event: BuffConsumedEvent) => void): void {
-    this.container.configureConsumedObserver((buff, sourceOperatorId, layers, skillCastInfo) =>
-      observer({
-        buff,
-        sourceOperatorId,
-        ...(skillCastInfo === undefined ? {} : { skillCastInfo }),
-        targetId: this.container.ownerId,
-        buffId: buff.definition.id,
-        layers,
-        buffTags: buff.definition.applyTags ?? [],
-        blackboardValues: buff.blackboard.snapshot(),
-      }),
-    );
+    this.container.configureConsumedObserver(this.#consumptionListener(observer));
   }
 
   configureBuffAbsorbedObserver(observer: (event: BuffConsumedEvent) => void): void {
-    this.container.configureAbsorbedObserver((buff, sourceOperatorId, layers, skillCastInfo) =>
-      observer({
-        buff,
-        sourceOperatorId,
-        ...(skillCastInfo === undefined ? {} : { skillCastInfo }),
-        targetId: this.container.ownerId,
-        buffId: buff.definition.id,
-        layers,
-        buffTags: buff.definition.applyTags ?? [],
-        blackboardValues: buff.blackboard.snapshot(),
-      }),
-    );
+    this.container.configureAbsorbedObserver(this.#consumptionListener(observer));
   }
 
   /**
@@ -336,7 +268,7 @@ export class BuffDefinitionOperationTarget<Key extends string>
   configureLifecycleOperations(
     resolveOperations: (source: BuffLifecycleOperationSource) => CombatOperationExecutor,
   ): void {
-    if (this.#resolveLifecycleOperations !== null) {
+    if (this.#resolveLifecycleOperations !== undefined) {
       throw new Error(`combat Buff runtime '${this.ownerId}' lifecycle operations are configured`);
     }
     this.#resolveLifecycleOperations = resolveOperations;
@@ -344,125 +276,29 @@ export class BuffDefinitionOperationTarget<Key extends string>
 
   /** 内置语义 Buff 和资源 Buff 共用装配层提供的操作链。 */
   resolveLifecycleOperations(source: BuffLifecycleOperationSource): CombatOperationExecutor {
-    if (this.#resolveLifecycleOperations === null)
+    if (this.#resolveLifecycleOperations === undefined)
       throw new Error(
         `combat Buff runtime '${this.ownerId}' lifecycle operations are not configured`,
       );
     return this.#resolveLifecycleOperations(source);
   }
 
-  #compileInlineDefinition(
+  #bindInlineDefinition(
     id: string,
     source: ResolvedSkillBuffDefinition,
   ): CombatBuffDefinition<Key> {
     const cached = this.#inlineDefinitions.get(source);
-    if (cached !== undefined) return cached;
-    const {
-      presentation,
-      scheduledSequences,
-      lifecycleSequences,
-      abilityEventResponses,
-      igniteEventResponses,
-      skillSlotReplacements,
-      damageModifiers,
-      healModifiers,
-      poiseModifiers,
-      ...runtimeDefinition
-    } = source;
-    const modifierConditions = {
-      damage: damageModifiers?.map(modifier => modifier.condition),
-      heal: healModifiers?.map(modifier => modifier.condition),
-      poise: poiseModifiers?.map(modifier => modifier.condition),
-    };
-    const staticModifiers = <T extends { readonly condition?: unknown }>(modifiers: readonly T[]) =>
-      modifiers.map(({ condition: _, ...fields }) => fields);
-    const hasModifierConditions = Object.values(modifierConditions).some(list =>
-      list?.some(condition => condition !== undefined),
-    );
-    if (
-      (scheduledSequences !== undefined ||
-        lifecycleSequences !== undefined ||
-        abilityEventResponses !== undefined ||
-        igniteEventResponses !== undefined ||
-        skillSlotReplacements !== undefined ||
-        hasModifierConditions) &&
-      this.#resolveLifecycleOperations === null
-    ) {
-      throw new Error(
-        `combat buff '${id}' has runtime sequences, but no Buff sequence runtime is configured`,
-      );
-    }
-    if (
-      scheduledSequences === undefined &&
-      lifecycleSequences === undefined &&
-      abilityEventResponses === undefined &&
-      igniteEventResponses === undefined &&
-      skillSlotReplacements === undefined &&
-      !hasModifierConditions &&
-      this.definitions.compile === undefined
-    ) {
-      throw new Error(
-        `combat buff '${id}' uses an inline definition, but no compiler is configured`,
-      );
-    }
-    if (this.definitions.compile === undefined) {
-      throw new Error(
-        `combat buff '${id}' uses an inline definition, but no compiler is configured`,
-      );
-    }
-    const { maxStackCount, ...staticRuntimeDefinition } = runtimeDefinition;
-    const entry: CombatBuffDefinitionEntry = {
+    // 同一对象可以被多个 Buff ID 引用。ID 决定叠层、查找和结束动作的归属。
+    if (cached?.id === id) return cached;
+    const definition = bindBuffDefinition<Key>(
       id,
-      ...staticRuntimeDefinition,
-      ...(damageModifiers === undefined
-        ? {}
-        : { damageModifiers: staticModifiers(damageModifiers) }),
-      ...(healModifiers === undefined ? {} : { healModifiers: staticModifiers(healModifiers) }),
-      ...(poiseModifiers === undefined ? {} : { poiseModifiers: staticModifiers(poiseModifiers) }),
-
-      ...(typeof maxStackCount === 'number' ? { maxStackCount } : {}),
-    };
-    const compiledBaseDefinition = this.definitions.compile(entry);
-    const compiledDefinitionWithPresentation =
-      presentation === undefined
-        ? compiledBaseDefinition
-        : { ...compiledBaseDefinition, presentation };
-    const baseDefinition =
-      maxStackCount !== undefined && typeof maxStackCount !== 'number'
-        ? { ...compiledDefinitionWithPresentation, maxStackCount }
-        : compiledDefinitionWithPresentation;
-    const definition =
-      scheduledSequences === undefined &&
-      lifecycleSequences === undefined &&
-      abilityEventResponses === undefined &&
-      igniteEventResponses === undefined &&
-      skillSlotReplacements === undefined &&
-      !hasModifierConditions
-        ? baseDefinition
-        : attachBuffLifecycleSequences(
-            baseDefinition,
-            lifecycleSequences ?? {},
-            (buff, actionSourceId, skillCastInfo) =>
-              this.#resolveLifecycleOperations!({
-                ownerId: buff.owner.ownerId,
-                sourceId: actionSourceId,
-                definitionOwnerId: buff.definitionOwnerId,
-                sourceActionId: buff.sourceActionId,
-                skillCastInfo,
-              }),
-            this.currentTarget,
-            abilityEventResponses,
-            this.registerAbilityEventAction,
-            scheduledSequences,
-            igniteEventResponses,
-            skillSlotReplacements,
-            modifierConditions,
-            this.registerAbilityEventCallback,
-            this.registerPostSkillCastRequest,
-            this.resolveProjectileRuntimeDependencies,
-            this.#bindRestoredSkillAffixObjectReference,
-            this.resolveCombatSemanticEvents?.(),
-          );
+      source,
+      this.#resolveLifecycleOperations && bindBuffOperations(this.#resolveLifecycleOperations),
+      {
+        ...this.bindings,
+        bindRestoredSkillAffixObjectReference: this.#bindRestoredSkillAffixObjectReference,
+      },
+    );
     this.#inlineDefinitions.set(source, definition);
     return definition;
   }
@@ -482,187 +318,5 @@ export class BuffDefinitionOperationTarget<Key extends string>
 
   recycleFinishedBuffs(): void {
     this.container.recycleFinishedBuffs();
-  }
-
-  *findMatching(query: BuffLookupQuery) {
-    for (const buff of this.container.buffs) {
-      if (buff.isFinished) continue;
-      if (
-        query.kind === 'id'
-          ? query.buffIds.includes(buff.definition.id)
-          : queryGameplayTags(buff.definition.applyTags ?? [], query.buffTags, query.tagQueryType)
-      )
-        yield buff;
-    }
-  }
-
-  setRemainingDuration(
-    query: BuffLookupQuery,
-    operation: 'assign' | 'add' | 'multiply',
-    value: number,
-  ): void {
-    for (const buff of this.findMatching(query)) {
-      if (buff.remainingDuration === null) continue;
-      const current = buff.remainingDuration;
-      buff.rawSetRemainingDuration(
-        Math.max(
-          0,
-          operation === 'assign' ? value : operation === 'add' ? current + value : current * value,
-        ),
-      );
-    }
-  }
-
-  getCountByIds(ids: readonly string[], skillCastId?: number): number {
-    return this.container.getCountByIds(ids, skillCastId);
-  }
-
-  getInstanceCountByIds(ids: readonly string[]): number {
-    return this.container.getInstanceCountByIds(ids);
-  }
-
-  findFirstByIds(ids: readonly string[]): BuffQueryResult | undefined {
-    return this.container.findFirstByIds(ids);
-  }
-
-  findFirstHandleByIds(ids: readonly string[]): BuffApplicationHandle | undefined {
-    return this.container.findFirstByIds(ids);
-  }
-
-  resolveHandle(reference: BuffReference): BuffApplicationHandle | undefined {
-    if (reference.ownerId !== this.ownerId) {
-      throw new Error(
-        `Buff reference owner '${reference.ownerId}' does not match '${this.ownerId}'`,
-      );
-    }
-    return this.container.getInstance(reference.instanceId);
-  }
-
-  finishByIds(
-    ids: readonly string[],
-    reason: BuffFinishReason,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    return this.container.finishByIds(ids, reason, sourceId, finishSkillCastInfo);
-  }
-
-  finishCountByIds(
-    ids: readonly string[],
-    count: number,
-    reason: BuffFinishReason,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    return this.container.finishCountByIds(ids, count, reason, sourceId, finishSkillCastInfo);
-  }
-
-  ignite(
-    igniteType: string,
-    sourceId: string,
-    skillCastInfo?: CombatSkillCastInfo,
-    partTransferInfo?: EnemyPartTransferInfo,
-  ): number {
-    return this.container.ignite(igniteType, sourceId, skillCastInfo, partTransferInfo);
-  }
-
-  holdByIds(ids: readonly string[]): {
-    readonly references: readonly BuffReference[];
-    release(): void;
-  } {
-    return this.container.holdByIds(ids);
-  }
-
-  releaseHeld(references: readonly BuffReference[]): void {
-    this.container.releaseHeld(references);
-  }
-
-  getCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-    skillCastId?: number,
-  ): number {
-    return this.container.getCountByTags(tags, type, exact, skillCastId);
-  }
-
-  getDistinctIdCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-    skillCastId?: number,
-  ): number {
-    return this.container.getDistinctIdCountByTags(tags, type, exact, skillCastId);
-  }
-
-  getInstanceCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-    skillCastId?: number,
-  ): number {
-    return this.container.getInstanceCountByTags(tags, type, exact, skillCastId);
-  }
-
-  addEntityTags(tags: readonly GameplayTag[]): void {
-    this.container.addEntityTags(tags);
-  }
-  removeEntityTags(tags: readonly GameplayTag[]): void {
-    this.container.removeEntityTags(tags);
-  }
-
-  matchesEntityTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-  ): boolean {
-    return this.container.matchesEntityTags(tags, type, exact);
-  }
-
-  findFirstByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-  ): BuffQueryResult | undefined {
-    return this.container.findFirstByTags(tags, type, exact);
-  }
-
-  dispel(
-    sourceId: string,
-    level: number,
-    query?: { buffTags: readonly GameplayTag[]; tagQueryType: GameplayTagQueryType },
-  ): void {
-    this.container.dispel(sourceId, level, query);
-  }
-
-  finishByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    reason: BuffFinishReason,
-    exact?: boolean,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    return this.container.finishByTags(tags, type, reason, exact, sourceId, finishSkillCastInfo);
-  }
-
-  finishCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    count: number,
-    reason: BuffFinishReason,
-    exact?: boolean,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    return this.container.finishCountByTags(
-      tags,
-      type,
-      count,
-      reason,
-      exact,
-      sourceId,
-      finishSkillCastInfo,
-    );
   }
 }

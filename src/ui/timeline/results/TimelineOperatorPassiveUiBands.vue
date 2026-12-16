@@ -1,46 +1,36 @@
 <script setup lang="ts">
+import type { TimelineAxis } from '../timelineGeometry';
+import type { TimelineViewport } from '../useTimelineViewport';
 import { resolveImage } from '../../imageResources';
 /** 干员专属 UI 的时间轴生命周期：几何与 Buff 条一致，但保留独立语义。 */
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PositionedOperatorPassiveUiTimelineSegment } from '../../../core/projection/operatorPassiveUiTimelineViz';
 import OperatorPassiveUiWidget from './OperatorPassiveUiWidget.vue';
+import type { EntityStatusHit } from './timelineHitLayout';
+import TimelineDamageHit from './TimelineDamageHit.vue';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
 import { passiveUiSkins } from '../../operators/passive-ui/registry';
 import { numericPassiveUiText } from '../../operators/passive-ui/state';
-import { frameToTimelinePx } from '../timelineGeometry';
 import { timelineUpperBuffTop } from './timelineTrackEffectLayout';
 import { useDurationBarColor } from './durationBarColorContext';
 import { resolveDurationBarColor } from './durationBarColor';
 
 const props = defineProps<{
   segments: readonly PositionedOperatorPassiveUiTimelineSegment[];
-  visibleLeftPx?: number;
-  visibleRightPx?: number;
-  prepFrames: number;
-  pxPerFrame: number;
+  viewport?: TimelineViewport;
+  axis: TimelineAxis;
   actionTop: number;
 
-  prepExpanded: boolean;
   operatorName: string;
-  hits?: readonly {
-    castId: string;
-    hitId: string;
-    frame: number;
-    entityInstanceId: number;
-    title: string;
-    triggered: boolean;
-    linkBuffed: boolean;
-    hasOverride: boolean;
-    stackIndex: number;
-  }[];
+  hits?: readonly EntityStatusHit[];
 }>();
 const { t } = useI18n({ useScope: 'global' });
 const durationBarColor = useDurationBarColor();
 
 const emit = defineEmits<{
   'open-detail': [segment: PositionedOperatorPassiveUiTimelineSegment, title: string];
-  'hit-click': [hit: NonNullable<typeof props.hits>[number]];
+  'hit-click': [hit: EntityStatusHit];
 }>();
 
 const ICON_HEIGHT = 16;
@@ -76,103 +66,54 @@ function segmentName(segment: PositionedOperatorPassiveUiTimelineSegment): strin
   return `${props.operatorName} · ${t(`timeline.passiveUi.appearances.${segment.appearance}`)}`;
 }
 
+function visible(left: number, right = left) {
+  const range = props.viewport?.tracks;
+  return !range || (right >= range.left && left <= range.right);
+}
+
 const items = computed(() =>
-  // 热更新时旧模拟结果可能仍引用已经移除的外观，不让失效展示阻断整条轨道。
-  props.segments
-    .filter(segment => {
-      if (segment.kind !== 'abilityEntityCount' && passiveUiSkins[segment.appearance] === undefined)
-        return false;
-      if (props.visibleLeftPx === undefined || props.visibleRightPx === undefined) return true;
-      const left = frameToTimelinePx(
-        segment.startFrame,
-        props.prepFrames,
-        props.pxPerFrame,
-        props.prepExpanded,
-      );
-      const right = frameToTimelinePx(
-        segment.endFrame,
-        props.prepFrames,
-        props.pxPerFrame,
-        props.prepExpanded,
-      );
-      return right >= props.visibleLeftPx && left <= props.visibleRightPx;
-    })
-    .map(segment => {
-      const left = frameToTimelinePx(
-        segment.startFrame,
-        props.prepFrames,
-        props.pxPerFrame,
-        props.prepExpanded,
-      );
-      const right = frameToTimelinePx(
-        segment.endFrame,
-        props.prepFrames,
-        props.pxPerFrame,
-        props.prepExpanded,
-      );
-      const title = segmentTitle(segment);
-      const renderedIconWidth = iconWidth(segment);
-      return {
-        ...segment,
-        key:
-          segment.kind === 'numeric'
-            ? `${segment.operatorId}:numeric:${segment.startFrame}:${segment.value}`
-            : segment.kind === 'buffProgress'
-              ? `${segment.operatorId}:${segment.buffId}:${segment.instanceId}:${segment.startFrame}`
-              : `${segment.operatorId}:${segment.kind}:${segment.kind === 'abilityEntityCount' ? `${segment.abilityEntityId}:${segment.entities.map(entity => entity.instanceId).join(',')}` : ''}:${segment.startFrame}`,
-        title,
-        name: segmentName(segment),
-        color: resolveDurationBarColor(durationBarColor.value, 'track', {
-          buffId:
-            segment.kind === 'abilityEntityCount'
-              ? segment.abilityEntityId
-              : segment.kind === 'buffProgress'
-                ? segment.buffId
-                : segment.appearance,
-        }),
-        left,
-        top: timelineUpperBuffTop(segment.lane),
-        iconWidth: renderedIconWidth,
-        width: Math.max(0, right - left - renderedIconWidth - BAR_GAP * 2),
-      };
-    }),
-);
-const hitItems = computed(() => {
-  const counts = new Map<string, number>();
-  return (props.hits ?? []).flatMap(hit => {
-    const left = frameToTimelinePx(
-      hit.frame,
-      props.prepFrames,
-      props.pxPerFrame,
-      props.prepExpanded,
-    );
-    if (
-      props.visibleLeftPx !== undefined &&
-      props.visibleRightPx !== undefined &&
-      (left < props.visibleLeftPx || left > props.visibleRightPx)
-    )
+  props.segments.flatMap(segment => {
+    // 热更新期间忽略已移除的外观。
+    if (segment.kind !== 'abilityEntityCount' && passiveUiSkins[segment.appearance] === undefined)
       return [];
-    const segment = props.segments.find(
-      segment =>
-        segment.kind === 'abilityEntityCount' &&
-        segment.startFrame <= hit.frame &&
-        segment.endFrame >= hit.frame &&
-        segment.entities.some(entity => entity.instanceId === hit.entityInstanceId),
-    );
-    const key = `${segment?.lane}:${hit.frame}`;
-    const index = counts.get(key) ?? 0;
-    if (segment) counts.set(key, index + 1);
-    return segment
-      ? [
-          {
-            ...hit,
-            left,
-            top: timelineUpperBuffTop(segment.lane) + 18 + index * 7,
-          },
-        ]
+    const left = props.axis.x(segment.startFrame);
+    const right = props.axis.x(segment.endFrame);
+    if (!visible(left, right)) return [];
+    const title = segmentTitle(segment);
+    const renderedIconWidth = iconWidth(segment);
+    return {
+      ...segment,
+      key:
+        segment.kind === 'numeric'
+          ? `${segment.operatorId}:numeric:${segment.startFrame}:${segment.value}`
+          : segment.kind === 'buffProgress'
+            ? `${segment.operatorId}:${segment.buffId}:${segment.instanceId}:${segment.startFrame}`
+            : `${segment.operatorId}:${segment.kind}:${segment.kind === 'abilityEntityCount' ? `${segment.abilityEntityId}:${segment.entities.map(entity => entity.instanceId).join(',')}` : ''}:${segment.startFrame}`,
+      title,
+      name: segmentName(segment),
+      color: resolveDurationBarColor(durationBarColor.value, 'track', {
+        buffId:
+          segment.kind === 'abilityEntityCount'
+            ? segment.abilityEntityId
+            : segment.kind === 'buffProgress'
+              ? segment.buffId
+              : segment.appearance,
+      }),
+      left,
+      top: timelineUpperBuffTop(segment.lane),
+      iconWidth: renderedIconWidth,
+      width: Math.max(0, right - left - renderedIconWidth - BAR_GAP * 2),
+    };
+  }),
+);
+const hitItems = computed(() =>
+  (props.hits ?? []).flatMap(hit => {
+    const left = props.axis.x(hit.frame);
+    return visible(left)
+      ? [{ ...hit, left, top: timelineUpperBuffTop(hit.lane) + 18 + hit.stackIndex * 7 }]
       : [];
-  });
-});
+  }),
+);
 </script>
 
 <template>
@@ -182,16 +123,18 @@ const hitItems = computed(() => {
     :style="{ '--buff-action-top': `${actionTop}px` }"
     aria-label="Operator passive UI timeline"
   >
-    <span
+    <TimelineDamageHit
       v-for="hit in hitItems"
       :key="`${hit.castId}:${hit.hitId}:${hit.frame}`"
       class="entity-hit"
-      :style="{ left: `${hit.left}px`, top: `${hit.top}px` }"
+      :x="hit.left"
+      :y="hit.top"
       :title="hit.title"
+      :has-override="hit.hasOverride"
       @pointerdown.stop
-      @mousedown.stop.prevent="emit('hit-click', hit)"
-      ><span class="entity-hit-diamond" :class="{ 'timeline-hit--marked': hit.hasOverride }"
-    /></span>
+      @mousedown.prevent
+      @activate="emit('hit-click', hit)"
+    />
     <TimelineStatusSegment
       v-for="item in items"
       :key="item.key"
@@ -252,33 +195,9 @@ const hitItems = computed(() => {
 
 <style scoped>
 .entity-hit {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  padding: 3px;
-  box-sizing: border-box;
+  margin: 0;
   transform: translate(-50%, -50%);
-  cursor: pointer;
-  pointer-events: auto;
   z-index: 20;
-}
-.entity-hit-diamond {
-  display: block;
-  width: 6px;
-  height: 6px;
-  background: #fff;
-  border: 1px solid #666;
-  box-sizing: border-box;
-  transform: rotate(45deg);
-  pointer-events: none;
-}
-@media (hover: hover) and (pointer: fine) {
-  .entity-hit:hover .entity-hit-diamond {
-    background: var(--ea-gold);
-    border-color: #fff;
-    box-shadow: 0 0 4px color-mix(in srgb, var(--ea-gold) 80%, transparent);
-    transform: rotate(45deg) scale(1.3);
-  }
 }
 .timeline-operator-passive-ui-bands {
   position: absolute;

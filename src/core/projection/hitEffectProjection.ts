@@ -2,7 +2,8 @@
  * 把模拟日志里的伤害、附着事件整理成固定格式，供命中点提示和详情使用。
  * 保留伤害事实，必要时沿对象产生链补齐展示归属，不计算任何伤害。
  */
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { requireIdentity, requireData, requireNumber, readOptionalString } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import type { DamageType } from '../game-data/operatorDefinition';
 import { deriveHitId } from '../combat/timeline/deriveHitId';
 import { CombatObjectOrigins } from './combatObjectOrigins';
@@ -44,55 +45,14 @@ export interface HitInflictionReceipt {
   readonly currentLayers: number;
 }
 
-function requireIdentity(entry: CombatReceiptEntry, key: 'sourceId' | 'targetId'): string {
-  const value = entry[key];
-  if (value === undefined || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no ${key}`);
-  }
-  return value;
-}
-
-function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
-  if (entry.data === undefined) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no data`);
-  }
-  return entry.data;
-}
-
-function requireNumber(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): number {
-  const value = data[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no finite ${key}`);
-  }
-  return value;
-}
-
-function readOptionalString(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): string | undefined {
-  const value = data[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has invalid ${key}`);
-  }
-  return value;
-}
-
 /** 展示身份与数值解析分离，标记和详情选择使用同一归属规则。 */
 export function projectHitDamageIdentity(
   entry: CombatReceiptEntry,
   origins: CombatObjectOrigins,
 ): Pick<HitDamageReceipt, 'stepKey' | 'castId' | 'hitId'> {
-  const data = requireData(entry);
-  const stepKey = readOptionalString(entry, data, 'stepKey');
-  let castId = readOptionalString(entry, data, 'castId');
-  let hitId = readOptionalString(entry, data, 'hitId');
+  const stepKey = readOptionalString(entry, 'stepKey');
+  let castId = readOptionalString(entry, 'castId');
+  let hitId = readOptionalString(entry, 'hitId');
   // 子技能可以不继承原生施放信息，展示归属仍由对象的产生链确定。
   // 这里只补展示身份，不修改回执，也不沿增益提供者或当前主控猜测来源。
   if (castId === undefined && stepKey !== undefined) {
@@ -142,8 +102,8 @@ function readDamagePoint(
     sourceId: requireIdentity(entry, 'sourceId'),
     targetId: requireIdentity(entry, 'targetId'),
     damageType: damageType as DamageType,
-    value: requireNumber(entry, data, 'value'),
-    actualDamage: requireNumber(entry, data, 'actualDamage'),
+    value: requireNumber(entry, 'value'),
+    actualDamage: requireNumber(entry, 'actualDamage'),
     isCritical: data.isCritical,
     ...projectHitDamageIdentity(entry, origins),
   };
@@ -153,7 +113,7 @@ function readInflictionPoint(entry: CombatReceiptEntry): HitInflictionReceipt {
   const data = requireData(entry);
   const element = data.requestedElement;
   const outcomeKind = data.outcomeKind;
-  const castId = readOptionalString(entry, data, 'castId');
+  const castId = readOptionalString(entry, 'castId');
   if (typeof element !== 'string' || element.length === 0) {
     throw new Error(`receipt ${entry.sequence} 'ElementalInflictionApplied' has no element`);
   }
@@ -166,11 +126,11 @@ function readInflictionPoint(entry: CombatReceiptEntry): HitInflictionReceipt {
     sequence: entry.sequence,
     sourceId: requireIdentity(entry, 'sourceId'),
     targetId: requireIdentity(entry, 'targetId'),
-    skillId: readOptionalString(entry, data, 'skillId') ?? '',
+    skillId: readOptionalString(entry, 'skillId') ?? '',
     ...(castId === undefined ? {} : { castId }),
     element,
     outcomeKind,
-    currentLayers: requireNumber(entry, data, 'currentLayers'),
+    currentLayers: requireNumber(entry, 'currentLayers'),
   };
 }
 

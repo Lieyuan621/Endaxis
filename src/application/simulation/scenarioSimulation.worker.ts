@@ -1,6 +1,6 @@
 import { createReceiptPrefixLookup } from '../../core/combat/receipt/combatReceiptHistory';
-import { resolveScenarioBuildAttributes } from '../editor/scenarioBuildAttributes';
-import { createScenarioSimulationService } from './createScenarioSimulationService';
+import { resolveScenarioBuildAttributes } from './scenarioBuildAttributes';
+import { createEditorSimulationService } from './editorSimulationService';
 import type {
   SimulationWorkerMessage,
   SimulationWorkerRequest,
@@ -11,12 +11,11 @@ import type {
   ScenarioSimulationPerformanceSample,
   ScenarioSimulationService,
 } from './scenarioSimulationService';
-import { restoreScenarioSimulationGameData } from './scenarioSimulationGameData';
+import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { replayBattleInputRecording } from './replayBattleInputRecording';
 
 let session:
   | {
-      repository: ReturnType<typeof restoreScenarioSimulationGameData>;
       service: ScenarioSimulationService;
       sent?: { id: number; prefix: ReturnType<typeof createReceiptPrefixLookup> };
     }
@@ -31,19 +30,15 @@ self.onmessage = async (event: MessageEvent<SimulationWorkerRequest>) => {
     if (request.gameData !== undefined) {
       session?.service.clearCache();
       session = undefined;
-      const repository = restoreScenarioSimulationGameData(request.gameData);
-      session = { repository, service: createScenarioSimulationService(repository, true) };
+      const repository = createGameDataRepository(request.gameData);
+      session = { service: createEditorSimulationService(repository) };
     }
     if (!session) throw new Error('后台模拟缺少当前场景的游戏数据');
-    const { repository, service: currentService } = session;
+    const { service: currentService } = session;
     if (request.previewBuild) {
       self.postMessage({
         id: request.id,
-        buildAttributes: resolveScenarioBuildAttributes(
-          request.scenario,
-          repository,
-          currentService,
-        ),
+        buildAttributes: resolveScenarioBuildAttributes(request.scenario, currentService),
       } satisfies SimulationWorkerMessage);
     }
     unsubscribe = currentService.subscribePerformance(sample => samples.push(sample));

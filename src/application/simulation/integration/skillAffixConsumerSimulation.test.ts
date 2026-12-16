@@ -5,7 +5,7 @@ import { ExplicitCriticalSampleSource } from '../../../core/combat/random/critic
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { yvonne } from '../../../data/operators/yvonne.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 

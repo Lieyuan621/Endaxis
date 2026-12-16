@@ -1,6 +1,6 @@
 import { testCombatOperations } from '../../../test/combatOperations';
 import { createTestResources } from '../resources/fixtures/resources';
-import { SkillSlotOperationExecutor } from './skillSlotOperationExecutor';
+import { createSkillSlotExecutor } from './skillSlotTestFixture';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -181,7 +181,7 @@ function createBattleSkillRuntime(
     receipt,
     createOperations: () =>
       testCombatOperations(
-        { skillSlots: new SkillSlotOperationExecutor({ changeSkillSlot: () => {} }) },
+        { skillSlots: createSkillSlotExecutor({ skillSlots: { change: () => 'before' } }) },
         operations,
       ),
     allocateSkillCastId: () => nextSkillCastId++,
@@ -354,7 +354,7 @@ describe('SkillRuntime', () => {
           ]
         : [{ kind: 'enemy', enemyId: 'enemy:first' }];
       expect(runtime.operationContext.actionInputTargets).toEqual(expected);
-      expect(runtime.runtimeState.execution.preparedInputTargets).toBeUndefined();
+      expect(runtime.runtimeState.execution.prepared).toBeUndefined();
       const restored = new SkillRuntime(program, dependencies, {
         state: structuredClone(runtime.runtimeState),
         resolveAttachedBuff: () => undefined,
@@ -941,7 +941,7 @@ describe('SkillRuntime', () => {
     'Buff旁路processing身份独立且覆盖到结束事件：asSkillCast=%s',
     asSkillCast => {
       const current = createBattleSkillRuntime(300);
-      current.runtime.prepareSkillCastId(42);
+      current.runtime.prepareCastInput({ skillCastId: 42 });
       let ability: AbilitySystemRuntime;
       const observed: [string, number | undefined][] = [];
       const route = createBattleSkillRuntime(
@@ -964,7 +964,7 @@ describe('SkillRuntime', () => {
         }),
         () => observed.push(['end', ability.currentProcessingSkillCastId]),
       );
-      route.runtime.prepareSkillCastId(73);
+      route.runtime.prepareCastInput({ skillCastId: 73 });
       vi.mocked(route.operations.execute).mockImplementation(() => {
         observed.push(['body', ability.currentProcessingSkillCastId]);
         return true;
@@ -1006,7 +1006,7 @@ describe('SkillRuntime', () => {
     'processing临时覆盖在异常后清除，不伪回滚已执行的切换：%s',
     kind => {
       const current = createBattleSkillRuntime(300);
-      current.runtime.prepareSkillCastId(42);
+      current.runtime.prepareCastInput({ skillCastId: 42 });
       const next = createBattleSkillRuntime(
         300,
         undefined,
@@ -1017,7 +1017,7 @@ describe('SkillRuntime', () => {
           ...(kind === 'buff-route' ? { switchToBuffCast: { asSkillCast: true, steps: [] } } : {}),
         }),
       );
-      next.runtime.prepareSkillCastId(73);
+      next.runtime.prepareCastInput({ skillCastId: 73 });
       const ability = new AbilitySystemRuntime({
         skills: [current.runtime, next.runtime],
         emitBeforeSkillCast: () => {
@@ -1142,6 +1142,55 @@ describe('SkillRuntime', () => {
     expect(fixture.receipt.entries.filter(e => e.event === 'SkillCostRejected')).toHaveLength(1);
   });
 
+  it('拒绝来自不同施放的来源和编号，保留已准备的输入', () => {
+    const { runtime } = createBattleSkillRuntime(300);
+    runtime.prepareCastInput({ skillCastId: 7 });
+    expect(() =>
+      runtime.prepareCastInput({
+        skillCastId: 8,
+        inheritedSkillCastInfo: { skillCastId: 9, originSkillId: 'other', nonReturnedSpCost: 0 },
+      }),
+    ).toThrow('disagrees with inherited');
+    expect(runtime.tryStart()).toBe(true);
+    expect(runtime.skillCastInfo.skillCastId).toBe(7);
+  });
+
+  it('技能转入 Buff 旁路后，下一次施放不继承这次准备的身份、目标、来源或扣费策略', () => {
+    const { runtime, receipt } = createBattleSkillRuntime(
+      300,
+      undefined,
+      undefined,
+      defineSkillFixture({
+        key: 'cast-input',
+        timelineBlockFrames: 1,
+        costFrame: 3,
+        costs: [],
+        switchToBuffCast: { asSkillCast: true, steps: [] },
+      }),
+    );
+    runtime.prepareCastInput({
+      inheritedSkillCastInfo: { skillCastId: 79, originSkillId: 'source', nonReturnedSpCost: 32 },
+      inputTarget: { kind: 'enemy', enemyId: 'first' },
+      producedBy: { kind: 'action', ownerId: 'source', actionId: 'first' },
+      skipApplyCost: true,
+      forceTimelinePayment: true,
+      initialBlackboard: { amount: 9 },
+    });
+    expect(runtime.trySwitchToBuffCast()).toBe(true);
+    expect(runtime.runtimeState.execution.prepared).toBeUndefined();
+    expect(runtime.tryStart()).toBe(true);
+    expect(runtime.skillCastInfo.skillCastId).not.toBe(79);
+    expect(runtime.skillCastInfo.originSkillId).toBe('cast-input');
+    expect(runtime.operationContext.actionInputTargets).toBeUndefined();
+    expect(receipt.entries.find(entry => entry.event === 'SkillStarted')).not.toHaveProperty(
+      'producedBy',
+      expect.anything(),
+    );
+    expect(runtime.runtimeState.execution.attemptedCost).toBe(false);
+    expect(runtime.runtimeState.execution.forceTimelinePayment).toBe(false);
+    expect(runtime.runtimeState.execution.inheritedSkillCastInfo).toBeUndefined();
+  });
+
   it.each([false, true])('施法前事件只在需要的 Buff 旁路发布，asSkillCast=%s', asSkillCast => {
     const current = createBattleSkillRuntime(300);
     const ending = createBattleSkillRuntime(
@@ -1218,7 +1267,7 @@ describe('SkillRuntime', () => {
     const ability = new AbilitySystemRuntime({ skills: [current.runtime, ending.runtime] });
     expect(ability.tryStartSkill(current.runtime.skillId)).toBe(true);
     const currentCast = current.runtime.skillCastInfo;
-    ending.runtime.prepareAfterCastStart(afterCastStart);
+    ending.runtime.prepareCastInput({ afterCastStart: afterCastStart });
     expect(ability.tryStartSkill(ending.runtime.skillId)).toBe(true);
     expect(ability.currentSkillId).toBe(current.runtime.skillId);
     expect(ending.runtime.state).toBe('ready');
@@ -1397,10 +1446,12 @@ describe('SkillRuntime', () => {
       trigger: [{ kind: 'enemy' as const, enemyId: 'enemy' }],
       assignPairs: { local: 4 },
     };
-    fixture.runtime.prepareAfterCastStart(callback);
+    fixture.runtime.prepareCastInput({ afterCastStart: callback });
     fixture.runtime.tryStart();
     expect(observed).toEqual([4]);
-    expect(() => fixture.runtime.prepareAfterCastStart(callback)).toThrow('already casting');
+    expect(() => fixture.runtime.prepareCastInput({ afterCastStart: callback })).toThrow(
+      'already casting',
+    );
     fixture.advanceFrames(1);
     fixture.runtime.tryStart();
     expect(observed).toEqual([4, 0]);
@@ -1419,10 +1470,10 @@ describe('SkillRuntime', () => {
       reference: createTestBuffReference(),
       finish: vi.fn(() => true),
     };
-    previous.prepareSkillCastId(10);
+    previous.prepareCastInput({ skillCastId: 10 });
     previous.tryStart();
     previous.attachBuffToCast(10, oldBuff);
-    next.prepareSkillCastId(11);
+    next.prepareCastInput({ skillCastId: 11 });
     next.attachBuffToCast(11, newBuff);
     previous.interrupt('castNextSkill');
     expect(oldBuff.finish).toHaveBeenCalledExactlyOnceWith('other', null);
@@ -1458,7 +1509,7 @@ describe('SkillRuntime', () => {
           return false;
         }),
       };
-      fixture.runtime.prepareSkillCastId(10);
+      fixture.runtime.prepareCastInput({ skillCastId: 10 });
       fixture.runtime.attachBuffToCast(10, first);
       fixture.runtime.attachBuffToCast(10, first);
       fixture.runtime.tryStart();
@@ -1469,7 +1520,7 @@ describe('SkillRuntime', () => {
       expect(first.finish).toHaveBeenCalledExactlyOnceWith('other', null);
       expect(alreadyFinished.finish).toHaveBeenCalledExactlyOnceWith('other', null);
       fixture.runtime.end();
-      fixture.runtime.prepareSkillCastId(11);
+      fixture.runtime.prepareCastInput({ skillCastId: 11 });
       expect(() => fixture.runtime.attachBuffToCast(10, first)).toThrow('stale skill cast context');
       fixture.runtime.tryStart();
       fixture.runtime.end();
@@ -1616,7 +1667,7 @@ describe('SkillRuntime', () => {
       ...arcaneUltimate,
       scheduledSequences: markWindow === undefined ? [] : [markWindow],
     });
-    fixture.runtime.prepareForcedTimelineCast();
+    fixture.runtime.prepareCastInput({ forceTimelinePayment: true });
     fixture.runtime.tryStart();
 
     fixture.advanceFrames(47);
@@ -1857,8 +1908,8 @@ describe('SkillRuntime', () => {
         createOperations: () =>
           testCombatOperations(
             {
-              skillSlots: new SkillSlotOperationExecutor({
-                changeSkillSlot: () => {},
+              skillSlots: createSkillSlotExecutor({
+                skillSlots: { change: () => 'before' },
               }),
             },
             fixture.operations,

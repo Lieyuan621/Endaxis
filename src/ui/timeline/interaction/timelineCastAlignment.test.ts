@@ -1,24 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
   resolveTimelineCastAlignmentFrame,
-  resolveTimelineCastAlignmentSpan,
+  projectTimelineCastSpans,
 } from './timelineCastAlignment';
 
 it('选中连续组任意一段时按整组范围接前后方，目标连续组也取整体', () => {
-  const blocks = [
+  const inputs = [
     { id: 'a1', startFrame: 10, endFrame: 30, locked: false },
     { id: 'a2', startFrame: 30, endFrame: 65, locked: false },
     { id: 'b1', startFrame: 120, endFrame: 150, locked: false },
     { id: 'b2', startFrame: 150, endFrame: 190, locked: false },
   ];
+  const blocks = new Map(inputs.map(input => [input.id, input]));
   const groups = [
     ['a1', 'a2'],
     ['b1', 'b2'],
   ];
-  const source = resolveTimelineCastAlignmentSpan('a2', blocks, groups)!;
-  const target = resolveTimelineCastAlignmentSpan('b1', blocks, groups)!;
-  expect(source).toEqual(resolveTimelineCastAlignmentSpan('a1', blocks, groups));
-  expect(target).toEqual(resolveTimelineCastAlignmentSpan('b2', blocks, groups));
+  const { byTrack, span } = projectTimelineCastSpans(blocks, [groups]);
+  const source = span('a2')!;
+  const target = span('b1')!;
+  expect(source).toBe(span('a1'));
+  expect(target).toBe(span('b2'));
+  expect(source).toBe(byTrack[0]![0]);
+  expect(target).toBe(byTrack[0]![1]);
   expect(source.anchorId).toBe('a1');
   const input = {
     targetStartFrame: target.startFrame,
@@ -30,13 +34,11 @@ it('选中连续组任意一段时按整组范围接前后方，目标连续组�
   expect(resolveTimelineCastAlignmentFrame({ ...input, mode: 'snapBefore' })).toBe(65);
   expect(resolveTimelineCastAlignmentFrame({ ...input, mode: 'snapAfter' })).toBe(190);
   expect(
-    resolveTimelineCastAlignmentSpan(
-      'a1',
-      blocks.map(b => ({ ...b, locked: b.id === 'a2' })),
+    projectTimelineCastSpans(new Map(inputs.map(b => [b.id, { ...b, locked: b.id === 'a2' }])), [
       groups,
-    )?.locked,
+    ]).span('a1')?.locked,
   ).toBe(true);
-  expect(resolveTimelineCastAlignmentSpan('missing', blocks, groups)).toBeUndefined();
+  expect(span('missing')).toBeUndefined();
 });
 
 describe('resolveTimelineCastAlignmentFrame', () => {

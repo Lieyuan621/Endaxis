@@ -101,6 +101,8 @@ export class CombatActionEventListener<State> {
       for (const [index, response] of this.responses.entries()) {
         const context = inheritCombatOperationContext(this.context, { event: this.context.event });
         const saved = restoring ? this.runtimeState.responses[index]! : undefined;
+        if (restoring && !saved?.subscriptions)
+          throw new Error(`event listener response '${index}' is missing saved subscriptions`);
         // 每项响应复用一个执行实例；嵌套同步通知必须能看到它正在执行的进度。
         const execution = this.create(response.sequence, context, index, saved?.sequence);
         if (!restoring) execution.reset();
@@ -118,10 +120,7 @@ export class CombatActionEventListener<State> {
           response.phase === 'dataAction'
             ? { ...registration, phase: 'dataAction', priority: response.priority }
             : { ...registration, phase: 'skill' };
-        const installed =
-          saved === undefined
-            ? this.events.register(handler)
-            : this.events.bindRegistration(handler, saved.subscriptions);
+        const installed = this.events.register(handler, saved?.subscriptions);
         this.#registrations.push(installed);
         if (!restoring)
           this.runtimeState.responses.push({

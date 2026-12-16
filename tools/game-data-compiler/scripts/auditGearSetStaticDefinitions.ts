@@ -1,5 +1,6 @@
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { writeAtomicFile, writeAtomicJson } from '../src/io.ts';
+import { readFile, readdir } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
 
 import { compileEquipmentSuitStaticDefinitionBatchSource } from '../src/index.ts';
 
@@ -27,8 +28,8 @@ const audit = {
   runtimeDependencies: batch.runtimeDependencies,
   diagnostics: batch.diagnostics,
 };
-await writeAtomic(args.jsonOutput, `${JSON.stringify(audit, null, 2)}\n`);
-await writeAtomic(
+await writeAtomicJson(args.jsonOutput, audit);
+await writeAtomicFile(
   args.markdownOutput,
   `# 装备套装静态定义审计
 
@@ -71,37 +72,6 @@ function countBy<T>(values: readonly T[], key: (value: T) => string): Record<str
   return Object.fromEntries(
     Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)),
   );
-}
-
-async function writeAtomic(path: string, content: string): Promise<void> {
-  const target = resolve(path);
-  await mkdir(dirname(target), { recursive: true });
-  const temporary = `${target}.part-${process.pid}`;
-  const backup = `${target}.backup-${process.pid}`;
-  await writeFile(temporary, content, 'utf8');
-  let moved = false;
-  try {
-    if (await exists(target)) {
-      await rename(target, backup);
-      moved = true;
-    }
-    await rename(temporary, target);
-    if (moved) await rm(backup);
-  } catch (error) {
-    if (moved && !(await exists(target))) await rename(backup, target);
-    throw error;
-  } finally {
-    if (await exists(temporary)) await rm(temporary);
-  }
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function parseArguments(values: readonly string[]) {

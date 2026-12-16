@@ -18,7 +18,7 @@ import {
   createBlackboardFieldContext,
   resolveBlackboardKey,
 } from '../../application/editor/blackboardFieldContext';
-import { setGraphDataInput } from '../../application/editor/graphDataInputEditing';
+import { nextGraphNodeId, setGraphDataInput } from '../../application/editor/graphDataInputEditing';
 import { actionTypedInputs, dataTypedInputs } from './typedGraphInputs';
 import type { EditorSelectionState } from '../editor/editorSelection';
 
@@ -112,29 +112,31 @@ export function useGraphVariables(context: {
         input.path.every((part, index) => part === path[index]),
     );
   }
-  function assertConnection(
+  function connectData(
     graph: ActionGraphDefinition,
     owner: 'action' | 'data',
     id: string,
     path: readonly string[],
     source: string | null,
-  ): void {
-    if (source === null) return;
-    const board = targetContext(graph, owner, id, path);
+    constant?: number | boolean | string,
+  ): ActionGraphDefinition {
     const input = targetInput(graph, owner, id, path);
     if (!input) throw new Error('数据输入不存在');
-    // Open runtime boards still contain reliable incompatible/out-of-scope evidence.
-    // 字符串节点仍可读取运行时提供的外部变量。
-    if (!board.closed && input.type !== 'string') return;
-    assertFiniteFieldValue(graph);
-    const value = graphDataExpression(graph, source, input.type);
-    assertFiniteFieldValue(value);
-    if (input.type === 'string') {
-      if (!validStringReadSource(value, board)) throw new Error('字符串读取不兼容其实际调用黑板。');
-      return;
+    if (source !== null) {
+      const board = targetContext(graph, owner, id, path);
+      // 开放黑板可读取未声明的外部数值，字符串读取仍须核对调用环境。
+      if (board.closed || input.type === 'string') {
+        assertFiniteFieldValue(graph);
+        const value = graphDataExpression(graph, source, input.type);
+        assertFiniteFieldValue(value);
+        if (input.type === 'string') {
+          if (!validStringReadSource(value, board))
+            throw new Error('字符串读取不兼容其实际调用黑板。');
+        } else if (!validNumericReadSource(value, board))
+          throw new Error('GlobalBuff 数值读取不兼容其实际局部黑板。');
+      }
     }
-    if (!validNumericReadSource(value, board))
-      throw new Error('GlobalBuff 数值读取不兼容其实际局部黑板。');
+    return setGraphDataInput(graph, owner, id, input, source, constant);
   }
   function resolve(identity: string) {
     return analysis.value.variables.find(
@@ -174,12 +176,7 @@ export function useGraphVariables(context: {
       valueType,
     });
     if (source.state === 'typeMismatch') throw new Error('黑板变量类型不兼容数据节点。');
-    let index = 1;
-    let id: string;
-    const collection = write ? graph.nodes : (graph.dataNodes ?? {});
-    do {
-      id = `${write ? 'node' : 'data'}_${index++}`;
-    } while (Object.hasOwn(collection, id));
+    const id = nextGraphNodeId(graph, write ? 'action' : 'data');
     if (write)
       return {
         id,
@@ -254,6 +251,6 @@ export function useGraphVariables(context: {
     blackboardContext,
     resolve,
     createNode,
-    assertConnection,
+    connectData,
   };
 }

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
 import { layoutEnemyDamageHits, layoutEnemyEffects } from './enemyDamageHitLayout';
+import { layoutEnemyOverview, layoutTimelineStatuses } from './timelineStatusLayout';
 import { layoutEnemyOverviewStatuses } from './enemyStatusRows';
 import {
   projectBuffDamageDisplayOwners,
@@ -220,7 +221,7 @@ it('总览保留法术爆发和隐藏状态伤害，无可见状态时落到独�
     return layoutEnemyDamageHits(
       { damageHits, damageBuffs: [attachment, hidden] },
       status.segments,
-      { laneOf: segment => segment.lane, attachmentRow: status.attachmentRow, standaloneRow: -1 },
+      { attachmentRow: status.attachmentRow, standaloneRow: -1 },
     );
   }
   const rows = overview([burst, hiddenHit, entityHit], [attachment]);
@@ -231,4 +232,41 @@ it('总览保留法术爆发和隐藏状态伤害，无可见状态时落到独�
   expect(empty).toHaveLength(1);
   expect(empty[0]!.row).toBe(-1);
   expect(empty[0]!.group).toEqual([burst, hiddenHit]);
+});
+
+it('总览中能力实体同帧命中多个敌人时，按各自目标保留唯一入口', () => {
+  const entity = { kind: 'abilityEntity' as const, instanceId: 10 };
+  const statuses = layoutTimelineStatuses(
+    [],
+    [],
+    [
+      {
+        operatorId: 'op',
+        startFrame: 0,
+        endFrame: 20,
+        kind: 'abilityEntityCount',
+        abilityEntityId: 'field',
+        placement: 'enemy',
+        nameKey: 'field',
+        icon: 'endaxis:operators/tangtang/ultimate_01',
+        entities: [entity],
+      },
+    ],
+  );
+  const first = { ...hit(31, 1), producedBy: entity, data: { value: 10 } };
+  const second = { ...first, sequence: 32, targetId: 'enemy:other' };
+  const unrelated = { ...second, sequence: 33, producedBy: { ...entity, instanceId: 11 } };
+  const overview = layoutEnemyOverview(
+    new Map([
+      ['enemy:other', { markers: [] }],
+      ['enemy', { markers: [], damageHits: [first] }],
+      ['enemy:empty', { markers: [] }],
+    ]),
+    statuses,
+    [first, second, unrelated],
+    new Set(),
+  );
+  expect(overview.get('enemy')?.damageHits).toMatchObject([{ row: -1, group: [first] }]);
+  expect(overview.get('enemy:other')?.damageHits).toMatchObject([{ row: -1, group: [second] }]);
+  expect(overview.get('enemy:empty')?.damageHits).toEqual([]);
 });

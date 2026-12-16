@@ -74,11 +74,7 @@ describe('equipmentDefinitionValidation', () => {
     expect(validateWeaponDefinition(missingGraph)).not.toEqual([]);
   });
 
-  // 生产缺陷最小重现（2026-09-26 记录，保留失败）：validateBuffDefinition 未剥离
-  // actionGraph 再交给 parseCombatBuffDefinitionEntry，合同允许的可执行 Buff 被
-  // "unknown property 'actionGraph'" 拒绝；71 件真实生成武器均命中。位置：
-  // src/core/game-data/validation/buffApplication.ts（validateBuffDefinition 解构清单）。
-  it('接受持有自己图的可执行 Buff（当前因校验层未识别 actionGraph 而失败）', () => {
+  it('接受持有自己动作图的可执行 Buff', () => {
     expect(
       validateWeaponDefinition({
         slug: 'graph-weapon',

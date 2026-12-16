@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { gearDefinitions } from '../../../data/equipment/equipmentDefinitions';
-import { getGearDefinitionSelectionAffixRows } from './gearAffixPresentation';
+import { gearAffixRows } from './gearAffixPresentation';
 import { perlica } from '../../../data/operators/perlica.generated';
 import {
   gearMatchesAffixFilter,
@@ -40,7 +40,7 @@ it('matches only primary or primary-plus-secondary attributes', () => {
 
 it('separates flat attributes from percentage affixes with the same name', () => {
   const rows = (slug: string) =>
-    getGearDefinitionSelectionAffixRows(
+    gearAffixRows(
       gearDefinitions.find(gear => gear.slug === slug)!,
       key => key,
     );

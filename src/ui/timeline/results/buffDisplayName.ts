@@ -23,33 +23,26 @@ export function showBuffLayerBadge(segment: {
 
 /** 只聚合相同属性与公式槽；独立乘法相乘，其余槽相加，不改变原始回执。 */
 function aggregateAttributeEffects(effects: readonly BuffAttributeEffect[]): BuffAttributeEffect[] {
-  const attributes = new Map<string, Map<string, BuffAttributeEffect>>();
+  const bySlot = new Map<string, BuffAttributeEffect>();
   for (const effect of effects) {
     if (!Number.isFinite(effect.value)) continue;
-    let slots = attributes.get(effect.attribute);
-    if (!slots) attributes.set(effect.attribute, (slots = new Map()));
-    const previous = slots.get(effect.slot);
-    const multiply = effect.slot === 'finalMultiplier' || effect.slot === 'baseFinalMultiplier';
-    slots.set(effect.slot, {
-      ...effect,
-      value: previous
-        ? multiply
-          ? previous.value * effect.value
-          : previous.value + effect.value
-        : effect.value,
-    });
+    const key = `${effect.attribute}\u0000${effect.slot}`;
+    const previous = bySlot.get(key);
+    if (!previous) bySlot.set(key, effect);
+    else {
+      const multiply = effect.slot === 'finalMultiplier' || effect.slot === 'baseFinalMultiplier';
+      bySlot.set(key, {
+        ...effect,
+        value: multiply ? previous.value * effect.value : previous.value + effect.value,
+      });
+    }
   }
-  return [...attributes.values()]
-    .flatMap(slots => [...slots.values()])
-    .sort(
-      (a, b) =>
-        effects.findIndex(effect => effect.attribute === a.attribute && effect.slot === a.slot) -
-        effects.findIndex(effect => effect.attribute === b.attribute && effect.slot === b.slot),
-    );
+  return [...bySlot.values()];
 }
 
 function aggregateDamageEffects(effects: readonly BuffDamageEffect[]): BuffDamageEffect[] {
   const result: BuffDamageEffect[] = [];
+  const indices = new Map<string, number>();
   for (const effect of effects) {
     // conditional 没有保存具体条件身份，不能仅因都“有条件”就合并；乘法和即时属性也单独保留。
     if (
@@ -61,18 +54,13 @@ function aggregateDamageEffects(effects: readonly BuffDamageEffect[]): BuffDamag
       result.push(effect);
       continue;
     }
-    const types = [...new Set(effect.damageTypes)].sort();
-    const index = result.findIndex(
-      other =>
-        !other.conditional &&
-        !other.attributeEffect &&
-        other.multiplier === undefined &&
-        other.side === effect.side &&
-        other.zone === effect.zone &&
-        JSON.stringify([...new Set(other.damageTypes)].sort()) === JSON.stringify(types),
-    );
-    if (index < 0) result.push({ ...effect });
-    else result[index] = { ...effect, addition: result[index]!.addition + effect.addition };
+    const key = JSON.stringify([effect.side, effect.zone, [...new Set(effect.damageTypes)].sort()]);
+    const index = indices.get(key);
+    if (index === undefined) {
+      indices.set(key, result.length);
+      result.push(effect);
+    } else
+      result[index] = { ...result[index]!, addition: result[index]!.addition + effect.addition };
   }
   const consumed = new Set<BuffDamageEffect>();
   return result.flatMap(effect => {
@@ -149,26 +137,35 @@ export function corrosionTooltipAtOffset(
 ): ((offset: number) => string) | undefined {
   if (!isCorrosionTimelineBuff(segment.buffId)) return undefined;
   const description = `${title}\n${i18n.t('buffEffects.corrosionOverTime')}`;
-  // members 保留合并前的回执窗口；在同一像素边界采用新窗口。
-  const samples = [...new Set(segment.members.map(member => member.startFrame))]
-    .sort((a, b) => a - b)
-    .map(frame => {
-      const active = segment.members.filter(
-        member => member.startFrame <= frame && frame < member.endFrame,
+  const samples = (segment.attributeHistory ?? [segment]).map(
+    ({ startFrame, attributeEffects }) => ({
+      offset: pointX(startFrame) - left,
+      effects: attributeEffects,
+      text: undefined as string | undefined,
+    }),
+  );
+  return offset => {
+    // 时间压缩可能把多个边界映射到同一像素，取不晚于鼠标位置的最后一次变化。
+    let low = 0,
+      high = samples.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (samples[mid]!.offset <= offset) low = mid + 1;
+      else high = mid;
+    }
+    const sample = samples[Math.max(0, low - 1)];
+    if (!sample) return description;
+    if (sample.text === undefined) {
+      const summary = resolveBuffEffectSummary(
+        { enabled: true, attributeEffects: sample.effects },
+        i18n,
       );
-      const effects = [
-        ...new Map(active.map(member => [member.instanceId, member])).values(),
-      ].flatMap(member => member.attributeEffects ?? []);
-      const summary = resolveBuffEffectSummary({ enabled: true, attributeEffects: effects }, i18n);
-      return {
-        offset: pointX(frame) - left,
-        text: summary
-          ? `${description}\n${i18n.t('buffEffects.corrosionAtTime', { summary })}`
-          : description,
-      };
-    });
-  return offset =>
-    (samples.findLast(sample => sample.offset <= offset) ?? samples[0])?.text ?? description;
+      sample.text = summary
+        ? `${description}\n${i18n.t('buffEffects.corrosionAtTime', { summary })}`
+        : description;
+    }
+    return sample.text;
+  };
 }
 
 export function resolveBuffEffectSummary(

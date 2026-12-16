@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TimelineViewport } from '../useTimelineViewport';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 /**
  * 时间轴的实际战斗时间标尺与准备区边界。
@@ -13,6 +14,7 @@ import { MAX_BATTLE_DURATION_FRAMES, PROJECT_FPS } from '../../../core/project/s
 import { frameToTimelinePx, timelinePxToFrame, timelineTotalWidth } from '../timelineGeometry';
 import {
   projectTimelineOperationMarkers,
+  type TimelineOperation,
   type OperationKeycapMode,
 } from '../timelineOperationMarkers';
 import { projectTimelineRulerTicks } from '../timelineRulerTicks';
@@ -25,14 +27,12 @@ const MIN_BATTLE_DURATION_FRAMES = PROJECT_FPS * 30;
 const props = defineProps<{
   prepFrames: number;
   durationFrames: number;
-  cursorFrame: number;
   pxPerFrame: number;
   snapFrames: number;
-  operations: Parameters<typeof projectTimelineOperationMarkers>[0];
+  operations: readonly TimelineOperation[];
   flash?: { id: string; sequence: number };
   keycapMode: OperationKeycapMode;
-  visibleLeftPx: number;
-  visibleWidthPx: number;
+  viewport: TimelineViewport;
 
   prepExpanded: boolean;
 }>();
@@ -72,9 +72,9 @@ const ticks = computed(() =>
     prepFrames: activePrepFrames.value,
     durationFrames: activeDurationFrames.value,
     pxPerFrame: props.pxPerFrame,
-    visibleLeftPx: props.visibleLeftPx,
-    visibleWidthPx: props.visibleWidthPx,
-    // 父组件每 256px 更新一次可见窗口，缓冲区覆盖窗口边缘的刻度。
+    visibleLeftPx: props.viewport.rulerLeftPx,
+    visibleWidthPx: props.viewport.widthPx,
+    // 刻度与状态条按相同的步长更新，缓冲区覆盖窗口边缘。
     bufferPx: 400,
     prepExpanded: props.prepExpanded,
   }),

@@ -20,7 +20,7 @@ import { OPERATOR_ATTRIBUTES } from '../../../packages/game-data-contract/src/pr
 import { commonBuffDefinitions } from '../../../src/data/buffs/commonDefinitions';
 import { perlica } from '../../../src/data/operators/perlica.generated';
 import { skillSettings } from '../../../src/data/combat/skillSettings';
-import { placeSkillGroup } from '../../../src/ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../../src/application/editor/skillGroupPlacement';
 import { ScenarioSimulationService } from '../../../src/application/simulation/scenarioSimulationService';
 
 // 配装兼容性门禁：干员/公共规则仍用已验证正式基线，不冒充全资源无旧数据重建。

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { requireArray, requireNonEmptyString, requireRecord } from '../src/source/primitives.ts';
-import { writeAtomicBytes, writeAtomicJson } from './downloadGameDataSources.ts';
+import { writeAtomicFile, writeAtomicJson } from '../src/io.ts';
 import { localResource, parseJson } from './gameDataProviders.ts';
 import { readGameplayTagConfigSetExport } from './readGameplayTagConfigSetExport.ts';
 
@@ -88,7 +88,7 @@ export async function exportGameplayTagConfigSet(args: TagSetExportArguments) {
     const row = inspectTagObject(parseJson(resource.content));
     const relative = 'objects/' + index + '.txt';
     const bytes = new TextEncoder().encode(row.text);
-    await writeAtomicBytes(path.join(output, relative), bytes);
+    await writeAtomicFile(path.join(output, relative), bytes);
     objects.push({
       container: row.container,
       sourceFile: row.sourceFile,
@@ -111,7 +111,7 @@ export async function exportGameplayTagConfigSet(args: TagSetExportArguments) {
   const cabBytes = new TextEncoder().encode(
     JSON.stringify({ schemaVersion: 1, entries: [...cabEntries.values()] }),
   );
-  await writeAtomicBytes(path.join(output, 'cab-map.json'), cabBytes);
+  await writeAtomicFile(path.join(output, 'cab-map.json'), cabBytes);
   const manifestPath = path.join(output, 'source-set.json');
   await writeAtomicJson(manifestPath, {
     schemaVersion: 1,

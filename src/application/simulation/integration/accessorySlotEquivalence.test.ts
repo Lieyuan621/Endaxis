@@ -6,7 +6,7 @@ import { createEmptyScenario } from '../../../core/project/createProject';
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 import { skillSettings } from '../../../data/combat/skillSettings';
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 
 it('同一饰品放入任一槽位产生相同属性和伤害', async () => {

@@ -18,13 +18,10 @@ import type { ResolvedActionSequence } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
-import { AbilityEventDispatcher } from '../events/abilityEventDispatcher';
-import type { AbilityEventPayloadMap } from '../events/combatAbilityEvent';
-import { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
 import { createKillEvent } from '../events/killEventTestFixture';
 import { createNativeEventFixture } from '../events/nativeEventTestFixture';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import { SkillSlotOperationExecutor } from '../skills/skillSlotOperationExecutor';
+import { createSkillSlotExecutor } from '../skills/skillSlotTestFixture';
 import { ActionBlackboard } from './actionBlackboard';
 import { ActionBlackboardOperationExecutor } from './actionBlackboardOperationExecutor';
 import { CombatVitals } from '../resources/combatVitals';
@@ -108,7 +105,7 @@ it('来源替换写回宿主，循环内外读取新施法且快照保留，非�
   expect(
     executor.execute(
       { kind: 'changeOriginSkillToEventContextSkill', parameters: {} },
-      { ...context, event: undefined, eventSkillCastInfo: { ...info, skillCastId: 99 } },
+      { ...context, event: undefined, skillCastInfo: { ...info, skillCastId: 99 } },
     ),
   ).toBe(false);
   expect(buff.skillCastInfo).toEqual(info);
@@ -121,9 +118,9 @@ it('属性覆盖随图重置释放一次，重复重置或结束不再撤销', (
     attributes.popRawOverride(key, token),
   );
   const blackboard = new ActionBlackboardOperationExecutor({
+    queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
     entityProperties: {
       read: () => 0,
-      queryTargets: () => [{ kind: 'enemy', enemyId: 'enemy' }],
       pushRawOverride: (_id, key, value) => attributes.pushRawOverride(key, value),
       popRawOverride: pop,
     },
@@ -605,10 +602,8 @@ describe('CombatActionSequenceRuntime', () => {
       const runtime = new CombatActionSequenceRuntime(
         testCombatOperations(
           {
-            skillSlots: new SkillSlotOperationExecutor({
-              changeSkillSlot: vi.fn(),
-              replaceSkillSlot: replace,
-              finishSkillSlotReplacement: finish,
+            skillSlots: createSkillSlotExecutor({
+              skillSlots: { replace, finish },
             }),
           },
           { execute: () => true, evaluate: () => true },
@@ -670,10 +665,8 @@ describe('CombatActionSequenceRuntime', () => {
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
         testCombatOperations({
-          skillSlots: new SkillSlotOperationExecutor({
-            changeSkillSlot: vi.fn(),
-            replaceSkillSlot: replace,
-            finishSkillSlotReplacement: finish,
+          skillSlots: createSkillSlotExecutor({
+            skillSlots: { replace, finish },
           }),
         }),
         context,
@@ -709,13 +702,12 @@ describe('CombatActionSequenceRuntime', () => {
     const bind = (ability: AbilitySystemRuntime) => {
       const register = vi.fn(
         (mapping: Parameters<AbilitySystemRuntime['overrideBasicAttackMapping']>[0]) =>
-          ability.overrideBasicAttackMapping(mapping).registrationId,
+          ability.overrideBasicAttackMapping(mapping),
       );
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
         testCombatOperations({
-          skillSlots: new SkillSlotOperationExecutor({
-            changeSkillSlot: vi.fn(),
+          skillSlots: createSkillSlotExecutor({
             overrideBasicAttackMapping: register,
             finishBasicAttackMapping: id => ability.finishBasicAttackMapping(id),
           }),
@@ -761,14 +753,13 @@ describe('CombatActionSequenceRuntime', () => {
       ],
     };
     const bind = (ability: AbilitySystemRuntime) => {
-      const activate = vi.fn((id: string) => ability.activatePlayerActionMode(id).registrationId);
+      const activate = vi.fn((id: string) => ability.activatePlayerActionMode(id));
       const context = { blackboard: new ActionBlackboard() };
       const runtime = new CombatActionSequenceRuntime(
         testCombatOperations({
-          skillSlots: new SkillSlotOperationExecutor({
-            changeSkillSlot: vi.fn(),
+          skillSlots: createSkillSlotExecutor({
             activatePlayerActionMode: activate,
-            finishPlayerActionMode: id => ability.finishPlayerActionModeActivation(id),
+            finishPlayerActionModeActivation: id => ability.finishPlayerActionModeActivation(id),
           }),
         }),
         context,
@@ -872,14 +863,14 @@ describe('CombatActionSequenceRuntime', () => {
             execute: (step, _context, state) => {
               if (step.kind !== 'skillAffix') return false;
               if (state?.kind !== 'skillAffix') throw new Error('missing SkillAffix action data');
-              state.registrationIds = [17];
+              state.registrationId = 17;
               installed.push(17);
               return true;
             },
             end: (step, _context, state) => {
               if (step.kind !== 'skillAffix' || state?.kind !== 'skillAffix') return;
-              finished.push(...state.registrationIds);
-              state.registrationIds = [];
+              if (state.registrationId !== null) finished.push(state.registrationId);
+              state.registrationId = null;
             },
             evaluate: () => false,
           },
@@ -950,17 +941,7 @@ describe('CombatActionSequenceRuntime', () => {
       sequenceHost: original.sequenceHostState,
       native: native.dispatcher.runtimeState,
     });
-    const dispatcher = new AbilityEventDispatcher<
-      keyof AbilityEventPayloadMap,
-      AbilityEventPayloadMap
-    >(saved.native);
-    const semantic = new CombatSemanticEventRuntime(undefined, {
-      bindNative: (reference, receive) =>
-        dispatcher.bindSubscription(reference, event => {
-          if (event.event !== 'addedBuff') throw new Error('unexpected fixture event');
-          receive({ event });
-        }),
-    });
+    const { dispatcher, semanticEvents: semantic } = createNativeEventFixture(saved.native);
     const execute = vi.fn(() => true);
     const prepare = vi.fn();
     const restored = new CombatActionSequenceRuntime(

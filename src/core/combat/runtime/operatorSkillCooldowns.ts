@@ -1,6 +1,6 @@
 /** 一个干员的同名技能共享冷却。开场和切面恢复选用相同的定义，计时值来自各自的分支。 */
 import type { CompiledSkillCooldownProgram } from '../../compiler/combatProgram';
-import type { CombatOperatorProgram } from './combatRuntimeAssembly';
+import type { CombatRuntimeOperator } from './combatRuntimeEnvironment';
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
 import { SkillCooldown } from '../skills/skillCooldown';
 import type { SkillCooldownState } from '../state/abilityState';
@@ -26,7 +26,7 @@ function cooldownSkillType(program: CompiledSkillCooldownProgram) {
 
 /** 原生 Skill.cooldown：连携先乘后加，战技只加；每次预约时读取当前属性。 */
 export function resolveCombatSkillCooldownFrames(
-  operator: CombatOperatorProgram,
+  operator: CombatRuntimeOperator,
   program: CompiledSkillCooldownProgram,
   baseFrames: number,
 ): number {
@@ -43,7 +43,7 @@ export function resolveCombatSkillCooldownFrames(
 }
 
 export function resolveCombatSkillCooldownConfiguration(
-  operator: CombatOperatorProgram,
+  operator: CombatRuntimeOperator,
   program: CompiledSkillCooldownProgram,
 ): CombatSkillCooldownConfiguration {
   if (program.operatorId !== operator.operatorId) {
@@ -64,7 +64,7 @@ export function resolveCombatSkillCooldownConfiguration(
 
 /** 装备等构筑来源的固定倍率；与实际冷却配置、开场属性面板共用。 */
 export function resolveCombatSkillCooldownMultiplier(
-  operator: Pick<CombatOperatorProgram, 'operatorId' | 'panel'>,
+  operator: Pick<CombatRuntimeOperator, 'operatorId' | 'panel'>,
   skillType: CompiledSkillCooldownProgram['skillType'],
 ): number {
   const multiplier = (operator.panel?.combatModifiers ?? []).reduce((result, modifier) => {
@@ -88,7 +88,7 @@ export function resolveCombatSkillCooldownMultiplier(
 
 /** 后续加入的施放必须与同名技能共用计时配置。原生 ID 只作为调整冷却时的查找别名。 */
 export function registerCooldownCast(
-  operator: CombatOperatorProgram,
+  operator: CombatRuntimeOperator,
   binding: SkillCooldownBinding,
   program: CompiledSkillCooldownProgram,
 ): void {
@@ -106,12 +106,12 @@ export function registerCooldownCast(
 }
 
 export function bindOperatorSkillCooldowns(
-  operator: CombatOperatorProgram,
+  operator: CombatRuntimeOperator,
   saved?: ReadonlyMap<string, SkillCooldownState>,
 ): ReadonlyMap<string, SkillCooldownBinding> {
   // 静态目录确定推进顺序。首个实际定义覆盖同名目录项，其余施放只能复用它。
   const programs = new Map<string, CompiledSkillCooldownProgram>();
-  for (const program of operator.skillCooldownPrograms ?? []) {
+  for (const program of operator.skillCooldownPrograms ?? operator.definitionSkillPrograms ?? []) {
     if (program.operatorId !== operator.operatorId)
       throw new Error(`static cooldown '${program.skillId}' belongs to another operator`);
     if (programs.has(program.skillId))

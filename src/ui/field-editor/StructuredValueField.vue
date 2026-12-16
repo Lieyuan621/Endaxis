@@ -8,7 +8,8 @@ import {
   globalBuffDraftContext,
 } from '../../application/editor/globalBuffFieldContext';
 import { blackboardFieldContextKey } from './blackboardFieldContext';
-import { computed, provide, watch } from 'vue';
+import { computed, provide, shallowRef, watch } from 'vue';
+import { writeNodeField } from '../action-graph/nodeFieldValues';
 import { useI18n } from 'vue-i18n';
 import { EaButton } from '@/design-system';
 import type { DefinitionFieldSchema } from '../definition-editor/fieldSchema';
@@ -81,22 +82,42 @@ provide(
     graphBoundaries: graphSequenceBoundaries(props.schema, props.kind, props.path),
   })),
 );
-const { editing, draft, error, awaitingAcceptance, session, reset, begin, discard, change, stage } =
-  useStructuredDraft(props, {
-    validate(next) {
-      validateStructuredValue(props.schema, props.value, next, {
-        actionValue: props.actionValue,
-        choices: props.referenceChoices,
-        blackboard: blackboard.value,
-        globalBuff: globalBuff.value,
-        graph: props.graph,
-        kind: props.kind,
-        path: props.path,
-      });
-    },
-    change: next => emit('change', next),
-    discard: () => emit('discard'),
-  });
+const draft = shallowRef<unknown>();
+const {
+  editing,
+  error,
+  awaitingAcceptance,
+  session,
+  reset,
+  begin,
+  discard,
+  revise,
+  apply: stage,
+} = useStructuredDraft(props, emit, {
+  begin: () => {
+    draft.value = props.value;
+  },
+  clear: () => {
+    draft.value = undefined;
+  },
+  rejected: 'structuredValue.rejected',
+  proposal() {
+    const next = draft.value;
+    validateStructuredValue(props.schema, props.value, next, {
+      actionValue: props.actionValue,
+      choices: props.referenceChoices,
+      blackboard: blackboard.value,
+      globalBuff: globalBuff.value,
+      graph: props.graph,
+      kind: props.kind,
+      path: props.path,
+    });
+    return next;
+  },
+});
+function change(path: readonly (string | number)[], value: unknown) {
+  if (revise()) draft.value = writeNodeField(draft.value, path.map(String), value);
+}
 watch(() => [props.value, props.editable, props.schema, props.kind, props.path], reset);
 </script>
 

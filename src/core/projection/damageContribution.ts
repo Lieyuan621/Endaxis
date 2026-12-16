@@ -3,6 +3,8 @@
  * 支持 damageScale、直接 multiplyValue、纯加法抗性及可闭合的攻击基数加成。
  * 仅分配本次直接提供者，不递归追究增益来源的来源；未支持的部分保留在自身项。
  */
+import { OPERATOR_ATTRIBUTES } from '../game-data/operatorDefinition';
+import { receiptAttackAttribute } from './attackBreakdown';
 import { CombatObjectOrigins, type CombatObjectNode } from './combatObjectOrigins';
 import type { CombatObjectRef } from '../combat/receipt/combatReceipt';
 import { DAMAGE_RESISTANCES } from '../combat/damage/damageResistance';
@@ -106,15 +108,9 @@ export function projectHitDamageContribution(
         slot('finalMultiplier', 1);
       const attributeFactor =
         1 +
-        ['Strength', 'Agility', 'Intellect', 'Will'].reduce((sum, key) => {
-          const value = data[`attackDetail${key}`],
-            coefficient = data[`attackDetail${key}Coefficient`];
-          return (
-            sum +
-            (typeof value === 'number' && typeof coefficient === 'number'
-              ? Math.floor(value) * coefficient
-              : NaN)
-          );
+        OPERATOR_ATTRIBUTES.reduce((sum, key) => {
+          const { value, coefficient } = receiptAttackAttribute(data, key);
+          return sum + Math.floor(value) * coefficient;
         }, 0);
       const minimum =
         typeof data.attackDetailMinimum === 'number' ? data.attackDetailMinimum : -Infinity;

@@ -1,12 +1,12 @@
-import type { ActionBlackboard } from '../../actions/actionBlackboard';
-import type { BuffContainerState } from '../../state/instanceState';
-import type { GameplayTag } from '../../tags/gameplayTags';
 /**
  * 协调整场战斗中所有 Buff 目标的恢复阶段。
  *
  * 调用方先创建敌人、干员和能力实体的容器外壳，再由本类重建全部实例。只有实例目录完整后，
  * 才绑定全局 Buff 父实例与跨容器关系。候选绑定失败后必须丢弃，不能继续使用半绑定的数据图。
  */
+import type { ActionBlackboard } from '../../actions/actionBlackboard';
+import type { BuffContainerState, BuffInstanceState } from '../../state/instanceState';
+import type { GameplayTag } from '../../tags/gameplayTags';
 import type { ResolvedSkillBuffDefinition } from '../../../compiler/combatProgram';
 import { logicalAbilityEntityRuntimeId } from '../../../game-data/logicalAbilityEntity';
 
@@ -15,8 +15,7 @@ import type { BuffApplicationHandle, BuffOperationTarget } from '../../buffs/buf
 import { buffReferenceKey } from '../../buffs/buffReference';
 import type { GlobalBuffRuntime } from '../../buffs/globalBuffRuntime';
 import type { BuffReference } from '../../state/foundationState';
-import type { BuffInstanceState } from '../../state/instanceState';
-import type { AbilityEntityBuffRuntime } from '../combatRuntimeAssembly';
+import type { AbilityEntityBuffRuntime } from '../combatRuntimeEnvironment';
 
 export interface CombatBuffRestorationOptions {
   readonly targets: ReadonlyMap<string, BuffOperationTarget>;
@@ -42,7 +41,7 @@ export interface RestoredCombatBuffTargetDirectoryOptions {
  */
 export function collectRestoredCombatBuffTargets(
   options: RestoredCombatBuffTargetDirectoryOptions,
-): ReadonlyMap<string, BuffOperationTarget> {
+): Map<string, BuffOperationTarget> {
   const targets = new Map<string, BuffOperationTarget>();
   const add = (
     ownerId: string,
@@ -124,7 +123,7 @@ export function bindRestoredAbilityEntityBuffTargets(
 /** 施放持有的引用可能已失效。是否要求实例仍然存活，由引用方的生命周期决定。 */
 export function createRestoredBuffResolver(targets: ReadonlyMap<string, BuffOperationTarget>) {
   return (reference: BuffReference): BuffApplicationHandle | undefined =>
-    targets.get(reference.ownerId)?.resolveHandle?.(reference);
+    targets.get(reference.ownerId)?.container.resolveHandle(reference);
 }
 
 type RestorationPhase = 'ready' | 'instancesBound' | 'relationsBound' | 'failed';
@@ -185,10 +184,7 @@ export class CombatBuffRestoration {
     try {
       for (const target of this.options.targets.values()) {
         if ((target.runtimeState?.instances.size ?? 0) === 0) continue;
-        if (target.bindRestoredRelations === undefined) {
-          throw new Error(`Buff target '${target.ownerId}' cannot restore relations`);
-        }
-        target.bindRestoredRelations(this.#resolveHandle);
+        target.container.bindRestoredRelations(this.#resolveHandle);
       }
       this.#phase = 'relationsBound';
     } catch (error) {

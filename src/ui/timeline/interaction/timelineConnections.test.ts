@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { ScenarioDocument, SkillCastDocument } from '../../../core/project/schema';
 import {
-  canCreateSkillCastConnection,
+  skillCastConnectionTargets,
+  connectionDirections,
+  connectionPort,
+  isTimelineConnectionPort,
   createSkillCastConnection,
   retargetSkillCastConnection,
   removeTimelineConnection,
@@ -28,11 +31,23 @@ function scenarioWithCasts(): ScenarioDocument {
 }
 
 describe('timeline connections', () => {
+  it('accepts the eight defined ports and falls back on invalid saved values', () => {
+    expect(Object.keys(connectionDirections)).toHaveLength(8);
+    for (const port of Object.keys(connectionDirections)) {
+      expect(isTimelineConnectionPort(port)).toBe(true);
+      expect(connectionPort(port, 'right')).toBe(port);
+    }
+    for (const value of [undefined, 'topRight', 'constructor', '__proto__']) {
+      expect(isTimelineConnectionPort(value)).toBe(false);
+      expect(connectionPort(value, 'left')).toBe('left');
+    }
+  });
+
   it('exposes the same target validity used by the document command', () => {
     const original = scenarioWithCasts();
-    expect(canCreateSkillCastConnection(original, 'cast:1', 'cast:2')).toBe(true);
-    expect(canCreateSkillCastConnection(original, 'cast:1', 'cast:1')).toBe(false);
-    expect(canCreateSkillCastConnection(original, 'missing', 'cast:2')).toBe(false);
+    expect(skillCastConnectionTargets(original, 'cast:1').has('cast:2')).toBe(true);
+    expect(skillCastConnectionTargets(original, 'cast:1').has('cast:1')).toBe(false);
+    expect(skillCastConnectionTargets(original, 'missing').has('cast:2')).toBe(false);
 
     const connected = createSkillCastConnection(original, {
       id: 'connection:1',
@@ -41,14 +56,18 @@ describe('timeline connections', () => {
       toSkillCastId: 'cast:2',
       toPort: 'left',
     });
-    expect(canCreateSkillCastConnection(connected, 'cast:1', 'cast:2')).toBe(false);
-    expect(canCreateSkillCastConnection(connected, 'cast:2', 'cast:1')).toBe(true);
-    expect(canCreateSkillCastConnection(connected, 'cast:1', 'cast:2', 'connection:1')).toBe(true);
-    expect(canCreateSkillCastConnection(connected, 'cast:1', 'cast:2', 'connection:other')).toBe(
+    expect(skillCastConnectionTargets(connected, 'cast:1').has('cast:2')).toBe(false);
+    expect(skillCastConnectionTargets(connected, 'cast:2').has('cast:1')).toBe(true);
+    expect(skillCastConnectionTargets(connected, 'cast:1', 'connection:1').has('cast:2')).toBe(
+      true,
+    );
+    expect(skillCastConnectionTargets(connected, 'cast:1', 'connection:other').has('cast:2')).toBe(
       false,
     );
-    expect(canCreateSkillCastConnection(connected, 'cast:1', 'cast:1', 'connection:1')).toBe(false);
-    expect(canCreateSkillCastConnection(connected, 'cast:1', 'missing', 'connection:1')).toBe(
+    expect(skillCastConnectionTargets(connected, 'cast:1', 'connection:1').has('cast:1')).toBe(
+      false,
+    );
+    expect(skillCastConnectionTargets(connected, 'cast:1', 'connection:1').has('missing')).toBe(
       false,
     );
   });

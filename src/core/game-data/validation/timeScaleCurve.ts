@@ -1,56 +1,17 @@
-/** Shared curve structure validation. No catalog, runtime or editor dependencies. */
-interface SkillDefinitionValidationIssue {
-  path: string;
-  message: string;
-}
-function push(out: SkillDefinitionValidationIssue[], path: string, message: string): void {
-  out.push({ path, message });
-}
-function asRecord(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): Record<string, unknown> | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    push(out, path, 'expected an object');
-    return null;
-  }
-  return value as Record<string, unknown>;
-}
-function requireString(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): string | null {
-  const v = value[key];
-  if (typeof v !== 'string' || v.length === 0) {
-    push(out, `${path}.${key}`, 'expected a non-empty string');
-    return null;
-  }
-  return v;
-}
-function requireFiniteNumber(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
-  if (typeof value[key] !== 'number' || !Number.isFinite(value[key]))
-    push(out, `${path}.${key}`, 'expected a finite number');
-}
+import {
+  asRecord,
+  push,
+  requireFiniteNumber,
+  requireString,
+  type ValidationIssue,
+} from '../../validationFields.ts';
 
-export function validateTimeScaleCurve(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
+export function validateTimeScaleCurve(value: unknown, path: string, out: ValidationIssue[]): void {
   const record = asRecord(value, path, out);
   if (record === null) return;
   const kind = requireString(record, 'kind', path, out);
   if (kind === 'named') {
-    const key = requireString(record, 'key', path, out);
-    if (key !== null && key.length === 0) push(out, `${path}.key`, 'expected a non-empty string');
+    requireString(record, 'key', path, out);
     return;
   }
   if (kind !== 'inline') {

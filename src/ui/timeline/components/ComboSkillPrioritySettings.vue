@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import TimelineToggleRow from './TimelineToggleRow.vue';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
-import { EaButton } from '@/design-system';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import OperatorAvatar from '../../components/OperatorAvatar.vue';
@@ -97,11 +97,11 @@ function keyboardMove(event: KeyboardEvent, index: number): void {
 
 <template>
   <div class="header-more-checklist">
-    <EaButton
-      class="header-more-check-row header-more-tool-row"
-      :aria-pressed="enabled"
+    <TimelineToggleRow
+      :checked="enabled"
       :disabled="scenarioReadOnly"
       @click="emit('toggle')"
+      :label="t('timeline.header.comboSkillPriority')"
     >
       <svg
         class="header-more-tool-row__icon"
@@ -117,21 +117,8 @@ function keyboardMove(event: KeyboardEvent, index: number): void {
       >
         <path d="M4 6h16M4 12h12M4 18h8" />
       </svg>
-      <span class="header-more-tool-row__label">{{ t('timeline.header.comboSkillPriority') }}</span>
-      <svg
-        class="header-more-tool-row__check"
-        viewBox="0 0 16 16"
-        width="13"
-        height="13"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        aria-hidden="true"
-      >
-        <rect x="1" y="1" width="14" height="14" rx="2" />
-        <polyline v-if="enabled" points="3,8 6.5,11.5 13,4.5" />
-      </svg>
-    </EaButton>
+    </TimelineToggleRow>
+
     <div
       v-if="enabled"
       class="combo-priority__portraits"

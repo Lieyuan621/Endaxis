@@ -5,7 +5,6 @@ import type {
   ActionGraphNode,
   ActionGraphStep,
 } from '../../../../packages/game-data-contract/src/actionGraph';
-import type { CombatBuffDefinitionEntry } from '../../../../packages/game-data-contract/src/buffs';
 import type { ResolvedActionSequence } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import { ActionBlackboard } from '../actions/actionBlackboard';
@@ -13,7 +12,7 @@ import { CombatAttributeSet } from '../attributes/combatAttributes';
 import type { CombatOperationContext } from '../skills/skillRuntime';
 import { TimeDilationRuntime } from '../time/timeDilationRuntime';
 import { BuffDefinitionOperationTarget } from './buffDefinitionOperationTarget';
-import type { RegisterBuffAbilityEventAction } from './buffLifecycleSequenceRuntime';
+import type { RegisterAbilityResponse } from '../events/abilityEventResponseContext';
 import { CombatBuffContainer, type CombatBuffDefinition } from './combatBuffs';
 
 const compileGraphEntry = (
@@ -47,47 +46,6 @@ const emptySequence = chainEntry('buff-empty', []);
 type Attribute = 'cost';
 
 describe('BuffDefinitionOperationTarget', () => {
-  it('按 ID 和标签修改所有匹配有限寿命 Buff，不改无限寿命和其他 Buff', () => {
-    const container = new CombatBuffContainer('operator', new CombatAttributeSet());
-    const target = new BuffDefinitionOperationTarget(container, {
-      get: () => undefined,
-      compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
-    });
-    const first = container.add(
-      { id: 'cold', stackingType: 'unlimited', durationSeconds: 10, applyTags: ['cold'] },
-      'source',
-    )!;
-    const second = container.add(
-      { id: 'cold', stackingType: 'unlimited', durationSeconds: 5, applyTags: ['cold'] },
-      'source',
-    )!;
-    const infinite = container.add(
-      { id: 'cold', stackingType: 'unlimited', applyTags: ['cold'] },
-      'source',
-    )!;
-    const other = container.add(
-      { id: 'other', stackingType: 'unique', durationSeconds: 4 },
-      'source',
-    )!;
-    target.setRemainingDuration({ kind: 'id', buffIds: ['cold'] }, 'assign', 20);
-    expect([
-      first.remainingDuration,
-      second.remainingDuration,
-      infinite.remainingDuration,
-      other.remainingDuration,
-    ]).toEqual([20, 20, null, 4]);
-    target.setRemainingDuration(
-      { kind: 'tag', buffTags: ['cold'], tagQueryType: 'hasAny' },
-      'multiply',
-      0.5,
-    );
-    expect([
-      first.remainingDuration,
-      second.remainingDuration,
-      infinite.remainingDuration,
-      other.remainingDuration,
-    ]).toEqual([10, 10, null, 4]);
-  });
   it('终结技暂停普通 Buff，只有采用实体时间的 Buff 可随施法者继续推进', () => {
     const dilation = new TimeDilationRuntime({});
     dilation.startGlobal({
@@ -140,9 +98,7 @@ describe('BuffDefinitionOperationTarget', () => {
         get: id =>
           id === 'nested' ? nested : { id, stackingType: 'refresh', durationSeconds: 10 },
       },
-      undefined,
-      undefined,
-      applied,
+      { onBuffApplied: applied },
     );
     const parent = target.applyScoped({
       buffId: 'nested',
@@ -165,14 +121,8 @@ describe('BuffDefinitionOperationTarget', () => {
       'operator',
       new CombatAttributeSet<string>(),
     );
-    const compile = (entry: CombatBuffDefinitionEntry): CombatBuffDefinition<string> => ({
-      id: entry.id,
-      stackingType: entry.stackingType,
-      durationSeconds: entry.durationSeconds,
-    });
     const original = new BuffDefinitionOperationTarget(originalContainer, {
       get: () => undefined,
-      compile,
     });
     const definition = { stackingType: 'refresh', durationSeconds: 10 } as const;
     original.apply({
@@ -195,7 +145,6 @@ describe('BuffDefinitionOperationTarget', () => {
     );
     const restored = new BuffDefinitionOperationTarget(restoredContainer, {
       get: () => undefined,
-      compile,
     });
 
     const resolveDefinition = (id: string, ownerId: string) =>
@@ -210,17 +159,18 @@ describe('BuffDefinitionOperationTarget', () => {
 
     expect(restored.runtimeState).toBe(saved);
     expect(saved.instances.get(1)!.sourceAttributeOwnerId).toBe('source-entity');
-    expect(restored.findFirstByIds(['saved'])?.remainingDuration).toBe(9);
-    expect(restored.findFirstByIds(['saved'])?.blackboard.getNumber('value')).toBe(3);
-    expect(restored.resolveHandle({ ownerId: 'operator', instanceId: 1 })).toBeDefined();
+    expect(
+      restored.container.findFirstMatching({ kind: 'id', buffIds: ['saved'] })?.remainingDuration,
+    ).toBe(9);
+    expect(
+      restored.container
+        .findFirstMatching({ kind: 'id', buffIds: ['saved'] })
+        ?.blackboard.getNumber('value'),
+    ).toBe(3);
+    expect(restored.container.resolveHandle({ ownerId: 'operator', instanceId: 1 })).toBeDefined();
   });
 
   it('保存动作宿主时优先用带生命周期绑定的来源定义恢复', () => {
-    const compile = (entry: CombatBuffDefinitionEntry): CombatBuffDefinition<string> => ({
-      id: entry.id,
-      stackingType: entry.stackingType,
-      durationSeconds: entry.durationSeconds,
-    });
     const sourceDefinition = {
       stackingType: 'unique',
       durationSeconds: 10,
@@ -232,7 +182,6 @@ describe('BuffDefinitionOperationTarget', () => {
     );
     const original = new BuffDefinitionOperationTarget(originalContainer, {
       get: () => undefined,
-      compile,
     });
     original.configureLifecycleOperations(() => ({
       execute: () => true,
@@ -259,7 +208,6 @@ describe('BuffDefinitionOperationTarget', () => {
     const restored = new BuffDefinitionOperationTarget(restoredContainer, {
       // 元素系统可能预先缓存同身份的静态定义；它不能接管带动作宿主的实例。
       get: id => ({ id, stackingType: 'unique' }),
-      compile,
     });
     restored.configureLifecycleOperations(() => ({
       execute: () => true,
@@ -271,7 +219,7 @@ describe('BuffDefinitionOperationTarget', () => {
         id === 'shared-lifecycle-buff' && ownerId === 'operator' ? sourceDefinition : undefined,
       ),
     ).not.toThrow();
-    expect(restored.resolveHandle({ ownerId: 'enemy', instanceId: 1 })).toBeDefined();
+    expect(restored.container.resolveHandle({ ownerId: 'enemy', instanceId: 1 })).toBeDefined();
   });
 
   it.each(['unique', 'refresh'] as const)(
@@ -300,16 +248,18 @@ describe('BuffDefinitionOperationTarget', () => {
       const target = new BuffDefinitionOperationTarget(
         container,
         { get: id => ({ id, stackingType }) },
-        undefined,
-        undefined,
-        () => events.push('added'),
-        () => events.push('before-output'),
-        event => {
-          events.push('output');
-          expect(event.buff).toBe(container.findFirstByIds(['trigger']));
-          rates.push(keyword.blackboard.getNumber('rate')!);
+        {
+          onBuffApplied: () => events.push('added'),
+          onBeforeBuffApplied: () => events.push('before-output'),
+          onOutputBuff: event => {
+            events.push('output');
+            expect(event.buff).toBe(
+              container.findFirstMatching({ kind: 'id', buffIds: ['trigger'] }),
+            );
+            rates.push(keyword.blackboard.getNumber('rate')!);
+          },
+          onBeforeBuffAdded: () => events.push('before-added'),
         },
-        () => events.push('before-added'),
       );
       const request = { buffId: 'trigger', sourceId: 'source', blackboardValues: {} };
       expect(target.apply(request)).toBe(true);
@@ -341,19 +291,22 @@ describe('BuffDefinitionOperationTarget', () => {
     expect(first.finish('other')).toBe(false);
     expect(target.applyScoped(request)).not.toBe(first);
   });
+  it('共享同一个定义对象的多个 Buff ID 各自叠层，清除一个不会影响另一个', () => {
+    const container = new CombatBuffContainer('operator', new CombatAttributeSet<string>());
+    const target = new BuffDefinitionOperationTarget(container, { get: () => undefined });
+    const definition = { stackingType: 'unlimited' } as const;
+    for (const buffId of ['one', 'two', 'one'])
+      target.apply({ buffId, definition, sourceId: 'operator', blackboardValues: {} });
+    expect(container.buffs.map(buff => buff.definition.id)).toEqual(['one', 'two', 'one']);
+    container.buffs[1]!.finish('other');
+    expect(container.getCountById('one')).toBe(2);
+    expect(container.getCountById('two')).toBe(0);
+  });
+
   it('uses each apply step definition only when creating its own runtime instance', () => {
     const container = new CombatBuffContainer('operator', new CombatAttributeSet<string>());
-    const compiledEntries: CombatBuffDefinitionEntry[] = [];
     const target = new BuffDefinitionOperationTarget(container, {
       get: () => undefined,
-      compile: entry => {
-        compiledEntries.push(entry);
-        return {
-          id: entry.id,
-          stackingType: entry.stackingType,
-          durationSeconds: entry.durationSeconds,
-        };
-      },
     });
 
     const firstDefinition = {
@@ -382,8 +335,8 @@ describe('BuffDefinitionOperationTarget', () => {
       icon: 'endaxis:icons/buffs/shared',
     });
     expect(instance.remainingDuration).toBe(9);
-    // 展示元数据跟随最终运行时定义，但不会污染只负责战斗语义的外部定义编译器输入。
-    expect(compiledEntries[0]).not.toHaveProperty('presentation');
+    expect(instance.definition.id).toBe('shared-key');
+    expect(secondDefinition).not.toHaveProperty('presentation');
   });
 
   it('resolves a stable identity and keeps application values on the created instance', () => {
@@ -418,13 +371,8 @@ describe('BuffDefinitionOperationTarget', () => {
 
   it('keeps an inline dynamic max stack count until application blackboard resolution', () => {
     const container = new CombatBuffContainer('operator', new CombatAttributeSet<string>());
-    const compiledEntries: CombatBuffDefinitionEntry[] = [];
     const target = new BuffDefinitionOperationTarget(container, {
       get: () => undefined,
-      compile: entry => {
-        compiledEntries.push(entry);
-        return { id: entry.id, stackingType: entry.stackingType };
-      },
     });
     const definition = {
       stackingType: 'stack',
@@ -440,7 +388,7 @@ describe('BuffDefinitionOperationTarget', () => {
       });
     }
 
-    expect(compiledEntries[0]).not.toHaveProperty('maxStackCount');
+    expect(container.buffs[0]?.definition.maxStackCount).toEqual({ blackboardKey: 'max_stack' });
     expect(container.getCountById('dynamic-stack')).toBe(2);
   });
 
@@ -449,7 +397,6 @@ describe('BuffDefinitionOperationTarget', () => {
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
     );
 
@@ -507,11 +454,12 @@ describe('BuffDefinitionOperationTarget', () => {
       blackboardValues: {},
       skillCastInfo: { ...skillCastInfo, skillCastId: 4 },
     });
+    const tags = { kind: 'tag', buffTags: definition.applyTags!, tagQueryType: 'hasAny' } as const;
     const count = (cast?: number) => [
-      target.getCountByIds([definition.id], cast),
-      target.getCountByTags(definition.applyTags!, 'hasAny', false, cast),
-      target.getDistinctIdCountByTags(definition.applyTags!, 'hasAny', false, cast),
-      target.getInstanceCountByTags(definition.applyTags!, 'hasAny', false, cast),
+      target.container.countMatching({ kind: 'id', buffIds: [definition.id] }, 'enhance', cast),
+      target.container.countMatching(tags, 'enhance', cast),
+      target.container.countMatching(tags, 'distinctId', cast),
+      target.container.countMatching(tags, 'instance', cast),
     ];
     expect(count()).toEqual([2, 2, 1, 2]);
     expect(count(3)).toEqual([1, 1, 1, 1]);
@@ -524,7 +472,6 @@ describe('BuffDefinitionOperationTarget', () => {
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
     );
 
@@ -548,7 +495,6 @@ describe('BuffDefinitionOperationTarget', () => {
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
     );
     target.configureLifecycleOperations(source => {
@@ -601,11 +547,8 @@ describe('BuffDefinitionOperationTarget', () => {
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
-      undefined,
-      undefined,
-      onBuffApplied,
+      { onBuffApplied },
     );
 
     expect(
@@ -653,18 +596,8 @@ describe('BuffDefinitionOperationTarget', () => {
         container,
         {
           get: () => undefined,
-          compile: entry => ({
-            id: entry.id,
-            stackingType: entry.stackingType,
-            applyTags: entry.applyTags,
-            addingCooldownSeconds,
-          }),
         },
-        undefined,
-        undefined,
-        after,
-        before,
-        output,
+        { onBuffApplied: after, onBeforeBuffApplied: before, onOutputBuff: output },
       );
       const request = {
         buffId: 'frozen',
@@ -672,6 +605,7 @@ describe('BuffDefinitionOperationTarget', () => {
         blackboardValues: {},
         definition: {
           stackingType: 'unique' as const,
+          addingCooldownSeconds,
           applyTags: ['Skill/Character/Common/SpellStatus/Frozen'],
         },
       };
@@ -692,11 +626,8 @@ describe('BuffDefinitionOperationTarget', () => {
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
-      undefined,
-      undefined,
-      observer,
+      { onBuffApplied: observer },
     );
 
     expect(
@@ -722,21 +653,21 @@ describe('BuffDefinitionOperationTarget', () => {
   });
 
   it('registers an added-Buff response before publishing the successful application', () => {
-    let handleAdded: Parameters<RegisterBuffAbilityEventAction>[2] | undefined;
+    let handleAdded: Parameters<RegisterAbilityResponse>[2] | undefined;
     const execute = vi.fn(() => true);
     const target = new BuffDefinitionOperationTarget(
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
-      undefined,
-      (event, _priority, handle) => {
-        expect(event).toBe('addedBuff');
-        handleAdded = handle;
-        return { dispose: vi.fn() };
+      {
+        registerAbilityEventAction: (event, _priority, handle) => {
+          expect(event).toBe('addedBuff');
+          handleAdded = handle;
+          return { dispose: vi.fn() };
+        },
+        onBuffApplied: payload => handleAdded?.({ event: 'addedBuff', payload }),
       },
-      payload => handleAdded?.({ event: 'addedBuff', payload }),
     );
     target.configureLifecycleOperations(() => ({ execute, evaluate: () => true }));
 
@@ -766,7 +697,7 @@ describe('BuffDefinitionOperationTarget', () => {
   });
 
   it('preserves the dormant character-side spell-infliction response as its own event', () => {
-    let handleInfliction: Parameters<RegisterBuffAbilityEventAction>[2] | undefined;
+    let handleInfliction: Parameters<RegisterAbilityResponse>[2] | undefined;
     const observed: unknown[] = [];
     // 响应结束会恢复上下文，必须在执行期间观察事件，不能检查 spy 保存的可变上下文引用。
     const execute = vi.fn((_step: unknown, context?: CombatOperationContext) => {
@@ -777,13 +708,13 @@ describe('BuffDefinitionOperationTarget', () => {
       new CombatBuffContainer('operator', new CombatAttributeSet()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
       },
-      undefined,
-      (event, _priority, handle) => {
-        expect(event).toBe('beforeTakeSpellInfliction');
-        handleInfliction = handle;
-        return { dispose: vi.fn() };
+      {
+        registerAbilityEventAction: (event, _priority, handle) => {
+          expect(event).toBe('beforeTakeSpellInfliction');
+          handleInfliction = handle;
+          return { dispose: vi.fn() };
+        },
       },
     );
     target.configureLifecycleOperations(() => ({ execute, evaluate: () => true }));
@@ -852,53 +783,63 @@ it.each(['source', 'recipient'] as const)(
       'old-source',
     )!;
     const regular: string[] = [];
+    let intercept = true;
+    const writer = new EventContextConditionExecutor();
+    const seen: string[] = [];
     const target = new BuffDefinitionOperationTarget(
       container,
       { get: id => (id === 'incoming' ? definition : { id, stackingType: 'unlimited' }) },
-      undefined,
-      undefined,
-      () => regular.push('added'),
-      () => regular.push('beforeOutput'),
-      undefined,
-      () => regular.push('beforeAdded'),
+      {
+        onBuffApplied: () => regular.push('added'),
+        onBeforeBuffApplied: () => regular.push('beforeOutput'),
+        onBeforeBuffAdded: () => regular.push('beforeAdded'),
+        beforeImmunityEvents: {
+          beforeOutput: event => {
+            if (!intercept) return;
+            seen.push('source:' + event.buffId);
+            expect(Object.hasOwn(event, 'isExtra')).toBe(false);
+            if (phase === 'source' && event.buffId === 'incoming') {
+              expect(
+                writer.execute(
+                  { kind: 'terminateAddingBuff', parameters: {} },
+                  {
+                    blackboard: new ActionBlackboard(),
+                    event: { event: 'beforeOutputBuffBeforeImmune', payload: event },
+                  },
+                ),
+              ).toBe(true);
+              expect(
+                target.apply({
+                  buffId: 'replacement',
+                  sourceId: 'new-source',
+                  blackboardValues: {},
+                }),
+              ).toBe(true);
+            }
+          },
+          beforeAdded: event => {
+            if (!intercept) return;
+            seen.push('recipient:' + event.buffId);
+            if (phase === 'recipient' && event.buffId === 'incoming') {
+              writer.execute(
+                { kind: 'terminateAddingBuff', parameters: {} },
+                {
+                  blackboard: new ActionBlackboard(),
+                  event: { event: 'beforeAddedBuffBeforeImmune', payload: event },
+                },
+              );
+              expect(
+                target.apply({
+                  buffId: 'replacement',
+                  sourceId: 'new-source',
+                  blackboardValues: {},
+                }),
+              ).toBe(true);
+            }
+          },
+        },
+      },
     );
-    const writer = new EventContextConditionExecutor();
-    const seen: string[] = [];
-    target.configureBeforeImmunityEvents({
-      beforeOutput: event => {
-        seen.push('source:' + event.buffId);
-        expect(Object.hasOwn(event, 'isExtra')).toBe(false);
-        if (phase === 'source' && event.buffId === 'incoming') {
-          expect(
-            writer.execute(
-              { kind: 'terminateAddingBuff', parameters: {} },
-              {
-                blackboard: new ActionBlackboard(),
-                event: { event: 'beforeOutputBuffBeforeImmune', payload: event },
-              },
-            ),
-          ).toBe(true);
-          expect(
-            target.apply({ buffId: 'replacement', sourceId: 'new-source', blackboardValues: {} }),
-          ).toBe(true);
-        }
-      },
-      beforeAdded: event => {
-        seen.push('recipient:' + event.buffId);
-        if (phase === 'recipient' && event.buffId === 'incoming') {
-          writer.execute(
-            { kind: 'terminateAddingBuff', parameters: {} },
-            {
-              blackboard: new ActionBlackboard(),
-              event: { event: 'beforeAddedBuffBeforeImmune', payload: event },
-            },
-          );
-          expect(
-            target.apply({ buffId: 'replacement', sourceId: 'new-source', blackboardValues: {} }),
-          ).toBe(true);
-        }
-      },
-    });
     expect(
       target.apply({ buffId: 'incoming', sourceId: 'source', blackboardValues: {}, isExtra: true }),
     ).toBe(false);
@@ -907,7 +848,7 @@ it.each(['source', 'recipient'] as const)(
     expect(container.getCountById('replacement')).toBe(1);
     expect(seen.includes('recipient:incoming')).toBe(phase === 'recipient');
     expect(regular).toEqual(['beforeOutput', 'beforeAdded', 'added']);
-    target.configureBeforeImmunityEvents({});
+    intercept = false;
     expect(target.apply({ buffId: 'incoming', sourceId: 'source', blackboardValues: {} })).toBe(
       true,
     );

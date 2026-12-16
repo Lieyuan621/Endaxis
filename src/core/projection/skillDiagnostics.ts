@@ -1,3 +1,4 @@
+import { requireIdentity } from './receiptFields';
 import { skillInputIssues, type SkillInputIssue } from '../combat/skills/combatInputExecution';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import type { ComboWindowConsumeFailure } from '../combat/skills/comboWindowRuntime';
@@ -93,12 +94,13 @@ function appendDiagnostic<Reason extends string>(
   entry: CombatReceiptEntry,
   reason: Reason,
 ): void {
-  const { frame, sourceId } = entry;
-  if (!sourceId) throw new Error(`receipt ${entry.sequence} '${entry.event}' has no sourceId`);
+  const frame = entry.frame;
+  const sourceId = requireIdentity(entry, 'sourceId');
   const skillId = entry.data?.skillId;
   if (typeof skillId !== 'string' || !skillId)
     throw new Error(`receipt ${entry.sequence} '${entry.event}' has no skillId`);
-  const key = JSON.stringify([frame, sourceId, skillId]);
+  // 同一帧可能排了两次相同技能，各自的失败原因仍属于不同的释放。
+  const key = JSON.stringify([frame, sourceId, skillId, entry.data?.castId]);
   let group = groups.get(key);
   if (!group) {
     group = { frame, sourceId, skillId, reasons: [], receiptSequences: [] };

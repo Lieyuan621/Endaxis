@@ -1,29 +1,24 @@
 /**
- * 恢复能力实体目录，并收齐敌人、干员、能力实体和投射物的 Buff 容器。
- *
- * 本阶段只绑定实体身份、寿命、黑板、定时标记和可选 Buff 容器，不启动子技能、不发布生成事件，
- * 也不恢复 Buff 实例。返回的完整目标表供后续整场 Buff 协调器统一建立实例与关系。
+ * 在已装配的实体目录上恢复 Buff 容器。收齐各宿主后才能绑定实例之间的引用。
+ * 实体的逐帧推进与结束清理由同一套战斗钩子负责。
  */
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { collectRestoredCombatBuffTargets } from './combatBuffRestoration';
 import type { CombatRuntimeRestorePreparation } from './combatRuntimeRestorePreparation';
 import type { RestoredCombatRuntimeFoundation } from './combatRuntimeRestoreFoundation';
+import type { LogicalAbilityEntityRuntime } from '../../abilities/logicalAbilityEntityRuntime';
 import {
-  LogicalAbilityEntityRuntime,
-  type LogicalAbilityEntityRuntimeHooks,
-} from '../../abilities/logicalAbilityEntityRuntime';
-import { logicalAbilityEntityRuntimeId } from '../../../game-data/logicalAbilityEntity';
-import { COMBAT_FRAME_INTERVAL } from '../../time/combatClock';
+  logicalAbilityEntityRuntimeId,
+  type AbilityEntityTargetRef,
+} from '../../../game-data/logicalAbilityEntity';
 import type { BuffOperationTarget } from '../../buffs/buffOperationExecutor';
-import type { AbilityEntityBuffRuntime } from '../combatRuntimeAssembly';
-import { uniformAbilityTickDeltas } from '../../time/timeDilationRuntime';
+import type { AbilityEntityBuffRuntime } from '../combatRuntimeEnvironment';
 
 export interface RestoreCombatAbilityEntityDirectoryOptions {
   readonly preparation: CombatRuntimeRestorePreparation;
   readonly foundation: RestoredCombatRuntimeFoundation;
-  readonly hooks?: LogicalAbilityEntityRuntimeHooks;
-  /** 恢复后新生成的实体由完整装配登记；目录仍须推进它们的 Buff。 */
-  readonly resolveDynamicBuffs?: (instanceId: number) => AbilityEntityBuffRuntime | undefined;
+  readonly runtime: LogicalAbilityEntityRuntime;
+  readonly register: (target: AbilityEntityTargetRef, buffs: AbilityEntityBuffRuntime) => void;
 }
 
 export interface RestoredCombatAbilityEntityDirectory {
@@ -33,51 +28,8 @@ export interface RestoredCombatAbilityEntityDirectory {
 
 export function bindRestoredCombatAbilityEntityDirectory(
   options: RestoreCombatAbilityEntityDirectoryOptions,
-): RestoredCombatAbilityEntityDirectory {
-  const shared = options.foundation.shared;
-  const targets = new Map<string, BuffOperationTarget>();
-  const resolveEntityBuffs = (instanceId: number): AbilityEntityBuffRuntime | undefined =>
-    (targets.get(logicalAbilityEntityRuntimeId(instanceId)) as
-      AbilityEntityBuffRuntime | undefined) ?? options.resolveDynamicBuffs?.(instanceId);
-  const runtime = new LogicalAbilityEntityRuntime({
-    restoredState: options.preparation.graph.instances.abilityEntities,
-    allocateInstanceId: () => shared.abilityEntityInstanceIds.allocate(),
-    resolveDeltaSeconds: entity =>
-      COMBAT_FRAME_INTERVAL *
-      (shared.timeDilation?.getEntityScale(logicalAbilityEntityRuntimeId(entity.instanceId)) ?? 1),
-    timedMarkerClocks: {
-      globalScaled: shared.timeDilation ?? shared.clock,
-    },
-    hooks: {
-      ...options.hooks,
-      tickBuffs: entity => {
-        const buffs = resolveEntityBuffs(entity.instanceId);
-        if (buffs !== undefined) {
-          buffs.advanceWithDeltas(
-            shared.timeDilation === null
-              ? uniformAbilityTickDeltas(COMBAT_FRAME_INTERVAL)
-              : shared.timeDilation.getAbilityTickDeltas(
-                  logicalAbilityEntityRuntimeId(entity.instanceId),
-                  COMBAT_FRAME_INTERVAL,
-                ),
-          );
-        }
-        options.hooks?.tickBuffs?.(entity);
-      },
-      recycleBuffs: entity => {
-        resolveEntityBuffs(entity.instanceId)?.recycleFinishedBuffs?.();
-        options.hooks?.recycleBuffs?.(entity);
-      },
-      finished: (entity, reason) => {
-        options.hooks?.finished?.(entity, reason);
-        resolveEntityBuffs(entity.instanceId)?.releaseAll();
-        options.foundation.environment.runtimeOptions.clearPendingAbilityEvents?.(
-          logicalAbilityEntityRuntimeId(entity.instanceId),
-        );
-        targets.delete(logicalAbilityEntityRuntimeId(entity.instanceId));
-      },
-    },
-  });
+) {
+  const { runtime } = options;
   const createAbilityEntityTarget =
     options.foundation.environment.runtimeOptions.createAbilityEntityBuffRuntime;
   if (createAbilityEntityTarget === undefined) {
@@ -89,7 +41,7 @@ export function bindRestoredCombatAbilityEntityDirectory(
       state.buffs,
     ]),
   );
-  for (const [ownerId, target] of collectRestoredCombatBuffTargets({
+  const targets = collectRestoredCombatBuffTargets({
     enemyStates: options.preparation.graph.enemies,
     enemyTargets: new Map(
       [...options.foundation.environment.runtimeOptions.enemyInstances!].map(([id, enemy]) => [
@@ -100,10 +52,12 @@ export function bindRestoredCombatAbilityEntityDirectory(
     operatorStates,
     operatorTargets: options.foundation.operatorBuffTargets,
     abilityEntities: runtime,
-    createAbilityEntityTarget,
-  })) {
-    targets.set(ownerId, target);
-  }
+    createAbilityEntityTarget: (id, blackboard, target, tags, state) => {
+      const buffs = createAbilityEntityTarget(id, blackboard, target, tags, state);
+      options.register(target, buffs);
+      return buffs;
+    },
+  });
   for (const [instanceId, state] of options.preparation.graph.instances.projectiles.instances) {
     if (state.buffs === null) continue;
     const target = { kind: 'abilityEntity' as const, instanceId };
@@ -117,6 +71,7 @@ export function bindRestoredCombatAbilityEntityDirectory(
     );
     if (buffs.ownerId !== ownerId || buffs.runtimeState !== state.buffs)
       throw new Error(`projectile '${instanceId}' Buff target does not bind its saved state`);
+    options.register(target, buffs);
     targets.set(ownerId, buffs);
   }
   return { runtime, targets };

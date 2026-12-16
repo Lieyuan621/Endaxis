@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { loadoutText } from './loadoutText';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaCheckbox, EaInput } from '@/design-system';
 import type { OperatorBuildPreset } from '../../../application/editor/operatorBuildPreset';
 import type { GameDataRepository } from '../../../core/game-data/gameDataRepository';
-import { getOperatorGameName } from '../../gameText';
+
 import OperatorPresetBuildSummary from './OperatorPresetBuildSummary.vue';
 const props = defineProps<{
   presets: readonly OperatorBuildPreset[];
@@ -13,6 +14,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [selected: OperatorBuildPreset[]] }>();
 const { t, locale } = useI18n();
+const names = computed(() => loadoutText(props.gameData, locale.value));
 const scope = ref(props.initialOperatorSlug ? 'operator' : 'all');
 const search = ref('');
 const selected = ref(
@@ -30,7 +32,7 @@ const visible = computed(() =>
     p =>
       (scope.value === 'all' || p.build.operator.operatorSlug === props.initialOperatorSlug) &&
       (!search.value.trim() ||
-        [p.name, getOperatorGameName(p.build.operator.operatorSlug, locale.value)].some(text =>
+        [p.name, names.value.operator(p.build.operator.operatorSlug)].some(text =>
           text.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()),
         )),
   ),
@@ -54,7 +56,7 @@ function toggleVisible(checked: boolean) {
         size="sm"
         :pressed="scope === 'operator'"
         @click="scope = 'operator'"
-        >{{ getOperatorGameName(initialOperatorSlug, locale) }}</EaButton
+        >{{ names.operator(initialOperatorSlug) }}</EaButton
       >
       <EaButton size="sm" :pressed="scope === 'all'" @click="scope = 'all'">{{
         t('operatorPresets.all', { count: presets.length })

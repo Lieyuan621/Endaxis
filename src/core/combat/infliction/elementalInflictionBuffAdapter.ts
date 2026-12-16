@@ -145,7 +145,11 @@ export class ElementalInflictionBuffAdapter<Key extends string> {
         // 只继承累计值；新来源的起始值、增长速度、上限和持续时间仍由本次配方决定。
         const previousCorrosion =
           secondElement === 'nature'
-            ? this.target.findFirstByTags(['Skill/Character/Common/SpellStatus/Corrupt'])
+            ? this.target.findFirstMatching({
+                kind: 'tag',
+                buffTags: ['Skill/Character/Common/SpellStatus/Corrupt'],
+                tagQueryType: 'hasAny',
+              })
             : undefined;
         return this.add(this.index.getCompoundStatus(firstElement, secondElement), {
           ...addOptions,

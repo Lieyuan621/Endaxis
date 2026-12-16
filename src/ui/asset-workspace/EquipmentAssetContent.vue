@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BUILD_LEVELS } from '../../core/game-data/buildProgression';
 import { resolveImage } from '../imageResources';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -22,7 +23,6 @@ const emit = defineEmits<{
 }>();
 const { t, te } = useI18n();
 const label = (field: string) => t(`definitionEditor.fields.${field}`);
-const levels = [1, 20, 40, 60, 80, 90];
 const contributionFields = ['modifiers', 'eventHandlers', 'blackboard'];
 const basicFields = computed(() =>
   props.fields.filter(
@@ -94,7 +94,7 @@ function summary(field: string) {
       <thead>
         <tr>
           <th>{{ t('assetWorkspace.equipment.attribute') }}</th>
-          <th v-for="level in levels" :key="level">Lv{{ level }}</th>
+          <th v-for="level in BUILD_LEVELS" :key="level">Lv{{ level }}</th>
         </tr>
       </thead>
       <tbody>
@@ -104,7 +104,7 @@ function summary(field: string) {
               {{ t('assetWorkspace.equipment.attack') }}
             </EaButton>
           </th>
-          <td v-for="(level, index) in levels" :key="level">
+          <td v-for="(level, index) in BUILD_LEVELS" :key="level">
             {{ edit.definition.baseAttackAtLevelNodes[index] ?? '—' }}
           </td>
         </tr>

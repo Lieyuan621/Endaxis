@@ -1,3 +1,4 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   parseBlackboardAssignmentsSource,
   type BlackboardAssignmentSource,
@@ -50,19 +51,11 @@ export type GlobalBuffActionSource =
  * 纯界面动作删除。公共 GlobalBuff 的 ID 来自游戏代码中的 BuffConst，原始载荷只保存
  * 来源、持续时间和创建次数。
  */
-export function parseComboGlobalBuffActionSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): GlobalBuffActionSource {
-  const action = requireActionRecord(value, ['source', 'duration', 'count'], path);
-  return {
-    kind: 'createComboGlobalBuff',
-    source: parseTargetReferenceSource(action.source, `${path}.source`),
-    duration: parseScalarSource(action.duration, `${path}.duration`, inheritedBlackboard),
-    count: parseScalarSource(action.count, `${path}.count`, inheritedBlackboard),
-  };
-}
+export const parseComboGlobalBuffActionSource = defineActionParser('createComboGlobalBuff', {
+  source: parseTargetReferenceSource,
+  duration: parseScalarSource,
+  count: parseScalarSource,
+});
 
 export function parseCreateGlobalBuffActionSource(
   value: unknown,

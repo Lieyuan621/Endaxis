@@ -10,12 +10,8 @@ import {
   createLegacyPreservedInputRunner,
   type LegacyRuntimeReplacementResolver,
 } from './preservedInputs';
-import { ScenarioSimulationService } from '../simulation/scenarioSimulationService';
-import { skillSettings, skillSettingResources } from '../../data/combat/skillSettings';
-import { elementalAttachments } from '../../data/buffs/elementalAttachments';
-import { compoundStatusFactories } from '../../data/buffs/compoundStatusFactories';
-import { MechanicAdapterRegistry } from '../../core/scenarioMechanics/mechanicCompiler';
-import { contingencyContractMechanicAdapter } from '../../data/contingencyContract/contingencyContractAdapter';
+import { createScenarioSimulationService } from '../simulation/createScenarioSimulationService';
+
 import { expandLegacyRecursiveSkillSequences } from './recursiveSequenceExpansion';
 import { listSkillGroupDefinitionBindings } from '../../core/game-data/operatorSkillDefinitions';
 import type { OperatorDefinition } from '../../core/game-data/operatorDefinition';
@@ -195,23 +191,7 @@ export function convertLegacyTimeline(
 ) {
   const prepared = prepareLegacySourceBestEffort(input, mappings);
   const result = createLegacyProjectImporter(repository).migrate(prepared.source);
-  const mechanicAdapters = new MechanicAdapterRegistry([contingencyContractMechanicAdapter]);
-  const simulation = new ScenarioSimulationService({
-    index: repository,
-    mechanicAdapters,
-    elementalInflictionDocument: elementalAttachments,
-    spellInflictionSettings: skillSettings,
-    compoundStatusFactories,
-    resources: {
-      sharedSpGain: { baseGainEfficiency: skillSettingResources.atbGainEfficiency },
-      spRecoveryPauseDuration: skillSettingResources.atbRecoverInterval,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: {
-        selfGainPerSp: skillSettingResources.atbConsumedDefaultUspGainSelf,
-        otherGainPerSp: skillSettingResources.atbConsumedDefaultUspGainOther,
-      },
-    },
-  });
+  const simulation = createScenarioSimulationService(repository);
   const issues = [...prepared.issues];
   const fatalIssues: { path: string; message: string }[] = [];
   let project = result.ok ? result.value : null;

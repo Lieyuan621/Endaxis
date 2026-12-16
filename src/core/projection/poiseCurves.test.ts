@@ -4,7 +4,7 @@ import type { PoiseChangePoint } from './poiseChangePoints';
 import {
   projectPoiseBrokenSegments,
   projectPoiseCurve,
-  projectPoiseCurveFromReceipt,
+  readPoiseChanges,
   projectPoiseKnotSegments,
 } from './poiseCurves';
 
@@ -36,36 +36,37 @@ function change(overrides: Partial<PoiseChangePoint> = {}): PoiseChangePoint {
 
 describe('projectPoiseCurve', () => {
   it('上限变化与恢复按回执顺序使用当时上限', () => {
-    const curve = projectPoiseCurveFromReceipt(
+    const curve = projectPoiseCurve(
       INITIAL,
-      [
-        {
-          frame: 0,
-          time: 0,
-          sequence: 1,
-          event: 'MaxPoiseChanged',
-          targetId: 'enemy',
-          data: { previousPoise: 300, currentPoise: 600, maxPoise: 600 },
-        },
-        {
-          targetId: 'enemy',
-          frame: 10,
-          time: 1 / 3,
-          sequence: 2,
-          event: 'PoiseRecovered',
-          data: { poise: 600 },
-        },
-        {
-          frame: 20,
-          time: 2 / 3,
-          sequence: 3,
-          event: 'MaxPoiseChanged',
-          targetId: 'enemy',
-          data: { previousPoise: 600, currentPoise: 300, maxPoise: 300 },
-        },
-      ],
-      0,
-      'enemy',
+      readPoiseChanges(
+        [
+          {
+            frame: 0,
+            time: 0,
+            sequence: 1,
+            event: 'MaxPoiseChanged',
+            targetId: 'enemy',
+            data: { previousPoise: 300, currentPoise: 600, maxPoise: 600 },
+          },
+          {
+            targetId: 'enemy',
+            frame: 10,
+            time: 1 / 3,
+            sequence: 2,
+            event: 'PoiseRecovered',
+            data: { poise: 600 },
+          },
+          {
+            frame: 20,
+            time: 2 / 3,
+            sequence: 3,
+            event: 'MaxPoiseChanged',
+            targetId: 'enemy',
+            data: { previousPoise: 600, currentPoise: 300, maxPoise: 300 },
+          },
+        ],
+        'enemy',
+      ),
     );
     expect(curve.points.map(point => point.value)).toEqual([300, 600, 600, 300]);
     expect(curve.maximumPoints?.map(point => point.value)).toEqual([300, 600, 300]);
@@ -169,7 +170,7 @@ describe('projectPoiseCurve', () => {
       },
     ];
 
-    const curve = projectPoiseCurveFromReceipt(INITIAL, entries, 0, 'enemy');
+    const curve = projectPoiseCurve(INITIAL, readPoiseChanges(entries, 'enemy'));
     expect(curve.points).toEqual([
       { frame: 0, time: 0, sequence: null, value: 300 },
       { frame: 10, time: 1 / 3, sequence: 3, value: 0 },
@@ -180,20 +181,21 @@ describe('projectPoiseCurve', () => {
 
   it('拒绝与最大值不一致的失衡恢复事实', () => {
     expect(() =>
-      projectPoiseCurveFromReceipt(
+      projectPoiseCurve(
         INITIAL,
-        [
-          {
-            sequence: 1,
-            frame: 30,
-            time: 1,
-            event: 'PoiseRecovered',
-            targetId: 'enemy',
-            data: { poise: 250, hasPoiseBrokenTag: false },
-          },
-        ],
-        0,
-        'enemy',
+        readPoiseChanges(
+          [
+            {
+              sequence: 1,
+              frame: 30,
+              time: 1,
+              event: 'PoiseRecovered',
+              targetId: 'enemy',
+              data: { poise: 250, hasPoiseBrokenTag: false },
+            },
+          ],
+          'enemy',
+        ),
       ),
     ).toThrow('restored to 250, expected 300');
   });
@@ -237,17 +239,49 @@ describe('projectPoiseKnotSegments', () => {
       applied(30, 100, 0, true),
       applied(90, 300, 130),
     ];
-    expect(projectPoiseKnotSegments(entries, 300, [0.25, 0.5], 60, 100, 'enemy')).toEqual([
+    expect(
+      projectPoiseKnotSegments(readPoiseChanges(entries, 'enemy'), 300, [0.25, 0.5], 60, 100),
+    ).toEqual([
       { startFrame: 20, endFrame: 80 },
       { startFrame: 90, endFrame: 100 },
     ]);
-    expect(projectPoiseKnotSegments(entries, 300, [0.25, 0.5], 60, 19, 'enemy')).toEqual([]);
+    expect(
+      projectPoiseKnotSegments(readPoiseChanges(entries, 'enemy'), 300, [0.25, 0.5], 60, 19),
+    ).toEqual([]);
+  });
+
+  it('同帧上限变化只影响排在它之后的节点判定', () => {
+    const changes = readPoiseChanges(
+      [
+        { ...applied(10, 300, 250), sequence: 1 },
+        {
+          sequence: 2,
+          frame: 10,
+          time: 1 / 3,
+          event: 'MaxPoiseChanged',
+          targetId: 'enemy',
+          data: { previousPoise: 250, currentPoise: 500, maxPoise: 600 },
+        },
+        { ...applied(10, 500, 400), sequence: 3 },
+      ],
+      'enemy',
+    );
+    expect(projectPoiseCurve(INITIAL, changes).points.map(point => point.value)).toEqual([
+      300, 250, 500, 400,
+    ]);
+    expect(projectPoiseKnotSegments(changes, 300, [0.25], 60, 55)).toEqual([
+      { startFrame: 10, endFrame: 55 },
+    ]);
   });
 
   it('没有节点或节点时长时不显示条纹', () => {
     const entries = [applied(20, 300, 140)];
-    expect(projectPoiseKnotSegments(entries, 300, [], 60, 100, 'enemy')).toEqual([]);
-    expect(projectPoiseKnotSegments(entries, 300, [0.5], 0, 100, 'enemy')).toEqual([]);
+    expect(projectPoiseKnotSegments(readPoiseChanges(entries, 'enemy'), 300, [], 60, 100)).toEqual(
+      [],
+    );
+    expect(
+      projectPoiseKnotSegments(readPoiseChanges(entries, 'enemy'), 300, [0.5], 0, 100),
+    ).toEqual([]);
   });
 });
 

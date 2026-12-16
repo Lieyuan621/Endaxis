@@ -1,7 +1,5 @@
-import type {
-  AbilityEventRegistration,
-  TrackedAbilityEventRegistration,
-} from '../events/abilityEventDispatcher';
+import type { AbilityEventRegistration } from '../events/abilityEventDispatcher';
+import type { AbilityEventSubscriptionReference } from '../state/foundationState';
 import type { BuffApplicationHandle } from '../buffs/combatBuffs';
 import { BuffChildren } from '../buffs/buffChildren';
 import { createAbilityEventHostState, type AbilityEventHostState } from '../state/abilityState';
@@ -65,19 +63,21 @@ export class AbilityEventHostLifecycle {
       throw new Error('cannot register with a disposed Ability host');
     }
     this.#registrations.push(registration);
-    this.#state.registrations.push([
-      ...((registration as Partial<TrackedAbilityEventRegistration>).subscriptions ?? []),
-    ]);
+    this.#state.registrations.push([...(registration.subscriptions ?? [])]);
   }
 
   /**
    * 把恢复后重新建立的处理函数连接到保存订阅；不增加订阅数据，也不改变原注册顺序。
    * 调用方必须按来源程序原顺序绑定，并通过事件目录的 bind 接口取得 registration。
    */
-  bindRestoredRegistration(registration: TrackedAbilityEventRegistration): void {
+  bindRestoredRegistration(registration: AbilityEventRegistration): void {
     if (this.#disposing || this.#state.disposed) {
       registration.dispose();
       throw new Error('cannot bind a registration to a disposed Ability host');
+    }
+    if (registration.subscriptions === undefined) {
+      registration.dispose();
+      throw new Error('restored Ability event registration has no subscription references');
     }
     const saved = this.#state.registrations[this.#registrations.length];
     if (saved === undefined) {
@@ -140,8 +140,8 @@ export class AbilityEventHostLifecycle {
 }
 
 function sameSubscriptions(
-  saved: readonly TrackedAbilityEventRegistration['subscriptions'][number][],
-  current: readonly TrackedAbilityEventRegistration['subscriptions'][number][],
+  saved: readonly AbilityEventSubscriptionReference[],
+  current: readonly AbilityEventSubscriptionReference[],
 ): boolean {
   return (
     saved.length === current.length &&

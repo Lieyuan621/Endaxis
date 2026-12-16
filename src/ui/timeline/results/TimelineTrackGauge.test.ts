@@ -1,3 +1,4 @@
+import { createTimelineAxis } from '../timelineGeometry';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { expect, it } from 'vitest';
@@ -18,10 +19,8 @@ function render(initialFrame: number, initialValue: number, prepExpanded = true)
             ],
           },
           color: '#fff',
-          prepFrames: 90,
+          axis: createTimelineAxis(90, 2, prepExpanded),
           durationFrames: 60,
-          pxPerFrame: 2,
-          prepExpanded,
         }),
     }),
   );

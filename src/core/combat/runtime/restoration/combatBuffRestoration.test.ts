@@ -4,8 +4,7 @@ import { LogicalAbilityEntityRuntime } from '../../abilities/logicalAbilityEntit
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { CombatAttributeSet } from '../../attributes/combatAttributes';
 import { BuffDefinitionOperationTarget } from '../../buffs/buffDefinitionOperationTarget';
-import type { CombatBuffDefinitionEntry } from '../../../../../packages/game-data-contract/src/buffs';
-import { CombatBuffContainer, type CombatBuffDefinition } from '../../buffs/combatBuffs';
+import { CombatBuffContainer } from '../../buffs/combatBuffs';
 import { GlobalBuffRuntime } from '../../buffs/globalBuffRuntime';
 import type { BuffContainerState } from '../../state/instanceState';
 import { createGlobalBuffState } from '../../state/instanceState';
@@ -14,12 +13,6 @@ import {
   collectRestoredCombatBuffTargets,
   CombatBuffRestoration,
 } from './combatBuffRestoration';
-
-const compile = (entry: CombatBuffDefinitionEntry): CombatBuffDefinition<string> => ({
-  id: entry.id,
-  stackingType: entry.stackingType,
-  durationSeconds: entry.durationSeconds,
-});
 
 function restoreTarget(ownerId: string, state: BuffContainerState<string>) {
   const container = new CombatBuffContainer(
@@ -30,7 +23,7 @@ function restoreTarget(ownerId: string, state: BuffContainerState<string>) {
       restoredState: state,
     },
   );
-  return new BuffDefinitionOperationTarget(container, { get: () => undefined, compile });
+  return new BuffDefinitionOperationTarget(container, { get: () => undefined });
 }
 
 it('整场 Buff 恢复按定义所有者绑定同名实例，并从当前实体接回来源属性', () => {
@@ -40,7 +33,6 @@ it('整场 Buff 恢复按定义所有者绑定同名实例，并从当前实体�
   const secondContainer = new CombatBuffContainer<string>('second', secondAttributes);
   const first = new BuffDefinitionOperationTarget(firstContainer, {
     get: () => undefined,
-    compile,
   });
   const firstDefinition = { stackingType: 'refresh', durationSeconds: 5 } as const;
   const secondDefinition = { stackingType: 'refresh', durationSeconds: 9 } as const;
@@ -83,7 +75,10 @@ it('整场 Buff 恢复按定义所有者绑定同名实例，并从当前实体�
   restoration.bindRelations();
 
   expect(requestedDefinitions).toEqual(['first:shared']);
-  expect(restoredFirst.findFirstByIds(['shared'])?.remainingDuration).toBe(5);
+  expect(
+    restoredFirst.container.findFirstMatching({ kind: 'id', buffIds: ['shared'] })
+      ?.remainingDuration,
+  ).toBe(5);
   expect(() => restoration.bindRelations()).toThrow("Buff restoration phase is 'relationsBound'");
 });
 
@@ -94,7 +89,6 @@ it('来源属性实体缺失时使整个候选进入失败状态', () => {
   );
   const original = new BuffDefinitionOperationTarget(originalContainer, {
     get: () => undefined,
-    compile,
   });
   const definition = { stackingType: 'unique' } as const;
   original.apply({
@@ -128,7 +122,6 @@ it('普通实例完成后接回全局父实例，结束父层只清理恢复分�
   );
   const originalTarget = new BuffDefinitionOperationTarget(originalContainer, {
     get: () => undefined,
-    compile,
   });
   const childDefinition = { stackingType: 'unlimited' } as const;
   const globalDefinition: CompiledGlobalBuffDefinition = {
@@ -171,7 +164,7 @@ it('普通实例完成后接回全局父实例，结束父层只清理恢复分�
   restoredGlobal.finishInstance(1, 'early');
 
   expect(restoredGlobal.getCount('global')).toBe(0);
-  expect(restoredTarget.getCountByIds(['child'])).toBe(0);
+  expect(restoredTarget.container.getCountById('child')).toBe(0);
   expect(originalGlobal.getCount('global')).toBe(1);
 });
 
@@ -217,7 +210,6 @@ it('按能力实体目录重建已存在的 Buff 目标，并绑定同一实体�
       );
       return new BuffDefinitionOperationTarget(container, {
         get: () => undefined,
-        compile,
       });
     },
   );

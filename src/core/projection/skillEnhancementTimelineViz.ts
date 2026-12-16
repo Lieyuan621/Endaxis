@@ -1,4 +1,5 @@
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { stringData } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 
 /** 由技能定义明确声明的“本次释放创建哪个强化状态”关系。 */
 export interface SkillEnhancementTimelineBinding {
@@ -14,17 +15,7 @@ export interface SkillEnhancementTimelineSegment extends SkillEnhancementTimelin
   readonly completed: boolean;
 }
 
-function stringData(
-  data: Readonly<Record<string, CombatReceiptValue>> | undefined,
-  key: string,
-): string | undefined {
-  const value = data?.[key];
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function instanceIdData(
-  data: Readonly<Record<string, CombatReceiptValue>> | undefined,
-): number | undefined {
+function instanceIdData(data: CombatReceiptEntry['data']): number | undefined {
   const value = data?.instanceId;
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 }

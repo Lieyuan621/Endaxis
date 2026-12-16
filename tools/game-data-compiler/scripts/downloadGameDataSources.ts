@@ -1,8 +1,15 @@
+import { isMain } from './cli.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createCompilerTemporaryDirectory, renameWithRetry } from '../src/io.ts';
+import { fileURLToPath } from 'node:url';
+import {
+  createCompilerTemporaryDirectory,
+  renameWithRetry,
+  writeAtomicFile,
+  writeAtomicJson,
+  runConcurrent,
+} from '../src/io.ts';
 
 import {
   AkedbSnapshot,
@@ -156,7 +163,7 @@ export async function downloadGameDataSources(args: DownloadArguments): Promise<
     async function save(logicalPath: string, destination: string, tableName?: string) {
       const item = await resource(logicalPath, destination, tableName);
       parseJson(item.content);
-      await writeAtomicBytes(path.join(staging, destination), item.content);
+      await writeAtomicFile(path.join(staging, destination), item.content);
       const { content, ...identity } = item;
       const entry = {
         logicalPath,
@@ -264,49 +271,6 @@ export function parseCollectionManifest(value: unknown, collection: string): str
   return files.sort((left, right) => left.localeCompare(right));
 }
 
-export async function writeAtomicBytes(output: string, content: Uint8Array): Promise<void> {
-  const parent = path.dirname(output);
-  await fs.mkdir(parent, { recursive: true });
-  const workspace = await createCompilerTemporaryDirectory('atomic-file', parent);
-  const temporary = path.join(workspace, 'generated');
-  try {
-    await fs.writeFile(temporary, content);
-    await renameWithRetry(temporary, output);
-  } finally {
-    await fs.rm(workspace, { recursive: true, force: true });
-  }
-}
-
-export async function writeAtomicJson(output: string, value: unknown): Promise<void> {
-  await writeAtomicBytes(output, new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`));
-}
-
-export async function runConcurrent<T>(
-  values: readonly T[],
-  workers: number,
-  run: (value: T) => Promise<void>,
-): Promise<void> {
-  let nextIndex = 0;
-  let failed = false;
-  let failure: unknown;
-  await Promise.all(
-    Array.from({ length: Math.min(workers, values.length) }, async () => {
-      while (!failed && nextIndex < values.length) {
-        const value = values[nextIndex++]!;
-        try {
-          await run(value);
-        } catch (error) {
-          if (!failed) {
-            failed = true;
-            failure = error;
-          }
-        }
-      }
-    }),
-  );
-  if (failed) throw failure;
-}
-
 export function parseArguments(values: readonly string[]): DownloadArguments {
   const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
   const result = new Map<string, string>();
@@ -404,7 +368,6 @@ function requireSafeCollectionFile(value: string, sourcePath: string): string {
   return parsed;
 }
 
-const entryPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : null;
-if (entryPath === import.meta.url) {
+if (isMain(import.meta.url)) {
   await downloadGameDataSources(parseArguments(process.argv.slice(2)));
 }

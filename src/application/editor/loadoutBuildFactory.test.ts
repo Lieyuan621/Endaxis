@@ -1,3 +1,4 @@
+import { resolveGearArtificingLevels } from '../../core/game-data/buildProgression';
 import { describe, expect, it } from 'vitest';
 import type { GearDefinition, WeaponDefinition } from '../../core/game-data/equipmentDefinition';
 import { perlica } from '../../data/operators';
@@ -5,8 +6,6 @@ import {
   createDefaultGearInstance,
   createDefaultOperatorInstance,
   createDefaultWeaponInstance,
-  resolveGearArtificingLevels,
-  resolveMaxGearArtificingLevels,
 } from './loadoutBuildFactory';
 
 const gearDisplay = {
@@ -30,7 +29,8 @@ describe('loadoutBuildFactory', () => {
 
     expect(resolveGearArtificingLevels(gear, 3)).toEqual([0, 3, 3]);
     expect(resolveGearArtificingLevels(gear, 99)).toEqual([0, 3, 5]);
-    expect(resolveMaxGearArtificingLevels(gear)).toEqual([0, 3, 5]);
+    expect(resolveGearArtificingLevels(gear, 'max')).toEqual([0, 3, 5]);
+    expect(resolveGearArtificingLevels(gear, [1, 5, 2])).toEqual([0, 3, 2]);
     expect(createDefaultGearInstance(gear, 99).artificingLevels).toEqual([0, 3, 5]);
   });
 

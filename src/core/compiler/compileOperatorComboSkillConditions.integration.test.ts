@@ -1,4 +1,3 @@
-import { firstScenarioEnemy } from '../project/level';
 import { fixtureGameplayTagRegistry } from '../../../tools/game-data-compiler/test/gameplayTagFixtures.ts';
 import { describe, expect, it } from 'vitest';
 import { unityComboConditionFixture } from '../../../tools/game-data-compiler/test/unityComboConditionFixture.ts';
@@ -24,13 +23,11 @@ import {
 } from '../project/projectDefinitionLibrary';
 import { withProjectOperatorTemplate } from '../../test/projectOperatorTemplateFixture';
 import { serializeProjectDocument, parseProjectDocument } from '../project/serialization';
-import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
 import { validateComboSkillConditions } from '../game-data/validateComboSkillConditions';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { compileScenarioRuntimeAssembly } from './compileScenarioRuntimeAssembly';
-import { compileScenarioEnemy } from './compileScenarioEnemy';
 import { StandardPlayerDamageEnvironment } from '../combat/runtime/standardPlayerDamageEnvironment';
-import { createEnemyCombatVitals } from '../combat/resources/combatVitalsFactory';
 import { CombatRuntimeAssembly } from '../combat/runtime/combatRuntimeAssembly';
 import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators.ts';
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
@@ -270,21 +267,6 @@ describe('原生条件经正式项目定义进入实际附着', () => {
         const restoredDefinition = repository.getOperator('project:operator:native-combo')!;
         expect(restoredDefinition.entityBlackboard?.EntityBB_wisd_greater_will).toBe(deckGate);
         expect(restoredDefinition.entityBlackboardInitializers).toEqual([]);
-        const environment = new StandardPlayerDamageEnvironment({
-          primaryEnemyId: 'enemy',
-          criticalSamples: { nextCriticalSample: () => 1 },
-          resolveNonRandomRuntimeSnapshot: () => ({
-            runtimeExtensionMultiplier: 1,
-            appliesIgniteDamageMultiplier: false,
-            appliesPhysicalInflictionDamageMultiplier: false,
-          }),
-          enemyVitals: createEnemyCombatVitals(
-            compileScenarioEnemy(firstScenarioEnemy(restoredScenario).enemy),
-          ),
-          elementalInflictionDocument: elementalAttachments,
-          spellInflictionSettings: skillSettings,
-        });
-        const pending: string[] = [];
         const compiled = compileScenarioRuntimeAssembly(restoredScenario, {
           index: repository,
           resources: {
@@ -293,22 +275,19 @@ describe('原生条件经正式项目定义进入实际附着', () => {
             ultimateEnergySystemUnlocked: true,
             normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
           },
-          environment: {
-            comboSkillPendingInterval: 5,
-            ...environment.runtimeOptions,
-            skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
-            timeDilation: {
-              config: timeDilationRuntimeConfig,
-            },
-            onPendingComboCondition: (operatorId, program, value) => {
-              expect(operatorId).toBe('owner');
-              expect(value.assignPairs).toEqual({ consumed_layer: 0, consumed_type: 0 });
-              expect(value.inputTargets).toEqual([{ kind: 'operator', operatorId: 'owner' }]);
-              expect(value.triggerTargets).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
-              pending.push(program.key);
-            },
-          },
         });
+        const environment = new StandardPlayerDamageEnvironment({
+          enemyPrograms: compiled.enemyPrograms,
+          criticalSamples: { nextCriticalSample: () => 1 },
+          resolveNonRandomRuntimeSnapshot: () => ({
+            runtimeExtensionMultiplier: 1,
+            appliesIgniteDamageMultiplier: false,
+            appliesPhysicalInflictionDamageMultiplier: false,
+          }),
+          elementalInflictionDocument: elementalAttachments,
+          spellInflictionSettings: skillSettings,
+        });
+        const pending: string[] = [];
         expect(compiled.operators[0]!.initialEntityBlackboard?.EntityBB_wisd_greater_will).toBe(
           deckGate,
         );
@@ -318,7 +297,22 @@ describe('原生条件经正式项目定义进入实际附着', () => {
             binding => binding.program.skillType === 'comboSkill',
           ) ?? false,
         ).toBe(actualCombo);
-        const assembly = new CombatRuntimeAssembly(compiled);
+        const assembly = new CombatRuntimeAssembly({
+          ...compiled,
+          comboSkillPendingInterval: 5,
+          ...environment.runtimeOptions,
+          skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
+          timeDilation: {
+            config: timeDilationRuntimeConfig,
+          },
+          onPendingComboCondition: (operatorId, program, value) => {
+            expect(operatorId).toBe('owner');
+            expect(value.assignPairs).toEqual({ consumed_layer: 0, consumed_type: 0 });
+            expect(value.inputTargets).toEqual([{ kind: 'operator', operatorId: 'owner' }]);
+            expect(value.triggerTargets).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
+            pending.push(program.key);
+          },
+        });
         expect(pending).toEqual([
           ...(element === 'nature' ? ['condition:0'] : []),
           ...(deckGate === 0 ? ['condition:4'] : []),

@@ -1,21 +1,24 @@
-import { ref, watch, type WatchSource } from 'vue';
-import type { ScenarioSimulationRun } from '../../../application/simulation/scenarioSimulationService';
+import { shallowRef, watch, type WatchSource } from 'vue';
+import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import type { SkillHitTarget } from './publishedHitDetail';
 
-/** 有稳定命中身份时重新定位；其他回执在新结果发布后取消选择，不能复用旧序号。 */
-export function useSimulationReceiptSelection(run: WatchSource<ScenarioSimulationRun | null>) {
-  const sequence = ref<number | null>(null);
+/** 技能命中按技能块定位。单条伤害按回执序号打开，重新发布后只能通过命中身份重新定位。 */
+export function useSimulationReceiptSelection(
+  receipts: WatchSource<readonly Pick<CombatReceiptEntry, 'sequence' | 'data'>[] | null>,
+) {
+  const target = shallowRef<SkillHitTarget | number | null>(null);
   watch(
-    run,
+    receipts,
     (next, previous) => {
-      if (sequence.value === null) return;
-      const key = previous?.receiptEntries.find(entry => entry.sequence === sequence.value)?.data
-        ?.hitIdentity;
-      sequence.value =
+      const sequence = target.value;
+      if (typeof sequence !== 'number') return;
+      const key = previous?.find(entry => entry.sequence === sequence)?.data?.hitIdentity;
+      target.value =
         typeof key === 'string'
-          ? (next?.receiptEntries.find(entry => entry.data?.hitIdentity === key)?.sequence ?? null)
+          ? (next?.find(entry => entry.data?.hitIdentity === key)?.sequence ?? null)
           : null;
     },
     { flush: 'sync' },
   );
-  return sequence;
+  return target;
 }

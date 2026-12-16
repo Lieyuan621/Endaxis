@@ -1,3 +1,4 @@
+import { isMain } from './cli.ts';
 import { prepareContractSources, verifyContractSources } from './contractSources.ts';
 import {
   GAME_LOCALE_FILES,
@@ -8,13 +9,14 @@ import {
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { downloadGameDataSources, loadSourceCatalog } from './downloadGameDataSources.ts';
+import { writeAtomicJson } from '../src/io.ts';
+import { DEFAULT_CDN, DEFAULT_LOCAL_BASE } from './gameDataProviders.ts';
 import {
-  downloadGameDataSources,
-  loadSourceCatalog,
-  writeAtomicJson,
-} from './downloadGameDataSources.ts';
-import { DEFAULT_CDN, DEFAULT_LOCAL_BASE, localResource, parseJson } from './gameDataProviders.ts';
+  readNativeConfig,
+  type NativeCatalogInput,
+  type NativeConfigName,
+} from './nativeConfigCatalog.ts';
 import { generateGearDefinitions } from './generateGearDefinitions.ts';
 import { exportGameplayTagConfigSet } from './exportGameplayTagConfigSet.ts';
 import { generateGameplayTagCatalog } from './generateGameplayTagCatalog.ts';
@@ -261,11 +263,8 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
         const generationArgs = {
           tablesDirectory: path.join(sourceRoot, 'TableCfg-current'),
           outputDirectory: path.join(candidateRoot, relativeOutput),
-          check: false,
         };
-        const generated = await generateGearDefinitions(generationArgs);
-        // 重跑真实领域生成器做确定性检查，不把写文件成功当成重建成功。
-        await generateGearDefinitions({ ...generationArgs, check: true });
+        const generated = await generateAndCheck(generationArgs, generateGearDefinitions);
         return {
           ...generated,
           deterministicCheck: 'passed',
@@ -322,10 +321,8 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
               skillDirectory: path.join(sourceRoot, 'SkillData'),
               spawnerDirectory: path.join(sourceRoot, 'SpawnerConfig'),
               levelDirectory: path.join(sourceRoot, 'LevelData'),
-              check: false,
             };
-            const generated = await generateEnemyDefinitions(generationInput);
-            await generateEnemyDefinitions({ ...generationInput, check: true });
+            const generated = await generateAndCheck(generationInput, generateEnemyDefinitions);
             return {
               ranks,
               generated,
@@ -361,10 +358,8 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
           sourceSet: true,
           sourceRoot: tagRoot,
           allowNewSource: true,
-          check: false,
         };
-        const generated = await generateGameplayTagCatalog(input);
-        await generateGameplayTagCatalog({ ...input, check: true });
+        const generated = await generateAndCheck(input, generateGameplayTagCatalog);
         return {
           ...exported,
           ...generated,
@@ -373,27 +368,10 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
         };
       });
       if (tagsOkay) {
-        const timeDilationCatalog = path.join(
-          candidateRoot,
-          'src/data/combat/timeDilationCatalog.generated.ts',
-        );
-        const battleCommandMappingCatalog = path.join(
-          candidateRoot,
-          'src/data/combat/battleCommandMappingCatalog.generated.ts',
-        );
-        const movementSettingCatalog = path.join(
-          candidateRoot,
-          'src/data/combat/movementSettingCatalog.generated.ts',
-        );
-        const hitStopCurveCatalog = path.join(
-          candidateRoot,
-          'src/data/combat/hitStopCurveCatalog.generated.ts',
-        );
+        const combatOutput = (name: string) =>
+          path.join(candidateRoot, 'src/data/combat', `${name}.generated.ts`);
+        const timeDilationCatalog = combatOutput('timeDilationCatalog');
         const skillSettingCatalog = path.join(runRoot, 'intermediate/skill-setting.catalog.json');
-        const runtimeSkillSettings = path.join(
-          candidateRoot,
-          'src/data/combat/skillSettings.generated.ts',
-        );
         const globalBuffCatalog = path.join(
           runRoot,
           'intermediate/global-buff-templates.generated.json',
@@ -420,10 +398,8 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
             tableRoot: contractSources?.localeRoot ?? path.join(sourceRoot, 'TableCfg-current'),
             revision: snapshot!.version,
             output: contingencyContractLocaleRoot,
-            check: false,
           };
-          const generated = await generateContingencyContractLocales(input);
-          await generateContingencyContractLocales({ ...input, check: true });
+          const generated = await generateAndCheck(input, generateContingencyContractLocales);
           contingencyContractGlobalBuffIds =
             contractSources?.globalBuffIds ?? generated.globalBuffIds;
           return {
@@ -433,108 +409,63 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
             note: 'termType 只按当前程序集显式枚举分类；目录尚不表示对应 Buff 已全部进入模拟。',
           };
         });
-        const timeDilationOkay = await stage('time-dilation', async () => {
-          const sourceUrl = await resolveNamedManifestAssetPreview(
-            args.localBase,
-            'timedilationconfig.asset',
-            'assets/beyond/dynamicassets/gamedata/gameplayconfig/timedilationconfig.asset',
-            snapshot!.version,
-          );
-          const input = {
-            sourceUrl,
-            gameplayTagCatalog: tags,
-            output: timeDilationCatalog,
-            check: false,
-          };
-          const generated = await generateTimeDilationCatalog(input);
-          await generateTimeDilationCatalog({ ...input, check: true });
-          return {
-            ...generated,
-            sourceUrl,
-            deterministicCheck: 'passed',
-            note: '来自当前 VFS manifest；在 VFS 与 AKEDB 版本身份闭合前仍只是候选。',
-          };
-        });
-        const battleCommandMappingOkay = await stage('battle-command-mapping', async () => {
-          const sourceUrl = await resolveNamedManifestAssetPreview(
-            args.localBase,
-            'battlecommandmappingconfig.asset',
-            'assets/beyond/dynamicassets/gamedata/gameplayconfig/battlecommandmappingconfig.asset',
-            snapshot!.version,
-          );
-          const input = { sourceUrl, output: battleCommandMappingCatalog, check: false };
-          const generated = await generateBattleCommandMappingCatalog(input);
-          await generateBattleCommandMappingCatalog({ ...input, check: true });
-          return {
-            ...generated,
-            sourceUrl,
-            deterministicCheck: 'passed',
-            note: '来自当前 VFS manifest；保留原生秒值，不在生成边界量化为帧。',
-          };
-        });
+        const native = { localBase: args.localBase, version: snapshot!.version };
+        const catalog = async (
+          name: NativeConfigName,
+          output: string,
+          generate: (args: NativeCatalogInput) => Promise<object>,
+          note: string,
+        ) => {
+          const source = await readNativeConfig(name, native);
+          const generated = await generateAndCheck({ source, output }, generate);
+          return { ...generated, sourceUrl: source.sourceUrl, deterministicCheck: 'passed', note };
+        };
+        const timeDilationOkay = await stage('time-dilation', () =>
+          catalog(
+            'TimeDilationConfig',
+            timeDilationCatalog,
+            input => generateTimeDilationCatalog({ ...input, gameplayTagCatalog: tags }),
+            '按当前版本的时间膨胀配置和标签目录生成。',
+          ),
+        );
+        const battleCommandMappingOkay = await stage('battle-command-mapping', () =>
+          catalog(
+            'BattleCommandMappingConfig',
+            combatOutput('battleCommandMappingCatalog'),
+            generateBattleCommandMappingCatalog,
+            '保留原生秒值，不在生成边界量化为帧。',
+          ),
+        );
         const movementSettingOkay = await stage('movement-setting', async () => {
-          const sourceUrl = await resolveNamedManifestAssetPreview(
-            args.localBase,
-            'movementsetting_default.asset',
-            'assets/beyond/dynamicassets/gamedata/gameplayconfig/movementsetting/movementsetting_default.asset',
-            snapshot!.version,
+          const misc = await readNativeConfig('GameplayMiscSetting', native);
+          return catalog(
+            'MovementSetting_Default',
+            combatOutput('movementSettingCatalog'),
+            input => generateMovementSettingCatalog({ ...input, misc }),
+            '连续 Dash 的内外窗口保留原生秒值。',
           );
-          const miscSourceUrl = await resolveNamedManifestAssetPreview(
-            args.localBase,
-            'gameplaymiscsetting.asset',
-            'assets/beyond/dynamicassets/gamedata/gameplayconfig/gameplaymiscsetting.asset',
-            snapshot!.version,
-          );
-          const input = { sourceUrl, miscSourceUrl, output: movementSettingCatalog, check: false };
-          const generated = await generateMovementSettingCatalog(input);
-          await generateMovementSettingCatalog({ ...input, check: true });
-          return {
-            ...generated,
-            sourceUrl,
-            deterministicCheck: 'passed',
-            note: '来自当前 VFS manifest；连续 Dash 的内外窗口保留原生秒值。',
-          };
         });
-        const hitStopOkay = await stage('hit-stop', async () => {
-          const sourceUrl = await resolveNamedManifestAssetPreview(
-            args.localBase,
-            'hitstopconfig.asset',
-            'assets/beyond/dynamicassets/gamedata/gameplayconfig/hitstopconfig.asset',
-            snapshot!.version,
-          );
-          const input = { sourceUrl, output: hitStopCurveCatalog, check: false };
-          const generated = await generateHitStopCurveCatalog(input);
-          await generateHitStopCurveCatalog({ ...input, check: true });
-          return {
-            ...generated,
-            sourceUrl,
-            deterministicCheck: 'passed',
-            note: '来自当前 VFS manifest；与 TimeDilation 分开保留命中停顿曲线身份。',
-          };
-        });
-        const skillSettingOkay = await stage('skill-setting', async () => {
-          const sourceUrl = await resolveNamedManifestAssetPreview(
-            args.localBase,
-            'skillsetting.asset',
-            'assets/beyond/dynamicassets/gamedata/gameplayconfig/skillsetting.asset',
-            snapshot!.version,
-          );
-          const input = {
-            sourceUrl,
-            revision: snapshot!.version,
-            output: skillSettingCatalog,
-            runtimeOutput: runtimeSkillSettings,
-            check: false,
-          };
-          const generated = await generateSkillSettingCatalog(input);
-          await generateSkillSettingCatalog({ ...input, check: true });
-          return {
-            ...generated,
-            sourceUrl,
-            deterministicCheck: 'passed',
-            note: '来自当前 VFS manifest；在 VFS 与 AKEDB 版本身份闭合前仍只是候选。',
-          };
-        });
+        const hitStopOkay = await stage('hit-stop', () =>
+          catalog(
+            'HitStopConfig',
+            combatOutput('hitStopCurveCatalog'),
+            generateHitStopCurveCatalog,
+            '与时间膨胀分开保留命中停顿曲线。',
+          ),
+        );
+        const skillSettingOkay = await stage('skill-setting', () =>
+          catalog(
+            'SkillSetting',
+            skillSettingCatalog,
+            input =>
+              generateSkillSettingCatalog({
+                ...input,
+                revision: native.version,
+                runtimeOutput: combatOutput('skillSettings'),
+              }),
+            '技能配置目录与运行时数据使用同一份原生设置。',
+          ),
+        );
         const globalBuffsOkay = await stage('global-buffs', async () => {
           if (!contingencyContractOkay) {
             throw new Error('Contingency Contract catalog is unavailable');
@@ -547,13 +478,11 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
               'tools/game-data-compiler/config/globalBuffIdentities.json',
             ),
             output: globalBuffCatalog,
-            check: false,
             additionalIdentities: contingencyContractGlobalBuffIds,
             referenceDataRoot: path.join(sourceRoot, 'BuffData'),
             tolerateUnsupportedAdditionalIdentities: true,
           };
-          const generated = await generateGlobalBuffCatalog(input);
-          await generateGlobalBuffCatalog({ ...input, check: true });
+          const generated = await generateAndCheck(input, generateGlobalBuffCatalog);
           return {
             ...generated,
             deterministicCheck: 'passed',
@@ -597,10 +526,8 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
                 root,
                 'tools/game-data-compiler/config/contingencyContractSimulationScope.json',
               ),
-              check: false,
             };
-            const generated = await generateCombatDefinitionCandidates(input);
-            await generateCombatDefinitionCandidates({ ...input, check: true });
+            const generated = await generateAndCheck(input, generateCombatDefinitionCandidates);
             if (!args.skipContingencyContract) {
               await generateContingencyContractShareLayouts(
                 input.tableRoot,
@@ -1270,22 +1197,17 @@ export function parseRebuildArguments(values: readonly string[]): RebuildArgumen
   };
 }
 
-async function resolveNamedManifestAssetPreview(
-  localBase: string,
-  name: string,
-  expectedPath: string,
-  version: string,
-): Promise<string> {
-  const file = name.replace(/\.asset$/, '.json');
-  const endpoint = new URL('NativeConfig/' + file, localBase.replace(/\/?$/, '/'));
-  const resource = await localResource(localBase, 'NativeConfig/' + file, version);
-  const document = parseJson(resource.content) as { asset?: { Container?: unknown } };
-  if (document.asset?.Container !== expectedPath)
-    throw new Error(endpoint + ': unexpected native configuration identity');
-  return endpoint.href;
+/** 对同一份输入分别生成和复查，第二次调用必须只读。 */
+async function generateAndCheck<Input extends object, Summary>(
+  input: Input,
+  generate: (args: Input & { check: boolean }) => Promise<Summary>,
+) {
+  const result = await generate({ ...input, check: false });
+  await generate({ ...input, check: true });
+  return result;
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   const { report, exitCode } = await rebuildGameData(parseRebuildArguments(process.argv.slice(2)));
   for (const stage of report.stages) console.log(`${stage.id}: ${stage.status}`);
   console.log(

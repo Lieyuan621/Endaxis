@@ -8,7 +8,10 @@ import { skillFixture } from '../../../test/skillFixture';
 import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { ScenarioDocument, SkillCastDocument } from '../../../core/project/schema';
-import type { TimelineDocumentIdAllocator, TimelineDocumentIdKind } from './placeSkillGroup';
+import type {
+  TimelineDocumentIdAllocator,
+  TimelineDocumentIdKind,
+} from '../../../application/editor/projectDocumentIdAllocator';
 import { copyTimelineActions, copyTimelineItems, pasteTimelineActions } from './timelineClipboard';
 import { collectTimelineItems, timelineItemKey } from './timelineItems';
 

@@ -398,6 +398,50 @@ it('承伤倍率仅将四种等值法术合并，物理独立显示', () => {
   expect(different).toContain('受到的heat伤害×0.8');
 });
 
+it('多个腐蚀实例交替改值时，每个像素显示该处最后一次生效的合计值，重复悬停不重新翻译', () => {
+  const slices = (instanceId: number, frames: number[], values: number[]) =>
+    values.map((value, i) => ({
+      buffId: 'buff_common_natural_cryst_triggered_wrapper',
+      targetId: 'enemy',
+      instanceId,
+      placement: 'upper' as const,
+      enabled: true,
+      enhanceCount: 0,
+      layers: 1,
+      startReason: i === 0 ? ('applied' as const) : ('modifierChanged' as const),
+      startFrame: frames[i]!,
+      endFrame: frames[i + 1]!,
+      attributeEffects: [
+        'PhysicalResistance',
+        'FireResistance',
+        'PulseResistance',
+        'CrystResistance',
+        'NaturalResistance',
+      ].map(attribute => ({ attribute, slot: 'baseAddition' as const, value })),
+    }));
+  const segments = mergeOverlappingBuffTimelineSegments([
+    ...slices(3, [0, 30, 60], [-2, -4]),
+    ...slices(8, [0, 10, 40, 60], [-3, -4, -6]),
+  ]);
+  expect(segments).toHaveLength(1);
+  let translations = 0;
+  const text = corrosionTooltipAtOffset(segments[0]!, '腐蚀', 0, frame => Math.min(frame, 30), {
+    te: () => true,
+    t: (key, values) => {
+      if (key === 'buffEffects.corrosionAtTime') translations++;
+      return zh.buffEffects[key.slice('buffEffects.'.length) as keyof typeof zh.buffEffects]
+        .toString()
+        .replace('{summary}', String(values?.summary ?? ''));
+    },
+  })!;
+  expect(translations).toBe(0);
+  expect(text(10)).toContain('全抗性-6%');
+  expect(text(29.9)).toBe(text(10));
+  expect(text(30)).toContain('全抗性-10%');
+  expect(text(5)).toContain('全抗性-5%');
+  expect(translations).toBe(3);
+});
+
 it('腐蚀保持一条连续段，鼠标越过回执边界才切换减抗值', () => {
   const segments = mergeOverlappingBuffTimelineSegments(
     [-2, -4.44].map((value, index) => ({

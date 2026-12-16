@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { BUILD_LEVELS } from '../../core/game-data/buildProgression';
 import { EaNumberInput } from '@/design-system';
 
 const props = defineProps<{ values: readonly number[]; readonly: boolean }>();
 const emit = defineEmits<{ change: [values: readonly number[]] }>();
-const levels = [1, 20, 40, 60, 80, 90];
 function change(index: number, value: number | undefined) {
   if (props.readonly || value === undefined || !Number.isFinite(value) || value < 0) return;
   const values = [...props.values];
@@ -14,7 +14,7 @@ function change(index: number, value: number | undefined) {
 
 <template>
   <div class="weapon-growth-fields">
-    <label v-for="(level, index) in levels" :key="level">
+    <label v-for="(level, index) in BUILD_LEVELS" :key="level">
       <span>Lv{{ level }}</span>
       <EaNumberInput
         :aria-label="`Lv${level}`"

@@ -1,6 +1,6 @@
+import { isMain } from './cli.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   parseNativeJsonEncodingSchema,
   type NativeJsonEncodingSchema,
@@ -194,7 +194,7 @@ function readJson(file: string): unknown {
 
 const normalize = (value: string) => value.replaceAll('\r\n', '\n');
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const values = new Map<string, string>();
   const supplements = new Map<string, string[]>();
   let check = false;

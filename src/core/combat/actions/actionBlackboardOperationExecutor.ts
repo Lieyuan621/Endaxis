@@ -2,7 +2,10 @@ import type { OperationStepData } from '../state/actionState';
 import { requireOperationState } from './operationStepData';
 import type { ConditionFor } from './combatOperationDispatch';
 import type { OperationFor, ResolvedCombatStepParameters } from '../../compiler/combatProgram';
-import { stringInputExpression, valueInputBlackboardKey } from '../../compiler/compiledGraphData';
+import {
+  valueInputBlackboardKey,
+  type CompiledTargetQuery,
+} from '../../compiler/compiledGraphData';
 import {
   firstRuntimeEntityTarget,
   runtimeTargetEntityId,
@@ -14,15 +17,20 @@ import type {
   DamageElement,
   OperatorAttribute,
   OperatorRole,
-  OperatorWeaponType,
 } from '../../game-data/operatorDefinition';
 import {
   resolveActionValueOperand,
+  resolveActionStringOperand,
   combineSkillSettingFactors,
   resolveSkillSettingFactor,
 } from './actionBlackboard';
+import type { ReadSourceAttribute } from '../attributes/combatAttributes';
 import { compareCombatNumbers } from '../../math/combatNumbers';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type {
+  CombatOperationContext,
+  CombatOperatorIdentity,
+  QueryCombatTargets,
+} from '../skills/skillRuntime';
 import type { ProbabilitySampleSource } from '../random/probabilitySampleSource';
 
 // AbilityActionUtils.CharTypeIdToInt：两个角色属性读取动作共享同一原生编码。
@@ -48,38 +56,18 @@ const PROBABILITY_TOLERANCE = Math.fround(0.00001);
 
 interface ActionBlackboardDependencies {
   readonly probabilitySamples?: ProbabilitySampleSource;
-  readonly sourceAttributes?: {
-    readonly sourceId: string;
-    readonly queryTargets?: CombatOperationExecutor['queryTargets'];
-    readonly read: (
-      sourceId: string,
-      request: Readonly<ResolvedCombatStepParameters['storeSourceAttributeValue']>,
-    ) => number;
-  };
+  readonly queryTargets?: QueryCombatTargets;
+  readonly casterId?: string;
+  readonly readSquadSlot?: (index: number) => string | undefined;
+  readonly readOperator?: (entityId: string) => CombatOperatorIdentity | undefined;
+  readonly readSourceAttribute?: ReadSourceAttribute;
   /** Buff 内的 StoreCurSkillExecuteFrame 从 Owner AbilitySystem 读取当前技能，而非 Buff 时间。 */
   readonly resolveOwnerCurrentSkillTimelineFrame?: (ownerId: string) => number | undefined;
   /** 原生 Deck 快照来自构筑完成时的静态四维，不随战斗内 Modifier 改变。 */
-  readonly deckAttributes?: {
-    readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>;
-    readonly resolve: (ownerId: string) => Readonly<Record<OperatorAttribute, number>> | undefined;
-  };
-  /** CharacterTable.charTypeId 的静态一一投影；只有身份条件实际执行时才读取。 */
-  readonly characterTypes?: {
-    readonly sourceId: string;
-    readonly resolve: (entityId: string) => DamageElement | undefined;
-    readonly readTypeId?: (entityId: string) => string | undefined;
-    readonly queryTargets?: CombatOperationExecutor['queryTargets'];
-    readonly readSquadSlot?: (index: number) => string | undefined;
-    readonly readSquadSlotIndex?: (entityId: string) => number | undefined;
-  };
-  /** CharacterTable 的角色身份；只查询首个目标，不从技能种类推断。 */
-  readonly operatorIdentity?: {
-    readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>;
-    readonly resolve: (entityId: string) => OperatorRole | undefined;
-    readonly readWeaponType?: (entityId: string) => OperatorWeaponType | undefined;
-  };
+  readonly readDeckAttributes?: (
+    ownerId: string,
+  ) => Readonly<Record<OperatorAttribute, number>> | undefined;
   readonly entityProperties?: {
-    readonly queryTargets?: CombatOperationExecutor['queryTargets'];
     readonly read: (
       entityId: string,
       property: 'currentHealth' | 'maxHealth' | 'currentPoise',
@@ -107,7 +95,7 @@ export class ActionBlackboardOperationExecutor {
     if (step.kind === 'overrideRawAttributes') {
       if (context === undefined)
         throw new Error('overrideRawAttributes requires an operation context');
-      const query = this.dependencies.entityProperties?.queryTargets;
+      const query = this.dependencies.queryTargets;
       const push = this.dependencies.entityProperties?.pushRawOverride;
       if (!query || !push)
         throw new Error('overrideRawAttributes requires target and attribute writers');
@@ -160,9 +148,9 @@ export class ActionBlackboardOperationExecutor {
       const index = Math.trunc(
         resolveActionValueOperand(step.parameters.slotIndex, context.blackboard),
       );
-      const entityId = this.dependencies.characterTypes?.readSquadSlot?.(index);
+      const entityId = this.dependencies.readSquadSlot?.(index);
       const element =
-        entityId === undefined ? undefined : this.dependencies.characterTypes?.resolve(entityId);
+        entityId === undefined ? undefined : this.dependencies.readOperator?.(entityId)?.element;
       // 原生 CharTypeIdToInt 的编号只作为动作黑板数值，不作为领域元素身份。
       context.blackboard.assignDynamic(
         step.parameters.outputKey,
@@ -176,38 +164,29 @@ export class ActionBlackboardOperationExecutor {
       step.kind === 'storeSquadSlot'
     ) {
       if (!context || !step.parameters.outputKey) return false;
-      const queryTargets = this.dependencies.characterTypes?.queryTargets;
-      if (!queryTargets) throw new Error('character identity read requires a target query runtime');
-      const target = firstRuntimeEntityTarget(queryTargets(step.parameters.target, context));
-      // 原生GetFirstTarget后要求角色实体；不跳到后面的角色，也不把敌人当作物理干员。
-      if (target?.kind !== 'operator') return false;
-      const code =
-        step.kind === 'storeCharacterTypeCode'
-          ? this.#characterTypeCode(target.operatorId)
-          : step.kind === 'storeProfession'
-            ? this.#professionCode(target.operatorId)
-            : this.dependencies.characterTypes?.readSquadSlotIndex?.(target.operatorId);
+      const id = this.#firstOperatorId(step.parameters.target, context);
+      if (id === undefined) return false;
+      const operator = this.dependencies.readOperator?.(id);
+      if (!operator) return false;
+      let code: number | undefined;
+      if (step.kind === 'storeCharacterTypeCode') {
+        if (operator.element === undefined) return false;
+        code = CHARACTER_TYPE_CODES[operator.element];
+      } else if (step.kind === 'storeProfession') {
+        if (operator.operatorRole === undefined) return false;
+        code = PROFESSION_CODES[operator.operatorRole];
+      } else code = operator.squadSlotIndex;
       if (code === undefined) return false;
       context.blackboard.assignDynamic(step.parameters.outputKey, code);
       return true;
     }
     if (step.kind === 'storeCharacterTypeId') {
       if (!context || !step.parameters.outputKey) return false;
-      const target = step.parameters.target;
-      const entityId =
-        target === 'caster'
-          ? this.dependencies.characterTypes?.sourceId
-          : target === 'buffOwner'
-            ? context.buffOwnerId
-            : target === 'buffSource'
-              ? context.buffSourceId
-              : target === 'currentTarget' && context.currentTarget?.kind === 'operator'
-                ? context.currentTarget.operatorId
-                : undefined;
+      const entityId = this.#characterId(step.parameters.target, context);
       const value =
         entityId === undefined
           ? undefined
-          : this.dependencies.characterTypes?.readTypeId?.(entityId);
+          : this.dependencies.readOperator?.(entityId)?.characterTypeId;
       if (value === undefined) return false;
       context.blackboard.assignDynamicUnconditionally(step.parameters.outputKey, value);
       return true;
@@ -232,9 +211,8 @@ export class ActionBlackboardOperationExecutor {
       return true;
     }
     if (step.kind === 'storeEventSpGainAmount') {
-      const event =
-        context?.event === undefined ? undefined : spGainAbilityEvent(context.event)?.payload;
-      if (event === undefined) {
+      const event = spGainAbilityEvent(context?.event)?.payload;
+      if (event === undefined || !context) {
         throw new Error('storeEventSpGainAmount requires an spGained event context');
       }
       const { outputKey, realDeltaOutputKey } = step.parameters;
@@ -242,15 +220,15 @@ export class ActionBlackboardOperationExecutor {
         throw new Error('storeEventSpGainAmount requires at least one output key');
       }
       if (outputKey !== undefined) {
-        context!.blackboard.assignDynamic(outputKey, event.requestedAmount);
+        context.blackboard.assignDynamic(outputKey, event.requestedAmount);
       }
       if (realDeltaOutputKey !== undefined) {
-        context!.blackboard.assignDynamic(realDeltaOutputKey, event.amount);
+        context.blackboard.assignDynamic(realDeltaOutputKey, event.amount);
       }
       return true;
     }
     if (step.kind === 'storeEventHealValues') {
-      const heal = context?.event && healAbilityEvent(context.event);
+      const heal = healAbilityEvent(context?.event);
       if (context === undefined || heal === undefined) {
         throw new Error('storeEventHealValues requires a native healing event context');
       }
@@ -273,7 +251,6 @@ export class ActionBlackboardOperationExecutor {
       let finalValue = 0;
       if (
         event &&
-        'event' in event &&
         (event.event === 'takeDamage' ||
           event.event === 'takeCriticalDamage' ||
           event.event === 'outputDamage' ||
@@ -303,7 +280,7 @@ export class ActionBlackboardOperationExecutor {
         sourceKey === undefined ? undefined : context.blackboard.getValueCalculation(sourceKey);
       const detail = combineSkillSettingFactors(
         step.parameters.operation,
-        context.blackboard.getArtsIntensityDetail(step.parameters.key),
+        context.blackboard.getArtsIntensityFactor(step.parameters.key),
         resolveSkillSettingFactor(step.parameters.value, context.blackboard),
         oldValue,
         operand,
@@ -312,14 +289,7 @@ export class ActionBlackboardOperationExecutor {
         step.parameters.key,
         evaluateActionValueOperation(step.parameters.operation, oldValue, operand),
       );
-      context.blackboard.setArtsIntensityFactor(
-        step.parameters.key,
-        detail?.multiplier,
-        detail?.intensity,
-        detail?.baseValue,
-        detail?.additionalMultiplier,
-        detail?.unitEnhancementFactor,
-      );
+      context.blackboard.setArtsIntensityFactor(step.parameters.key, detail);
       context.blackboard.setValueCalculation(
         step.parameters.key,
         step.parameters.operation === 'assign'
@@ -371,14 +341,7 @@ export class ActionBlackboardOperationExecutor {
         step.parameters.key,
         evaluateActionValueCalculation(step.parameters.operation, left, right),
       );
-      context.blackboard.setArtsIntensityFactor(
-        step.parameters.key,
-        detail?.multiplier,
-        detail?.intensity,
-        detail?.baseValue,
-        detail?.additionalMultiplier,
-        detail?.unitEnhancementFactor,
-      );
+      context.blackboard.setArtsIntensityFactor(step.parameters.key, detail);
       context.blackboard.setValueCalculation(step.parameters.key, {
         operation: step.parameters.operation,
         left,
@@ -392,73 +355,48 @@ export class ActionBlackboardOperationExecutor {
       context.refreshCurrentBuffAttributeModifiers?.();
       return true;
     }
-    if (step.kind === 'storeSourceAttributeValue') {
-      if (context === undefined) {
-        throw new Error('storeSourceAttributeValue requires a combat operation context');
+    if (step.kind === 'storeSourceAttributeValue' || step.kind === 'storeEntityPropertyValue') {
+      if (!context) throw new Error(`${step.kind} requires a combat operation context`);
+      let value: number;
+      if (step.kind === 'storeSourceAttributeValue') {
+        const read = this.dependencies.readSourceAttribute;
+        if (!read) throw new Error('storeSourceAttributeValue requires a source attribute reader');
+        const query = step.parameters.target;
+        const id =
+          query === undefined
+            ? (context.buffSourceId ?? this.dependencies.casterId)
+            : this.#firstEntityId(query, context);
+        if (id === undefined) return false;
+        value = read(id, step.parameters);
+      } else {
+        const properties = this.dependencies.entityProperties;
+        if (!properties)
+          throw new Error('storeEntityPropertyValue requires an entity property reader');
+        const query = step.parameters.target;
+        const id =
+          query === 'actionOwner'
+            ? (context.actionOwnerId ?? context.buffOwnerId)
+            : this.#firstEntityId(query, context);
+        if (id === undefined) {
+          if (query === 'actionOwner')
+            throw new Error('storeEntityPropertyValue actionOwner target requires an action owner');
+          return false;
+        }
+        value = properties.read(id, step.parameters.property);
       }
-      if (this.dependencies.sourceAttributes === undefined) {
-        throw new Error('storeSourceAttributeValue requires a source attribute reader');
-      }
-      let sourceId = context.buffSourceId ?? this.dependencies.sourceAttributes.sourceId;
-      if (step.parameters.target !== undefined) {
-        if (this.dependencies.sourceAttributes.queryTargets === undefined)
-          throw new Error('storeSourceAttributeValue requires target queries');
-        const target = firstRuntimeEntityTarget(
-          this.dependencies.sourceAttributes.queryTargets(step.parameters.target, context),
-        );
-        if (target === undefined) return false;
-        const targetId = runtimeTargetEntityId(target);
-        if (targetId === undefined) return false;
-        sourceId = targetId;
-      }
-      const attributeValue = this.dependencies.sourceAttributes.read(sourceId, step.parameters);
-      const scaledAttribute = step.parameters.useFloor
-        ? Math.floor(
-            attributeValue / resolveActionValueOperand(step.parameters.divisor, context.blackboard),
-          )
-        : attributeValue;
+      const { useFloor, divisor, base, multiplier, targetKey } = step.parameters;
+      const { blackboard } = context;
+      const scaled = useFloor
+        ? Math.floor(value / resolveActionValueOperand(divisor, blackboard))
+        : value;
       const result =
-        resolveActionValueOperand(step.parameters.base, context.blackboard) +
-        scaledAttribute * resolveActionValueOperand(step.parameters.multiplier, context.blackboard);
-      context.blackboard.assignDynamic(step.parameters.targetKey, Math.fround(result));
-      context.refreshCurrentBuffAttributeModifiers?.();
-      return true;
-    }
-    if (step.kind === 'storeEntityPropertyValue') {
-      if (context === undefined) {
-        throw new Error('storeEntityPropertyValue requires a combat operation context');
-      }
-      if (this.dependencies.entityProperties === undefined) {
-        throw new Error('storeEntityPropertyValue requires an entity property reader');
-      }
-      const query = step.parameters.target;
-      let ownerId: string | undefined;
-      if (query === 'actionOwner') ownerId = context.actionOwnerId ?? context.buffOwnerId;
-      else {
-        if (this.dependencies.entityProperties.queryTargets === undefined)
-          throw new Error('storeEntityPropertyValue requires target queries');
-        const target = firstRuntimeEntityTarget(
-          this.dependencies.entityProperties.queryTargets(query, context),
-        );
-        if (target === undefined) return false;
-        ownerId = runtimeTargetEntityId(target);
-      }
-      if (ownerId === undefined) {
-        throw new Error('storeEntityPropertyValue actionOwner target requires an action owner');
-      }
-      const propertyValue = this.dependencies.entityProperties.read(
-        ownerId,
-        step.parameters.property,
+        resolveActionValueOperand(base, blackboard) +
+        scaled * resolveActionValueOperand(multiplier, blackboard);
+      // 原生属性结果写回 float，生命和失衡等实体属性保留账本精度。
+      blackboard.assignDynamic(
+        targetKey,
+        step.kind === 'storeSourceAttributeValue' ? Math.fround(result) : result,
       );
-      const scaledValue = step.parameters.useFloor
-        ? Math.floor(
-            propertyValue / resolveActionValueOperand(step.parameters.divisor, context.blackboard),
-          )
-        : propertyValue;
-      const result =
-        resolveActionValueOperand(step.parameters.base, context.blackboard) +
-        scaledValue * resolveActionValueOperand(step.parameters.multiplier, context.blackboard);
-      context.blackboard.assignDynamic(step.parameters.targetKey, result);
       context.refreshCurrentBuffAttributeModifiers?.();
       return true;
     }
@@ -494,28 +432,18 @@ export class ActionBlackboardOperationExecutor {
       let artsIntensityFactor: number | undefined;
       let intensity: number | undefined;
       if (item.enhance !== undefined) {
-        if (this.dependencies.sourceAttributes === undefined) {
+        if (!this.dependencies.readSourceAttribute) {
           throw new Error('enhanced readSkillSettingData requires a source attribute reader');
         }
-        const sourceId =
-          item.enhance.target === 'caster'
-            ? this.dependencies.sourceAttributes.sourceId
-            : item.enhance.target === 'buffOwner'
-              ? context.buffOwnerId
-              : context.buffSourceId;
+        const sourceId = this.#characterId(item.enhance.target, context);
         if (sourceId === undefined) {
           throw new Error(
             `readSkillSettingData target '${item.enhance.target}' requires a Buff context`,
           );
         }
-        const enhance = this.dependencies.sourceAttributes.read(sourceId, {
+        const enhance = this.dependencies.readSourceAttribute(sourceId, {
           attribute: { kind: 'specific', key: 'PhysicalAndSpellInflictionEnhance' },
           stage: 'finalNonConverted',
-          useFloor: false,
-          divisor: { kind: 'constant', value: 1 },
-          multiplier: { kind: 'constant', value: 1 },
-          base: { kind: 'constant', value: 0 },
-          targetKey: item.storeKey,
         });
         const formula = item.enhance.formula;
         intensity = enhance;
@@ -526,14 +454,14 @@ export class ActionBlackboardOperationExecutor {
         value *= artsIntensityFactor;
       }
       context.blackboard.assignDynamic(item.storeKey, value);
-      context.blackboard.setArtsIntensityFactor(
-        item.storeKey,
-        artsIntensityFactor ?? 1,
+      context.blackboard.setArtsIntensityFactor(item.storeKey, {
+        multiplier: artsIntensityFactor ?? 1,
         intensity,
-        item.values[column],
-        undefined,
-        item.enhance === undefined ? undefined : item.values.every(entry => entry === 1),
-      );
+        baseValue: item.values[column],
+        ...(item.enhance === undefined
+          ? {}
+          : { unitEnhancementFactor: item.values.every(entry => entry === 1) }),
+      });
       context.blackboard.setValueCalculation(item.storeKey, {
         operation: 'multiply',
         left: item.values[column]!,
@@ -547,14 +475,41 @@ export class ActionBlackboardOperationExecutor {
     return true;
   }
 
-  #characterTypeCode(entityId: string): number | undefined {
-    const element = this.dependencies.characterTypes?.resolve(entityId);
-    return element === undefined ? undefined : CHARACTER_TYPE_CODES[element];
+  #characterId(
+    target: ResolvedCombatStepParameters['storeCharacterTypeId']['target'],
+    context?: CombatOperationContext,
+  ) {
+    switch (target) {
+      case 'caster':
+        return this.dependencies.casterId;
+      case 'buffOwner':
+        return context?.buffOwnerId;
+      case 'buffSource':
+        return context?.buffSourceId;
+      case 'currentTarget':
+        return context?.currentTarget?.kind === 'operator'
+          ? context.currentTarget.operatorId
+          : undefined;
+      case 'enemy':
+        return undefined;
+    }
   }
 
-  #professionCode(entityId: string): number | undefined {
-    const role = this.dependencies.operatorIdentity?.resolve(entityId);
-    return role === undefined ? undefined : PROFESSION_CODES[role];
+  #firstEntity(query: CompiledTargetQuery, context: CombatOperationContext) {
+    if (!this.dependencies.queryTargets)
+      throw new Error('blackboard read requires a target query runtime');
+    return firstRuntimeEntityTarget(this.dependencies.queryTargets(query, context));
+  }
+
+  #firstEntityId(query: CompiledTargetQuery, context: CombatOperationContext) {
+    const target = this.#firstEntity(query, context);
+    return target === undefined ? undefined : runtimeTargetEntityId(target);
+  }
+
+  /** 原生先取首个实体，再判断角色类型，不能跳过敌人去找后面的角色。 */
+  #firstOperatorId(query: CompiledTargetQuery, context: CombatOperationContext) {
+    const target = this.#firstEntity(query, context);
+    return target?.kind === 'operator' ? target.operatorId : undefined;
   }
 
   prepare(
@@ -596,55 +551,39 @@ export class ActionBlackboardOperationExecutor {
 
   evaluate(condition: ConditionFor<'blackboard'>, context?: CombatOperationContext): boolean {
     if (condition.kind === 'stringEquals') {
-      const read = (input: typeof condition.left): string => {
-        const expression = stringInputExpression(input);
-        if (typeof expression === 'string') return expression;
-        const value = context?.blackboard.getString(expression.blackboardKey);
-        if (value === undefined)
-          throw new Error(`missing string variable '${expression.blackboardKey}'`);
-        return value;
-      };
-      return read(condition.left) === read(condition.right);
+      return (
+        resolveActionStringOperand(condition.left, context?.blackboard) ===
+        resolveActionStringOperand(condition.right, context?.blackboard)
+      );
     }
     if (condition.kind === 'constant') return condition.value;
     if (condition.kind === 'skillHasHit')
       return context?.skillExecution?.hasOutputDamageBattle ?? false;
     if (condition.kind === 'combatActive') return true;
     if (condition.kind === 'characterTypeIn') {
-      const entityId =
-        condition.target === 'caster'
-          ? this.dependencies.characterTypes?.sourceId
-          : context?.buffOwnerId;
+      const entityId = this.#characterId(condition.target, context);
       if (entityId === undefined) {
         throw new Error(`characterTypeIn target '${condition.target}' requires an entity identity`);
       }
-      const characterType = this.dependencies.characterTypes?.resolve(entityId);
+      const characterType = this.dependencies.readOperator?.(entityId)?.element;
       if (characterType === undefined) {
         throw new Error(`characterTypeIn requires CharacterTable.charTypeId for '${entityId}'`);
       }
       return condition.characterTypes.includes(characterType);
     }
-    if (condition.kind === 'operatorWeaponTypeIn') {
-      const identity = this.dependencies.operatorIdentity;
-      if (!identity?.readWeaponType)
-        throw new Error('operatorWeaponTypeIn requires an operator weapon type registry');
-      if (!context) throw new Error('operatorWeaponTypeIn requires an action context');
-      const target = firstRuntimeEntityTarget(identity.queryTargets(condition.target, context));
-      if (target?.kind !== 'operator') return false;
-      const type = identity.readWeaponType(target.operatorId);
-      return type !== undefined && condition.weaponTypes.includes(type);
-    }
-    if (condition.kind === 'operatorRoleIn') {
-      if (this.dependencies.operatorIdentity === undefined) {
-        throw new Error('operatorRoleIn requires an operator registry');
-      }
-      if (!context) throw new Error('operatorRoleIn requires an action context');
-      const target = firstRuntimeEntityTarget(
-        this.dependencies.operatorIdentity.queryTargets(condition.target, context),
+    if (condition.kind === 'operatorWeaponTypeIn' || condition.kind === 'operatorRoleIn') {
+      const read = this.dependencies.readOperator;
+      if (!read) throw new Error(`${condition.kind} requires an operator registry`);
+      if (!context) throw new Error(`${condition.kind} requires an action context`);
+      const id = this.#firstOperatorId(condition.target, context);
+      const operator = id === undefined ? undefined : read(id);
+      if (condition.kind === 'operatorRoleIn')
+        return (
+          operator?.operatorRole !== undefined && condition.roles.includes(operator.operatorRole)
+        );
+      return (
+        operator?.weaponType !== undefined && condition.weaponTypes.includes(operator.weaponType)
       );
-      if (target?.kind !== 'operator') return false;
-      const role = this.dependencies.operatorIdentity.resolve(target.operatorId);
-      return role !== undefined && condition.roles.includes(role);
     }
     if (condition.kind === 'actionValueCompare') {
       if (context === undefined) {
@@ -657,15 +596,13 @@ export class ActionBlackboardOperationExecutor {
       );
     }
     if (condition.kind === 'deckAttributeCompare') {
-      if (this.dependencies.deckAttributes === undefined) {
+      if (this.dependencies.readDeckAttributes === undefined) {
         throw new Error('deckAttributeCompare requires an operator registry');
       }
       if (!context) throw new Error('deckAttributeCompare requires an action context');
-      const target = firstRuntimeEntityTarget(
-        this.dependencies.deckAttributes.queryTargets(condition.target, context),
-      );
-      if (target?.kind !== 'operator') return false;
-      const attributes = this.dependencies.deckAttributes.resolve(target.operatorId);
+      const id = this.#firstOperatorId(condition.target, context);
+      if (id === undefined) return false;
+      const attributes = this.dependencies.readDeckAttributes(id);
       if (attributes === undefined) return false;
       return compareCombatNumbers(
         typeof condition.left === 'string'
@@ -696,7 +633,7 @@ export class ActionBlackboardOperationExecutor {
   }
 
   #sample(source: ProbabilitySampleSource, context: CombatOperationContext): number {
-    const expectedSequenceId = context.buffSourceId ?? this.dependencies.sourceAttributes?.sourceId;
+    const expectedSequenceId = context.buffSourceId ?? this.dependencies.casterId;
     const castId = context.skillCastInfo?.originCastId;
     return source.nextProbabilitySample({
       ...(expectedSequenceId === undefined ? {} : { expectedSequenceId }),

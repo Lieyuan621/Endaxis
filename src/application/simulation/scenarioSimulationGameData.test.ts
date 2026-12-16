@@ -1,6 +1,6 @@
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../core/project/level';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type {
   GearDefinition,
@@ -15,18 +15,14 @@ import type { GlobalEffectDefinition } from '../../core/game-data/globalEffectDe
 import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { perlica } from '../../data/operators/perlica.generated';
 import { generatedEnemyDefinitions } from '../../data/enemies/generated/index.generated';
-import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
-import {
-  captureScenarioSimulationGameData,
-  restoreScenarioSimulationGameData,
-  scenarioSimulationGameDataSelectionKey,
-} from './scenarioSimulationGameData';
+import { placeSkillGroup } from '../editor/skillGroupPlacement';
+import { ScenarioGameDataSelection } from './scenarioSimulationGameData';
 
 it('Worker 携带附加敌人的基础定义，定义变化使选择缓存失效，同模板重复敌人只传一次', () => {
   const [first, second] = generatedEnemyDefinitions;
   const scenario = createEmptyScenario('enemies-transfer', 'enemies-transfer');
   firstScenarioEnemy(scenario).enemy.source = { kind: 'prefab', enemyId: first.id, level: 90 };
-  const initialKey = scenarioSimulationGameDataSelectionKey(scenario);
+  const initial = new ScenarioGameDataSelection(scenario);
   const additional = structuredClone(firstScenarioEnemy(scenario).enemy);
   additional.source = {
     kind: 'stage',
@@ -45,25 +41,29 @@ it('Worker 携带附加敌人的基础定义，定义变化使选择缓存失效
       })),
     ],
   };
-  expect(scenarioSimulationGameDataSelectionKey(scenario)).not.toBe(initialKey);
+  expect(new ScenarioGameDataSelection(scenario).key).not.toBe(initial.key);
   const repository = createGameDataRepository({
     revision: 'enemy-transfer',
     enemies: [first, second],
   });
-  const packet = captureScenarioSimulationGameData(scenario, repository);
+  expect(initial.capture(repository).enemies.map(enemy => enemy.id)).toEqual([first.id]);
+  const packet = new ScenarioGameDataSelection(scenario).capture(repository);
   expect(packet.enemies.map(enemy => enemy.id)).toEqual([first.id, second.id]);
-  const restored = restoreScenarioSimulationGameData(structuredClone(packet));
+  const restored = createGameDataRepository(structuredClone(packet));
   expect(restored.getEnemy(second.id)).toEqual(second);
   scenario.level.enemies.push({
     id: 'third',
     name: 'Third',
     enemy: structuredClone(additional),
   });
-  expect(captureScenarioSimulationGameData(scenario, repository).enemies).toHaveLength(2);
-  expect(scenarioSimulationGameDataSelectionKey(scenario)).toBe(packet.selectionKey);
+  const getEnemy = vi.fn(repository.getEnemy);
+  expect(
+    new ScenarioGameDataSelection(scenario).capture({ ...repository, getEnemy }).enemies,
+  ).toHaveLength(2);
+  expect(getEnemy).toHaveBeenCalledTimes(2);
+  expect(new ScenarioGameDataSelection(scenario).key).toBe(packet.selectionKey);
   expect(() =>
-    captureScenarioSimulationGameData(
-      scenario,
+    new ScenarioGameDataSelection(scenario).capture(
       createGameDataRepository({ revision: 'enemy-transfer', enemies: [first] }),
     ),
   ).toThrow(second.id);
@@ -80,13 +80,12 @@ it('后台数据包只携带一次公共定义，并在恢复后保留其来源'
       },
     ],
   });
-  const packet = captureScenarioSimulationGameData(
-    createEmptyScenario('transfer', 'transfer'),
+  const packet = new ScenarioGameDataSelection(createEmptyScenario('transfer', 'transfer')).capture(
     repository,
   );
   expect(packet).not.toHaveProperty('commonBuffDefinitions');
   expect(packet).not.toHaveProperty('commonAbilityEntityDefinitions');
-  const restored = restoreScenarioSimulationGameData(structuredClone(packet));
+  const restored = createGameDataRepository(structuredClone(packet));
   const [source] = restored.getCommonDefinitionSources!();
   expect(restored.getCommonBuffSource!('first')).toBe(source);
   expect(restored.getCommonAbilityEntitySource!('second')).toBe(source);
@@ -138,8 +137,8 @@ it('真实干员图经过 Worker 数据包后仍能编译时间轴技能', () =>
     weapons: [graphWeapon],
     commonDefinitionSources: [],
   });
-  const packet = captureScenarioSimulationGameData(placed, repository);
-  const restored = restoreScenarioSimulationGameData(structuredClone(packet));
+  const packet = new ScenarioGameDataSelection(placed).capture(repository);
+  const restored = createGameDataRepository(structuredClone(packet));
   expect(restored.getWeapon(graphWeapon.slug)).toEqual(graphWeapon);
   const compiled = compileTimeline(placed, {
     ...restored,
@@ -219,8 +218,10 @@ it('图干员和图装备经 Worker 数据包恢复后编译同一构筑', () =>
     gears,
     gearSets: [gearSet],
   });
-  const packet = captureScenarioSimulationGameData(scenario, repository);
-  const restored = restoreScenarioSimulationGameData(structuredClone(packet));
+  const getGearSet = vi.fn(repository.getGearSet);
+  const packet = new ScenarioGameDataSelection(scenario).capture({ ...repository, getGearSet });
+  expect(getGearSet).toHaveBeenCalledOnce();
+  const restored = createGameDataRepository(structuredClone(packet));
   expect(restored.getGearSet(gearSet.slug)).toEqual(gearSet);
   const builds = resolveScenarioBuilds(scenario, restored);
   const contributions = compileResolvedScenarioEquipment(builds, restored.actionPrograms);
@@ -259,7 +260,7 @@ it('数据包携带方案引用的全部全局效果（含禁用引用）并进�
       effect('project:globalEffect:unreferenced', 0.3),
     ],
   });
-  const packet = captureScenarioSimulationGameData(scenario, repository);
+  const packet = new ScenarioGameDataSelection(scenario).capture(repository);
   expect(packet.globalEffects.map(item => item.id)).toEqual([
     'project:globalEffect:enabled',
     'project:globalEffect:disabled',
@@ -267,21 +268,18 @@ it('数据包携带方案引用的全部全局效果（含禁用引用）并进�
   expect(packet.selectionKey).toContain('globalEffect:project:globalEffect:enabled');
   expect(packet.selectionKey).toContain('globalEffect:project:globalEffect:disabled');
   expect(packet.selectionKey).not.toContain('globalEffect:project:globalEffect:unreferenced');
-  const restored = restoreScenarioSimulationGameData(structuredClone(packet));
+  const restored = createGameDataRepository(structuredClone(packet));
   expect(
     restored.getGlobalEffect('project:globalEffect:disabled')?.buff.attributeModifiers![0]?.value,
   ).toBe(0.2);
   expect(restored.getGlobalEffect('project:globalEffect:unreferenced')).toBeNull();
   expect(() =>
-    captureScenarioSimulationGameData(
-      {
-        ...scenario,
-        globalConfig: {
-          effects: [{ effectId: 'project:globalEffect:missing', enabled: true }],
-        },
+    new ScenarioGameDataSelection({
+      ...scenario,
+      globalConfig: {
+        effects: [{ effectId: 'project:globalEffect:missing', enabled: true }],
       },
-      repository,
-    ),
+    }).capture(repository),
   ).toThrow("global effect definition 'project:globalEffect:missing' does not exist");
 });
 
@@ -303,15 +301,15 @@ it('同 ID 定义更新后新捕获使用新版本，已捕获数据包保持旧
         },
       ],
     });
-  const firstPacket = captureScenarioSimulationGameData(scenario, versioned(0.1));
-  const secondPacket = captureScenarioSimulationGameData(scenario, versioned(0.2));
+  const firstPacket = new ScenarioGameDataSelection(scenario).capture(versioned(0.1));
+  const secondPacket = new ScenarioGameDataSelection(scenario).capture(versioned(0.2));
   expect(
-    restoreScenarioSimulationGameData(structuredClone(firstPacket)).getGlobalEffect(
+    createGameDataRepository(structuredClone(firstPacket)).getGlobalEffect(
       'project:globalEffect:shared',
     )?.buff.attributeModifiers![0]?.value,
   ).toBe(0.1);
   expect(
-    restoreScenarioSimulationGameData(structuredClone(secondPacket)).getGlobalEffect(
+    createGameDataRepository(structuredClone(secondPacket)).getGlobalEffect(
       'project:globalEffect:shared',
     )?.buff.attributeModifiers![0]?.value,
   ).toBe(0.2);

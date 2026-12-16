@@ -539,14 +539,12 @@ describe('AbilityEntityOperationExecutor', () => {
     bindRestoredCombatRuntimeAbilityEntityRelations({
       foundation: { semanticEvents: new CombatSemanticEventRuntime() },
       entities: { runtime: restoredEntities, targets: new Map() },
-      operators: {
-        programs: new Map([
-          [
-            'owner',
-            { operatorId: 'owner', skills: [], abilityEntityDefinitions: { entity: definition } },
-          ],
-        ]),
-      },
+      operators: new Map([
+        [
+          'owner',
+          { operatorId: 'owner', skills: [], abilityEntityDefinitions: { entity: definition } },
+        ],
+      ]),
       definitionPrograms: originalExecutor.definitions,
       childSkillPrograms: programs,
       createPassiveOperations: () => {

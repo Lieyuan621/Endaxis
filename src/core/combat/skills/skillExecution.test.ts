@@ -141,16 +141,18 @@ describe('skill execution data', () => {
 
   it('consumes prepared identity and inherited payment without allocating again', () => {
     const state = createSkillExecutionState();
-    state.preparedSkillCastId = 7;
     state.hasOutputDamageBattle = true;
-    state.preparedSkillCastInfo = {
+    state.prepared = {
       skillCastId: 7,
-      originSkillId: 'origin',
-      originSkillType: 'basicAttack',
-      nonReturnedSpCost: 20,
+      inheritedSkillCastInfo: {
+        skillCastId: 7,
+        originSkillId: 'origin',
+        originSkillType: 'basicAttack',
+        nonReturnedSpCost: 20,
+      },
+      skipApplyCost: true,
+      forceTimelinePayment: true,
     };
-    state.preparedSkipApplyCost = true;
-    state.preparedForceTimelinePayment = true;
     beginSkillCast(state, -1, () => {
       throw new Error('unexpected allocation');
     });
@@ -160,8 +162,6 @@ describe('skill execution data', () => {
     expect(state.preparationCast).toBe(true);
     expect(state.attemptedCost).toBe(true);
     expect(state.forceTimelinePayment).toBe(true);
-    expect(state.preparedSkillCastId).toBe(0);
-    expect(state.preparedSkillCastInfo).toBeUndefined();
-    expect(state.preparedSkipApplyCost).toBe(false);
+    expect(state.prepared).toBeUndefined();
   });
 });

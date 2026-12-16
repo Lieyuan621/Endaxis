@@ -1,5 +1,5 @@
 import type { CombatStepParameters } from '../../../../packages/game-data-contract/src/actions';
-import type { RuntimeTargetRef, RuntimeTargetGroup } from '../../game-data/logicalAbilityEntity';
+import type { EntityTargetRef, RuntimeTargetGroup } from '../../game-data/logicalAbilityEntity';
 import { runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
 import type { ChannelingActionState } from '../state/actionState';
 
@@ -18,8 +18,8 @@ export function tickChanneling(
   frame: number,
   delta: number,
   query: () => RuntimeTargetGroup,
-  execute: (target: RuntimeTargetRef) => void,
-  countTarget: (target: RuntimeTargetRef) => RuntimeTargetRef = target => target,
+  execute: (target: EntityTargetRef) => void,
+  countTarget: (target: EntityTargetRef) => EntityTargetRef = target => target,
 ): void {
   state.timerSeconds = Math.fround(state.timerSeconds + Math.fround(delta));
   if (parameters.catchUpMissedTicks) {
@@ -72,8 +72,8 @@ function scanChannelingTargets(
   parameters: Parameters,
   logicalTime: number,
   query: () => RuntimeTargetGroup,
-  execute: (target: RuntimeTargetRef) => void,
-  countTarget: (target: RuntimeTargetRef) => RuntimeTargetRef = target => target,
+  execute: (target: EntityTargetRef) => void,
+  countTarget: (target: EntityTargetRef) => EntityTargetRef = target => target,
 ): boolean {
   // 目标回调可能同步结束引导。End 会清空计数，旧轮次不能写回命中或继续补帧。
   const scan = ++state.scanCount;
@@ -82,14 +82,8 @@ function scanChannelingTargets(
   for (const target of targets) {
     // 空间点没有原生 AbilitySystem 或 IHittableObject 身份。
     if (target.kind === 'spatialPoint') continue;
-    const counted = countTarget(target);
+    const key = runtimeTargetEntityId(countTarget(target));
     if (state.scanCount !== scan) return false;
-    const key =
-      counted.kind === 'operator'
-        ? `operator:${counted.operatorId}`
-        : counted.kind === 'abilityEntity'
-          ? `abilityEntity:${counted.instanceId}`
-          : runtimeTargetEntityId(counted)!;
     const record = state.targets.get(key) ?? { count: 0, lastTriggerTime: 0 };
     if (parameters.maxCountPerTarget >= 0 && record.count >= parameters.maxCountPerTarget) continue;
     if (

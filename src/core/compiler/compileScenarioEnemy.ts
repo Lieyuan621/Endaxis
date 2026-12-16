@@ -15,7 +15,7 @@ import { compileIndependentBuffResource } from './compileSkill';
  * 失衡节点阈值原样进入运行时程序，由失衡系统按原生语义消费。
  */
 import type { PlayerDamageDefenderSnapshot } from '../combat/damage/playerActiveDamageInput';
-import type { CombatEnemyProgram } from '../combat/runtime/combatRuntimeAssembly';
+import type { CombatEnemyProgram } from '../combat/runtime/combatRuntimeProgram';
 import type { EnemyDocument } from '../project/schema';
 import { compileEnemyLifecycle } from './compileEnemyLifecycle';
 

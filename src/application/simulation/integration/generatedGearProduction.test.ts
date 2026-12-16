@@ -12,7 +12,7 @@ import { perlica as perlicaGeneratedOperator } from '../../../data/operators/per
 import { pogranichnik as pogranichnikGeneratedOperator } from '../../../data/operators/pogranichnik.generated';
 import { liino } from '../../../data/operators/liino.generated';
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
 
 const CANONICAL_GEAR_SLUG = 'item_equip_t4_suit_burst01_edc_02';

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { actionTypedInputs, dataTypedInputs } from './typedGraphInputs';
-import { listDataInputs } from '../../core/action-graph/actionGraphDataNodes';
+import type { ActionGraphDataNode } from '../../../packages/game-data-contract/src/actionGraph';
+import { effectfulDataNodes, listDataInputs } from '../../core/action-graph/actionGraphDataNodes';
 import { composeDefinitionSchemas } from '../../../tools/editor/describeDefinitionType';
 
 it('projects optional and mixed numeric operands from their schema without inventing a value', () => {
@@ -255,4 +256,28 @@ it('projects only formal string operand slots, including string references and m
       board: { blackboardKey: 'key' },
     }),
   ).toEqual([]);
+});
+
+it('从副作用条件沿共享引用标记使用者，断线和纯条件不受影响', () => {
+  const ref = (nodeId: string): ActionGraphDataNode => ({
+    type: 'boolean',
+    expression: { kind: 'conditionNode', nodeId },
+  });
+  const dataNodes: Record<string, ActionGraphDataNode> = {
+    orphan: ref('removed'),
+    pure: { type: 'boolean', expression: { kind: 'constant', value: false } },
+    other: ref('pure'),
+    first: ref('shared'),
+    second: ref('shared'),
+    shared: ref('c0'),
+    rng: {
+      type: 'boolean',
+      expression: { kind: 'probability', probability: { kind: 'constant', value: 0.5 } },
+    },
+  };
+  for (let i = 0; i < 6000; i++) dataNodes['c' + i] = ref(i === 5999 ? 'rng' : 'c' + (i + 1));
+  const effects = effectfulDataNodes({ nodes: {}, dataNodes });
+  expect(effects.size).toBe(6004);
+  for (const id of ['rng', 'first', 'second', 'shared']) expect(effects.has(id)).toBe(true);
+  for (const id of ['orphan', 'pure', 'other']) expect(effects.has(id)).toBe(false);
 });

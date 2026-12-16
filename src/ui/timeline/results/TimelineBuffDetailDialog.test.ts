@@ -39,18 +39,13 @@ vi.mock('../../keyboard/InputRegionBoundary.vue', async () => {
 
 async function render(target: BuffDetailTarget, locale: 'en' | 'zh-CN') {
   const messages = locale === 'en' ? enMessages : zhMessages;
-  const detail = messages.timeline.buffDetail;
   const app = createSSRApp({
     render: () =>
       h(Dialog, {
-        visible: true,
-        origins: new CombatObjectOrigins([]),
         target,
-        fps: 30,
-        operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id),
-        labels: {
-          ...detail,
-          frames: value => `${value}f`,
+        objects: {
+          origins: new CombatObjectOrigins([]),
+          operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id),
         },
       }),
   });

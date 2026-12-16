@@ -7,17 +7,14 @@ import {
 } from '../../game-data/logicalAbilityEntity';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 
-import type { CombatOperationContext } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 type TriggerStep = ResolvedCombatStepForKind<'triggerCustomAbilityEvent'>;
 
 export interface CustomAbilityEventOperationExecutorDependencies {
   readonly sourceId: string;
-  readonly queryTargets?: (
-    query: CompiledTargetQuery,
-    context: CombatOperationContext,
-  ) => readonly RuntimeTargetRef[];
+  readonly queryTargets?: QueryCombatTargets;
   readonly emit: (
     ownerId: string,
     payload: {

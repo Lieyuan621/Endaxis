@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { writeAtomicFile, writeAtomicJson } from '../src/io.ts';
+import { readFile, readdir } from 'node:fs/promises';
+import { basename, resolve } from 'node:path';
 
 import { compileEquipmentSuitSourceClosure } from '../src/index.ts';
 
@@ -55,8 +56,8 @@ const audit = {
   suits: closure.suits,
   buffDefinitionIds: closure.buffDefinitionIds,
 };
-await writeAtomic(input.jsonOutput, `${JSON.stringify(audit, null, 2)}\n`);
-await writeAtomic(input.markdownOutput, renderMarkdown(audit));
+await writeAtomicJson(input.jsonOutput, audit);
+await writeAtomicFile(input.markdownOutput, renderMarkdown(audit));
 console.log(
   JSON.stringify({
     suitCount: audit.suitCount,
@@ -94,37 +95,6 @@ function requireSameIdentities(
 ) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error(`${kind} directory is not the exact equipment-suit closure`);
-  }
-}
-
-async function writeAtomic(path: string, content: string): Promise<void> {
-  const target = resolve(path);
-  await mkdir(dirname(target), { recursive: true });
-  const temporary = `${target}.part-${process.pid}`;
-  const backup = `${target}.backup-${process.pid}`;
-  await writeFile(temporary, content, 'utf8');
-  let movedExisting = false;
-  try {
-    if (await pathExists(target)) {
-      await rename(target, backup);
-      movedExisting = true;
-    }
-    await rename(temporary, target);
-    if (movedExisting) await rm(backup);
-  } catch (error) {
-    if (movedExisting && !(await pathExists(target))) await rename(backup, target);
-    throw error;
-  } finally {
-    if (await pathExists(temporary)) await rm(temporary);
-  }
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
   }
 }
 

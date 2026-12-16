@@ -12,6 +12,8 @@ import type { OperatorInstanceDocument } from '../project/schema';
 import type { OperatorUpgradeDefinition } from '../game-data/operatorDefinition';
 import {
   applyOperatorUpgradeSkillPatches,
+  applyOperatorCostPatches,
+  type ActiveOperatorUpgrade,
   compileOperatorInitializationPrograms,
   compileOperatorUpgradeEventPrograms,
   compileOperatorPassivePrograms,
@@ -638,6 +640,135 @@ describe('operator upgrade compilation', () => {
         upgradeEntryCompiler(),
       ),
     ).toThrow("duplicates passive 'same-passive'");
+  });
+
+  it('重复放置的替换技能按槽位改费用与冷却，按实际执行体改黑板和技能属性', () => {
+    const make = (slot: string, executionSkillId: string) => ({
+      ...program(slot, 'comboSkill', 'sp', 100),
+      executionSkillId,
+      cooldownFrames: 300,
+      initialBlackboard: { amount: 5 },
+    });
+    const source = [make('a', 'x'), make('a', 'y'), make('b', 'y'), make('a', 'y')];
+    const upgrades: ActiveOperatorUpgrade[] = [
+      {
+        source: 'talent',
+        index: 0,
+        level: 1,
+        definition: {
+          levels: 1,
+          modifiers: [
+            { kind: 'multiplySkillCost', skillKey: 'a', resource: 'sp', multiplier: 0.8 },
+            { kind: 'addSkillCooldownFrames', skillKey: 'a', frames: -30 },
+            { kind: 'addSkillStat', skillKey: 'y', stat: 'criticalRate', value: 0.2 },
+            {
+              kind: 'patchSkillBlackboard',
+              skillKey: 'y',
+              blackboardKey: 'amount',
+              operation: 'add',
+              value: 2,
+            },
+            {
+              kind: 'patchSkillBlackboard',
+              skillKey: 'y',
+              blackboardKey: 'amount',
+              operation: 'multiply',
+              value: 3,
+            },
+          ],
+        },
+      },
+    ];
+    const patched = applyOperatorUpgradeSkillPatches(source, upgrades);
+    expect(
+      patched.map(p => [
+        p.costs[0]!.value,
+        p.cooldownFrames,
+        p.initialBlackboard.amount,
+        p.statModifiers?.criticalRate,
+      ]),
+    ).toEqual([
+      [80, 270, 5, undefined],
+      [80, 270, 21, 0.2],
+      [100, 300, 21, 0.2],
+      [80, 270, 21, 0.2],
+    ]);
+    expect(applyOperatorCostPatches(source, upgrades).map(p => p.costs)).toEqual(
+      patched.map(p => p.costs),
+    );
+    expect(
+      applyOperatorUpgradeSkillPatches(source.slice(0, 1), upgrades, {
+        skipUncompiledSkills: true,
+      }),
+    ).toEqual(patched.slice(0, 1));
+    expect(source[1]).toEqual(make('a', 'y'));
+    const untouched = make('c', 'z');
+    expect(
+      applyOperatorUpgradeSkillPatches([untouched], upgrades, { skipUncompiledSkills: true })[0],
+    ).toBe(untouched);
+  });
+
+  it('养成项按顺序修正后声明的被动，保留声明顺序，忽略未启用的天赋', () => {
+    const passive = (key: string) => ({
+      key,
+      actionGraph: emptyGraph(),
+      enableSequence: { $sequence: null },
+      blackboard: { amount: 4 },
+    });
+    const programs = compileOperatorPassivePrograms(
+      [
+        {
+          source: 'talent',
+          index: 0,
+          level: 1,
+          definition: {
+            levels: 1,
+            modifiers: [
+              {
+                kind: 'patchPassiveBlackboard',
+                passiveSkillKey: 'second',
+                operation: 'add',
+                blackboardKey: 'amount',
+                value: 3,
+              },
+              {
+                kind: 'patchPassiveBlackboard',
+                passiveSkillKey: 'disabled',
+                operation: 'assign',
+                blackboardKey: 'unknown',
+                value: 2,
+              },
+            ],
+          },
+        },
+        {
+          source: 'potential',
+          index: 0,
+          level: 1,
+          definition: {
+            levels: 1,
+            passiveSkills: [passive('second'), passive('third')],
+            modifiers: [
+              {
+                kind: 'patchPassiveBlackboard',
+                passiveSkillKey: 'second',
+                operation: 'multiply',
+                blackboardKey: 'amount',
+                value: 2,
+              },
+            ],
+          },
+        },
+      ],
+      [passive('first')],
+      undefined,
+      upgradeEntryCompiler(),
+    );
+    expect(programs.map(p => [p.key, p.initialBlackboard.amount])).toEqual([
+      ['first', 4],
+      ['second', 14],
+      ['third', 4],
+    ]);
   });
 
   it('fails closed for missing targets and unsupported active modifiers', () => {

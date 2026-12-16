@@ -6,7 +6,7 @@ import { capturePublishedOperatorMetadata } from './publishedOperatorMetadata';
 import { arcane } from '../../../data/operators/arcane.generated';
 import {
   capturePublishedEquipmentSources,
-  resolvePublishedBuffSource,
+  createCombatSources,
   resolvePublishedEquipmentTrait,
 } from './publishedBuffSource';
 
@@ -38,13 +38,10 @@ it('从冻结词条定位事件处理器，重复处理器键不强选词条', (
 it('装备按发布时的处理器定位到具体词条', () => {
   const gear = { slug: 'gear', traits: [{ key: 'secondary', eventHandlers: [{ key: 'on-hit' }] }] };
   const gears = capturePublishedEquipmentSources([gear], 'gear');
-  const source = resolvePublishedBuffSource(
-    { sourceId: 'track', sourceActionId: 'equipment:gearTrait:gear:on-hit' },
-    scenario,
-    operators,
-    new Map(),
-    gears,
-  )!;
+  const source = createCombatSources(scenario, operators, { gears }).resolve({
+    sourceId: 'track',
+    sourceActionId: 'equipment:gearTrait:gear:on-hit',
+  })!;
   expect(source.kind).toBe('gear');
   expect(resolvePublishedEquipmentTrait(source, 'equipment:gearTrait:gear:on-hit')).toBe(
     'secondary',
@@ -63,24 +60,18 @@ it('captures native weapon presentation identity and custom names without retain
   ]);
   weapon.assetSlug = 'changed-after-publication';
   expect(
-    resolvePublishedBuffSource(
-      { sourceActionId: 'upgrade-initialization:weapon-trait:wpn_funnel_0016:skill3' },
-      scenario,
-      operators,
-      captured,
-    ),
+    createCombatSources(scenario, operators, { weapons: captured }).resolve({
+      sourceActionId: 'upgrade-initialization:weapon-trait:wpn_funnel_0016:skill3',
+    }),
   ).toEqual({
     kind: 'weapon',
     slug: 'wpn_funnel_0016',
     iconPath: '/weapons/default.webp',
   });
   expect(
-    resolvePublishedBuffSource(
-      { sourceActionId: 'equipment:weaponTrait:custom:skill3' },
-      scenario,
-      operators,
-      captured,
-    ),
+    createCombatSources(scenario, operators, { weapons: captured }).resolve({
+      sourceActionId: 'equipment:weaponTrait:custom:skill3',
+    }),
   ).toEqual({ kind: 'weapon', slug: 'custom', name: '自定义武器' });
 });
 
@@ -120,11 +111,10 @@ it('captures the generated Arcane replacement skill through the shared definitio
   const captured = capturePublishedOperatorMetadata(original, { getOperator: () => arcane });
   expect(captured.get('arcane')?.skillKeys).toContain('chr_0032_lizhiyan_ultimate_skill2');
   expect(
-    resolvePublishedBuffSource(
-      { sourceActionId: 'chr_0032_lizhiyan_ultimate_skill2', sourceId: 'track' },
-      original,
-      captured,
-    ),
+    createCombatSources(original, captured).resolve({
+      sourceActionId: 'chr_0032_lizhiyan_ultimate_skill2',
+      sourceId: 'track',
+    }),
   ).toEqual({
     kind: 'skill',
     slug: 'arcane',
@@ -139,7 +129,7 @@ it('keeps the skill identity while carrying its own level-source title fallback'
   ]);
   for (const sourceActionId of ['cast', 'skill']) {
     expect(
-      resolvePublishedBuffSource({ sourceActionId, sourceId: 'track' }, scenario, withTitles),
+      createCombatSources(scenario, withTitles).resolve({ sourceActionId, sourceId: 'track' }),
     ).toEqual({ kind: 'skill', slug: 'native', key: 'skill', fallbackKey: 'ultimate' });
   }
 });
@@ -152,11 +142,10 @@ it('Buff 的接收者和施法者位于不同轨道时仍按全局技能块 ID �
     skillCasts: [],
   };
   expect(
-    resolvePublishedBuffSource(
-      { sourceId: 'receiving-track', sourceActionId: 'cast' },
-      crossTrack,
-      operators,
-    ),
+    createCombatSources(crossTrack, operators).resolve({
+      sourceId: 'receiving-track',
+      sourceActionId: 'cast',
+    }),
   ).toEqual({ kind: 'skill', slug: 'native', key: 'skill' });
 });
 
@@ -170,7 +159,7 @@ it.each([
   ['unknown', undefined],
 ] as const)('resolves published source %s without a live definition repository', (id, expected) => {
   expect(
-    resolvePublishedBuffSource({ sourceId: 'track', sourceActionId: id }, scenario, operators),
+    createCombatSources(scenario, operators).resolve({ sourceId: 'track', sourceActionId: id }),
   ).toEqual(expected);
 });
 
@@ -184,25 +173,40 @@ it.each(['weaponTrait', 'weapon-trait', 'gearTrait', 'gear-trait', 'gearSet', 'g
         : 'gear';
     for (const prefix of ['equipment', 'upgrade-initialization'])
       expect(
-        resolvePublishedBuffSource(
-          { sourceActionId: `${prefix}:${alias}:item:rest` },
-          scenario,
-          operators,
-        ),
+        createCombatSources(scenario, operators).resolve({
+          sourceActionId: `${prefix}:${alias}:item:rest`,
+        }),
       ).toEqual({ kind, slug: 'item' });
   },
 );
 
 it('does not invent names without a publication or matching source', () => {
   expect(
-    resolvePublishedBuffSource({ sourceActionId: 'cast' }, undefined, operators),
+    createCombatSources(undefined, operators).resolve({ sourceActionId: 'cast' }),
   ).toBeUndefined();
-  expect(resolvePublishedBuffSource({}, scenario, operators)).toBeUndefined();
+  expect(createCombatSources(scenario, operators).resolve({})).toBeUndefined();
   expect(
-    resolvePublishedBuffSource(
-      { sourceActionId: 'passive:passive-t', sourceId: 'missing' },
-      scenario,
-      operators,
-    ),
+    createCombatSources(scenario, operators).resolve({
+      sourceActionId: 'passive:passive-t',
+      sourceId: 'missing',
+    }),
   ).toBeUndefined();
+});
+
+it('发布后改动原技能块和移除轨道不会改变已发布命中的来源', () => {
+  const scene = structuredClone(scenario);
+  const { resolve } = createCombatSources(scene, operators);
+  const track = scene.tracks[0]!;
+  track.skillCasts.length = 0;
+  scene.tracks[0] = null;
+  expect(resolve({ sourceActionId: 'cast' })).toEqual({
+    kind: 'skill',
+    slug: 'native',
+    key: 'skill',
+  });
+  expect(resolve({ sourceId: 'track', sourceActionId: 'passive:passive-t' })).toEqual({
+    kind: 'talent',
+    slug: 'native',
+    index: 2,
+  });
 });

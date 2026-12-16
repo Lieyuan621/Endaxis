@@ -1,15 +1,17 @@
 /** 时间轴导出的文件名、压缩数据码、下载和长图渲染工具。 */
 
-export function projectFilename(value: string, fallback = 'Endaxis_Export'): string {
+import { PROJECT_FPS } from '../../core/project/schema';
+
+export function exportFilename(
+  value: string,
+  extension: 'json' | 'png',
+  fallback = 'Endaxis_Export',
+): string {
   const base = value.trim().replace(/\.(?:json|webp|png)$/i, '') || fallback;
-  return `${base}.json`;
+  return `${base}.${extension}`;
 }
 
-export function imageFilename(value: string, fallback = 'Endaxis_Export'): string {
-  const base = value.trim().replace(/\.(?:json|webp|png)$/i, '') || fallback;
-  return `${base}.png`;
-}
-
+/** 触发浏览器下载，不把点击等同于持久化备份；对象 URL 保留到浏览器消费后再释放。 */
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -23,6 +25,10 @@ export function downloadBlob(blob: Blob, filename: string): void {
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   }
+}
+
+export function downloadProjectJson(content: string, filename: string): void {
+  downloadBlob(new Blob([content], { type: 'application/json' }), filename);
 }
 
 /** 使用与旧版相同的 gzip + URL-safe Base64 数据码格式。 */
@@ -70,7 +76,7 @@ export async function captureTimelineLongImage(
   const width = Math.ceil(
     options.trackHeaderWidth +
       options.prepWidth +
-      options.durationSeconds * 30 * options.pxPerFrame +
+      options.durationSeconds * PROJECT_FPS * options.pxPerFrame +
       50,
   );
   const center = timelineMain.querySelector<HTMLElement>('.timeline-center');
@@ -92,11 +98,7 @@ export async function captureTimelineLongImage(
     bottomPanel?.querySelector<HTMLElement>('.simulation-curves'),
     bottomSections,
   ].filter((element): element is HTMLElement => element != null);
-  const elements = [
-    timelineMain,
-    ...horizontalElements,
-    ...bottomElements,
-  ];
+  const elements = [timelineMain, ...horizontalElements, ...bottomElements];
   const styles = new Map(elements.map(element => [element, element.style.cssText]));
   const scrollers = Array.from(
     timelineMain.querySelectorAll<HTMLElement>('.timeline-scroll, .timeline-horizontal-scrollbar'),
@@ -122,21 +124,30 @@ export async function captureTimelineLongImage(
     );
     // The workbench uses viewport-sized subgrid rows. Widening alone leaves the
     // tracks and the status/resource panel clipped at their on-screen heights.
-    const headerHeight = timelineMain.querySelector<HTMLElement>('.timeline-header')?.offsetHeight ?? 0;
-    const resizerHeight = timelineMain.querySelector<HTMLElement>('.bottom-resizer')?.offsetHeight ?? 0;
+    const headerHeight =
+      timelineMain.querySelector<HTMLElement>('.timeline-header')?.offsetHeight ?? 0;
+    const resizerHeight =
+      timelineMain.querySelector<HTMLElement>('.bottom-resizer')?.offsetHeight ?? 0;
     const centerHeight = Math.max(
       center?.clientHeight ?? 0,
       timelineScroll?.scrollHeight ?? 0,
       surface?.scrollHeight ?? 0,
     );
-    const bottomHeight = bottomPanel === null || getComputedStyle(bottomPanel).display === 'none'
-      ? 0
-      : Math.max(
-          bottomPanel.clientHeight,
-          bottomPanel.scrollHeight,
-          ...Array.from(bottomPanel.querySelectorAll<HTMLElement>('*'), element => element.scrollHeight),
-        );
-    const height = Math.max(1, Math.ceil(headerHeight + centerHeight + resizerHeight + bottomHeight));
+    const bottomHeight =
+      bottomPanel === null || getComputedStyle(bottomPanel).display === 'none'
+        ? 0
+        : Math.max(
+            bottomPanel.clientHeight,
+            bottomPanel.scrollHeight,
+            ...Array.from(
+              bottomPanel.querySelectorAll<HTMLElement>('*'),
+              element => element.scrollHeight,
+            ),
+          );
+    const height = Math.max(
+      1,
+      Math.ceil(headerHeight + centerHeight + resizerHeight + bottomHeight),
+    );
     timelineMain.style.height = `${height}px`;
     timelineMain.style.minHeight = `${height}px`;
     timelineMain.style.gridTemplateRows = `${headerHeight}px ${centerHeight}px ${resizerHeight}px ${bottomHeight}px`;

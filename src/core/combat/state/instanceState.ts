@@ -1,3 +1,4 @@
+import type { AbilityEvent } from '../../../../packages/game-data-contract/src/abilityEvents';
 import type { ProjectileCallbackEvent } from '../../../../packages/game-data-contract/src/projectileSchedule';
 import type { ProjectileHitParameters } from '../../../../packages/game-data-contract/src/actions';
 import type { CombatFaction } from '../../../../packages/game-data-contract/src/primitives';
@@ -17,6 +18,7 @@ import type { ProjectileScheduleState } from './projectileScheduleState';
 import type {
   AbilityEntityTargetRef,
   LogicalAbilityEntityDefinition,
+  EnemyTargetRef,
   RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
 import type { DamageType } from '../../game-data/operatorDefinition';
@@ -37,7 +39,6 @@ import {
   createActionBlackboardState,
   createCombatAttributeState,
   type AbilityEventSubscriptionReference,
-  type AbilityResponseEventName,
   type ActionBlackboardState,
   type BuffFinishReason,
   type BuffReference,
@@ -46,9 +47,9 @@ import {
   type CombatSkillCastInfo,
   type DamageModifierState,
   type GlobalBuffInstanceState,
-  type HealModifier,
+  type HealModifierState,
   type LogicalAbilityEntityFinishReason,
-  type PoiseModifier,
+  type PoiseModifierState,
   type SharedSpGainModifier,
   type SharedSpGainModifierState,
 } from './foundationState';
@@ -69,7 +70,7 @@ export type SkillAffixObjectReference =
 export interface SkillAffixState {
   readonly instanceId: number;
   readonly objectReferences: Map<number, SkillAffixObjectReference>;
-  readonly eventSubscriptions: Map<AbilityResponseEventName, AbilityEventSubscriptionReference[]>;
+  readonly eventSubscriptions: Map<AbilityEvent, AbilityEventSubscriptionReference[]>;
   postSkillRequestRegistrationId: number | null;
   nextObjectReferenceId: number;
   readonly skillCastId: number;
@@ -134,7 +135,7 @@ export interface AbilityEntitySoulState {
   readonly asIndividualInExcludeTargetProcessor: boolean;
   readonly damageTransferType: 'sharedDamage';
   readonly useMainBodyPoise: boolean;
-  readonly mainBody: RuntimeTargetRef;
+  readonly mainBody: EnemyTargetRef;
   readonly vitals: CombatVitalsState;
   damageRatio: number;
   poiseRatio: number;
@@ -185,7 +186,20 @@ export interface LogicalAbilityEntityDirectoryState {
 }
 
 /** 发射时确定的投射物回调输入，以及命中后创建的技能宿主数据。 */
+/** 发射动作的绑定。回调技能自己的程序和继承的施法身份都不能替代发射来源。 */
+export interface ProjectileActionSource {
+  readonly ownerId: string;
+  readonly sourceActionId: string;
+  /** 非施法来源按宿主和动作 ID 重新绑定。独立实体技能没有干员的技能程序。 */
+  readonly skill?: {
+    readonly definitionOwnerId: string;
+    readonly castId?: string;
+    readonly program: { readonly key: string } | { readonly childSkillId: string };
+  };
+}
+
 export interface ProjectileCallbackState {
+  readonly launchSource?: ProjectileActionSource;
   /** 回调输入目标；launch 为投射物自身，hit 不得在执行时重新选择主控。 */
   inputTarget?: RuntimeTargetRef;
   /** 启动本程序的原生事件；恢复沿用该字段，不根据是否已有宿主猜测。 */
@@ -342,8 +356,8 @@ export interface BuffInstanceState<Key extends string> {
   /** 上次已发布的伤害修正。恢复后首次刷新也只记录真实变化。 */
   lastDamageEffectSignature?: string;
   damageModifiers: readonly DamageModifierState[];
-  healModifiers: readonly HealModifier[];
-  poiseModifiers: readonly PoiseModifier[];
+  healModifiers: readonly HealModifierState[];
+  poiseModifiers: readonly PoiseModifierState[];
   readonly shields: BuffShieldState[];
   readonly blackboard: ActionBlackboardState;
   readonly lifecycle: BuffLifecycleState;
@@ -387,8 +401,8 @@ export function createBuffInstanceState<Key extends string>(
 export interface BuffContainerState<Key extends string = string> {
   readonly sharedSpGainModifiers: SharedSpGainModifierState | null;
   readonly damageModifiers: DamageModifierState[];
-  readonly healModifiers: HealModifier[];
-  readonly poiseModifiers: PoiseModifier[];
+  readonly healModifiers: HealModifierState[];
+  readonly poiseModifiers: PoiseModifierState[];
   readonly activeShields: BuffShieldState[];
   readonly sustainedProtections: Map<BuffInstanceState<Key>, readonly [number, number]>;
   readonly attributes: CombatAttributeState<Key>;

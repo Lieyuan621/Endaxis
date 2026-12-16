@@ -1,3 +1,5 @@
+import { reserveTimelineLane } from './timelineLanes';
+import { requireData, requireNumber, requireBoolean, requireString } from './receiptFields';
 import { projectCountShieldTimeline } from './countShieldTimeline';
 /**
  * 把 Buff 生命周期回执投影成时间轴可画的持续段。
@@ -95,6 +97,11 @@ export interface PositionedBuffTimelineSegment extends BuffTimelineSegment {
 export interface DisplayBuffTimelineSegment extends BuffTimelineSegment {
   /** 当前层数阶段内实际生效的实例切段。 */
   readonly members: readonly BuffTimelineSegment[];
+  /** 连续展示多个数值阶段时，保留每个阶段已合并的属性，按起始帧升序排列。 */
+  readonly attributeHistory?: readonly Pick<
+    BuffTimelineSegment,
+    'startFrame' | 'attributeEffects'
+  >[];
   /** 本次重叠合并包含的全部原始窗口，供详情面板切换。 */
   readonly windows: readonly BuffTimelineSegment[];
 }
@@ -229,6 +236,10 @@ export function mergeOverlappingBuffTimelineSegments(
     return [
       {
         ...mergeWindow(first),
+        attributeHistory: run.map(({ startFrame, attributeEffects }) => ({
+          startFrame,
+          attributeEffects,
+        })),
         members: run.flatMap(segment => segment.members),
         windows: first.windows.map(mergeWindow),
       },
@@ -242,10 +253,12 @@ function appendInstance(
   result: DisplayBuffTimelineSegment[],
   segments: readonly BuffTimelineSegment[],
 ) {
-  if (segments.length === 1) {
-    const segment = segments[0]!;
-    if (segment.enabled && segment.layers > 0 && segment.startFrame !== segment.endFrame)
-      result.push({ ...segment, members: [segment], windows: [segment] });
+  // 没有禁用或瞬时切段时，每个阶段只需展示自己，也没有额外的历史窗口。
+  if (segments.every(s => s.enabled && s.layers > 0 && s.startFrame !== s.endFrame)) {
+    for (const segment of segments) {
+      const members = segments.length === 1 ? segments : [segment];
+      result.push({ ...segment, members, windows: members });
+    }
     return;
   }
   const disabled = segments.filter(s => !s.enabled);
@@ -380,48 +393,6 @@ export function findBuffTimelineSegmentForDamage<T extends BuffTimelineSegment>(
   return best;
 }
 
-function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
-  if (entry.data === undefined)
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no data`);
-  return entry.data;
-}
-
-function requireString(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): string {
-  const value = data[key];
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no ${key}`);
-  }
-  return value;
-}
-
-function requireNumber(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): number {
-  const value = data[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no finite ${key}`);
-  }
-  return value;
-}
-
-function requireBoolean(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): boolean {
-  const value = data[key];
-  if (typeof value !== 'boolean') {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no boolean ${key}`);
-  }
-  return value;
-}
-
 function optionalString(
   data: Readonly<Record<string, CombatReceiptValue>>,
   key: string,
@@ -468,6 +439,70 @@ interface InheritedModifierFact {
 
 function buffOwnerInstanceKey(ownerId: string, instanceId: number): string {
   return `${ownerId}\u0000${instanceId}`;
+}
+
+/** 同一宿主的实例号决定候选范围。最终匹配还需检查 Buff、起止帧和同帧回执顺序。 */
+export function indexBuffSegments<T extends BuffTimelineSegment>(
+  segments: readonly T[],
+  scope: 'all' | 'primary' = 'all',
+) {
+  const index = new Map<string, T[]>();
+  const windows = new Map<readonly BuffTimelineSegment[], T[]>();
+  const keyOf = (item: BuffTimelineSegment) => buffOwnerInstanceKey(item.targetId, item.instanceId);
+  if (scope === 'all')
+    for (const segment of segments) {
+      if (!('windows' in segment) || !Array.isArray(segment.windows) || segment.windows.length < 2)
+        continue;
+      const group = windows.get(segment.windows);
+      if (group) group.push(segment);
+      else windows.set(segment.windows, [segment]);
+    }
+  for (const segment of segments) {
+    const add = (item: BuffTimelineSegment, primary = false) => {
+      const key = keyOf(item);
+      const group = index.get(key);
+      if (!group) index.set(key, [segment]);
+      else if (primary || group.at(-1) !== segment) group.push(segment);
+    };
+    add(segment, true);
+    if (scope === 'primary') continue;
+    if ('members' in segment && Array.isArray(segment.members))
+      for (const member of segment.members) add(member);
+    if (
+      'windows' in segment &&
+      Array.isArray(segment.windows) &&
+      (windows.get(segment.windows)?.length ?? 0) <= 1
+    )
+      for (const window of segment.windows) add(window);
+  }
+  // 叠层切段共用原始窗口。通常整组候选也可共用，避免把实例与切段展开成平方数量的引用。
+  let order: Map<T, number> | undefined;
+  for (const [source, group] of windows) {
+    if (group.length === 1) continue;
+    const keys = new Set(source.map(keyOf));
+    for (const id of keys) {
+      const own = index.get(id);
+      if (!own || own.every(segment => 'windows' in segment && segment.windows === source)) {
+        index.set(id, group);
+      } else {
+        order ??= new Map(segments.map((segment, i) => [segment, i]));
+        const union = [...new Set([...own, ...group])];
+        index.set(
+          id,
+          union.sort((a, b) => order!.get(a)! - order!.get(b)!),
+        );
+      }
+    }
+  }
+  function get(ownerId: string, instanceId: number): readonly T[] {
+    return index.get(buffOwnerInstanceKey(ownerId, instanceId)) ?? [];
+  }
+  function forDamage(entry: CombatReceiptEntry): readonly T[] {
+    const owner = entry.data?.buffOwnerId;
+    const id = entry.data?.buffInstanceId;
+    return typeof owner === 'string' && typeof id === 'number' ? get(owner, id) : [];
+  }
+  return { get, forDamage };
 }
 
 function collectBuffFacts(entries: readonly CombatReceiptEntry[], includeTimeline: boolean) {
@@ -674,13 +709,13 @@ function projectBuffSegments(
       throw new Error(`receipt ${entry.sequence} '${entry.event}' has no targetId`);
     }
     const data = requireData(entry);
-    const buffId = requireString(entry, data, 'buffId');
-    const instanceId = requireNumber(entry, data, 'instanceId');
+    const buffId = requireString(entry, 'buffId');
+    const instanceId = requireNumber(entry, 'instanceId');
     const key = buffOwnerInstanceKey(entry.targetId, instanceId);
     const group = byInstance.get(key);
     if (isEnabledChanged || isStackChanged) {
-      const enabled = isEnabledChanged ? requireBoolean(entry, data, 'enabled') : undefined;
-      const enhanceCount = isStackChanged ? requireNumber(entry, data, 'layers') : undefined;
+      const enabled = isEnabledChanged ? requireBoolean(entry, 'enabled') : undefined;
+      const enhanceCount = isStackChanged ? requireNumber(entry, 'layers') : undefined;
       // 只有同一实例的虚拟子图标沿用父状态；真正创建的子 Buff 拥有自己的启用与叠层事实。
       // 首次 Applied 前的启用通知没有旧展示段，后续 Applied 会给出完整状态。
       for (const window of group ?? []) {
@@ -807,7 +842,7 @@ function projectBuffSegments(
         endReason: 'reapplied',
       });
     }
-    const enhanceCount = requireNumber(entry, data, 'layers');
+    const enhanceCount = requireNumber(entry, 'layers');
     const displayCount = optionalNumber(data, 'displayCount');
     const maxStackCount = optionalNumber(data, 'maxStackCount');
     const durationSource = optionalString(data, 'iconDurationSourceTargetId');
@@ -826,7 +861,7 @@ function projectBuffSegments(
             ? 'reapplied'
             : 'applied',
       endReason: 'simulationEnd',
-      enabled: requireBoolean(entry, data, 'enabled'),
+      enabled: requireBoolean(entry, 'enabled'),
       enhanceCount,
       layers: displayCount ?? enhanceCount,
       placement: presentationPlacement(sourceActionId),
@@ -900,15 +935,17 @@ export function groupBuffTimelineRuns<T extends BuffTimelineSegment>(
     return ordered.map(segment => [segment]);
   const runs: T[][] = [];
   const lastByIdentity = new Map<string, T[]>();
+  const identity = (m: BuffTimelineSegment) =>
+    [m.instanceId, m.layers, m.enhanceCount, m.enabled] as const;
   for (const segment of ordered) {
     const members = membersOf(segment);
     const signature = JSON.stringify([
       segment.targetId,
       segment.buffId,
       segment.layers,
-      members
-        .map(m => [m.instanceId, m.layers, m.enhanceCount, m.enabled])
-        .sort((a, b) => Number(a[0]) - Number(b[0])),
+      members.length === 1
+        ? identity(members[0]!)
+        : members.map(identity).sort((a, b) => a[0] - b[0]),
     ]);
     const previous = lastByIdentity.get(signature);
     const tail = previous?.at(-1);
@@ -936,9 +973,7 @@ export function layoutBuffTimelineSegments<T extends BuffTimelineSegment>(
   const laneEnds: number[] = [];
   const positioned = new Map<T, T & PositionedBuffTimelineSegment>();
   for (const run of groupBuffTimelineRuns(segments)) {
-    let lane = laneEnds.findIndex(endFrame => endFrame <= run[0]!.startFrame);
-    if (lane < 0) lane = laneEnds.length;
-    laneEnds[lane] = run.at(-1)!.endFrame;
+    const lane = reserveTimelineLane(laneEnds, run[0]!.startFrame, run.at(-1)!.endFrame);
     run.forEach(segment => positioned.set(segment, { ...segment, lane }));
   }
   return segments.map(segment => positioned.get(segment)!);

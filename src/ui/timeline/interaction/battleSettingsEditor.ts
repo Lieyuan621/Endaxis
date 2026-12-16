@@ -1,5 +1,6 @@
+import { resolveBattleSettings } from '../../../core/project/battleSettings';
 import type { ScenarioEditingSession } from '../../../application/editor/scenarioEditorSession';
-import { sameDocumentValue } from '../../../application/editor/sameDocumentValue';
+import { sameDocumentValue } from '../../../core/sameDocumentValue';
 import {
   applyInitialUltimateEnergyPreset,
   resolveInitialUltimateEnergyPresetMode,
@@ -41,7 +42,7 @@ export function createBattleSettingsEditor(
   }
 
   const setGlobalRandomSeed = battle('setGlobalRandomSeed', ({ battle }, globalSeed: number) => ({
-    random: { mode: battle.random?.mode ?? 'expected', globalSeed },
+    random: { ...resolveBattleSettings(battle).random, globalSeed },
   }));
   return {
     setPrepFrames: command('setBattlePrepFrames', setBattlePrepFrames),
@@ -78,34 +79,44 @@ export function createBattleSettingsEditor(
     setUnifiedEnergy: command('setUnifiedInitialUltimateEnergy', (current, value: number) =>
       setUnifiedInitialUltimateEnergy(current, value, energyLimits()),
     ),
-    toggleEnemyAutomaticDeath: battle('toggleEnemyAutomaticDeath', ({ battle }) => ({
-      enemyAutomaticDeath: !battle.enemyAutomaticDeath,
-    })),
-    toggleComboSkillPriority: battle('toggleComboSkillPriority', ({ battle, tracks }) => ({
-      comboSkillPriority: {
-        enabled: !battle.comboSkillPriority?.enabled,
-        operatorOrder:
-          battle.comboSkillPriority?.operatorOrder ??
-          tracks.flatMap(track => (track ? [track.id] : [])),
+    settings: {
+      toggleEnemyAutomaticDeath: battle('toggleEnemyAutomaticDeath', ({ battle }) => ({
+        enemyAutomaticDeath: !battle.enemyAutomaticDeath,
+      })),
+      toggleComboSkillPriority: battle('toggleComboSkillPriority', ({ battle, tracks }) => ({
+        comboSkillPriority: {
+          enabled: !battle.comboSkillPriority?.enabled,
+          operatorOrder:
+            battle.comboSkillPriority?.operatorOrder ??
+            tracks.flatMap(track => (track ? [track.id] : [])),
+        },
+      })),
+      setComboSkillPriorityOrder: battle(
+        'setComboSkillPriorityOrder',
+        (_, order: readonly string[]) => ({
+          comboSkillPriority: { enabled: true, operatorOrder: [...order] },
+        }),
+      ),
+      toggleAutomaticPickup: battle('toggleAutomaticPickup', ({ battle }) => ({
+        automaticPickup: !resolveBattleSettings(battle).automaticPickup,
+      })),
+      toggleAutomaticControlSwitches: battle('toggleAutomaticControlSwitches', ({ battle }) => ({
+        automaticControlSwitches: !resolveBattleSettings(battle).automaticControlSwitches,
+      })),
+      setRandomMode: battle(
+        'setScenarioRandomMode',
+        ({ battle }, mode: 'expected' | 'sampled') => ({
+          random: { ...resolveBattleSettings(battle).random, mode },
+        }),
+      ),
+      setGlobalRandomSeed(value: number | undefined) {
+        if (value !== undefined && Number.isInteger(value) && value >= 0 && value <= 0xffffffff)
+          setGlobalRandomSeed(value);
       },
-    })),
-    setComboSkillPriorityOrder: battle(
-      'setComboSkillPriorityOrder',
-      (_, order: readonly string[]) => ({
-        comboSkillPriority: { enabled: true, operatorOrder: [...order] },
-      }),
-    ),
-    toggleAutomaticPickup: battle('toggleAutomaticPickup', ({ battle }) => ({
-      automaticPickup: battle.automaticPickup === false,
-    })),
-    toggleAutomaticControlSwitches: battle('toggleAutomaticControlSwitches', ({ battle }) => ({
-      automaticControlSwitches: battle.automaticControlSwitches === false,
-    })),
-    setRandomMode: battle('setScenarioRandomMode', ({ battle }, mode: 'expected' | 'sampled') => ({
-      random: { mode, globalSeed: battle.random?.globalSeed ?? 0 },
-    })),
-    setGlobalRandomSeed,
-    rollGlobalRandomSeed: () =>
-      setGlobalRandomSeed(globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!),
+      rollGlobalRandomSeed: () =>
+        setGlobalRandomSeed(globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!),
+    },
   };
 }
+
+export type BattleSettingsCommands = ReturnType<typeof createBattleSettingsEditor>['settings'];

@@ -874,7 +874,12 @@ describe('跨技能黑板用途', () => {
     const entityBoard = new ActionBlackboard({ remote: 7 });
     const buffBoard = new ActionBlackboard({ own: 1 }, entityBoard);
     expect(buffBoard.getNumber(remote)).toBe(7);
-    expect(buffBoard.detachedSnapshot().getNumber(remote)).toBe(7);
+    const local = buffBoard.createLocalScope({}, true);
+    expect(local.getNumber(remote)).toBe(7);
+    expect(local.snapshot()).toEqual({ own: 1 });
+    local.assign({ own: 2 });
+    entityBoard.assign({ remote: 8 });
+    expect(local.getNumber(remote)).toBe(8);
     expect(buffBoard.snapshot()).toEqual({ own: 1 });
     expect(new ActionBlackboard(buffBoard.snapshot()).getNumber(remote)).toBeUndefined();
   });

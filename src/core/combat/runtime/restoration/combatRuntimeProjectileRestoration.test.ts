@@ -211,13 +211,17 @@ it.each([
     projectiles: restored,
     foundation,
     entities: { targets: new Map() } as never,
-    createCallbackBindings: input => {
-      requestedOwners.push(input.definitionOperatorId);
+    createCallbackBindings: state => {
+      requestedOwners.push(state.definitionOperatorId);
+      expect(state).toBe(saved.instances.get(4)!.callbacks[0]!);
+      expect(original.callbackPrograms.resolve(state.programId!, state.skillId)).toBe(program);
       return {
         operations: { execute: () => true, evaluate },
-        createCallbackSkillHost: createHost,
-        launchProjectile: () => {
-          throw new Error('fixture has no nested projectile');
+        projectiles: {
+          createCallbackSkillHost: createHost,
+          launchProjectile: () => {
+            throw new Error('fixture has no nested projectile');
+          },
         },
       };
     },
@@ -251,8 +255,11 @@ it.each([
   expect(observedCandidates).toEqual([[{ kind: 'abilityEntity', instanceId: 4 }]]);
   expect(saved.instances.get(4)!.callbacks[0]!.host).not.toBeNull();
   const execution = saved.instances.get(4)!.callbacks[0]!.host!.skill.execution;
-  if (mode === 'dynamicHit')
-    expect(execution.inputTargets?.[0]).toEqual({ kind: 'abilityEntity', instanceId: 99 });
+  if (mode === 'dynamicHit') {
+    const expected = { kind: 'abilityEntity', instanceId: 99 };
+    expect(execution.inputTargets?.[0]).toEqual(expected);
+    expect(createHost.mock.calls[0]![1].actionInputTargets).toEqual([expected]);
+  }
   if (mode === 'reach')
     expect(execution.inputTargets?.[0]).toEqual({
       kind: 'spatialPoint',

@@ -1,3 +1,5 @@
+import { attackDetailLabels } from '../statDetailRows';
+
 export type BuffStackLabel = (kind: 'id' | 'tag', key: string) => string | undefined;
 export type HitDetailLabels = ReturnType<typeof hitDetailLabels>;
 
@@ -8,6 +10,9 @@ export function hitDetailLabels(
 ) {
   return {
     dialogTitle: t('hitDetail.title'),
+    sourceLabel: t('timeline.buffDetail.source'),
+    targetLabel: t('timeline.hitDetail.target'),
+    damageZoneLabel: (zone: string) => t(`hitDetail.damageZones.${zone}`),
     breakWeakness: t('timeline.hitMarks.breakWeakness'),
     interruptStagger: t('timeline.hitMarks.interruptStagger'),
     defaultCritical: t('timeline.hitMarks.default'),
@@ -28,18 +33,9 @@ export function hitDetailLabels(
     criticalDamage: t('hitDetail.critDamage'),
     nonCriticalDamage: t('hitDetail.nonCritDamage'),
     attack: t('hitDetail.attack'),
-    basicTotal: t('statDetail.basicTotal'),
-    baseAttack: t('statDetail.baseAtk'),
-    operatorAttack: t('statDetail.operatorAtk'),
-    weaponAttack: t('statDetail.weaponAtk'),
-    attackBonus: t('statDetail.atkBonus'),
-    flatAttack: t('statDetail.flatAtk'),
-    percentageAttack: t('statDetail.percentageAtk'),
+    ...attackDetailLabels(t),
     attackSlot: (slot: string) => t(`statDetail.attackSlots.${slot}`),
-    attributeBonus: t('statDetail.attributeBonus'),
     scalingCoefficient: t('timeline.skillEditing.scalingCoefficient'),
-    attributeLabel: (attribute: string) => t(`stats.${attribute}`),
-    fromSource: (name: string) => t('statDetail.fromSource', { name }),
     skillMultiplier: t('hitDetail.multiplier'),
     skillMultiplierKeyLabel: (key: string) => {
       const labelKey = `hitDetail.multiplierKeys.${key}`;

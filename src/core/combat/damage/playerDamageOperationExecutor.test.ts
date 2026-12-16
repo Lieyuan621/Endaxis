@@ -1045,7 +1045,12 @@ describe('PlayerDamageOperationExecutor', () => {
     expect(targetVitals.poise).toBe(10);
 
     const enhancedBlackboard = new ActionBlackboard({ attackScale: 1 });
-    enhancedBlackboard.setArtsIntensityFactor('attackScale', 2, 100, 0.25, 2);
+    enhancedBlackboard.setArtsIntensityFactor('attackScale', {
+      multiplier: 2,
+      intensity: 100,
+      baseValue: 0.25,
+      additionalMultiplier: 2,
+    });
     enhancedBlackboard.setValueCalculation('attackScale', {
       operation: 'multiply',
       left: 0.25,

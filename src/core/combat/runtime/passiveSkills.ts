@@ -8,10 +8,8 @@ import {
   failAfterAbilityHostCleanup,
   runAbilityHostCleanup,
 } from '../abilities/abilityEventHostLifecycle';
-import {
-  PassiveAbilityEventRuntime,
-  type RegisterPassiveAbilityEventAction,
-} from '../abilities/passiveAbilityEventRuntime';
+import { PassiveAbilityEventRuntime } from '../abilities/passiveAbilityEventRuntime';
+import type { RegisterAbilityEventAction } from '../events/abilityEventResponseContext';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import type { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
@@ -32,10 +30,7 @@ export interface PassiveSkillBindings {
   programs: readonly CompiledOperatorPassiveProgram[];
   semanticEvents: CombatSemanticEventRuntime;
   createOperations: (sourceActionId: string) => CombatOperationExecutor;
-  register?: (
-    ownerId: string,
-    ...args: Parameters<RegisterPassiveAbilityEventAction>
-  ) => ReturnType<RegisterPassiveAbilityEventAction>;
+  register?: RegisterAbilityEventAction;
 }
 
 export class PassiveSkills {

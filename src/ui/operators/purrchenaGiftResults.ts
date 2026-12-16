@@ -1,3 +1,4 @@
+import { logicalAbilityEntityRuntimeId } from '../../core/game-data/logicalAbilityEntity';
 import { publicAssetUrl } from '../../utils/publicAssetUrl';
 /** 噗切娜专属展示：从实际执行的礼盒回调读取奖励，不重新抽签，也不从伤害量猜结果。 */
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
@@ -31,7 +32,10 @@ export function projectPurrchenaGiftResults(
       const castId = typeof entry.data?.castId === 'string' ? entry.data.castId : inherited?.castId;
       const operatorId = inherited?.operatorId ?? entry.sourceId;
       if (castId && operatorId)
-        origins.set(`ability-entity:${entry.subject.instanceId}`, { operatorId, castId });
+        origins.set(logicalAbilityEntityRuntimeId(entry.subject.instanceId), {
+          operatorId,
+          castId,
+        });
     }
     if (entry.event !== 'SkillStarted' || typeof entry.data?.skillId !== 'string') continue;
     const reward = rewards[entry.data.skillId];

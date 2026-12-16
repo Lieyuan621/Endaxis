@@ -1,5 +1,5 @@
 /** 把模拟告警转换成玩家能读懂的技能块提示；技能名称由时间轴提供，内部诊断保留在回执中。 */
-import type { TimelineSkillDiagnosticReason } from './useScenarioSimulation';
+import type { TimelineSkillDiagnosticReason } from './results/skillCastDiagnostics';
 import {
   readSkillExecutionDiagnosticReason,
   type SkillAvailabilityDiagnosticReason,

@@ -352,6 +352,7 @@ export interface SharedCombatEnvironmentState {
 
 /** 一个敌人独占的可变状态；队伍资源和随机流不属于此处。 */
 export interface CombatEnemyState {
+  lifecycle?: EnemyLifecycleState;
   readonly buffs: BuffContainerState<string> | null;
   readonly timedMarkers: TimedMarkerState;
 }
@@ -385,7 +386,6 @@ export interface EnemyEnvironmentState extends CombatEnemyState {
     readonly maxHealth: number;
     readonly maxPoise: number;
   };
-  lifecycle?: EnemyLifecycleState;
   readonly vitals: CombatVitalsState;
   readonly buffs: BuffContainerState<string>;
   readonly knockDown: OrdinaryKnockDownState | null;
@@ -555,13 +555,15 @@ export interface ScheduledSkillInput extends CombatSkillInput {
 }
 
 /** 时间轴提交给中心状态机的闪避操作；成功事实与 Dash 输入分开排序。 */
+export interface DashInput {
+  readonly kind: 'dash';
+  readonly dodgeId: string;
+  readonly operatorId: string;
+  readonly direction: 'forward' | 'backward';
+}
+
 export type DodgeInput =
-  | {
-      readonly kind: 'dash';
-      readonly dodgeId: string;
-      readonly operatorId: string;
-      readonly direction: 'forward' | 'backward';
-    }
+  | DashInput
   | {
       readonly kind: 'perfectDodgeSuccess';
       readonly dodgeId: string;

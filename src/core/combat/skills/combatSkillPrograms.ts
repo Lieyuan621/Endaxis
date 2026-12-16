@@ -2,7 +2,7 @@
  * 保存当前分支普通干员技能的程序绑定。
  * 保存和恢复复制登记表，已绑定的编译程序继续共享。
  */
-import type { CompiledSkillProgram } from '../../compiler/combatProgram';
+import type { CompiledSkillProgram, CompiledSkillEffectSource } from '../../compiler/combatProgram';
 
 export interface CombatSkillProgramBinding {
   /** 单次施放身份；缺失时这项就是技能的固定定义。 */
@@ -12,11 +12,16 @@ export interface CombatSkillProgramBinding {
   readonly program: CompiledSkillProgram;
 }
 
-function skillKey(operatorId: string, skillId: string, castId?: string): string {
-  return `${operatorId}\u0000${skillId}\u0000${castId ?? ''}`;
+/** 干员内按技能和施放共同寻址。同一输入可有多个换槽候选，缺少施放 ID 表示固定定义。 */
+export function skillStateKey(skillId: string, castId?: string | null): string {
+  return `${skillId}\u0000${castId ?? ''}`;
 }
 
-export function combatSkillProgramKey(program: CompiledSkillProgram, castId?: string): string {
+function skillKey(operatorId: string, skillId: string, castId?: string): string {
+  return `${operatorId}\u0000${skillStateKey(skillId, castId)}`;
+}
+
+export function combatSkillProgramKey(program: CompiledSkillEffectSource, castId?: string): string {
   return skillKey(program.operatorId, program.skillId, castId);
 }
 
@@ -73,6 +78,25 @@ export class CombatSkillPrograms {
       : this.#casts
           .get(castId)
           ?.find(item => item.skillId === skillId && item.operatorId === operatorId);
+  }
+
+  /** 先查本次施放的专用程序，再查固定定义。只查某一层时用 get。 */
+  forInput(operatorId: string, skillId: string, castId?: string) {
+    return (
+      (castId === undefined ? undefined : this.get(operatorId, skillId, castId)) ??
+      this.get(operatorId, skillId)
+    );
+  }
+
+  /** 只保存已登记的绑定。尚未执行的换槽候选可能属于别的分支。 */
+  bindingKey(program: CompiledSkillEffectSource, castId?: string): string {
+    if (castId !== undefined) {
+      const key = combatSkillProgramKey(program, castId);
+      if (this.#entries.get(key)?.program === program) return key;
+    }
+    const fixed = combatSkillProgramKey(program);
+    if (this.#entries.get(fixed)?.program === program) return fixed;
+    throw new Error(`unregistered skill program '${program.skillId}'`);
   }
 
   forCast(castId: string): readonly CompiledSkillProgram[] | undefined {

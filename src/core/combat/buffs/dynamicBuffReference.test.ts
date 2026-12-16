@@ -1,9 +1,9 @@
+import { TestBuffTarget } from './buffTestFixtures';
 import { numberInput, stringInput } from '../../../test/compiledGraphInputs';
 import { describe, expect, it, vi } from 'vitest';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';
 import { BuffOperationExecutor, type BuffApplicationRequest } from './buffOperationExecutor';
-import { CombatBuffContainer } from './combatBuffs';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
 import { validateActionGraphActions } from '../../game-data/validation/actionPrograms';
 
@@ -16,7 +16,7 @@ const step = {
 } as const;
 
 function fixture(blackboard: ActionBlackboard) {
-  const container = new CombatBuffContainer<string>('enemy', new CombatAttributeSet<string>());
+  const container = new TestBuffTarget<string>('enemy', new CombatAttributeSet<string>());
   const requests: BuffApplicationRequest[] = [];
   const definition = { stackingType: 'unlimited' } as const;
   const lookup = vi.fn((id: string) => (['first', 'second'].includes(id) ? definition : undefined));
@@ -126,9 +126,8 @@ describe('动态 Buff 引用复用公共施加管线', () => {
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context, 'caster') ?? []),
       resolveEventTarget: () =>
-        new CombatBuffContainer<string>('enemy', new CombatAttributeSet<string>()),
-      resolveTarget: () =>
-        new CombatBuffContainer<string>('enemy', new CombatAttributeSet<string>()),
+        new TestBuffTarget<string>('enemy', new CombatAttributeSet<string>()),
+      resolveTarget: () => new TestBuffTarget<string>('enemy', new CombatAttributeSet<string>()),
       resolveBuffDefinition: () => ({ stackingType: 'unlimited' }),
     });
     for (const buffId of [step.parameters.buffs[0]!.buffId, 'first']) {

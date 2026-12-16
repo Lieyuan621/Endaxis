@@ -1,3 +1,4 @@
+import { abilityEventSkillCastInfo } from '../events/combatAbilityEvent';
 import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { createTestBuffReference } from '../buffs/buffTestFixtures';
@@ -246,7 +247,7 @@ it('添加 Buff 的被动响应保留原事件、来源与目标，并在被动�
         seen.push({
           event: context?.event,
           input: context?.actionInputTargets?.[0],
-          source: context?.eventSkillCastInfo,
+          source: abilityEventSkillCastInfo(context?.event),
         });
         return true;
       },
@@ -333,7 +334,7 @@ it('复用被动黑板与所有权，事件目标独立，并在注销后停止�
   expect(owner).not.toHaveProperty('event');
   runtime.dispose();
   runtime.dispose();
-  expect(() => runtime.enable()).toThrow('disposed passive event host');
+  expect(() => runtime.enable()).toThrow('disposed Ability host');
   fire();
   expect(seen).toHaveLength(2);
 });

@@ -1,7 +1,7 @@
 import type { ConditionFor } from '../actions/combatOperationDispatch';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { firstRuntimeEntityTarget } from '../../game-data/logicalAbilityEntity';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 
 import type { EnemyRank } from '../../game-data/enemyRank';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
@@ -11,7 +11,7 @@ import { compareCombatNumbers } from '../../math/combatNumbers.ts';
 export class EnemyRankConditionExecutor {
   constructor(
     private readonly readRank: (target: RuntimeTargetRef) => EnemyRank | undefined,
-    readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>,
+    readonly queryTargets: QueryCombatTargets,
   ) {}
 
   evaluate(condition: ConditionFor<'enemyRank'>, context?: CombatOperationContext): boolean {
@@ -27,7 +27,7 @@ export class EnemyRankConditionExecutor {
 export class EnemySuperArmorConditionExecutor {
   constructor(
     private readonly readSuperArmor: (target: RuntimeTargetRef) => number | undefined,
-    readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>,
+    readonly queryTargets: QueryCombatTargets,
   ) {}
 
   evaluate(condition: ConditionFor<'enemySuperArmor'>, context?: CombatOperationContext): boolean {

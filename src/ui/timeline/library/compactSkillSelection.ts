@@ -1,3 +1,4 @@
+import { replaceSkillCastPlacements } from '../../../application/editor/skillCastCommands';
 import type { ScenarioDocument } from '../../../core/project/schema';
 import { getSkillCastPlacementChains } from '../../../core/project/skillCastPlacement';
 
@@ -52,20 +53,12 @@ export function compactSkillSelectionByWidths(
     return scenario;
   if (first.placement.startFrame === undefined) return scenario;
   let frame = first.placement.startFrame;
-  const starts = new Map<string, number>();
+  const placements = new Map<string, { startFrame: number }>();
   for (const id of castIds) {
     // 保留模拟已确认的前缀；最早技能始终锚定作者原时刻。
     if (id !== first.id) frame = plannedStartFrames.get(id) ?? frame;
-    starts.set(id, frame);
+    placements.set(id, { startFrame: frame });
     frame += widths.get(id) ?? 0;
   }
-  const tracks = scenario.tracks.map(track => {
-    if (!track?.skillCasts.includes(first)) return track;
-    const skillCasts = track.skillCasts.map(cast => {
-      const startFrame = starts.get(cast.id);
-      return startFrame === undefined ? cast : { ...cast, placement: { startFrame } };
-    });
-    return { ...track, skillCasts };
-  }) as ScenarioDocument['tracks'];
-  return { ...scenario, tracks };
+  return replaceSkillCastPlacements(scenario, placements);
 }

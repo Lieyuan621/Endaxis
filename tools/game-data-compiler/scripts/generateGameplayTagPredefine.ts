@@ -1,13 +1,12 @@
+import { isMain } from './cli.ts';
 import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { readGameplayTagPaths } from './readGameplayTagPaths.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { GameplayTagPredefineDocument } from '../../../packages/game-data-contract/src/gameplayTags.ts';
 import { parseGameplayTagPredefineTableSource } from '../src/source/gameplayTagPredefineTable.ts';
 import { compileGameplayTagPredefine } from '../src/compiler/catalogs/gameplayTagPredefine.ts';
-import { writeAtomicBytes } from './downloadGameDataSources.ts';
+import { writeAtomicFile } from '../src/io.ts';
 import { formatGeneratedSource } from '../src/compiler/publication/formatGeneratedSource.ts';
 
 // 生成内容描述的是未来正式文件，而不是候选暂存文件的物理位置。
@@ -39,7 +38,7 @@ export async function generateGameplayTagPredefine(
       throw new Error(`${output}: generated GameplayTag predefine is stale`);
   } else {
     // 此目录还保存其他全局资源；只能原子替换本文件，不能调用整目录发布器。
-    await writeAtomicBytes(output, new TextEncoder().encode(content));
+    await writeAtomicFile(output, content);
   }
   return {
     tags: Object.keys(document.tags).length,
@@ -49,7 +48,7 @@ export async function generateGameplayTagPredefine(
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const check = args.at(-1) === '--check';
   if (check) args.pop();

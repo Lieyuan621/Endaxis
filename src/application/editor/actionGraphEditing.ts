@@ -1,21 +1,12 @@
 /** 正式动作图的不可变编辑；节点身份、宏和独立资源边界与运行时共用同一契约。 */
-import type {
-  ActionGraphDefinition,
-  ActionGraphNode,
-} from '../../../packages/game-data-contract/src/actionGraph';
 import { validateActionGraphOwner } from '../../core/action-graph/actionGraphValidation';
 import type { ScheduledSequenceDefinition } from '../../../packages/game-data-contract/src/actions';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import { validateSkillDefinition } from '../../core/game-data/validateSkillDefinition';
-import type { SkillGraphAddress } from './skillGraphCommands';
-export { listGraphPorts } from './actionGraphPorts';
-export type { GraphPort } from './actionGraphPorts';
 import {
+  requireGraphNode,
   resourceGraph,
-  connectResourceNode,
-  replaceResourceNodeAction,
-  addResourceNode,
-  removeResourceNode,
+  type ActionGraphAddress,
 } from './actionGraphResourceEditing';
 
 /** 入口只投影正式定义，不写入额外节点或入口表；数组下标始终对应源调度项。 */
@@ -42,13 +33,6 @@ export interface GraphEntryPatch {
   readonly endFrame?: number | null;
 }
 
-export function getEditableGraph(
-  skill: SkillDefinition,
-  address: SkillGraphAddress,
-): ActionGraphDefinition {
-  return resourceGraph(skill, address);
-}
-
 function scheduleEntries(
   schedules: readonly ScheduledSequenceDefinition[],
   prefix: string,
@@ -65,9 +49,9 @@ function scheduleEntries(
 /** 施放时间线与每个事件来源分别成组；共享目标不会合并调度调用及其帧范围。 */
 export function listGraphEntryGroups(
   skill: SkillDefinition,
-  address: SkillGraphAddress,
+  address: ActionGraphAddress,
 ): readonly GraphEntryGroup[] {
-  getEditableGraph(skill, address);
+  resourceGraph(skill, address);
   if (address.kind === 'macro')
     return [
       {
@@ -140,11 +124,11 @@ function editSchedules(
  */
 export function editGraphEntries(
   skill: SkillDefinition,
-  address: SkillGraphAddress,
+  address: ActionGraphAddress,
   entryIds: readonly string[],
   patch: GraphEntryPatch,
 ): SkillDefinition {
-  const graph = getEditableGraph(skill, address);
+  const graph = resourceGraph(skill, address);
   const entries = new Map(
     listGraphEntryGroups(skill, address).flatMap(group =>
       group.entries.map(entry => [entry.id, entry] as const),
@@ -170,7 +154,8 @@ export function editGraphEntries(
       (typeof value !== 'number' || !Number.isInteger(value) || value < 0)
     )
       throw new Error(`${key}: expected a non-negative integer`);
-  if (patch.targetId !== undefined && patch.targetId !== null) requireNode(graph, patch.targetId);
+  if (patch.targetId !== undefined && patch.targetId !== null)
+    requireGraphNode(graph, patch.targetId);
   if (selected.size === 0) return skill;
   let changed = skill;
   if (address.kind === 'macro') {
@@ -218,10 +203,14 @@ export function editGraphEntries(
   return validateEditedSkill(changed);
 }
 
-function validateEditedSkill(skill: SkillDefinition): SkillDefinition {
+export function assertSkillFields(skill: SkillDefinition): void {
   const issues = validateSkillDefinition(skill, `skill.${skill.key}`);
   if (issues.length)
     throw new Error(issues.map(issue => `${issue.path}: ${issue.message}`).join('\n'));
+}
+
+function validateEditedSkill(skill: SkillDefinition): SkillDefinition {
+  assertSkillFields(skill);
   validateActionGraphOwner(skill, `skill.${skill.key}`);
   return skill;
 }
@@ -290,49 +279,4 @@ export function moveSkillTimelineSchedule(
   const [schedule] = schedules.splice(fromIndex, 1);
   schedules.splice(toIndex, 0, schedule!);
   return replaceSkillTimelineSchedules(skill, schedules);
-}
-
-function requireNode(graph: ActionGraphDefinition, nodeId: string): ActionGraphNode {
-  if (!Object.hasOwn(graph.nodes, nodeId)) throw new Error(`missing action graph node: ${nodeId}`);
-  return graph.nodes[nodeId]!;
-}
-
-export function setGraphConnection(
-  skill: SkillDefinition,
-  address: SkillGraphAddress,
-  nodeId: string,
-  path: readonly string[],
-  targetId: string | null,
-  sourceOwner: 'action' | 'data' = 'action',
-): SkillDefinition {
-  const changed = connectResourceNode(skill, address, nodeId, path, targetId, sourceOwner);
-  return changed === skill ? skill : validateEditedSkill(changed);
-}
-
-export function replaceGraphNodeAction(
-  skill: SkillDefinition,
-  address: SkillGraphAddress,
-  nodeId: string,
-  action: unknown,
-): SkillDefinition {
-  const changed = replaceResourceNodeAction(skill, address, nodeId, action);
-  return changed === skill ? skill : validateEditedSkill(changed);
-}
-
-export function addGraphNode(
-  skill: SkillDefinition,
-  address: SkillGraphAddress,
-  nodeId: string,
-  action: unknown,
-): SkillDefinition {
-  return validateEditedSkill(addResourceNode(skill, address, nodeId, action));
-}
-
-/** 删除只断开引用，不把入口或分支偷偷改接到 next；独立资源中的同名节点保持不变。 */
-export function removeGraphNode(
-  skill: SkillDefinition,
-  address: SkillGraphAddress,
-  nodeId: string,
-): SkillDefinition {
-  return validateEditedSkill(removeResourceNode(skill, address, nodeId));
 }

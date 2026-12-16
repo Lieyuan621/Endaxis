@@ -15,11 +15,11 @@ import {
   typhoeus,
   zhuangFangyi,
 } from '../../data/operators';
-import { placeSkillGroup } from './interaction/placeSkillGroup';
-import { projectTimelineEditor } from './timelineEditorViewModel';
+import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
+import { projectTimelineEditor, libraryPlacementFrames } from './timelineEditorViewModel';
 import { arclight } from '../../data/operators/arclight.generated';
 import { applyInitialUltimateEnergyPreset } from '../../application/editor/initialUltimateEnergy';
-import { compileOperatorDefinitionSkills } from '../../core/compiler/compileScenarioTimeline';
+import { compileOperatorSkills } from '../../core/compiler/compileScenarioTimeline';
 import { ActionGraphDefinitionRepository } from '../../core/compiler/actionGraphDefinitionRepository';
 import { compileScenarioResources } from '../../core/compiler/compileScenarioResources';
 
@@ -50,14 +50,13 @@ it.each([0, 5])(
       'full',
       view.tracks.map(track => track.maxUltimateEnergy),
     );
-    const compiled = compileOperatorDefinitionSkills(
-      'owner',
+    const compiled = compileOperatorSkills({
+      operatorId: 'owner',
       build,
-      arclight,
-      {},
-      undefined,
-      new ActionGraphDefinitionRepository(),
-    );
+      operator: arclight,
+      commonAbilityEntityDefinitions: {},
+      programs: new ActionGraphDefinitionRepository(),
+    }).definitionSkillPrograms;
     const maximum = compiled.find(
       skill => skill.skillType === 'ultimate' && skill.costs.length > 0,
     )!.costs[0]!.value;
@@ -101,6 +100,45 @@ describe('projectTimelineEditor', () => {
     expect(view.tracks[0]!.skillLibrary.length).toBeGreaterThan(0);
     expect(view.tracks[0]!.skillCasts.length).toBeGreaterThan(0);
     expect(view.tracks[0]!.maxUltimateEnergy).toBeGreaterThan(0);
+  });
+
+  it('同一轨道的重复技能共用定义预览，命中按技能块区分，自定义动作独立解析', () => {
+    const key = 'chr_0031_mifu_normalskill_1';
+    const base = mifu.skills.find(skill => skill.key === key)!;
+    let visits = 0;
+    const skill = {
+      ...base,
+      get scheduledSequences() {
+        visits++;
+        return base.scheduledSequences;
+      },
+    };
+    const operator = {
+      ...mifu,
+      skills: mifu.skills.map(current => (current === base ? skill : current)),
+    };
+    const scenario = createEmptyScenario('repeated', '重复释放');
+    const source = { kind: 'operatorSkill', skillGroupKey: 'battleSkill', skillKey: key } as const;
+    const customDefinition = { ...base, scheduledSequences: [] };
+    scenario.tracks[0] = createTestTrack('mifu', mifu.slug, {
+      skillCasts: [
+        { id: 'first', source, placement: { startFrame: 1 } },
+        { id: 'second', source, placement: { startFrame: 60 } },
+        { id: 'custom', source, placement: { startFrame: 120 }, customDefinition },
+      ],
+    });
+    const project = () =>
+      projectTimelineEditor(scenario, { getOperator: () => operator }).tracks[0]!.skillCasts;
+    const [first, second, custom] = project();
+    expect(visits).toBe(1);
+    expect(first?.resolved?.definition).toBe(skill);
+    expect(first!.hitMarkers).toHaveLength(1);
+    expect(second!.hitMarkers[0]!.stepKey).toBe(first!.hitMarkers[0]!.stepKey);
+    expect(second!.hitMarkers[0]!.hitId).not.toBe(first!.hitMarkers[0]!.hitId);
+    expect(custom?.resolved?.definition).toBe(customDefinition);
+    expect(custom!.hitMarkers).toHaveLength(0);
+    project();
+    expect(visits).toBe(2);
   });
 
   it('keeps a cast in place and reports a local issue after its template skill key is edited', () => {
@@ -231,7 +269,7 @@ describe('projectTimelineEditor', () => {
     ]);
     expect(battleEntries[1]).toMatchObject({
       skillGroupKey: 'enhancedBattleSkill',
-      groupPlacementSkillKeys: ['chr_0016_laevat_normal_skill_during_ult'],
+      skills: [expect.objectContaining({ skillKey: 'chr_0016_laevat_normal_skill_during_ult' })],
     });
   });
 
@@ -242,7 +280,7 @@ describe('projectTimelineEditor', () => {
       getOperator: slug => (slug === mifu.slug ? mifu : null),
     }).tracks[0]!.skillLibrary.filter(entry => entry.operationType === 'battleSkill');
     expect(battleEntries).toHaveLength(1);
-    expect(battleEntries[0]?.groupPlacementSkillKeys).toEqual([
+    expect(battleEntries[0]?.skills.map(skill => skill.skillKey)).toEqual([
       'chr_0031_mifu_normalskill_1',
       'chr_0031_mifu_normalskill_2',
       'chr_0031_mifu_normalskill_3',
@@ -310,7 +348,7 @@ describe('projectTimelineEditor', () => {
     expect(battleEntries[1]).toMatchObject({
       skillGroupKey: 'replacementBattleSkill',
       operationType: 'battleSkill',
-      groupPlacementSkillKeys: ['chr_0033_camille_normal_skill_2'],
+      skills: [expect.objectContaining({ skillKey: 'chr_0033_camille_normal_skill_2' })],
     });
     expect(track.skillCasts[0]?.operationType).toBe('battleSkill');
   });
@@ -342,9 +380,9 @@ describe('projectTimelineEditor', () => {
 
     expect(project(arcane).find(entry => entry.skillGroupKey === 'ultimate')).toMatchObject({
       operationType: 'ultimate',
-      groupPlacementSkillKeys: [
-        'chr_0032_lizhiyan_ultimate_skill',
-        'chr_0032_lizhiyan_ultimate_skill2',
+      skills: [
+        expect.objectContaining({ skillKey: 'chr_0032_lizhiyan_ultimate_skill' }),
+        expect.objectContaining({ skillKey: 'chr_0032_lizhiyan_ultimate_skill2' }),
       ],
     });
     expect(project(liino).find(entry => entry.skillGroupKey === 'stanceTermination')).toMatchObject(
@@ -354,16 +392,22 @@ describe('projectTimelineEditor', () => {
     );
     expect(project(liino).filter(entry => entry.operationType === 'battleSkill')).toEqual([
       expect.objectContaining({
-        groupPlacementSkillKeys: ['chr_0035_liino_normal_skill'],
-        skills: [expect.objectContaining({ timelineBlockFrames: 50 })],
+        skills: [
+          expect.objectContaining({
+            skillKey: 'chr_0035_liino_normal_skill',
+            timelineBlockFrames: 50,
+          }),
+        ],
       }),
       expect.objectContaining({
         skillGroupKey: 'stanceTermination',
-        groupPlacementSkillKeys: ['chr_0035_liino_normal_skill_end'],
+        skills: [expect.objectContaining({ skillKey: 'chr_0035_liino_normal_skill_end' })],
       }),
     ]);
     expect(project(camille).filter(entry => entry.skillGroupKey === 'comboSkill')).toEqual([
-      expect.objectContaining({ groupPlacementSkillKeys: ['chr_0033_camille_combo_skill'] }),
+      expect.objectContaining({
+        skills: [expect.objectContaining({ skillKey: 'chr_0033_camille_combo_skill' })],
+      }),
     ]);
     expect(
       project(typhoeus).find(entry => entry.skillGroupKey === 'floatingComboSkill'),
@@ -373,19 +417,29 @@ describe('projectTimelineEditor', () => {
       skills: [expect.objectContaining({ timelineBlockFrames: 57 })],
     });
     expect(project(camille).filter(entry => entry.operationType === 'battleSkill')).toEqual([
-      expect.objectContaining({ groupPlacementSkillKeys: ['chr_0033_camille_normal_skill'] }),
+      expect.objectContaining({
+        skills: [expect.objectContaining({ skillKey: 'chr_0033_camille_normal_skill' })],
+      }),
       expect.objectContaining({
         skillGroupKey: 'replacementBattleSkill',
-        groupPlacementSkillKeys: ['chr_0033_camille_normal_skill_2'],
+        skills: [expect.objectContaining({ skillKey: 'chr_0033_camille_normal_skill_2' })],
         operationType: 'battleSkill',
       }),
     ]);
-    expect(project(rossi).filter(entry => entry.skillGroupKey === 'comboSkill')).toEqual([
+    const combos = project(rossi).filter(entry => entry.skillGroupKey === 'comboSkill');
+    expect(libraryPlacementFrames(combos[0]!)).toBe(128);
+    expect(libraryPlacementFrames(combos[0]!, 'chr_0028_wulfa_combo_3_skill')).toBe(61);
+    expect(combos).toEqual([
       expect.objectContaining({
-        groupPlacementSkillKeys: ['chr_0028_wulfa_combo_2_skill', 'chr_0028_wulfa_combo_3_skill'],
         skills: [
-          expect.objectContaining({ timelineBlockFrames: 66 }),
-          expect.objectContaining({ timelineBlockFrames: 60 }),
+          expect.objectContaining({
+            skillKey: 'chr_0028_wulfa_combo_2_skill',
+            timelineBlockFrames: 66,
+          }),
+          expect.objectContaining({
+            skillKey: 'chr_0028_wulfa_combo_3_skill',
+            timelineBlockFrames: 60,
+          }),
         ],
       }),
     ]);

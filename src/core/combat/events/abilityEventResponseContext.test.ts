@@ -1,3 +1,4 @@
+import { createDamageActionEvent } from './nativeEventTestFixture';
 import { createKillEvent } from './killEventTestFixture';
 import { CombatBuffContainer } from '../buffs/combatBuffs';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
@@ -35,13 +36,13 @@ it.each(['beforeCastSkill', 'afterSkillApplyCost', 'skillEnd'] as const)(
     };
     const context: CombatOperationContext = {
       blackboard: new ActionBlackboard(),
-      eventSkillCastInfo: null,
+      event: createDamageActionEvent(null),
     };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeUndefined();
+      expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     });
-    expect(context.eventSkillCastInfo).toBeNull();
+    expect(abilityEventSkillCastInfo(context.event)).toBeNull();
   },
 );
 
@@ -68,7 +69,7 @@ it.each(['beforeOutputSpellBurst', 'beforeTakeSpellInfliction'] as const)(
     const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeNull();
+      expect(abilityEventSkillCastInfo(context.event)).toBeNull();
       expect(abilityEventSkillCastInfo(published)).toBeNull();
       expect('element' in published.payload).toBe(false);
     });
@@ -100,7 +101,7 @@ it.each(['beforeCastSkill', 'afterSkillApplyCost', 'skillEnd'] as const)(
     const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBe(origin);
+      expect(abilityEventSkillCastInfo(context.event)).toBe(origin);
       expect(abilityEventSkillCastInfo(published)).toBe(origin);
       expect(published.payload.attachBuffToCurrentSkill).toBe(
         event === 'beforeCastSkill' ? attachBuffToCurrentSkill : undefined,
@@ -128,12 +129,12 @@ it.each([
   expect(() =>
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeNull();
+      expect(abilityEventSkillCastInfo(context.event)).toBeNull();
       throw new Error('nested response failed');
     }),
   ).toThrow('nested response failed');
   expect(context.event).toBeUndefined();
-  expect(context.eventSkillCastInfo).toBeUndefined();
+  expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
   expect(context.targetContext).toBeUndefined();
 });
 
@@ -144,16 +145,17 @@ it.each(['weaknessSet', 'afterOutputWeaknessTriggered', 'customAbilityEvent'] as
       event,
       payload: Object.freeze({ ...payload, eventName: 'named', eventParam: 2.5 }),
     });
+    const outer = createDamageActionEvent(null);
     const context: CombatOperationContext = {
       blackboard: new ActionBlackboard(),
-      eventSkillCastInfo: null,
+      event: outer,
     };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeUndefined();
+      expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     });
-    expect(context.event).toBeUndefined();
-    expect(context.eventSkillCastInfo).toBeNull();
+    expect(context.event).toBe(outer);
+    expect(abilityEventSkillCastInfo(context.event)).toBeNull();
   },
 );
 
@@ -164,9 +166,10 @@ it.each(['poiseZero', 'poiseKnotBreak', 'afterAddedShield'] as const)(
       event,
       payload: { sourceId: 'owner', targetId: 'entity', gainedValue: 0, currentValue: 350 },
     };
+    const outer = createDamageActionEvent(null);
     const context: CombatOperationContext = {
       blackboard: new ActionBlackboard(),
-      eventSkillCastInfo: null,
+      event: outer,
     };
     const inputTarget = { kind: 'operator' as const, operatorId: 'owner' };
     const triggerTarget = { kind: 'enemy' as const, enemyId: 'enemy' };
@@ -174,12 +177,12 @@ it.each(['poiseZero', 'poiseKnotBreak', 'afterAddedShield'] as const)(
       expect(context.event).toBe(published);
       expect(context.actionInputTargets?.[0]).toBe(inputTarget);
       expect(context.targetContext?.get('trigger')).toEqual([triggerTarget]);
-      expect(context.eventSkillCastInfo).toBeUndefined();
+      expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     });
-    expect(context.event).toBeUndefined();
+    expect(context.event).toBe(outer);
     expect(context.actionInputTargets?.[0]).toBeUndefined();
     expect(context.targetContext).toBeUndefined();
-    expect(context.eventSkillCastInfo).toBeNull();
+    expect(abilityEventSkillCastInfo(context.event)).toBeNull();
   },
 );
 
@@ -201,17 +204,17 @@ it('Buff 层数变化直接消费原对象，不生成自身目标或继承外�
   });
   const context: CombatOperationContext = {
     blackboard: new ActionBlackboard(),
-    eventSkillCastInfo: null,
+    event: createDamageActionEvent(null),
   };
   withAbilityEventResponseContext(context, published, undefined, () => {
     expect(context.event).toBe(published);
-    expect(context.eventSkillCastInfo).toBeUndefined();
+    expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     expect(abilityEventSourceId(published)).toBe('owner');
     expect(abilityEventTargetId(published)).toBeUndefined();
     expect(context.actionInputTargets?.[0]).toBeUndefined();
     expect(context.targetContext?.getOptional('trigger')).toBeUndefined();
   });
-  expect(context.eventSkillCastInfo).toBeNull();
+  expect(abilityEventSkillCastInfo(context.event)).toBeNull();
 });
 
 it.each(['beforeOutputKnockDown', 'afterOutputKnockDown'] as const)(
@@ -250,7 +253,7 @@ it.each([
   const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
   withAbilityEventResponseContext(context, published, undefined, () => {
     expect(context.event).toBe(published);
-    expect(context.eventSkillCastInfo).toBeNull();
+    expect(abilityEventSkillCastInfo(context.event)).toBeNull();
     expect(abilityEventSkillCastInfo(published)).toBeNull();
   });
 });
@@ -268,15 +271,15 @@ it('技力响应保留原对象与来源，没有目标也不继承外层施法�
   };
   const context: CombatOperationContext = {
     blackboard: new ActionBlackboard(),
-    eventSkillCastInfo: null,
+    event: createDamageActionEvent(null),
   };
   withAbilityEventResponseContext(context, published, undefined, () => {
     expect(context.event).toBe(published);
-    expect(context.eventSkillCastInfo).toBeUndefined();
+    expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     expect(abilityEventSourceId(published)).toBe('operator');
     expect(abilityEventTargetId(published)).toBeUndefined();
   });
-  expect(context.eventSkillCastInfo).toBeNull();
+  expect(abilityEventSkillCastInfo(context.event)).toBeNull();
 });
 
 it.each(['beforeOutputBuff', 'beforeAddedBuff', 'addedBuff', 'outputBuff'] as const)(
@@ -299,7 +302,7 @@ it.each(['beforeOutputBuff', 'beforeAddedBuff', 'addedBuff', 'outputBuff'] as co
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
       expect('kind' in context.event!).toBe(false);
-      expect(context.eventSkillCastInfo).toBeNull();
+      expect(abilityEventSkillCastInfo(context.event)).toBeNull();
     });
     expect(context.event).toBeUndefined();
   },
@@ -325,7 +328,7 @@ it.each(['finishedBuff', 'buffEndsEarly', 'buffConsumed', 'buffAbsorbed'] as con
     const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeNull();
+      expect(abilityEventSkillCastInfo(context.event)).toBeNull();
       expect('kind' in context.event!).toBe(false);
     });
     expect(context.event).toBeUndefined();
@@ -395,27 +398,29 @@ it('无 Trigger 的事件不会读到上次触发目标，退出后恢复宿主�
   expect(targetContext.get('trigger')).toEqual([target]);
 });
 
-it('读取来源抛错时不改动宿主上下文', () => {
-  const context: CombatOperationContext = { blackboard: new ActionBlackboard({}) };
+it('回调按需读取来源，读取抛错后恢复外层响应', () => {
+  const outer = createDamageActionEvent(null);
+  const context: CombatOperationContext = { blackboard: new ActionBlackboard({}), event: outer };
   const before = { ...context };
+  const published = {
+    event: 'abilityEntityFinished' as const,
+    payload: {
+      ...payload,
+      get skillCastInfo(): never {
+        throw new Error('source read failed');
+      },
+    },
+  };
+  withAbilityEventResponseContext(context, published, undefined, () => {
+    expect(context.event).toBe(published);
+  });
   expect(() =>
-    withAbilityEventResponseContext(
-      context,
-      {
-        event: 'abilityEntityFinished',
-        payload: {
-          ...payload,
-          get skillCastInfo(): never {
-            throw new Error('source read failed');
-          },
-        },
-      },
-      undefined,
-      () => {
-        throw new Error('must not execute');
-      },
-    ),
+    withAbilityEventResponseContext(context, published, undefined, () => {
+      expect(context.event).toBe(published);
+      abilityEventSkillCastInfo(context.event);
+    }),
   ).toThrow('source read failed');
+  expect(context.event).toBe(outer);
   expect(context).toEqual(before);
 });
 
@@ -428,26 +433,26 @@ it('栈顶事件缺少或明确没有来源时遮蔽外层来源，结束后恢�
   };
   const context: CombatOperationContext = {
     blackboard: new ActionBlackboard({}),
-    eventSkillCastInfo: source,
+    event: createDamageActionEvent(source),
   };
   withAbilityEventResponseContext(
     context,
     { event: 'abilityEntityFinished', payload },
     undefined,
     () => {
-      expect(context.eventSkillCastInfo).toBeUndefined();
+      expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     },
   );
-  expect(context.eventSkillCastInfo).toBe(source);
+  expect(abilityEventSkillCastInfo(context.event)).toBe(source);
   withAbilityEventResponseContext(
     context,
     { event: 'abilityEntityFinished', payload: { ...payload, skillCastInfo: null } },
     undefined,
     () => {
-      expect(context.eventSkillCastInfo).toBeNull();
+      expect(abilityEventSkillCastInfo(context.event)).toBeNull();
     },
   );
-  expect(context.eventSkillCastInfo).toBe(source);
+  expect(abilityEventSkillCastInfo(context.event)).toBe(source);
 });
 
 it.each(['outputHeal', 'receiveHeal'] as const)('%s 响应保留原始通知和满血治疗载荷', event => {
@@ -506,7 +511,7 @@ it.each([
   const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
   withAbilityEventResponseContext(context, published, undefined, () => {
     expect(context.event).toBe(published);
-    expect(context.eventSkillCastInfo).toBeNull();
+    expect(abilityEventSkillCastInfo(context.event)).toBeNull();
   });
 });
 it.each(['beforeOutputKnockDown', 'afterOutputKnockDown'] as const)(

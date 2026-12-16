@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { perlica } from '../../../data/operators/index';
 import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
+import { projectTimelineEditor } from '../timelineEditorViewModel';
 import { capturePublishedBattleLog } from './publishedBattleLog';
 import { capturePublishedOperatorMetadata } from './publishedOperatorMetadata';
 import { CombatReceiptCollector } from '../../../core/combat/receipt/combatReceipt';
@@ -35,16 +36,19 @@ it('captures definition metadata once, while localization uses the captured iden
   let language = 'zh';
   const operators = capturePublishedOperatorMetadata(scenario, index);
   const originalTalent = { ...operators.get(perlica.slug)!.talents[0] };
+  const color = vi.fn(() => '#ff4d4f');
   const snapshot = capturePublishedBattleLog(
     { scenario, run: { receiptHistory } as unknown as PublishedScenarioSimulation['run'] },
-    index,
+    projectTimelineEditor(scenario, index).tracks,
     operators,
     {
       skill: () => (language === 'zh' ? '战技' : 'Battle skill'),
       operator: name => `${name.displayName}:${language}`,
-      color: () => '#ff4d4f',
+      color,
     },
   );
+  expect(color).toHaveBeenCalledOnce();
+  color.mockReturnValue('#cccccc');
   const reads = index.getOperator.mock.calls.length;
   definition.displayName = 'edited name';
   definition.buffDefinitions['buff:owned'].presentation.nameKey = 'effects.name.edited';
@@ -67,7 +71,7 @@ it('captures definition metadata once, while localization uses the captured iden
   expect(snapshot.resolveCastOwners()[0]?.color).toBe('#ff4d4f');
   const recolored = capturePublishedBattleLog(
     { scenario, run: { receiptHistory } as unknown as PublishedScenarioSimulation['run'] },
-    index,
+    projectTimelineEditor(scenario, index).tracks,
     operators,
     {
       skill: () => '战技',

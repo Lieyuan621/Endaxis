@@ -17,14 +17,8 @@ const inputIssues = [
 export type SkillInputIssue = (typeof inputIssues)[number][1];
 export const skillInputIssues: ReadonlyMap<string, SkillInputIssue> = new Map(inputIssues);
 
-export type TryStartCombatSkill = (
-  operatorId: string,
-  skillId: string,
-  castId?: string,
-  action?: CombatSkillInput['action'],
-  simulationInputs?: CombatSkillInput['simulationInputs'],
-  operationType?: CombatSkillInput['operationType'],
-) => boolean;
+export type SkillInputIssueEvent = (typeof inputIssues)[number][0];
+export type TryStartCombatSkill = (input: CombatSkillInput) => boolean;
 
 /** 排程器可提交的事实只限于当前输入和组阻断，不接触活动战斗对象。 */
 export interface CombatInputExecution {
@@ -63,19 +57,7 @@ export function processCombatSkillInput(
   tryStartSkill: TryStartCombatSkill,
   receipt: CombatReceiptSink,
 ): boolean {
-  const accepted =
-    input.simulationInputs !== undefined || input.operationType !== undefined
-      ? tryStartSkill(
-          input.operatorId,
-          input.skillId,
-          input.castId,
-          input.action,
-          input.simulationInputs,
-          input.operationType,
-        )
-      : input.action === undefined
-        ? tryStartSkill(input.operatorId, input.skillId, input.castId)
-        : tryStartSkill(input.operatorId, input.skillId, input.castId, input.action);
+  const accepted = tryStartSkill(input);
   receipt.record({
     frame: actualFrame,
     time: actualFrame / COMBAT_FRAMES_PER_SECOND,

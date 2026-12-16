@@ -22,29 +22,6 @@ export interface EnemyHealthCurveInitial {
   readonly maxHealth: number;
 }
 
-function appendPoint(
-  points: ResourceCurvePoint[],
-  change: EnemyHealthChangePoint,
-  currentValue: number,
-): number {
-  if (
-    change.previousHealth !== undefined
-      ? change.previousHealth !== currentValue
-      : change.remainingHealth !== currentValue + change.healthChange
-  ) {
-    throw new Error(
-      `enemy health curve is discontinuous at receipt ${change.sequence}: expected ${currentValue + change.healthChange}, received ${change.remainingHealth}`,
-    );
-  }
-  points.push({
-    frame: change.frame,
-    time: change.time,
-    sequence: change.sequence,
-    value: change.remainingHealth,
-  });
-  return change.remainingHealth;
-}
-
 /** 按变化点原始顺序投影敌人生命曲线。 */
 export function projectEnemyHealthCurve(
   initial: EnemyHealthCurveInitial,
@@ -54,26 +31,28 @@ export function projectEnemyHealthCurve(
   const points: ResourceCurvePoint[] = [
     { frame: initialFrame, time: initialFrame / 30, sequence: null, value: initial.health },
   ];
-  let currentValue = initial.health;
+  let current = initial.health;
+  let maxValue = initial.maxHealth;
   for (const change of changes) {
-    if (
-      change.previousHealth === undefined &&
-      change.remainingHealth > currentValue + change.healthChange
-    ) {
+    const { frame, time, sequence, previousHealth, remainingHealth, healthChange } = change;
+    // 上限同步与死亡清零直接记录前值。对这两种事实反算差值会引入浮点误差。
+    if (previousHealth !== undefined) {
+      if (previousHealth !== current)
+        throw new Error(
+          `enemy health curve is discontinuous at receipt ${sequence}: expected previousHealth ${current}, received ${previousHealth}`,
+        );
+    } else if (remainingHealth !== current + healthChange) {
+      if (remainingHealth > current + healthChange)
+        throw new Error(`enemy health at receipt ${sequence} increased without a receipt fact`);
       throw new Error(
-        `enemy health at receipt ${change.sequence} increased without a receipt fact`,
+        `enemy health curve is discontinuous at receipt ${sequence}: expected ${current + healthChange}, received ${remainingHealth}`,
       );
     }
-    currentValue = appendPoint(points, change, currentValue);
+    current = remainingHealth;
+    maxValue = Math.max(maxValue, change.maxHealth ?? 0);
+    points.push({ frame, time, sequence, value: current });
   }
-  return {
-    resource: 'enemyHealth',
-    maxValue: changes.reduce(
-      (maximum, change) => Math.max(maximum, change.maxHealth ?? 0),
-      initial.maxHealth,
-    ),
-    points,
-  };
+  return { resource: 'enemyHealth', maxValue, points };
 }
 
 /** 从原始战斗回执直接生成敌人生命曲线。 */

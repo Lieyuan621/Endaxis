@@ -2,7 +2,6 @@
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { DAMAGE_RESISTANCE_ATTRIBUTES } from '../../../core/combat/damage/damageResistance';
 import '../library/armoryDialog.css';
-import '../library/armoryDialogTheme.css';
 import type { EnemyBirthBuffOption } from '../../../../packages/game-data-contract/src/enemies';
 import { enemyBirthOptions, resolveEnemySpawn } from '../../../core/project/enemyBirthEffects';
 import type { StageEnemyIdentity } from '../../../core/project/schema';
@@ -12,10 +11,6 @@ import EnemyStagePicker from './EnemyStagePicker.vue';
 import { getStageName, getEnemyGameName } from '../../../data/gameText';
 import type { StageEnemySelection } from '../../../application/editor/enemyEditorCommands';
 import { ElIcon, ElMessageBox } from 'element-plus';
-/**
- * 敌人实例的选择与属性编辑界面。
- * 组件复用旧版布局语言，但只处理草稿和展示；定义解析、默认值捕获与事务提交由外层协调器负责。
- */
 import {
   EaButton,
   EaCheckbox,
@@ -37,7 +32,11 @@ import {
   getEnemyHpAtLevel,
   getEnemyRuntimeDefinitionId,
 } from '../../../core/game-data/enemyDefinition';
-import type { EnemyDocument, EnemyEditableValues } from '../../../core/project/schema';
+import {
+  PROJECT_FPS,
+  type EnemyDocument,
+  type EnemyEditableValues,
+} from '../../../core/project/schema';
 import { DAMAGE_ELEMENTS } from '../../../core/game-data/operatorDefinition';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import { cloneEditorDefinition } from '../../cloneEditorDefinition';
@@ -50,7 +49,6 @@ import {
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
 
-const EDITABLE_RESISTANCE_DAMAGE_TYPES = DAMAGE_ELEMENTS;
 const { t, te, locale } = useI18n();
 const numberFormat = computed(
   () => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }),
@@ -58,7 +56,8 @@ const numberFormat = computed(
 function formatAttribute(value: number | undefined): string {
   return value === undefined ? '—' : numberFormat.value.format(value);
 }
-const TIERS: readonly { value: EnemyTier; color: string }[] = [
+const TIERS: readonly { value: EnemyTier | 'all'; color: string }[] = [
+  { value: 'all', color: 'var(--ea-gold)' },
   { value: 'leader', color: '#ff4d4f' },
   { value: 'boss', color: '#ffd700' },
   { value: 'elite', color: '#d8b4fe' },
@@ -77,55 +76,37 @@ const enemyOrder = new Map<string, number>(
 const props = defineProps<{
   multiEnemyEnabled?: boolean;
   selectedEnemyIndex?: number;
-  selectedEnemyName?: string;
+  selectedEnemyName: string;
   enemy: EnemyDocument;
   buildAttributes?: Readonly<Record<string, number>>;
   definition: EnemyDefinition | null;
   enemies: readonly EnemyDefinition[];
-  fps: number;
-  nameOf: (enemyId: string) => string;
 }>();
 
-const labels = computed(() => ({
-  all: t('common.all'),
-  close: t('common.close'),
-  confirm: t('common.confirm'),
-  custom: t('resourceMonitor.enemy.custom'),
-  customDescription: t('resourceMonitor.enemy.customDesc'),
-  unknown: t('resourceMonitor.enemy.unknown'),
-  clickToChange: t('resourceMonitor.enemy.clickToChange'),
-  selectTitle: t('resourceMonitor.enemy.dialogTitle'),
-  searchPlaceholder: t('resourceMonitor.enemy.searchPlaceholder'),
-  level: t('resourceMonitor.enemy.level'),
-  empty: t('resourceMonitor.enemy.empty'),
-  editStats: t('resourceMonitor.enemy.editStats'),
-  editStatsTitle: t('resourceMonitor.enemy.editStatsTitle'),
-  enemyHp: t('resourceMonitor.labels.enemyHp'),
-  defense: t('statDetail.defense'),
-  finisherMultiplier: `${t('skillType.execution')}${t('hitDetail.multipliers')}`,
-  maximumStagger: t('resourceMonitor.labels.maxStagger'),
-  staggerNodes: t('resourceMonitor.labels.staggerNodes'),
-  nodeDuration: t('resourceMonitor.labels.nodeDuration'),
-  brokenDuration: t('resourceMonitor.labels.breakDuration'),
-  finisherRecovery: t('resourceMonitor.labels.executionRecovery'),
-  superArmor: t('resourceMonitor.labels.superArmor'),
-  resistances: t('resourceMonitor.labels.resistanceTitle'),
-  resistance: {
-    physical: t('resourceMonitor.resistance.physical'),
-    heat: t('resourceMonitor.resistance.heat'),
-    cryo: t('resourceMonitor.resistance.cryo'),
-    electric: t('resourceMonitor.resistance.electric'),
-    nature: t('resourceMonitor.resistance.nature'),
-  },
-  tier: {
-    normal: t('enemyTier.normal'),
-    advanced: t('enemyTier.advanced'),
-    elite: t('enemyTier.elite'),
-    boss: t('enemyTier.boss'),
-    leader: t('enemyTier.leader'),
-  },
-}));
-
+const finisherMultiplier = computed(
+  () => `${t('skillType.execution')}${t('hitDetail.multipliers')}`,
+);
+const basicFields = computed(
+  () =>
+    [
+      { key: 'hp', label: t('resourceMonitor.labels.enemyHp'), min: 1, step: 1 },
+      { key: 'defense', label: t('statDetail.defense'), min: 0, step: 1 },
+      { key: 'finisherMultiplier', label: finisherMultiplier.value, min: 0, step: 0.05 },
+      { key: 'superArmor', label: t('resourceMonitor.labels.superArmor'), min: 0, step: 1 },
+    ] as const,
+);
+const durationFields = [
+  { key: 'knotBreakDurationFrames', label: 'resourceMonitor.labels.nodeDuration' },
+  { key: 'brokenDurationFrames', label: 'resourceMonitor.labels.breakDuration' },
+] as const;
+const numberInput = computed(
+  () =>
+    ({
+      size: 'sm',
+      controlsPosition: 'right',
+      disabled: scenarioReadOnly.value,
+    }) as const,
+);
 const emit = defineEmits<{
   selectDefinition: [enemyId: string, level: number, stage?: StageEnemyIdentity];
   selectCustom: [level: number];
@@ -203,12 +184,12 @@ function birthName(buff: EnemyBirthBuffOption): string {
   if (summary) return summary;
   if (buff.nameKey) return t(buff.nameKey, buff.nameParams ?? {});
   const fields: Partial<Record<string, string>> = {
-    MaxHp: labels.value.enemyHp,
-    Def: labels.value.defense,
-    MaxPoise: labels.value.maximumStagger,
-    PoiseRecTime: labels.value.brokenDuration,
-    BreakingAttackDamageTakenScalar: labels.value.finisherMultiplier,
-    PoiseRecTimeScalar: labels.value.brokenDuration,
+    MaxHp: t('resourceMonitor.labels.enemyHp'),
+    Def: t('statDetail.defense'),
+    MaxPoise: t('resourceMonitor.labels.maxStagger'),
+    PoiseRecTime: t('resourceMonitor.labels.breakDuration'),
+    BreakingAttackDamageTakenScalar: finisherMultiplier.value,
+    PoiseRecTimeScalar: t('resourceMonitor.labels.breakDuration'),
   };
   return buff.supported
     ? [
@@ -218,45 +199,41 @@ function birthName(buff: EnemyBirthBuffOption): string {
       ].join(' / ')
     : buff.buffId;
 }
-const activeName = computed(() =>
-  props.enemy.source.kind === 'custom'
-    ? labels.value.custom
-    : props.enemy.source.kind === 'stage'
-      ? props.nameOf(props.enemy.source.enemyId.replaceAll('_', '-'))
-      : props.definition === null
-        ? labels.value.unknown
-        : props.nameOf(props.definition.id),
-);
+const activeName = computed(() => {
+  const id = getEnemyRuntimeDefinitionId(props.enemy);
+  if (!id) return t('resourceMonitor.enemy.custom');
+  return props.enemy.source.kind === 'prefab' && props.definition === null
+    ? t('resourceMonitor.enemy.unknown')
+    : getEnemyGameName(id, locale.value);
+});
 const resistanceSummary = computed(() =>
-  EDITABLE_RESISTANCE_DAMAGE_TYPES.map(type => ({
+  DAMAGE_ELEMENTS.map(type => ({
     type,
     value: props.buildAttributes?.[DAMAGE_RESISTANCE_ATTRIBUTES[type].resistance],
     color: elementColors[type] ?? '#aaaaaa',
   })),
 );
-const filteredEnemies = computed(() => {
-  const query = searchQuery.value.trim().toLocaleLowerCase();
-  return props.enemies.filter(enemy => {
-    if (hiddenEnemyIds.has(enemy.id)) return false;
-    if (tierFilter.value !== 'all' && enemy.tier !== tierFilter.value) return false;
-    const category = categoryByEnemyId[enemy.id] ?? CATEGORY_UNCATEGORIZED;
-    if (categoryFilter.value !== CATEGORY_ALL && category !== categoryFilter.value) return false;
-    return query.length === 0 || props.nameOf(enemy.id).toLocaleLowerCase().includes(query);
-  });
-});
+const categoryFilters = [CATEGORY_ALL, ...generatedEnemySelectionCategories];
+const categories = [...generatedEnemySelectionCategories, CATEGORY_UNCATEGORIZED];
 const groupedEnemies = computed(() => {
-  const categories =
-    categoryFilter.value === CATEGORY_ALL
-      ? [...generatedEnemySelectionCategories, CATEGORY_UNCATEGORIZED]
-      : [categoryFilter.value];
+  const query = searchQuery.value.trim().toLocaleLowerCase();
+  const groups = new Map<string, EnemyDefinition[]>();
+  for (const enemy of props.enemies) {
+    if (hiddenEnemyIds.has(enemy.id)) continue;
+    if (tierFilter.value !== 'all' && enemy.tier !== tierFilter.value) continue;
+    const category = categoryByEnemyId[enemy.id] ?? CATEGORY_UNCATEGORIZED;
+    if (categoryFilter.value !== CATEGORY_ALL && category !== categoryFilter.value) continue;
+    if (query && !getEnemyGameName(enemy.id, locale.value).toLocaleLowerCase().includes(query))
+      continue;
+    const entries = groups.get(category) ?? [];
+    entries.push(enemy);
+    groups.set(category, entries);
+  }
   return categories.flatMap(category => {
-    const enemies = filteredEnemies.value
-      .filter(candidate => (categoryByEnemyId[candidate.id] ?? CATEGORY_UNCATEGORIZED) === category)
-      .sort(
-        (left, right) =>
-          (enemyOrder.get(left.id) ?? Infinity) - (enemyOrder.get(right.id) ?? Infinity),
-      );
-    return enemies.length === 0 ? [] : [{ category, enemies }];
+    const enemies = groups.get(category);
+    if (!enemies) return [];
+    enemies.sort((a, b) => (enemyOrder.get(a.id) ?? Infinity) - (enemyOrder.get(b.id) ?? Infinity));
+    return [{ category, enemies }];
   });
 });
 const showCustomEnemy = computed(
@@ -328,7 +305,7 @@ function setDuration(
   seconds: number | undefined,
 ): void {
   if (seconds !== undefined && Number.isFinite(seconds)) {
-    draft.stagger[field] = Math.max(0, Math.round(seconds * props.fps));
+    draft.stagger[field] = Math.max(0, Math.round(seconds * PROJECT_FPS));
   }
 }
 
@@ -336,18 +313,10 @@ function addKnotThreshold(): void {
   const thresholds = draft.stagger.knotThresholds;
   const count = thresholds.length + 1;
   if (count > MAX_KNOT_THRESHOLD_COUNT) return;
-  thresholds.splice(
-    0,
-    thresholds.length,
-    ...Array.from(
-      { length: count },
-      (_, index) => Math.floor(((index + 1) * 100) / (count + 1)) / 100,
-    ),
+  draft.stagger.knotThresholds = Array.from(
+    { length: count },
+    (_, index) => Math.floor(((index + 1) * 100) / (count + 1)) / 100,
   );
-}
-
-function removeKnotThreshold(index: number): void {
-  draft.stagger.knotThresholds.splice(index, 1);
 }
 </script>
 
@@ -370,32 +339,32 @@ function removeKnotThreshold(index: number): void {
           <span v-if="multiEnemyEnabled && selectedEnemyIndex" class="enemy-selected-index"
             >{{ selectedEnemyIndex }}.</span
           >
-          <strong class="enemy-name" :title="selectedEnemyName ?? activeName">{{
-            selectedEnemyName ?? activeName
-          }}</strong>
+          <strong class="enemy-name" :title="selectedEnemyName">{{ selectedEnemyName }}</strong>
           <span v-if="enemy.source.kind !== 'custom'" class="enemy-level-badge"
             >Lv{{ enemy.source.level }}</span
           >
         </span>
-        <span v-if="!scenarioReadOnly" class="click-hint">{{ labels.clickToChange }}</span>
+        <span v-if="!scenarioReadOnly" class="click-hint">{{
+          t('resourceMonitor.enemy.clickToChange')
+        }}</span>
       </span>
     </EaButton>
 
     <div class="stats-summary" :aria-busy="!buildAttributes">
       <div class="summary-row">
-        <span class="summary-label">{{ labels.enemyHp }}</span
+        <span class="summary-label">{{ t('resourceMonitor.labels.enemyHp') }}</span
         ><span class="summary-value">{{ formatAttribute(buildAttributes?.MaxHp) }}</span>
       </div>
       <div class="summary-row">
-        <span class="summary-label">{{ labels.maximumStagger }}</span
+        <span class="summary-label">{{ t('resourceMonitor.labels.maxStagger') }}</span
         ><span class="summary-value">{{ formatAttribute(buildAttributes?.MaxPoise) }}</span>
       </div>
       <div class="summary-row">
-        <span class="summary-label">{{ labels.staggerNodes }}</span
+        <span class="summary-label">{{ t('resourceMonitor.labels.staggerNodes') }}</span
         ><span class="summary-value">{{ enemy.editable.stagger.knotThresholds.length }}</span>
       </div>
       <div class="summary-row summary-row--resistance">
-        <span class="summary-label">{{ labels.resistances }}</span>
+        <span class="summary-label">{{ t('resourceMonitor.labels.resistanceTitle') }}</span>
         <span class="summary-value summary-value--res">
           <template v-for="(item, index) in resistanceSummary" :key="item.type">
             <span v-if="index > 0" class="res-sep">/</span>
@@ -406,14 +375,18 @@ function removeKnotThreshold(index: number): void {
         </span>
       </div>
       <EaButton size="sm" type="button" class="stats-edit-button" @click="statsVisible = true">
-        {{ scenarioReadOnly ? t('resourceMonitor.enemy.viewStats') : labels.editStats }}
+        {{
+          scenarioReadOnly
+            ? t('resourceMonitor.enemy.viewStats')
+            : t('resourceMonitor.enemy.editStats')
+        }}
       </EaButton>
     </div>
 
     <InputRegionBoundary label="enemy-selection" :active="selectorVisible" modal>
       <EaDialog
         v-model="selectorVisible"
-        :title="labels.selectTitle"
+        :title="t('resourceMonitor.enemy.dialogTitle')"
         width="640px"
         scroll-mode="body"
         align-center
@@ -431,7 +404,6 @@ function removeKnotThreshold(index: number): void {
         <EnemyStagePicker
           v-if="selectionMode === 'stage'"
           :enemies="enemies"
-          :name-of="nameOf"
           @select-all="applyStage"
           @select="
             (id, level, stage) => {
@@ -457,7 +429,7 @@ function removeKnotThreshold(index: number): void {
               <span class="card-avatar">
                 <img v-if="candidate?.icon" :src="resolveImage(candidate.icon)" alt="" />
                 <span v-if="candidate && candidate.tier !== 'normal'" class="tier-strip">{{
-                  labels.tier[candidate.tier]
+                  t(`enemyTier.${candidate.tier}`)
                 }}</span>
               </span>
               <span class="card-info">
@@ -480,12 +452,12 @@ function removeKnotThreshold(index: number): void {
           <div class="selector-header">
             <EaInput
               v-model="searchQuery"
-              :placeholder="labels.searchPlaceholder"
+              :placeholder="t('resourceMonitor.enemy.searchPlaceholder')"
               :prefix-icon="Search"
               clearable
             />
             <div class="enemy-level-picker">
-              <span class="level-label">{{ labels.level }}</span>
+              <span class="level-label">{{ t('resourceMonitor.enemy.level') }}</span>
               <div class="level-buttons">
                 <EaButton
                   size="sm"
@@ -503,33 +475,19 @@ function removeKnotThreshold(index: number): void {
           <div class="enemy-filter-rows">
             <div class="category-tabs">
               <EaFilterChip
-                type="button"
-                :selected="categoryFilter === CATEGORY_ALL"
-                accent="var(--ea-gold)"
-                @click="categoryFilter = CATEGORY_ALL"
-              >
-                {{ labels.all }}
-              </EaFilterChip>
-              <EaFilterChip
-                v-for="category in generatedEnemySelectionCategories"
+                v-for="category in categoryFilters"
                 :key="category"
                 type="button"
                 :selected="categoryFilter === category"
                 accent="var(--ea-gold)"
                 @click="categoryFilter = category"
               >
-                {{ getEnemyGameName(category, locale) }}
+                {{
+                  category === CATEGORY_ALL ? t('common.all') : getEnemyGameName(category, locale)
+                }}
               </EaFilterChip>
             </div>
             <div class="tier-filters">
-              <EaFilterChip
-                type="button"
-                :selected="tierFilter === 'all'"
-                accent="var(--ea-gold)"
-                @click="tierFilter = 'all'"
-              >
-                {{ labels.all }}
-              </EaFilterChip>
               <EaFilterChip
                 v-for="tier in TIERS"
                 :key="tier.value"
@@ -538,7 +496,7 @@ function removeKnotThreshold(index: number): void {
                 :accent="tier.color"
                 @click="tierFilter = tier.value"
               >
-                {{ labels.tier[tier.value] }}
+                {{ tier.value === 'all' ? t('common.all') : t(`enemyTier.${tier.value}`) }}
               </EaFilterChip>
             </div>
           </div>
@@ -557,8 +515,8 @@ function removeKnotThreshold(index: number): void {
                 >
                   <span class="card-avatar">?</span>
                   <span class="card-info"
-                    ><strong>{{ labels.custom }}</strong
-                    ><small>{{ labels.customDescription }}</small></span
+                    ><strong>{{ t('resourceMonitor.enemy.custom') }}</strong
+                    ><small>{{ t('resourceMonitor.enemy.customDesc') }}</small></span
                   >
                 </EaButton>
               </div>
@@ -594,11 +552,11 @@ function removeKnotThreshold(index: number): void {
                   <span class="card-avatar">
                     <img :src="resolveImage(candidate.icon)" alt="" />
                     <span v-if="candidate.tier !== 'normal'" class="tier-strip">{{
-                      labels.tier[candidate.tier]
+                      t(`enemyTier.${candidate.tier}`)
                     }}</span>
                   </span>
                   <span class="card-info">
-                    <strong>{{ nameOf(candidate.id) }}</strong>
+                    <strong>{{ getEnemyGameName(candidate.id, locale) }}</strong>
                     <small>{{
                       t('resourceMonitor.enemy.desc', {
                         max: candidate.stagger.maximum,
@@ -610,7 +568,7 @@ function removeKnotThreshold(index: number): void {
               </div>
             </section>
             <div v-if="groupedEnemies.length === 0 && !showCustomEnemy" class="empty-state">
-              {{ labels.empty }}
+              {{ t('resourceMonitor.enemy.empty') }}
             </div>
           </div>
         </template>
@@ -641,19 +599,17 @@ function removeKnotThreshold(index: number): void {
             </div>
             <div class="header-info">
               <div class="name">
-                {{ selectedEnemyName || activeName
-                }}<span
-                  v-if="selectedEnemyName && selectedEnemyName !== activeName"
-                  class="original-name"
-                  >{{ t('common.originalNameSuffix', { name: activeName }) }}</span
-                >
+                {{ selectedEnemyName
+                }}<span v-if="selectedEnemyName !== activeName" class="original-name">{{
+                  t('common.originalNameSuffix', { name: activeName })
+                }}</span>
               </div>
               <div class="tags">
                 <span
                   v-if="definition"
                   class="tag"
                   :style="{ color: tierColor(definition.tier) }"
-                  >{{ labels.tier[definition.tier] }}</span
+                  >{{ t(`enemyTier.${definition.tier}`) }}</span
                 >
                 <span class="tag">Lv{{ enemy.source.level }}</span>
               </div>
@@ -665,59 +621,26 @@ function removeKnotThreshold(index: number): void {
               <div class="stats-columns">
                 <div class="section-title">{{ t('resourceMonitor.enemy.basicAttributes') }}</div>
               </div>
-              <label
-                ><span>{{ labels.enemyHp }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  v-model="draft.hp"
-                  size="sm"
-                  controls-position="right"
-                  :min="1"
-              /></label>
-              <label
-                ><span>{{ labels.defense }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  v-model="draft.defense"
-                  size="sm"
-                  controls-position="right"
-                  :min="0"
-              /></label>
-              <label
-                ><span>{{ labels.finisherMultiplier }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  v-model="draft.finisherMultiplier"
-                  size="sm"
-                  controls-position="right"
-                  :min="0"
-                  :step="0.05"
-              /></label>
-              <label
-                ><span>{{ labels.superArmor }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  v-model="draft.superArmor"
-                  size="sm"
-                  controls-position="right"
-                  :min="0"
-              /></label>
+              <label v-for="field in basicFields" :key="field.key">
+                <span>{{ field.label }}</span>
+                <EaNumberInput
+                  v-bind="numberInput"
+                  v-model="draft[field.key]"
+                  :min="field.min"
+                  :step="field.step"
+                />
+              </label>
             </section>
             <section class="section stats-section">
               <div class="stats-columns">
                 <div class="section-title">{{ t('resourceMonitor.enemy.staggerAttributes') }}</div>
               </div>
               <label
-                ><span>{{ labels.maximumStagger }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  v-model="draft.stagger.maximum"
-                  size="sm"
-                  controls-position="right"
-                  :min="0"
+                ><span>{{ t('resourceMonitor.labels.maxStagger') }}</span
+                ><EaNumberInput v-bind="numberInput" v-model="draft.stagger.maximum" :min="0"
               /></label>
               <div class="knot-threshold-field">
-                <span>{{ labels.staggerNodes }}</span>
+                <span>{{ t('resourceMonitor.labels.staggerNodes') }}</span>
                 <div class="knot-threshold-list">
                   <div
                     v-for="(_, index) in draft.stagger.knotThresholds"
@@ -729,17 +652,15 @@ function removeKnotThreshold(index: number): void {
                       variant="danger"
                       size="sm"
                       icon-only
-                      :title="labels.close"
-                      :aria-label="labels.close"
-                      @click="removeKnotThreshold(index)"
+                      :title="t('common.close')"
+                      :aria-label="t('common.close')"
+                      @click="draft.stagger.knotThresholds.splice(index, 1)"
                     >
                       <EaDeleteIcon />
                     </EaButton>
                     <EaNumberInput
-                      :disabled="scenarioReadOnly"
+                      v-bind="numberInput"
                       v-model="draft.stagger.knotThresholds[index]"
-                      size="sm"
-                      controls-position="right"
                       :min="0.01"
                       :max="0.99"
                       :step="0.01"
@@ -753,51 +674,35 @@ function removeKnotThreshold(index: number): void {
                     @click="addKnotThreshold"
                   >
                     <el-icon><Plus /></el-icon>
-                    {{ labels.staggerNodes }}
+                    {{ t('resourceMonitor.labels.staggerNodes') }}
                   </EaButton>
                 </div>
               </div>
-              <label
-                ><span>{{ labels.nodeDuration }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  size="sm"
-                  controls-position="right"
-                  :model-value="draft.stagger.knotBreakDurationFrames / fps"
+              <label v-for="field in durationFields" :key="field.key">
+                <span>{{ t(field.label) }}</span>
+                <EaNumberInput
+                  v-bind="numberInput"
+                  :model-value="draft.stagger[field.key] / PROJECT_FPS"
                   :min="0"
                   :step="0.1"
-                  @change="setDuration('knotBreakDurationFrames', $event)"
-              /></label>
+                  @change="setDuration(field.key, $event)"
+                />
+              </label>
               <label
-                ><span>{{ labels.brokenDuration }}</span
+                ><span>{{ t('resourceMonitor.labels.executionRecovery') }}</span
                 ><EaNumberInput
-                  :disabled="scenarioReadOnly"
-                  size="sm"
-                  controls-position="right"
-                  :model-value="draft.stagger.brokenDurationFrames / fps"
-                  :min="0"
-                  :step="0.1"
-                  @change="setDuration('brokenDurationFrames', $event)"
-              /></label>
-              <label
-                ><span>{{ labels.finisherRecovery }}</span
-                ><EaNumberInput
-                  :disabled="scenarioReadOnly"
+                  v-bind="numberInput"
                   v-model="draft.stagger.finisherSpRecovery"
-                  size="sm"
-                  controls-position="right"
                   :min="0"
               /></label>
             </section>
             <section class="section stats-section stats-section--resistances">
-              <div class="section-title">{{ labels.resistances }}</div>
+              <div class="section-title">{{ t('resourceMonitor.labels.resistanceTitle') }}</div>
               <div class="resistance-grid">
-                <label v-for="type in EDITABLE_RESISTANCE_DAMAGE_TYPES" :key="type">
-                  <span>{{ labels.resistance[type] }}</span>
+                <label v-for="type in DAMAGE_ELEMENTS" :key="type">
+                  <span>{{ t(`resourceMonitor.resistance.${type}`) }}</span>
                   <EaNumberInput
-                    :disabled="scenarioReadOnly"
-                    size="sm"
-                    controls-position="right"
+                    v-bind="numberInput"
                     :model-value="draft.resistances[type] ?? 0"
                     :step="0.01"
                     @change="setDraftNumber(draft.resistances, type, $event)"
@@ -826,7 +731,7 @@ function removeKnotThreshold(index: number): void {
         <template #footer>
           <EaDialogActions>
             <EaButton size="sm" type="button" @click="statsVisible = false">{{
-              labels.close
+              t('common.close')
             }}</EaButton>
             <EaButton
               size="sm"
@@ -835,7 +740,7 @@ function removeKnotThreshold(index: number): void {
               :disabled="scenarioReadOnly"
               @click="saveDraft"
             >
-              {{ labels.confirm }}
+              {{ t('common.confirm') }}
             </EaButton>
           </EaDialogActions>
         </template>
@@ -1272,10 +1177,6 @@ function removeKnotThreshold(index: number): void {
   text-align: center;
   font-size: 13px;
 }
-.primary-button {
-  border-color: var(--ea-gold);
-  color: var(--ea-gold);
-}
 
 :global(html[data-theme='light'] .next-enemy-selector .enemy-card) {
   border-color: var(--ea-border);
@@ -1350,7 +1251,6 @@ function removeKnotThreshold(index: number): void {
   display: grid;
   place-items: center;
   border: 2px solid var(--ea-border-strong);
-  background: var(--ea-keycap-bg);
 }
 .portrait {
   width: 80%;

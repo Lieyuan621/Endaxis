@@ -8,7 +8,7 @@ import { gameDataRepository } from '../../../data/gameDataRepository';
 import { skillSettings } from '../../../data/combat/skillSettings';
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
-import { spDisplayPoints } from '../../../ui/timeline/results/resourceCurveDisplay';
+import { resourceDisplayPoints } from '../../../ui/timeline/results/resourceCurveDisplay';
 
 const resources = {
   sharedSpGain: { baseGainEfficiency: 1 },
@@ -127,7 +127,7 @@ it('正式编辑器装配从导出SkillSetting读取技力恢复暂停', async (
   expect(firstRecovery?.frame).toBe(19);
   const facts = result.resourceCurves.sp.points;
   const originalFacts = JSON.stringify(facts);
-  const drawing = spDisplayPoints(facts, -scenario.battle.prepFrames, 80);
+  const drawing = resourceDisplayPoints(facts, -scenario.battle.prepFrames, 80);
   const deducted = facts.find(p => p.frame === 3 && p.source !== 'autoRecovery');
   expect(deducted).toBeDefined();
   expect(drawing).toContainEqual({ frame: 18, value: deducted!.value });

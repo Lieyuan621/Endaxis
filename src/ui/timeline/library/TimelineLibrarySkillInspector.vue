@@ -155,9 +155,4 @@ const { t } = useI18n({ useScope: 'global' });
 .empty-hint {
   color: var(--ea-fg-muted);
 }
-
-.definition-button {
-  width: 100%;
-  flex: none;
-}
 </style>

@@ -1,17 +1,13 @@
 import type { OperationFor } from '../../compiler/combatProgram';
-import type { CompiledTargetQuery } from '../../compiler/compiledGraphData.ts';
-import { runtimeTargetEntityId, type RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
+import { runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
 import type { CombatClock } from '../time/combatClock';
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
-import type { CombatOperationContext } from './skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from './skillRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 
 export interface CharacterPassiveUiOperationExecutorOptions {
   readonly sourceOperatorId: string;
-  readonly queryTargets: (
-    target: CompiledTargetQuery,
-    context: CombatOperationContext,
-  ) => readonly RuntimeTargetRef[];
+  readonly queryTargets: QueryCombatTargets;
   readonly clock: CombatClock;
   readonly receipt: CombatReceiptSink;
 }

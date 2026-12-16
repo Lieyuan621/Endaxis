@@ -39,8 +39,8 @@ import type {
   CompiledGraphOperation,
 } from '../../compiler/compileActionGraph';
 import type { AbilityEntityTargetRef } from '../../game-data/logicalAbilityEntity';
-import { ProjectileCallbackRuntime } from '../abilities/projectileCallbackRuntime';
-import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
+import { bindProjectileCallback } from '../abilities/projectileCallbackRuntime';
+import { copyBlackboardLayer } from './actionBlackboardExecution';
 import type { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
@@ -54,6 +54,8 @@ import { ActionGraphExecution, type ActionGraphExecutionHost } from './actionGra
 import { CombatStep, type ActionResetReason } from './combatStep';
 
 export interface CombatActionSequenceRuntimeHooks {
+  /** Buff 事件允许覆盖动作来源。投射物应沿用发射时的来源，即便原 Buff 已经结束。 */
+  readonly projectileOperations?: (context: CombatOperationContext) => CombatOperationExecutor;
   readonly stepReached?: (step: ResolvedCombatStep | ResolvedCombatOperationStep) => void;
   readonly conditionEvaluated?: (condition: CompiledCondition, passed: boolean) => void;
 }
@@ -126,7 +128,6 @@ class HealthFloorStep extends CombatStep {
         {
           ...this.context,
           event: undefined,
-          eventSkillCastInfo: undefined,
           modifierContext: undefined,
         },
         this.executionData.body ?? undefined,
@@ -280,46 +281,42 @@ class ProjectileLaunchStep extends CombatStep {
         ? (parent.actionOwnerId ?? parent.buffOwnerId ?? this.runtime.ownerOperatorId)
         : (parent.actionSourceId ?? parent.buffSourceId ?? this.runtime.ownerOperatorId);
     let entity: AbilityEntityTargetRef | undefined;
+    const operations = this.runtime.hooks.projectileOperations?.(parent) ?? this.runtime.operations;
+    const launchSource = operations.projectileSource?.();
+    const inherited = parent.skillCastInfo;
+    const skillCastInfo = inherited ? Object.freeze({ ...inherited }) : null;
+    const owner = {
+      sourceId,
+      get target() {
+        return entity;
+      },
+    };
     const callbacks = this.step.callbacks.map(({ event, skill }) => {
       const createHost = parent.createCallbackSkillHost;
       const definitionOperatorId = this.runtime.ownerOperatorId;
       if (createHost === undefined || definitionOperatorId === undefined)
         throw new Error('projectile callback requires a skill host and definition operator');
-      const context: CombatOperationContext = {
-        blackboard: blackboard.detachedSnapshot(),
-        targetContext: new RuntimeTargetContext(),
-        skillCastInfo:
-          parent.skillCastInfo === undefined
-            ? undefined
-            : Object.freeze({ ...parent.skillCastInfo }),
-        launchProjectile: launch,
-        createCallbackSkillHost: createHost,
-      };
       const state: ProjectileCallbackState = {
+        launchSource,
         event,
         programId: null,
         definitionOperatorId,
         skillId: skill.skillId,
-        blackboard: context.blackboard.runtimeState,
-        skillCastInfo: context.skillCastInfo ?? null,
+        blackboard: copyBlackboardLayer(blackboard.runtimeState),
+        skillCastInfo,
         host: null,
       };
       return {
         program: skill,
-        runtime: new ProjectileCallbackRuntime(state, () => {
-          if (entity === undefined) throw new Error('projectile callback started before launch');
-          return createHost(
-            skill,
-            {
-              ...context,
-              actionInputTargets: singleTargetList(state.inputTarget),
-              actionOwnerId: `ability-entity:${entity.instanceId}`,
-              actionSourceId: sourceId,
-              actionOwnerAbilityEntity: entity,
-            },
-            this.runtime.operations,
-          );
-        }),
+        runtime: bindProjectileCallback(
+          state,
+          skill,
+          {
+            operations,
+            projectiles: { launchProjectile: launch, createCallbackSkillHost: createHost },
+          },
+          owner,
+        ),
       };
     });
     const launched = launch({
@@ -543,7 +540,6 @@ class SequenceGraphHost implements ActionGraphExecutionHost {
         actionInputTargets: singleTargetList(target ?? undefined),
         currentTarget: target ?? undefined,
         event: undefined,
-        eventSkillCastInfo: undefined,
       }),
     );
   }

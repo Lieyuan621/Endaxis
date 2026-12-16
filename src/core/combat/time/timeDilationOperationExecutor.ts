@@ -13,7 +13,7 @@ import type {
   TimeDilationIgnoreTarget,
 } from '../../game-data/operatorDefinition';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type { TimeDilationRuntime } from './timeDilationRuntime';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import {
@@ -22,7 +22,7 @@ import {
 } from '../../game-data/logicalAbilityEntity';
 
 export interface TimeDilationOperationDependencies {
-  readonly queryTargets?: CombatOperationExecutor['queryTargets'];
+  readonly queryTargets?: QueryCombatTargets;
   readonly runtime: TimeDilationRuntime;
   readonly resolveTargetIds: (target: TimeDilationIgnoreTarget) => readonly string[];
   readonly resolveAbilityEntityTargetIds?: (query: AbilityEntityTargetQuery) => readonly string[];

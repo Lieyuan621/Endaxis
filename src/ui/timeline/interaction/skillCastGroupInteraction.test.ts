@@ -1,13 +1,14 @@
+import { trackSkillCastChains } from '../../../core/project/skillCastPlacement';
 import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { SkillCastDocument } from '../../../core/project/schema';
 import {
   findSkillCastGroupInsertion,
   matchPublishedSkillCasts,
-  projectCompatibleHitFrames,
   projectMovingSkillCastStartFrames,
   resolveSkillCastGroupSelection,
 } from './skillCastGroupInteraction';
+import { layoutTimelineHits } from '../results/timelineHitLayout';
 import { createSkillCastGroup } from './timelineDocumentCommands';
 import { collectTimelineItems, planTimelineItemMove, timelineItemKey } from './timelineItems';
 
@@ -77,6 +78,29 @@ describe('连续组选择与移动', () => {
       ok: false,
       reason: 'nonAdjacent',
     });
+  });
+
+  it('没有模拟结果时沿用独立块起点，已有链缺少成员起点时不猜顺序', () => {
+    const input = fixture([
+      cast('b', { startFrame: 60 }),
+      cast('a', { startFrame: 10 }),
+      cast('c', { startFrame: 80 }),
+    ]);
+    const ids = new Set(['a', 'b']);
+    const grouped = createSkillCastGroup(input, ids, new Map());
+    expect(grouped.tracks[0]!.skillCasts[0]!.placement).toEqual({ afterCastId: 'a' });
+    const all = new Set([...ids, 'c']);
+    for (const starts of [
+      new Map<string, number>(),
+      new Map([['b', 5]]),
+      new Map([['b', Number.NaN]]),
+    ]) {
+      expect(resolveSkillCastGroupSelection(grouped, all, starts)).toEqual({
+        ok: false,
+        reason: 'actualStartUnavailable',
+      });
+      expect(createSkillCastGroup(grouped, all, starts)).toBe(grouped);
+    }
   });
 
   it('拒绝单项、混合轨道、未知身份和锁定成员', () => {
@@ -185,11 +209,15 @@ describe('连续组执行事实', () => {
     ]);
     const grouped = structuredClone(fixed);
     grouped.tracks[0]!.skillCasts[1]!.placement = { afterCastId: 'a' };
-    expect(matchPublishedSkillCasts(grouped.tracks, fixed.tracks).ids).toEqual(new Set(['c']));
-    expect(matchPublishedSkillCasts(fixed.tracks, grouped.tracks).ids).toEqual(new Set(['c']));
+    expect(
+      matchPublishedSkillCasts(grouped.tracks.map(trackSkillCastChains), fixed.tracks).ids,
+    ).toEqual(new Set(['c']));
+    expect(
+      matchPublishedSkillCasts(fixed.tracks.map(trackSkillCastChains), grouped.tracks).ids,
+    ).toEqual(new Set(['c']));
     const moved = structuredClone(grouped);
     moved.tracks[0]!.skillCasts[0]!.placement = { startFrame: 20 };
-    const match = matchPublishedSkillCasts(moved.tracks, grouped.tracks);
+    const match = matchPublishedSkillCasts(moved.tracks.map(trackSkillCastChains), grouped.tracks);
     expect(match.ids).toEqual(new Set(['a', 'b', 'c']));
     expect(match.placementOffsets).toEqual(
       new Map([
@@ -197,13 +225,18 @@ describe('连续组执行事实', () => {
         ['b', 10],
       ]),
     );
-    expect(matchPublishedSkillCasts(grouped.tracks, moved.tracks).placementOffsets).toEqual(
+    expect(
+      matchPublishedSkillCasts(grouped.tracks.map(trackSkillCastChains), moved.tracks)
+        .placementOffsets,
+    ).toEqual(
       new Map([
         ['a', -10],
         ['b', -10],
       ]),
     );
-    expect(matchPublishedSkillCasts(grouped.tracks, undefined).ids.size).toBe(0);
+    expect(
+      matchPublishedSkillCasts(grouped.tracks.map(trackSkillCastChains), undefined).ids.size,
+    ).toBe(0);
   });
 
   it('成员顺序改变也失效，不靠组首ID或成员数量认作同组', () => {
@@ -217,7 +250,9 @@ describe('连续组执行事实', () => {
       cast('b', { afterCastId: 'c' }),
       cast('c', { afterCastId: 'a' }),
     ]);
-    expect(matchPublishedSkillCasts(after.tracks, before.tracks).ids.size).toBe(0);
+    expect(
+      matchPublishedSkillCasts(after.tracks.map(trackSkillCastChains), before.tracks).ids.size,
+    ).toBe(0);
   });
 
   it('建组后不把旧B@100的命中110帧投影到预计B@30，并保留未改组的事实', () => {
@@ -228,27 +263,35 @@ describe('连续组执行事实', () => {
     ]);
     const current = structuredClone(previous);
     current.tracks[0]!.skillCasts[1]!.placement = { afterCastId: 'a' };
-    const hits = [
-      { castId: 'b', hitId: 'hit-b', frame: 110 },
-      { castId: 'c', hitId: 'hit-c', frame: 205 },
-    ];
-    expect(
-      projectCompatibleHitFrames(
-        hits,
-        matchPublishedSkillCasts(current.tracks, previous.tracks).ids,
-      ),
-    ).toEqual(new Map([['hit-c', 205]]));
-    const freshHits = [{ castId: 'b', hitId: 'hit-b', frame: 40 }, hits[1]!];
-    expect(
-      projectCompatibleHitFrames(
-        freshHits,
-        matchPublishedSkillCasts(current.tracks, current.tracks).ids,
-      ),
-    ).toEqual(
-      new Map([
-        ['hit-b', 40],
-        ['hit-c', 205],
-      ]),
-    );
+    const hit = (id: string, frame: number) => ({
+      hitId: 'hit-' + id,
+      stepKey: id,
+      frame,
+      triggered: true,
+      stackIndex: 0,
+      linkBuffed: false,
+      hasOverride: false,
+      label: { damage: [], infliction: [] },
+    });
+    function layout(published: typeof current, frameB: number) {
+      const { ids } = matchPublishedSkillCasts(
+        current.tracks.map(trackSkillCastChains),
+        published.tracks,
+      );
+      const { forCast } = layoutTimelineHits(
+        new Map([
+          ['b', [hit('b', frameB)]],
+          ['c', [hit('c', 205)]],
+        ]),
+        ids,
+        new Map(),
+        new Map(),
+        {},
+        () => '',
+      );
+      return ['b', 'c'].map(id => forCast({ id, hitMarkers: [] })?.hits);
+    }
+    expect(layout(previous, 110)).toEqual([undefined, [hit('c', 205)]]);
+    expect(layout(current, 40)).toEqual([[hit('b', 40)], [hit('c', 205)]]);
   });
 });

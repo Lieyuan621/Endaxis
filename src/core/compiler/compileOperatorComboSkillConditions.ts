@@ -1,4 +1,3 @@
-import type { ActionGraphReference } from '../../../packages/game-data-contract/src/actionGraph';
 import type {
   ActionGraphDefinitionRepository,
   ActionGraphImports,
@@ -19,26 +18,7 @@ export function compileOperatorComboSkillConditions(
   context: ComboGraphContext,
 ): readonly CompiledComboSkillConditionProgram[] {
   const path = `operator '${operator.slug}'.comboSkillConditions`;
-  const issues = validateComboSkillConditions(
-    operator.comboSkillConditions,
-    path,
-    (entry, entryPath = path) => {
-      if (
-        entry === null ||
-        typeof entry !== 'object' ||
-        Array.isArray(entry) ||
-        Object.keys(entry).length !== 1 ||
-        !Object.hasOwn(entry, '$sequence') ||
-        !(
-          (entry as ActionGraphReference).$sequence === null ||
-          (typeof (entry as ActionGraphReference).$sequence === 'string' &&
-            (entry as ActionGraphReference).$sequence !== '')
-        )
-      )
-        return [{ path: entryPath, message: 'expected an action graph entry reference' }];
-      return [];
-    },
-  );
+  const issues = validateComboSkillConditions(operator.comboSkillConditions, path);
   if (issues.length > 0)
     throw new Error(issues.map(issue => `${issue.path}: ${issue.message}`).join('\n'));
   return (operator.comboSkillConditions ?? []).map((condition, index) => {

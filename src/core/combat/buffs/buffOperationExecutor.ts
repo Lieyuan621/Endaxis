@@ -1,5 +1,5 @@
 import type { OperationStepData } from '../state/actionState';
-import { requireOperationState } from '../actions/operationStepData';
+import { releaseActionRegistration, requireOperationState } from '../actions/operationStepData';
 import type {
   CombatEffectHandlers,
   ConditionFor,
@@ -26,22 +26,17 @@ import {
 } from '../abilities/runtimeTargetContext';
 import type {
   BuffSingleTarget,
-  InflictionElement,
   ActionBlackboardValue,
 } from '../../../../packages/game-data-contract/src/primitives';
 import { stringInputExpression, valueInputBlackboardKey } from '../../compiler/compiledGraphData';
 import {
   singleTargetList,
   firstRuntimeEntityTarget,
+  logicalAbilityEntityRuntimeId,
   runtimeTargetEntityId,
   runtimeTargetFromEntityId,
 } from '../../game-data/logicalAbilityEntity';
-import type {
-  PhysicalInflictionType,
-  BuffApplicationSource,
-  BuffApplicationTarget,
-  CombatTarget,
-} from '../../game-data/operatorDefinition';
+import type { PhysicalInflictionType, CombatTarget } from '../../game-data/operatorDefinition';
 import {
   ELEMENTAL_ATTACHMENT_TAGS,
   NATIVE_ELEMENT_VALUES,
@@ -58,18 +53,21 @@ import {
 } from '../events/combatAbilityEvent';
 import { CHARACTER_INFLICTION_BUFFS } from '../infliction/characterInfliction';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
-import type { RuntimeTargetContextState } from '../state/abilityState';
 import type {
   ActionValueCalculation,
   ArtsIntensityFactor,
   EnemyPartTransferInfo,
-  BuffFinishReason,
   BuffReference,
   CombatSkillCastInfo,
 } from '../state/foundationState';
 import type { BuffContainerState, BuffInstanceState } from '../state/instanceState';
 import type { BindRestoredSkillAffixObjectReference } from './buffLifecycleSequenceRuntime';
-import type { CombatBuffAddOptions, BuffApplicationHandle } from './combatBuffs';
+import type {
+  CombatBuffAddOptions,
+  CombatBuff,
+  BuffApplicationHandle,
+  CombatBuffContainer,
+} from './combatBuffs';
 /**
  * 执行技能序列中面向施法者或敌方 Buff 容器的查询与结束操作。
  * 这里只暴露动作需要的最小端口；目标身份到具体容器的映射由战斗装配层决定。
@@ -82,21 +80,13 @@ import {
   type ActionBlackboard,
 } from '../actions/actionBlackboard';
 import { operationProducer } from '../receipt/combatObjectIdentity';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import type { GameplayTag, GameplayTagQueryType } from '../tags/gameplayTags';
+import type {
+  QueryCombatTargets,
+  CombatOperationContext,
+  CombatOperationExecutor,
+} from '../skills/skillRuntime';
+import type { GameplayTag } from '../tags/gameplayTags';
 import { buffReferenceKey } from './buffReference';
-
-/** Buff 查询结果只暴露当前动作需要读取的数值黑板。 */
-export interface BuffQueryResult {
-  readonly blackboard: Pick<ActionBlackboard, 'getNumber'> &
-    Partial<
-      Pick<
-        ActionBlackboard,
-        'getArtsIntensityFactor' | 'getArtsIntensityDetail' | 'getValueCalculation'
-      >
-    >;
-  readonly remainingDuration?: number | null;
-}
 
 /** Buff 生命周期解析操作链时的宿主、动作来源与施法身份。 */
 export interface BuffLifecycleOperationSource {
@@ -111,18 +101,46 @@ export interface BuffLifecycleOperationSource {
   readonly skillCastInfo: CombatSkillCastInfo | null;
 }
 
-/** 技能动作对目标 Buff 容器使用的最小稳定端口。 */
+/** 操作直接作用于既有实例。部分查询目标只提供只读结果，不暴露完整 Buff 实例。 */
+export type BuffOperationContainer = Pick<
+  CombatBuffContainer<string>,
+  | 'countMatching'
+  | 'finishMatching'
+  | 'matchesEntityTags'
+  | 'addEntityTags'
+  | 'removeEntityTags'
+  | 'resolveHandle'
+  | 'bindRestoredRelations'
+> &
+  Partial<
+    Pick<
+      CombatBuffContainer<string>,
+      | 'ignite'
+      | 'releaseHeld'
+      | 'dispel'
+      | 'currentFiniteShieldValue'
+      | 'observeEntityTags'
+      | 'configureEntityTagAdded'
+    >
+  > & {
+    findFirstMatching(
+      query: BuffLookupQuery,
+    ): (BuffApplicationHandle & Pick<CombatBuff<string>, 'blackboard'>) | undefined;
+    findMatching(
+      query: BuffLookupQuery,
+    ): Iterable<Pick<CombatBuff<string>, 'remainingDuration' | 'rawSetRemainingDuration'>>;
+    holdByIds(ids: readonly string[]): {
+      readonly references?: readonly BuffReference[];
+      release(): void;
+    };
+  };
+
+/** 宿主负责解析定义、绑定事件和创建实例，查询与扣层直接使用它的容器。 */
 export interface BuffOperationTarget {
+  readonly container: BuffOperationContainer;
   definitionTags?(id: string): readonly GameplayTag[] | undefined;
-  findMatching?(query: BuffLookupQuery): Iterable<BuffQueryResult>;
-  setRemainingDuration?(
-    query: BuffLookupQuery,
-    operation: 'assign' | 'add' | 'multiply',
-    value: number,
-  ): void;
   /** 有状态容器必须暴露实际数据；仅供查询的外部端口可能尚未接入，不可用于完整恢复。 */
   readonly runtimeState?: BuffContainerState;
-  readonly currentFiniteShieldValue?: number;
   /** 此端口所属的稳定战斗实体身份，用于原生动作显式指定 Buff 来源时传递来源。 */
   readonly ownerId: string;
   /** 从候选容器数据重建实例对象；只绑定当前容器，跨容器关系留给下一阶段。 */
@@ -132,10 +150,6 @@ export interface BuffOperationTarget {
       definitionOwnerId: string,
     ) => ResolvedSkillBuffDefinition | undefined,
     resolveOptions?: (state: BuffInstanceState<string>) => CombatBuffAddOptions | undefined,
-  ): void;
-  /** 所有目标容器的实例对象都存在后，按保存身份接回父子和对象引用。 */
-  bindRestoredRelations?(
-    resolveHandle: (reference: BuffReference) => BuffApplicationHandle | undefined,
   ): void;
   /** 只读原生属性值；技能费用等非 Buff 操作不得反向持有具体容器。 */
   getAttributeValue?(attribute: string): number;
@@ -159,10 +173,7 @@ export interface BuffOperationTarget {
   ): void;
   /** 场景装配根把成功施加事实接入全场语义事件中心。 */
   configureBuffConsumedObserver?(observer: (event: BuffConsumedEvent) => void): void;
-  configureEntityTagAdded?(observer: (tag: GameplayTag) => void): void;
-  observeEntityTags?(observer: () => void): () => void;
   configureBuffAbsorbedObserver?(observer: (event: BuffConsumedEvent) => void): void;
-  /** 场景装配根把 Buff 存续期内的全场语义事件监听接入唯一事件中心。 */
   /** 完整对象目录建立后，为保存的 SkillAffix 实体与 Buff 引用提供当前分支绑定。 */
   configureRestoredSkillAffixObjectReferenceBinder?(
     bind: BindRestoredSkillAffixObjectReference,
@@ -175,89 +186,6 @@ export interface BuffOperationTarget {
   ): { dispose(): void };
   apply?(request: BuffApplicationRequest): boolean;
   applyScoped?(request: BuffApplicationRequest): BuffApplicationHandle | null;
-  getCountByIds(ids: readonly string[], skillCastId?: number): number;
-  getInstanceCountByIds?(ids: readonly string[]): number;
-  findFirstByIds(ids: readonly string[]): BuffQueryResult | undefined;
-  /** InheritBuffAction 需要稳定实例身份；普通查询端口不能代替。 */
-  findFirstHandleByIds?(ids: readonly string[]): BuffApplicationHandle | undefined;
-  /** 恢复动作期引用时按所属目标和实例编号精确重绑，已回收实例返回 undefined。 */
-  resolveHandle?(reference: BuffReference): BuffApplicationHandle | undefined;
-  finishByIds(
-    ids: readonly string[],
-    reason: BuffFinishReason,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number;
-  finishCountByIds?(
-    ids: readonly string[],
-    count: number,
-    reason: BuffFinishReason,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number;
-  ignite?(
-    igniteType: string,
-    sourceId: string,
-    skillCastInfo?: CombatSkillCastInfo,
-    partTransferInfo?: EnemyPartTransferInfo,
-  ): number;
-  holdByIds(ids: readonly string[]): {
-    readonly references?: readonly BuffReference[];
-    release(): void;
-  };
-  releaseHeld?(references: readonly BuffReference[]): void;
-  addEntityTags?(tags: readonly GameplayTag[]): void;
-  removeEntityTags?(tags: readonly GameplayTag[]): void;
-  getCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-    skillCastId?: number,
-  ): number;
-  getDistinctIdCountByTags?(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-    skillCastId?: number,
-  ): number;
-  getInstanceCountByTags?(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-    skillCastId?: number,
-  ): number;
-  matchesEntityTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-  ): boolean;
-  findFirstByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact?: boolean,
-  ): BuffQueryResult | undefined;
-  dispel?(
-    sourceId: string,
-    level: number,
-    query?: { buffTags: readonly GameplayTag[]; tagQueryType: GameplayTagQueryType },
-  ): void;
-  finishByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    reason: BuffFinishReason,
-    exact?: boolean,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number;
-  finishCountByTags?(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    count: number,
-    reason: BuffFinishReason,
-    exact?: boolean,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number;
 }
 
 export interface BuffAppliedEvent {
@@ -292,29 +220,16 @@ export interface BuffConsumedEvent {
 export type { BuffApplicationHandle } from './combatBuffs';
 
 /** 定义身份与本次施加覆盖值已经分离求值后的运行时请求。 */
-export interface BuffApplicationRequest {
-  readonly inheritedTargetGroups?: RuntimeTargetContextState;
-  readonly partTransferInfo?: EnemyPartTransferInfo;
-  readonly blackboardValueCalculations?: Readonly<Record<string, ActionValueCalculation>>;
+export interface BuffApplicationRequest extends CombatBuffAddOptions {
   readonly physicalInflictionType?: BuffAppliedEvent['physicalInflictionType'];
-  readonly producedBy?: CombatObjectRef;
   readonly buffId: string;
   /** 缺少表示旧式外部定义引用；内联技能步骤必须携带。 */
   readonly definition?: ResolvedSkillBuffDefinition;
   readonly sourceId: string;
-  /** 后代定义继续从该 AbilitySystem 的目录解析。 */
-  readonly definitionOwnerId?: string;
-  readonly sourceActionId?: string;
   readonly blackboardValues: Readonly<Record<string, ActionBlackboardValue>>;
-  readonly blackboardArtsIntensityFactors?: Readonly<Record<string, ArtsIntensityFactor>>;
-  readonly skillCastInfo?: CombatSkillCastInfo;
   readonly isExtra?: boolean;
   /** 已在执行点解析为稳定实例身份的原生图标倒计时来源。 */
   readonly iconDurationSourceTargetId?: string;
-  readonly finishParentGlobalBuff?: (reason: 'early' | 'other') => boolean;
-  readonly getSourceAttributeValue?: (attribute: string) => number;
-  /** getSourceAttributeValue 所属实体；恢复时据此解析当前分支对象。 */
-  readonly sourceAttributeOwnerId?: string;
 }
 
 export interface BuffOperationDependencies {
@@ -324,34 +239,23 @@ export interface BuffOperationDependencies {
     activeChanged(context: CombatOperationContext, active: boolean): void;
     targets(context: CombatOperationContext, opening: boolean): readonly RuntimeTargetRef[];
   };
-  readonly queryTargets?: (
-    query: CompiledTargetQuery,
-    context: CombatOperationContext,
-  ) => readonly RuntimeTargetRef[];
+  readonly queryTargets?: QueryCombatTargets;
   readonly publishBuffConsumeEvent?: (event: BuffConsumedEvent) => void;
   readonly triggerCharacterInflictionEvent?: (
     ownerId: string,
     sourceId: string,
-    event: ResolvedCombatStepParameters['triggerCharacterInflictionEvent']['event'],
+    event:
+      | ResolvedCombatStepParameters['triggerCharacterInflictionEvent']['event']
+      | 'beforeTakeSpellInfliction',
     element: ResolvedCombatStepParameters['triggerCharacterInflictionEvent']['element'],
   ) => void;
   readonly isCharacterTarget?: (id: string) => boolean;
-  readonly beforeCharacterInfliction?: (
-    ownerId: string,
-    sourceId: string,
-    element: InflictionElement,
-  ) => void;
-  readonly resolveInflictionTarget?: (target: RuntimeTargetRef) => RuntimeTargetRef;
   readonly sourceId: string;
   /** 当前操作链解析 Buff/能力实体定义所使用的干员。 */
   readonly definitionOwnerId?: string;
   readonly sourceActionId?: string;
-  readonly resolveTarget: (target: CombatTarget) => BuffOperationTarget;
-  /** 尚未迁入 CompiledTargetQuery 的施加动作目标解析。 */
-  readonly resolveApplicationTargets?: (
-    target: Exclude<BuffApplicationTarget, 'currentAbilityEntity'>,
-  ) => readonly BuffOperationTarget[];
-  /** 当前子时间线/Context 句柄只在显式能力实体目标的施加路径使用。 */
+  readonly resolveTarget: (target: CombatTarget | 'controlledOperator') => BuffOperationTarget;
+  /** 向部位施加需要归属本体的 Buff 或物理异常时，按部位配置选择宿主。 */
   readonly resolvePartBuffSource?: (target: RuntimeTargetRef) => RuntimeTargetRef;
   readonly resolveCurrentAbilityEntityTarget?: (target: RuntimeTargetRef) => BuffOperationTarget;
   /** 把动作所属能力实体的同名 TimedMarker 解析为本次实例的稳定展示时钟身份。 */
@@ -393,11 +297,54 @@ export interface AuraInfluenceOperations {
   finish(references: readonly BuffReference[]): void;
 }
 
+function readBuffCount(
+  target: BuffOperationTarget | undefined,
+  query: BuffLookupQuery,
+  mode: ResolvedCombatStepParameters['readBuffStackCount']['countType'],
+  skillCastId: number | undefined,
+): number {
+  if (!target) return 0;
+  if (mode === 'instance' && skillCastId !== undefined)
+    throw new Error('readBuffStackCount instance mode does not support sameSourceSkillCast');
+  const { container } = target;
+  if (query.kind === 'tag' || query.buffIds.length === 1)
+    return container.countMatching(query, mode, skillCastId);
+  // Save 按 ID 逐项相加。重复 ID 也重复计入，与条件判断按命中实例统计的规则不同。
+  return query.buffIds.reduce(
+    (sum, id) => sum + container.countMatching({ kind: 'id', buffIds: [id] }, mode, skillCastId),
+    0,
+  );
+}
+
+function adjustedDuration(
+  current: number,
+  operation: 'assign' | 'add' | 'multiply',
+  value: number,
+) {
+  return Math.max(
+    0,
+    operation === 'assign' ? value : operation === 'add' ? current + value : current * value,
+  );
+}
+
+const CAUGHT_TAG: GameplayTag = 'Status/Immobilized/BeCaught';
+
 export class BuffOperationExecutor {
   constructor(readonly dependencies: BuffOperationDependencies) {}
+  #normalSkillRestriction(normalOnly: boolean, context?: CombatOperationContext) {
+    const owner = context?.actionOwnerId;
+    if (!owner || !this.dependencies.resolveEventTarget)
+      throw new Error('normal-skill restriction requires owner and action state');
+    const tag: GameplayTag = normalOnly
+      ? 'Status/DisableNormalSkillExceptForAdditional/WithUI'
+      : 'Status/DisableNormalSkill/WithUI';
+    return { container: this.dependencies.resolveEventTarget(owner).container, tag };
+  }
+
   readonly ownerTagQuery: NonNullable<CombatOperationExecutor['ownerTagQuery']> = context => {
     const owner = context.actionOwnerId;
-    const target = owner === undefined ? undefined : this.dependencies.resolveEventTarget?.(owner);
+    const target =
+      owner === undefined ? undefined : this.dependencies.resolveEventTarget?.(owner)?.container;
     if (!target?.observeEntityTags)
       throw new Error('tag listener requires an observable action owner');
     return {
@@ -455,7 +402,10 @@ export class BuffOperationExecutor {
       throw new Error(
         `physical infliction target '${target.ownerId}' does not support Buff application`,
       );
-    const noGuardCount = target.getCountByIds([PHYSICAL_NO_GUARD_BUFF]);
+    const noGuardCount = target.container.countMatching({
+      kind: 'id',
+      buffIds: [PHYSICAL_NO_GUARD_BUFF],
+    });
     const hasNoGuard = noGuardCount > 0;
     const entersPhysicalInfliction =
       hasNoGuard || (parameters.type === 'airborne' && parameters.force);
@@ -480,7 +430,7 @@ export class BuffOperationExecutor {
       const predefine = this.dependencies.physicalTagPredefine;
       if (predefine === undefined)
         throw new Error('physical infliction requires native tag admission');
-      if (!predefine.canAddTag(target, PHYSICAL_INFLICTION_TAGS[parameters.type])) return;
+      if (!predefine.canAddTag(target.container, PHYSICAL_INFLICTION_TAGS[parameters.type])) return;
       this.dependencies.onBeforeOutputPhysicalInfliction?.({
         sourceId: sourceId,
         targetId: target.ownerId,
@@ -589,24 +539,15 @@ export class BuffOperationExecutor {
       const id = runtimeTargetEntityId(selected);
       if (id === undefined) return false;
       const target = resolve(id);
-      if (!target.addEntityTags) throw new Error('bone attachment requires entity tags');
       state.targetId = id;
-      target.addEntityTags(['Status/Immobilized/BeCaught']);
+      target.container.addEntityTags([CAUGHT_TAG]);
       return true;
     }
     if (step.kind === 'disableNormalSkill') {
       const state = requireOperationState(data, step.kind);
-      const owner = context?.actionOwnerId;
-      if (!owner || !this.dependencies.resolveEventTarget)
-        throw new Error('normal-skill restriction requires owner and action state');
-      const target = this.dependencies.resolveEventTarget(owner);
-      if (!target.addEntityTags) throw new Error('normal-skill restriction requires entity tags');
-      target.addEntityTags([
-        step.parameters.normalOnly
-          ? 'Status/DisableNormalSkillExceptForAdditional/WithUI'
-          : 'Status/DisableNormalSkill/WithUI',
-      ]);
-      state.registrationIds.push(1);
+      const { container, tag } = this.#normalSkillRestriction(step.parameters.normalOnly, context);
+      container.addEntityTags([tag]);
+      state.applications += 1;
       return true;
     }
     if (step.kind === 'triggerBuffConsumeEvent') {
@@ -627,7 +568,7 @@ export class BuffOperationExecutor {
       if (!tags) throw new Error('missing consumed Buff definition: ' + buffId);
       publishBuffConsumeEvent({
         buff: null,
-        sourceOperatorId: runtimeTargetEntityId(source)!,
+        sourceOperatorId: runtimeTargetEntityId(source),
         targetId: target.ownerId,
         buffId,
         layers,
@@ -639,11 +580,16 @@ export class BuffOperationExecutor {
     }
     if (step.kind === 'triggerCharacterInflictionEvent') {
       const ownerId = context?.actionOwnerId ?? context?.buffOwnerId ?? this.dependencies.sourceId;
-      const source = this.#resolveApplicationSource(step.parameters.eventSource, context, false);
+      // 只转发身份，来源（例如已回收的投射物）不必仍有活动容器。
+      const { eventSource, event, element } = step.parameters;
+      const sourceId =
+        eventSource === 'eventSource' || eventSource === 'buffSource' || eventSource === 'buffOwner'
+          ? this.#contextEntityId(eventSource, context)
+          : this.#resolveSingleTarget(eventSource, context).ownerId;
       const emit = this.dependencies.triggerCharacterInflictionEvent;
       if (emit === undefined)
         throw new Error('character infliction event publisher is not configured');
-      emit(ownerId, source.ownerId, step.parameters.event, step.parameters.element);
+      emit(ownerId, sourceId, event, element);
       return true;
     }
     if (step.kind === 'applyCharacterInfliction') {
@@ -665,16 +611,21 @@ export class BuffOperationExecutor {
         const target = this.#resolveContextTarget(selected);
         if (
           !step.parameters.ignoreWeakImmune &&
-          target.matchesEntityTags(
+          target.container.matchesEntityTags(
             [`Immune/SpellInflictOnChar/${nativeElement}InflictOnChar/Weak`],
             'hasAny',
           )
         )
           continue;
         if (!step.parameters.directToTriggered) {
-          const emit = this.dependencies.beforeCharacterInfliction;
+          const emit = this.dependencies.triggerCharacterInflictionEvent;
           if (emit === undefined) throw new Error('character infliction requires its Before event');
-          emit(target.ownerId, source.ownerId, step.parameters.element);
+          emit(
+            target.ownerId,
+            source.ownerId,
+            'beforeTakeSpellInfliction',
+            step.parameters.element,
+          );
         }
         const buffId = ids[step.parameters.directToTriggered ? 1 : 0]!;
         const definition = this.dependencies.resolveBuffDefinition?.(buffId);
@@ -695,7 +646,10 @@ export class BuffOperationExecutor {
             continue;
         }
         if (step.parameters.directToTriggered)
-          target.finishByIds([ids[0]!], 'ignite', source.ownerId, null);
+          target.container.finishMatching(
+            { kind: 'id', buffIds: [ids[0]!] },
+            { reason: 'ignite', sourceId: source.ownerId, skillCastInfo: null },
+          );
         const count = step.parameters.directToTriggered
           ? 1
           : Math.trunc(resolveActionValueOperand(step.parameters.count, context.blackboard));
@@ -736,11 +690,11 @@ export class BuffOperationExecutor {
       const target = resolve(ownerId);
       let value: number;
       if (step.parameters.value === 'current') {
-        const current = target.currentFiniteShieldValue;
+        const current = target.container.currentFiniteShieldValue;
         if (current === undefined) throw new Error('storeShieldValue target has no shield reader');
         value = current;
       } else {
-        const shield = context.event === undefined ? undefined : shieldAbilityEvent(context.event);
+        const shield = shieldAbilityEvent(context?.event);
         if (shield === undefined) return true;
         value = shield.payload.gainedValue;
       }
@@ -749,14 +703,14 @@ export class BuffOperationExecutor {
     }
     if (step.kind === 'skillAffix') {
       const state = requireOperationState(data, step.kind);
-      if (state.registrationIds.length > 0) throw new Error('SkillAffix action is already active');
+      if (state.registrationId !== null) throw new Error('SkillAffix action is already active');
       if (context?.bindCurrentBuffSkillAffix === undefined || context.buffOwnerId === undefined)
         return false;
       if (this.dependencies.readProcessingSkillCastId === undefined)
         throw new Error('SkillAffix requires a processing-skill resolver');
       const id = this.dependencies.readProcessingSkillCastId(context.buffOwnerId);
       if (id === undefined) return false;
-      state.registrationIds = [context.bindCurrentBuffSkillAffix(id)];
+      state.registrationId = context.bindCurrentBuffSkillAffix(id);
       return true;
     }
     if (step.kind === 'forceSpellStatus') {
@@ -799,7 +753,11 @@ export class BuffOperationExecutor {
           return calculation === undefined ? [] : [[key, calculation]];
         }),
       );
-      const tags = [ELEMENTAL_ATTACHMENT_TAGS[step.parameters.consumedElement]];
+      const attachment: BuffLookupQuery = {
+        kind: 'tag',
+        buffTags: [ELEMENTAL_ATTACHMENT_TAGS[step.parameters.consumedElement]],
+        tagQueryType: 'hasAny',
+      };
       if (typeof step.parameters.target !== 'string' && !this.dependencies.queryTargets)
         throw new Error('forceSpellStatus requires target queries');
       const targets =
@@ -816,18 +774,13 @@ export class BuffOperationExecutor {
         if (!target.apply) throw new Error('forceSpellStatus requires an application target');
         if (layers > 0) {
           // 层数不足只跳过本目标，原生动作本身仍返回成功。
-          if (target.getCountByTags(tags, 'hasAny') < layers) continue;
-          if (target.finishCountByTags === undefined)
-            throw new Error('forceSpellStatus requires a count-aware Buff target');
-          target.finishCountByTags(
-            tags,
-            'hasAny',
-            layers,
-            'early',
-            false,
+          if (target.container.countMatching(attachment) < layers) continue;
+          target.container.finishMatching(attachment, {
+            count: layers,
+            reason: 'early',
             sourceId,
-            context.skillCastInfo ?? null,
-          );
+            skillCastInfo: context.skillCastInfo ?? null,
+          });
         }
         target.apply({
           buffId,
@@ -869,7 +822,7 @@ export class BuffOperationExecutor {
       if (!(step.parameters.type === 'airborne' && step.parameters.targetFilter === 'skipAll')) {
         for (const receiver of targets) {
           if (runtimeTargetEntityId(receiver) === undefined) continue;
-          const normalized = this.dependencies.resolveInflictionTarget?.(receiver) ?? receiver;
+          const normalized = this.dependencies.resolvePartBuffSource?.(receiver) ?? receiver;
           if (step.parameters.type !== 'airborne' && normalized.kind !== 'enemy') {
             if (
               normalized.kind !== 'abilityEntity' ||
@@ -982,30 +935,10 @@ export class BuffOperationExecutor {
       }
       const target = this.#resolveBuffReadTarget(step.parameters.target, context);
       if (!target) return false;
-      const buff =
-        step.parameters.query.kind === 'tag'
-          ? target.findFirstByTags(
-              step.parameters.query.buffTags,
-              step.parameters.query.tagQueryType,
-            )
-          : target.findFirstByIds(step.parameters.query.buffIds);
+      const buff = target.container.findFirstMatching(step.parameters.query);
       if (buff === undefined) return false;
 
-      context.blackboard.assignDynamic(
-        step.parameters.outputKey,
-        buff.blackboard.getNumber(step.parameters.desiredKey) ?? 0,
-      );
-      context.blackboard.setArtsIntensityFactor(
-        step.parameters.outputKey,
-        buff.blackboard.getArtsIntensityFactor?.(step.parameters.desiredKey),
-        buff.blackboard.getArtsIntensityDetail?.(step.parameters.desiredKey)?.intensity,
-        buff.blackboard.getArtsIntensityDetail?.(step.parameters.desiredKey)?.baseValue,
-        buff.blackboard.getArtsIntensityDetail?.(step.parameters.desiredKey)?.additionalMultiplier,
-      );
-      context.blackboard.setValueCalculation(
-        step.parameters.outputKey,
-        buff.blackboard.getValueCalculation?.(step.parameters.desiredKey),
-      );
+      copyBuffNumber(context.blackboard, buff.blackboard, step.parameters);
       return true;
     }
 
@@ -1018,7 +951,6 @@ export class BuffOperationExecutor {
       const event = context.event;
       if (
         event === undefined ||
-        !('payload' in event) ||
         (event.event !== 'outputBuff' &&
           event.event !== 'buffConsumed' &&
           event.event !== 'buffAbsorbed' &&
@@ -1030,23 +962,7 @@ export class BuffOperationExecutor {
         return false;
       }
       if (event.payload.buff === null) return false;
-      const value = event.payload.buff.blackboard.getNumber(step.parameters.desiredKey);
-      context.blackboard.assignDynamic(
-        step.parameters.outputKey,
-        typeof value === 'number' ? value : 0,
-      );
-      context.blackboard.setArtsIntensityFactor(
-        step.parameters.outputKey,
-        event.payload.buff.blackboard.getArtsIntensityFactor(step.parameters.desiredKey),
-        event.payload.buff.blackboard.getArtsIntensityDetail(step.parameters.desiredKey)?.intensity,
-        event.payload.buff.blackboard.getArtsIntensityDetail(step.parameters.desiredKey)?.baseValue,
-        event.payload.buff.blackboard.getArtsIntensityDetail(step.parameters.desiredKey)
-          ?.additionalMultiplier,
-      );
-      context.blackboard.setValueCalculation(
-        step.parameters.outputKey,
-        event.payload.buff.blackboard.getValueCalculation(step.parameters.desiredKey),
-      );
+      copyBuffNumber(context.blackboard, event.payload.buff.blackboard, step.parameters);
       return true;
     }
 
@@ -1063,9 +979,7 @@ export class BuffOperationExecutor {
           if (target.ownerId === context.buffOwnerId)
             remaining = context.getCurrentBuffRemainingDuration?.() ?? 0;
         } else {
-          if (target.findMatching === undefined)
-            throw new Error('Buff target cannot enumerate matches');
-          for (const buff of target.findMatching(step.parameters.query)) {
+          for (const buff of target.container.findMatching(step.parameters.query)) {
             if (buff.remainingDuration != null) remaining = buff.remainingDuration;
           }
         }
@@ -1088,13 +1002,14 @@ export class BuffOperationExecutor {
       );
       if (selected === undefined || runtimeTargetEntityId(selected) === undefined) return true;
       const target = this.#resolveContextTarget(selected);
-      if (target.setRemainingDuration === undefined)
-        throw new Error('Buff target cannot modify duration');
-      target.setRemainingDuration(
-        step.parameters.query,
-        step.parameters.operation,
-        resolveActionValueOperand(step.parameters.value, context.blackboard),
-      );
+      const { query, operation, value } = step.parameters;
+      const operand = resolveActionValueOperand(value, context.blackboard);
+      for (const buff of target.container.findMatching(query)) {
+        if (buff.remainingDuration !== null)
+          buff.rawSetRemainingDuration(
+            adjustedDuration(buff.remainingDuration, operation, operand),
+          );
+      }
       return true;
     }
     if (step.kind === 'setCurrentBuffRemainingDuration') {
@@ -1112,13 +1027,9 @@ export class BuffOperationExecutor {
       const current = context.getCurrentBuffRemainingDuration();
       if (current === null) return true;
       const operand = resolveActionValueOperand(step.parameters.value, context.blackboard);
-      const result =
-        step.parameters.operation === 'assign'
-          ? operand
-          : step.parameters.operation === 'add'
-            ? current + operand
-            : current * operand;
-      context.setCurrentBuffRemainingDuration(Math.max(0, result));
+      context.setCurrentBuffRemainingDuration(
+        adjustedDuration(current, step.parameters.operation, operand),
+      );
       return true;
     }
 
@@ -1148,51 +1059,9 @@ export class BuffOperationExecutor {
       const skillCastId = step.parameters.sameSourceSkillCast
         ? this.#requireSkillCastId(context, 'readBuffStackCount')
         : undefined;
-      const count =
-        target === undefined
-          ? 0
-          : step.parameters.countType === 'instance'
-            ? (() => {
-                if (skillCastId !== undefined) {
-                  throw new Error(
-                    'readBuffStackCount instance mode does not support sameSourceSkillCast',
-                  );
-                }
-                if (step.parameters.query.kind === 'id') {
-                  if (target.getInstanceCountByIds === undefined) {
-                    throw new Error(
-                      'readBuffStackCount ID instance mode requires Buff instance counting',
-                    );
-                  }
-                  return target.getInstanceCountByIds(step.parameters.query.buffIds);
-                }
-                if (
-                  step.parameters.query.kind !== 'tag' ||
-                  target.getInstanceCountByTags === undefined
-                ) {
-                  throw new Error(
-                    'readBuffStackCount instance mode requires a tag query and Buff instance counting',
-                  );
-                }
-                return target.getInstanceCountByTags(
-                  step.parameters.query.buffTags,
-                  step.parameters.query.tagQueryType,
-                );
-              })()
-            : step.parameters.query.kind === 'tag'
-              ? target.getCountByTags(
-                  step.parameters.query.buffTags,
-                  step.parameters.query.tagQueryType,
-                  false,
-                  skillCastId,
-                )
-              : // 原生 Save 的 Id 分支逐项求和，重复 ID 也重复计入；不做集合去重。
-                step.parameters.query.buffIds.reduce(
-                  (sum, id) => sum + target.getCountByIds([id], skillCastId),
-                  0,
-                );
-      context.blackboard.assignDynamic(step.parameters.outputKey, count);
-      const query = step.parameters.query;
+      const { query, countType, outputKey } = step.parameters;
+      const count = readBuffCount(target, query, countType, skillCastId);
+      context.blackboard.assignDynamic(outputKey, count);
       const sourceKey =
         query.kind === 'id' && query.buffIds.length === 1
           ? query.buffIds[0]
@@ -1201,8 +1070,8 @@ export class BuffOperationExecutor {
               (query.tagQueryType === 'hasAny' || query.tagQueryType === 'hasAll')
             ? query.buffTags[0]
             : undefined;
-      if (step.parameters.countType !== 'instance' && sourceKey !== undefined) {
-        context.blackboard.setValueCalculation(step.parameters.outputKey, {
+      if (countType !== 'instance' && sourceKey !== undefined) {
+        context.blackboard.setValueCalculation(outputKey, {
           operation: 'assign',
           left: 0,
           right: count,
@@ -1226,9 +1095,9 @@ export class BuffOperationExecutor {
       for (const ref of targets) {
         if (runtimeTargetEntityId(ref) === undefined) continue;
         const target = this.#resolveContextTarget(ref);
-        if (target.dispel === undefined)
+        if (target.container.dispel === undefined)
           throw new Error(`Buff target '${target.ownerId}' does not support dispel`);
-        target.dispel(sourceId, step.parameters.level, step.parameters.query);
+        target.container.dispel(sourceId, step.parameters.level, step.parameters.query);
       }
       return true;
     }
@@ -1245,50 +1114,28 @@ export class BuffOperationExecutor {
           : firstRuntimeEntityTarget(
               this.dependencies.queryTargets(step.parameters.finishSource, context),
             );
-      const finishSourceId = source === undefined ? undefined : runtimeTargetEntityId(source);
-      const count =
-        step.parameters.count === undefined
-          ? undefined
-          : Math.trunc(resolveActionValueOperand(step.parameters.count, context.blackboard));
-      const castInfo = context.skillCastInfo ?? null;
+      const options = {
+        reason: step.parameters.reason,
+        sourceId: source === undefined ? undefined : runtimeTargetEntityId(source),
+        count:
+          step.parameters.count === undefined
+            ? undefined
+            : Math.trunc(resolveActionValueOperand(step.parameters.count, context.blackboard)),
+        skillCastInfo: context.skillCastInfo ?? null,
+      };
       for (const ref of targets) {
         if (runtimeTargetEntityId(ref) === undefined) continue;
-        const buffSource =
-          step.kind === 'finishBuffsByTag'
-            ? (this.dependencies.resolvePartBuffSource?.(ref) ?? ref)
-            : ref;
-        const target = this.#resolveContextTarget(buffSource);
         if (step.kind === 'finishBuffsByTag') {
-          if (count === undefined) {
-            target.finishByTags(
-              step.parameters.buffTags,
-              step.parameters.tagQueryType,
-              step.parameters.reason,
-              false,
-              finishSourceId,
-              castInfo,
-            );
-          } else {
-            if (target.finishCountByTags === undefined)
-              throw new Error('finishBuffsByTag count requires a count-aware Buff target');
-            target.finishCountByTags(
-              step.parameters.buffTags,
-              step.parameters.tagQueryType,
-              count,
-              step.parameters.reason,
-              false,
-              finishSourceId,
-              castInfo,
-            );
-          }
-        } else if (count === undefined) {
-          for (const id of step.parameters.buffIds)
-            target.finishByIds([id], step.parameters.reason, finishSourceId, castInfo);
+          const target = this.#resolveContextTarget(
+            this.dependencies.resolvePartBuffSource?.(ref) ?? ref,
+          );
+          const { buffTags, tagQueryType } = step.parameters;
+          target.container.finishMatching({ kind: 'tag', buffTags, tagQueryType }, options);
         } else {
-          if (target.finishCountByIds === undefined)
-            throw new Error('finishBuffsById count requires a count-aware Buff target');
+          // 按配置顺序逐 ID 结束，不把多个 ID 合成一次筛选。
+          const target = this.#resolveContextTarget(ref);
           for (const id of step.parameters.buffIds)
-            target.finishCountByIds([id], count, step.parameters.reason, finishSourceId, castInfo);
+            target.container.finishMatching({ kind: 'id', buffIds: [id] }, options);
         }
       }
       return true;
@@ -1352,7 +1199,7 @@ export class BuffOperationExecutor {
         if (selected.kind === 'spatialPoint') continue;
         const receiver = this.dependencies.resolvePartBuffSource?.(selected) ?? selected;
         const target = legacyTarget ?? this.#resolveContextTarget(receiver);
-        if (target.ignite === undefined)
+        if (target.container.ignite === undefined)
           throw new Error(`Buff target '${target.ownerId}' does not support ignite events`);
         const originalId = runtimeTargetEntityId(selected);
         const transfer = copyEnemyPartTransferInfo(
@@ -1360,7 +1207,7 @@ export class BuffOperationExecutor {
           target.ownerId,
           originalId !== target.ownerId ? originalId : undefined,
         );
-        if (target.ignite(igniteType, sourceId, context?.skillCastInfo, transfer) > 0)
+        if (target.container.ignite(igniteType, sourceId, context?.skillCastInfo, transfer) > 0)
           successful.push(receiver);
       }
       if (successTargetContextKey) {
@@ -1378,7 +1225,7 @@ export class BuffOperationExecutor {
       }
       const hold = this.dependencies
         .resolveTarget(step.parameters.target)
-        .holdByIds(step.parameters.buffIds);
+        .container.holdByIds(step.parameters.buffIds);
       if (hold.references === undefined) {
         throw new Error('holdBuffsById target must expose held Buff references');
       }
@@ -1392,10 +1239,10 @@ export class BuffOperationExecutor {
       throw new Error('inheritBuffById step is already active');
     }
     const target = this.dependencies.resolveTarget(step.parameters.target);
-    if (target.findFirstHandleByIds === undefined) {
-      throw new Error(`Buff target '${target.ownerId}' cannot expose stable instance handles`);
-    }
-    const handle = target.findFirstHandleByIds([step.parameters.buffId]);
+    const handle = target.container.findFirstMatching({
+      kind: 'id',
+      buffIds: [step.parameters.buffId],
+    });
     actionBuffs.active = true;
     if (handle === undefined) return true;
     if (context?.detachBuffFromCurrentSkill === undefined) {
@@ -1443,40 +1290,6 @@ export class BuffOperationExecutor {
     return this.dependencies.resolveEventTarget(id);
   }
 
-  #resolveApplicationSource(
-    source: BuffApplicationSource,
-    context?: CombatOperationContext,
-    needsAttributes = true,
-  ): Pick<BuffOperationTarget, 'ownerId' | 'getAttributeValue'> {
-    if (source === 'buffSource' || source === 'buffOwner') {
-      const id = source === 'buffSource' ? context?.buffSourceId : context?.buffOwnerId;
-      if (id === undefined)
-        throw new Error(`${source} Buff source requires a Buff lifecycle context`);
-      // 继承来源身份不要求来源仍有活动的 Buff 容器（例如已结束的投射物）。
-      if (!needsAttributes) return { ownerId: id };
-      const resolve = this.dependencies.resolveEventTarget;
-      if (resolve === undefined) throw new Error(`${source} Buff source is not configured`);
-      return resolve(id);
-    }
-    if (source === 'eventSource') {
-      if (!needsAttributes) return { ownerId: this.#requireEventSourceId(context) };
-      const resolve = this.dependencies.resolveEventTarget;
-      if (resolve === undefined) {
-        throw new Error('eventSource Buff source is not configured');
-      }
-      return resolve(this.#requireEventSourceId(context));
-    }
-    if (source !== 'currentAbilityEntity') return this.dependencies.resolveTarget(source);
-    if (context?.currentTarget === undefined) {
-      throw new Error('currentAbilityEntity Buff source requires a current target');
-    }
-    const resolve = this.dependencies.resolveCurrentAbilityEntityTarget;
-    if (resolve === undefined) {
-      throw new Error('currentAbilityEntity Buff source is not configured');
-    }
-    return resolve(context.currentTarget);
-  }
-
   end(
     step: OperationFor<'buffs'>,
     context?: CombatOperationContext,
@@ -1486,45 +1299,35 @@ export class BuffOperationExecutor {
       const state = requireOperationState(data, step.kind);
       if (state.targetId === null) return;
       const target = this.dependencies.resolveEventTarget?.(state.targetId);
-      if (!target?.removeEntityTags) throw new Error('bone attachment requires entity tags');
+      if (!target) throw new Error('bone attachment requires entity tags');
       state.targetId = null;
-      target.removeEntityTags(['Status/Immobilized/BeCaught']);
+      target.container.removeEntityTags([CAUGHT_TAG]);
       return;
     }
     if (step.kind === 'disableNormalSkill') {
       const state = requireOperationState(data, step.kind);
-      const owner = context?.actionOwnerId;
-      if (!owner || !this.dependencies.resolveEventTarget)
-        throw new Error('normal-skill restriction requires owner and action state');
-      const target = this.dependencies.resolveEventTarget(owner);
-      if (!target.removeEntityTags)
-        throw new Error('normal-skill restriction requires entity tags');
-      for (const _ of state.registrationIds)
-        target.removeEntityTags([
-          step.parameters.normalOnly
-            ? 'Status/DisableNormalSkillExceptForAdditional/WithUI'
-            : 'Status/DisableNormalSkill/WithUI',
-        ]);
-      state.registrationIds = [];
+      const { container, tag } = this.#normalSkillRestriction(step.parameters.normalOnly, context);
+      const { applications } = state;
+      state.applications = 0;
+      for (let i = 0; i < applications; i++) container.removeEntityTags([tag]);
       return;
     }
     if (step.kind === 'skillAffix') {
       const state = requireOperationState(data, step.kind);
-      if (state.registrationIds.length > 0) {
+      if (state.registrationId !== null) {
         if (context?.finishCurrentBuffSkillAffix === undefined)
           throw new Error('SkillAffix requires a current Buff finish port');
-        for (const id of state.registrationIds) context.finishCurrentBuffSkillAffix(id);
-        state.registrationIds = [];
+        releaseActionRegistration(state, context.finishCurrentBuffSkillAffix);
       }
       return;
     }
     if (step.kind === 'holdBuffsById') {
       const actionBuffs = requireOperationState(data, step.kind);
       const target = this.dependencies.resolveTarget(step.parameters.target);
-      if (target.releaseHeld === undefined) {
+      if (target.container.releaseHeld === undefined) {
         throw new Error(`Buff target '${target.ownerId}' cannot release a restored hold`);
       }
-      target.releaseHeld(actionBuffs.references);
+      target.container.releaseHeld(actionBuffs.references);
       actionBuffs.references.length = 0;
       actionBuffs.active = false;
       return;
@@ -1679,7 +1482,9 @@ export class BuffOperationExecutor {
           'AbilityEntity Buff icon duration source requires an AbilityEntity action owner',
         );
       }
-      iconDurationSourceTargetId = `ability-entity:${context.actionOwnerAbilityEntity.instanceId}`;
+      iconDurationSourceTargetId = logicalAbilityEntityRuntimeId(
+        context.actionOwnerAbilityEntity.instanceId,
+      );
     } else if (parameters.iconDurationSource?.kind === 'actionOwnerTimedMarker') {
       if (context?.actionOwnerAbilityEntity === undefined) {
         throw new Error(
@@ -1749,7 +1554,7 @@ export class BuffOperationExecutor {
                   ...Object.keys(stringAssignments).map(key => [key, undefined] as const),
                   ...Object.entries(copiedAssignments).map(
                     ([key, sourceKey]) =>
-                      [key, context.blackboard.getArtsIntensityDetail(sourceKey)] as const,
+                      [key, context.blackboard.getArtsIntensityFactor(sourceKey)] as const,
                   ),
                 ]),
               ).filter((entry): entry is [string, ArtsIntensityFactor] => entry[1] !== undefined),
@@ -1805,6 +1610,16 @@ export class BuffOperationExecutor {
     return handle?.isRecycled || handle?.isFinished ? undefined : handle;
   }
 
+  #conditionContainer(target: RuntimeTargetRef, operation: string): BuffOperationContainer {
+    if (target.kind === 'spatialPoint') throw new Error(`${operation} requires an entity`);
+    const resolved =
+      target.kind === 'abilityEntity'
+        ? this.dependencies.resolveCurrentAbilityEntityTarget?.(target)
+        : this.dependencies.resolveEventTarget?.(runtimeTargetEntityId(target));
+    if (!resolved) throw new Error(`${operation} requires a target resolver`);
+    return resolved.container;
+  }
+
   evaluate(condition: ConditionFor<'buffs'>, context?: CombatOperationContext): boolean {
     if (
       condition.kind === 'buffStackCompare' ||
@@ -1824,29 +1639,22 @@ export class BuffOperationExecutor {
       if (first === undefined || first.kind === 'spatialPoint') {
         if (!condition.compareZeroWhenTargetMissing) return false;
       } else {
-        const target =
-          first.kind === 'abilityEntity'
-            ? this.dependencies.resolveCurrentAbilityEntityTarget?.(first)
-            : this.dependencies.resolveEventTarget?.(runtimeTargetEntityId(first)!);
-        if (!target) throw new Error('Buff count requires a target resolver');
+        const container = this.#conditionContainer(first, 'Buff count');
         const castId =
           'sameSourceSkillCast' in condition && condition.sameSourceSkillCast
             ? this.#requireSkillCastId(context, condition.kind)
             : undefined;
-        if (condition.kind === 'buffIdStackCompare')
-          count = target.getCountByIds(condition.buffIds, castId);
-        else if (condition.kind === 'buffStackCompare')
-          count = target.getCountByTags(condition.buffTags, condition.tagQueryType, false, castId);
-        else {
-          if (!target.getDistinctIdCountByTags)
-            throw new Error('distinct Buff ID counting is unavailable');
-          count = target.getDistinctIdCountByTags(condition.buffTags, condition.tagQueryType);
-        }
+        const query: BuffLookupQuery =
+          condition.kind === 'buffIdStackCompare'
+            ? { kind: 'id', buffIds: condition.buffIds }
+            : { kind: 'tag', buffTags: condition.buffTags, tagQueryType: condition.tagQueryType };
+        count = container.countMatching(
+          query,
+          condition.kind === 'buffTagIdCountCompare' ? 'distinctId' : 'enhance',
+          castId,
+        );
       }
-      const value =
-        typeof condition.value === 'number'
-          ? condition.value
-          : resolveActionValueOperand(condition.value, context.blackboard);
+      const value = resolveActionValueOperand(condition.value, context.blackboard);
       return compareCombatNumbers(count, value, condition.operator);
     }
     if (condition.kind === 'entityTagMatch') {
@@ -1867,13 +1675,9 @@ export class BuffOperationExecutor {
           condition.checkPartTags === true
             ? queried
             : (this.dependencies.resolvePartBuffSource?.(queried) ?? queried);
-        const target =
-          reference.kind === 'abilityEntity'
-            ? this.dependencies.resolveCurrentAbilityEntityTarget?.(reference)
-            : this.dependencies.resolveEventTarget?.(runtimeTargetEntityId(reference)!);
-        if (!target) throw new Error('entity tag check requires a target resolver');
+        const container = this.#conditionContainer(reference, 'entity tag check');
         found = true;
-        if (!target.matchesEntityTags(condition.tags, condition.tagQueryType)) return false;
+        if (!container.matchesEntityTags(condition.tags, condition.tagQueryType)) return false;
       }
       return found;
     }
@@ -1890,10 +1694,7 @@ export class BuffOperationExecutor {
       throw new Error('buffBlackboardValueCompare requires a combat operation context');
     }
     const target = this.#resolveSingleTarget(condition.target, context);
-    const buff =
-      condition.query.kind === 'tag'
-        ? target.findFirstByTags(condition.query.buffTags, condition.query.tagQueryType)
-        : target.findFirstByIds(condition.query.buffIds);
+    const buff = target.container.findFirstMatching(condition.query);
     if (buff === undefined) return false;
     const value = buff.blackboard.getNumber(condition.desiredKey) ?? 0;
     context.blackboard.assignDynamic(condition.outputKey, value);
@@ -1905,16 +1706,7 @@ export class BuffOperationExecutor {
   }
 
   #resolveSingleTarget(
-    target:
-      | CombatTarget
-      | 'currentAbilityEntity'
-      | 'eventTarget'
-      | 'eventSource'
-      | 'actionInputTarget'
-      | 'controlledOperator'
-      | 'buffOwner'
-      | 'buffSource'
-      | 'currentTarget',
+    target: BuffSingleTarget,
     context: CombatOperationContext | undefined,
   ): BuffOperationTarget {
     if (target === 'actionInputTarget') {
@@ -1924,56 +1716,18 @@ export class BuffOperationExecutor {
       }
       return this.#resolveContextTarget(inputTarget);
     }
-    if (target === 'eventSource') {
+    if (
+      target === 'eventSource' ||
+      target === 'eventTarget' ||
+      target === 'buffOwner' ||
+      target === 'buffSource'
+    ) {
       const resolve = this.dependencies.resolveEventTarget;
-      if (resolve === undefined) {
-        throw new Error('eventSource Buff operation is not configured');
-      }
-      return resolve(this.#requireEventSourceId(context));
-    }
-    if (target === 'buffOwner') {
-      if (context?.buffOwnerId === undefined) {
-        throw new Error('buffOwner Buff operation requires a Buff lifecycle context');
-      }
-      const resolve = this.dependencies.resolveEventTarget;
-      if (resolve === undefined) {
-        throw new Error('buffOwner Buff operation is not configured');
-      }
-      return resolve(context.buffOwnerId);
-    }
-    if (target === 'buffSource') {
-      if (context?.buffSourceId === undefined) {
-        throw new Error('buffSource Buff operation requires a Buff lifecycle context');
-      }
-      const resolve = this.dependencies.resolveEventTarget;
-      if (resolve === undefined) {
-        throw new Error('buffSource Buff operation is not configured');
-      }
-      return resolve(context.buffSourceId);
-    }
-    if (target === 'eventTarget') {
-      if (context?.event === undefined) {
-        throw new Error('eventTarget Buff operation requires an event context');
-      }
-      const resolve = this.dependencies.resolveEventTarget;
-      if (resolve === undefined) {
-        throw new Error('eventTarget Buff operation is not configured');
-      }
-      const eventTargetId = abilityEventTargetId(context.event);
-      if (eventTargetId === undefined) {
-        throw new Error(`event '${context.event.kind}' does not expose a Buff target`);
-      }
-      return resolve(eventTargetId);
+      if (!resolve) throw new Error(`${target} Buff operation is not configured`);
+      return resolve(this.#contextEntityId(target, context));
     }
     if (target === 'currentTarget') {
       return this.#resolveContextTarget(context?.currentTarget);
-    }
-    if (target === 'controlledOperator') {
-      const targets = this.dependencies.resolveApplicationTargets?.(target) ?? [];
-      if (targets.length !== 1) {
-        throw new Error('controlledOperator Buff query must resolve to exactly one target');
-      }
-      return targets[0]!;
     }
     if (target !== 'currentAbilityEntity') return this.dependencies.resolveTarget(target);
     if (context?.currentTarget?.kind !== 'abilityEntity') {
@@ -1988,14 +1742,28 @@ export class BuffOperationExecutor {
     return resolve(context.currentTarget);
   }
 
-  #requireEventSourceId(context: CombatOperationContext | undefined): string {
-    const event = context?.event;
-    if (event === undefined) {
-      if (context?.actionSourceId !== undefined) return context.actionSourceId;
-      if (context?.buffSourceId !== undefined) return context.buffSourceId;
-      throw new Error('eventSource Buff operation requires an event or Buff source context');
+  #contextEntityId(
+    target: 'buffOwner' | 'buffSource' | 'eventSource' | 'eventTarget',
+    context: CombatOperationContext | undefined,
+  ): string {
+    if (target === 'buffOwner' || target === 'buffSource') {
+      const id = target === 'buffOwner' ? context?.buffOwnerId : context?.buffSourceId;
+      if (id === undefined)
+        throw new Error(`${target} Buff operation requires a Buff lifecycle context`);
+      return id;
     }
-    return abilityEventSourceId(event);
+    const event = context?.event;
+    if (target === 'eventTarget') {
+      if (!event) throw new Error('eventTarget Buff operation requires an event context');
+      const id = abilityEventTargetId(event);
+      if (id === undefined) throw new Error(`event '${event.event}' does not expose a Buff target`);
+      return id;
+    }
+    if (event) return abilityEventSourceId(event);
+    const id = context?.actionSourceId ?? context?.buffSourceId;
+    if (id === undefined)
+      throw new Error('eventSource Buff operation requires an event or Buff source context');
+    return id;
   }
 
   #requireSkillCastId(context: CombatOperationContext | undefined, operation: string): number {
@@ -2005,4 +1773,18 @@ export class BuffOperationExecutor {
     }
     return skillCastId;
   }
+}
+
+function copyBuffNumber(
+  output: ActionBlackboard,
+  source: Pick<ActionBlackboard, 'getNumber'> &
+    Partial<Pick<ActionBlackboard, 'getArtsIntensityFactor' | 'getValueCalculation'>>,
+  { desiredKey, outputKey }: { desiredKey: string; outputKey: string },
+): void {
+  const value = source.getNumber(desiredKey) ?? 0;
+  const factor = source.getArtsIntensityFactor?.(desiredKey);
+  const calculation = source.getValueCalculation?.(desiredKey);
+  output.assignDynamic(outputKey, value);
+  output.setArtsIntensityFactor(outputKey, factor);
+  output.setValueCalculation(outputKey, calculation);
 }

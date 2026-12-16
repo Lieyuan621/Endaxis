@@ -1,3 +1,4 @@
+import { isMain } from './cli.ts';
 import type { GraphSharedEntityValueUsage } from '../src/compiler/optimization/graphValueOptimization.ts';
 import { createGraphSharedEntityValueUsageCollector } from '../src/compiler/optimization/graphValueOptimization.ts';
 import { compileEntityValueConsumers } from './compileEntityValueConsumers.ts';
@@ -252,7 +253,7 @@ function read(file: string): unknown {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const values = new Map<string, string>();
   let check = false;
   const allowed = new Set([

@@ -1,18 +1,15 @@
 <script setup lang="ts">
+import { formatFrameSeconds } from '../timeFormatting';
+import type { TimelineAxis } from '../timelineGeometry';
 /** 悬停或选中来源技能时，在整个时间轴纵向显示其时间膨胀持续区间。 */
 import { computed } from 'vue';
-import { PROJECT_FPS } from '../../../core/project/schema';
 import type { TimelineTimeDilationBand } from '../../../core/projection/timelineDisplayTime';
-import { frameToTimelinePx } from '../timelineGeometry';
 
 const props = defineProps<{
   bands: readonly TimelineTimeDilationBand[];
   isSourceHighlighted: (castId: string) => boolean;
-  prepFrames: number;
-  pxPerFrame: number;
+  axis: TimelineAxis;
   horizontalOffset: number;
-
-  prepExpanded: boolean;
 }>();
 
 const visibleBands = computed(() =>
@@ -20,27 +17,11 @@ const visibleBands = computed(() =>
     .filter(band => band.sourceCastId !== undefined && props.isSourceHighlighted(band.sourceCastId))
     .map(band => ({
       ...band,
-      left:
-        props.horizontalOffset +
-        frameToTimelinePx(band.startFrame, props.prepFrames, props.pxPerFrame, props.prepExpanded),
-      width: Math.max(
-        1,
-        frameToTimelinePx(band.endFrame, props.prepFrames, props.pxPerFrame, props.prepExpanded) -
-          frameToTimelinePx(
-            band.startFrame,
-            props.prepFrames,
-            props.pxPerFrame,
-            props.prepExpanded,
-          ),
-      ),
-      duration: formatDuration(band.endFrame - band.startFrame),
+      left: props.horizontalOffset + props.axis.x(band.startFrame),
+      width: Math.max(1, props.axis.x(band.endFrame) - props.axis.x(band.startFrame)),
+      duration: formatFrameSeconds(band.endFrame - band.startFrame, 'compact'),
     })),
 );
-
-function formatDuration(frames: number): string {
-  const seconds = frames / PROJECT_FPS;
-  return `${Number(seconds.toFixed(2))}s`;
-}
 </script>
 
 <template>

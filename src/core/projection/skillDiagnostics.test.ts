@@ -19,6 +19,29 @@ function receipt(
 }
 
 describe('技能开始', () => {
+  it('同帧同技能的不同释放分别归并诊断和详情', () => {
+    const first = { skillId: 'battleSkill', castId: 'first' };
+    const second = { skillId: 'battleSkill', castId: 'second' };
+    const diagnostics = projectSkillDiagnostics([
+      receipt(0, 'SkillCostUnavailableAtStart', { data: first }),
+      receipt(1, 'SkillInputResolvedToDifferentSkill', {
+        data: { ...second, actualSkillId: 'replacement' },
+      }),
+      receipt(2, 'SkillCostUnavailableAtStart', { data: first }),
+      receipt(3, 'SkillCostRejected', { data: second }),
+      receipt(4, 'SkillCostRejected', { data: first }),
+    ]);
+    expect(diagnostics.availabilityDiagnostics).toMatchObject([
+      { reasons: ['resourceUnavailable'], receiptSequences: [0, 2] },
+      { reasons: ['skillInputMismatch'], receiptSequences: [1], actualSkillId: 'replacement' },
+    ]);
+    expect(diagnostics.availabilityDiagnostics[0]).not.toHaveProperty('actualSkillId');
+    expect(diagnostics.executionDiagnostics.map(value => value.receiptSequences)).toEqual([
+      [3],
+      [4],
+    ]);
+  });
+
   it('关联重复及乱序序号时仍取输入中第一个事实，不跨过缺少详情的事实', () => {
     const diagnostics = projectSkillDiagnostics([
       receipt(9, 'SkillInputResolvedToDifferentSkill', {

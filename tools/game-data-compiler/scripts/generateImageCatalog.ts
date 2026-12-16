@@ -1,3 +1,4 @@
+import { isMain } from './cli.ts';
 import { format } from 'prettier';
 import { readdir, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -35,5 +36,4 @@ export async function generateImageCatalog(
     await format(text, { parser: 'typescript', singleQuote: true }),
   );
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  await generateImageCatalog();
+if (isMain(import.meta.url)) await generateImageCatalog();

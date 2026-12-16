@@ -5,7 +5,7 @@ import { createEmptyScenario } from '../../../core/project/createProject';
 import { perlica, arclight } from '../../../data/operators';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { skillSettings } from '../../../data/combat/skillSettings';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import {
   createSkillCastGroup,
   dissolveSkillCastGroups,

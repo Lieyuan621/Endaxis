@@ -1,3 +1,16 @@
+import {
+  arrayOf,
+  dictionaryOf,
+  oneOf,
+  optional,
+  asRecord,
+  stringValue,
+  push,
+  requireFiniteNumber,
+  requireString,
+  type FieldValidator,
+  type ValidationIssue,
+} from '../../validationFields';
 import { GAMEPLAY_TAG_QUERY_TYPES } from '../../../../packages/game-data-contract/src/gameplayTags';
 import { assertGameplayTag } from '../definitionGuards.ts';
 import {
@@ -17,11 +30,6 @@ import {
 export const DAMAGE_TAGS_SET = new Set<string>(DAMAGE_TAGS);
 export const DAMAGE_ELEMENTS_SET = new Set<string>(DAMAGE_ELEMENTS);
 
-export interface SkillDefinitionValidationIssue {
-  path: string;
-  message: string;
-}
-
 export const DAMAGE_TYPES_SET = new Set<string>(DAMAGE_TYPES);
 
 export const INFLICTION_ELEMENTS_SET = new Set<string>(INFLICTION_ELEMENTS);
@@ -36,178 +44,15 @@ export const SKILL_TYPES_SET = new Set<string>(SKILL_TYPES);
 
 export const TAG_QUERY_TYPES_SET = new Set<string>(GAMEPLAY_TAG_QUERY_TYPES);
 
-export function issue(path: string, message: string): SkillDefinitionValidationIssue {
-  return { path, message };
-}
-
-export function push(out: SkillDefinitionValidationIssue[], path: string, message: string): void {
-  out.push(issue(path, message));
-}
-
-/** 结构判断：仅当是普通对象时返回 Record，否则记录 issue 并返回 null。 */
-export function asRecord(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): Record<string, unknown> | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    push(out, path, 'expected an object');
-    return null;
-  }
-  return value as Record<string, unknown>;
-}
-
-export function requireString(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): string | null {
-  const v = value[key];
-  if (typeof v !== 'string' || v.length === 0) {
-    push(out, `${path}.${key}`, 'expected a non-empty string');
-    return null;
-  }
-  return v;
-}
-
 export const NATIVE_SKILL_TYPES_SET = new Set<string>(NATIVE_SKILL_TYPES);
 export const NORMAL_SKILL_SUB_TYPES_SET = new Set<string>(['normal', 'additionalNormalSkill']);
 export const COMBAT_RESOURCES_SET = new Set<string>(COMBAT_RESOURCES);
-
-export function requireFiniteNumber(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): number | null {
-  const v = value[key];
-  if (typeof v !== 'number' || !Number.isFinite(v)) {
-    push(out, `${path}.${key}`, 'expected a finite number');
-    return null;
-  }
-  return v;
-}
-
-export function requireNonNegativeInteger(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): number | null {
-  const v = value[key];
-  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
-    push(out, `${path}.${key}`, 'expected a non-negative integer');
-    return null;
-  }
-  return v;
-}
-
-export function requireBoolean(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): boolean | null {
-  const v = value[key];
-  if (typeof v !== 'boolean') {
-    push(out, `${path}.${key}`, 'expected a boolean');
-    return null;
-  }
-  return v;
-}
-
-type AllowedValues = ReadonlySet<string> | readonly string[];
-function permits(allowed: AllowedValues, value: unknown): value is string {
-  return (
-    typeof value === 'string' && ('has' in allowed ? allowed.has(value) : allowed.includes(value))
-  );
-}
-
-type FieldValidator = (value: unknown, path: string, out: SkillDefinitionValidationIssue[]) => void;
-
-/** 一条记录只绑定一次错误路径，避免字段改名后仍把错误报到旧字段。 */
-export class DefinitionFields {
-  readonly #record: Record<string, unknown>;
-  readonly #path: string;
-  readonly #out: SkillDefinitionValidationIssue[];
-
-  constructor(
-    record: Record<string, unknown>,
-    path: string,
-    out: SkillDefinitionValidationIssue[],
-  ) {
-    this.#record = record;
-    this.#path = path;
-    this.#out = out;
-  }
-
-  check(key: string, validate: FieldValidator): void {
-    validate(this.#record[key], `${this.#path}.${key}`, this.#out);
-  }
-
-  optional(key: string, validate: FieldValidator): void {
-    if (this.#record[key] !== undefined) this.check(key, validate);
-  }
-
-  string(key: string): string | null {
-    return requireString(this.#record, key, this.#path, this.#out);
-  }
-
-  boolean(key: string): boolean | null {
-    return requireBoolean(this.#record, key, this.#path, this.#out);
-  }
-
-  optionalBooleans(...keys: string[]): void {
-    for (const key of keys) if (this.#record[key] !== undefined) this.boolean(key);
-  }
-
-  oneOf(key: string, allowed: AllowedValues): string | null {
-    return requireEnum(this.#record, key, allowed, this.#path, this.#out);
-  }
-
-  listOf(key: string, allowed: AllowedValues, length: 'any' | 'nonEmpty' = 'nonEmpty'): void {
-    const values = this.#record[key];
-    const path = `${this.#path}.${key}`;
-    if (!Array.isArray(values) || (length === 'nonEmpty' && values.length === 0)) {
-      push(
-        this.#out,
-        path,
-        length === 'nonEmpty' ? 'expected a non-empty array' : 'expected an array',
-      );
-      return;
-    }
-    values.forEach((value, index) => {
-      if (!permits(allowed, value))
-        push(this.#out, `${path}[${index}]`, `expected one of ${[...allowed].join(', ')}`);
-    });
-  }
-}
-
-export function requireEnum(
-  value: Record<string, unknown>,
-  key: string,
-  allowed: AllowedValues,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): string | null {
-  const v = value[key];
-  if (!permits(allowed, v)) {
-    push(out, `${path}.${key}`, `expected one of ${[...allowed].join(', ')}`);
-    return null;
-  }
-  return v;
-}
 
 /**
  * LevelValues：接受 finite number 或非空 finite number 数组。
  * 数组元素逐项校验；空数组、非数值、无穷均报错。
  */
-export function validateLevelValues(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
+export function validateLevelValues(value: unknown, path: string, out: ValidationIssue[]): void {
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) push(out, path, 'expected a finite number');
     return;
@@ -223,11 +68,26 @@ export function validateLevelValues(
   });
 }
 
-/** ActionValueOperand：blackboard（key）、constant（value）或 parameter（形参名）。 */
+/** Buff 和连携条件的初始黑板只允许字面值，不接受等级数组。 */
+export function validateLiteralBlackboard(
+  value: unknown,
+  path: string,
+  out: ValidationIssue[],
+  requireKey = false,
+): void {
+  const record = asRecord(value, path, out);
+  if (!record) return;
+  for (const [key, item] of Object.entries(record)) {
+    if (requireKey && !key) push(out, `${path}.""`, 'expected a non-empty blackboard key');
+    if (item !== null && typeof item !== 'string' && !Number.isFinite(item))
+      push(out, `${path}.${JSON.stringify(key)}`, 'expected a finite number, string, or null');
+  }
+}
+
 export function validateActionValueOperand(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
 ): void {
   const record = asRecord(value, path, out);
   if (record === null) return;
@@ -250,7 +110,7 @@ export function validateActionValueOperand(
 export function validateActionStringOperand(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
 ): void {
   if (typeof value === 'string') {
     if (value.length === 0) push(out, path, 'expected a non-empty string');
@@ -272,7 +132,7 @@ export function validateActionStringOperand(
 export function validateLevelValuesOrActionValueOperand(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
 ): void {
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
     validateActionValueOperand(value, path, out);
@@ -281,34 +141,29 @@ export function validateLevelValuesOrActionValueOperand(
   }
 }
 
-/** 创建能力实体与安装 Buff 都能写数值、字符串。只有 Buff 的数值还可随技能等级变化。 */
-export function validateBlackboardAssignments(
-  record: Record<string, unknown>,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-  validateNumber: typeof validateActionValueOperand,
-): void {
-  if (record.blackboardAssignments !== undefined) {
-    const base = `${path}.blackboardAssignments`;
-    const values = asRecord(record.blackboardAssignments, base, out);
-    if (values)
-      for (const [key, value] of Object.entries(values)) {
-        if (!key) push(out, base, 'contains an empty key');
-        validateNumber(value, `${base}.${key}`, out);
-      }
-  }
-  if (record.stringBlackboardAssignments !== undefined)
-    validateStringAssignments(
-      record.stringBlackboardAssignments,
-      `${path}.stringBlackboardAssignments`,
-      out,
-    );
+export const validateValueAssignments = dictionaryOf(validateActionValueOperand);
+
+/** 等级表可以共用一个常量。声明等级数的模板按槽位数量校验数组。 */
+export function levelBlackboard(count: number | null, keys: 'any' | 'nonEmpty' = 'nonEmpty') {
+  return dictionaryOf((values, path, out) => {
+    validateLevelValues(values, path, out);
+    if (count !== null && Array.isArray(values) && values.length !== count)
+      push(out, path, `expected ${count} level values`);
+  }, keys);
+}
+
+// 创建能力实体和安装 Buff 都能写数值、字符串。只有 Buff 的数值还能随技能等级变化。
+export function blackboardAssignmentFields(validateNumber: FieldValidator) {
+  return {
+    blackboardAssignments: optional(dictionaryOf(validateNumber)),
+    stringBlackboardAssignments: optional(validateStringAssignments),
+  };
 }
 
 export function validateStringAssignments(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
 ): void {
   const values = asRecord(value, path, out);
   if (values)
@@ -319,65 +174,11 @@ export function validateStringAssignments(
     }
 }
 
-/** 非空字符串数组。 */
-export function validateNonEmptyStringArray(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
-  if (!Array.isArray(value) || value.length === 0) {
-    push(out, path, 'expected a non-empty array');
-    return;
-  }
-  value.forEach((entry, index) => {
-    if (typeof entry !== 'string' || entry.length === 0) {
-      push(out, `${path}[${index}]`, 'expected a non-empty string');
-    }
-  });
-}
+export const validateStringArray = arrayOf(stringValue);
+export const validateNonEmptyStringArray = arrayOf(stringValue, 'nonEmpty');
+export const validateDamageTags = arrayOf(oneOf(DAMAGE_TAGS_SET, 'unknown damage tag'));
 
-/** 非空且只包含已定义伤害标签的数组。 */
-export function validateDamageTags(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-  requireNonEmpty = true,
-): void {
-  if (!Array.isArray(value) || (requireNonEmpty && value.length === 0)) {
-    push(out, path, requireNonEmpty ? 'expected a non-empty array' : 'expected an array');
-    return;
-  }
-  value.forEach((entry, index) => {
-    if (typeof entry !== 'string' || !DAMAGE_TAGS_SET.has(entry)) {
-      push(out, `${path}[${index}]`, 'unknown damage tag');
-    }
-  });
-}
-
-/** 元素或元素数组。 */
-export function validateElements(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
-  if (Array.isArray(value)) {
-    value.forEach((element, index) => {
-      if (typeof element !== 'string' || !DAMAGE_ELEMENTS_SET.has(element)) {
-        push(out, `${path}[${index}]`, 'unknown damage element');
-      }
-    });
-    return;
-  }
-  if (typeof value !== 'string' || !DAMAGE_ELEMENTS_SET.has(value)) {
-    push(out, path, 'unknown damage element');
-  }
-}
-
-export function validateGameplayTag(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
+export function validateGameplayTag(value: unknown, path: string, out: ValidationIssue[]): void {
   try {
     assertGameplayTag(value);
   } catch {
@@ -388,27 +189,21 @@ export function validateGameplayTag(
 export function validateGameplayTags(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
   allowEmpty = false,
 ): void {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) {
-    push(out, path, allowEmpty ? 'expected an array' : 'expected a non-empty array');
-    return;
-  }
-  value.forEach((tag, index) => validateGameplayTag(tag, path + '[' + index + ']', out));
+  arrayOf(validateGameplayTag, allowEmpty ? 'any' : 'nonEmpty')(value, path, out);
 }
 
 export const BUFF_APPLICATION_SOURCES_SET = new Set<string>(BUFF_APPLICATION_SOURCES);
-export function requireInteger(
-  value: Record<string, unknown>,
-  key: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): number | null {
-  const v = value[key];
-  if (typeof v !== 'number' || !Number.isInteger(v)) {
-    push(out, `${path}.${key}`, 'expected an integer');
-    return null;
-  }
-  return v;
-}
+
+/** 干员技能和能力实体子技能使用相同的施放分类与资源费用。 */
+export const skillTypeFields = {
+  nativeSkillType: oneOf(NATIVE_SKILL_TYPES_SET),
+  skillTags: optional(validateGameplayTags),
+  normalSkillSubType: optional(oneOf(NORMAL_SKILL_SUB_TYPES_SET)),
+};
+export const skillCostFields = {
+  resource: oneOf(COMBAT_RESOURCES_SET),
+  value: validateLevelValues,
+};

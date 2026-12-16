@@ -2,13 +2,12 @@
  * 从已经完成养成补丁的技能程序和同一构筑面板解析干员资源规则。
  * 该阶段消除应用层手工复制终结技能量上限与回能效率的需要；共享规则仍由游戏规则装配层显式提供。
  */
-import type { CombatOperatorProgram } from '../combat/runtime/combatRuntimeAssembly';
+import type { CombatOperatorProgram } from '../combat/runtime/combatRuntimeProgram';
 import type { ResolvedOperatorResourceRules } from './compileScenarioResources';
-import type { ResolvedOperatorPanel } from './resolveOperatorPanel';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import type { OperatorInstanceDocument } from '../project/schema';
 import { compileSkillCosts } from './compileSkill';
-import { multiplySkillCost, resolveActiveOperatorUpgrades } from './compileOperatorUpgrades';
+import { applyOperatorCostPatches, resolveActiveOperatorUpgrades } from './compileOperatorUpgrades';
 
 function resolveMaxUltimateEnergy(operator: {
   readonly operatorId: string;
@@ -34,10 +33,8 @@ export function resolveOperatorMaxUltimateEnergy(
   operator: OperatorDefinition,
   build: OperatorInstanceDocument,
 ): number | undefined {
-  let skills = operator.skills.map(skill => ({
+  const skills = operator.skills.map(skill => ({
     skillId: skill.key,
-    executionSkillId: operator.routedReplacementSkills?.find(route => route.skillId === skill.key)
-      ?.executionSkillKey,
     skillType: skill.skillType,
     costs: compileSkillCosts(
       skill,
@@ -52,34 +49,27 @@ export function resolveOperatorMaxUltimateEnergy(
     )
   )
     return undefined;
-  for (const upgrade of resolveActiveOperatorUpgrades(build, operator)) {
-    for (const [index, modifier] of (upgrade.definition.modifiers ?? []).entries()) {
-      if (modifier.kind !== 'multiplySkillCost') continue;
-      skills = [
-        ...multiplySkillCost(
-          skills,
-          modifier,
-          `${upgrade.source} '${upgrade.index}'.modifiers[${index}]`,
-        ),
-      ];
-    }
-  }
-  return resolveMaxUltimateEnergy({ operatorId: operator.slug, skills });
+  return resolveMaxUltimateEnergy({
+    operatorId: operator.slug,
+    skills: applyOperatorCostPatches(skills, resolveActiveOperatorUpgrades(build, operator)),
+  });
 }
 
 /** 新场景从无恢复限制的资源状态开始。 */
 export function resolveScenarioOperatorResourceRules(
   operators: readonly CombatOperatorProgram[],
-  panels: readonly ResolvedOperatorPanel[],
 ): ReadonlyMap<string, ResolvedOperatorResourceRules> {
-  const panelsByOperator = new Map(panels.map(panel => [panel.operatorId, panel]));
   const rules = new Map<string, ResolvedOperatorResourceRules>();
   for (const operator of operators) {
-    const panel = panelsByOperator.get(operator.operatorId);
-    if (panel === undefined) {
+    const { panel, operatorId } = operator;
+    if (panel?.operatorId !== operatorId) {
       throw new Error(`operator '${operator.operatorId}' has no resolved panel for resource rules`);
     }
-    const maxUltimateEnergy = resolveMaxUltimateEnergy(operator);
+    // 终结技能量上限来自养成后的完整定义，独立于是否放置技能块。
+    const maxUltimateEnergy = resolveMaxUltimateEnergy({
+      operatorId,
+      skills: operator.definitionSkillPrograms ?? operator.skills,
+    });
     rules.set(operator.operatorId, {
       ...(maxUltimateEnergy === undefined ? {} : { maxUltimateEnergy }),
       ultimateEnergyGainMultiplier: panel.ultimateEnergyGainEfficiency,

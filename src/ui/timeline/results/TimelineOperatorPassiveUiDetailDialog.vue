@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { resolveImage } from '../../imageResources';
 import type { CombatObjectIconResolver } from './combatObjectIcons';
-import type { CombatObjectOwnName } from './combatObjectNames';
+import type { CombatObjectView } from './combatObjectView';
 /** 展示时间轴上某一段干员专属战斗界面状态；数据直接来自已经完成的模拟投影。 */
 import { EaDialog } from '@/design-system';
 import { computed } from 'vue';
+import { formatFrameSeconds } from '../timeFormatting';
 import { useI18n } from 'vue-i18n';
-import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import type { PositionedOperatorPassiveUiTimelineSegment } from '../../../core/projection/operatorPassiveUiTimelineViz';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import CombatObjectOriginGraph from './CombatObjectOriginGraph.vue';
@@ -14,43 +14,34 @@ import OperatorPassiveUiWidget from './OperatorPassiveUiWidget.vue';
 import { numericPassiveUiText } from '../../operators/passive-ui/state';
 
 const props = defineProps<{
-  visible: boolean;
-  segment: PositionedOperatorPassiveUiTimelineSegment | null;
+  segment: PositionedOperatorPassiveUiTimelineSegment;
   title: string;
-  fps: number;
-  origins: CombatObjectOrigins;
-  operatorLabel?: (operatorId: string) => string;
-  objectName?: CombatObjectOwnName;
-  objectIcon?: CombatObjectIconResolver;
-  actionPresentation?: (
-    ownerId: string,
-    actionId: string,
-  ) => { name: string; kind: string } | undefined;
+  objects: CombatObjectView;
 }>();
 
 const emit = defineEmits<{
-  'update:visible': [visible: boolean];
+  close: [];
 }>();
 
 const { t, te } = useI18n({ useScope: 'global' });
 const durationFrames = computed(() =>
-  props.segment === null ? 0 : Math.max(0, props.segment.endFrame - props.segment.startFrame),
+  Math.max(0, props.segment.endFrame - props.segment.startFrame),
 );
 
 const numericValueLabel = computed(() => {
-  if (props.segment?.kind !== 'numeric') return '';
+  if (props.segment.kind !== 'numeric') return '';
   return t(`timeline.passiveUi.values.${props.segment.appearance}`);
 });
 
 const description = computed(() => {
-  if (props.segment === null || props.segment.kind === 'abilityEntityCount') return '';
+  if (props.segment.kind === 'abilityEntityCount') return '';
   const key = `timeline.passiveUi.descriptions.${props.segment.appearance}`;
   return te(key) ? t(key) : '';
 });
 const sourceSequence = computed(() => {
   let sequence = 0;
-  for (const entry of props.origins.receipts()) {
-    if (entry.frame > (props.segment?.startFrame ?? 0)) break;
+  for (const entry of props.objects.origins.receipts()) {
+    if (entry.frame > props.segment.startFrame) break;
     sequence = entry.sequence;
   }
   return sequence;
@@ -59,129 +50,119 @@ const entityIcon: CombatObjectIconResolver = (node, sequence) => {
   const segment = props.segment;
   const ref = node.ref;
   if (
-    segment?.kind === 'abilityEntityCount' &&
+    segment.kind === 'abilityEntityCount' &&
     ref.kind === 'abilityEntity' &&
     segment.entities.some(entity => entity.instanceId === ref.instanceId)
   )
     return segment.icon;
-  return props.objectIcon?.(node, sequence);
+  return props.objects.objectIcon?.(node, sequence);
 };
-
-function seconds(frames: number): string {
-  if (!Number.isFinite(props.fps) || props.fps <= 0) return '—';
-  return `${(frames / props.fps).toFixed(2).replace(/\.00$/, '')}s`;
-}
 </script>
 
 <template>
-  <InputRegionBoundary label="TimelineOperatorPassiveUiDetailDialog" :active="visible" modal>
+  <InputRegionBoundary label="TimelineOperatorPassiveUiDetailDialog" active modal>
     <EaDialog
       scroll-mode="body"
-      :model-value="visible"
+      model-value
       :title="t('timeline.passiveUi.detailTitle')"
       width="440px"
       class="timeline-passive-ui-detail-dialog"
       :close-on-click-modal="true"
-      @update:model-value="emit('update:visible', $event)"
+      @update:model-value="!$event && emit('close')"
     >
-      <template v-if="segment !== null">
-        <header class="passive-detail__header">
-          <span class="passive-detail__preview">
-            <img
-              v-if="segment.kind === 'abilityEntityCount'"
-              :src="resolveImage(segment.icon)"
-              alt=""
-              width="44"
-              height="44"
-            />
-            <OperatorPassiveUiWidget
-              v-else
-              :appearance="segment.appearance"
-              :active="segment.kind === 'numeric' && segment.active"
-              :mode="segment.kind === 'buffProgress' ? segment.mode : undefined"
-              :value="
-                segment.kind === 'buffCounters'
-                  ? segment.battleArrows
-                  : segment.kind === 'numeric'
-                    ? segment.value
-                    : undefined
-              "
-              :maximum="
-                segment.kind === 'buffCounters'
-                  ? segment.maximumArrows
-                  : segment.kind === 'numeric'
-                    ? segment.maximum
-                    : undefined
-              "
-              :points="
-                segment.kind === 'buffCounters' || segment.kind === 'numeric'
-                  ? segment.points
+      <header class="passive-detail__header">
+        <span class="passive-detail__preview">
+          <img
+            v-if="segment.kind === 'abilityEntityCount'"
+            :src="resolveImage(segment.icon)"
+            alt=""
+            width="44"
+            height="44"
+          />
+          <OperatorPassiveUiWidget
+            v-else
+            :appearance="segment.appearance"
+            :active="segment.kind === 'numeric' && segment.active"
+            :mode="segment.kind === 'buffProgress' ? segment.mode : undefined"
+            :value="
+              segment.kind === 'buffCounters'
+                ? segment.battleArrows
+                : segment.kind === 'numeric'
+                  ? segment.value
                   : undefined
-              "
-              :height="44"
-              :max-width="96"
-            />
-          </span>
-          <strong>{{ title }}</strong>
-        </header>
+            "
+            :maximum="
+              segment.kind === 'buffCounters'
+                ? segment.maximumArrows
+                : segment.kind === 'numeric'
+                  ? segment.maximum
+                  : undefined
+            "
+            :points="
+              segment.kind === 'buffCounters' || segment.kind === 'numeric'
+                ? segment.points
+                : undefined
+            "
+            :height="44"
+            :max-width="96"
+          />
+        </span>
+        <strong>{{ title }}</strong>
+      </header>
 
-        <p v-if="description" class="passive-detail__description">{{ description }}</p>
+      <p v-if="description" class="passive-detail__description">{{ description }}</p>
 
-        <dl class="passive-detail__facts">
-          <template v-if="segment.kind === 'abilityEntityCount'">
-            <dt>{{ t(segment.nameKey) }}</dt>
-            <dd>× {{ segment.entities.length }}</dd>
-          </template>
-          <template v-else-if="segment.kind === 'numeric' && segment.appearance === 'kayWeapons'">
-            <dt>{{ numericValueLabel }}</dt>
-            <dd>{{ segment.value }} / {{ segment.maximum }}</dd>
-            <dt>{{ t('timeline.passiveUi.kayTalent') }}</dt>
-            <dd>{{ segment.points ?? 0 }} / 3</dd>
-          </template>
-          <template v-else-if="segment.kind === 'numeric'">
-            <dt>{{ numericValueLabel }}</dt>
-            <dd>{{ numericPassiveUiText(segment, t) }}</dd>
-          </template>
-          <template v-else-if="segment.kind === 'buffProgress'">
-            <dt>{{ t('timeline.passiveUi.mode') }}</dt>
-            <dd>{{ t(`timeline.passiveUi.modes.${segment.mode}`) }}</dd>
-          </template>
-          <template v-else>
-            <dt>{{ t('timeline.passiveUi.battleArrows') }}</dt>
-            <dd>{{ segment.battleArrows }} / {{ segment.maximumArrows }}</dd>
-            <dt>{{ t('timeline.passiveUi.points') }}</dt>
-            <dd>{{ segment.points }} / {{ segment.maximumPoints }}</dd>
-          </template>
-          <dt>{{ t('timeline.buffDetail.start') }}</dt>
-          <dd>
-            {{ seconds(segment.startFrame) }} ·
-            {{ t('timeline.buffDetail.frames', { value: segment.startFrame }) }}
-          </dd>
-          <dt>{{ t('timeline.buffDetail.end') }}</dt>
-          <dd>
-            {{ seconds(segment.endFrame) }} ·
-            {{ t('timeline.buffDetail.frames', { value: segment.endFrame }) }}
-          </dd>
-          <dt>{{ t('timeline.buffDetail.duration') }}</dt>
-          <dd>
-            {{ seconds(durationFrames) }} ·
-            {{ t('timeline.buffDetail.frames', { value: durationFrames }) }}
-          </dd>
-        </dl>
+      <dl class="passive-detail__facts">
         <template v-if="segment.kind === 'abilityEntityCount'">
-          <div v-for="entity in segment.entities" :key="entity.instanceId">
-            <span>{{ t(segment.nameKey) }} #{{ entity.instanceId }}</span>
-            <CombatObjectOriginGraph
-              :object-name="objectName"
-              :root="entity"
-              :sequence="sourceSequence"
-              :origins="origins"
-              :operator-label="operatorLabel"
-              :object-icon="entityIcon"
-              :action-presentation="actionPresentation"
-            />
-          </div>
+          <dt>{{ t(segment.nameKey) }}</dt>
+          <dd>× {{ segment.entities.length }}</dd>
         </template>
+        <template v-else-if="segment.kind === 'numeric' && segment.appearance === 'kayWeapons'">
+          <dt>{{ numericValueLabel }}</dt>
+          <dd>{{ segment.value }} / {{ segment.maximum }}</dd>
+          <dt>{{ t('timeline.passiveUi.kayTalent') }}</dt>
+          <dd>{{ segment.points ?? 0 }} / 3</dd>
+        </template>
+        <template v-else-if="segment.kind === 'numeric'">
+          <dt>{{ numericValueLabel }}</dt>
+          <dd>{{ numericPassiveUiText(segment, t) }}</dd>
+        </template>
+        <template v-else-if="segment.kind === 'buffProgress'">
+          <dt>{{ t('timeline.passiveUi.mode') }}</dt>
+          <dd>{{ t(`timeline.passiveUi.modes.${segment.mode}`) }}</dd>
+        </template>
+        <template v-else>
+          <dt>{{ t('timeline.passiveUi.battleArrows') }}</dt>
+          <dd>{{ segment.battleArrows }} / {{ segment.maximumArrows }}</dd>
+          <dt>{{ t('timeline.passiveUi.points') }}</dt>
+          <dd>{{ segment.points }} / {{ segment.maximumPoints }}</dd>
+        </template>
+        <dt>{{ t('timeline.buffDetail.start') }}</dt>
+        <dd>
+          {{ formatFrameSeconds(segment.startFrame) }} ·
+          {{ t('timeline.buffDetail.frames', { value: segment.startFrame }) }}
+        </dd>
+        <dt>{{ t('timeline.buffDetail.end') }}</dt>
+        <dd>
+          {{ formatFrameSeconds(segment.endFrame) }} ·
+          {{ t('timeline.buffDetail.frames', { value: segment.endFrame }) }}
+        </dd>
+        <dt>{{ t('timeline.buffDetail.duration') }}</dt>
+        <dd>
+          {{ formatFrameSeconds(durationFrames) }} ·
+          {{ t('timeline.buffDetail.frames', { value: durationFrames }) }}
+        </dd>
+      </dl>
+      <template v-if="segment.kind === 'abilityEntityCount'">
+        <div v-for="entity in segment.entities" :key="entity.instanceId">
+          <span>{{ t(segment.nameKey) }} #{{ entity.instanceId }}</span>
+          <CombatObjectOriginGraph
+            v-bind="objects"
+            :root="entity"
+            :sequence="sourceSequence"
+            :object-icon="entityIcon"
+          />
+        </div>
       </template>
     </EaDialog>
   </InputRegionBoundary>

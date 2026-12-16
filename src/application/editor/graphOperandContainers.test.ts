@@ -408,7 +408,7 @@ it.each(['resource', 'skill'] as const)(
           kind === 'resource'
             ? useResourceGraphEditor({
                 owner: () => state.value,
-                readonly: () => false,
+                editable: () => true,
                 view: () => view,
                 presentation: () => undefined,
                 identity: () => kind,
@@ -416,7 +416,7 @@ it.each(['resource', 'skill'] as const)(
                 change,
               })
             : useSkillGraphEditor({
-                definition: () => state.value,
+                owner: () => state.value,
                 editable: () => true,
                 busy: () => false,
                 view: () => view,
@@ -436,8 +436,13 @@ it.each(['resource', 'skill'] as const)(
     app.mount({});
     await nextTick();
     try {
-      const pending = kind === 'resource' ? host.pending : host.nodePending;
+      const pending = host.nodePending;
       pending.value = true;
+      host.inspector.value = { apply: () => false };
+      host.removeData('shared');
+      expect(history.current.actionGraph.main.dataNodes?.shared).toBeDefined();
+      expect(view.selection).toEqual({ kind: 'action', id: 'damage' });
+      expect(history.undo()).toBe(false);
       host.inspector.value = {
         apply: () => {
           change(owner =>

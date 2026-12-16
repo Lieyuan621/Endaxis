@@ -4,11 +4,13 @@
  * 元素附着和法术异常在原生 HUD 中由其可见 Buff 与 GPUIBuffNode 展示；
  * 附着的施加记录只标识触发时点，持续状态以 Buff 生命周期为准。
  */
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { requireData, requireNumber, requireString } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import { CombatObjectOrigins } from './combatObjectOrigins';
 import { hasHitOverride, isUnattributedDamageReceipt } from './hitEffectProjection';
 import {
   findBuffTimelineSegmentForDamage,
+  indexBuffSegments,
   projectBuffPresentation,
   type BuffTimelineSegment,
 } from './buffTimelineViz';
@@ -76,36 +78,6 @@ export interface EnemyEffectViz {
   readonly attachmentConversions?: readonly AttachmentConversion[];
 }
 
-/** 伤害回执只可能归属同一目标、Buff ID 与实例的窗口，避免逐次扫描全部状态段。 */
-function indexBuffSegments(segments: readonly BuffTimelineSegment[]) {
-  const byInstance = new Map<string, BuffTimelineSegment[]>();
-  for (const segment of segments) {
-    // 合并段的外层实例可能不是伤害来源，同一原始窗口在一段内只登记一次。
-    const add = (item: BuffTimelineSegment) => {
-      const key = `${item.targetId}\u0000${item.buffId}\u0000${item.instanceId}`;
-      const values = byInstance.get(key);
-      if (!values) byInstance.set(key, [segment]);
-      else if (values.at(-1) !== segment) values.push(segment);
-    };
-    add(segment);
-    if ('members' in segment && Array.isArray(segment.members)) segment.members.forEach(add);
-    if ('windows' in segment && Array.isArray(segment.windows)) segment.windows.forEach(add);
-  }
-  return byInstance;
-}
-
-function buffSegmentsForDamage(
-  byInstance: ReadonlyMap<string, readonly BuffTimelineSegment[]>,
-  entry: CombatReceiptEntry,
-): readonly BuffTimelineSegment[] {
-  const buffId = entry.data?.buffId;
-  const ownerId = entry.data?.buffOwnerId;
-  const instanceId = entry.data?.buffInstanceId;
-  if (typeof buffId !== 'string' || typeof ownerId !== 'string' || !Number.isInteger(instanceId))
-    return [];
-  return byInstance.get(`${ownerId}\u0000${buffId}\u0000${instanceId}`) ?? [];
-}
-
 /** 延迟命中仍归到产生它的实例中最后开始的状态段，不延长状态寿命。 */
 function lastWindow(
   segments: readonly BuffTimelineSegment[] | undefined,
@@ -127,7 +99,7 @@ function createDamageOwnerLookup(
   entries: readonly CombatReceiptEntry[],
   segments: readonly BuffTimelineSegment[],
   entityBuffs: ReadonlyMap<string, string>,
-  byInstance: ReadonlyMap<string, readonly BuffTimelineSegment[]>,
+  byInstance: ReturnType<typeof indexBuffSegments>,
   origins?: CombatObjectOrigins,
 ) {
   const entitySegments = new Map<number, BuffTimelineSegment[]>();
@@ -156,8 +128,7 @@ function createDamageOwnerLookup(
     } else if (!isBuffDamageReceipt(entry) || entry.targetId !== entry.data?.buffOwnerId) {
       return undefined;
     }
-    if (findBuffTimelineSegmentForDamage(entry, buffSegmentsForDamage(byInstance, entry)))
-      return undefined;
+    if (findBuffTimelineSegmentForDamage(entry, byInstance.forDamage(entry))) return undefined;
     let owner: BuffTimelineSegment | undefined;
     origins ??= new CombatObjectOrigins(entries);
     // 仅沿创建关系查找；增益提供者、触发事件和运行来源都不是展示父级。
@@ -168,7 +139,7 @@ function createDamageOwnerLookup(
         const buffId = node.fact?.data?.buffId;
         if (typeof buffId !== 'string') return false;
         const { ownerId, instanceId } = node.ref;
-        const candidates = byInstance.get(`${ownerId}\u0000${buffId}\u0000${instanceId}`);
+        const candidates = byInstance.get(ownerId, instanceId);
         owner = abilityDamage
           ? lastWindow(candidates, entry, buffId, instanceId)
           : findBuffTimelineSegmentForDamage(
@@ -221,37 +192,6 @@ export interface AttachmentConversion {
   readonly consumedInstanceId: number;
   readonly outputBuffId: string;
   readonly outputInstanceId: number;
-}
-
-function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
-  if (entry.data === undefined) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no data`);
-  }
-  return entry.data;
-}
-
-function requireNumber(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): number {
-  const value = data[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no finite ${key}`);
-  }
-  return value;
-}
-
-function requireString(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): string {
-  const value = data[key];
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no ${key}`);
-  }
-  return value;
 }
 
 /**
@@ -318,11 +258,7 @@ export function projectTimelineEffects(
     const enemyBuffDamage =
       isBuffDamageReceipt(entry) &&
       entry.targetId === entry.data?.buffOwnerId &&
-      !isSkillFollowupBuffDamageReceipt(
-        entry,
-        buffSegmentsForDamage(byInstance, entry),
-        damageDisplayOwners,
-      );
+      !isSkillFollowupBuffDamageReceipt(entry, byInstance.forDamage(entry), damageDisplayOwners);
     const standalone =
       enemyBuffDamage ||
       (entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string');
@@ -353,21 +289,20 @@ export function projectTimelineEffects(
         result.markers.push({
           frame: entry.frame,
           kind: 'attachmentTrigger',
-          element: requireString(entry, data, 'requestedElement'),
+          element: requireString(entry, 'requestedElement'),
         });
       }
       continue;
     }
     if (entry.event === 'ElementalAttachmentConverted') {
-      const data = requireData(entry);
       if (!entry.targetId) throw new Error(`receipt ${entry.sequence} has no conversion target`);
       result.attachmentConversions.push({
         frame: entry.frame,
         targetId: entry.targetId,
-        consumedBuffId: requireString(entry, data, 'consumedBuffId'),
-        consumedInstanceId: requireNumber(entry, data, 'consumedInstanceId'),
-        outputBuffId: requireString(entry, data, 'outputBuffId'),
-        outputInstanceId: requireNumber(entry, data, 'outputInstanceId'),
+        consumedBuffId: requireString(entry, 'consumedBuffId'),
+        consumedInstanceId: requireNumber(entry, 'consumedInstanceId'),
+        outputBuffId: requireString(entry, 'outputBuffId'),
+        outputInstanceId: requireNumber(entry, 'outputInstanceId'),
       });
       continue;
     }

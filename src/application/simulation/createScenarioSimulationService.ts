@@ -7,14 +7,20 @@
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
 
 import { skillSettings, skillSettingResources } from '../../data/combat/skillSettings';
-import { ScenarioSimulationService } from './scenarioSimulationService';
+import {
+  ScenarioSimulationService,
+  type ScenarioSimulationServiceOptions,
+} from './scenarioSimulationService';
 
 export function createScenarioSimulationService(
   repository: GameDataRepository,
-  reuseCheckpoint = false,
+  options: Pick<
+    ScenarioSimulationServiceOptions,
+    'reuseCheckpoint' | 'performanceNow' | 'criticalSamples' | 'probabilitySamples'
+  > = {},
 ): ScenarioSimulationService {
   return new ScenarioSimulationService({
-    reuseCheckpoint,
+    ...options,
     index: repository,
     spellInflictionSettings: skillSettings,
     resources: {

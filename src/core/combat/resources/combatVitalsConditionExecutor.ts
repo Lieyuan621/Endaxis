@@ -3,16 +3,14 @@ import {
   firstRuntimeEntityTarget,
   type RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
-import type { CombatTarget } from '../../../../packages/game-data-contract/src/primitives';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type { CombatVitals } from './combatVitals';
 import { compareCombatNumbers } from '../../math/combatNumbers';
 
 export interface CombatVitalsConditionDependencies {
   readonly usesDummyHealthChecks?: (target: RuntimeTargetRef) => boolean;
-  readonly resolveTarget: (target: CombatTarget, buffSourceId?: string) => CombatVitals | undefined;
-  readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>;
+  readonly queryTargets: QueryCombatTargets;
   readonly resolveVitals: (
     target: RuntimeTargetRef,
     property: 'currentHealth' | 'currentPoise',
@@ -24,16 +22,12 @@ export class CombatVitalsConditionExecutor {
   constructor(readonly dependencies: CombatVitalsConditionDependencies) {}
 
   evaluate(condition: ConditionFor<'vitals'>, context?: CombatOperationContext): boolean {
-    if (condition.kind === 'targetStaggered') {
-      return (
-        this.dependencies.resolveTarget(condition.target, context?.buffSourceId)
-          ?.hasPoiseBrokenTag ?? false
-      );
-    }
     if (!context) throw new Error(`${condition.kind} requires a combat operation context`);
-    const target = firstRuntimeEntityTarget(
-      this.dependencies.queryTargets(condition.target, context),
-    );
+    const query =
+      condition.kind === 'targetStaggered'
+        ? { kind: 'fixed' as const, target: condition.target }
+        : condition.target;
+    const target = firstRuntimeEntityTarget(this.dependencies.queryTargets(query, context));
     const vitals =
       target === undefined
         ? undefined
@@ -41,6 +35,7 @@ export class CombatVitalsConditionExecutor {
             target,
             condition.kind === 'healthCompare' ? 'currentHealth' : 'currentPoise',
           );
+    if (condition.kind === 'targetStaggered') return vitals?.hasPoiseBrokenTag ?? false;
     if (condition.kind === 'healthCompare') {
       const threshold = resolveActionValueOperand(condition.value, context.blackboard);
       const useDummyChecks =

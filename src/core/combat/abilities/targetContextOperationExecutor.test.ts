@@ -30,6 +30,17 @@ function vitals(health: number): CombatVitals {
   });
 }
 
+it('固定施法者保留敌人和能力实体的身份', () => {
+  const context = { blackboard: new ActionBlackboard() };
+  const caster = { kind: 'fixed', target: 'caster' } as const;
+  expect(resolveDirectActionTargets(caster, context, 'enemy:second')).toEqual([
+    { kind: 'enemy', enemyId: 'enemy:second' },
+  ]);
+  expect(resolveDirectActionTargets(caster, context, 'ability-entity:7')).toEqual([
+    { kind: 'abilityEntity', instanceId: 7 },
+  ]);
+});
+
 describe('TargetContextOperationExecutor', () => {
   it('InputTarget 保留技能输入集合，空集合不回退到旧首目标', () => {
     const executor = new TargetContextOperationExecutor('owner');
@@ -254,13 +265,12 @@ describe('TargetContextOperationExecutor', () => {
     container.addEntityTags(['Status/Marked']);
     const buffs = new BuffDefinitionOperationTarget(container, {
       get: () => undefined,
-      compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
     });
     const executor = new TargetContextOperationExecutor('caster', {
       mainTarget: () => undefined,
       ownerSpawned: () => [],
       hasMatchingBuff: (target, query) =>
-        target.kind === 'operator' ? !buffs.findMatching(query).next().done : false,
+        target.kind === 'operator' ? buffs.container.findFirstMatching(query) !== undefined : false,
     });
     const context = {
       blackboard: new ActionBlackboard(),

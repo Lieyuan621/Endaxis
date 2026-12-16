@@ -3,260 +3,109 @@ import { ElCollapse, ElCollapseItem } from 'element-plus';
 /** 旧版伤害分析面板的展示结构；所有数值只读取新版同一次正式模拟发布的回执汇总。 */
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import VChart from 'vue-echarts';
-import type { ComposeOption } from 'echarts/core';
-import type { PieSeriesOption } from 'echarts/charts';
-import type { LegendComponentOption, TooltipComponentOption } from 'echarts/components';
 import { EaDialog } from '../../../design-system/index';
-import { useAppearance } from '../../appearance/useAppearance';
-import { lightenColor } from '../../gameColors';
-import '../../../utils/echartsSetup';
+import DamageAnalysisChart from './DamageAnalysisChart.vue';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
-import type { TimelineDamageAnalysis, TimelineDamageAnalysisEntry } from './timelineDamageAnalysis';
+import type { TimelineDamageAnalysis } from './timelineDamageAnalysis';
 import { createTimelineDamageAnalysisNumberFormat } from './timelineDamageAnalysisNumberFormat';
 
-type ChartOption = ComposeOption<PieSeriesOption | TooltipComponentOption | LegendComponentOption>;
-
 const props = defineProps<{
-  visible: boolean;
   analysis: TimelineDamageAnalysis;
-  locale: string;
   randomMode: 'expected' | 'sampled';
   globalRandomSeed: number;
-  labels: {
-    title: string;
-    warning: string;
-    noData: string;
-    damageByOperator: string;
-    contributionByOperator: string;
-    damageByElement: string;
-    totalDamage: string;
-    expectedTotalDamage: string;
-    sampledTotalDamage: string;
-    sampledModeDescription: (seed: string) => string;
-    rotationTime: string;
-    dps: string;
-    unattributedDamage: (value: string) => string;
-    damage: string;
-    faqTitle: string;
-    faq: readonly (readonly [question: string, answer: string])[];
-  };
 }>();
 
-defineEmits<{ 'update:visible': [visible: boolean] }>();
+defineEmits<{ close: [] }>();
 
-const { appearance } = useAppearance();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const hasData = computed(() => props.analysis.totalDamage > 0);
-const numberFormatter = computed(() => createTimelineDamageAnalysisNumberFormat(props.locale));
+const numberFormatter = computed(() => createTimelineDamageAnalysisNumberFormat(locale.value));
 
 function formatNumber(value: number): string {
   return numberFormatter.value.damage(value);
 }
-
-function chartTooltip(params: unknown): HTMLElement {
-  const first = Array.isArray(params) ? params[0] : params;
-  const item = first as { name?: unknown; value?: unknown; percent?: unknown } | undefined;
-  const label = typeof item?.name === 'string' ? item.name : '';
-  const value = typeof item?.value === 'number' ? item.value : 0;
-  const percent = typeof item?.percent === 'number' ? item.percent : 0;
-  const content = document.createElement('span');
-  content.textContent = numberFormatter.value.tooltip(label, value, percent);
-  return content;
-}
-
-function chartData(entries: readonly TimelineDamageAnalysisEntry[]) {
-  return entries.map(entry => ({
-    name: entry.label,
-    value: entry.value,
-    itemStyle: { color: entry.color ?? '#888888' },
-  }));
-}
-
-const chartPaint = computed(() => {
-  const light = appearance.value === 'light';
-  return {
-    tooltip: {
-      borderRadius: 0,
-      backgroundColor: light ? '#ffffff' : '#2a2a2a',
-      borderColor: light ? '#d8dbe0' : '#444444',
-      textStyle: { color: light ? '#1a1b1e' : '#f0f0f0', fontSize: 13 },
-    },
-    legendText: light ? '#3a3d44' : '#cccccc',
-    legendInactive: light ? '#9aa3b0' : '#565d66',
-    label: light ? '#3a3d44' : '#cccccc',
-    sliceBorder: light ? '#ffffff' : '#252528',
-  };
-});
-
-function pieOption(entries: readonly TimelineDamageAnalysisEntry[]): ChartOption {
-  const paint = chartPaint.value;
-  return {
-    backgroundColor: 'transparent',
-    tooltip: { trigger: 'item', formatter: chartTooltip, ...paint.tooltip },
-    legend: {
-      orient: 'vertical',
-      right: 10,
-      top: 'center',
-      inactiveColor: paint.legendInactive,
-      textStyle: { color: paint.legendText, fontSize: 12 },
-    },
-    series: [
-      {
-        type: 'pie',
-        radius: ['35%', '65%'],
-        center: ['40%', '50%'],
-        itemStyle: { borderColor: paint.sliceBorder, borderWidth: 2 },
-        label: { color: paint.label, formatter: '{b}\n{d}%', fontSize: 12 },
-        emphasis: {
-          itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.5)' },
-        },
-        data: chartData(entries),
-      },
-    ],
-  };
-}
-
-const operatorChartOption = computed(() => pieOption(props.analysis.byOperator));
-const hasNegativeContribution = computed(() =>
-  props.analysis.contributionParts.some(entry => entry.value < 0),
-);
-// 贡献来自发布结果的直接修正；尚未支持的乘区仍计入自身。
-const contributionChartOption = computed<ChartOption>(() => {
-  const paint = chartPaint.value;
-  const data = chartData(props.analysis.byContribution);
-  return {
-    backgroundColor: 'transparent',
-    tooltip: { trigger: 'item', formatter: chartTooltip, ...paint.tooltip },
-    series: [
-      {
-        type: 'pie',
-        radius: ['0%', '38%'],
-        center: ['50%', '50%'],
-        itemStyle: { borderColor: paint.sliceBorder, borderWidth: 2 },
-        label: { color: paint.label, formatter: '{d}%', fontSize: 11, position: 'inner' },
-        data,
-      },
-      {
-        type: 'pie',
-        radius: ['48%', '68%'],
-        center: ['50%', '50%'],
-        itemStyle: { borderColor: paint.sliceBorder, borderWidth: 1 },
-        label: { color: paint.label, formatter: '{b}\n{d}%', fontSize: 11 },
-        data: props.analysis.byContribution.flatMap(operator =>
-          props.analysis.contributionParts
-            .filter(part => part.key === operator.key && part.value !== 0)
-            .map(part => ({
-              name: `${part.label} · ${t(`objectOrigins.contributionParts.${part.kind}`)}`,
-              value: part.value,
-              itemStyle: {
-                color:
-                  part.kind === 'self'
-                    ? (part.color ?? '#888888')
-                    : lightenColor(part.color ?? '#888888', 0.45),
-              },
-            })),
-        ),
-      },
-    ],
-  };
-});
-const damageTypeChartOption = computed(() => pieOption(props.analysis.byDamageType));
 </script>
 
 <template>
-  <InputRegionBoundary label="DamageAnalysisDialog" :active="visible" modal>
+  <InputRegionBoundary label="DamageAnalysisDialog" active modal>
     <EaDialog
-      :model-value="visible"
+      model-value
       width="90vw"
       append-to-body
-      destroy-on-close
       class="damage-analysis-dialog custom-dialog"
-      @update:model-value="$emit('update:visible', $event)"
+      @update:model-value="!$event && $emit('close')"
     >
       <template #header>
-        <span class="analysis-title">{{ labels.title }}</span>
+        <span class="analysis-title">{{ t('timeline.analysis.dialogTitle') }}</span>
       </template>
 
       <div class="analysis-content">
         <slot name="status" />
         <div class="warning-banner">
-          <span class="warning-text">{{ labels.warning }}</span>
+          <span class="warning-text">{{ t('timeline.analysis.warning') }}</span>
         </div>
 
         <div v-if="randomMode === 'sampled'" class="analysis-mode">
-          {{ labels.sampledModeDescription(String(globalRandomSeed)) }}
+          {{ t('timeline.analysis.sampledModeDescription', { seed: String(globalRandomSeed) }) }}
         </div>
 
         <div v-if="!hasData" class="empty-state">
-          <p>{{ labels.noData }}</p>
+          <p>{{ t('timeline.analysis.noData') }}</p>
         </div>
 
         <template v-else>
           <div class="charts-row">
             <section class="chart-card">
-              <h3 class="chart-title">{{ labels.damageByOperator }}</h3>
-              <VChart :option="operatorChartOption" autoresize class="chart" />
+              <h3 class="chart-title">{{ t('timeline.analysis.damageByOperator') }}</h3>
+              <DamageAnalysisChart :analysis="analysis" series="byOperator" />
               <p v-if="analysis.unattributedDamage > 0" class="analysis-note">
-                {{ labels.unattributedDamage(formatNumber(analysis.unattributedDamage)) }}
+                {{
+                  t('timeline.analysis.unattributedDamage', {
+                    value: formatNumber(analysis.unattributedDamage),
+                  })
+                }}
               </p>
             </section>
             <section class="chart-card">
-              <h3 class="chart-title">{{ labels.contributionByOperator }}</h3>
-              <VChart
-                v-if="!hasNegativeContribution"
-                :option="contributionChartOption"
-                autoresize
-                class="chart"
-              />
-              <table v-else class="contribution-values">
-                <tbody>
-                  <tr
-                    v-for="entry in analysis.contributionParts"
-                    :key="`${entry.key}:${entry.kind}`"
-                  >
-                    <th>
-                      {{ entry.label }} · {{ t(`objectOrigins.contributionParts.${entry.kind}`) }}
-                    </th>
-                    <td>{{ formatNumber(entry.value) }}</td>
-                  </tr>
-                </tbody>
-              </table>
+              <h3 class="chart-title">{{ t('timeline.analysis.contributionByOperator') }}</h3>
+              <DamageAnalysisChart :analysis="analysis" series="byContribution" />
             </section>
             <section class="chart-card">
-              <h3 class="chart-title">{{ labels.damageByElement }}</h3>
-              <VChart :option="damageTypeChartOption" autoresize class="chart" />
+              <h3 class="chart-title">{{ t('timeline.analysis.damageByElement') }}</h3>
+              <DamageAnalysisChart :analysis="analysis" series="byDamageType" />
             </section>
           </div>
 
           <div class="summary-row">
             <div class="summary-item">
               <span class="summary-label">{{
-                randomMode === 'expected' ? labels.expectedTotalDamage : labels.sampledTotalDamage
+                randomMode === 'expected'
+                  ? t('timeline.analysis.expectedTotalDamage')
+                  : t('timeline.analysis.sampledTotalDamage')
               }}</span>
               <span class="summary-value">{{ formatNumber(analysis.totalDamage) }}</span>
             </div>
             <div class="summary-item">
-              <span class="summary-label">{{ labels.rotationTime }}</span>
+              <span class="summary-label">{{ t('timeline.analysis.rotationTime') }}</span>
               <span class="summary-value">{{ analysis.rotationSeconds.toFixed(2) }}s</span>
             </div>
             <div class="summary-item">
-              <span class="summary-label">{{ labels.dps }}</span>
+              <span class="summary-label">{{ t('timeline.analysis.dps') }}</span>
               <span class="summary-value">{{ formatNumber(analysis.dps) }}</span>
             </div>
           </div>
         </template>
 
         <section class="faq-section">
-          <h3 class="faq-title">{{ labels.faqTitle }}</h3>
+          <h3 class="faq-title">{{ t('timeline.analysis.faqTitle') }}</h3>
           <el-collapse class="faq-collapse">
             <el-collapse-item
-              v-for="([question, answer], index) in labels.faq"
-              :key="index"
-              :title="question"
+              v-for="(id, index) in [1, 2, 3, 4, 6]"
+              :key="id"
+              :title="t(`timeline.analysis.faq${id}Q`)"
               :name="String(index + 1)"
             >
-              <p class="faq-answer">{{ answer }}</p>
+              <p class="faq-answer">{{ t(`timeline.analysis.faq${id}A`) }}</p>
             </el-collapse-item>
           </el-collapse>
         </section>
@@ -338,33 +187,11 @@ const damageTypeChartOption = computed(() => pieOption(props.analysis.byDamageTy
   font-weight: 500;
 }
 
-.chart {
-  width: 100%;
-  height: 260px;
-}
-
 .analysis-note {
   margin: 0;
   color: var(--ea-fg-muted);
   font-size: 12px;
   line-height: 1.6;
-}
-
-.contribution-values {
-  width: 100%;
-  border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
-}
-
-.contribution-values th,
-.contribution-values td {
-  padding: 8px;
-  border-bottom: 1px solid var(--ea-border);
-  text-align: left;
-}
-
-.contribution-values td {
-  text-align: right;
 }
 
 .summary-row {

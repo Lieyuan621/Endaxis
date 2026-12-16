@@ -1,5 +1,5 @@
 import type { OperationStepData } from '../state/actionState';
-import { requireOperationState } from '../actions/operationStepData';
+import { releaseActionRegistration, requireOperationState } from '../actions/operationStepData';
 import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import type { CombatOperationContext } from '../skills/skillRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
@@ -26,12 +26,11 @@ export class TyphoeaArcheryOperationExecutor {
   ): boolean {
     if (!context) throw new Error('archery registration requires an action context');
     const state = requireOperationState(data, step.kind);
-    if (state.registrationIds.length > 0) return true;
+    if (state.registrationId !== null) return true;
     const targetCount = resolveActionValueOperand(step.parameters.targetCount, context.blackboard);
     if (!Number.isSafeInteger(targetCount) || targetCount < 0)
       throw new Error(`invalid archery target count ${targetCount}`);
-    const id = this.register({ ...step.parameters, targetCount }, context);
-    state.registrationIds.push(id);
+    state.registrationId = this.register({ ...step.parameters, targetCount }, context);
     return true;
   }
 
@@ -41,7 +40,6 @@ export class TyphoeaArcheryOperationExecutor {
     data?: OperationStepData,
   ): void {
     const state = requireOperationState(data, step.kind);
-    const ids = state.registrationIds.splice(0);
-    for (const id of ids) this.unregister(id);
+    releaseActionRegistration(state, this.unregister);
   }
 }

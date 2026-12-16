@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { spDisplayPoints } from './resourceCurveDisplay';
+import { resourceDisplayPoints } from './resourceCurveDisplay';
 
 describe('SP display points', () => {
   it('holds the initial value through prep and the known final value to the axis end', () => {
-    expect(spDisplayPoints([{ frame: 0, value: 300 }], -150, 600)).toEqual([
+    expect(resourceDisplayPoints([{ frame: 0, value: 300 }], -150, 600)).toEqual([
       { frame: -150, value: 300 },
       { frame: 0, value: 300 },
       { frame: 600, value: 300 },
@@ -15,7 +15,7 @@ describe('SP display points', () => {
       { frame: 30, value: 200 },
       { frame: 30, value: 230 },
     ];
-    expect(spDisplayPoints(input, -150, 600)).toEqual([
+    expect(resourceDisplayPoints(input, -150, 600)).toEqual([
       { frame: -150, value: 300 },
       input[0],
       { frame: 30, value: 300 },
@@ -31,7 +31,7 @@ describe('SP display points', () => {
       { frame: 61, value: 201, source: 'autoRecovery' as const },
       { frame: 62, value: 202, source: 'autoRecovery' as const },
     ];
-    expect(spDisplayPoints(input, 30, 90)).toEqual([
+    expect(resourceDisplayPoints(input, 30, 90)).toEqual([
       input[0],
       { frame: 60, value: 200 },
       input[1],
@@ -41,7 +41,7 @@ describe('SP display points', () => {
   });
   it('preserves actual preparation casts and same-frame ordering', () => {
     expect(
-      spDisplayPoints(
+      resourceDisplayPoints(
         [
           { frame: -150, value: 100 },
           { frame: -60, value: 0 },

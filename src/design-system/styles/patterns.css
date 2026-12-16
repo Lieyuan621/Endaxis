@@ -388,6 +388,14 @@ html[data-theme='light'] .ea-compact-number-popover--energy {
   padding-left: 52px !important;
 }
 
+.ea-detail-breakdown tr.is-main {
+  background: color-mix(in srgb, var(--ea-gold) 10%, transparent);
+}
+
+.ea-detail-breakdown tr.is-sub {
+  background: var(--ea-fill-soft);
+}
+
 .ea-detail-breakdown .expandable-row {
   cursor: pointer;
 }

@@ -1,3 +1,5 @@
+import type { AbilityEvent } from '../../../../packages/game-data-contract/src/abilityEvents';
+import type { BuffLifecycleOperationSource } from './buffOperationExecutor';
 import type { BuffFinishContext } from './combatBuffs';
 import type { EnemyPartTransferInfo } from '../state/foundationState';
 import type { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
@@ -27,9 +29,7 @@ import {
 import type {
   CompiledTimelineAction,
   ResolvedActionSequence,
-  ResolvedSkillBuffAbilityEventResponse,
-  ResolvedSkillBuffIgniteEventResponse,
-  ResolvedSkillBuffLifecycleSequences,
+  ResolvedSkillBuffDefinition,
 } from '../../compiler/combatProgram';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { singleTargetList, runtimeTargetFromEntityId } from '../../game-data/logicalAbilityEntity';
@@ -38,7 +38,7 @@ import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
 import type { ActionGraphExecution } from '../actions/actionGraphExecution';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import { createDamageModifierCondition } from '../damage/damageModifierSequenceRuntime';
-import type { AbilityEventRuntimeActionContext } from '../events/abilityEventActionContext';
+import type { RegisterAbilityResponse } from '../events/abilityEventResponseContext';
 import type { AbilityEventRegistration } from '../events/abilityEventDispatcher';
 import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
 import type { CombatAbilityEvent } from '../events/combatAbilityEvent';
@@ -49,7 +49,6 @@ import type {
 } from '../skills/skillRuntime';
 import type {
   AbilityEventSubscriptionReference,
-  AbilityResponseEventName,
   CombatSkillCastInfo,
 } from '../state/foundationState';
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
@@ -60,10 +59,6 @@ import type {
   CombatBuff,
   CombatBuffDefinition,
 } from './combatBuffs';
-
-export interface BuffAbilityEventRegistration extends AbilityEventRegistration {
-  readonly subscriptions?: readonly AbilityEventSubscriptionReference[];
-}
 
 /** 同一生命周期事件中的原生序列各自执行，返回值不影响其他序列。 */
 class BuffActionSequences {
@@ -105,23 +100,12 @@ class BuffActionSequences {
   }
 }
 
-/** 由 Buff 所有者环境提供的事件注册端口，避免生命周期层依赖具体伤害环境。 */
-export type RegisterBuffAbilityEventAction = (
-  event: AbilityResponseEventName,
-  priority: number,
-  handle: (
-    published: CombatAbilityEvent<AbilityResponseEventName>,
-    actionContext?: AbilityEventRuntimeActionContext,
-  ) => void,
-  subscriptions?: readonly AbilityEventSubscriptionReference[],
-) => BuffAbilityEventRegistration;
-
 /** 原生 RegisterEvent 回调阶段；不进入 SequenceAction 优先级队列。 */
 export type RegisterBuffAbilityEventCallback = (
-  event: AbilityResponseEventName,
-  handle: (published: CombatAbilityEvent<AbilityResponseEventName>) => void,
+  event: AbilityEvent,
+  handle: (published: CombatAbilityEvent) => void,
   subscriptions?: readonly AbilityEventSubscriptionReference[],
-) => BuffAbilityEventRegistration;
+) => AbilityEventRegistration;
 
 class BuffScheduledSequenceAction<Key extends string> implements BuffDuringEnableAction<Key> {
   readonly #actions: readonly CompiledTimelineAction[];
@@ -339,58 +323,79 @@ export type BindRestoredSkillAffixObjectReference = (
   release: () => void,
 ) => { dispose(): void };
 
-export interface BuffModifierConditions {
-  readonly damage?: readonly (ResolvedActionSequence | undefined)[];
-  readonly heal?: readonly (ResolvedActionSequence | undefined)[];
-  readonly poise?: readonly (ResolvedActionSequence | undefined)[];
+type BuffLifecycleProgram = Pick<
+  ResolvedSkillBuffDefinition,
+  | 'lifecycleSequences'
+  | 'abilityEventResponses'
+  | 'scheduledSequences'
+  | 'igniteEventResponses'
+  | 'skillSlotReplacements'
+  | 'damageModifiers'
+  | 'healModifiers'
+  | 'poiseModifiers'
+>;
+
+/** 由 Buff 的宿主提供。编译后的动作可复用，事件、目标和恢复登记只对当前战斗有效。 */
+export interface BuffLifecycleBindings {
+  readonly currentTarget?: RuntimeTargetRef;
+  readonly registerAbilityEventAction?: RegisterAbilityResponse;
+  readonly registerAbilityEventCallback?: RegisterBuffAbilityEventCallback;
+  readonly registerPostSkillCastRequest?: RegisterPostSkillCastRequest;
+  readonly resolveProjectileRuntimeDependencies?: (
+    definitionOwnerId: string,
+  ) => ProjectileRuntimeDependencies;
+  readonly bindRestoredSkillAffixObjectReference?: BindRestoredSkillAffixObjectReference;
+  readonly resolveCombatSemanticEvents?: () => CombatSemanticEventRuntime | undefined;
 }
 
-/** 元素异常的内置生命周期仍由语义动作驱动；条件图使用同一 Buff 动作宿主与恢复机制。 */
-export function attachBuffModifierSequences<Key extends string>(
-  definition: CombatBuffDefinition<Key>,
-  conditions: BuffModifierConditions,
-  resolveOperations: Parameters<typeof attachBuffLifecycleSequences<Key>>[2],
-): CombatBuffDefinition<Key> {
-  const { actions, ...base } = definition;
-  const bound = attachBuffLifecycleSequences(
-    base,
-    {},
-    resolveOperations,
-    undefined,
-    [],
-    undefined,
-    [],
-    [],
-    [],
-    conditions,
-  );
-  return { ...bound, actions };
+export type ResolveBuffOperations<Key extends string> = (
+  buff: CombatBuff<Key>,
+  actionSourceId: string,
+  skillCastInfo: CombatSkillCastInfo | null,
+) => CombatOperationExecutor;
+
+/** 点燃可以改变动作来源和施法身份，定义归属与宿主始终取自同一实例。 */
+export function bindBuffOperations<Key extends string>(
+  resolve: ((source: BuffLifecycleOperationSource) => CombatOperationExecutor) | undefined,
+): ResolveBuffOperations<Key> {
+  return (buff, sourceId, skillCastInfo) => {
+    if (!resolve)
+      throw new Error(`buff '${buff.definition.id}' lifecycle operation chain is not configured`);
+    return resolve({
+      ownerId: buff.owner.ownerId,
+      sourceId,
+      definitionOwnerId: buff.definitionOwnerId,
+      sourceActionId: buff.sourceActionId,
+      skillCastInfo,
+    });
+  };
 }
 
 /** 为一份已编译 Buff 定义安装同步生命周期序列。 */
 export function attachBuffLifecycleSequences<Key extends string>(
   definition: CombatBuffDefinition<Key>,
-  sequences: ResolvedSkillBuffLifecycleSequences,
-  resolveOperations: (
-    buff: CombatBuff<Key>,
-    actionSourceId: string,
-    skillCastInfo: CombatSkillCastInfo | null,
-  ) => CombatOperationExecutor,
-  currentTarget?: RuntimeTargetRef,
-  abilityEventResponses: readonly ResolvedSkillBuffAbilityEventResponse[] = [],
-  registerAbilityEventAction?: RegisterBuffAbilityEventAction,
-  scheduledSequences: readonly CompiledTimelineAction[] = [],
-  igniteEventResponses: readonly ResolvedSkillBuffIgniteEventResponse[] = [],
-  skillSlotReplacements: readonly SkillBuffSlotReplacement[] = [],
-  modifierConditions: BuffModifierConditions = {},
-  registerAbilityEventCallback?: RegisterBuffAbilityEventCallback,
-  registerPostSkillCastRequest?: RegisterPostSkillCastRequest,
-  resolveProjectileRuntimeDependencies?: (
-    definitionOwnerId: string,
-  ) => ProjectileRuntimeDependencies,
-  bindRestoredSkillAffixObjectReference?: BindRestoredSkillAffixObjectReference,
-  semanticEvents?: CombatSemanticEventRuntime,
+  {
+    lifecycleSequences: sequences = {},
+    abilityEventResponses = [],
+    scheduledSequences = [],
+    igniteEventResponses = [],
+    skillSlotReplacements = [],
+    damageModifiers,
+    healModifiers,
+    poiseModifiers,
+  }: BuffLifecycleProgram,
+  resolveOperations: ResolveBuffOperations<Key>,
+  {
+    currentTarget,
+    registerAbilityEventAction,
+    registerAbilityEventCallback,
+    registerPostSkillCastRequest,
+    resolveProjectileRuntimeDependencies,
+    bindRestoredSkillAffixObjectReference,
+    resolveCombatSemanticEvents,
+  }: BuffLifecycleBindings = {},
 ): CombatBuffDefinition<Key> {
+  const semanticEvents = resolveCombatSemanticEvents?.();
   if (definition.actions !== undefined) {
     throw new Error(
       `buff '${definition.id}' cannot mix legacy lifecycle actions with ordered lifecycle sequences`,
@@ -400,7 +405,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
   const runtimes = new WeakMap<CombatBuff<Key>, CombatActionSequenceRuntime>();
   // OnIgnite 的同步临时环境，不写入可恢复的 Buff 状态。
   const ignitePartTransfers = new WeakMap<CombatBuff<Key>, EnemyPartTransferInfo>();
-  const eventRegistrations = new WeakMap<CombatBuff<Key>, BuffAbilityEventRegistration[]>();
+  const eventRegistrations = new WeakMap<CombatBuff<Key>, AbilityEventRegistration[]>();
   const activeEnableSequences = new WeakMap<CombatBuff<Key>, BuffActionSequences>();
   const triggerSequences = new WeakMap<CombatBuff<Key>, BuffActionSequences>();
   interface SkillAffixBinding {
@@ -464,7 +469,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
       // Native SkillAffix._DecreaseRefCount ends with Other and an empty cast context.
       if (buff.finish('other', null)) registration.dispose();
     };
-    const handle = (published: CombatAbilityEvent<AbilityResponseEventName>) => {
+    const handle = (published: CombatAbilityEvent) => {
       if (state.disposed) return;
       if (published.event === 'abilityEntitySpawned' || published.event === 'projectileLaunched') {
         if (
@@ -682,7 +687,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
         end: (step, callback, data) => operationsFor(callback).end?.(step, callback, data),
       },
       context,
-      {},
+      { projectileOperations: operationsFor },
       semanticEvents,
       buff.definitionOwnerId,
       restoredHost?.sequenceHost,
@@ -831,7 +836,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
     if (eventRegistrations.has(buff)) {
       throw new Error(`buff '${definition.id}' ability event responses are already active`);
     }
-    const registrations: BuffAbilityEventRegistration[] = [];
+    const registrations: AbilityEventRegistration[] = [];
     const responseStates: BuffEventResponseState[] = [];
     try {
       // Each native SequenceAction owns its registration; equal priority does not merge programs.
@@ -1035,70 +1040,67 @@ export function attachBuffLifecycleSequences<Key extends string>(
           },
         }),
   };
-  const damageModifiers = definition.damageModifiers?.map((modifier, index) => {
-    const sequence = modifierConditions.damage?.[index];
-    return sequence === undefined
-      ? modifier
-      : {
-          ...modifier,
-          createCondition: (buff: CombatBuff<Key>, state?: ActionSequenceState) =>
-            createDamageModifierCondition(
-              sequence,
-              runtimeFor(buff),
-              {
-                readBuffNumber: key => buff.blackboard.getNumber(key),
-                getBuffAffixSkillCastId: () => buff.affixSkillCastId,
-                resolveInputTarget: runtimeTargetFromEntityId,
-              },
-              state,
-            ),
-        };
-  });
-  const healModifiers = definition.healModifiers?.map((modifier, index) => {
-    const sequence = modifierConditions.heal?.[index];
-    return sequence === undefined
-      ? modifier
-      : {
-          ...modifier,
-          createCondition: (buff: CombatBuff<Key>, state?: ActionSequenceState) =>
-            createModifierConditionRuntime<HealModifierConditionInput>(
-              sequence,
-              runtimeFor(buff),
-              input => ({
-                context: { kind: 'heal', input },
-                target: runtimeTargetFromEntityId(
-                  input.side === 'healer' ? input.receiverId : input.healerId,
-                ),
-              }),
-              state,
-            ),
-        };
-  });
-  const poiseModifiers = definition.poiseModifiers?.map((modifier, index) => {
-    const sequence = modifierConditions.poise?.[index];
-    return sequence === undefined
-      ? modifier
-      : {
-          ...modifier,
-          createCondition: (buff: CombatBuff<Key>, state?: ActionSequenceState) =>
-            createModifierConditionRuntime<PoiseModifierConditionInput>(
-              sequence,
-              runtimeFor(buff),
-              input => ({
-                context: { kind: 'poise', input },
-                target: runtimeTargetFromEntityId(
-                  input.side === 'attacker' ? input.defenderId : input.attackerId,
-                ),
-              }),
-              state,
-            ),
-        };
-  });
+  function bindConditions<T extends { readonly condition?: ResolvedActionSequence }, C>(
+    modifiers: readonly T[] | undefined,
+    create: (
+      sequence: ResolvedActionSequence,
+      buff: CombatBuff<Key>,
+      state?: ActionSequenceState,
+    ) => C,
+  ) {
+    return modifiers?.map(({ condition, ...fields }) =>
+      condition === undefined
+        ? fields
+        : {
+            ...fields,
+            createCondition: (buff: CombatBuff<Key>, state?: ActionSequenceState) =>
+              create(condition, buff, state),
+          },
+    );
+  }
   return {
     ...definition,
-    ...(damageModifiers === undefined ? {} : { damageModifiers }),
-    ...(healModifiers === undefined ? {} : { healModifiers }),
-    ...(poiseModifiers === undefined ? {} : { poiseModifiers }),
+    damageModifiers:
+      bindConditions(damageModifiers, (sequence, buff, state) =>
+        createDamageModifierCondition(
+          sequence,
+          runtimeFor(buff),
+          {
+            readBuffNumber: key => buff.blackboard.getNumber(key),
+            getBuffAffixSkillCastId: () => buff.affixSkillCastId,
+            resolveInputTarget: runtimeTargetFromEntityId,
+          },
+          state,
+        ),
+      ) ?? definition.damageModifiers,
+    healModifiers:
+      bindConditions(healModifiers, (sequence, buff, state) =>
+        createModifierConditionRuntime<HealModifierConditionInput>(
+          sequence,
+          runtimeFor(buff),
+          input => ({
+            context: { kind: 'heal', input },
+            target: runtimeTargetFromEntityId(
+              input.side === 'healer' ? input.receiverId : input.healerId,
+            ),
+          }),
+          state,
+        ),
+      ) ?? definition.healModifiers,
+    poiseModifiers:
+      bindConditions(poiseModifiers, (sequence, buff, state) =>
+        createModifierConditionRuntime<PoiseModifierConditionInput>(
+          sequence,
+          runtimeFor(buff),
+          input => ({
+            context: { kind: 'poise', input },
+            target: runtimeTargetFromEntityId(
+              input.side === 'attacker' ? input.defenderId : input.attackerId,
+            ),
+          }),
+          state,
+        ),
+      ) ?? definition.poiseModifiers,
     actions,
     bindRestoredActions,
     bindRestoredRelations,

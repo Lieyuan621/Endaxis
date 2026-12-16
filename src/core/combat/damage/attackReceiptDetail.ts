@@ -1,6 +1,6 @@
 import type { HealthDamageReceiptDetail } from './healthDamage';
 import { DAMAGE_SCALE_ZONES, type DamageScaleAccumulator } from './damageScale';
-import type { OperatorAttribute } from '../../game-data/operatorDefinition';
+import { OPERATOR_ATTRIBUTES } from '../../game-data/operatorDefinition';
 import type { ResolvedOperatorPanel } from '../../compiler/resolveOperatorPanel';
 import type { CombatAttributeSet } from '../attributes/combatAttributes';
 import {
@@ -20,9 +20,7 @@ export function attackReceiptAttributes(
 ): readonly string[] {
   const result = ['Atk'];
   if (detail === undefined) return result;
-  for (const attribute of Object.keys(
-    ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE,
-  ) as OperatorAttribute[]) {
+  for (const attribute of OPERATOR_ATTRIBUTES) {
     if (detail.coefficients[attribute] !== 0) result.push(attribute);
     if (Math.floor(detail.attributes[attribute]) !== 0)
       result.push(ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[attribute]);

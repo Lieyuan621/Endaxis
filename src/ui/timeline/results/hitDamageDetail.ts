@@ -1,3 +1,4 @@
+import type { CombatObjectView } from './combatObjectView';
 import { roundHitDamage } from './hitDamageDisplay';
 import {
   ATTRIBUTE_MODIFIER_SLOTS,
@@ -14,21 +15,14 @@ import {
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import type { ActionValueCalculation } from '../../../core/combat/state/foundationState';
 import type { OperatorPanelContributionReceipt } from '../../../core/compiler/resolveOperatorPanel';
-import type { OperatorAttribute } from '../../../core/game-data/operatorDefinition';
+import { hitAttackBreakdown, type AttackBreakdown } from '../../../core/projection/attackBreakdown';
 import type { HitDetailLabels } from './hitDetailLabels';
 
 export interface HitDamageSources {
   randomMode: 'expected' | 'sampled';
   sourceDescription?: (entry: CombatReceiptEntry) => string | undefined;
-  sourceLabel?: string;
-  targetLabel?: string;
-  damageZoneLabel?: (zone: DamageScaleZone) => string;
   buffLabel?: (item: AppliedDamageModifier) => string;
-  operatorLabel?: (operatorId: string) => string;
-  actionPresentation?: (
-    ownerId: string,
-    actionId: string,
-  ) => { name: string; kind: string } | undefined;
+  objects?: Pick<CombatObjectView, 'operatorLabel' | 'actionPresentation'>;
   contributionSourceLabel: (
     entry: Pick<OperatorPanelContributionReceipt, 'source'>,
     sequence?: number,
@@ -76,27 +70,10 @@ interface DamageDetail {
   readonly multiplierRows: readonly DetailRow[];
 }
 
-interface AttackAttributeContribution {
-  readonly coefficient: number;
-  readonly key: string;
-  readonly value: number;
-  readonly contribution: number;
-  readonly isMain: boolean;
-  readonly isSecondary: boolean;
+interface AttackDetail extends AttackBreakdown {
+  readonly formula: string;
 }
 
-interface AttackDetail {
-  readonly formula: string;
-  readonly basicTotal: number;
-  readonly baseAttackTotal: number;
-  readonly operatorBaseAttack: number;
-  readonly weaponBaseAttack: number;
-  readonly attackBonus: number;
-  readonly flatAttack: number;
-  readonly attackPercent: number;
-  readonly attributeBonus: number;
-  readonly attributeContributions: readonly AttackAttributeContribution[];
-}
 function finiteNumber(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
@@ -143,8 +120,8 @@ function renderModifierRows(
           ? (props.buffLabel?.(item) ?? item.buffId)
           : ((item.sourceActionId === undefined
               ? undefined
-              : props.actionPresentation?.(item.sourceId, item.sourceActionId)?.name) ??
-            props.operatorLabel?.(item.sourceId) ??
+              : props.objects?.actionPresentation?.(item.sourceId, item.sourceActionId)?.name) ??
+            props.objects?.operatorLabel(item.sourceId) ??
             item.sourceId);
     let value: string;
     if (item.kind === 'multiplyValue') value = mult(item.multiplier);
@@ -191,60 +168,10 @@ function projectAttackDetail(
   data: CombatReceiptEntry['data'],
   labels: HitDetailLabels,
 ): AttackDetail | null {
-  if (data === undefined || typeof data.attackDetailMainAttribute !== 'string') return null;
-  if (typeof data.attackDetailSecondaryAttribute !== 'string') return null;
-  const required = [
-    data.attackDetailOperatorBase,
-    data.attackDetailWeaponBase,
-    data.attackDetailAttackPercent,
-    data.attackDetailFlatAttack,
-    data.attackDetailStrength,
-    data.attackDetailAgility,
-    data.attackDetailIntellect,
-    data.attackDetailWill,
-    data.attackDetailStrengthCoefficient,
-    data.attackDetailAgilityCoefficient,
-    data.attackDetailIntellectCoefficient,
-    data.attackDetailWillCoefficient,
-  ];
-  if (required.some(value => typeof value !== 'number' || !Number.isFinite(value))) return null;
-  const operatorBaseAttack = finiteNumber(data.attackDetailOperatorBase);
-  const weaponBaseAttack = finiteNumber(data.attackDetailWeaponBase);
-  const attackPercent = finiteNumber(data.attackDetailAttackPercent);
-  const flatAttack = finiteNumber(data.attackDetailFlatAttack);
-  const baseAttackTotal = operatorBaseAttack + weaponBaseAttack;
-  const attributes = ['strength', 'agility', 'intellect', 'will'] as const;
-  const values = {
-    strength: finiteNumber(data.attackDetailStrength),
-    agility: finiteNumber(data.attackDetailAgility),
-    intellect: finiteNumber(data.attackDetailIntellect),
-    will: finiteNumber(data.attackDetailWill),
-  };
-  const coefficients = {
-    strength: finiteNumber(data.attackDetailStrengthCoefficient),
-    agility: finiteNumber(data.attackDetailAgilityCoefficient),
-    intellect: finiteNumber(data.attackDetailIntellectCoefficient),
-    will: finiteNumber(data.attackDetailWillCoefficient),
-  };
-  const attributeContributions = attributes
-    .map(key => ({
-      key,
-      value: values[key],
-      coefficient: coefficients[key],
-      contribution: Math.floor(values[key]) * coefficients[key],
-      isMain: key === data.attackDetailMainAttribute,
-      isSecondary: key === data.attackDetailSecondaryAttribute,
-    }))
-    .filter(row => coefficients[row.key] !== 0)
-    .sort(
-      (left, right) =>
-        Number(right.isMain) - Number(left.isMain) ||
-        Number(right.isSecondary) - Number(left.isSecondary),
-    );
-  const basicTotal = finiteNumber(
-    data.attackDetailActualBase,
-    baseAttackTotal * (1 + attackPercent) + flatAttack,
-  );
+  if (!data) return null;
+  const detail = hitAttackBreakdown(data);
+  if (!detail) return null;
+  const { attackPercent, flatAttack, attributeContributions, basicTotal, baseAttackTotal } = detail;
   const rawBase = finiteNumber(data.attackDetailRawBase, baseAttackTotal);
   const attributeFormula = attributeContributions
     .map(
@@ -309,18 +236,7 @@ function projectAttackDetail(
       ) + ` ≈ ${componentNumber(basicTotal)}`,
     );
   }
-  return {
-    formula: formula.join('\n'),
-    basicTotal,
-    baseAttackTotal,
-    operatorBaseAttack,
-    weaponBaseAttack,
-    attackBonus: baseAttackTotal * attackPercent + flatAttack,
-    flatAttack,
-    attackPercent,
-    attributeBonus: attributeContributions.reduce((sum, row) => sum + row.contribution, 0),
-    attributeContributions,
-  };
+  return { ...detail, formula: formula.join('\n') };
 }
 
 export function signedNumber(value: number): string {
@@ -532,15 +448,15 @@ export function projectHitDamageDetail(
   const damageTakenMultiplier = finiteNumber(data.damageTakenMultiplier, 1);
   const resistanceMultiplier = finiteNumber(data.resistancePercentMultiplier, 1);
   const contextRows: DetailRow[] = [];
-  if (entry.targetId && props.targetLabel) {
+  if (entry.targetId) {
     contextRows.push({
-      label: props.targetLabel,
-      value: props.operatorLabel?.(entry.targetId) ?? entry.targetId,
+      label: labels.targetLabel,
+      value: props.objects?.operatorLabel(entry.targetId) ?? entry.targetId,
     });
   }
   const sourceDescription = props.sourceDescription?.(entry);
-  if (sourceDescription && props.sourceLabel) {
-    contextRows.push({ label: props.sourceLabel, value: sourceDescription });
+  if (sourceDescription) {
+    contextRows.push({ label: labels.sourceLabel, value: sourceDescription });
   }
   if (
     skillType !== null &&
@@ -661,7 +577,7 @@ export function projectHitDamageDetail(
           ),
       );
       multiplierRows.push({
-        label: props.damageZoneLabel?.(zone) ?? labels.damageBonus,
+        label: labels.damageZoneLabel(zone),
         order: zoneOrder[zone],
         detail:
           zone === 'combo' && comboInstances.size > 0
@@ -859,14 +775,9 @@ export function projectHitDamageDetail(
     attributeSources: Object.fromEntries(
       (attackDetail?.attributeContributions ?? []).map(row => [
         row.key,
-        [
-          ...modifierRows(
-            attributes('attacker', [
-              row.key,
-              ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[row.key as OperatorAttribute],
-            ]),
-          ),
-        ],
+        modifierRows(
+          attributes('attacker', [row.key, ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[row.key]]),
+        ),
       ]),
     ),
     key: entry.sequence,

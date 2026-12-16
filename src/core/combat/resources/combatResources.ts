@@ -64,37 +64,27 @@ export interface SkillPaymentResult {
   readonly changes: readonly SkillPaymentChange[];
 }
 
-/** 技能支付直接产生的资源变化；运行时凭它记录事实，不再次读取或计算账本。 */
-export type SkillPaymentChange =
-  | {
-      readonly resource: 'sp';
-      readonly baseValue: number;
-      readonly requestedValue: number;
-      readonly actualValue: number;
-      readonly previousValue: number;
-      readonly currentValue: number;
-    }
-  | ({ readonly resource: 'ultimateEnergy' } & UltimateEnergyChange);
-
-/** 一次共享技力增加的请求值、实际值与前后账本状态。 */
-export interface SpChange {
+interface ResourceChange {
   readonly baseValue: number;
   readonly requestedValue: number;
   readonly actualValue: number;
   readonly previousValue: number;
   readonly currentValue: number;
+}
+
+/** 技能支付直接产生的资源变化；运行时凭它记录事实，不再次读取或计算账本。 */
+export type SkillPaymentChange =
+  | ({ readonly resource: 'sp' } & ResourceChange)
+  | ({ readonly resource: 'ultimateEnergy' } & UltimateEnergyChange);
+
+/** 增加技力时才有来源分类，支付技力没有。 */
+export interface SpChange extends ResourceChange {
   readonly gainKind: SpGainKind;
 }
 
-/** 干员终结技能量变化。 */
-export interface UltimateEnergyChange {
+export interface UltimateEnergyChange extends ResourceChange {
   readonly operatorId: string;
-  readonly baseValue: number;
-  readonly requestedValue: number;
   readonly applied: boolean;
-  readonly actualValue: number;
-  readonly previousValue: number;
-  readonly currentValue: number;
 }
 
 /** 一次终结技能量变化在原生倍率链与恢复许可中的可选语义。 */

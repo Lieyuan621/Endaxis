@@ -7,6 +7,7 @@ import OwnedSpawnResourceField from '../field-editor/OwnedSpawnResourceField.vue
 import GraphRowBoundaryField from '../field-editor/GraphRowBoundaryField.vue';
 import {
   definitionFieldWindowKey,
+  definitionFieldChildren,
   DEFINITION_FIELD_WINDOW_DEPTH,
   DEFINITION_FIELD_WINDOW_ROWS,
   type DefinitionFieldFocus,
@@ -48,6 +49,7 @@ import BlackboardMappingField from '../field-editor/BlackboardMappingField.vue';
 import { resolveBlackboardMapping } from '../field-editor/blackboardMapping';
 import StringOperandField from '../field-editor/StringOperandField.vue';
 import EditorHelp from '../editor/EditorHelp.vue';
+import EditorFieldLabel from '../editor/EditorFieldLabel.vue';
 import {
   editableDefault,
   fieldValueAt,
@@ -274,7 +276,15 @@ function canChooseVariant(variant: DefinitionFieldSchema): boolean {
     ['number', 'string', 'boolean', 'enum', 'object', 'tuple'].includes(variant.kind)
   );
 }
-const canSwitchUnion = computed(() => union.value?.variants.some(canChooseVariant) ?? false);
+const variantOptions = computed(
+  () =>
+    union.value?.variants.map((variant, index) => ({
+      value: index,
+      label: variantLabel(variant),
+      disabled: !canChooseVariant(variant),
+    })) ?? [],
+);
+const canSwitchUnion = computed(() => variantOptions.value.some(option => !option.disabled));
 const pendingVariantIndex = ref<number | null>(null);
 const pendingVariant = computed(() =>
   pendingVariantIndex.value === null ? null : union.value?.variants[pendingVariantIndex.value],
@@ -401,47 +411,58 @@ const editor = computed(() =>
     references: references.value,
   }),
 );
-function entryEditor(schema: DefinitionFieldSchema) {
-  return resolveFieldEditor(schema, {
+const childBindings = computed(() => ({
+  editingContext: props.editingContext,
+  referenceChoices: props.referenceChoices,
+  onChange: (path: typeof props.path, next: unknown) => emit('change', path, next),
+  onOpenGraph: (path: typeof props.path) => emit('openGraph', path),
+}));
+
+const entrySpec = computed(() => {
+  const container = shape.value;
+  if (container.kind !== 'record' && container.kind !== 'array') return;
+  const schema = container.kind === 'array' ? container.element : container.value;
+  const editor = resolveFieldEditor(schema, {
     referenceKind: referenceKind.value,
     references: references.value,
   });
-}
-const choices = computed(() => props.referenceChoices?.[referenceKind.value ?? '']);
-const objectEntries = computed(() => {
-  if (shape.value.kind !== 'object') return [];
-  const value = props.value as Record<string, unknown> | undefined;
-  return Object.entries(shape.value.fields)
-    .filter(([key]) => !props.root || !props.hiddenFields?.includes(key))
-    .map(([key, child]) => ({ key, child, value: value?.[key] }));
+  return { schema, editor, kind: resolved(schema).kind, useForm: needsForm(schema) };
 });
-const recordEntries = computed(() =>
-  props.value && typeof props.value === 'object' && !Array.isArray(props.value)
-    ? Object.entries(props.value as Record<string, unknown>)
-    : [],
+const choices = computed(() => props.referenceChoices?.[referenceKind.value ?? '']);
+const children = computed(() =>
+  definitionFieldChildren(shape.value, props.value, props.root ? props.hiddenFields : undefined),
 );
-const arrayEntries = computed(() =>
-  Array.isArray(props.value)
-    ? props.value
-        .map((value, index) => ({ value, index }))
-        .slice(pageStart.value, pageStart.value + DEFINITION_FIELD_WINDOW_ROWS)
-    : [],
-);
-const rowCount = computed(() =>
-  shape.value.kind === 'object'
-    ? objectEntries.value.length
-    : shape.value.kind === 'record'
-      ? recordEntries.value.length
-      : Array.isArray(props.value)
-        ? props.value.length
-        : 0,
-);
+const rowCount = computed(() => children.value.count);
+const pageRows = computed(() => {
+  const { kind } = shape.value;
+  const expandDepth =
+    kind === 'tuple' ? 1 : Math.max(kind === 'array' ? 1 : 0, (props.expandDepth ?? 0) - 1);
+  return children.value.page(pageStart.value).map(({ key, ...row }) => ({
+    key,
+    field: {
+      ...childBindings.value,
+      ...row,
+      path: [...props.path, key],
+      editable: !readonlyField.value,
+      windowDepth: (props.windowDepth ?? 0) + 1,
+      expandDepth,
+      referenceKind: kind === 'record' || kind === 'array' ? referenceKind.value : undefined,
+    },
+  }));
+});
+const validEntryKey = computed(() => {
+  if (shape.value.kind !== 'record') return true;
+  const key = recordKey.value.trim();
+  return (
+    !!key && !!props.value && typeof props.value === 'object' && !Object.hasOwn(props.value, key)
+  );
+});
 watch(
-  () => [props.value, props.schema],
-  () => {
+  () => (page.value > 0 ? rowCount.value : 0),
+  count => {
     page.value = Math.min(
       page.value,
-      Math.max(0, Math.ceil(rowCount.value / DEFINITION_FIELD_WINDOW_ROWS) - 1),
+      Math.max(0, Math.ceil(count / DEFINITION_FIELD_WINDOW_ROWS) - 1),
     );
   },
 );
@@ -454,15 +475,14 @@ function changeGraphOperand(value: unknown) {
   update(preserveDefinitionExtensions(props.schema, props.value, value, references.value));
 }
 function createEntry(value: unknown) {
-  if (readonlyField.value) return;
+  if (readonlyField.value || !validEntryKey.value) return;
   if (shape.value.kind === 'array') update([...(props.value as readonly unknown[]), value]);
   else if (shape.value.kind === 'record') {
-    const key = recordKey.value.trim();
-    if (!key || recordEntries.value.some(([name]) => name === key)) return;
-    update({ ...(props.value as Record<string, unknown>), [key]: value });
+    update({ ...(props.value as Record<string, unknown>), [recordKey.value.trim()]: value });
     recordKey.value = '';
   }
   creatingEntry.value = false;
+  newItemValue.value = '';
 }
 function createValue(value: unknown) {
   update(
@@ -480,21 +500,20 @@ function addEmptyContainer(): void {
 function addEmptyGraph(): void {
   update(emptyDefinitionActionGraph());
 }
-function addRecordEntry() {
-  if (shape.value.kind !== 'record') return;
-  const key = recordKey.value.trim();
-  if (!key || recordEntries.value.some(([name]) => name === key)) return;
-  if (needsForm(shape.value.value)) {
-    creatingEntry.value = true;
+function addEntry() {
+  const spec = entrySpec.value;
+  if (!spec || readonlyField.value || !validEntryKey.value) return;
+  if (spec.useForm) creatingEntry.value = true;
+  else {
+    const value = newEntryValue(spec.schema);
+    if (value !== undefined) createEntry(value);
+  }
+}
+function removeEntry(key: string | number) {
+  if (typeof key === 'number') {
+    update((props.value as readonly unknown[]).filter((_, current) => current !== key));
     return;
   }
-  const initial = newEntryValue(shape.value.value);
-  if (initial === undefined) return;
-  update({ ...(props.value as Record<string, unknown>), [key]: initial });
-  recordKey.value = '';
-  newItemValue.value = '';
-}
-function removeRecordEntry(key: string) {
   const copy = { ...(props.value as Record<string, unknown>) };
   delete copy[key];
   update(copy);
@@ -505,29 +524,18 @@ function moveArray(index: number, delta: number) {
   copy.splice(index + delta, 0, item);
   update(copy);
 }
-function addArrayEntry() {
-  if (shape.value.kind !== 'array') return;
-  if (needsForm(shape.value.element)) {
-    creatingEntry.value = true;
-    return;
-  }
-  const initial = newEntryValue(shape.value.element);
-  if (initial !== undefined) {
-    update([...(props.value as readonly unknown[]), initial]);
-    newItemValue.value = '';
-  }
-}
 function newEntryValue(schema: DefinitionFieldSchema): unknown {
   schema = resolved(schema);
-  if (schema.kind === 'string')
-    return entryEditor(schema).control === 'reference' &&
-      !canSelectReference(
-        entryEditor(schema).referenceKind ?? '',
-        newItemValue.value,
-        props.referenceChoices?.[entryEditor(schema).referenceKind ?? ''],
-      )
-      ? undefined
-      : newItemValue.value;
+  if (schema.kind === 'string') {
+    const editor = entrySpec.value?.editor;
+    const family = editor?.referenceKind ?? '';
+    if (
+      editor?.control === 'reference' &&
+      !canSelectReference(family, newItemValue.value, props.referenceChoices?.[family])
+    )
+      return undefined;
+    return newItemValue.value;
+  }
   if (schema.kind === 'number') {
     if (!newItemValue.value.trim()) return undefined;
     const number = Number(newItemValue.value);
@@ -538,12 +546,6 @@ function newEntryValue(schema: DefinitionFieldSchema): unknown {
   if (schema.kind === 'enum')
     return schema.options.find(option => String(option) === newItemValue.value);
   return editableDefault(schema, references.value);
-}
-function canAddEntry(schema: DefinitionFieldSchema): boolean {
-  return newEntryValue(schema) !== undefined;
-}
-function removeArrayEntry(index: number) {
-  update((props.value as readonly unknown[]).filter((_, current) => current !== index));
 }
 function updateNumber(raw: string) {
   if (raw === '') return;
@@ -644,10 +646,10 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
           (schema.kind === 'graph' && value !== undefined)
         "
         @change="toggleOptional"
-        ><span>{{ label }}<EditorHelp v-if="schema.description" :text="schema.description" /></span
-      ></EaCheckbox>
+        ><EditorFieldLabel :label="label" :help="schema.description"
+      /></EaCheckbox>
       <DefinitionField
-        :editing-context="editingContext"
+        v-bind="childBindings"
         :name="name"
         :value="value ?? optionalDraft"
         :schema="enabledSchema"
@@ -657,11 +659,8 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
         :expand-depth="expandDepth"
         :hidden-fields="hiddenFields"
         :editable="!readonlyField && optionalEnabled"
-        :reference-choices="referenceChoices"
         :reference-kind="referenceKind"
         hide-label
-        @change="(childPath, next) => emit('change', childPath, next)"
-        @open-graph="emit('openGraph', $event)"
       />
     </template>
     <SkillSettingValuesField
@@ -681,9 +680,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       @change="changeGraphOperand"
     />
     <div v-else-if="editor.control === 'timeScaleCurve'">
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <TimeScaleCurveField
         :value="value"
         :editable="!readonlyField"
@@ -692,9 +689,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       />
     </div>
     <div v-else-if="editor.control === 'levelValues'">
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <NodeLevelValues
         :value="value as number | readonly number[] | undefined"
         :required="!schema?.optional"
@@ -704,9 +699,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       />
     </div>
     <div v-else-if="keyRequest">
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <BlackboardKeyField
         :value="value as string | undefined"
         :mode="keyRequest.mode"
@@ -719,9 +712,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       />
     </div>
     <div v-else-if="editor.control === 'stringCollection'">
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <StringCollectionField
         :value="value"
         :editable="!readonlyField"
@@ -734,9 +725,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       />
     </div>
     <div v-else-if="editor.control === 'gameplayTag'">
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <GameplayTagField
         :value="value as string | undefined"
         :label="label"
@@ -755,9 +744,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       @change="update"
     />
     <div v-else-if="editor.control === 'stringOperand'">
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <StringOperandField
         :value="value"
         :label="label"
@@ -776,20 +763,14 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
       class="definition-field__missing"
       :class="{ 'definition-field__value-only': hideLabel }"
     >
-      <span v-if="!hideLabel"
-        >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-      /></span>
+      <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
       <EaSelect
         v-if="union && canSwitchUnion"
         :disabled="readonlyField"
         :model-value="pendingVariantIndex ?? ''"
         :options="[
           { value: '', label: t('definitionEditor.chooseValue'), disabled: true },
-          ...union.variants.map((variant, index) => ({
-            value: index,
-            label: variantLabel(variant),
-            disabled: !canChooseVariant(variant),
-          })),
+          ...variantOptions,
         ]"
         @change="switchVariant"
       />
@@ -855,22 +836,16 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
     </label>
     <template v-else-if="union">
       <label v-if="canSwitchUnion" class="definition-field__variant">
-        <span>{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description" /></span>
+        <EditorFieldLabel :label="label" :help="schema?.description" />
         <EaSelect
           :model-value="unionIndex"
           :disabled="readonlyField"
-          :options="
-            union.variants.map((variant, index) => ({
-              value: index,
-              label: variantLabel(variant),
-              disabled: !canChooseVariant(variant),
-            }))
-          "
+          :options="variantOptions"
           @change="switchVariant"
         />
       </label>
       <DefinitionField
-        :editing-context="editingContext"
+        v-bind="childBindings"
         v-if="!pendingVariant"
         :name="name"
         :value="value"
@@ -880,11 +855,8 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
         :window-depth="windowDepth"
         :hidden-fields="hiddenFields"
         :editable="!readonlyField"
-        :reference-choices="referenceChoices"
         :reference-kind="referenceKind"
         :hide-label="canSwitchUnion"
-        @change="(childPath, next) => emit('change', childPath, next)"
-        @open-graph="emit('openGraph', $event)"
       />
     </template>
     <template
@@ -912,114 +884,71 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
           >{{ t('definitionEditor.focusSubtree') }}</EaButton
         >
         <div v-else-if="hideLabel || expanded" class="definition-field__children">
-          <template v-if="shape.kind === 'object'">
-            <template
-              v-for="entry in objectEntries.slice(
-                pageStart,
-                pageStart + DEFINITION_FIELD_WINDOW_ROWS,
-              )"
-              :key="entry.key"
-            >
-              <DefinitionField
-                :editing-context="editingContext"
-                :name="entry.key"
-                :expand-depth="Math.max(0, (expandDepth ?? 0) - 1)"
-                :value="entry.value"
-                :schema="entry.child"
-                :path="[...path, entry.key]"
-                :window-depth="(windowDepth ?? 0) + 1"
-                :editable="!readonlyField"
-                :reference-choices="referenceChoices"
-                @change="(childPath, next) => emit('change', childPath, next)"
-                @open-graph="emit('openGraph', $event)"
-              />
-            </template>
-          </template>
-          <template v-else-if="shape.kind === 'tuple'">
-            <DefinitionField
-              v-for="{ value: item, index } in arrayEntries"
-              :key="index"
-              :editing-context="editingContext"
-              :name="shape.semantics?.tuple?.elements[index]?.label ?? `${index + 1}`"
-              :value="item"
-              :schema="shape.elements[index]"
-              :path="[...path, index]"
-              :window-depth="(windowDepth ?? 0) + 1"
-              :editable="!readonlyField"
-              :reference-choices="referenceChoices"
-              :expand-depth="1"
-              @change="(childPath, next) => emit('change', childPath, next)"
-            />
-          </template>
-          <template v-else-if="shape.kind === 'record'">
-            <div
-              v-for="[key, item] in recordEntries.slice(
-                pageStart,
-                pageStart + DEFINITION_FIELD_WINDOW_ROWS,
-              )"
-              :key="key"
-              class="definition-field__item"
-            >
-              <DefinitionField
-                :editing-context="editingContext"
-                :name="key"
-                :expand-depth="Math.max(0, (expandDepth ?? 0) - 1)"
-                :value="item"
-                :schema="shape.value"
-                :path="[...path, key]"
-                :window-depth="(windowDepth ?? 0) + 1"
-                :editable="!readonlyField"
-                :reference-choices="referenceChoices"
-                :reference-kind="referenceKind"
-                @change="(childPath, next) => emit('change', childPath, next)"
-                @open-graph="emit('openGraph', $event)"
-              />
-              <EaButton :disabled="readonlyField" @click="removeRecordEntry(key)">
-                {{ t('common.delete') }}
-              </EaButton>
+          <template v-for="{ key, field } in pageRows" :key="key">
+            <DefinitionField v-if="!entrySpec" v-bind="field" />
+            <div v-else class="definition-field__item">
+              <DefinitionField v-bind="field" />
+              <template v-if="typeof key === 'number'">
+                <EaButton :disabled="readonlyField || key === 0" @click="moveArray(key, -1)"
+                  >↑</EaButton
+                >
+                <EaButton
+                  :disabled="readonlyField || key === rowCount - 1"
+                  @click="moveArray(key, 1)"
+                  >↓</EaButton
+                >
+              </template>
+              <EaButton :disabled="readonlyField" @click="removeEntry(key)">{{
+                t('common.delete')
+              }}</EaButton>
             </div>
+          </template>
+          <template v-if="entrySpec">
             <div class="definition-field__item">
               <EaInput
+                v-if="shape.kind === 'record'"
                 v-model="recordKey"
                 :aria-label="t('definitionEditor.newKey')"
                 :placeholder="t('definitionEditor.newKey')"
                 :disabled="readonlyField"
               />
               <ReferenceField
-                v-if="entryEditor(shape.value).control === 'reference'"
+                v-if="entrySpec.editor.control === 'reference'"
                 :value="newItemValue"
-                :label="t('definitionEditor.enterValue')"
-                :reference-kind="entryEditor(shape.value).referenceKind!"
-                :choices="referenceChoices?.[entryEditor(shape.value).referenceKind ?? '']"
+                :label="
+                  t(
+                    shape.kind === 'record'
+                      ? 'definitionEditor.enterValue'
+                      : 'definitionEditor.chooseValue',
+                  )
+                "
+                :reference-kind="entrySpec.editor.referenceKind!"
+                :choices="referenceChoices?.[entrySpec.editor.referenceKind ?? '']"
                 :disabled="readonlyField"
                 @change="newItemValue = $event"
               />
               <EaInput
-                v-else-if="
-                  resolved(shape.value).kind === 'string' || resolved(shape.value).kind === 'number'
-                "
+                v-else-if="entrySpec.kind === 'string' || entrySpec.kind === 'number'"
                 v-model="newItemValue"
-                :type="resolved(shape.value).kind === 'number' ? 'number' : 'text'"
+                :type="entrySpec.kind === 'number' ? 'number' : 'text'"
                 :aria-label="t('definitionEditor.enterValue')"
                 :placeholder="t('definitionEditor.enterValue')"
                 :disabled="readonlyField"
               />
               <EaSelect
-                v-else-if="
-                  resolved(shape.value).kind === 'boolean' || resolved(shape.value).kind === 'enum'
-                "
+                v-else-if="entrySpec.kind === 'boolean' || entrySpec.kind === 'enum'"
                 v-model="newItemValue"
                 :aria-label="t('definitionEditor.chooseValue')"
                 :disabled="readonlyField"
-                :options="choiceOptions(shape.value, true)"
+                :options="choiceOptions(entrySpec.schema, true)"
               />
               <EaButton
                 :disabled="
                   readonlyField ||
-                  !recordKey.trim() ||
-                  (!needsForm(shape.value) && !canAddEntry(shape.value))
+                  !validEntryKey ||
+                  (!entrySpec.useForm && newEntryValue(entrySpec.schema) === undefined)
                 "
-                @click="addRecordEntry"
+                @click="addEntry"
               >
                 {{ t('definitionEditor.add') }}
               </EaButton>
@@ -1027,93 +956,8 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
             <DefinitionValueCreator
               :editing-context="editingContext"
               v-if="creatingEntry"
-              :schema="shape.value"
-              :field-path="[...path, recordKey.trim()]"
-              :reference-kind="referenceKind"
-              :editable="!readonlyField"
-              :reference-choices="referenceChoices"
-              @create="createEntry"
-              @cancel="creatingEntry = false"
-            />
-          </template>
-          <template v-else>
-            <div
-              v-for="{ value: item, index } in arrayEntries"
-              :key="index"
-              class="definition-field__item"
-            >
-              <DefinitionField
-                :editing-context="editingContext"
-                :name="`${index + 1}`"
-                :expand-depth="Math.max(1, (expandDepth ?? 0) - 1)"
-                :value="item"
-                :schema="shape.element"
-                :path="[...path, index]"
-                :window-depth="(windowDepth ?? 0) + 1"
-                :editable="!readonlyField"
-                :reference-choices="referenceChoices"
-                :reference-kind="referenceKind"
-                @change="(childPath, next) => emit('change', childPath, next)"
-                @open-graph="emit('openGraph', $event)"
-              />
-              <EaButton :disabled="readonlyField || index === 0" @click="moveArray(index, -1)">
-                ↑
-              </EaButton>
-              <EaButton
-                :disabled="readonlyField || index === (value as readonly unknown[]).length - 1"
-                @click="moveArray(index, 1)"
-              >
-                ↓
-              </EaButton>
-              <EaButton :disabled="readonlyField" @click="removeArrayEntry(index)">
-                {{ t('common.delete') }}
-              </EaButton>
-            </div>
-            <div class="definition-field__item">
-              <ReferenceField
-                v-if="entryEditor(shape.element).control === 'reference'"
-                :value="newItemValue"
-                :label="t('definitionEditor.chooseValue')"
-                :reference-kind="entryEditor(shape.element).referenceKind!"
-                :choices="referenceChoices?.[entryEditor(shape.element).referenceKind ?? '']"
-                :disabled="readonlyField"
-                @change="newItemValue = $event"
-              />
-              <EaInput
-                v-else-if="
-                  resolved(shape.element).kind === 'string' ||
-                  resolved(shape.element).kind === 'number'
-                "
-                v-model="newItemValue"
-                :type="resolved(shape.element).kind === 'number' ? 'number' : 'text'"
-                :aria-label="t('definitionEditor.enterValue')"
-                :placeholder="t('definitionEditor.enterValue')"
-                :disabled="readonlyField"
-              />
-              <EaSelect
-                v-else-if="
-                  resolved(shape.element).kind === 'boolean' ||
-                  resolved(shape.element).kind === 'enum'
-                "
-                v-model="newItemValue"
-                :aria-label="t('definitionEditor.chooseValue')"
-                :disabled="readonlyField"
-                :options="choiceOptions(shape.element, true)"
-              />
-              <EaButton
-                :disabled="
-                  readonlyField || (!needsForm(shape.element) && !canAddEntry(shape.element))
-                "
-                @click="addArrayEntry"
-              >
-                {{ t('definitionEditor.add') }}
-              </EaButton>
-            </div>
-            <DefinitionValueCreator
-              :editing-context="editingContext"
-              v-if="creatingEntry"
-              :schema="shape.element"
-              :field-path="[...path, Array.isArray(value) ? value.length : 0]"
+              :schema="entrySpec.schema"
+              :field-path="[...path, shape.kind === 'record' ? recordKey.trim() : rowCount]"
               :reference-kind="referenceKind"
               :editable="!readonlyField"
               :reference-choices="referenceChoices"
@@ -1141,9 +985,7 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
     </template>
     <template v-else>
       <div class="definition-field__value" :class="{ 'definition-field__value-only': hideLabel }">
-        <span v-if="!hideLabel"
-          >{{ label }}<EditorHelp v-if="schema?.description" :text="schema.description"
-        /></span>
+        <EditorFieldLabel v-if="!hideLabel" :label="label" :help="schema?.description" />
         <EaSelect
           v-if="shape.kind === 'enum'"
           :aria-label="label"
@@ -1216,14 +1058,11 @@ function switchVariant(chosen: EaSelectValue | EaSelectValue[]): void {
         :schema="focus.schema"
         :value="focusedValue"
         :path="focus.path"
-        :editing-context="editingContext"
+        v-bind="childBindings"
         :editable="editable && focus.editable"
         :reference-kind="focus.referenceKind"
-        :reference-choices="referenceChoices"
         :window-depth="0"
         :expand-depth="1"
-        @change="(childPath, next) => emit('change', childPath, next)"
-        @open-graph="emit('openGraph', $event)"
       />
     </section>
     <small

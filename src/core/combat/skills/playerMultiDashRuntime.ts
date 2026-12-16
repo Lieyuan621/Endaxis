@@ -11,6 +11,7 @@ const DEFAULT_MULTI_DASH_LIMIT = 2;
 
 export class PlayerMultiDashRuntime {
   constructor(
+    readonly runtimeState: PlayerMultiDashState,
     private readonly timing?: Pick<
       DashTimingProgram,
       'dashInputCooldownFrames' | 'dashSecondDashIntervalFrames'
@@ -23,7 +24,8 @@ export class PlayerMultiDashRuntime {
   }
 
   /** 实际执行输入后更新全队唯一的连续闪避串；非法输入也照常进入模拟。 */
-  recordDash(state: PlayerMultiDashState): void {
+  recordDash(): void {
+    const state = this.runtimeState;
     const inputBoundary = this.#inputBoundary();
     if (state.framesSinceLastDash === null || state.framesSinceLastDash >= inputBoundary) {
       state.count = 1;
@@ -34,7 +36,8 @@ export class PlayerMultiDashRuntime {
   }
 
   /** PlayerController 的时间只乘全局倍率，不读取当前干员的局部倍率。 */
-  advanceFrame(state: PlayerMultiDashState, globalDeltaFrames: number): void {
+  advanceFrame(globalDeltaFrames: number): void {
+    const state = this.runtimeState;
     if (!Number.isFinite(globalDeltaFrames) || globalDeltaFrames < 0)
       throw new RangeError('multi-dash globalDeltaFrames must be non-negative');
     if (state.framesSinceLastDash !== null) {
@@ -43,7 +46,8 @@ export class PlayerMultiDashRuntime {
   }
 
   /** 上限来自本次输入干员的 AbilitySystem；计数与时间始终来自共享玩家状态。 */
-  inspect(state: Readonly<PlayerMultiDashState>, limitOverride: number | null) {
+  inspect(limitOverride: number | null) {
+    const state = this.runtimeState;
     const limit = limitOverride ?? DEFAULT_MULTI_DASH_LIMIT;
     const startsNewDashChain =
       state.framesSinceLastDash === null || state.framesSinceLastDash >= this.#inputBoundary();

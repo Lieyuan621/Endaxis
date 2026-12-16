@@ -75,7 +75,7 @@
   line-height: 1;
 }
 
-.gear-selector-header {
+:where(.gear-selector-dialog) .selector-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-content: stretch;
@@ -85,15 +85,15 @@
   padding-bottom: 12px;
 }
 
-.gear-selector-header .header-left-group {
+:where(.gear-selector-dialog) .selector-header .header-left-group {
   justify-content: flex-start;
 }
 
-.gear-selector-header .equipment-tier-picker {
+:where(.gear-selector-dialog) .selector-header .equipment-tier-picker {
   margin-left: auto;
 }
 
-.gear-selector-header .equipment-affix-filter-strip {
+:where(.gear-selector-dialog) .selector-header .equipment-affix-filter-strip {
   width: 100%;
 }
 

@@ -1,27 +1,27 @@
-<script setup>
+<script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+
 const { scenarioReadOnly } = useTimelineEditorAccess();
-/**
- * Next 时间轴照录旧版视觉规格的技能库卡片展示层。
- * 调用方负责名称、颜色和技能段语义，本组件只维持统一 DOM、尺寸与交互事件。
- */
-defineProps({
-  name: { type: String, required: true },
-  typeLabel: { type: String, default: '' },
-  duration: { type: Number, required: true },
-  icon: { type: String, default: '' },
-  accentColor: { type: String, default: '#8c8c8c' },
-  selected: { type: Boolean, default: false },
-  tooltip: { type: String, default: '' },
-  segments: { type: Array, default: () => [] },
-});
+defineProps<{
+  name: string;
+  typeLabel: string;
+  duration: number;
+  icon: string;
+  accentColor: string;
+  selected: boolean;
+  segments: readonly { id: string; label: string; selected: boolean }[];
+}>();
 
-defineEmits(['select', 'dragstart', 'select-segment', 'dragstart-segment', 'touch-skill']);
+defineEmits<{
+  select: [skillKey?: string];
+  dragstart: [event: DragEvent, skillKey?: string];
+  'touch-skill': [event: TouchEvent, skillKey?: string];
+}>();
 
-// 在浏览器处理本次按下之前确定拖动方式，也支持在 iPad 上交替使用手指和鼠标。
-function prepareDrag(event, enabled = true) {
-  event.currentTarget.draggable =
-    !scenarioReadOnly.value && enabled && event.pointerType !== 'touch';
+// 在浏览器处理按下事件前选择拖动方式，支持触摸和鼠标交替使用。
+function prepareDrag(event: PointerEvent) {
+  if (event.currentTarget instanceof HTMLElement)
+    event.currentTarget.draggable = !scenarioReadOnly.value && event.pointerType !== 'touch';
 }
 </script>
 
@@ -30,7 +30,7 @@ function prepareDrag(event, enabled = true) {
     <div
       class="skill-card"
       :class="{ 'is-selected': selected }"
-      :title="tooltip || name"
+      :title="typeLabel || name"
       role="button"
       tabindex="0"
       :aria-pressed="selected"
@@ -64,18 +64,15 @@ function prepareDrag(event, enabled = true) {
         class="attack-segment-chip"
         :class="{ 'is-selected': segment.selected, 'is-last': index === segments.length - 1 }"
         draggable="false"
-        @pointerdown="prepareDrag($event, !segment.disabled)"
+        @pointerdown="prepareDrag"
         role="button"
-        :tabindex="segment.disabled ? -1 : 0"
-        :aria-pressed="Boolean(segment.selected)"
-        :aria-disabled="Boolean(segment.disabled)"
-        @dragstart="$emit('dragstart-segment', { event: $event, skillKey: segment.id })"
-        @touchstart.passive="
-          !scenarioReadOnly && !segment.disabled && $emit('touch-skill', $event, segment.id)
-        "
-        @click.stop="!segment.disabled && $emit('select-segment', segment.id)"
-        @keydown.enter.stop.prevent="!segment.disabled && $emit('select-segment', segment.id)"
-        @keydown.space.stop.prevent="!segment.disabled && $emit('select-segment', segment.id)"
+        tabindex="0"
+        :aria-pressed="segment.selected"
+        @dragstart="$emit('dragstart', $event, segment.id)"
+        @touchstart.passive="!scenarioReadOnly && $emit('touch-skill', $event, segment.id)"
+        @click.stop="$emit('select', segment.id)"
+        @keydown.enter.stop.prevent="$emit('select', segment.id)"
+        @keydown.space.stop.prevent="$emit('select', segment.id)"
       >
         {{ segment.label }}
       </div>
@@ -309,17 +306,13 @@ function prepareDrag(event, enabled = true) {
   outline: none;
   box-shadow: var(--ea-focus-ring);
 }
-.attack-segment-chip[aria-disabled='true'] {
-  cursor: not-allowed;
-  opacity: var(--ea-control-disabled-opacity);
-}
 @media (hover: hover) and (pointer: fine) {
   .skill-card:hover {
     background: rgba(255, 255, 255, 0.08);
     border-color: var(--accent-color);
     transform: translateY(-2px);
   }
-  .attack-segment-chip:not([aria-disabled='true']):hover {
+  .attack-segment-chip:hover {
     border-color: var(--accent-color);
     color: #fff;
     background: rgba(255, 255, 255, 0.06);

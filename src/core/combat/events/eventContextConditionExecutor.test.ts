@@ -652,12 +652,6 @@ describe('EventContextConditionExecutor', () => {
         originSkillType: 'battleSkill' as const,
         nonReturnedSpCost: 0,
       },
-      eventSkillCastInfo: {
-        skillCastId: 4,
-        originSkillId: 'current-combo',
-        originSkillType: 'comboSkill' as const,
-        nonReturnedSpCost: 0,
-      },
       event: {
         event: 'beforeOutputDamage' as const,
         payload: {

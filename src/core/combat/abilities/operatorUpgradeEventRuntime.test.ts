@@ -6,10 +6,7 @@ import type {
 } from '../../../../packages/game-data-contract/src/actionGraph';
 import type { CompiledOperatorUpgradeEventProgram } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
-import { AbilityEventDispatcher } from '../events/abilityEventDispatcher';
 import { createEventBuff } from '../events/buffEventTestFixture';
-import type { AbilityEventPayloadMap } from '../events/combatAbilityEvent';
-import { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
 import { createNativeEventFixture } from '../events/nativeEventTestFixture';
 import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import { OperatorUpgradeEventRuntime } from './operatorUpgradeEventRuntime';
@@ -92,14 +89,8 @@ describe('OperatorUpgradeEventRuntime', () => {
 
   it('restores semantic subscriptions by saved identity without allocating a new registration', () => {
     const program = PROGRAM;
-    const originalDispatcher = new AbilityEventDispatcher<
-      keyof AbilityEventPayloadMap,
-      AbilityEventPayloadMap
-    >();
-    const originalEvents = new CombatSemanticEventRuntime(
-      (_owner, _scope, event, _phase, priority, handle) =>
-        originalDispatcher.registerAction(event, priority, handle),
-    );
+    const { dispatcher: originalDispatcher, semanticEvents: originalEvents } =
+      createNativeEventFixture();
     let originalExecutions = 0;
     const original = new OperatorUpgradeEventRuntime(
       originalEvents,
@@ -117,16 +108,8 @@ describe('OperatorUpgradeEventRuntime', () => {
       upgrade: original.runtimeState,
       native: originalDispatcher.runtimeState,
     });
-    const restoredDispatcher = new AbilityEventDispatcher<
-      keyof AbilityEventPayloadMap,
-      AbilityEventPayloadMap
-    >(copied.native);
-    const restoredEvents = new CombatSemanticEventRuntime(undefined, {
-      bindNative: (reference, receive) =>
-        restoredDispatcher.bindSubscriptionFor('skillSpGained', reference, event =>
-          receive({ event }),
-        ),
-    });
+    const { dispatcher: restoredDispatcher, semanticEvents: restoredEvents } =
+      createNativeEventFixture(copied.native);
     let restoredExecutions = 0;
     const restored = new OperatorUpgradeEventRuntime(
       restoredEvents,

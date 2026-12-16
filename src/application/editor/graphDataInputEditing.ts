@@ -71,3 +71,12 @@ export function setGraphDataInput(
         },
       };
 }
+
+/** 动作节点与数据节点分别编号，删除后允许复用空位。 */
+export function nextGraphNodeId(graph: ActionGraphDefinition, kind: 'action' | 'data'): string {
+  const collection = kind === 'action' ? graph.nodes : graph.dataNodes;
+  const prefix = kind === 'action' ? 'node' : 'data';
+  let index = 1;
+  while (collection && Object.hasOwn(collection, `${prefix}_${index}`)) index++;
+  return `${prefix}_${index}`;
+}

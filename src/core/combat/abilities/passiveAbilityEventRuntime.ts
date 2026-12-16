@@ -1,42 +1,27 @@
 import type { CompiledOperatorPassiveProgram } from '../../compiler/combatProgram';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import type { BuffApplicationHandle } from '../buffs/combatBuffs';
-import type { AbilityEventRuntimeActionContext } from '../events/abilityEventActionContext';
-import type {
-  AbilityEventRegistration,
-  TrackedAbilityEventRegistration,
-} from '../events/abilityEventDispatcher';
-import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
-import type { CombatAbilityEvent } from '../events/combatAbilityEvent';
+import {
+  withAbilityEventResponseContext,
+  type RegisterAbilityResponse,
+} from '../events/abilityEventResponseContext';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
 import {
   createPassiveAbilityEventState,
   type PassiveAbilityEventState,
 } from '../state/abilityState';
 import type { ActionSequenceState } from '../state/actionState';
-import type { AbilityEventSubscriptionReference } from '../state/foundationState';
 import {
   AbilityEventHostLifecycle,
   failAfterAbilityHostCleanup,
 } from './abilityEventHostLifecycle';
 
-export type RegisterPassiveAbilityEventAction = (
-  event: NonNullable<CompiledOperatorPassiveProgram['abilityEventResponses']>[number]['event'],
-  priority: number,
-  handle: (
-    published: CombatAbilityEvent<
-      NonNullable<CompiledOperatorPassiveProgram['abilityEventResponses']>[number]['event']
-    >,
-    context?: AbilityEventRuntimeActionContext,
-  ) => void,
-  subscriptions?: readonly AbilityEventSubscriptionReference[],
-) => AbilityEventRegistration;
+type PassiveResponses = NonNullable<CompiledOperatorPassiveProgram['abilityEventResponses']>;
 
 /** 原生被动 Skill 的事件序列宿主；黑板和子 Buff 所有权由被动实例提供。 */
 export class PassiveAbilityEventRuntime {
   readonly #state: PassiveAbilityEventState;
   readonly #lifecycle: AbilityEventHostLifecycle;
-  #disposed = false;
 
   get runtimeState(): PassiveAbilityEventState {
     return this.#state;
@@ -45,8 +30,8 @@ export class PassiveAbilityEventRuntime {
   constructor(
     operations: CombatOperationExecutor,
     ownerContext: CombatOperationContext,
-    responses: NonNullable<CompiledOperatorPassiveProgram['abilityEventResponses']>,
-    register: RegisterPassiveAbilityEventAction,
+    responses: PassiveResponses,
+    register: RegisterAbilityResponse<PassiveResponses[number]['event']>,
     state?: PassiveAbilityEventState,
     definitionOperatorId?: string,
   ) {
@@ -95,10 +80,6 @@ export class PassiveAbilityEventRuntime {
           restoring ? this.#state.host.registrations[index] : undefined,
         );
         if (restoring) {
-          if (!isTrackedRegistration(registration)) {
-            registration.dispose();
-            throw new Error('restored passive event registration has no subscription references');
-          }
           this.#lifecycle.bindRestoredRegistration(registration);
         } else {
           this.#lifecycle.register(registration);
@@ -112,7 +93,6 @@ export class PassiveAbilityEventRuntime {
 
   /** 注册早于初始化，但原生 Ability 在启动 Buff 安装完成后才允许执行响应。 */
   enable(): void {
-    if (this.#disposed) throw new Error('cannot enable a disposed passive event host');
     this.#lifecycle.enable();
   }
 
@@ -139,14 +119,6 @@ export class PassiveAbilityEventRuntime {
   }
 
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
     this.#lifecycle.dispose();
   }
-}
-
-function isTrackedRegistration(
-  registration: AbilityEventRegistration,
-): registration is TrackedAbilityEventRegistration {
-  return 'subscriptions' in registration;
 }

@@ -7,8 +7,8 @@ import { AbilitySystemRuntime } from '../../abilities/abilitySystemRuntime';
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { BuffDefinitionOperationTarget } from '../../buffs/buffDefinitionOperationTarget';
 import { CombatClock } from '../../time/combatClock';
-import { bindRestoredCombatOperatorCore } from './combatOperatorCoreRestoration';
-import { CombatSkillPrograms } from '../../skills/combatSkillPrograms';
+import { bindOperatorHost, bindOperatorSkill } from '../operatorHost';
+import { bindOperatorAbilitySystem } from '../operatorAbilitySystem';
 import { SkillCooldown } from '../../skills/skillCooldown';
 import { SkillRuntime, type CombatOperationExecutor } from '../../skills/skillRuntime';
 import { TimedMarkerContainer } from '../../status/timedMarkers';
@@ -49,7 +49,6 @@ it('单个干员核心恢复保持黑板、标记、冷却、技能和能力系�
   markers.add('scaled-window', 1, scaledClock, 'globalScaled');
   const cooldown = new SkillCooldown(30, 0);
 
-  const fixed = new CombatSkillPrograms().register(program);
   const skill = new SkillRuntime(program, {
     clock,
     receipt,
@@ -91,34 +90,34 @@ it('单个干员核心恢复保持黑板、标记、冷却、技能和能力系�
   };
   const restoredClock = new CombatClock(structuredClone(clock.runtimeState));
   const restoredReceipt = new CombatReceiptCollector(receipt.history.snapshot());
-  const restored = bindRestoredCombatOperatorCore({
-    operator,
-    state: saved,
-    skills: [{ program, fixed, state: saved.skills.get('skill\u0000')! }],
-    clock: restoredClock,
-    receipt: restoredReceipt,
-    globalScaledClock: scaledClock,
-    createSkillDependencies: (_binding, context) => ({
+  const restored = bindOperatorHost(operator, restoredClock, scaledClock, saved);
+  const restoredSkill = bindOperatorSkill(
+    restored,
+    program,
+    {
       clock: restoredClock,
       receipt: restoredReceipt,
       createOperations: operations,
       resources: null,
       allocateSkillCastId: () => 2,
-      entityBlackboard: context.blackboard,
-    }),
-    resolveAttachedBuff: () => undefined,
-    abilityRuntime: {},
+    },
+    { state: saved.skills.get('skill\u0000')!, resolveAttachedBuff: () => undefined },
+  );
+  const restoredAbility = bindOperatorAbilitySystem({
+    operator: restored,
+    state: saved.ability,
+    skills: [restoredSkill],
+    runtime: {},
   });
 
-  expect(restored.blackboard.runtimeState).toBe(saved.blackboard);
   expect(restored.timedMarkers.runtimeState).toBe(saved.timedMarkers);
   expect(restored.timedMarkers.has('scaled-window')).toBe(true);
   scaledClock.time = 2;
   expect(restored.timedMarkers.has('scaled-window')).toBe(false);
   expect(restored.timedMarkers.has('window')).toBe(true);
   expect(restored.cooldowns.get('skill')!.cooldown.runtimeState).toBe(saved.cooldowns.get('skill'));
-  expect(restored.skills.get('skill\u0000')!.runtimeState).toBe(saved.skills.get('skill\u0000'));
-  expect(restored.ability.runtimeState).toBe(saved.ability);
-  expect(restored.ability.nativeSkillTypeForSkill('skill')).toBe('normalSkill');
-  expect(restored.skills.get('skill\u0000')!.runtimeState.blackboard.entity).toBe(saved.blackboard);
+  expect(restoredSkill.runtimeState).toBe(saved.skills.get('skill\u0000'));
+  expect(restoredAbility.runtimeState).toBe(saved.ability);
+  expect(restoredAbility.nativeSkillTypeForSkill('skill')).toBe('normalSkill');
+  expect(restoredSkill.runtimeState.blackboard.entity).toBe(saved.blackboard);
 });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 开奖时显示技能图标和种类角标，名称放在悬停提示与详情中。 */
 import { computed, ref } from 'vue';
+import { formatFrameSeconds } from '../timeFormatting';
 import { useI18n } from 'vue-i18n';
 import { EaDialog } from '@/design-system';
 import type { OperatorSkillOutcome } from '../../operators/skillOutcomeRegistry';
@@ -80,7 +81,7 @@ const selected = computed(() => groups.value.find(group => group.castId === sele
           <dd>{{ result.badge }} · {{ t(result.nameKey) }}</dd>
           <dt>{{ t('timeline.passiveUi.giftResults.openedAt') }}</dt>
           <dd>
-            {{ (result.frame / 30).toFixed(2).replace(/\.00$/, '') }}s ·
+            {{ formatFrameSeconds(result.frame) }} ·
             {{ t('timeline.buffDetail.frames', { value: result.frame }) }}
           </dd>
         </dl>

@@ -2,6 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaChevronIcon } from '../../../design-system';
 import OperatorAvatar from '../../components/OperatorAvatar.vue';
+import TimelineMenuButton from './TimelineMenuButton.vue';
 import TimelineMarkerMenuIcon from './TimelineMarkerMenuIcon.vue';
 import TimelineReceiveHitIcon from './TimelineReceiveHitIcon.vue';
 import TimelinePickupIcon from './TimelinePickupIcon.vue';
@@ -43,89 +44,41 @@ const { t } = useI18n({ useScope: 'global' });
         </EaButton>
       </div>
     </div>
-    <EaButton
-      type="button"
-      class="menu-item"
-      role="menuitem"
-      :disabled="!canTargetTrack"
-      @click="$emit('useConsumable')"
-    >
+    <TimelineMenuButton role="menuitem" :disabled="!canTargetTrack" @click="$emit('useConsumable')">
       <TimelineMarkerMenuIcon kind="consumable" />
       <span>{{ t('consumable.useFromContext') }}</span>
-    </EaButton>
-    <EaButton
-      v-if="canReceiveHit"
-      type="button"
-      class="menu-item"
-      variant="ghost"
-      size="sm"
-      role="menuitem"
-      @click="$emit('receiveHit')"
-    >
+    </TimelineMenuButton>
+    <TimelineMenuButton role="menuitem" v-if="canReceiveHit" @click="$emit('receiveHit')">
       <TimelineReceiveHitIcon />
       <span>{{ t('timeline.markerContext.operatorHit') }}</span>
-    </EaButton>
-    <EaButton
+    </TimelineMenuButton>
+    <TimelineMenuButton
+      role="menuitem"
       v-for="drop in pickups"
       :key="drop.group"
-      type="button"
-      class="menu-item"
-      variant="ghost"
-      size="sm"
-      role="menuitem"
       @click="$emit('pickup', drop.group)"
     >
       <TimelinePickupIcon :icon="drop.icon" />
       <span>{{ drop.label }}</span>
-    </EaButton>
-    <EaButton
-      type="button"
-      class="menu-item"
+    </TimelineMenuButton>
+    <TimelineMenuButton
       role="menuitem"
+      v-for="mode in ['dodge', 'perfectDodge'] as const"
+      :key="mode"
       :disabled="!canTargetTrack"
-      @click="$emit('addDodge', 'dodge')"
+      @click="$emit('addDodge', mode)"
     >
-      <TimelineMarkerMenuIcon kind="dodge" />
-      <span>{{ t('timeline.markerContext.dodge') }}</span>
-    </EaButton>
-    <EaButton
-      type="button"
-      class="menu-item"
-      role="menuitem"
-      :disabled="!canTargetTrack"
-      @click="$emit('addDodge', 'perfectDodge')"
-    >
-      <TimelineMarkerMenuIcon kind="perfectDodge" />
-      <span>{{ t('timeline.markerContext.perfectDodge') }}</span>
-    </EaButton>
+      <TimelineMarkerMenuIcon :kind="mode" />
+      <span>{{ t(`timeline.markerContext.${mode}`) }}</span>
+    </TimelineMenuButton>
   </div>
 </template>
 <style scoped>
 .submenu-list {
-  position: absolute;
-  z-index: 100;
-  top: -5px;
-  left: calc(100% - 1px);
   min-width: 140px;
   padding: 4px 0;
   display: flex;
   flex-direction: column;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateX(-4px);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease,
-    visibility 0s linear 120ms;
-}
-.menu-item.has-submenu:hover .submenu-list,
-.menu-item.has-submenu:focus-within .submenu-list {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateX(0);
-  transition-delay: 0s;
 }
 .submenu-list-item {
   width: 100%;

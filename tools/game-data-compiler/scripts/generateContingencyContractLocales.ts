@@ -1,12 +1,12 @@
+import { isMain } from './cli.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   collectContingencyContractGlobalBuffIds,
   parseContingencyContractCatalogSource,
   parseContingencyContractLayoutSource,
 } from '../src/domains/contingencyContract/contingencyContractSource.ts';
-import { writeAtomicBytes } from './downloadGameDataSources.ts';
+import { writeAtomicFile } from '../src/io.ts';
 import { requireArray, requireNonEmptyString, requireRecord } from '../src/source/primitives.ts';
 
 /** 语言文件与行为定义分别生成；返回原生依赖供同批 GlobalBuff 闭包使用。 */
@@ -86,7 +86,7 @@ export async function generateContingencyContractLocales(args: {
     if (args.check) {
       if ((await fs.readFile(output, 'utf8')).replaceAll('\r\n', '\n') !== content)
         throw new Error(`${output}: generated Contingency Contract locale is stale`);
-    } else await writeAtomicBytes(output, new TextEncoder().encode(content));
+    } else await writeAtomicFile(output, content);
   }
   return {
     contractCount: catalog.contracts.length,
@@ -101,7 +101,7 @@ export async function generateContingencyContractLocales(args: {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const check = args.includes('--check');
   const positional = args.filter(value => value !== '--check');

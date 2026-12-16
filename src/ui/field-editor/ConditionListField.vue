@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
+import { useStructuredDraft } from './useStructuredDraft';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaSelect } from '@/design-system';
 import type { CombatCondition } from '../../../packages/game-data-contract/src/conditions';
@@ -8,80 +9,40 @@ import { appendCondition, moveCondition, removeCondition } from './conditionList
 const props = defineProps<{ value: unknown; editable: boolean; label: string }>();
 const emit = defineEmits<{ change: [value: readonly CombatCondition[]]; discard: [] }>();
 const { t } = useI18n();
-const editing = ref(false);
+
 const conditions = shallowRef<readonly CombatCondition[]>([]);
 const choice = ref('');
-const error = ref('');
-const awaitingAcceptance = ref(false);
-let session = 0;
+
+const { editing, error, awaitingAcceptance, reset, begin, discard, revise, apply } =
+  useStructuredDraft(props, emit, {
+    begin() {
+      if (!Array.isArray(props.value)) throw new Error('invalid');
+      conditions.value = [...props.value];
+    },
+    clear() {
+      conditions.value = [];
+      choice.value = '';
+    },
+    proposal: () => conditions.value,
+  });
 const displayed = computed<readonly CombatCondition[]>(() =>
   editing.value ? conditions.value : Array.isArray(props.value) ? props.value : [],
 );
-function reset() {
-  session++;
-  editing.value = false;
-  conditions.value = [];
-  choice.value = '';
-  error.value = '';
-  awaitingAcceptance.value = false;
-}
-function begin() {
-  if (!props.editable || editing.value) return;
-  if (!Array.isArray(props.value)) {
-    error.value = 'invalid';
-    return;
-  }
-  session++;
-  conditions.value = [...props.value];
-  choice.value = '';
-  error.value = '';
-  editing.value = true;
-}
-function discard() {
-  reset();
-  emit('discard');
-}
-function revise() {
-  // A rejected parent proposal must not outlive a revised local draft.
-  if (error.value === 'rejected') emit('discard');
-  error.value = '';
-}
 function add() {
-  if (!props.editable || !editing.value || awaitingAcceptance.value) return;
   if (choice.value !== 'true' && choice.value !== 'false') return;
-  revise();
+  if (!revise()) return;
   conditions.value = appendCondition(conditions.value, choice.value === 'true');
   choice.value = '';
 }
 function remove(index: number) {
-  if (!props.editable || !editing.value || awaitingAcceptance.value) return;
-  revise();
+  if (!revise()) return;
   conditions.value = removeCondition(conditions.value, index);
 }
 function move(index: number, direction: -1 | 1) {
-  if (!props.editable || !editing.value || awaitingAcceptance.value) return;
   const target = index + direction;
   if (target < 0 || target >= conditions.value.length) return;
-  revise();
+  if (!revise()) return;
   conditions.value = moveCondition(conditions.value, index, target);
-}
-async function apply() {
-  if (!props.editable || !editing.value || awaitingAcceptance.value) return;
-  const applyingSession = session;
-  const next = conditions.value;
-  if (JSON.stringify(next) === JSON.stringify(props.value)) {
-    reset();
-    return;
-  }
-  awaitingAcceptance.value = true;
-  emit('change', next);
-  await nextTick();
-  if (!editing.value || applyingSession !== session) return;
-  if (JSON.stringify(props.value) === JSON.stringify(next)) reset();
-  else {
-    awaitingAcceptance.value = false;
-    error.value = 'rejected';
-  }
 }
 function summary(condition: CombatCondition): string {
   if (condition?.kind === 'constant') return String(condition.value);
@@ -89,7 +50,6 @@ function summary(condition: CombatCondition): string {
     return `${t('conditionList.source')}: ${condition.nodeId}`;
   return t('conditionList.invalid');
 }
-// Accepted commits, undo/redo and external edits invalidate index-addressed local drafts.
 watch(() => [props.value, props.editable], reset);
 </script>
 

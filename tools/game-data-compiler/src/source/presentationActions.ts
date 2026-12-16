@@ -195,15 +195,11 @@ export interface OtherCameraPresentationActionSource {
 }
 
 /** 汤芙亚专属 HUD 只订阅箭矢/能量 Buff；Buff 本身仍由正式战斗运行时维护。 */
-export function parseTyphoeaHudHintActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(value, ['arrowBuffId', 'energyBuffId'], path);
-  requireNonEmptyString(action.arrowBuffId, `${path}.arrowBuffId`);
-  requireNonEmptyString(action.energyBuffId, `${path}.energyBuffId`);
-  return { kind: 'typhoeaHudHint' };
-}
+export const parseTyphoeaHudHintActionSource = defineActionParser(
+  'typhoeaHudHint',
+  {},
+  { arrowBuffId: requireNonEmptyString, energyBuffId: requireNonEmptyString },
+);
 
 /** 只驱动 Animator 的瞄准偏移层；完整校验字段后在无表现模拟中省略。 */
 export function parseAnimatorAimOffsetActionSource(
@@ -248,41 +244,27 @@ export function parseAnimatorAimOffsetActionSource(
 }
 
 /** 队伍传送只修正空间位置；零距离模型中不改变伤害、资源、冷却或 Buff。 */
-export function parseTryToTeleportSquadActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  requireActionRecord(value, [], path);
-  return { kind: 'squadTeleportOmitted' };
-}
+export const parseTryToTeleportSquadActionSource = defineActionParser('squadTeleportOmitted', {});
 
 /**
  * 选择前闪、后闪或侧闪动画，并可把角色表现强制留在战斗待机；零空间战斗模拟不消费动画状态。
  * 字段仍完整校验，防止以后原生动作增加影响技能、Buff 或资源的参数却被静默忽略。
  */
-export function parsePlayPerfectDodgeAnimActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(value, ['forceFightIdle', 'forceFightIdleDuration'], path);
-  requireBoolean(action.forceFightIdle, `${path}.forceFightIdle`);
-  requireNumber(action.forceFightIdleDuration, `${path}.forceFightIdleDuration`);
-  return { kind: 'perfectDodgeAnimationOmitted' };
-}
+export const parsePlayPerfectDodgeAnimActionSource = defineActionParser(
+  'perfectDodgeAnimationOmitted',
+  {},
+  { forceFightIdle: requireBoolean, forceFightIdleDuration: requireNumber },
+);
 
 /**
  * 极限闪避成功链把首次 Dash 动画参数改为 false。该参数只被 IFix 表现逻辑消费，
  * 零空间模拟没有动画状态；仍严格限制字段和值，避免把未来新增的战斗参数静默裁掉。
  */
-export function parseSetFirstDashParamActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(value, ['isFirstDash'], path);
-  if (requireBoolean(action.isFirstDash, `${path}.isFirstDash`))
-    throw new Error(`${path}.isFirstDash: true branch has not been audited`);
-  return { kind: 'firstDashAnimationParameterOmitted' };
-}
+export const parseSetFirstDashParamActionSource = defineActionParser(
+  'firstDashAnimationParameterOmitted',
+  {},
+  { isFirstDash: requireBoolean },
+);
 
 /**
  * 1.4.4 ChangeSpecificLayerAction 的两个空 LayerMask 都会被 _GetLayer 解析为 -1，
@@ -372,13 +354,7 @@ export function parseSetStrafeModeActionSource(
 }
 
 /** BombClearAction 清理角色手持炸弹状态；Next 时间轴没有炸弹交互对象。 */
-export function parseBombClearActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  requireActionRecord(value, [], path);
-  return { kind: 'bombClear' };
-}
+export const parseBombClearActionSource = defineActionParser('bombClear', {});
 
 /**
  * ChangeSkillType 只修改既有技能实例的分类。Next 的内部 CastSkill 按 ID 直接解析技能定义，
@@ -536,91 +512,56 @@ export function parseImmuneTextActionSource(
   return { kind: 'immuneText' };
 }
 
-export function parseSetAnimatorParameterActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(
-    value,
-    ['paramName', 'paramAction', 'actionOnEnd', 'endAction'],
-    path,
-  );
-  requireString(action.paramName, `${path}.paramName`);
-  parseAnimatorParameterAction(action.paramAction, `${path}.paramAction`);
-  requireBoolean(action.actionOnEnd, `${path}.actionOnEnd`);
-  parseAnimatorParameterAction(action.endAction, `${path}.endAction`);
-  return { kind: 'animatorParameter' };
-}
+export const parseSetAnimatorParameterActionSource = defineActionParser(
+  'animatorParameter',
+  {},
+  {
+    paramName: requireString,
+    paramAction: parseAnimatorParameterAction,
+    actionOnEnd: requireBoolean,
+    endAction: parseAnimatorParameterAction,
+  },
+);
 
-export function parseShowHideActorActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(
-    value,
-    ['targetSettings', 'showHideType', 'modelPartEnum', 'isShow', 'affectInit', 'revertOnRelease'],
-    path,
-  );
-  parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`);
-  requireString(action.showHideType, `${path}.showHideType`);
-  requireString(action.modelPartEnum, `${path}.modelPartEnum`);
-  requireBoolean(action.isShow, `${path}.isShow`);
-  requireBoolean(action.affectInit, `${path}.affectInit`);
-  requireBoolean(action.revertOnRelease, `${path}.revertOnRelease`);
-  return { kind: 'actorVisibility' };
-}
+export const parseShowHideActorActionSource = defineActionParser(
+  'actorVisibility',
+  {},
+  {
+    targetSettings: parseTargetReferenceSource,
+    showHideType: requireString,
+    modelPartEnum: requireString,
+    isShow: requireBoolean,
+    affectInit: requireBoolean,
+    revertOnRelease: requireBoolean,
+  },
+);
 
-export function parseModifyWeaponMountPointActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(
-    value,
-    [
-      'weaponIndex',
-      'overrideIdleMountPoint',
-      'idleMountPoint',
-      'overrideFightMountPoint',
-      'fightMountPoint',
-    ],
-    path,
-  );
-  requireInteger(action.weaponIndex, `${path}.weaponIndex`);
-  requireBoolean(action.overrideIdleMountPoint, `${path}.overrideIdleMountPoint`);
-  requireString(action.idleMountPoint, `${path}.idleMountPoint`);
-  requireBoolean(action.overrideFightMountPoint, `${path}.overrideFightMountPoint`);
-  requireString(action.fightMountPoint, `${path}.fightMountPoint`);
-  return { kind: 'weaponMountPoint' };
-}
+export const parseModifyWeaponMountPointActionSource = defineActionParser(
+  'weaponMountPoint',
+  {},
+  {
+    weaponIndex: requireInteger,
+    overrideIdleMountPoint: requireBoolean,
+    idleMountPoint: requireString,
+    overrideFightMountPoint: requireBoolean,
+    fightMountPoint: requireString,
+  },
+);
 
-export function parseWeaponAnimationActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(
-    value,
-    [
-      'weaponId',
-      'paramAction',
-      'actionOnEnd',
-      'endAction',
-      'actionOnInterrupt',
-      'interruptionAction',
-      'overrideInterruptionTime',
-      'interruptionBefore',
-    ],
-    path,
-  );
-  requireInteger(action.weaponId, `${path}.weaponId`);
-  parseAnimatorParameterAction(action.paramAction, `${path}.paramAction`);
-  requireBoolean(action.actionOnEnd, `${path}.actionOnEnd`);
-  parseAnimatorParameterAction(action.endAction, `${path}.endAction`);
-  requireBoolean(action.actionOnInterrupt, `${path}.actionOnInterrupt`);
-  parseAnimatorParameterAction(action.interruptionAction, `${path}.interruptionAction`);
-  requireBoolean(action.overrideInterruptionTime, `${path}.overrideInterruptionTime`);
-  requireNumber(action.interruptionBefore, `${path}.interruptionBefore`);
-  return { kind: 'weaponAnimation' };
-}
+export const parseWeaponAnimationActionSource = defineActionParser(
+  'weaponAnimation',
+  {},
+  {
+    weaponId: requireInteger,
+    paramAction: parseAnimatorParameterAction,
+    actionOnEnd: requireBoolean,
+    endAction: parseAnimatorParameterAction,
+    actionOnInterrupt: requireBoolean,
+    interruptionAction: parseAnimatorParameterAction,
+    overrideInterruptionTime: requireBoolean,
+    interruptionBefore: requireNumber,
+  },
+);
 
 function parseAnimatorParameterAction(value: unknown, path: string): void {
   const action = requireRecord(value, path);
@@ -642,13 +583,7 @@ export function parseHideUiActionSource(value: unknown, path: string): HideUiAct
   return { kind: 'hideUi', onlyBlockInput };
 }
 
-export function parseUltimateShowActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  requireActionRecord(value, [], path);
-  return { kind: 'ultimateShow' };
-}
+export const parseUltimateShowActionSource = defineActionParser('ultimateShow', {});
 
 /**
  * 1.4.4 IgnoreModelIntervalCheck.ExecuteInternal (RVA 0x06CFFC80) calls
@@ -657,13 +592,10 @@ export function parseUltimateShowActionSource(
  * common metadata and only changes the model loader's per-frame work budget;
  * a headless combat projection may therefore omit it after strict validation.
  */
-export function parseIgnoreModelIntervalCheckActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  requireActionRecord(value, [], path);
-  return { kind: 'modelIntervalCheck' };
-}
+export const parseIgnoreModelIntervalCheckActionSource = defineActionParser(
+  'modelIntervalCheck',
+  {},
+);
 
 export function parseAnimatedCameraActionSource(
   value: unknown,
@@ -843,15 +775,11 @@ export function parseVoicePlaybackActionSource(
   return { kind: resume ? 'voiceResume' : 'voicePause', inputKey };
 }
 
-export function parseVoiceInterruptActionSource(
-  value: unknown,
-  path: string,
-): CameraPresentationActionSource {
-  const action = requireActionRecord(value, ['_interruptImmediately', '_canInterruptTimeMs'], path);
-  requireBoolean(action._interruptImmediately, `${path}._interruptImmediately`);
-  requireInteger(action._canInterruptTimeMs, `${path}._canInterruptTimeMs`);
-  return { kind: 'voiceInterrupt' };
-}
+export const parseVoiceInterruptActionSource = defineActionParser(
+  'voiceInterrupt',
+  {},
+  { _interruptImmediately: requireBoolean, _canInterruptTimeMs: requireInteger },
+);
 
 export function parseCameraRotateActionSource(
   value: unknown,

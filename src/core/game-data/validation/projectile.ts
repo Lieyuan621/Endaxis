@@ -3,17 +3,19 @@ import { COMBAT_FACTIONS } from '../../../../packages/game-data-contract/src/pri
 import { PROJECTILE_CALLBACK_EVENTS } from '../../../../packages/game-data-contract/src/projectileSchedule';
 import { validateTargetQuery } from './combatConditions';
 import {
+  TAG_QUERY_TYPES_SET,
+  validateActionValueOperand,
+  validateGameplayTags,
+} from './definitionValues';
+import {
   asRecord,
   push,
   requireBoolean,
   requireEnum,
   requireFiniteNumber,
   requireString,
-  TAG_QUERY_TYPES_SET,
-  type SkillDefinitionValidationIssue,
-  validateActionValueOperand,
-  validateGameplayTags,
-} from './definitionValues';
+  type ValidationIssue,
+} from '../../validationFields';
 
 const EVENTS = new Set<string>(PROJECTILE_CALLBACK_EVENTS);
 const HIT_TARGETS = new Set(['controlledOperator', 'allOperators', 'currentTarget']);
@@ -24,7 +26,7 @@ const FACTIONS = new Set<string>(COMBAT_FACTIONS);
 function staticFrame(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
   previous?: number,
   end?: number,
 ): number | undefined {
@@ -53,7 +55,7 @@ function validateSchedule(
   value: unknown,
   events: readonly (string | null)[],
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
 ): void {
   const schedule = asRecord(value, path, out);
   if (!schedule) return;
@@ -91,8 +93,8 @@ export function validateProjectileAction(
   parameters: Record<string, unknown>,
   callbacks: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
-  validateChild: (skill: unknown, path: string, out: SkillDefinitionValidationIssue[]) => void,
+  out: ValidationIssue[],
+  validateChild: (skill: unknown, path: string, out: ValidationIssue[]) => void,
 ): void {
   const base = `${path}.parameters`;
   requireString(parameters, 'projectileId', base, out);

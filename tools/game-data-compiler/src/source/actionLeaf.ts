@@ -234,6 +234,7 @@ import {
   parseTargetHitStopActionSource,
   parseBreakoutActionSource,
 } from './stumpControlActions.ts';
+import { defineActionParser } from './actionParser.ts';
 import { parseTagQuerySource, type TagQuerySource } from './tagQuery.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 import { parseTargetGroupActionSource, type TargetGroupActionSource } from './targetGroup.ts';
@@ -309,6 +310,56 @@ function read<F extends string, A>(
 
 // 单一解析器能读完的动作在这里登记。来源类型直接取自解析器返回值。
 const ACTION_READERS = {
+  MarkInheritSkillCastIdOnNormalAttack: read(
+    'skillCastInheritance',
+    defineActionParser('inheritSkillCastInfoForBasicAttack', {}),
+  ),
+  SetDamageTagImmuneRule: read(
+    'incomingDamageDefense',
+    defineActionParser('damageTagImmunity', {
+      target: parseTargetReferenceSource,
+      query: ['immuneQuery', parseTagQuerySource],
+    }),
+  ),
+  TriggerFakeBuffConsumeEvent: read(
+    'buffConsumeEvent',
+    defineActionParser(
+      'buffConsumeEvent',
+      {
+        source: ['eventSource', parseTargetReferenceSource],
+        owner: ['buffOwner', parseTargetReferenceSource],
+        buffId: requireNonEmptyString,
+        layers: ['layerCount', parseScalarSource],
+      },
+      {
+        eventType(value, path) {
+          if (value !== 'Consume') throw new Error(`${path}: unsupported Buff event '${value}'`);
+        },
+      },
+    ),
+  ),
+  ChangeOriginSkillToEventContextSkill: read(
+    'actionEnvironmentSkill',
+    defineActionParser('changeOriginSkillToEventContextSkill', {}, { m_info: requireString }),
+  ),
+  TerminateAddingBuff: read(
+    'buffApplicationTermination',
+    defineActionParser('terminateAddingBuff', {}),
+  ),
+  ComboLockAction: read(
+    'comboLock',
+    defineActionParser('comboLock', { duration: parseScalarSource }),
+  ),
+  RefreshBuffAttrModifierValue: read(
+    'buffModifierRefresh',
+    defineActionParser('buffModifierRefresh', {}),
+  ),
+  SkillAffixAction: read('skillAffix', defineActionParser('skillAffix', {})),
+  FinishCurBuff: read('buffFinish', defineActionParser('finishCurrentBuff', {})),
+  SaveDamageSkillCastId: read(
+    'damageSkillCastRecord',
+    defineActionParser('saveDamageSkillCastId', {}),
+  ),
   OverrideRawAttributeAction: read('rawAttributeOverride', parseRawAttributeOverrideSource),
   SimpleCalcBBAction: read('blackboardCalculation', parseBlackboardCalculationActionSource),
   ModifyDynamicBlackboard: read('blackboardMutation', parseBlackboardMutationActionSource),
@@ -402,6 +453,11 @@ const ACTION_READERS = {
   RecoverPoiseAction: read('recoverPoise', parseRecoverPoiseActionSource),
   BreakInteractiveAction: read('environment', parseBreakInteractiveActionSource),
   SpellInfliction: read('elementalInfliction', parseElementalInflictionActionSource),
+  // 原生 InverseSpellInfliction 与 SpellInfliction 载荷相同，只交换复合状态的选表顺序。
+  InverseSpellInfliction: read('elementalInfliction', (value, path) => ({
+    ...parseElementalInflictionActionSource(value, path),
+    inverseReaction: true,
+  })),
   SpellInflictionOnChar: read(
     'characterSpellInfliction',
     parseCharacterSpellInflictionActionSource,
@@ -517,9 +573,7 @@ export type KnownNativeActionLeafSource =
   | NativeLeaf<'collectedBuffBlackboard', CollectedBuffBlackboardActionSource>
   | NativeLeaf<'disabled', { readonly kind: 'disabled'; readonly nativeActionType: string }>
   | NativeLeaf<'condition', NativeConditionSource>
-  | NativeLeaf<'actionEnvironmentSkill', { readonly kind: 'changeOriginSkillToEventContextSkill' }>
   | NativeLeaf<'healthFloor', HealthFloorActionSource>
-  | NativeLeaf<'buffApplicationTermination', { readonly kind: 'terminateAddingBuff' }>
   | NativeLeaf<'characterIdentity', CharacterIdentityReadActionSource | SquadSlotActionSource>
   | NativeLeaf<'targetGroup', TargetGroupActionSource>
   | NativeLeaf<
@@ -542,15 +596,6 @@ export type KnownNativeActionLeafSource =
         readonly max: 'Walk' | 'Run' | 'Sprint';
       }
     >
-  | NativeLeaf<'skillCastInheritance', { readonly kind: 'inheritSkillCastInfoForBasicAttack' }>
-  | NativeLeaf<
-      'incomingDamageDefense',
-      {
-        readonly kind: 'damageTagImmunity';
-        readonly target: TargetReferenceSource;
-        readonly query: TagQuerySource;
-      }
-    >
   | NativeLeaf<'buffApplication', BuffApplicationActionSource>
   | NativeLeaf<
       'aura',
@@ -558,16 +603,6 @@ export type KnownNativeActionLeafSource =
       | AuraReferenceActionSource
       | DirectRangedAuraActionSource<KnownNativeActionLeafSource>
     >
-  | NativeLeaf<'skillAffix', { readonly kind: 'skillAffix' }>
-  | NativeLeaf<'buffModifierRefresh', { readonly kind: 'buffModifierRefresh' }>
-  | {
-      readonly family: 'buffConsumeEvent';
-      readonly source: TargetReferenceSource;
-      readonly owner: TargetReferenceSource;
-      readonly buffId: string;
-      readonly layers: ScalarSource;
-    }
-  | NativeLeaf<'damageSkillCastRecord', { readonly kind: 'saveDamageSkillCastId' }>
   | NativeLeaf<
       'presentation',
       | RegisteredActions['presentation']
@@ -577,7 +612,6 @@ export type KnownNativeActionLeafSource =
           readonly actionOnClick: NativeSequenceSource<KnownNativeActionLeafSource>;
         }
     >
-  | NativeLeaf<'comboLock', { readonly kind: 'comboLock'; readonly duration: ScalarSource }>
   | NativeLeaf<'disableNormalSkill', { readonly normalOnly: boolean }>
   | NativeLeaf<
       'tagQueryListener',
@@ -651,37 +685,6 @@ function readAction(
   if (scope === 'referenceClosure' && !REFERENCE_CLOSURE_ACTION_NAMES.has(name)) return null;
   if (hasReader(name)) return ACTION_READERS[name](action, path, inheritedBlackboard);
   switch (name) {
-    case 'MarkInheritSkillCastIdOnNormalAttack':
-      requireActionRecord(action, [], path);
-      return {
-        family: 'skillCastInheritance',
-        action: { kind: 'inheritSkillCastInfoForBasicAttack' },
-      };
-    case 'SetDamageTagImmuneRule':
-      requireActionRecord(action, ['target', 'immuneQuery'], path);
-      return {
-        family: 'incomingDamageDefense',
-        action: {
-          kind: 'damageTagImmunity',
-          target: parseTargetReferenceSource(action.target, `${path}.target`),
-          query: parseTagQuerySource(action.immuneQuery, `${path}.immuneQuery`),
-        },
-      };
-    case 'TriggerFakeBuffConsumeEvent':
-      requireActionRecord(
-        action,
-        ['eventSource', 'buffOwner', 'buffId', 'layerCount', 'eventType'],
-        path,
-      );
-      if (action.eventType !== 'Consume')
-        throw new Error(`${path}.eventType: unsupported Buff event '${action.eventType}'`);
-      return {
-        family: 'buffConsumeEvent',
-        source: parseTargetReferenceSource(action.eventSource, `${path}.eventSource`),
-        owner: parseTargetReferenceSource(action.buffOwner, `${path}.buffOwner`),
-        buffId: requireNonEmptyString(action.buffId, `${path}.buffId`),
-        layers: parseScalarSource(action.layerCount, `${path}.layerCount`, inheritedBlackboard),
-      };
     case 'ShowComboRingQte': {
       requireActionRecord(
         action,
@@ -726,12 +729,6 @@ function readAction(
           (leaf, leafPath) => parseKnownNativeActionLeafSource(leaf, leafPath, inheritedBlackboard),
         ),
       };
-    case 'InverseSpellInfliction':
-      // 原生 InverseSpellInfliction 与 SpellInfliction 载荷相同，只交换复合状态的选表顺序。
-      return {
-        family: 'elementalInfliction',
-        action: { ...parseElementalInflictionActionSource(action, path), inverseReaction: true },
-      };
     case 'TagQueryListenerAction': {
       requireActionRecord(
         action,
@@ -763,13 +760,6 @@ function readAction(
         family: 'presentation',
         action: parseVoicePlaybackActionSource(action, path, name === 'VoiceTriggerResumeAction'),
       };
-    case 'ChangeOriginSkillToEventContextSkill':
-      requireActionRecord(action, ['m_info'], path);
-      requireString(action.m_info, `${path}.m_info`);
-      return {
-        family: 'actionEnvironmentSkill',
-        action: { kind: 'changeOriginSkillToEventContextSkill' },
-      };
     case 'ModifyCollectedBuffBbValue':
     case 'SaveCollectedBuffBbValue':
       return {
@@ -781,9 +771,6 @@ function readAction(
           inheritedBlackboard,
         ),
       };
-    case 'TerminateAddingBuff':
-      requireActionRecord(action, [], path);
-      return { family: 'buffApplicationTermination', action: { kind: 'terminateAddingBuff' } };
     case 'SetHpFloor': {
       requireActionRecord(
         action,
@@ -856,6 +843,7 @@ function readAction(
     case 'ContinuousFindTargetAction':
     case 'MergeTargetAction':
     case 'PickTargetAction':
+    case 'TargetPostProcessorAction':
     case 'ConvertToTargetContext': {
       const targetGroup = parseTargetGroupActionSource(action, path, inheritedBlackboard);
       if (!targetGroup) throw new Error(`${path}: failed to parse target group action ${name}`);
@@ -871,20 +859,6 @@ function readAction(
         },
       };
     }
-    case 'TargetPostProcessorAction': {
-      const targetGroup = parseTargetGroupActionSource(action, path, inheritedBlackboard);
-      if (!targetGroup) throw new Error(`${path}: failed to parse target group action ${name}`);
-      return { family: 'targetGroup', action: targetGroup };
-    }
-    case 'ComboLockAction':
-      requireActionRecord(action, ['duration'], path);
-      return {
-        family: 'comboLock',
-        action: {
-          kind: 'comboLock',
-          duration: parseScalarSource(action.duration, `${path}.duration`, inheritedBlackboard),
-        },
-      };
     case 'DisableNormalSkillWithUI':
       requireActionRecord(action, ['autoFinishByAction', 'normalSkillSubTypeFilter'], path);
       if (
@@ -896,9 +870,6 @@ function readAction(
         family: 'disableNormalSkill',
         action: { normalOnly: action.normalSkillSubTypeFilter === 'Normal' },
       };
-    case 'RefreshBuffAttrModifierValue':
-      requireActionRecord(action, [], path);
-      return { family: 'buffModifierRefresh', action: { kind: 'buffModifierRefresh' } };
     case 'EventListenerAction': {
       requireActionRecord(action, ['abilityActionMap'], path);
       const events = requireArray(action.abilityActionMap, `${path}.abilityActionMap`).map(
@@ -1009,15 +980,6 @@ function readAction(
                   parseKnownNativeActionSequenceSource(sequence, sequencePath, inheritedBlackboard),
                 ),
       };
-    case 'SkillAffixAction':
-      requireActionRecord(action, [], path);
-      return { family: 'skillAffix', action: { kind: 'skillAffix' } };
-    case 'FinishCurBuff':
-      requireActionRecord(action, [], path);
-      return { family: 'buffFinish', action: { kind: 'finishCurrentBuff' } };
-    case 'SaveDamageSkillCastId':
-      requireActionRecord(action, [], path);
-      return { family: 'damageSkillCastRecord', action: { kind: 'saveDamageSkillCastId' } };
     case 'AttackClickListenerAction': {
       requireActionRecord(action, ['onlyWhenOwnerIsMainChar', 'actionOnClick'], path);
       return {

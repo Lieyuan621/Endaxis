@@ -2,7 +2,8 @@
  * 从伤害、治疗和最大生命变更回执提取敌人生命变化，保留原始事件顺序。
  * 只检查和搬运字段，不算伤害、不算护甲减免。
  */
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { requireIdentity, requireNumber } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 
 /** 一次落到敌人身上的生命变化事实。 */
 export interface EnemyHealthChangePoint {
@@ -18,68 +19,31 @@ export interface EnemyHealthChangePoint {
   readonly previousHealth?: number;
 }
 
-function requireIdentity(entry: CombatReceiptEntry, key: 'sourceId' | 'targetId'): string {
-  const value = entry[key];
-  if (value === undefined || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no ${key}`);
-  }
-  return value;
-}
-
-function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
-  if (entry.data === undefined) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no data`);
-  }
-  return entry.data;
-}
-
-function requireNumber(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): number {
-  const value = data[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no finite ${key}`);
-  }
-  return value;
-}
-
 function readPoint(entry: CombatReceiptEntry): EnemyHealthChangePoint {
-  const data = requireData(entry);
-  if (entry.event === 'MaxHealthChanged' || entry.event === 'EnemyHealthCleared') {
-    const remainingHealth = requireNumber(entry, data, 'currentHealth');
-    return {
-      frame: entry.frame,
-      time: entry.time,
-      sequence: entry.sequence,
-      sourceId: requireIdentity(entry, 'sourceId'),
-      targetId: requireIdentity(entry, 'targetId'),
-      healthChange: remainingHealth - requireNumber(entry, data, 'previousHealth'),
-      previousHealth: requireNumber(entry, data, 'previousHealth'),
-      remainingHealth,
-      ...(entry.event === 'MaxHealthChanged'
-        ? { maxHealth: requireNumber(entry, data, 'maxHealth') }
-        : {}),
-    };
-  }
-  return {
-    frame: entry.frame,
-    time: entry.time,
-    sequence: entry.sequence,
+  const { frame, time, sequence, event } = entry;
+  const identity = {
+    frame,
+    time,
+    sequence,
     sourceId: requireIdentity(entry, 'sourceId'),
     targetId: requireIdentity(entry, 'targetId'),
-    healthChange:
-      requireNumber(
-        entry,
-        data,
-        entry.event === 'HealingApplied' ? 'actualHealing' : 'actualDamage',
-      ) * (entry.event === 'HealingApplied' ? 1 : -1),
-    remainingHealth: requireNumber(
-      entry,
-      data,
-      entry.event === 'HealingApplied' ? 'currentHealth' : 'remainingHealth',
-    ),
+  };
+  if (event === 'DamageApplied')
+    return {
+      ...identity,
+      healthChange: -requireNumber(entry, 'actualDamage'),
+      remainingHealth: requireNumber(entry, 'remainingHealth'),
+    };
+  const remainingHealth = requireNumber(entry, 'currentHealth');
+  if (event === 'HealingApplied')
+    return { ...identity, healthChange: requireNumber(entry, 'actualHealing'), remainingHealth };
+  const previousHealth = requireNumber(entry, 'previousHealth');
+  return {
+    ...identity,
+    previousHealth,
+    remainingHealth,
+    healthChange: remainingHealth - previousHealth,
+    ...(event === 'MaxHealthChanged' ? { maxHealth: requireNumber(entry, 'maxHealth') } : {}),
   };
 }
 

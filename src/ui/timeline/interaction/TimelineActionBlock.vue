@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatFrameSeconds } from '../timeFormatting';
+import type { TimelineViewport } from '../useTimelineViewport';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaTooltip } from '@/design-system';
 /**
@@ -13,61 +15,67 @@ import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import { PROJECT_FPS } from '../../../core/project/schema';
 import { useAppearance } from '../../appearance/useAppearance';
 import { adaptColorForLightSurface, hexToRgba, solidFillForLightTrack } from '../../gameColors';
+import type { ConnectionPreview } from './useTimelineConnectionDrag';
 import type { TimelineConnectionPort } from './timelineConnections';
 import {
   projectTimelineHitMarkerLeftPx,
   type TimelineHitMarkerView,
 } from '../results/timelineHitProjection';
 
-import type { TimelineBlockDisplay, TimelineDurationBar } from '../results/timelineBlockDisplay';
+import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
+import {
+  skillTypeColor,
+  type TimelineBlockDisplay,
+  type TimelineDurationBar,
+} from '../results/timelineBlockDisplay';
 
 const props = defineProps<
-  TimelineBlockDisplay & {
-    actionId: string;
-    operationType: OperationType | null;
-    width: number;
-    /** 同轨文档顺序投影出的稳定叠放序号；只参与 paint，不进入项目模型。 */
-    stackOrder?: number;
-    selected?: boolean;
-    /** 原生成功分支回执确认的完美连携，不从时间邻接猜测。 */
-    perfect?: boolean;
-    disabled?: boolean;
-    locked?: boolean;
-    edited?: boolean;
-    lockedText?: string;
-    disabledText?: string;
-    editedText?: string;
-    moving?: boolean;
-    /**
-     * 技能已经开始，但模拟结果还不能确定技能块的结束时间。
-     * 此时块宽暂用技能定义中的时长，右侧显示虚线，表示这不是已算出的终点。
-     * 例如模拟只算到第 10 秒，而技能块应在第 12 秒结束。
-     */
-    durationPending?: boolean;
-    color?: string | null;
-    connectionToolEnabled?: boolean;
-    connectionDragging?: boolean;
-    connectionSourceActionId?: string | null;
-    connectionTargetValid?: boolean;
-    /** 合法性诊断归约到该技能块的警告标记。 */
-    warning?: boolean;
-    warningFallbackText?: string;
-    /** 技能块上的独立命中点标记，点击后打开命中详情。 */
-    hits?: readonly TimelineHitMarkerView[];
-    /** 由该技能产生的时间膨胀流光，沿用旧版从技能块左侧开始并裁剪到块内。 */
-    timeDilationSegments?: readonly { readonly left: number; readonly width: number }[];
-    pxPerFrame: number;
-  }
+  TimelineBlockDisplay &
+    TimelineSkillBlockLayout & {
+      actionId: string;
+      operationType: OperationType | null;
+      selected?: boolean;
+      /** 原生成功分支回执确认的完美连携，不从时间邻接猜测。 */
+      perfect?: boolean;
+      disabled?: boolean;
+      locked?: boolean;
+      edited?: boolean;
+      lockedText: string;
+      disabledText: string;
+      editedText: string;
+      moving?: boolean;
+      /**
+       * 技能已经开始，但模拟结果还不能确定技能块的结束时间。
+       * 此时块宽暂用技能定义中的时长，右侧显示虚线，表示这不是已算出的终点。
+       * 例如模拟只算到第 10 秒，而技能块应在第 12 秒结束。
+       */
+      durationPending?: boolean;
+      connectionToolEnabled?: boolean;
+      connectionDrag?: ConnectionPreview | null;
+      /** 合法性诊断归约到该技能块的警告标记。 */
+      warning?: boolean;
+      warningFallbackText: string;
+      /** 技能块上的独立命中点标记，点击后打开命中详情。 */
+      hits: readonly TimelineHitMarkerView[];
+      viewport: TimelineViewport;
+      /** 由该技能产生的时间膨胀流光，沿用旧版从技能块左侧开始并裁剪到块内。 */
+      timeDilationSegments?: readonly { readonly left: number; readonly width: number }[];
+      pxPerFrame: number;
+    }
 >();
 
 const emit = defineEmits<{
-  select: [event: MouseEvent];
-  movePointerDown: [event: PointerEvent];
+  select: [event: MouseEvent, actionId: string];
+  movePointerDown: [event: PointerEvent, actionId: string];
   pointermove: [event: PointerEvent, actionId: string];
-  contextmenu: [event: MouseEvent];
-  connectionPointerDown: [event: PointerEvent, port: TimelineConnectionPort];
-  hitClick: [hitId: string, executionFrame?: number];
-  hoverChange: [hovered: boolean];
+  contextmenu: [
+    event: MouseEvent,
+    trackIndex: TimelineSkillBlockLayout['trackIndex'],
+    actionId: string,
+  ];
+  connectionPointerDown: [event: PointerEvent, actionId: string, port: TimelineConnectionPort];
+  hitClick: [actionId: string, hitId: string, executionFrame?: number];
+  hoverChange: [actionId: string, hovered: boolean];
 }>();
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
@@ -86,49 +94,19 @@ const TYPE_SHORTHAND: Readonly<Partial<Record<OperationType, string>>> = {
   dodge: 'D',
 };
 
-const MAIN_ACTION_COLORS = {
-  basicAttack: '#aaaaaa',
-  battleSkill: '#ffffff',
-  comboSkill: '#fdd900',
-  dodge: '#69c0ff',
-  finisher: '#a61d24',
-  ultimate: '#00e5ff',
-  default: '#8c8c8c',
-} as const;
-
 const displayLabel = computed(() => {
   if (props.pxPerFrame * PROJECT_FPS >= 30) return props.label;
   return props.operationType === null ? '?' : (TYPE_SHORTHAND[props.operationType] ?? '?');
 });
 
-const defaultAccent = computed(() => {
-  switch (props.operationType) {
-    case 'comboSkill':
-      return MAIN_ACTION_COLORS.comboSkill;
-    case 'finisher':
-      return MAIN_ACTION_COLORS.finisher;
-    case 'plungingAttack':
-    case 'dodge':
-      return MAIN_ACTION_COLORS.dodge;
-    case 'ultimate':
-      return MAIN_ACTION_COLORS.ultimate;
-    case 'basicAttack':
-      return MAIN_ACTION_COLORS.basicAttack;
-    case 'battleSkill':
-      return MAIN_ACTION_COLORS.battleSkill;
-    default:
-      return MAIN_ACTION_COLORS.default;
-  }
+const paintedAccent = computed(() => {
+  const color = props.color || skillTypeColor(props.operationType);
+  return isLightAppearance.value ? adaptColorForLightSurface(color) : color;
 });
-
-const actionAccent = computed(() => props.color || defaultAccent.value);
-const paintedAccent = computed(() =>
-  isLightAppearance.value ? adaptColorForLightSurface(actionAccent.value) : actionAccent.value,
-);
 const showConnectionPorts = computed(() => {
   if (scenarioReadOnly.value) return false;
-  if (props.connectionDragging) {
-    return hovered.value && props.connectionSourceActionId !== props.actionId;
+  if (props.connectionDrag) {
+    return hovered.value && props.connectionDrag.skillCastId !== props.actionId;
   }
   if (!props.connectionToolEnabled) return false;
   return hovered.value || props.selected === true;
@@ -137,12 +115,16 @@ const showConnectionPorts = computed(() => {
 const blockStyle = computed<Record<string, string>>(() => {
   const accent = paintedAccent.value;
   const light = isLightAppearance.value;
+  const cooldown =
+    props.operationType === 'comboSkill' || props.operationType === 'ultimate'
+      ? skillTypeColor(props.operationType)
+      : '#ff6fae';
   const surface = 'var(--ea-workbench-main, #18181c)';
   const warningOffset = props.warning ? 14 : 0;
   const disabledOffset = props.showDecorations && props.disabled ? 14 : 0;
   return {
-    width: `${Math.max(2, props.width)}px`,
-    zIndex: `calc(${props.moving ? 20000 : props.selected ? 10000 : 10} + ${props.stackOrder ?? 0})`,
+    width: `${props.width}px`,
+    zIndex: `calc(${props.moving ? 20000 : props.selected ? 10000 : 10} + ${props.stackOrder})`,
     '--action-accent': accent,
     '--action-surface': surface,
     '--action-fill': light
@@ -168,18 +150,10 @@ const blockStyle = computed<Record<string, string>>(() => {
       ? '0 0 0 1px rgba(140, 110, 0, 0.55), 0 0 10px rgba(180, 140, 0, 0.22)'
       : '0 0 0 1px rgba(255, 242, 168, 0.75), 0 0 14px color-mix(in srgb, var(--ea-gold) 55%, transparent)',
     '--cooldown-accent': light
-      ? adaptColorForLightSurface(
-          props.operationType === 'comboSkill'
-            ? MAIN_ACTION_COLORS.comboSkill
-            : props.operationType === 'ultimate'
-              ? MAIN_ACTION_COLORS.ultimate
-              : '#ff6fae',
-        )
+      ? adaptColorForLightSurface(cooldown)
       : props.operationType === 'comboSkill'
         ? 'var(--ea-gold)'
-        : props.operationType === 'ultimate'
-          ? MAIN_ACTION_COLORS.ultimate
-          : '#ff6fae',
+        : cooldown,
     '--enhancement-accent': light ? adaptColorForLightSurface('#b37feb') : '#b37feb',
     '--disabled-mark-right': `${2 + warningOffset}px`,
     '--edited-mark-right': `${2 + warningOffset + disabledOffset}px`,
@@ -188,13 +162,31 @@ const blockStyle = computed<Record<string, string>>(() => {
 
 function beginMove(event: PointerEvent): void {
   if (scenarioReadOnly.value || props.connectionToolEnabled) return;
-  emit('movePointerDown', event);
+  emit('movePointerDown', event, props.actionId);
 }
 
 function setHovered(value: boolean): void {
   hovered.value = value;
-  emit('hoverChange', value);
+  emit('hoverChange', props.actionId, value);
 }
+
+const visibleHits = computed<readonly TimelineHitMarkerView[] | undefined>(previous => {
+  const hits = props.hits;
+  if (hits.length === 0) return undefined;
+  const range = props.viewport.tracks;
+  if (!range) return hits;
+  const start = range.left - props.left;
+  const end = range.right - props.left;
+  const visible = hits.filter(hit => {
+    const offset = projectTimelineHitMarkerLeftPx(hit.leftPx);
+    return offset >= start && offset <= end;
+  });
+  if (visible.length === 0) return undefined;
+  if (visible.length === hits.length) return hits;
+  return previous?.length === visible.length && visible.every((hit, i) => hit === previous[i])
+    ? previous
+    : visible;
+});
 
 function markerStyle(marker: TimelineHitMarkerView): Record<string, string> {
   return {
@@ -209,11 +201,6 @@ function durationBarStyle(bar: TimelineDurationBar) {
     top: `${56 + bar.row * 8}px`,
     width: `${Math.max(1, bar.durationFrames * props.pxPerFrame)}px`,
   };
-}
-
-function formatDurationFrames(frames: number): string {
-  const seconds = frames / PROJECT_FPS;
-  return `${Number(seconds.toFixed(2))}s`;
 }
 </script>
 
@@ -237,8 +224,8 @@ function formatDurationFrames(frames: number): string {
     :draggable="false"
     @pointerdown="beginMove"
     @pointermove="emit('pointermove', $event, actionId)"
-    @click.stop="$emit('select', $event)"
-    @contextmenu.prevent.stop="$emit('contextmenu', $event)"
+    @click.stop="$emit('select', $event, actionId)"
+    @contextmenu.prevent.stop="$emit('contextmenu', $event, trackIndex, actionId)"
     @mouseenter="setHovered(true)"
     @mouseleave="setHovered(false)"
     :data-selected="selected"
@@ -265,7 +252,7 @@ function formatDurationFrames(frames: number): string {
     </template>
     <span v-if="durationPending" class="duration-pending-mark" aria-hidden="true"></span>
     <span
-      v-for="hit in hits"
+      v-for="hit in visibleHits"
       :key="`${hit.hitId}:${hit.executionFrame ?? 'preview'}`"
       class="hit-marker"
       :class="{
@@ -277,11 +264,11 @@ function formatDurationFrames(frames: number): string {
       :title="hit.title ?? ''"
       draggable="false"
       @pointerdown.stop
-      @mousedown.stop.prevent="$emit('hitClick', hit.hitId, hit.executionFrame)"
+      @mousedown.stop.prevent="$emit('hitClick', actionId, hit.hitId, hit.executionFrame)"
     ></span>
     <EaTooltip
       v-if="warning"
-      :content="warningText || warningFallbackText || ''"
+      :content="warningText || warningFallbackText"
       placement="top"
       effect="dark"
       :show-after="80"
@@ -362,7 +349,9 @@ function formatDurationFrames(frames: number): string {
       :style="durationBarStyle(bar)"
       aria-hidden="true"
     >
-      <span class="duration-bar__duration">{{ formatDurationFrames(bar.durationFrames) }}</span>
+      <span class="duration-bar__duration">{{
+        formatFrameSeconds(bar.durationFrames, 'compact')
+      }}</span>
       <span v-if="bar.completed" class="duration-bar__end"></span>
     </span>
     <span
@@ -372,11 +361,11 @@ function formatDurationFrames(frames: number): string {
       class="connection-port"
       :class="[
         `connection-port--${port}`,
-        { 'is-invalid-target': connectionTargetValid === false },
+        { 'is-invalid-target': connectionDrag && !connectionDrag.targets.has(actionId) },
       ]"
       :data-connection-action-id="actionId"
       :data-connection-port="port"
-      @pointerdown.stop.prevent="$emit('connectionPointerDown', $event, port)"
+      @pointerdown.stop.prevent="$emit('connectionPointerDown', $event, actionId, port)"
     ></span>
   </button>
 </template>
@@ -575,7 +564,8 @@ function formatDurationFrames(frames: number): string {
 
 .connection-port {
   position: absolute;
-  z-index: 3;
+  /* 仅在连线模式显示，端口优先于同位置的命中标记。 */
+  z-index: 31;
   width: 16px;
   height: 16px;
   cursor: crosshair;

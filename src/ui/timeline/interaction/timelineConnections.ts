@@ -5,10 +5,32 @@
  */
 import type { ConnectionDocument, ScenarioDocument } from '../../../core/project/schema';
 
-export type TimelineConnectionPort =
-  'top' | 'right' | 'bottom' | 'left' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export const connectionDirections = {
+  right: { x: 1, y: 0 },
+  left: { x: -1, y: 0 },
+  top: { x: 0, y: -1 },
+  bottom: { x: 0, y: 1 },
+  'top-right': { x: 1, y: -1 },
+  'bottom-right': { x: 1, y: 1 },
+  'top-left': { x: -1, y: -1 },
+  'bottom-left': { x: -1, y: 1 },
+} as const;
+export type TimelineConnectionPort = keyof typeof connectionDirections;
 
-/** 端口标识用连字符，旧版翻译键用驼峰式。 */
+export function isTimelineConnectionPort(value: unknown): value is TimelineConnectionPort {
+  return typeof value === 'string' && Object.hasOwn(connectionDirections, value);
+}
+
+export const connectionPorts: readonly TimelineConnectionPort[] =
+  Object.keys(connectionDirections).filter(isTimelineConnectionPort);
+
+export function connectionPort(
+  value: string | undefined,
+  fallback: TimelineConnectionPort,
+): TimelineConnectionPort {
+  return isTimelineConnectionPort(value) ? value : fallback;
+}
+
 export function connectionPortI18nKey(port: TimelineConnectionPort): string {
   return `connection.portPosition.${port.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())}`;
 }
@@ -28,30 +50,21 @@ export interface UpdateTimelineConnectionInput {
   readonly consumption?: boolean;
 }
 
-function containsSkillCast(scenario: ScenarioDocument, skillCastId: string): boolean {
-  return scenario.tracks.some(track =>
-    track?.skillCasts.some(skillCast => skillCast.id === skillCastId),
-  );
-}
-
-/** 技能块端口拖放与最终文档命令共用的合法性判断。 */
-export function canCreateSkillCastConnection(
+/** 拖动预览和提交共用同一规则。同一方向不能重复连线，改接时排除原连线。 */
+export function skillCastConnectionTargets(
   scenario: ScenarioDocument,
-  fromSkillCastId: string,
-  toSkillCastId: string,
-  exceptConnectionId?: string,
-): boolean {
-  return (
-    fromSkillCastId !== toSkillCastId &&
-    containsSkillCast(scenario, fromSkillCastId) &&
-    containsSkillCast(scenario, toSkillCastId) &&
-    !scenario.connections.some(
-      connection =>
-        connection.id !== exceptConnectionId &&
-        connection.from.skillCastId === fromSkillCastId &&
-        connection.to.skillCastId === toSkillCastId,
-    )
-  );
+  from: string,
+  existingConnectionId?: string,
+): ReadonlySet<string> {
+  const targets = new Set<string>();
+  for (const track of scenario.tracks) {
+    if (track) for (const cast of track.skillCasts) targets.add(cast.id);
+  }
+  if (!targets.delete(from)) return new Set();
+  for (const { id, from: source, to } of scenario.connections) {
+    if (id !== existingConnectionId && source.skillCastId === from) targets.delete(to.skillCastId);
+  }
+  return targets;
 }
 
 /** 拖动已选连线终点时保留连线身份和来源端口，只修改目标。 */
@@ -65,11 +78,8 @@ export function retargetSkillCastConnection(
   if (index < 0) return scenario;
   const connection = scenario.connections[index]!;
   if (
-    !canCreateSkillCastConnection(
-      scenario,
-      connection.from.skillCastId,
+    !skillCastConnectionTargets(scenario, connection.from.skillCastId, connectionId).has(
       toSkillCastId,
-      connectionId,
     )
   )
     return scenario;
@@ -87,7 +97,7 @@ export function createSkillCastConnection(
   scenario: ScenarioDocument,
   input: CreateSkillCastConnectionInput,
 ): ScenarioDocument {
-  if (!canCreateSkillCastConnection(scenario, input.fromSkillCastId, input.toSkillCastId)) {
+  if (!skillCastConnectionTargets(scenario, input.fromSkillCastId).has(input.toSkillCastId)) {
     return scenario;
   }
 

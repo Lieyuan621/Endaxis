@@ -1,10 +1,7 @@
 import type { OperatorBuildPreset } from './operatorBuildPreset';
-import {
-  validateGearInstance,
-  validateOperatorInstance,
-  validateWeaponInstance,
-} from '../../core/project/scenarioValidation';
-import { isObject, type ValidationIssue } from '../../core/project/validationHelpers';
+import { validateTrackLoadout } from '../../core/project/scenarioValidation';
+import { isObject } from '../../core/project/validationHelpers';
+import type { ValidationIssue } from '../../core/validationFields';
 
 export function parseOperatorBuildPresets(data: unknown): OperatorBuildPreset[] {
   if (!Array.isArray(data)) throw new Error('Invalid preset list');
@@ -20,21 +17,10 @@ export function parseOperatorBuildPresets(data: unknown): OperatorBuildPreset[] 
     )
       throw new Error('Invalid preset');
     ids.add(item.id);
-    const build = item.build;
-    if (!isObject(build.operator) || !isObject(build.gears))
-      throw new Error('Invalid preset build');
+    // 预设必须有干员，轨道允许空槽。其余配装规则一致。
+    if (!isObject(item.build.operator)) throw new Error('Invalid preset build');
     const issues: ValidationIssue[] = [];
-    validateOperatorInstance(build.operator, 'operator', issues);
-    if (build.weapon !== null) {
-      if (!isObject(build.weapon)) throw new Error('Invalid preset weapon');
-      validateWeaponInstance(build.weapon, 'weapon', issues);
-    }
-    for (const slot of ['armor', 'gloves', 'accessory1', 'accessory2']) {
-      const gear = build.gears[slot];
-      if (gear === null) continue;
-      if (!isObject(gear)) throw new Error('Invalid preset gear');
-      validateGearInstance(gear, slot, issues);
-    }
+    validateTrackLoadout(item.build, 'build', issues);
     if (issues.length)
       throw new Error(issues.map(issue => `${issue.path}: ${issue.message}`).join('\n'));
   }

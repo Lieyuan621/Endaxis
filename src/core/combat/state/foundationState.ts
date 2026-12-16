@@ -4,7 +4,6 @@ export {
   type BuffFinishReason,
 } from '../../../../packages/game-data-contract/src/conditions';
 /** 跨状态层共享的数据节点、稳定身份和修正项；不引用执行实现或上层状态。 */
-import type { AbilityEvent } from '../../../../packages/game-data-contract/src/abilityEvents';
 import type {
   AttributeModifierSlot,
   AttributeModifierTiming,
@@ -81,13 +80,16 @@ export type AppliedDamageModifier = {
   readonly side: DamageScaleSide;
 } & DamageModifierResult;
 
-/** 与一次攻击读数同时取得的公式输入；攻击快照必须一起保存，不能事后读取当前属性。 */
-export interface AttackReceiptSnapshot {
-  readonly panelAttack: number;
+export interface AttackComponents {
   readonly operatorBaseAttack: number;
   readonly weaponBaseAttack: number;
   readonly attackPercent: number;
   readonly flatAttack: number;
+}
+
+/** 与一次攻击读数同时取得的公式输入；攻击快照必须一起保存，不能事后读取当前属性。 */
+export interface AttackReceiptSnapshot extends AttackComponents {
+  readonly panelAttack: number;
   readonly mainAttribute: OperatorAttribute;
   readonly secondaryAttribute: OperatorAttribute;
   readonly attributes: Readonly<Record<OperatorAttribute, number>>;
@@ -156,7 +158,7 @@ export function createActionBlackboardState(
   values?: Readonly<Record<string, ActionBlackboardValue>>,
   entity?: ActionBlackboardState,
 ): ActionBlackboardState {
-  return { values: new Map(Object.entries(values ?? {})), entity };
+  return { values: new Map(values && Object.entries(values)), entity };
 }
 
 /** 全局 Buff 单个实例的来源、寿命和子实例关系。 */
@@ -248,27 +250,20 @@ export function createCombatAttributeState<Key extends string>(): CombatAttribut
   };
 }
 
-export interface DamageModifierState {
+export type BuffModifierDefinition =
+  DamageModifierDefinition | HealModifierDefinition | PoiseModifierDefinition;
+
+/** 注册表和所属 Buff 共用同一份状态。条件执行器在恢复时重建，切面只保存它的进度。 */
+export interface BuffModifierState<D extends BuffModifierDefinition> {
   readonly ownerId: string;
-  readonly definition: Omit<DamageModifierDefinition, 'condition'>;
-  readonly numberSource: BuffModifierNumberSource | undefined;
+  readonly definition: Pick<D, 'enabledSide' | 'processors'>;
+  readonly numberSource: BuffModifierNumberSource;
   readonly condition: ActionSequenceState | null;
 }
 
-export interface HealModifier {
-  readonly condition: ActionSequenceState | null;
-  readonly ownerId: string;
-  readonly definition: Omit<HealModifierDefinition, 'condition'>;
-  readonly numberSource: BuffModifierNumberSource;
-}
-
-/** 由一个已启用 Buff 实例持有的失衡修正器。 */
-export interface PoiseModifier {
-  readonly condition: ActionSequenceState | null;
-  readonly ownerId: string;
-  readonly definition: Omit<PoiseModifierDefinition, 'condition'>;
-  readonly numberSource: BuffModifierNumberSource;
-}
+export type DamageModifierState = BuffModifierState<DamageModifierDefinition>;
+export type HealModifierState = BuffModifierState<HealModifierDefinition>;
+export type PoiseModifierState = BuffModifierState<PoiseModifierDefinition>;
 
 export const SHARED_SP_GAIN_ATTRIBUTES = [
   'gainEfficiency',
@@ -375,9 +370,6 @@ export interface AbilityOriginPayload extends AbilityEntityPair {
   /** undefined 是生产者未提供，null 是明确无来源，均不能回退外层事件。 */
   readonly skillCastInfo?: CombatSkillCastInfo | null;
 }
-
-/** 原生能力事件响应端口。 */
-export type AbilityResponseEventName = AbilityEvent;
 
 export interface SkillCastStartPreparation {
   readonly trigger?: readonly RuntimeTargetRef[];

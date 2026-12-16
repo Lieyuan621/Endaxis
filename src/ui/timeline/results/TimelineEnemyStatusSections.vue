@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useDisplayPreference } from '../../useDisplayPreference';
 import { preferenceFields } from '../../../data/browserPreferences';
 import { EaButton, EaChevronIcon } from '../../../design-system/index';
@@ -29,11 +30,18 @@ const compactBodyThresholds: Record<SectionKey, number> = {
 
 const props = defineProps<{
   overview?: boolean;
-  labels: Record<SectionKey, string>;
-  collapseLabel: string;
-  expandLabel: string;
   expandAllToken?: number;
 }>();
+
+const { t } = useI18n();
+const labels = computed<Record<SectionKey, string>>(() => ({
+  affliction: t(props.overview ? 'timeline.enemies.title' : 'resourceMonitor.modules.enemyStatus'),
+  poise: t('resourceMonitor.modules.stagger'),
+  sp: t('resourceMonitor.modules.sp'),
+}));
+function toggleLabel(key: SectionKey) {
+  return t(collapsed[key] ? 'timelineGrid.prep.expand' : 'common.close');
+}
 
 const minimumBodyHeight = monitorSectionBodyMinimums();
 
@@ -203,14 +211,14 @@ onBeforeUnmount(() => {
           height: `${sectionLayout.rects[key].shellHeight}px`,
         }"
       >
-        <span v-if="collapsed[key]" class="section-summary">{{ props.labels[key] }}</span>
+        <span v-if="collapsed[key]" class="section-summary">{{ labels[key] }}</span>
         <EaButton
           variant="ghost"
           size="sm"
           type="button"
           class="section-toggle"
-          :title="collapsed[key] ? props.expandLabel : props.collapseLabel"
-          :aria-label="`${collapsed[key] ? props.expandLabel : props.collapseLabel}：${props.labels[key]}`"
+          :title="toggleLabel(key)"
+          :aria-label="`${toggleLabel(key)}：${labels[key]}`"
           :aria-expanded="!collapsed[key]"
           @click="toggle(key)"
         >
@@ -220,7 +228,7 @@ onBeforeUnmount(() => {
             :size="16"
             :stroke-width="2.5"
           />
-          <strong>{{ props.labels[key] }}</strong>
+          <strong>{{ labels[key] }}</strong>
         </EaButton>
         <div v-if="!collapsed[key]" class="section-content">
           <slot :name="key" :compact="isSectionCompact(key)" />

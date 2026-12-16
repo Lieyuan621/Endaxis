@@ -1,15 +1,16 @@
 <script setup lang="ts">
+import type { TimelineViewport } from '../useTimelineViewport';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { formatTimelineFrame } from '../timeFormatting';
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
 
 defineProps<{
-  kind: 'simulationStart' | 'simulationEnd' | 'cycleBoundary' | 'confirmation';
+  kind: 'simulationStart' | 'simulationEnd' | 'cycleBoundary';
   label: string;
   frame: number;
   leftPx: number;
-  viewportEndPx: number;
+  viewport: TimelineViewport;
   selected?: boolean;
 }>();
 </script>
@@ -21,7 +22,7 @@ defineProps<{
     :data-boundary-kind="kind"
     :style="{
       left: `min(${leftPx}px, 100% - 1px)`,
-      '--boundary-space': Math.max(0, viewportEndPx - leftPx) + 'px',
+      '--boundary-space': Math.max(0, viewport.endPx - leftPx) + 'px',
     }"
   >
     <div class="boundary-label">
@@ -60,9 +61,6 @@ defineProps<{
 }
 .boundary-line[data-boundary-kind='cycleBoundary'] {
   --boundary-color: #d3adff;
-}
-.boundary-line[data-boundary-kind='confirmation'] {
-  --boundary-color: var(--ea-gold);
 }
 .boundary-line.is-read-only {
   cursor: default;

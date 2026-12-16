@@ -1,13 +1,13 @@
 import { resolveEnemySpawn } from '../../core/project/enemyBirthEffects';
 import { firstScenarioEnemy, levelEnemies } from '../../core/project/level';
-/**
- * 协调敌人预制体选择和属性编辑，把一次 UI 意图转换为一次场景会话提交。
- * 组件不需要知道定义默认值、秒到帧换算或用户覆盖字段的记录方式。
- */
+import { removeScenarioEnemy } from '../../core/project/enemyTargeting';
+import { isMultiEnemyModeEnabled, requiresMultiEnemyMode } from '../../core/project/multiEnemyMode';
 import { getEnemySourceDefinitionId } from '../../core/game-data/enemyDefinition';
-import { computed, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import {
   type StageEnemySelection,
+  placeScenarioEnemy,
+  updateEnemyInstance,
   createDefinitionEnemyDocument,
   createCustomEnemyDocument,
   replaceEnemyEditableValues,
@@ -15,10 +15,13 @@ import {
 } from '../../application/editor/enemyEditorCommands';
 import type { ScenarioEditingSession } from '../../application/editor/scenarioEditorSession';
 import type { GameDataBrowser, GameDataRepository } from '../../core/game-data/gameDataRepository';
-import type {
-  EnemyEditableValues,
-  ScenarioDocument,
-  StageEnemyIdentity,
+import type { createProjectDocumentIdAllocator } from '../../application/editor/projectDocumentIdAllocator';
+import {
+  PROJECT_FPS,
+  type EnemyLifecycleDocument,
+  type EnemyEditableValues,
+  type ScenarioDocument,
+  type StageEnemyIdentity,
 } from '../../core/project/schema';
 
 type TimelineEnemyGameData = Pick<GameDataRepository, 'getEnemy' | 'getEnemyStage'> &
@@ -26,113 +29,210 @@ type TimelineEnemyGameData = Pick<GameDataRepository, 'getEnemy' | 'getEnemyStag
 
 export interface TimelineEnemyEditorOptions {
   readonly scenario: Readonly<Ref<ScenarioDocument>>;
-  readonly session: ScenarioEditingSession;
+  readonly commit: ScenarioEditingSession['commit'];
+  readonly ids: ReturnType<typeof createProjectDocumentIdAllocator>;
   readonly gameData: TimelineEnemyGameData;
-  readonly fps: number;
-  readonly enemyInstanceId?: Readonly<Ref<string | undefined>>;
 }
 
-export function useTimelineEnemyEditor(options: TimelineEnemyEditorOptions) {
-  const enemies = computed(() => options.gameData.getEnemies());
-  const level = computed(() => options.scenario.value.level);
-  const instances = computed(() => levelEnemies(level.value));
+/** 设置面板和总览共享同一个敌人选择。仅在切换方案、切换模式或替换整关时重置。 */
+export function useTimelineEnemyEditor({
+  scenario,
+  commit,
+  ids,
+  gameData,
+}: TimelineEnemyEditorOptions) {
+  const enemies = computed(() => gameData.getEnemies());
+  const instances = computed(() => levelEnemies(scenario.value.level));
+  const multiEnemyEnabled = computed(() => isMultiEnemyModeEnabled(scenario.value));
+  const multiEnemyRequired = computed(() => requiresMultiEnemyMode(scenario.value));
+  const enemyDetailOpen = ref(false);
+  const showingEnemyOverview = computed(() => multiEnemyEnabled.value && !enemyDetailOpen.value);
+  const monitoredEnemyId = ref(firstScenarioEnemy(scenario.value).id);
   const selectedIndex = computed(() =>
-    instances.value.findIndex(item => item.id === options.enemyInstanceId?.value),
+    instances.value.findIndex(item => item.id === monitoredEnemyId.value),
   );
   const selectedInstance = computed(
-    () => instances.value[selectedIndex.value] ?? firstScenarioEnemy(options.scenario.value),
+    () => instances.value[selectedIndex.value] ?? firstScenarioEnemy(scenario.value),
   );
+  function resetSelection() {
+    monitoredEnemyId.value = firstScenarioEnemy(scenario.value).id;
+    enemyDetailOpen.value = false;
+  }
+  watch([() => scenario.value.id, multiEnemyEnabled], resetSelection);
+  watch(
+    instances,
+    () => {
+      if (selectedIndex.value < 0) monitoredEnemyId.value = selectedInstance.value.id;
+    },
+    { flush: 'sync' },
+  );
+  function openEnemyDetail(id: string) {
+    monitoredEnemyId.value = id;
+    enemyDetailOpen.value = true;
+  }
   const selectedDefinition = computed(() => {
     const source = selectedInstance.value.enemy.source;
     const id = getEnemySourceDefinitionId(source);
-    return id === null ? null : options.gameData.getEnemy(id);
+    return id === null ? null : gameData.getEnemy(id);
   });
 
-  function selectDefinitionEnemy(
+  function definitionEnemy(
     enemyId: string,
     level: number,
     stage?: StageEnemyIdentity,
     enabledBirthBuffs?: readonly string[],
-  ): void {
-    const definition = options.gameData.getEnemy(enemyId);
+  ) {
+    const definition = gameData.getEnemy(enemyId);
     if (definition === null) throw new Error(`missing enemy definition '${enemyId}'`);
-    const enemy = createDefinitionEnemyDocument(
+    return createDefinitionEnemyDocument(
       definition,
       level,
-      options.fps,
+      PROJECT_FPS,
       stage,
       enabledBirthBuffs,
       stage
         ? resolveEnemySpawn(
             { kind: 'stage', ...stage, level },
-            options.gameData.getEnemyStage?.(stage.stageId) ?? null,
+            gameData.getEnemyStage?.(stage.stageId) ?? null,
           )
         : null,
     );
-    options.session.commit('setScenarioEnemy', scenario =>
-      setScenarioEnemy(scenario, enemy, options.enemyInstanceId?.value),
+  }
+  function selectDefinitionEnemy(
+    enemyId: string,
+    level: number,
+    stage?: StageEnemyIdentity,
+    enabledBirthBuffs?: readonly string[],
+  ) {
+    const enemy = definitionEnemy(enemyId, level, stage, enabledBirthBuffs);
+    commit('setScenarioEnemy', scenario =>
+      setScenarioEnemy(scenario, enemy, monitoredEnemyId.value),
     );
   }
 
-  function selectStageEnemies(
-    entries: readonly StageEnemySelection[],
-    allocateId: () => string,
-  ): void {
+  function selectStageEnemies(entries: readonly StageEnemySelection[]) {
     if (!entries.length) return;
-    // 先完整解析，避免部分定义不可用时留下半次应用。
-    const instances = entries.flatMap(entry => {
+    const documents = entries.flatMap(entry => {
       if (!Number.isSafeInteger(entry.count) || entry.count <= 0)
         throw new Error('invalid stage enemy count');
-      return Array.from({ length: entry.count }, () => entry);
+      const { definitionId, level, source, count } = entry;
+      return Array.from({ length: count }, () => definitionEnemy(definitionId, level, source));
     });
-    const documents = instances.map(entry => {
-      const definition = options.gameData.getEnemy(entry.definitionId);
-      if (!definition) throw new Error(`missing enemy definition '${entry.definitionId}'`);
-      return createDefinitionEnemyDocument(
-        definition,
-        entry.level,
-        options.fps,
-        entry.source,
-        undefined,
-        resolveEnemySpawn(
-          { kind: 'stage', ...entry.source, level: entry.level },
-          options.gameData.getEnemyStage?.(entry.source.stageId) ?? null,
-        ),
-      );
-    });
-    const enemies = documents.map(enemy => ({
-      id: allocateId(),
-      enemy,
-    }));
-    options.session.commit('setStageEnemies', scenario => ({
-      ...scenario,
-      level: { kind: 'multiEnemies', enemies },
-      markers: scenario.markers.filter(m => m.kind !== 'enemyTargetSwitch'),
-    }));
+    const batch = ids.batch();
+    const enemies = documents.map(enemy => ({ id: batch.allocate('enemy'), enemy }));
+    if (
+      commit('setStageEnemies', current => ({
+        ...current,
+        level: { kind: 'multiEnemies', enemies },
+        markers: current.markers.filter(m => m.kind !== 'enemyTargetSwitch'),
+      }))
+    )
+      resetSelection();
   }
 
   function selectCustomEnemy(level = 90): void {
     const enemy = createCustomEnemyDocument(level);
-    options.session.commit('setCustomEnemy', scenario =>
-      setScenarioEnemy(scenario, enemy, options.enemyInstanceId?.value),
-    );
+    commit('setCustomEnemy', scenario => setScenarioEnemy(scenario, enemy, monitoredEnemyId.value));
   }
 
   function saveEnemyValues(
     values: EnemyEditableValues,
     enabledBirthBuffs?: readonly string[],
   ): void {
-    options.session.commit('updateEnemyValues', scenario =>
-      replaceEnemyEditableValues(
-        scenario,
-        values,
-        options.enemyInstanceId?.value,
-        enabledBirthBuffs,
-      ),
+    commit('updateEnemyValues', scenario =>
+      replaceEnemyEditableValues(scenario, values, monitoredEnemyId.value, enabledBirthBuffs),
     );
   }
 
+  function toggleMultiEnemy(): void {
+    if (multiEnemyRequired.value) return;
+    commit('toggleMultiEnemy', current => ({
+      ...current,
+      ...(current.level.kind === 'singleEnemy'
+        ? { level: { kind: 'multiEnemies', enemies: [current.level.enemy] } }
+        : {
+            level: { kind: 'singleEnemy', enemy: firstScenarioEnemy(current) },
+            battle: { ...current.battle, enemyAutomaticDeath: false },
+          }),
+    }));
+  }
+  function updateEnemyLifecycle(id: string, lifecycle: EnemyLifecycleDocument): void {
+    commit('updateEnemyLifecycle', current =>
+      updateEnemyInstance(current, item => ({ ...item, enemy: { ...item.enemy, lifecycle } }), id),
+    );
+  }
+  function renameEnemyInstance(id: string, name: string): void {
+    const next = name.trim();
+    commit('renameEnemy', current =>
+      updateEnemyInstance(
+        current,
+        item => {
+          if (next === (item.name ?? '')) return item;
+          const { name: _name, ...unchanged } = item;
+          return next ? { ...unchanged, name: next } : unchanged;
+        },
+        id,
+      ),
+    );
+  }
+  function removeEnemyInstance(id: string): void {
+    commit('removeEnemy', current => removeScenarioEnemy(current, id));
+  }
+  function reorderEnemyInstance(id: string, beforeId?: string): void {
+    commit('reorderEnemies', current => {
+      const item = levelEnemies(current.level).find(enemy => enemy.id === id);
+      return item ? placeScenarioEnemy(current, item, beforeId) : current;
+    });
+  }
+  function setEnemyTarget(targetId: string, frame: number, id?: string): void {
+    commit('setEnemyTarget', current => ({
+      ...current,
+      markers: [
+        ...current.markers.filter(
+          m => m.kind !== 'enemyTargetSwitch' || (m.id !== id && m.frame !== frame),
+        ),
+        {
+          kind: 'enemyTargetSwitch',
+          id: id ?? ids.allocate('enemyTarget'),
+          frame,
+          enemyId: targetId,
+        },
+      ],
+    }));
+  }
+  function removeEnemyTarget(id: string): void {
+    commit('removeEnemyTarget', current => ({
+      ...current,
+      markers: current.markers.filter(m => m.kind !== 'enemyTargetSwitch' || m.id !== id),
+    }));
+  }
+  function addEnemyInstance(): void {
+    const id = ids.allocate('enemy');
+    if (
+      commit('addEnemy', current => {
+        const enemy = structuredClone(firstScenarioEnemy(current).enemy);
+        delete enemy.lifecycle;
+        return placeScenarioEnemy(current, { id, enemy });
+      })
+    )
+      monitoredEnemyId.value = id;
+  }
+
   return {
+    enemyDetailOpen,
+    showingEnemyOverview,
+    monitoredEnemyId,
+    multiEnemyEnabled,
+    multiEnemyRequired,
+    toggleMultiEnemy,
+    openEnemyDetail,
+    updateEnemyLifecycle,
+    renameEnemyInstance,
+    removeEnemyInstance,
+    reorderEnemyInstance,
+    setEnemyTarget,
+    removeEnemyTarget,
+    addEnemyInstance,
     enemies,
     instances,
     selectedIndex,

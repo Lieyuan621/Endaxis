@@ -1,3 +1,4 @@
+import { emptyBuffContainer } from '../buffs/buffTestFixtures';
 import { testCombatEffects } from '../../../test/combatOperations';
 import { createTestResources } from '../resources/fixtures/resources';
 import { describe, expect, it, vi } from 'vitest';
@@ -96,7 +97,7 @@ function setup() {
     skillCasts: [] as { readonly castId: string; readonly program: CompiledSkillProgram }[],
     skillSlotGroups: [
       {
-        skillSlotKey: 'combo',
+        key: 'combo',
         input: 'comboSkill' as const,
         baseSkillKey: 'combo',
         replacementSkillKeys: [] as string[],
@@ -106,49 +107,57 @@ function setup() {
   };
   const options: CombatRuntimeAssemblyOptions = {
     comboSkillPendingInterval: 5,
-    enemy: {
-      source: { kind: 'custom', level: 1 },
-      rank: 'mob',
-      health: 100,
-      superArmor: 0,
-      defenderAttributes: {
-        defense: 0,
-        shelterDamageMultiplier: 0,
-        breakingAttackDamageTakenMultiplier: 1,
-        resistances: {
-          physical: { percent: 0, damageTakenMultiplier: 1 },
-          heat: { percent: 0, damageTakenMultiplier: 1 },
-          electric: { percent: 0, damageTakenMultiplier: 1 },
-          cryo: { percent: 0, damageTakenMultiplier: 1 },
-          nature: { percent: 0, damageTakenMultiplier: 1 },
-          ether: { percent: 0, damageTakenMultiplier: 1 },
+    enemyPrograms: new Map([
+      [
+        'enemy',
+        {
+          source: { kind: 'custom', level: 1 },
+          rank: 'mob',
+          health: 100,
+          superArmor: 0,
+          defenderAttributes: {
+            defense: 0,
+            shelterDamageMultiplier: 0,
+            breakingAttackDamageTakenMultiplier: 1,
+            resistances: {
+              physical: { percent: 0, damageTakenMultiplier: 1 },
+              heat: { percent: 0, damageTakenMultiplier: 1 },
+              electric: { percent: 0, damageTakenMultiplier: 1 },
+              cryo: { percent: 0, damageTakenMultiplier: 1 },
+              nature: { percent: 0, damageTakenMultiplier: 1 },
+              ether: { percent: 0, damageTakenMultiplier: 1 },
+            },
+          },
+          stagger: {
+            maximum: 100,
+            knotThresholds: [],
+            knotBreakDurationFrames: 0,
+            brokenDurationFrames: 0,
+            finisherSpRecovery: 0,
+          },
         },
-      },
-      stagger: {
-        maximum: 100,
-        knotThresholds: [],
-        knotBreakDurationFrames: 0,
-        brokenDurationFrames: 0,
-        finisherSpRecovery: 0,
-      },
-    },
+      ],
+    ]),
     resources: createTestResources({
       ultimateEnergySystemUnlocked: false,
       squad: [{ operatorId: 'owner' }],
     }),
-    enemyBuffRuntime: {
-      ownerId: 'enemy',
-      advanceFrame: () => {},
-      releaseAll: () => {},
-      getCountByIds: () => 0,
-      finishByIds: () => 0,
-      holdByIds: () => ({ release: () => {} }),
-      getCountByTags: () => 0,
-      matchesEntityTags: () => false,
-      findFirstByIds: () => undefined,
-      findFirstByTags: () => undefined,
-      finishByTags: () => 0,
-    },
+    enemyInstances: new Map([
+      [
+        'enemy',
+        {
+          buffRuntime: {
+            ownerId: 'enemy',
+            advanceFrame: () => {},
+            releaseAll: () => {},
+            container: {
+              ...emptyBuffContainer,
+              holdByIds: () => ({ release: () => {} }),
+            },
+          },
+        },
+      ],
+    ]),
     operators: [owner],
     createOperatorEffects: () =>
       testCombatEffects(() => {
@@ -951,7 +960,8 @@ describe('assembly 原生常驻连携条件', () => {
       () =>
         new CombatRuntimeAssembly({
           ...f.options,
-          emitOperatorEnterFight: () => {
+          emitAbilityEvent: (_owner, event) => {
+            if (event !== 'enterFight') return;
             f.emit();
             throw new Error('enter failed');
           },
@@ -969,6 +979,19 @@ describe('assembly 原生常驻连携条件', () => {
     ).toThrow();
     f.emit();
     expect(f.pending).toHaveLength(1);
+  });
+
+  it('场景初始化不能与干员同时使用，也不能遗留连携监听', () => {
+    const f = setup();
+    expect(
+      () =>
+        new CombatRuntimeAssembly({
+          ...f.options,
+          sceneInitialization: { programs: [], buffDefinitions: {} },
+        }),
+    ).toThrow('scene-only initialization requires an empty squad');
+    f.emit();
+    expect(f.pending).toHaveLength(0);
   });
 
   it('中途注册失败会注销此前安装的条件', () => {

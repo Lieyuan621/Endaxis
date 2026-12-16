@@ -21,7 +21,7 @@ import AssetCatalogBrowser from './AssetCatalogBrowser.vue';
 import ResourceTools from './ResourceTools.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 import AssetResourceContent from './AssetResourceContent.vue';
-import { skillTypeLabelKey } from './skillTypeLabelKey';
+import { skillTypeLabelKey } from '../skillTypeLabelKey';
 import {
   OperatorResourceEditError,
   type OperatorResourceCommand,
@@ -1000,7 +1000,6 @@ browserVisible.value = true;
             :assets="browserAssets"
             :selected="activeKey"
             @navigate="openSource"
-            @close="browserVisible = false"
           />
         </section>
         <section

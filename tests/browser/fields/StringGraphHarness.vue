@@ -2,7 +2,6 @@
 import { computed, reactive, ref, shallowRef } from 'vue';
 import type { ActionGraphStep } from '../../../packages/game-data-contract/src/actionGraph';
 import { DefinitionDraftSession } from '../../../src/application/editor/definitionDraftSession';
-import { replaceResourceNodeAction } from '../../../src/application/editor/actionGraphResourceEditing';
 import ActionNodeInspector from '../../../src/ui/action-graph/ActionNodeInspector.vue';
 import DataNodeInspector from '../../../src/ui/action-graph/DataNodeInspector.vue';
 import { useResourceGraphEditor } from '../../../src/ui/action-graph/useResourceGraphEditor';
@@ -46,7 +45,7 @@ view.selection = { kind: 'action', id: 'first' };
 const editor = useResourceGraphEditor({
   view: () => view,
   owner: () => current.value,
-  readonly: () => readonly.value,
+  editable: () => !readonly.value,
   presentation: () => undefined,
   identity: () => 'string-graph',
   label: () => 'String graph',
@@ -57,26 +56,13 @@ const editor = useResourceGraphEditor({
   },
 });
 const graph = computed(() => current.value.actionGraph.main);
-function applyAction(value: unknown) {
-  return editor.edit(owner => replaceResourceNodeAction(owner, { kind: 'main' }, 'first', value));
-}
 function applyData(expression: unknown) {
-  return editor.edit(
-    owner =>
-      ({
-        ...owner,
-        actionGraph: {
-          ...owner.actionGraph,
-          main: {
-            ...owner.actionGraph.main,
-            dataNodes: {
-              ...owner.actionGraph.main.dataNodes,
-              shared: { type: 'string', expression },
-            },
-          },
-        },
-      }) as typeof owner,
-  );
+  if (!editor.selectData('shared')) return false;
+  try {
+    return editor.applyData(expression);
+  } finally {
+    editor.selectNode('first');
+  }
 }
 function travel(direction: 'undo' | 'redo') {
   if (!editor.canLeaveFields()) return;
@@ -100,8 +86,8 @@ function travel(direction: 'undo' | 'redo') {
       :graph-scope="editor.interactionScope.value"
       :readonly="readonly"
       :blackboard-context="editor.blackboardContext.value"
-      :apply-action="applyAction"
-      @pending="editor.pending.value = $event"
+      :apply-action="editor.applyAction"
+      @pending="editor.nodePending.value = $event"
       @change-data="
         (path, source, constant, snapshot, id) =>
           editor.connectData('action', id, path, source, constant, snapshot)

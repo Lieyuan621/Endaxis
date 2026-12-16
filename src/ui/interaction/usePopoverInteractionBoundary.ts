@@ -7,7 +7,10 @@ export function usePopoverInteractionBoundary(
   session: InteractionSession,
   active: () => boolean,
   close: () => void,
-  closeOnEscape: () => void = close,
+  keys: {
+    closeOnEscape?: () => void;
+    handle?: (event: KeyboardEvent) => boolean;
+  } = {},
 ): void {
   watch(
     active,
@@ -25,8 +28,8 @@ export function usePopoverInteractionBoundary(
     active,
     blockLowerScopes: true,
     handle: event => {
-      if (event.key !== 'Escape') return false;
-      closeOnEscape();
+      if (event.key !== 'Escape') return keys.handle?.(event) ?? false;
+      (keys.closeOnEscape ?? close)();
       return true;
     },
   });

@@ -3,7 +3,6 @@ import { expect, it } from 'vitest';
 import { CallbackSkillPrograms } from '../../abilities/callbackSkillPrograms';
 import { LogicalAbilityEntityRuntime } from '../../abilities/logicalAbilityEntityRuntime';
 import { SimulationRandomSource } from '../../random/simulationRandom';
-import { CombatVitals } from '../../resources/combatVitals';
 import { CombatSkillPrograms } from '../../skills/combatSkillPrograms';
 import { TimedMarkerContainer } from '../../status/timedMarkers';
 import { createAbilitySystemState, createOperatorCenterState } from '../../state/abilityState';
@@ -73,18 +72,8 @@ it('整场恢复基础阶段直接绑定共享账本、环境和全部基础 Buf
     operatorOrder: ['operator'],
   });
   const originalEnvironment = new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', enemy]]),
     ...environmentInput,
-    enemyVitals: new CombatVitals({
-      health: 1000,
-      maxHealth: 1000,
-      maxPoise: 100,
-      poise: 100,
-      poiseRecoveryTime: 0,
-      poiseRecoveryTimeMultiplier: 1,
-      poiseBrokenEndTime: 0,
-      poiseImmune: false,
-    }),
   });
   const originalOperatorBuffs =
     originalEnvironment.runtimeOptions.createOperatorBuffRuntime!('operator');
@@ -172,7 +161,7 @@ it('整场恢复基础阶段直接绑定共享账本、环境和全部基础 Buf
     receiptHistory: originalShared.receipt.history.snapshot(),
     graph: assemblyGraph,
     resources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators: [program],
     environment: environmentInput,
     fixedPrograms: new FixedCombatPrograms(new CallbackSkillPrograms()),
@@ -203,7 +192,7 @@ it('整场恢复基础阶段直接绑定共享账本、环境和全部基础 Buf
       receiptHistory: originalShared.receipt.history.snapshot(),
       graph: structuredClone(randomGraph),
       resources,
-      enemy,
+      enemyPrograms: new Map([['enemy', enemy]]),
       operators: [program],
       environment: {
         simulationRandomSettings: { mode: 'sampled', globalSeed },
@@ -491,18 +480,8 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
     receipt: [],
   };
   const environment = new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', enemy]]),
     ...environmentInput,
-    enemyVitals: new CombatVitals({
-      health: 1000,
-      maxHealth: 1000,
-      maxPoise: 100,
-      poise: 100,
-      poiseRecoveryTime: 0,
-      poiseRecoveryTimeMultiplier: 1,
-      poiseBrokenEndTime: 0,
-      poiseImmune: false,
-    }),
   });
   const skillPrograms = new CombatSkillPrograms();
   const equipmentContributions = [
@@ -559,7 +538,14 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
   const operatorProgram = {
     operatorId: 'operator',
     skills: [program, comboProgram],
-    skillSlotGroups: [{ skillSlotKey: 'combo', baseSkillKey: 'combo', replacementSkillKeys: [] }],
+    skillSlotGroups: [
+      {
+        input: 'comboSkill' as const,
+        key: 'combo',
+        baseSkillKey: 'combo',
+        replacementSkillKeys: [],
+      },
+    ],
     comboConditionPrograms,
     abilityEntityDefinitions: { restored_entity: abilityEntityDefinition },
     buffDefinitions,
@@ -573,7 +559,7 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
     comboSkillPendingInterval: 5,
     ...environment.runtimeOptions,
     resources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators: [operatorProgram],
     combatSkillPrograms: skillPrograms,
     timeDilation: { config: {} },
@@ -614,7 +600,7 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
       receiptHistory: original.receipt.history.snapshot(),
       graph,
       resources,
-      enemy,
+      enemyPrograms: new Map([['enemy', enemy]]),
       operators: [operatorProgram],
       environment: environmentInput,
       fixedPrograms: { ...original.fixedPrograms, projectileCallbacks: projectileCallbackPrograms },

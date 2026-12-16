@@ -2,41 +2,78 @@ import { createOperationData } from '../actions/operationStepData';
 import { describe, expect, it, vi } from 'vitest';
 import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import { SkillSlotOperationExecutor } from './skillSlotOperationExecutor';
+import { createAbilitySystemState } from '../state/abilityState';
+import { createSkillSlotExecutor, slotOwner } from './skillSlotTestFixture';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 
 describe('SkillSlotOperationExecutor', () => {
-  it('步态约束按动作宿主登记，恢复后的句柄只撤销一次', () => {
-    const finish = vi.fn();
-    const register = vi.fn(() => 7);
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
-      registerMovementGait: register,
-      finishMovementGait: finish,
-    });
+  it('步态约束按宿主累计，恢复后只移除本次动作的生效次数', () => {
     const step = {
       kind: 'limitMovementGait' as const,
       parameters: { min: 'Walk' as const, max: 'Run' as const },
     };
-    const context = {
-      blackboard: new ActionBlackboard(),
-      actionOwnerId: 'buff-host',
+    const context = { blackboard: new ActionBlackboard(), actionOwnerId: 'buff-host' };
+    const owner = {
+      movementGaitActionCount: 0,
+      skillMovementGaitLimit: null,
+      comboOffsetTargetSkillKey: null,
+      overrideMultiDashLimit: null,
     };
-    const data = createOperationData(step);
-    executor.execute(step, context, data);
-    expect(register).toHaveBeenCalledWith('buff-host', { min: 'Walk', max: 'Run' });
-    const restored = structuredClone(data);
-    const restoredExecutor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
-      finishMovementGait: finish,
+    const movementGaitState = vi.fn(() => slotOwner({ runtimeState: owner }));
+    const executor = new SkillSlotOperationExecutor(movementGaitState);
+    const first = createOperationData(step);
+    const second = createOperationData(step);
+    executor.execute(step, context, first);
+    executor.execute(step, context, first);
+    executor.execute(step, context, second);
+    expect(movementGaitState).toHaveBeenCalledWith('buff-host');
+    expect(owner).toMatchObject({
+      movementGaitActionCount: 3,
+      skillMovementGaitLimit: step.parameters,
     });
-    restoredExecutor.end(step, context, restored);
-    restoredExecutor.end(step, context, restored);
-    expect(finish.mock.calls).toEqual([['buff-host', 7]]);
+    const saved = structuredClone({ owner, first, second });
+    const restored = new SkillSlotOperationExecutor(id => {
+      expect(id).toBe('buff-host');
+      return slotOwner({ runtimeState: saved.owner });
+    });
+    restored.end(step, context, saved.first);
+    restored.end(step, context, saved.first);
+    expect(saved.owner).toMatchObject({
+      movementGaitActionCount: 1,
+      skillMovementGaitLimit: step.parameters,
+    });
+    restored.end(step, context, saved.second);
+    expect(saved.owner).toMatchObject({ movementGaitActionCount: 0, skillMovementGaitLimit: null });
+    expect(owner.movementGaitActionCount).toBe(3);
   });
+
+  it('模式重新登记时先释放旧编号，结束回调重入时不重复释放', () => {
+    const step = {
+      kind: 'changePlayerActionMode',
+      parameters: { modeId: 'mode', lifetime: 'finishByAction' },
+    } as const;
+    const state = createOperationData(step);
+    let next = 0;
+    const ended: number[] = [];
+    const executor = createSkillSlotExecutor({
+      activatePlayerActionMode: () => next++,
+      finishPlayerActionModeActivation: id => {
+        ended.push(id);
+        if (ended.length === 1) executor.end(step, undefined, state);
+      },
+    });
+    executor.execute(step, undefined, state);
+    executor.execute(step, undefined, state);
+    expect(ended).toEqual([0]);
+    executor.end(step, undefined, state);
+    expect(ended).toEqual([0, 1]);
+  });
+
   it.each(['buff', 'skill'] as const)('%s 普攻映射只撤销自己的句柄，重复结束无副作用', priority => {
     const finish = vi.fn();
     const register = vi.fn().mockReturnValueOnce(3).mockReturnValueOnce(4);
-    const clearOffsetTargetSkillId = vi.fn();
+    const runtimeState = createAbilitySystemState();
+    runtimeState.comboOffsetTargetSkillKey = 'old';
     const context = {
       blackboard: new ActionBlackboard(),
 
@@ -44,9 +81,8 @@ describe('SkillSlotOperationExecutor', () => {
         ? { registerSkillBasicAttackMapping: register, finishSkillBasicAttackMapping: finish }
         : {}),
     };
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
-      clearOffsetTargetSkillId,
+    const executor = createSkillSlotExecutor({
+      runtimeState,
       ...(priority === 'buff'
         ? { overrideBasicAttackMapping: register, finishBasicAttackMapping: finish }
         : {}),
@@ -67,14 +103,17 @@ describe('SkillSlotOperationExecutor', () => {
       [{ skillId: 'native.heavy', cacheTimeSeconds: 0, cacheEndByAction: false }],
       [{ skillId: 'native.heavy.next', cacheTimeSeconds: 0, cacheEndByAction: false }],
     ]);
+    expect(runtimeState.comboOffsetTargetSkillKey).toBe('old');
     executor.end(step, context, data);
+    expect(runtimeState.comboOffsetTargetSkillKey).toBeNull();
+    runtimeState.comboOffsetTargetSkillKey = 'new';
     executor.end(step, context, data);
     expect(finish.mock.calls).toEqual([[3], [4]]);
-    expect(clearOffsetTargetSkillId).toHaveBeenCalledOnce();
+    expect(runtimeState.comboOffsetTargetSkillKey).toBe('new');
   });
   it('changes future slot resolution without delegating the operation', () => {
     const changeSkillSlot = vi.fn();
-    const executor = new SkillSlotOperationExecutor({ changeSkillSlot });
+    const executor = createSkillSlotExecutor({ skillSlots: { change: changeSkillSlot } });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
       parameters: { skillSlotKey: 'ultimate', targetSkillKey: 'arcana' },
@@ -86,8 +125,8 @@ describe('SkillSlotOperationExecutor', () => {
 
   it('forwards native cooldown inheritance and the replacement input cache', () => {
     const changeSkillSlot = vi.fn();
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot,
+    const executor = createSkillSlotExecutor({
+      skillSlots: { change: changeSkillSlot },
     });
 
     executor.execute({
@@ -109,10 +148,8 @@ describe('SkillSlotOperationExecutor', () => {
     const context = {
       blackboard: new ActionBlackboard(),
     };
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
-      replaceSkillSlot,
-      finishSkillSlotReplacement: finish,
+    const executor = createSkillSlotExecutor({
+      skillSlots: { replace: replaceSkillSlot, finish },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
@@ -140,10 +177,8 @@ describe('SkillSlotOperationExecutor', () => {
     const context = {
       blackboard: new ActionBlackboard(),
     };
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
-      replaceSkillSlot: () => 3,
-      finishSkillSlotReplacement: finish,
+    const executor = createSkillSlotExecutor({
+      skillSlots: { replace: () => 3, finish },
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changeSkillSlot',
@@ -171,10 +206,9 @@ describe('SkillSlotOperationExecutor', () => {
     const context = {
       blackboard: new ActionBlackboard(),
     };
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
+    const executor = createSkillSlotExecutor({
       activatePlayerActionMode,
-      finishPlayerActionMode: finish,
+      finishPlayerActionModeActivation: finish,
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'changePlayerActionMode',
@@ -194,8 +228,8 @@ describe('SkillSlotOperationExecutor', () => {
   it('applies a native SkillType mutation immediately without changing a slot', () => {
     const changeNativeSkillType = vi.fn();
     const changeSkillSlot = vi.fn();
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot,
+    const executor = createSkillSlotExecutor({
+      skillSlots: { change: changeSkillSlot },
       changeNativeSkillType,
     });
 
@@ -210,13 +244,12 @@ describe('SkillSlotOperationExecutor', () => {
   });
 
   it('把负的连续 Dash 上限转成原生无限值，并在动作结束时清除', () => {
-    const setMultiDashLimit = vi.fn();
+    const runtimeState = createAbilitySystemState();
     const context = {
       blackboard: new ActionBlackboard(),
     };
-    const executor = new SkillSlotOperationExecutor({
-      changeSkillSlot: vi.fn(),
-      setMultiDashLimit,
+    const executor = createSkillSlotExecutor({
+      runtimeState,
     });
     const step: ResolvedCombatOperationStep = {
       kind: 'overrideMultiDashLimit',
@@ -225,10 +258,11 @@ describe('SkillSlotOperationExecutor', () => {
 
     const data = createOperationData(step);
     expect(executor.execute(step, context, data)).toBe(true);
-    expect(setMultiDashLimit).toHaveBeenLastCalledWith(0x7fffffff);
+    expect(runtimeState.overrideMultiDashLimit).toBe(0x7fffffff);
     executor.end(step, context, data);
+    expect(runtimeState.overrideMultiDashLimit).toBeNull();
+    runtimeState.overrideMultiDashLimit = 2;
     executor.end(step, context, data);
-    expect(setMultiDashLimit).toHaveBeenLastCalledWith(null);
-    expect(setMultiDashLimit).toHaveBeenCalledTimes(2);
+    expect(runtimeState.overrideMultiDashLimit).toBe(2);
   });
 });

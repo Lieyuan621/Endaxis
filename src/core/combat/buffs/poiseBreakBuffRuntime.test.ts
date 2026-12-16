@@ -19,7 +19,6 @@ it('恢复清理列表只解析当前容器的实例，不结束旧分支或同 
       new CombatBuffContainer<string>('enemy', new CombatAttributeSet<string>()),
       {
         get: () => undefined,
-        compile: entry => ({ id: entry.id, stackingType: 'unlimited' }),
       },
     );
   const definition = { stackingType: 'unlimited' as const };
@@ -68,7 +67,6 @@ it('事件前施加，恢复事件前只清理登记实例，延迟标签不延�
   const definition = { stackingType: 'unlimited' as const };
   const target = new BuffDefinitionOperationTarget(container, {
     get: () => undefined,
-    compile: () => ({ id: POISE_BREAK_BUFF_ID, stackingType: 'unlimited' }),
   });
   const lifecycle = new PoiseBreakBuffRuntime(target);
   const independent = target.applyScoped({
@@ -97,7 +95,7 @@ it('事件前施加，恢复事件前只清理登记实例，延迟标签不延�
     vitals,
     beforePoiseRecovered: () => lifecycle.recover(),
     emitOwnerEvent: () => {
-      expect(target.getCountByIds([POISE_BREAK_BUFF_ID])).toBe(1);
+      expect(target.container.getCountById(POISE_BREAK_BUFF_ID)).toBe(1);
       expect(vitals.hasPoiseBrokenTag).toBe(true);
       expect(independent.isFinished).toBe(false);
       events.push('recovered');
@@ -117,7 +115,7 @@ it('事件前施加，恢复事件前只清理登记实例，延迟标签不延�
       beforePoiseZero: modifier => lifecycle.begin(modifier.sourceId, definition),
       emitTargetEvent: event => {
         if (event !== 'poiseZero') return;
-        expect(target.getCountByIds([POISE_BREAK_BUFF_ID])).toBe(2);
+        expect(target.container.getCountById(POISE_BREAK_BUFF_ID)).toBe(2);
         expect(container.findFirst(buff => buff.sourceId === sourceId)).toBeDefined();
         events.push('zero');
       },

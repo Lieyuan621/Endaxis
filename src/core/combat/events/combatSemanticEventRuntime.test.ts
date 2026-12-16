@@ -1,3 +1,4 @@
+import { abilityEventSkillCastInfo } from './combatAbilityEvent';
 import { testCombatOperations } from '../../../test/combatOperations';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { describe, expect, it } from 'vitest';
@@ -42,11 +43,13 @@ describe('CombatSemanticEventRuntime', () => {
         keyof AbilityEventPayloadMap,
         AbilityEventPayloadMap
       >();
-      const runtime = new CombatSemanticEventRuntime((id, scope, name, phase, priority, handle) => {
-        expect(scope).toBe('operator');
-        expect(phase).toBe('dataAction');
-        return (id === 'owner' ? owner : other).registerAction(name, priority, handle);
-      });
+      const runtime = new CombatSemanticEventRuntime(
+        ({ ownerId: id, scope, event: name, phase, priority }, handle) => {
+          expect(scope).toBe('operator');
+          expect(phase).toBe('action');
+          return (id === 'owner' ? owner : other).registerAction(name, priority, handle);
+        },
+      );
       const payload = {
         sourceId: 'owner',
         targetId: 'owner',
@@ -89,9 +92,8 @@ describe('CombatSemanticEventRuntime', () => {
       inputTarget: { kind: 'enemy' as const, enemyId: 'enemy' },
       triggerTarget: { kind: 'operator' as const, operatorId: 'operator' },
     };
-    const runtime = new CombatSemanticEventRuntime(
-      (_owner, _scope, name, _phase, priority, handle) =>
-        dispatcher.registerAction(name, priority, event => handle(event, targets)),
+    const runtime = new CombatSemanticEventRuntime(({ event: name, priority }, handle) =>
+      dispatcher.registerAction(name, priority, event => handle(event, targets)),
     );
     const outer = createKillEvent('outer');
     const targetContext = new RuntimeTargetContext();
@@ -107,7 +109,7 @@ describe('CombatSemanticEventRuntime', () => {
       execute: () => true,
       evaluate: (_condition, current) => {
         expect(current?.event).toBe(published);
-        expect(current?.eventSkillCastInfo).toBeNull();
+        expect(abilityEventSkillCastInfo(current?.event)).toBeNull();
         expect(current?.actionInputTargets?.[0]).toBe(targets.inputTarget);
         expect(current?.targetContext?.getOptional('trigger')).toEqual([targets.triggerTarget]);
         throw new Error('condition failed');
@@ -602,14 +604,7 @@ describe('CombatSemanticEventRuntime', () => {
   });
 
   it('matches enemy defeat events by operator or team scope', () => {
-    const dispatcher = new AbilityEventDispatcher<
-      keyof AbilityEventPayloadMap,
-      AbilityEventPayloadMap
-    >();
-    const runtime = new CombatSemanticEventRuntime(
-      (_owner, _scope, name, _phase, priority, handle) =>
-        dispatcher.registerAction(name, priority, handle),
-    );
+    const { dispatcher, semanticEvents: runtime } = createNativeEventFixture();
     const received: string[] = [];
     runtime.register({
       ownerOperatorId: 'operator:a',
@@ -631,17 +626,7 @@ describe('CombatSemanticEventRuntime', () => {
   });
 
   it('原生击杀与定义监听共享四阶段、事件身份与注销边界', () => {
-    const dispatcher = new AbilityEventDispatcher<
-      keyof AbilityEventPayloadMap,
-      AbilityEventPayloadMap
-    >();
-    const runtime = new CombatSemanticEventRuntime(
-      (_owner, _scope, name, phase, priority, handle) => {
-        if (phase === 'callback') return dispatcher.registerCallback(name, handle);
-        if (phase === 'dataAction') return dispatcher.registerAction(name, priority, handle);
-        return dispatcher.registerListener(name, phase, handle);
-      },
-    );
+    const { dispatcher, semanticEvents: runtime } = createNativeEventFixture();
     const event = createKillEvent();
     const calls: string[] = [];
     dispatcher.registerAction('afterKillEntity', 10, received => {
@@ -672,17 +657,7 @@ describe('CombatSemanticEventRuntime', () => {
   });
 
   it('Buff 输出筛选使用同一原生通知及完整 Buff 数据', () => {
-    const dispatcher = new AbilityEventDispatcher<
-      keyof AbilityEventPayloadMap,
-      AbilityEventPayloadMap
-    >();
-    const runtime = new CombatSemanticEventRuntime(
-      (_owner, _scope, name, phase, priority, handle) => {
-        if (phase === 'callback') return dispatcher.registerCallback(name, handle);
-        if (phase === 'dataAction') return dispatcher.registerAction(name, priority, handle);
-        return dispatcher.registerListener(name, phase, handle);
-      },
-    );
+    const { dispatcher, semanticEvents: runtime } = createNativeEventFixture();
     const event = {
       event: 'outputBuff' as const,
       payload: {

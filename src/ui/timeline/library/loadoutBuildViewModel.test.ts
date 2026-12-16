@@ -1,3 +1,4 @@
+import { resolveTrackLoadout } from '../../../core/compiler/resolveScenarioBuilds';
 import { describe, expect, it } from 'vitest';
 
 import { createGameDataRepository } from '../../../data/gameDataRepository';
@@ -66,7 +67,9 @@ describe('projectTrackLoadoutBuilds', () => {
   it('按轨道和槽位解析所选定义', () => {
     const scenario = createEquippedScenario();
 
-    const projected = projectTrackLoadoutBuilds(scenario.tracks[0], 0, repository);
+    const projected = projectTrackLoadoutBuilds(
+      resolveTrackLoadout(scenario.tracks[0], 0, repository),
+    );
 
     expect(projected.operator?.definition).toBe(perlica);
     expect(projected.weapon?.definition).toBe(weapon);
@@ -78,7 +81,9 @@ describe('projectTrackLoadoutBuilds', () => {
 
   it('复制项目中的可编辑集合，避免投影被源文档后续修改', () => {
     const scenario = createEquippedScenario();
-    const projected = projectTrackLoadoutBuilds(scenario.tracks[0], 0, repository);
+    const projected = projectTrackLoadoutBuilds(
+      resolveTrackLoadout(scenario.tracks[0], 0, repository),
+    );
 
     scenario.tracks[0]!.operator!.skillLevels.basicAttack = 1;
     scenario.tracks[0]!.weapon!.traitLevels[0] = 9;
@@ -93,18 +98,18 @@ describe('projectTrackLoadoutBuilds', () => {
     const scenario = createEquippedScenario();
     scenario.tracks[0]!.weapon!.weaponSlug = 'missing-weapon';
 
-    expect(() => projectTrackLoadoutBuilds(scenario.tracks[0], 0, repository)).toThrow(
-      "weapon definition 'missing-weapon' does not exist",
-    );
+    expect(() =>
+      projectTrackLoadoutBuilds(resolveTrackLoadout(scenario.tracks[0], 0, repository)),
+    ).toThrow("weapon definition 'missing-weapon' does not exist");
   });
 
   it('拒绝 Build 指向的缺失定义', () => {
     const scenario = createEquippedScenario();
     scenario.tracks[0]!.gears.armor!.gearSlug = 'missing-gear';
 
-    expect(() => projectTrackLoadoutBuilds(scenario.tracks[0], 0, repository)).toThrow(
-      "gear definition 'missing-gear' does not exist",
-    );
+    expect(() =>
+      projectTrackLoadoutBuilds(resolveTrackLoadout(scenario.tracks[0], 0, repository)),
+    ).toThrow("gear definition 'missing-gear' does not exist");
   });
 
   it('拒绝索引返回与查询身份不一致的定义', () => {
@@ -114,7 +119,9 @@ describe('projectTrackLoadoutBuilds', () => {
       getOperator: () => ({ ...perlica, slug: 'wrong-operator' }),
     };
 
-    expect(() => projectTrackLoadoutBuilds(scenario.tracks[0], 0, inconsistentRepository)).toThrow(
+    expect(() =>
+      projectTrackLoadoutBuilds(resolveTrackLoadout(scenario.tracks[0], 0, inconsistentRepository)),
+    ).toThrow(
       `operator definition '${perlica.slug}' resolved definition identity 'wrong-operator'`,
     );
   });

@@ -178,3 +178,32 @@ it.each(['valueNode', 'conditionNode', 'stringNode'])(
     ).toThrow();
   },
 );
+
+it('checks long list permutations within the shared budget, including repeated primitive values', () => {
+  const schema: DefinitionFieldSchema = { kind: 'array', element: { kind: 'number' } };
+  const before = Array.from({ length: 4096 }, (_, i) => i % 1024);
+  const next = before.slice().reverse();
+  expect(() => assertEditableValue(schema, before, next)).not.toThrow();
+  expect(() => assertEditableValue(schema, before, [...next, 'x'])).toThrow(
+    'expected a finite number',
+  );
+});
+it('keeps each protected occurrence when reordering and rejects ambiguous edits', () => {
+  const schema: DefinitionFieldSchema = {
+    kind: 'array',
+    element: { kind: 'object', fields: { n: { kind: 'number' }, graph: { kind: 'graph' } } },
+  };
+  const graph = { name: 'shared' };
+  const a = { n: 1, graph },
+    b = { n: 2, graph };
+  expect(() => assertEditableValue(schema, [a, b], [b, { ...a, n: 3 }])).not.toThrow();
+  expect(() => assertEditableValue(schema, [a, b], [{ ...a, n: 3 }, b])).toThrow(
+    'ambiguous protected list item',
+  );
+  expect(() => assertEditableValue(schema, [a, b], [a])).toThrow('this field cannot be changed');
+});
+it.each([NaN, 0.5, -1])('rejects invalid list indices in edit paths (%s)', index => {
+  expect(() =>
+    assertEditableDefinitionField({ kind: 'array', element: { kind: 'number' } }, [1], [index], 2),
+  ).toThrow('array item does not exist');
+});

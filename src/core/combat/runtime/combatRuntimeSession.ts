@@ -1,9 +1,8 @@
 import { requireEnemyEnvironment } from '../state/environmentState';
 import { CombatResources, type CombatResourceSnapshot } from '../resources/combatResources';
-import { sameScheduledPrefix } from './scheduledInputBoundary';
+import { nextInputFrame, sameScheduledPrefix } from './scheduledInputBoundary';
 import { sameScheduledSkillInput } from './combatInputRuntime';
-import { sameDodgeInput } from '../skills/dodgeInputRuntime';
-import { sameExternalEventInput } from '../events/externalCombatEventRuntime';
+import { checkMarkerPrefix } from './scheduledMarkerInputs';
 import type { CombatStateGraph } from '../state/combatState';
 import type { CombatRuntimeAssembly } from './combatRuntimeAssembly';
 import type { CombatFrameInput } from './combatFrameInput';
@@ -91,6 +90,11 @@ export class CombatRuntimeSession {
     return this.#generation;
   }
 
+  get nextInputFrame(): number {
+    this.#assertIdle('read');
+    return nextInputFrame(this.#current.stateGraph);
+  }
+
   get initialInputPending(): boolean {
     this.#assertIdle('read');
     return this.#current.stateGraph.inputs.initialInputPending;
@@ -162,9 +166,8 @@ export class CombatRuntimeSession {
     }
     this.#phase = 'advancing';
     try {
-      if (this.#liveInputs) {
-        for (let frame = 0; frame < count; frame += 1) this.#current.advanceInputFrame({});
-      } else this.#current.advanceFrames(count);
+      if (this.#liveInputs) this.#current.advanceEmptyInputFrames(count);
+      else this.#current.advanceFrames(count);
       this.#phase = 'idle';
     } catch (error) {
       this.#phase = 'faulted';
@@ -270,16 +273,12 @@ export class CombatRuntimeSession {
   ): CombatRuntimeAssembly {
     const programs = saved.skillPrograms.fork();
     const candidate = restore(structuredClone(saved.graph), programs, saved.history);
-    const boundary =
-      saved.graph.shared.clock.frame + (saved.graph.inputs.initialInputPending ? 0 : 1);
+    const boundary = nextInputFrame(saved.graph);
     const original = saved.fixedInputs;
     const next = candidate.fixedInputPrograms;
     if (!sameScheduledPrefix(original.skills, next.skills, boundary, sameScheduledSkillInput))
       throw new Error('restored fixed input prefix does not match program');
-    if (!sameScheduledPrefix(original.dodges, next.dodges, boundary, sameDodgeInput))
-      throw new Error('restored dodge input prefix does not match program');
-    if (!sameScheduledPrefix(original.events, next.events, boundary, sameExternalEventInput))
-      throw new Error('restored external event prefix does not match program');
+    checkMarkerPrefix(original.markers, next.markers, boundary);
     if (candidate.combatSkillPrograms !== programs) {
       throw new Error('restored combat must use the checkpoint skill program bindings');
     }

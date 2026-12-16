@@ -4,11 +4,9 @@ import { createStateTestSession } from '../../../test/stateTestSession';
 import { createBuffLifecycleState, createBuffStackingState } from '../state/instanceState';
 import { decreaseBuffEnhancements, enhanceBuffLifecycle } from './buffLifecycleExecution';
 import {
-  applyTimedBuffEnhancement,
-  countBuffStackingEnhancements,
-  countBuffStackingInstances,
+  applyBuffEnhancement,
+  countBuffStacks,
   refreshBuffStackingPriority,
-  type BuffStackingHost,
 } from './buffStackingExecution';
 
 function createSession() {
@@ -22,15 +20,16 @@ function createSession() {
     },
     (step, remove: boolean) => {
       const state = step.state;
-      const host: BuffStackingHost = {
-        compare: (left, right) => left - right,
-        isFinished: id => state.buffs.get(id)!.finished,
-        enhanceCount: () => 1,
-        resolve: id => {
+      const members = () =>
+        state.group.members.map(id => {
           const buff = state.buffs.get(id)!;
           return {
-            isFinished: () => buff.finished,
-            enable: () => {
+            id,
+            enhanceCount: 1,
+            get isFinished() {
+              return buff.finished;
+            },
+            enable() {
               buff.enabled = true;
               if (remove && id === 1) {
                 state.buffs.get(2)!.finished = true;
@@ -38,14 +37,13 @@ function createSession() {
                 state.group.members.splice(1, 1);
               }
             },
-            disable: () => {
+            disable() {
               buff.enabled = false;
             },
           };
-        },
-      };
-      refreshBuffStackingPriority(state.group, 1, host);
-      state.group.currentStackCount = countBuffStackingInstances(state.group, host);
+        });
+      refreshBuffStackingPriority(members(), 1, (a, b) => a.id - b.id);
+      state.group.currentStackCount = countBuffStacks(members(), 'instances');
     },
   );
 }
@@ -58,7 +56,7 @@ describe('Buff stacking data', () => {
       maxStackCount: 2,
     };
     const events: string[] = [];
-    applyTimedBuffEnhancement(state, {
+    applyBuffEnhancement(state, {
       before: () => {
         state.currentStackCount = 2;
       },
@@ -99,7 +97,7 @@ describe('Buff stacking data', () => {
           },
         };
         if (input === 'increase')
-          applyTimedBuffEnhancement(state.group, {
+          applyBuffEnhancement(state.group, {
             before: () => {
               state.events.push('before');
             },
@@ -118,14 +116,10 @@ describe('Buff stacking data', () => {
               throw new Error('unexpected finish');
             },
             refreshStacking: () => {
-              state.group.currentStackCount = countBuffStackingEnhancements(state.group, {
-                compare: () => 0,
-                isFinished: () => state.buff.finished,
-                enhanceCount: () => state.buff.enhanceCount,
-                resolve: () => {
-                  throw new Error('unexpected lifecycle');
-                },
-              });
+              state.group.currentStackCount = countBuffStacks(
+                [{ isFinished: state.buff.finished, enhanceCount: state.buff.enhanceCount }],
+                'layers',
+              );
             },
             notify: () => {
               state.events.push('notify');

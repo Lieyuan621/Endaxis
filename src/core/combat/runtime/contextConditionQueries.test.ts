@@ -1,3 +1,4 @@
+import { TestBuffTarget } from '../buffs/buffTestFixtures';
 import { numberInput } from '../../../test/compiledGraphInputs';
 import { describe, expect, it, vi } from 'vitest';
 import { ActionBlackboard } from '../actions/actionBlackboard';
@@ -5,7 +6,6 @@ import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
 import { TargetContextOperationExecutor } from '../abilities/targetContextOperationExecutor';
 import { BuffOperationExecutor } from '../buffs/buffOperationExecutor';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
-import { CombatBuffContainer } from '../buffs/combatBuffs';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import { validateSkillDefinition } from '../../game-data/validateSkillDefinition';
 
@@ -158,7 +158,7 @@ describe('Context 条件查询', () => {
   it('ByTag 只读取首目标增强层数；空组不求值缺失阈值，非空组严格读取黑板', () => {
     const path = 'test/tag';
     const tag = path;
-    const buffs = new CombatBuffContainer('ally', new CombatAttributeSet());
+    const buffs = new TestBuffTarget('ally', new CombatAttributeSet());
     for (let i = 0; i < 3; i++)
       buffs.add({ id: 'buff', stackingType: 'enhance', applyTags: [tag] }, 'owner');
     const resolve = vi.fn((id: string) => {
@@ -205,12 +205,12 @@ describe('Context 条件查询', () => {
     expect(executor.evaluate(condition, context)).toBe(true);
     context.blackboard.assign({ threshold: 1 });
     expect(executor.evaluate(condition, context)).toBe(false);
-    buffs.finishByIds(['buff'], 'other');
+    buffs.finishMatching({ kind: 'id', buffIds: ['buff'] }, { reason: 'other' });
     context.blackboard.assign({ threshold: 0 });
     expect(executor.evaluate(condition, context)).toBe(true);
   });
   it('Advanced(Id) 复用同一 Buff 容器并按 ID 汇总首目标增强层数', () => {
-    const buffs = new CombatBuffContainer('ally', new CombatAttributeSet());
+    const buffs = new TestBuffTarget('ally', new CombatAttributeSet());
     buffs.add({ id: 'buff-a', stackingType: 'enhance', applyTags: [] }, 'owner');
     buffs.add({ id: 'buff-a', stackingType: 'enhance', applyTags: [] }, 'owner');
     buffs.add({ id: 'buff-b', stackingType: 'enhance', applyTags: [] }, 'owner');

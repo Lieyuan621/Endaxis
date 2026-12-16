@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   COLLAPSED_PREP_WIDTH_PX,
+  condensedTimelinePxToExactFrame,
   frameToCondensedTimelinePx,
   frameToTimelinePx,
   resolveTimelineCursorGuidePosition,
@@ -10,6 +11,12 @@ import {
 } from './timelineGeometry';
 
 describe('timeline geometry', () => {
+  it.each([true, false])('移动端准备区展开=%s 时可从像素精确还原拖动位置', expanded => {
+    for (const frame of [-150, -75.75, -1, 0, 1, 180.25]) {
+      const px = frameToCondensedTimelinePx(frame, 150, 5 / 3, expanded);
+      expect(condensedTimelinePxToExactFrame(px, 150, 5 / 3, expanded)).toBeCloseTo(frame, 8);
+    }
+  });
   it('moves hidden history outside the visible interval without squeezing its contents', () => {
     expect(frameToTimelinePx(-150, 150, 2, false)).toBe(18 - 300);
     expect(frameToTimelinePx(-75, 150, 2, false)).toBe(18 - 150);

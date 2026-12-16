@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import {
   findBuffTimelineSegmentForDamage,
+  indexBuffSegments,
   layoutBuffTimelineSegments,
   mergeOverlappingBuffTimelineSegments,
   projectBuffTimelineViz,
@@ -701,6 +702,14 @@ describe('projectBuffTimelineViz', () => {
     expect(findBuffTimelineSegmentForDamage(damage(5, 10), merged)?.layers).toBe(2);
     // 终结回调的来源可以不在最终阶段成员内，但原始窗口仍提供其图标身份。
     const terminal = findBuffTimelineSegmentForDamage(damage(5, 10, 2), merged);
+    const index = indexBuffSegments(merged);
+    for (const hit of [damage(1, 3), damage(1, 5), damage(3, 5), damage(3, 10), damage(5, 10, 2)]) {
+      expect(findBuffTimelineSegmentForDamage(hit, index.forDamage(hit))).toBe(
+        findBuffTimelineSegmentForDamage(hit, merged),
+      );
+    }
+    expect(index.get('enemy', 1)).toBe(index.get('enemy', 2));
+    expect(index.get('other', 2)).toHaveLength(0);
     expect(terminal?.startFrame).toBe(10);
     expect(terminal?.windows.some(window => window.instanceId === 2)).toBe(true);
   });

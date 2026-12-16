@@ -5,37 +5,37 @@
  * 子技能程序目录取回固定程序。全部子 Buff 归属和子技能身份通过检查后，才一次性提交对象关系；
  * 过程中不会重新启用被动、启动子技能或发布实体生成事件。
  */
-import type { ResolvedAbilityEntityDefinition } from '../../../compiler/combatProgram';
-import { type AbilityEntityTargetRef } from '../../../game-data/logicalAbilityEntity';
+import type {
+  CompiledAbilityEntityChildSkillProgram,
+  ResolvedAbilityEntityDefinition,
+} from '../../../compiler/combatProgram';
 import type { CallbackSkillPrograms } from '../../abilities/callbackSkillPrograms';
 import { AbilityEntityChildSkillRuntime } from '../../abilities/abilityEntityChildSkillRuntime';
 import type { CallbackSkillHostFactory } from '../../abilities/callbackSkillHost';
-import type { ActionBlackboard } from '../../actions/actionBlackboard';
 import type { ProgramIndex } from '../programIndex';
 import { createRestoredBuffResolver } from './combatBuffRestoration';
 import type { CombatOperationExecutor, LaunchProjectile } from '../../skills/skillRuntime';
-import type { AbilityEntityChildSkillState } from '../../state/abilityState';
+import type { CombatSkillCastInfo } from '../../state/foundationState';
 import type { LogicalAbilityEntityState } from '../../state/instanceState';
-import type { CombatOperatorProgram } from '../combatRuntimeAssembly';
+import type { CombatOperatorProgram } from '../combatRuntimeProgram';
 import { PassiveSkills, type PassiveSkillBindings } from '../passiveSkills';
 import {
   failAfterAbilityHostCleanup,
   runAbilityHostCleanup,
 } from '../../abilities/abilityEventHostLifecycle';
 import type { RestoredCombatAbilityEntityDirectory } from './combatRuntimeAbilityEntityRestoration';
-import type { RestoredCombatRuntimeOperators } from './combatRuntimeOperatorRestoration';
 import type { RestoredCombatRuntimeFoundation } from './combatRuntimeRestoreFoundation';
 
 export interface AbilityEntityChildSkillRestoreBindings {
   readonly operations: CombatOperationExecutor;
   readonly launchProjectile?: LaunchProjectile;
-  readonly createCallbackSkillHost?: CallbackSkillHostFactory;
+  readonly createCallbackSkillHost: CallbackSkillHostFactory;
 }
 
 export interface RestoreCombatRuntimeAbilityEntityRelationsOptions {
   readonly foundation: Pick<RestoredCombatRuntimeFoundation, 'semanticEvents'>;
   readonly entities: RestoredCombatAbilityEntityDirectory;
-  readonly operators: Pick<RestoredCombatRuntimeOperators, 'programs'>;
+  readonly operators: ReadonlyMap<string, CombatOperatorProgram>;
   readonly childSkillPrograms: CallbackSkillPrograms;
   readonly definitionPrograms?: ProgramIndex<ResolvedAbilityEntityDefinition>;
   readonly createPassiveOperations: (
@@ -45,9 +45,9 @@ export interface RestoreCombatRuntimeAbilityEntityRelationsOptions {
   readonly registerPassive?: PassiveSkillBindings['register'];
   readonly createChildSkillBindings: (input: {
     readonly ownerId: string;
-    readonly entity: AbilityEntityTargetRef;
-    readonly entityBlackboard: ActionBlackboard;
-    readonly state: AbilityEntityChildSkillState;
+    readonly entityId: string;
+    readonly program: CompiledAbilityEntityChildSkillProgram;
+    readonly origin: CombatSkillCastInfo | undefined;
   }) => AbilityEntityChildSkillRestoreBindings;
 }
 
@@ -67,7 +67,7 @@ export function bindRestoredCombatRuntimeAbilityEntityRelations(
   try {
     for (const [instanceId, state] of options.entities.runtime.runtimeState.instances) {
       const entity = { kind: 'abilityEntity' as const, instanceId };
-      const operator = options.operators.programs.get(state.ownerId);
+      const operator = options.operators.get(state.ownerId);
       const definition =
         operator === undefined
           ? undefined
@@ -113,9 +113,9 @@ export function bindRestoredCombatRuntimeAbilityEntityRelations(
         }
         const runtimeBindings = options.createChildSkillBindings({
           ownerId: owner.ownerId,
-          entity: target,
-          entityBlackboard,
-          state,
+          entityId: owner.abilityEntityId,
+          program,
+          origin: state.inheritedSkillCastInfo,
         });
         return new AbilityEntityChildSkillRuntime(
           program,

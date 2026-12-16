@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BUILD_LEVELS } from '../../core/game-data/buildProgression';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaCheckbox, EaNumberInput } from '@/design-system';
@@ -26,7 +27,6 @@ const basicFields = [
   'mainAttribute',
   'secondaryAttribute',
 ] as const;
-const levels = [1, 20, 40, 60, 80, 90];
 const attributes = [
   'baseAttack',
   'baseHealth',
@@ -112,13 +112,13 @@ function updateTrust(index: number, value: number | undefined) {
         <thead>
           <tr>
             <th>{{ t('assetWorkspace.operatorProperties.attribute') }}</th>
-            <th v-for="level in levels" :key="level">Lv{{ level }}</th>
+            <th v-for="level in BUILD_LEVELS" :key="level">Lv{{ level }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="attribute in attributes" :key="attribute">
             <th scope="row">{{ t(`assetWorkspace.operatorProperties.${attribute}`) }}</th>
-            <td v-for="(level, index) in levels" :key="level">
+            <td v-for="(level, index) in BUILD_LEVELS" :key="level">
               <EaNumberInput
                 :aria-label="`${t(`assetWorkspace.operatorProperties.${attribute}`)} Lv${level}`"
                 :model-value="definition.attributes[attribute][index]"

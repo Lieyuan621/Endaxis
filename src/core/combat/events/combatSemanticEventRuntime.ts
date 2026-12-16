@@ -15,29 +15,36 @@ import type {
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import { hasElementalAttachmentTag } from '../infliction/elementalInfliction';
 import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
-import type { AbilityEventSubscriptionReference } from '../state/foundationState';
+import type {
+  AbilityEventPhase,
+  AbilityEventSubscriptionReference,
+} from '../state/foundationState';
 import type { AbilityEventRuntimeActionContext } from './abilityEventActionContext';
 import type { TrackedAbilityEventRegistration } from './abilityEventDispatcher';
 import { withCombatEventResponseContext } from './abilityEventResponseContext';
-import type { AbilityResponseEvent, CombatAbilityEvent } from './combatAbilityEvent';
+import type { AbilityEventPayloadMap, CombatAbilityEvent } from './combatAbilityEvent';
+
+export interface CombatEventSubscription<Name extends AbilityEvent> {
+  readonly ownerId: string;
+  readonly scope: SkillTriggerScope;
+  readonly event: Name;
+  readonly phase: AbilityEventPhase;
+  readonly priority: number;
+  /** 恢复时只绑定已有引用，保留订阅编号与顺序。 */
+  readonly subscriptions?: readonly AbilityEventSubscriptionReference[];
+}
 
 /** 订阅安装到发布实体原有的分发器，不通过另一次 emit 转发。 */
 export type RegisterCombatAbilityEvent = <Name extends AbilityEvent>(
-  ownerId: string,
-  scope: SkillTriggerScope,
-  event: Name,
-  phase: CombatEventPhase,
-  priority: number,
+  request: CombatEventSubscription<Name>,
   handle: (
     event: CombatAbilityEvent<Name>,
     actionContext?: AbilityEventRuntimeActionContext,
   ) => void,
 ) => TrackedAbilityEventRegistration;
 
-export type CombatSemanticEvent = AbilityResponseEvent;
-
 export interface CombatSemanticEventContext {
-  readonly event: CombatSemanticEvent;
+  readonly event: CombatAbilityEvent;
   readonly actionContext?: AbilityEventRuntimeActionContext;
 }
 
@@ -79,118 +86,93 @@ function includesValue<T>(filter: T | readonly T[], value: T): boolean {
   return Array.isArray(filter) ? filter.includes(value) : filter === value;
 }
 
-function matchesScope(
-  scope: SkillTriggerScope,
-  ownerOperatorId: string,
-  sourceOperatorId: string,
-): boolean {
-  return scope === 'team' || ownerOperatorId === sourceOperatorId;
-}
+/**
+ * 每个触发器只声明一次订阅的事件和作用域，额外条件使用该事件的载荷类型。
+ * 新注册与恢复都复用同一筛选，错配时不求值条件，也不创建动作执行器。
+ */
+function eventSubscription({
+  ownerOperatorId: owner,
+  trigger,
+}: CombatEventHandlerRegistrationBase) {
+  const fromOwner = (payload: { readonly sourceId: string }) => payload.sourceId === owner;
+  const toOwner = (payload: { readonly targetId: string }) => payload.targetId === owner;
 
-function matches(
-  registration: CombatEventHandlerRegistrationBase,
-  event: CombatSemanticEvent,
-): boolean {
-  const { ownerOperatorId, trigger } = registration;
-  if (trigger.kind === 'abilityEvent') {
-    // Owner routing is enforced by the native entity subscription, not a second
-    // source/target interpretation of the payload in each listener host.
-    return 'event' in event && event.event === trigger.event;
+  function listen<Name extends AbilityEvent>(
+    event: Name,
+    accepts?: (payload: AbilityEventPayloadMap[Name]) => boolean,
+    scope: SkillTriggerScope = 'operator',
+  ) {
+    function hasName(published: CombatAbilityEvent): published is CombatAbilityEvent<Name> {
+      return published.event === event;
+    }
+    return {
+      event,
+      scope,
+      matches: (published: CombatAbilityEvent) =>
+        hasName(published) && (!accepts || accepts(published.payload)),
+    };
   }
-  if (trigger.kind === 'buffConsumed') {
-    return (
-      'event' in event &&
-      event.event === 'buffConsumed' &&
-      event.payload.sourceId === ownerOperatorId &&
-      (trigger.buffIds === undefined || trigger.buffIds.includes(event.payload.buffId))
+
+  function fromScope<Name extends AbilityEvent>(
+    event: Name,
+    scope: SkillTriggerScope,
+    filter?: (payload: AbilityEventPayloadMap[Name]) => boolean,
+  ) {
+    return listen<Name>(
+      event,
+      payload => (scope === 'team' || fromOwner(payload)) && (!filter || filter(payload)),
+      scope,
     );
   }
-  if (trigger.kind === 'buffApplied') {
-    return (
-      'event' in event && event.event === 'addedBuff' && event.payload.targetId === ownerOperatorId
-    );
+
+  switch (trigger.kind) {
+    case 'abilityEvent':
+      // 订阅所在实体决定通知范围，不能再按载荷的来源或目标筛选。
+      return listen(trigger.event);
+    case 'buffConsumed':
+      return listen(
+        'buffConsumed',
+        p => fromOwner(p) && (trigger.buffIds === undefined || trigger.buffIds.includes(p.buffId)),
+      );
+    case 'elementalAttachmentConsumed':
+      return listen('buffConsumed', p => fromOwner(p) && hasElementalAttachmentTag(p.buffTags));
+    case 'buffApplied':
+      return listen('addedBuff', toOwner);
+    case 'buffOutput':
+      return listen('outputBuff', fromOwner);
+    case 'enemyDefeated':
+      return fromScope('afterKillEntity', trigger.scope);
+    case 'operatorHealed':
+      return trigger.role === 'source'
+        ? listen('outputHeal', fromOwner)
+        : listen('receiveHeal', toOwner);
+    case 'operatorHit':
+      return listen('takeDamage', toOwner);
+    case 'skillHit':
+      return fromScope('outputDamage', trigger.scope, p => p.executingSkillId === trigger.skillKey);
+    case 'damageTagHit':
+      return fromScope('outputDamage', trigger.scope, p => p.tags.includes(trigger.tag));
+    case 'physicalInflictionApplied':
+      return fromScope(
+        'afterOutputPhysicalInfliction',
+        trigger.scope,
+        p => p.type !== undefined && includesValue(trigger.types, p.type),
+      );
+    case 'elementalInflictionApplied':
+      return fromScope('afterOutputInfliction', trigger.scope, p =>
+        includesValue(trigger.elements, p.element),
+      );
+    case 'knockDownOutput':
+      return listen('afterOutputKnockDown', fromOwner);
+    case 'spGained':
+      return listen(
+        'skillSpGained',
+        p =>
+          fromOwner(p) &&
+          (trigger.source === undefined || trigger.source === p.source) &&
+          (trigger.gainKind === undefined || trigger.gainKind === p.gainKind),
+      );
   }
-  if (trigger.kind === 'buffOutput') {
-    return (
-      'event' in event && event.event === 'outputBuff' && event.payload.sourceId === ownerOperatorId
-    );
-  }
-  if (trigger.kind === 'enemyDefeated') {
-    return (
-      'event' in event &&
-      event.event === 'afterKillEntity' &&
-      matchesScope(trigger.scope, ownerOperatorId, event.payload.sourceId)
-    );
-  }
-  if (trigger.kind === 'operatorHealed') {
-    return (
-      'payload' in event &&
-      (trigger.role === 'source'
-        ? event.event === 'outputHeal' && event.payload.sourceId === ownerOperatorId
-        : event.event === 'receiveHeal' && event.payload.targetId === ownerOperatorId)
-    );
-  }
-  if (trigger.kind === 'damageTagHit') {
-    return (
-      'payload' in event &&
-      event.event === 'outputDamage' &&
-      matchesScope(trigger.scope, ownerOperatorId, event.payload.sourceId) &&
-      event.payload.tags.includes(trigger.tag)
-    );
-  }
-  if (trigger.kind === 'operatorHit') {
-    return (
-      'payload' in event &&
-      event.event === 'takeDamage' &&
-      event.payload.targetId === ownerOperatorId
-    );
-  }
-  if (trigger.kind === 'skillHit') {
-    return (
-      'payload' in event &&
-      event.event === 'outputDamage' &&
-      matchesScope(trigger.scope, ownerOperatorId, event.payload.sourceId) &&
-      event.payload.executingSkillId === trigger.skillKey
-    );
-  }
-  if (trigger.kind === 'physicalInflictionApplied') {
-    return (
-      'payload' in event &&
-      event.event === 'afterOutputPhysicalInfliction' &&
-      matchesScope(trigger.scope, ownerOperatorId, event.payload.sourceId) &&
-      event.payload.type !== undefined &&
-      includesValue(trigger.types, event.payload.type)
-    );
-  }
-  if (trigger.kind === 'knockDownOutput' && 'payload' in event) {
-    return event.event === 'afterOutputKnockDown' && event.payload.sourceId === ownerOperatorId;
-  }
-  if (trigger.kind === 'spGained') {
-    return (
-      'payload' in event &&
-      event.event === 'skillSpGained' &&
-      event.payload.sourceId === ownerOperatorId &&
-      (trigger.source === undefined || trigger.source === event.payload.source) &&
-      (trigger.gainKind === undefined || trigger.gainKind === event.payload.gainKind)
-    );
-  }
-  if (trigger.kind === 'elementalInflictionApplied') {
-    return (
-      'payload' in event &&
-      event.event === 'afterOutputInfliction' &&
-      matchesScope(trigger.scope, ownerOperatorId, event.payload.sourceId) &&
-      includesValue(trigger.elements, event.payload.element)
-    );
-  }
-  if (trigger.kind === 'elementalAttachmentConsumed') {
-    return (
-      'payload' in event &&
-      event.event === 'buffConsumed' &&
-      event.payload.sourceId === ownerOperatorId &&
-      hasElementalAttachmentTag(event.payload.buffTags)
-    );
-  }
-  return false;
 }
 
 /**
@@ -198,29 +180,9 @@ function matches(
  * 只筛选原生事件；订阅状态由实体的事件分发器持有。
  */
 export class CombatSemanticEventRuntime {
-  constructor(
-    private readonly registerAbilityEvent?: RegisterCombatAbilityEvent,
-    private readonly restored?: {
-      readonly bindNative: (
-        reference: AbilityEventSubscriptionReference,
-        receive: (context: CombatSemanticEventContext) => void,
-      ) => TrackedAbilityEventRegistration;
-    },
-  ) {}
+  constructor(private readonly registerAbilityEvent?: RegisterCombatAbilityEvent) {}
 
-  register(registration: CombatEventHandlerRegistration): TrackedAbilityEventRegistration {
-    return this.#install(registration);
-  }
-
-  /** 给保存的订阅接回响应逻辑，不重新申请编号或执行响应序列。 */
-  bindRegistration(
-    registration: CombatEventHandlerRegistration,
-    subscriptions: readonly AbilityEventSubscriptionReference[],
-  ): TrackedAbilityEventRegistration {
-    return this.#install(registration, subscriptions);
-  }
-
-  #install(
+  register(
     registration: CombatEventHandlerRegistration,
     subscriptions?: readonly AbilityEventSubscriptionReference[],
   ): TrackedAbilityEventRegistration {
@@ -231,12 +193,9 @@ export class CombatSemanticEventRuntime {
       throw new TypeError('conditional semantic event handler requires an operation executor');
     }
     const stored = { ...registration };
-    const execute = ({
-      payload: context,
-    }: {
-      readonly payload: CombatSemanticEventContext;
-    }): void => {
-      if (!matches(stored, context.event)) return;
+    const native = eventSubscription(stored);
+    const execute = (context: CombatSemanticEventContext): void => {
+      if (!native.matches(context.event)) return;
       let operations: CombatOperationExecutor | undefined;
       const getOperations = (): CombatOperationExecutor => {
         if (operations !== undefined) return operations;
@@ -263,96 +222,18 @@ export class CombatSemanticEventRuntime {
       }
       stored.handle(context, getOperations);
     };
-    const event = stored.trigger.kind;
-    const native = eventSubscription(stored.trigger);
-    if (subscriptions !== undefined) {
-      const phase = stored.phase === 'dataAction' ? 'action' : stored.phase;
-      const bindings: TrackedAbilityEventRegistration[] = [];
-      try {
-        for (const reference of subscriptions) {
-          if (reference.event !== native.event || reference.phase !== phase)
-            throw new Error('saved event subscription does not match response');
-          if (this.restored === undefined) throw new Error('native event restore port is missing');
-          bindings.push(
-            this.restored.bindNative(reference, context => execute({ payload: context })),
-          );
-        }
-        return {
-          subscriptions,
-          dispose: () => bindings.forEach(binding => binding.dispose()),
-        };
-      } catch (error) {
-        // 恢复在候选数据图中进行；失败后撤销候选绑定，整场入口必须丢弃该候选图。
-        bindings.forEach(binding => binding.dispose());
-        throw error;
-      }
-    }
-    if (this.registerAbilityEvent === undefined)
-      throw new Error(`${event} requires the native ability event subscription port`);
+    if (!this.registerAbilityEvent)
+      throw new Error(`${stored.trigger.kind} requires the native ability event subscription port`);
     return this.registerAbilityEvent(
-      stored.ownerOperatorId,
-      native.scope,
-      native.event,
-      stored.phase,
-      stored.priority ?? 0,
-      (event, actionContext) => execute({ payload: { event, actionContext } }),
+      {
+        ownerId: stored.ownerOperatorId,
+        event: native.event,
+        scope: native.scope,
+        phase: stored.phase === 'dataAction' ? 'action' : stored.phase,
+        priority: stored.priority ?? 0,
+        subscriptions,
+      },
+      (event, actionContext) => execute({ event, actionContext }),
     );
-  }
-}
-
-/** 定义筛选只决定订阅哪个原始事件，不在这里构造另一份通知。 */
-function eventSubscription(trigger: CombatEventTrigger | UpgradeEvent): {
-  readonly event:
-    | 'afterOutputInfliction'
-    | 'skillSpGained'
-    | 'afterKillEntity'
-    | 'afterOutputKnockDown'
-    | 'takeDamage'
-    | 'beforeTakeDamage'
-    | 'afterOutputPhysicalInfliction'
-    | 'outputDamage'
-    | 'outputBuff'
-    | 'beforeAddedBuffBeforeImmune'
-    | 'beforeOutputBuffBeforeImmune'
-    | 'beforeAddedBuff'
-    | 'addedBuff'
-    | 'buffConsumed'
-    | 'outputHeal'
-    | 'receiveHeal';
-  readonly scope: SkillTriggerScope;
-} {
-  switch (trigger.kind) {
-    case 'abilityEvent':
-      return { event: trigger.event, scope: 'operator' };
-    case 'elementalInflictionApplied':
-      return { event: 'afterOutputInfliction', scope: trigger.scope };
-    case 'spGained':
-      return { event: 'skillSpGained', scope: 'operator' };
-    case 'knockDownOutput':
-      return {
-        event: 'afterOutputKnockDown',
-        scope: 'operator',
-      };
-    case 'physicalInflictionApplied':
-      return { event: 'afterOutputPhysicalInfliction', scope: trigger.scope };
-    case 'operatorHit':
-      return { event: 'takeDamage', scope: 'operator' };
-    case 'enemyDefeated':
-      return { event: 'afterKillEntity', scope: trigger.scope };
-    case 'skillHit':
-    case 'damageTagHit':
-      return { event: 'outputDamage', scope: trigger.scope };
-    case 'buffOutput':
-      return { event: 'outputBuff', scope: 'operator' };
-    case 'buffApplied':
-      return { event: 'addedBuff', scope: 'operator' };
-    case 'elementalAttachmentConsumed':
-    case 'buffConsumed':
-      return { event: 'buffConsumed', scope: 'operator' };
-    case 'operatorHealed':
-      return {
-        event: trigger.role === 'source' ? 'outputHeal' : 'receiveHeal',
-        scope: 'operator',
-      };
   }
 }

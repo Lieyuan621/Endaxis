@@ -12,31 +12,26 @@ it.each(['present', 'absent', 'unspawned', 'dead'])(
       },
     });
     const enemy = (ownerId: string) => ({
-      ownerId,
-      control: {
+      knockDown: {
         advance: () => {
           events.push(`${ownerId}:control`);
         },
       },
-      buffs: {
+      buffRuntime: {
+        ownerId,
         ...runtime(`${ownerId}:buff`),
         recycleFinishedBuffs: () => {
           events.push(`${ownerId}:recycle`);
         },
       },
-      vitals: runtime(`${ownerId}:vitals`),
+      vitalsRuntime: runtime(`${ownerId}:vitals`),
     });
-    const primary = enemy('enemy');
     const clock = new CombatClock();
     const simulation = new CombatFramePipeline(clock, {
-      primaryEnemyId: primary.ownerId,
+      enemies: [enemy('enemy'), enemy('a'), enemy('b')],
       timeDilation: null,
       isEnemyAlive: id => id !== 'a' || phase === 'present' || phase === 'absent',
       control: runtime('input'),
-      enemyControl: primary.control,
-      enemyBuffs: primary.buffs,
-      enemyVitals: primary.vitals,
-      additionalEnemies: [enemy('a'), enemy('b')],
       resources: runtime('resources'),
       globalBuffs: runtime('global'),
       abilityEntities: runtime('entities'),

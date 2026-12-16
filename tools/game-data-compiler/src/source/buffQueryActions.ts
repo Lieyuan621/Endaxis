@@ -1,62 +1,60 @@
 import { defineActionParser } from './actionParser.ts';
-import { parseBuffFindSettings } from './condition.ts';
-import { parseBuffFindSettingsSource } from './buffActions.ts';
-import { readBuffStackNumType } from './buffFindSettings.ts';
+import {
+  parseBuffFindSettingsSource,
+  readBuffStackQuery,
+  type BuffStackParameters,
+} from './buffFindSettings.ts';
 import {
   nativeActionName,
   requireActionRecord,
-  requireExactFields,
   requireBoolean,
   requireNonEmptyString,
   requireRecord,
   requireString,
 } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
-import { parseTagQuerySource, type TagQueryType } from './tagQuery.ts';
 import { parseScalarSource } from './scalar.ts';
 
 /** SaveBuffStackNumAdvanced 的完整查询事实；运行投影只开放已证明的目标和计数类型。 */
-export interface BuffStackReadActionSource {
+export interface BuffStackReadActionSource extends BuffStackParameters {
   readonly kind: 'buffStackRead';
   readonly sourceType:
     'SaveBuffStackNum' | 'SaveBuffStackNumAdvanced' | 'SaveBuffStackNumByTag' | 'StoreBuffCount';
   readonly target: TargetReferenceSource;
   readonly checkType: string;
-  readonly buffIds: readonly string[];
-  readonly tagQueryType: TagQueryType;
-  readonly buffTagIds: readonly number[];
-  readonly countType: string;
-  readonly limitSkillCastId: boolean;
   readonly outputKey: string;
 }
 
-/**
- * 1.4.4 的简单 SaveBuffStackNum 是单 ID 的增强层数读取。其唯一生产样本与
- * 原生适配复用 Advanced 的 Id + BuffCount 语义。
- */
-export function parseSimpleBuffStackReadActionSource(
-  value: unknown,
-  path: string,
-): BuffStackReadActionSource {
-  const action = requireActionRecord(value, ['checkTarget', 'buffId', 'key'], path);
-  const sourceType = nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`));
-  if (sourceType !== 'SaveBuffStackNum')
-    throw new Error(`${path}.$type: expected SaveBuffStackNum`);
-  const buffId = requireRecord(action.buffId, `${path}.buffId`);
-  requireExactFields(buffId, new Set(['buffId']), `${path}.buffId`);
-  return {
-    kind: 'buffStackRead',
-    sourceType,
-    target: parseTargetReferenceSource(action.checkTarget, `${path}.checkTarget`),
-    checkType: 'Id',
-    buffIds: [requireNonEmptyString(buffId.buffId, `${path}.buffId.buffId`)],
-    tagQueryType: 'hasAny',
-    buffTagIds: [],
-    countType: 'BuffCount',
-    limitSkillCastId: false,
-    outputKey: requireNonEmptyString(action.key, `${path}.key`),
+function stackReader(
+  sourceType: 'SaveBuffStackNum' | 'SaveBuffStackNumAdvanced' | 'SaveBuffStackNumByTag',
+  fields?: readonly string[],
+) {
+  return (value: unknown, path: string): BuffStackReadActionSource => {
+    const action = fields ? requireActionRecord(value, fields, path) : requireRecord(value, path);
+    if (nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`)) !== sourceType)
+      throw new Error(`${path}.$type: expected ${sourceType}`);
+    return {
+      kind: 'buffStackRead',
+      sourceType,
+      target: parseTargetReferenceSource(action.checkTarget, `${path}.checkTarget`),
+      ...readBuffStackQuery(action, path, sourceType),
+      outputKey: requireNonEmptyString(action.key, `${path}.key`),
+    };
   };
 }
+
+export const parseSimpleBuffStackReadActionSource = stackReader('SaveBuffStackNum', [
+  'checkTarget',
+  'buffId',
+  'key',
+]);
+export const parseTaggedBuffStackReadActionSource = stackReader('SaveBuffStackNumByTag', [
+  'checkTarget',
+  'tagQuery',
+  'key',
+  'buffStackNumType',
+]);
+export const parseBuffStackReadActionSource = stackReader('SaveBuffStackNumAdvanced');
 
 /** StoreBuffCount：当前 Buff 或目标上指定 ID 的累计 enhanceCnt。 */
 export function parseStoreBuffCountActionSource(
@@ -140,57 +138,5 @@ export function parseBuffBlackboardReadActionSource(
       : parseBuffFindSettingsSource(action.buffSettings, `${path}.buffSettings`),
     desiredKey: requireNonEmptyString(action.desiredKey, `${path}.desiredKey`),
     outputKey: requireNonEmptyString(action.blackboardKey, `${path}.blackboardKey`),
-  };
-}
-
-export function parseBuffStackReadActionSource(
-  value: unknown,
-  path: string,
-): BuffStackReadActionSource {
-  const action = requireRecord(value, path);
-  const sourceType = nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`));
-  if (sourceType !== 'SaveBuffStackNumAdvanced') {
-    throw new Error(`${path}.$type: expected SaveBuffStackNumAdvanced`);
-  }
-  const settings = parseBuffFindSettings(action.buffSettings, `${path}.buffSettings`);
-  return {
-    kind: 'buffStackRead',
-    sourceType,
-    target: parseTargetReferenceSource(action.checkTarget, `${path}.checkTarget`),
-    checkType: settings.checkType,
-    buffIds: settings.buffIds,
-    tagQueryType: settings.tagQueryType,
-    buffTagIds: settings.buffTagIds,
-    countType: readBuffStackNumType(action.buffStackNumType, `${path}.buffStackNumType`),
-    limitSkillCastId: requireBoolean(action.limitSkillCastId, `${path}.limitSkillCastId`),
-    outputKey: requireNonEmptyString(action.key, `${path}.key`),
-  };
-}
-
-/** 旧式 SaveBuffStackNumByTag 专用载荷；只归一字段，不在来源层类推计数行为。 */
-export function parseTaggedBuffStackReadActionSource(
-  value: unknown,
-  path: string,
-): BuffStackReadActionSource {
-  const action = requireActionRecord(
-    value,
-    ['checkTarget', 'tagQuery', 'key', 'buffStackNumType'],
-    path,
-  );
-  const sourceType = nativeActionName(requireNonEmptyString(action.$type, `${path}.$type`));
-  if (sourceType !== 'SaveBuffStackNumByTag')
-    throw new Error(`${path}.$type: expected SaveBuffStackNumByTag`);
-  const tagQuery = parseTagQuerySource(action.tagQuery, `${path}.tagQuery`);
-  return {
-    kind: 'buffStackRead',
-    sourceType,
-    target: parseTargetReferenceSource(action.checkTarget, `${path}.checkTarget`),
-    checkType: 'Tag',
-    buffIds: [],
-    tagQueryType: tagQuery.queryType,
-    buffTagIds: tagQuery.tagIds,
-    countType: readBuffStackNumType(action.buffStackNumType, `${path}.buffStackNumType`),
-    limitSkillCastId: false,
-    outputKey: requireNonEmptyString(action.key, `${path}.key`),
   };
 }

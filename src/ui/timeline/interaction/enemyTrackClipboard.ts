@@ -1,7 +1,7 @@
 import { placeScenarioEnemy } from '../../../application/editor/enemyEditorCommands';
 import { appendScenarioMarkers, markersOfKind } from '../../../core/project/scenarioMarkers';
 import type { EnemyInstanceDocument, ScenarioDocument } from '../../../core/project/schema';
-import type { TimelineDocumentIdAllocator } from './placeSkillGroup';
+import type { TimelineDocumentIdAllocator } from '../../../application/editor/projectDocumentIdAllocator';
 
 export interface EnemyTrackClipboard {
   enemy: EnemyInstanceDocument;

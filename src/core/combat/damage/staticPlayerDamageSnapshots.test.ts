@@ -4,11 +4,11 @@ import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
 import type { ResolvedOperatorPanel } from '../../compiler/resolveOperatorPanel';
 import { CombatClock } from '../time/combatClock';
 import { CombatResources } from '../resources/combatResources';
+import type { CombatEnemyProgram } from '../runtime/combatRuntimeProgram';
 import type {
-  CombatEnemyProgram,
   OperatorEffectContext,
   EquipmentEffectContext,
-} from '../runtime/combatRuntimeAssembly';
+} from '../runtime/combatRuntimeEnvironment';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatVitals } from '../resources/combatVitals';
 import { PlayerDamageOperationExecutor } from './playerDamageOperationExecutor';

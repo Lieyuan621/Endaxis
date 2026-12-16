@@ -213,7 +213,7 @@ export class ProjectEditorSession {
   }
 }
 
-function activeScenario(
+export function activeScenario(
   project: EndaxisProjectDocument,
   id = project.activeScenarioId,
 ): ScenarioDocument {

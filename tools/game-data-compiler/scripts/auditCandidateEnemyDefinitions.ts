@@ -1,5 +1,5 @@
+import { isMain } from './cli.ts';
 import { isAbsolute, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import { planEnemyDefinitions } from './generateEnemyDefinitions.ts';
 
@@ -61,7 +61,7 @@ function parseArguments(values: readonly string[]): Arguments {
   return { tablesDirectory, rankEvidence, runtimeDefaults, selectionCategories };
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   console.log(
     JSON.stringify(await auditCandidateEnemyDefinitions(parseArguments(process.argv.slice(2)))),
   );

@@ -1,10 +1,10 @@
 /** 全套游戏资源生成入口；参数与流程说明见 rebuildFromInstalledGame.ts 的文件注释。 */
+import { isMain } from './cli.ts';
 import fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
 import { requireNonEmptyString, requireRecord } from '../src/source/primitives.ts';
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -333,7 +333,7 @@ export async function rebuildLocalGameData(
   }
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const controller = new AbortController();
   const cancel = () => controller.abort();

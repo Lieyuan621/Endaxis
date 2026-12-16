@@ -1,6 +1,6 @@
 import { getProjectDefinitionLibrary } from '../../core/project/projectDefinitionLibrary';
 import type { EndaxisProjectDocument } from '../../core/project/schema';
-import { sameDocumentValue } from './sameDocumentValue';
+import { sameDocumentValue } from '../../core/sameDocumentValue';
 
 export type ExportScenarioScope = 'all' | 'current' | { scenarioIds: readonly string[] };
 

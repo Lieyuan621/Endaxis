@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptyProject, createEmptyScenario } from '../../core/project/createProject';
-import { deriveProjectGlobalEffectTemplate } from '../../core/project/projectDefinitionLibrary';
+import { writeProjectTemplate } from '../../core/project/projectDefinitionLibrary';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { GLOBAL_EFFECT_PRESETS } from '../../data/globalEffectPresets';
@@ -27,12 +27,11 @@ it('导出指定方案并修正活动方案，拒绝空选择或失效选择', (
 it('导出单个方案时保留引用的全局效果，包括暂时关闭的效果', () => {
   const definition = GLOBAL_EFFECT_PRESETS[0]!;
   const effectId = 'project:globalEffect:custom';
-  const project = deriveProjectGlobalEffectTemplate(createEmptyProject({ createdWith: 'test' }), {
-    id: effectId,
-    name: '自定义',
-    baseTemplateId: definition.id,
-    definition,
-  });
+  const project = writeProjectTemplate(
+    createEmptyProject({ createdWith: 'test' }),
+    { kind: 'globalEffect', definition: definition },
+    { mode: 'derive', id: effectId, name: '自定义', baseTemplateId: definition.id },
+  );
   project.scenarios[0]!.globalConfig.effects = [{ effectId, enabled: false }];
   project.scenarios.push(createEmptyScenario('other', 'Other'));
   const selected = selectProjectExportScope(project, 'current');

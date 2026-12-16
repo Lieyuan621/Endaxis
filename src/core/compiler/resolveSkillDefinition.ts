@@ -25,12 +25,7 @@ export function resolveSkillExecutionDefinition(
     replacement => replacement.skillId === resolved.definition.key,
   );
   if (!route) return resolved.definition;
-  const execution = requireOperatorSkill(operator, route.executionSkillKey);
-  if (!execution)
-    throw new Error(
-      `skill '${operator.slug}/${resolved.definition.key}' routes to missing execution skill '${route.executionSkillKey}'`,
-    );
-  return execution;
+  return requireOperatorSkill(operator, route.executionSkillKey);
 }
 
 /** 一次技能释放使用的技能定义及其所属技能组。 */
@@ -56,30 +51,25 @@ export function resolveSkillTemplateDefinition(
     throw new Error(`skill cast '${cast.id}' uses unsupported source kind '${source.kind}'`);
   }
 
-  const directGroup = operator.skillGroups.find(
-    candidate => candidate.key === source.skillGroupKey,
-  );
-  const directBinding = directGroup
-    ? listSkillGroupDefinitionBindings(directGroup, operator).find(
-        candidate => candidate.skill.key === source.skillKey,
-      )
-    : undefined;
-  const alias =
-    directBinding === undefined
-      ? operator.skillAliases?.find(
-          candidate =>
-            candidate.from[0] === source.skillGroupKey && candidate.from[1] === source.skillKey,
+  function find(groupKey: string, skillKey: string) {
+    const group = operator.skillGroups.find(candidate => candidate.key === groupKey);
+    const matches = group
+      ? listSkillGroupDefinitionBindings(group, operator).filter(
+          binding => binding.skill.key === skillKey,
         )
-      : undefined;
-  const groupKey = alias?.to[0] ?? source.skillGroupKey;
-  const skillKey = alias?.to[1] ?? source.skillKey;
-  const group = operator.skillGroups.find(candidate => candidate.key === groupKey);
-  if (group === undefined) {
-    throw new Error(`operator '${operator.slug}' has no skill group '${source.skillGroupKey}'`);
+      : [];
+    return { group, matches };
   }
-  const matches = listSkillGroupDefinitionBindings(group, operator).filter(
-    candidate => candidate.skill.key === skillKey,
-  );
+  let { group, matches } = find(source.skillGroupKey, source.skillKey);
+  if (!matches.length) {
+    const alias = operator.skillAliases?.find(
+      candidate =>
+        candidate.from[0] === source.skillGroupKey && candidate.from[1] === source.skillKey,
+    );
+    if (alias) ({ group, matches } = find(alias.to[0], alias.to[1]));
+  }
+  if (!group)
+    throw new Error(`operator '${operator.slug}' has no skill group '${source.skillGroupKey}'`);
   if (matches.length !== 1) {
     throw new Error(
       matches.length === 0
@@ -114,14 +104,9 @@ export function resolveEffectiveSkillDefinition(
   cast: Pick<SkillCastDocument, 'id' | 'source' | 'customDefinition'>,
   operator: OperatorDefinition,
 ): ResolvedSkillDefinition {
-  const source = cast.source;
-  if (source.kind !== 'operatorSkill') {
-    throw new Error(`skill cast '${cast.id}' uses unsupported source kind '${source.kind}'`);
-  }
-
   const template = resolveSkillTemplateDefinition(cast, operator);
-
-  if (cast.customDefinition !== undefined) {
+  if (cast.customDefinition !== undefined && cast.source.kind === 'operatorSkill') {
+    const { source } = cast;
     const definition = cast.customDefinition;
     if (definition.key !== source.skillKey) {
       throw new Error(

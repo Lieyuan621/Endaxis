@@ -1,10 +1,10 @@
+import { isMain } from './cli.ts';
 import { createHash } from 'node:crypto';
 import { generateImageCatalog } from './generateImageCatalog.ts';
 import { access, copyFile, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { runConcurrent } from './downloadGameDataSources.ts';
+import { runConcurrent } from '../src/io.ts';
 import { AkedbSnapshot, DEFAULT_CDN, isMissingResource } from './gameDataProviders.ts';
 import { loadLocalImageSources } from './localImageSources.ts';
 import { GAME_IMAGE_DIRECTORIES } from '../../../src/core/game-data/imageCatalog.ts';
@@ -754,7 +754,7 @@ export async function exportReferencedGameIcons(arguments_: ExportGameIconsArgum
   };
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   exportReferencedGameIcons(parseArguments(process.argv.slice(2))).catch(error => {
     console.error(error);
     process.exitCode = 1;

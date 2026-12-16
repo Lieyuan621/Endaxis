@@ -4,7 +4,27 @@ import { ActionBlackboard } from '../actions/actionBlackboard';
 import { createDamageModifierCondition } from './damageModifierSequenceRuntime';
 import { describe, expect, it, vi } from 'vitest';
 import { createActionBlackboardState } from '../state/foundationState';
-import { DamageModifier } from './damageModifiers';
+import {
+  applyDamageModifier,
+  type DamageModifier,
+  type DamageModifierConditionRuntime,
+} from './damageModifiers';
+import type { DamageModifierState } from '../state/foundationState';
+
+function damageModifier(
+  ownerId: string,
+  definition: DamageModifierState['definition'],
+  numberSource: DamageModifierState['numberSource'] = {
+    buffId: 'test',
+    blackboard: createActionBlackboardState(),
+  },
+  condition?: DamageModifierConditionRuntime,
+): DamageModifier {
+  return {
+    runtimeState: { ownerId, definition, numberSource, condition: condition?.runtimeState ?? null },
+    condition,
+  };
+}
 import {
   DAMAGE_SCALE_ATTRIBUTE_KEYS,
   type DamageScaleAttributeSnapshot,
@@ -62,17 +82,23 @@ function createContext(
 
 describe('DamageModifier', () => {
   it('records only executed direct scales with the resolved value', () => {
-    const modifier = new DamageModifier('operator', {
+    const modifier = damageModifier('operator', {
       enabledSide: 'attacker',
       processors: [{ kind: 'damageScale', side: 'attacker', zone: 'normal', addition: 0.2 }],
     });
     const record = vi.fn();
     const context = createContext();
-    modifier.apply('beforeCalculation', 'attacker', context, record);
-    modifier.apply('afterCalculation', 'defender', context, record);
-    modifier.apply('afterCalculation', 'attacker', createContext('lifeDrain'), record);
+    applyDamageModifier(modifier, 'beforeCalculation', 'attacker', context, record);
+    applyDamageModifier(modifier, 'afterCalculation', 'defender', context, record);
+    applyDamageModifier(
+      modifier,
+      'afterCalculation',
+      'attacker',
+      createContext('lifeDrain'),
+      record,
+    );
     expect(record).not.toHaveBeenCalled();
-    modifier.apply('afterCalculation', 'attacker', context, record);
+    applyDamageModifier(modifier, 'afterCalculation', 'attacker', context, record);
     expect(record).toHaveBeenCalledExactlyOnceWith('attacker', {
       kind: 'damageScale',
       zone: 'normal',
@@ -82,7 +108,7 @@ describe('DamageModifier', () => {
   });
   it('damage scale 缺键时取零，后续赋值仍即时读取且不吞掉类型错误', () => {
     const blackboard = createActionBlackboardState();
-    const modifier = new DamageModifier(
+    const modifier = damageModifier(
       'operator',
       {
         enabledSide: 'attacker',
@@ -98,22 +124,22 @@ describe('DamageModifier', () => {
       { buffId: 'clear-ball', blackboard },
     );
     const missing = createContext('physical');
-    modifier.apply('afterCalculation', 'attacker', missing);
+    applyDamageModifier(modifier, 'afterCalculation', 'attacker', missing);
     expect(missing.damageScales.getFinalValue()).toBe(1);
     blackboard.values.set('dmg_scale', 0.25);
     const assigned = createContext('physical');
-    modifier.apply('afterCalculation', 'attacker', assigned);
+    applyDamageModifier(modifier, 'afterCalculation', 'attacker', assigned);
     expect(assigned.damageScales.getFinalValue()).toBe(1.25);
     blackboard.values.set('dmg_scale', 'invalid');
     expect(() =>
-      modifier.apply('afterCalculation', 'attacker', createContext('physical')),
+      applyDamageModifier(modifier, 'afterCalculation', 'attacker', createContext('physical')),
     ).toThrow();
   });
 
   it('resolves a Buff value into a one-hit instant attribute modifier', () => {
     const addInstantAttributeModifier = vi.fn();
     const context = createContext('physical', addInstantAttributeModifier);
-    const modifier = new DamageModifier(
+    const modifier = damageModifier(
       'operator',
       {
         enabledSide: 'attacker',
@@ -136,7 +162,7 @@ describe('DamageModifier', () => {
       },
     );
 
-    modifier.apply('beforeCalculation', 'attacker', context);
+    applyDamageModifier(modifier, 'beforeCalculation', 'attacker', context);
 
     expect(addInstantAttributeModifier).toHaveBeenCalledWith('attacker', {
       attribute: 'criticalDamageIncrease',
@@ -155,7 +181,7 @@ describe('DamageModifier', () => {
     );
     const evaluateCondition = vi.spyOn(condition, 'execute');
     const context = createContext();
-    const modifier = new DamageModifier(
+    const modifier = damageModifier(
       'operator',
       {
         enabledSide: 'attacker',
@@ -173,10 +199,10 @@ describe('DamageModifier', () => {
       condition,
     );
 
-    modifier.apply('beforeCalculation', 'defender', context);
-    modifier.apply('beforeCalculation', 'attacker', context);
+    applyDamageModifier(modifier, 'beforeCalculation', 'defender', context);
+    applyDamageModifier(modifier, 'beforeCalculation', 'attacker', context);
     context.setCalculationResult(100);
-    modifier.apply('afterCalculation', 'attacker', context);
+    applyDamageModifier(modifier, 'afterCalculation', 'attacker', context);
 
     expect(evaluateCondition).toHaveBeenCalledTimes(2);
     expect(context.value).toBe(150);
@@ -185,7 +211,7 @@ describe('DamageModifier', () => {
 
   it('rejects a modifier owned by the wrong entity and all processors for life drain', () => {
     const normal = createContext();
-    const wrongOwner = new DamageModifier('other', {
+    const wrongOwner = damageModifier('other', {
       enabledSide: 'attacker',
       processors: [
         {
@@ -196,12 +222,12 @@ describe('DamageModifier', () => {
         },
       ],
     });
-    wrongOwner.apply('beforeCalculation', 'attacker', normal);
+    applyDamageModifier(wrongOwner, 'beforeCalculation', 'attacker', normal);
     normal.setCalculationResult(100);
     expect(normal.value).toBe(100);
 
     const lifeDrain = createContext('lifeDrain');
-    const modifier = new DamageModifier('operator', {
+    const modifier = damageModifier('operator', {
       enabledSide: 'attacker',
       processors: [
         {
@@ -212,7 +238,7 @@ describe('DamageModifier', () => {
         },
       ],
     });
-    modifier.apply('beforeCalculation', 'attacker', lifeDrain);
+    applyDamageModifier(modifier, 'beforeCalculation', 'attacker', lifeDrain);
     lifeDrain.setCalculationResult(100);
     expect(lifeDrain.value).toBe(100);
   });

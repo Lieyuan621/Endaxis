@@ -14,12 +14,12 @@ import { ActionBlackboard } from '../actions/actionBlackboard';
 import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRuntime';
 import type { BuffApplicationHandle } from '../buffs/combatBuffs';
 import type { AbilityEventRuntimeActionContext } from '../events/abilityEventActionContext';
-import type {
-  AbilityEventRegistration,
-  TrackedAbilityEventRegistration,
-} from '../events/abilityEventDispatcher';
-import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
-import type { AbilityResponseEvent, CombatAbilityEvent } from '../events/combatAbilityEvent';
+import type { AbilityEventRegistration } from '../events/abilityEventDispatcher';
+import {
+  withAbilityEventResponseContext,
+  type RegisterAbilityResponse,
+} from '../events/abilityEventResponseContext';
+import type { CombatAbilityEvent } from '../events/combatAbilityEvent';
 import {
   CombatSemanticEventRuntime,
   type CombatSemanticEventContext,
@@ -29,9 +29,8 @@ import {
   createEquipmentContributionEventState,
   createEquipmentEventState,
   type EquipmentEventState,
+  type EquipmentEventHandlerState,
 } from '../state/abilityState';
-import type { ActionSequenceState } from '../state/actionState';
-import type { AbilityEventSubscriptionReference } from '../state/foundationState';
 import {
   AbilityEventHostLifecycle,
   failAfterAbilityHostCleanup,
@@ -40,13 +39,7 @@ import {
 
 export type RegisterEquipmentAbilityEventAction = (
   operatorId: string,
-  event: EquipmentAbilityEvent,
-  priority: number,
-  handle: (
-    published: CombatAbilityEvent<EquipmentAbilityEvent>,
-    actionContext?: AbilityEventRuntimeActionContext,
-  ) => void,
-  subscriptions?: readonly AbilityEventSubscriptionReference[],
+  ...args: Parameters<RegisterAbilityResponse<EquipmentAbilityEvent>>
 ) => AbilityEventRegistration;
 
 /** 配装操作执行器用于归因和选择实体状态的稳定上下文。 */
@@ -67,14 +60,27 @@ export type CreateEquipmentEventOperationExecutor = (
   context: EquipmentEventExecutionContext,
 ) => CombatOperationExecutor;
 
+/** 纯数值贡献不需要创建装备事件宿主。 */
+export function requiresEquipmentRuntime(contribution: CompiledEquipmentContribution): boolean {
+  return (
+    contribution.eventHandlers.length > 0 ||
+    contribution.initializationSequence !== undefined ||
+    contribution.enableSequence !== undefined
+  );
+}
+
+interface EquipmentHost {
+  readonly lifecycle: AbilityEventHostLifecycle;
+  readonly blackboard: ActionBlackboard;
+}
+
 /** 一名干员的全部配装事件监听生命周期；模拟结束后可统一释放。 */
 export class EquipmentEventRuntime {
   readonly #operatorId: string;
   readonly #state: EquipmentEventState;
-  readonly #blackboards = new Map<number, ActionBlackboard>();
   #disposed = false;
   // 固定配装的被动 Ability 存活到本运行实例释放；不能把子 Buff 挂到触发它的主动技能。
-  readonly #hosts = new Map<number, AbilityEventHostLifecycle>();
+  readonly #hosts = new Map<number, EquipmentHost>();
 
   get runtimeState(): EquipmentEventState {
     return this.#state;
@@ -93,12 +99,7 @@ export class EquipmentEventRuntime {
     const restoring = state !== undefined;
     try {
       for (const [contributionIndex, contribution] of contributions.entries()) {
-        if (
-          contribution.eventHandlers.length === 0 &&
-          contribution.initializationSequence === undefined &&
-          contribution.enableSequence === undefined
-        )
-          continue;
+        if (!requiresEquipmentRuntime(contribution)) continue;
         const saved = this.#state.contributions.get(contributionIndex);
         if (restoring && saved === undefined) {
           throw new Error(`restored equipment contribution '${contributionIndex}' is missing`);
@@ -111,7 +112,11 @@ export class EquipmentEventRuntime {
           saved ?? createEquipmentContributionEventState(blackboard.runtimeState);
         if (contributionState.host.disposed)
           throw new Error(`cannot restore disposed equipment contribution '${contributionIndex}'`);
-        if (restoring && contributionState.responses.length !== contribution.eventHandlers.length) {
+        if (
+          restoring &&
+          (contributionState.responses.length !== contribution.eventHandlers.length ||
+            contributionState.host.registrations.length !== contribution.eventHandlers.length)
+        ) {
           throw new Error(
             `equipment contribution '${contributionIndex}' response state does not match program length`,
           );
@@ -119,22 +124,26 @@ export class EquipmentEventRuntime {
         if (saved === undefined)
           this.#state.contributions.set(contributionIndex, contributionState);
         const host = new AbilityEventHostLifecycle(contributionState.host);
-        this.#hosts.set(contributionIndex, host);
-        this.#blackboards.set(contributionIndex, blackboard);
+        const binding = { lifecycle: host, blackboard };
+        this.#hosts.set(contributionIndex, binding);
         for (const [handlerIndex, handler] of contribution.eventHandlers.entries()) {
           const savedResponse = contributionState.responses[handlerIndex];
-          if (savedResponse !== undefined && savedResponse.key !== handler.key) {
+          if (restoring && savedResponse?.key !== handler.key) {
             throw new Error(
               `equipment contribution '${contributionIndex}' response '${handlerIndex}' does not match '${handler.key}'`,
             );
           }
-          const response = this.#createResponse(
-            contributionIndex,
+          const response = savedResponse ?? { key: handler.key, sequence: null };
+          const execute = this.#createResponse(
+            binding,
             handler,
             () =>
               createExecutor({ operatorId, source: contribution.source, handlerKey: handler.key }),
-            savedResponse?.sequence,
+            response,
           );
+          const subscriptions = saved?.host.registrations[handlerIndex];
+          if (restoring && !subscriptions)
+            throw new Error(`equipment handler '${handler.key}' is missing saved subscriptions`);
           let registration: AbilityEventRegistration;
           if (handler.abilityEvent !== undefined) {
             if (registerAbilityEventAction === undefined) {
@@ -146,8 +155,8 @@ export class EquipmentEventRuntime {
               operatorId,
               handler.abilityEvent,
               handler.priority ?? 0,
-              response.execute,
-              restoring ? contributionState.host.registrations[handlerIndex] : undefined,
+              execute,
+              subscriptions,
             );
           } else {
             const eventRegistration = {
@@ -156,26 +165,15 @@ export class EquipmentEventRuntime {
               phase: 'dataAction' as const,
               priority: handler.priority ?? 0,
               handle: (context: CombatSemanticEventContext) =>
-                response.execute(context.event, context.actionContext),
+                execute(context.event, context.actionContext),
             };
-            registration = restoring
-              ? semanticEvents.bindRegistration(
-                  eventRegistration,
-                  contributionState.host.registrations[handlerIndex]!,
-                )
-              : semanticEvents.register(eventRegistration);
+            registration = semanticEvents.register(eventRegistration, subscriptions);
           }
           if (restoring) {
-            if (!isTrackedRegistration(registration)) {
-              registration.dispose();
-              throw new Error(
-                `restored equipment response '${contributionIndex}:${handler.key}' has no subscription references`,
-              );
-            }
             host.bindRestoredRegistration(registration);
           } else {
             host.register(registration);
-            contributionState.responses.push({ key: handler.key, sequence: response.state });
+            contributionState.responses.push(response);
           }
         }
       }
@@ -190,106 +188,81 @@ export class EquipmentEventRuntime {
     if (this.#disposed) return;
     this.#disposed = true;
     try {
-      runAbilityHostCleanup([...this.#hosts.values()].map(host => () => host.dispose()));
+      runAbilityHostCleanup(
+        [...this.#hosts.values()].map(
+          ({ lifecycle }) =>
+            () =>
+              lifecycle.dispose(),
+        ),
+      );
     } finally {
       this.#hosts.clear();
-      this.#blackboards.clear();
     }
+  }
+
+  #requireHost(index: number): EquipmentHost {
+    const host = this.#hosts.get(index);
+    if (!host) throw new Error(`equipment Ability '${index}' is not active`);
+    return host;
   }
 
   /** 原生 Ability.Enable 成功后开放本能力，不提前开放整名干员或整队。 */
-  enable(contributionIndex: number): void {
-    this.blackboardFor(contributionIndex);
-    this.#hosts.get(contributionIndex)!.enable();
+  enable(index: number): void {
+    this.#requireHost(index).lifecycle.enable();
   }
-
   assertAllEnabled(): void {
-    for (const index of this.#blackboards.keys()) {
-      if (!this.#hosts.get(index)!.acceptsEvents)
+    for (const [index, { lifecycle }] of this.#hosts) {
+      if (!lifecycle.acceptsEvents)
         throw new Error(`equipment Ability '${index}' has no completed initialization program`);
     }
   }
-
-  blackboardFor(contributionIndex: number): ActionBlackboard {
-    const blackboard = this.#blackboards.get(contributionIndex);
-    if (blackboard === undefined)
-      throw new Error(`equipment Ability '${contributionIndex}' is not active`);
-    return blackboard;
+  blackboardFor(index: number): ActionBlackboard {
+    return this.#requireHost(index).blackboard;
   }
-
-  /** 初始化和事件动作共享被动 Ability 的所有权，不随单次初始化序列结束。 */
-  addChildBuff(contributionIndex: number, child: BuffApplicationHandle): void {
-    const host = this.#hosts.get(contributionIndex);
-    if (host === undefined)
-      throw new Error(`equipment Ability '${contributionIndex}' is not active`);
-    host.addChildBuff(child);
+  addChildBuff(index: number, child: BuffApplicationHandle): void {
+    this.#requireHost(index).lifecycle.addChildBuff(child);
   }
-
-  /** 所有目标 Buff 容器恢复后，按贡献分别接回其持有的子实例。 */
   bindRestoredChildren(
     resolve: (reference: BuffApplicationHandle['reference']) => BuffApplicationHandle | undefined,
   ): void {
-    for (const host of this.#hosts.values()) host.bindRestoredChildren(resolve);
+    for (const { lifecycle } of this.#hosts.values()) lifecycle.bindRestoredChildren(resolve);
   }
-
-  onDisable(contributionIndex: number, cleanup: () => void): void {
-    this.blackboardFor(contributionIndex);
-    this.#hosts.get(contributionIndex)!.onDisable(cleanup);
+  onDisable(index: number, cleanup: () => void): void {
+    this.#requireHost(index).lifecycle.onDisable(cleanup);
   }
-
   #createResponse(
-    contributionIndex: number,
+    { lifecycle, blackboard }: EquipmentHost,
     handler: CompiledEquipmentEventHandler,
     createOperations: () => CombatOperationExecutor,
-    state?: ActionSequenceState,
+    state: EquipmentEventHandlerState,
   ) {
-    // 执行链和响应序列同寿命。事件载荷只在本次调用中可见，重入退出后恢复外层。
-    let bound: CombatOperationExecutor | undefined;
-    const operations = () => (bound ??= createOperations());
-    const operationContext = {
-      blackboard: this.blackboardFor(contributionIndex),
-      canExecuteAction: () => this.#hosts.get(contributionIndex)?.canExecuteAction === true,
+    const context: CombatOperationContext = {
+      blackboard,
+      canExecuteAction: () => lifecycle.canExecuteAction,
       actionOwnerId: this.#operatorId,
       actionSourceId: this.#operatorId,
-      addAbilityChildBuff: (child: BuffApplicationHandle) => {
-        this.addChildBuff(contributionIndex, child);
-      },
-    } satisfies CombatOperationContext;
-    // 原生队列保存 SequenceAction 实例；不能在同步重入时重新创建 Pending 状态。
-    const sequence = new CombatActionSequenceRuntime(
-      {
-        queryTargets: (query, context) => {
-          const executor = operations();
-          if (!executor.queryTargets) throw new Error('equipment response requires target queries');
-          return executor.queryTargets(query, context);
-        },
-        prepare: (step, context, data) => operations().prepare?.(step, context, data),
-        execute: (step, context, data) => operations().execute(step, context, data),
-        end: (step, context, data) => operations().end?.(step, context, data),
-        evaluate: (condition, context) => operations().evaluate(condition, context),
-      },
-      operationContext,
-    ).createSequence(handler.sequence, operationContext, state);
-    const execute = (
-      event: AbilityResponseEvent,
-      actionContext?: AbilityEventRuntimeActionContext,
-    ): void => {
-      if (!this.#hosts.get(contributionIndex)?.acceptsEvents) return;
-      withAbilityEventResponseContext(operationContext, event, actionContext, () => {
-        if (
-          handler.condition !== undefined &&
-          !operations().evaluate(handler.condition, operationContext)
-        )
+      addAbilityChildBuff: child => lifecycle.addChildBuff(child),
+    };
+    // 同步事件可能重入同一响应。先绑定完整执行器和序列，再判断条件或执行动作。
+    const bind = () => {
+      const operations = createOperations();
+      const sequence = new CombatActionSequenceRuntime(operations, context).createSequence(
+        handler.sequence,
+        context,
+        state.sequence ?? undefined,
+      );
+      state.sequence = sequence.runtimeState;
+      return { operations, sequence };
+    };
+    let bound = state.sequence ? bind() : undefined;
+    return (event: CombatAbilityEvent, actionContext?: AbilityEventRuntimeActionContext) => {
+      if (!lifecycle.acceptsEvents) return;
+      const { operations, sequence } = (bound ??= bind());
+      withAbilityEventResponseContext(context, event, actionContext, () => {
+        if (handler.condition !== undefined && !operations.evaluate(handler.condition, context))
           return;
         sequence.executeInstant();
       });
     };
-    return { execute, state: sequence.runtimeState };
   }
-}
-
-function isTrackedRegistration(
-  registration: AbilityEventRegistration,
-): registration is TrackedAbilityEventRegistration {
-  return 'subscriptions' in registration;
 }

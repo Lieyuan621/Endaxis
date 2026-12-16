@@ -9,7 +9,7 @@ import type { TrackDocument } from '../../../core/project/schema';
 import { skillSettings } from '../../../data/combat/skillSettings';
 import { generatedWeaponDefinitions } from '../../../data/equipment/generated-weapons/index.generated';
 import { createGameDataRepository, gameDataRepository } from '../../../data/gameDataRepository';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 import { staticEquipmentContribution } from '../testSupport/staticEquipmentContribution';
 

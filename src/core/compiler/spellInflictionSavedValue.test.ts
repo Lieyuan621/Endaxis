@@ -187,6 +187,7 @@ describe('原生元素条件从公共编译到运行写回', () => {
     const condition = runtime([guard(), check()], entity);
     const phases: string[] = [];
     const infliction = new ElementalInflictionOperationExecutor({
+      hasEnemy: id => id === 'enemy',
       sourceOperatorId: 'ally',
       targetId: 'enemy',
       skillId: 'ally-skill',

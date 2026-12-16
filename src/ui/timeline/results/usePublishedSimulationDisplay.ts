@@ -1,83 +1,170 @@
-import { resolveImage } from '../../imageResources';
 import { computed, shallowRef, watch, type Ref } from 'vue';
-import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
-import type { TimelineOperatorIndex } from '../timelineEditorViewModel';
-import type { TimelineBattleLogSnapshot } from './timelineBattleLogProjection';
-import { capturePublishedBattleLog, type PublishedBattleLogLabels } from './publishedBattleLog';
+import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import { levelEnemies } from '../../../core/project/level';
+import { projectPublishedEnemies } from './publishedEnemyCurves';
+import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
+import { projectOperatorPassiveUiTimelineViz } from '../../../core/projection/operatorPassiveUiTimelineViz';
+import { projectSkillCooldownTimelineViz } from '../../../core/projection/skillCooldownTimelineViz';
 import {
-  capturePublishedEquipmentSources,
-  type PublishedBuffSource,
-  type PublishedEquipmentIdentity,
-} from './publishedBuffSource';
+  projectSkillEnhancementTimelineViz,
+  type SkillEnhancementTimelineBinding,
+} from '../../../core/projection/skillEnhancementTimelineViz';
+import { projectTimelineTimeDilationBands } from '../../../core/projection/timelineDisplayTime';
+import { projectTimelineComboCooldowns } from '../../../core/projection/timelineComboCooldowns';
+import { projectComboWindowTimelineViz } from '../../../core/projection/comboWindowTimelineViz';
+import { projectPhysicalStatusDisplay } from './physicalStatusDisplay';
+import { projectTimelineHitReceipts } from './timelineHitEffects';
+import type { SkillDurationSegment } from './timelineBlockDisplay';
+import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
+import {
+  projectTimelineEditor,
+  type TimelineTrackViewModel,
+  type TimelineOperatorIndex,
+} from '../timelineEditorViewModel';
+import { capturePublishedBattleLog, type PublishedBattleLogLabels } from './publishedBattleLog';
+import { createCombatSources, type capturePublishedEquipment } from './publishedBuffSource';
 import {
   capturePublishedOperatorMetadata,
-  type PublishedOperatorMetadata,
+  projectOperatorStatusSources,
 } from './publishedOperatorMetadata';
 
-/** 只在模拟发布时捕获显示身份；后续编辑不会刷新旧结果的来源。 */
+function indexDurationSegments(segments: readonly SkillDurationSegment[]) {
+  const byCast = new Map<string, SkillDurationSegment[]>();
+  for (const segment of segments) {
+    if (segment.endFrame <= segment.startFrame) continue;
+    const list = byCast.get(segment.castId);
+    if (list) list.push(segment);
+    else byCast.set(segment.castId, [segment]);
+  }
+  return byCast;
+}
+
+/** 在回执发布时固定来源和技能定义，按需计算展示数据。编辑草稿只改变哪些结果可见。 */
 export function usePublishedSimulationDisplay(
   published: Readonly<Ref<PublishedScenarioSimulation | null>>,
   index: TimelineOperatorIndex,
-  getWeapons: () => readonly PublishedEquipmentIdentity[],
+  equipment: Readonly<Ref<ReturnType<typeof capturePublishedEquipment>>>,
   labels: PublishedBattleLogLabels,
-  getGears?: () => readonly PublishedEquipmentIdentity[],
-  getGearSets?: () => readonly PublishedEquipmentIdentity[],
+  editor: {
+    scenario: Readonly<Ref<PublishedScenarioSimulation['scenario']>>;
+    tracks: Readonly<Ref<readonly TimelineTrackViewModel[]>>;
+  },
 ) {
-  const battleLogSnapshot = shallowRef<TimelineBattleLogSnapshot | null>(null);
-  const publishedOperators = shallowRef<ReadonlyMap<string, PublishedOperatorMetadata>>(new Map());
-  const publishedWeaponSources = shallowRef<ReadonlyMap<string, PublishedBuffSource>>(new Map());
-  const publishedGearIcons = shallowRef<ReadonlyMap<string, string>>(new Map());
-  const publishedGearSources = shallowRef<ReadonlyMap<string, PublishedBuffSource>>(new Map());
-  const publishedGearSetIcons = shallowRef<ReadonlyMap<string, string>>(new Map());
-  // 固定历史视图共用同一份缓存数组，不由每个旧投影重复物化。
-  const publishedReceiptEntries = computed(
-    () => published.value?.run.receiptHistory.toArray() ?? [],
-  );
+  function capture(value: PublishedScenarioSimulation | null) {
+    const ultimates = new Set<string>();
+    const enhancements: SkillEnhancementTimelineBinding[] = [];
+    if (!value)
+      return {
+        sources: createCombatSources(undefined, new Map()),
+        log: null,
+        ultimates,
+        enhancements,
+      };
+    const operators = capturePublishedOperatorMetadata(
+      value.scenario,
+      index,
+      value.run.operatorPanels,
+    );
+    // 拖动中可能发布较早的结果，只有同一份方案才能复用工作台的只读轨道。
+    const tracks =
+      value.scenario === editor.scenario.value
+        ? editor.tracks.value
+        : projectTimelineEditor(value.scenario, index).tracks;
+    for (const { operatorInstanceId, skillCasts } of tracks) {
+      for (const cast of skillCasts) {
+        if (cast.operationType === 'ultimate') ultimates.add(cast.id);
+        if (operatorInstanceId !== null && cast.enhancementStateBuffId !== undefined)
+          enhancements.push({
+            castId: cast.id,
+            targetId: operatorInstanceId,
+            buffId: cast.enhancementStateBuffId,
+          });
+      }
+    }
+    return {
+      ultimates,
+      enhancements,
+      sources: createCombatSources(value.scenario, operators, equipment.value),
+      log: capturePublishedBattleLog(value, tracks, operators, labels),
+    };
+  }
+  const display = shallowRef(capture(published.value));
   watch(
     published,
     value => {
-      if (value === null) {
-        battleLogSnapshot.value = null;
-        publishedOperators.value = new Map();
-        publishedWeaponSources.value = new Map();
-        publishedGearIcons.value = new Map();
-        publishedGearSources.value = new Map();
-        publishedGearSetIcons.value = new Map();
-        return;
-      }
-      publishedOperators.value = capturePublishedOperatorMetadata(
-        value.scenario,
-        index,
-        value.run.operatorPanels,
-      );
-      publishedWeaponSources.value = capturePublishedEquipmentSources(getWeapons());
-      publishedGearSources.value = capturePublishedEquipmentSources(getGears?.() ?? [], 'gear');
-      publishedGearIcons.value = new Map(
-        (getGears?.() ?? []).flatMap(gear =>
-          gear.icon ? [[gear.slug, resolveImage(gear.icon)!] as const] : [],
-        ),
-      );
-      publishedGearSetIcons.value = new Map(
-        (getGearSets?.() ?? []).flatMap(set =>
-          set.icon ? [[set.slug, resolveImage(set.icon)!] as const] : [],
-        ),
-      );
-      battleLogSnapshot.value = capturePublishedBattleLog(
-        value,
-        index,
-        publishedOperators.value,
-        labels,
-      );
+      display.value = capture(value);
     },
     { flush: 'sync' },
   );
+  const publishedReceiptEntries = computed(() => display.value.log?.history.toArray() ?? []);
+  const publishedOrigins = computed(() => new CombatObjectOrigins(publishedReceiptEntries.value));
+  const operatorStatuses = computed(() =>
+    projectOperatorStatusSources(display.value.sources.owners),
+  );
+  const publishedEnemies = computed(
+    () =>
+      new Map(
+        published.value
+          ? levelEnemies(published.value.scenario.level).map(enemy => [enemy.id, enemy])
+          : [],
+      ),
+  );
+  const enemyTimelines = computed(
+    () => published.value && projectPublishedEnemies(published.value),
+  );
+  function project<T>(select: (entries: readonly CombatReceiptEntry[], endFrame: number) => T) {
+    return computed(() => select(publishedReceiptEntries.value, published.value?.run.frame ?? 0));
+  }
+  const timelineEffects = project((entries, end) =>
+    projectTimelineEffects(
+      entries,
+      end,
+      operatorStatuses.value.damageBuffs,
+      [...publishedEnemies.value.keys()],
+      publishedOrigins.value,
+    ),
+  );
   return {
-    battleLogSnapshot,
-    publishedOperators,
-    publishedWeaponSources,
-    publishedGearIcons,
-    publishedGearSources,
-    publishedGearSetIcons,
+    battleLogSnapshot: computed(() => display.value.log),
+    publishedSources: computed(() => display.value.sources),
+    operatorStatuses,
     publishedReceiptEntries,
+    publishedOrigins,
+    publishedEnemies,
+    enemyTimelines,
+    timelineEffects,
+    hitReceipts: computed(() =>
+      projectTimelineHitReceipts(
+        publishedReceiptEntries.value,
+        publishedOrigins.value,
+        timelineEffects.value.skillDamages,
+      ),
+    ),
+    physicalStatusSegments: project((entries, end) =>
+      projectPhysicalStatusDisplay(
+        entries,
+        end,
+        id => publishedEnemies.value.get(id)?.enemy.editable.superArmor,
+        publishedOrigins.value,
+      ),
+    ),
+    operatorPassiveUiTimelineSegments: project((entries, end) =>
+      projectOperatorPassiveUiTimelineViz(entries, end, operatorStatuses.value.passives),
+    ),
+    comboWindowSegments: project(projectComboWindowTimelineViz),
+    controlledComboCooldownBands: project(projectTimelineComboCooldowns),
+    cooldownsByCast: project((entries, end) =>
+      indexDurationSegments(projectSkillCooldownTimelineViz(entries, end)),
+    ),
+    enhancementsByCast: project((entries, end) =>
+      indexDurationSegments(
+        projectSkillEnhancementTimelineViz(entries, end, display.value.enhancements),
+      ),
+    ),
+    ultimateTimeDilationCastIds: computed(() => display.value.ultimates),
+    publishedTimeDilationBands: project((entries, end) =>
+      projectTimelineTimeDilationBands(entries, end, display.value.ultimates),
+    ),
   };
 }

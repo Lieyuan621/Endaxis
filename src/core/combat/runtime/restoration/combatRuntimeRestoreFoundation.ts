@@ -1,29 +1,28 @@
-import {
-  assertStandardEnemyDirectory,
-  requireEnemyEnvironment,
-} from '../../state/environmentState';
 /**
  * 建立整场恢复候选的共享账本、标准环境和基础 Buff 目标外壳。
  *
  * 输入必须先通过整图预检。本阶段直接绑定候选图中的数据，不创建 Buff 实例，不恢复技能或来源
  * 宿主，也不允许推进战斗。后续阶段在这些稳定外壳上建立干员、能力实体和跨对象关系。
  */
-import type { BuffOperationTarget } from '../../buffs/buffOperationExecutor';
+import {
+  assertStandardEnemyDirectory,
+  requireEnemyEnvironment,
+} from '../../state/environmentState';
 import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
 import type { CriticalSampleSource } from '../../random/criticalSampleSource';
 import type { ProbabilitySampleSource } from '../../random/probabilitySampleSource';
-import type { SimulationRandomMode } from '../../random/simulationRandom';
 import {
   SimulationRandomSource,
+  type SimulationRandomMode,
   type SimulationRandomSettings,
 } from '../../random/simulationRandom';
-import { CombatVitals } from '../../resources/combatVitals';
 import type {
   CombatBattleDirectory,
   BoundCombatBattleRuntimes,
-  CombatEnemyProgram,
   OperatorBuffRuntime,
-} from '../combatRuntimeAssembly';
+  CombatRuntimeEnvironmentOptions,
+} from '../combatRuntimeEnvironment';
+import { firstCombatEnemy, type EnemyPrograms } from '../combatRuntimeProgram';
 import {
   CombatSharedRuntime,
   type CombatSharedRuntimeOptions,
@@ -37,8 +36,7 @@ import type { CombatRuntimeRestorePreparation } from './combatRuntimeRestorePrep
 
 type RestoredCombatEnvironmentBase = Omit<
   StandardPlayerDamageEnvironmentOptions,
-  | 'primaryEnemyId'
-  | 'enemyVitals'
+  | 'enemyPrograms'
   | 'randomState'
   | 'restoredState'
   | 'restoredEventStates'
@@ -46,7 +44,8 @@ type RestoredCombatEnvironmentBase = Omit<
   | 'criticalSamples'
   | 'probabilitySamples'
   | 'randomMode'
->;
+> &
+  Pick<CombatRuntimeEnvironmentOptions, 'resolveDashControllerState'>;
 
 type DirectRestoredCombatEnvironmentInput = RestoredCombatEnvironmentBase & {
   readonly criticalSamples: CriticalSampleSource;
@@ -69,7 +68,7 @@ export interface RestoreCombatRuntimeFoundationOptions {
   readonly shared: Omit<CombatSharedRuntimeOptions, 'operatorOrder' | 'initialFrame'>;
   readonly timeDilationPrograms?: RestoredCombatSharedRuntime['timeDilationPrograms'];
   readonly environment: RestoredCombatEnvironmentInput;
-  readonly enemy: CombatEnemyProgram;
+  readonly enemyPrograms: EnemyPrograms;
   readonly directory: CombatBattleDirectory;
 }
 
@@ -78,7 +77,6 @@ export interface RestoredCombatRuntimeFoundation {
   readonly environment: StandardPlayerDamageEnvironment;
   readonly semanticEvents: CombatSemanticEventRuntime;
   readonly boundEnvironment: BoundCombatBattleRuntimes;
-  readonly enemyBuffTarget: BuffOperationTarget;
   readonly operatorBuffTargets: ReadonlyMap<string, OperatorBuffRuntime>;
 }
 
@@ -91,7 +89,10 @@ export function bindRestoredCombatRuntimeFoundation(
     throw new Error('restored combat has no native event directory');
   const enemies = graph.enemies;
   assertStandardEnemyDirectory(enemies);
-  const primary = requireEnemyEnvironment(enemies, graph.primaryEnemyId);
+  const [primaryId, program] = firstCombatEnemy(options.enemyPrograms);
+  if (primaryId !== graph.primaryEnemyId)
+    throw new Error('restored battle has a different primary enemy');
+  const primary = requireEnemyEnvironment(enemies, primaryId);
   const operatorBuffStates = new Map();
   for (const [operatorId, state] of graph.operators) {
     if (state.buffs === null) {
@@ -125,7 +126,7 @@ export function bindRestoredCombatRuntimeFoundation(
       ? undefined
       : new SimulationRandomSource(simulationRandomSettings, () => randomState);
   const restorationOptions = {
-    enemyVitals: CombatVitals.bindRuntimeState(primary.vitals),
+    enemyPrograms: options.enemyPrograms,
     restoredState: { shared: graph.environment, enemies },
     restoredEventStates: graph.events.native,
     restoredOperatorBuffs: operatorBuffStates,
@@ -135,7 +136,6 @@ export function bindRestoredCombatRuntimeFoundation(
       ? new StandardPlayerDamageEnvironment({
           ...(environmentInput as DirectRestoredCombatEnvironmentInput),
           ...restorationOptions,
-          primaryEnemyId: graph.primaryEnemyId,
         })
       : new StandardPlayerDamageEnvironment({
           ...environmentInput,
@@ -144,12 +144,11 @@ export function bindRestoredCombatRuntimeFoundation(
           randomMode: simulationRandomSettings!.mode,
           randomState,
           ...restorationOptions,
-          primaryEnemyId: graph.primaryEnemyId,
         });
   const boundEnvironment =
     environment.runtimeOptions.bindBattleRuntime?.({
       isOperatorControlled: operatorId => graph.inputs.control.get(operatorId) ?? false,
-      enemy: options.enemy,
+      enemy: program,
       clock: shared.clock,
       resources: shared.resources,
       receipt: shared.receipt,
@@ -163,14 +162,9 @@ export function bindRestoredCombatRuntimeFoundation(
   if (boundEnvironment.eventStates !== graph.events.native) {
     throw new Error('restored standard environment returned another native event directory');
   }
-  const bindNative = boundEnvironment.bindNativeEventSubscription;
-  if (bindNative === undefined) {
-    throw new Error('restored standard environment has no native subscription binder');
-  }
-  const semanticEvents = new CombatSemanticEventRuntime(
-    environment.runtimeOptions.registerCombatAbilityEvent,
-    { bindNative },
-  );
+  const register = environment.runtimeOptions.registerCombatAbilityEvent;
+  if (!register) throw new Error('restored standard environment has no native subscription binder');
+  const semanticEvents = new CombatSemanticEventRuntime(register);
   const createOperatorBuffRuntime = environment.runtimeOptions.createOperatorBuffRuntime;
   if (createOperatorBuffRuntime === undefined) {
     throw new Error('standard environment cannot create operator Buff targets');
@@ -187,8 +181,8 @@ export function bindRestoredCombatRuntimeFoundation(
     }
     operatorBuffTargets.set(operatorId, target);
   }
-  const enemyBuffTarget = environment.runtimeOptions.enemyBuffRuntime;
-  if (enemyBuffTarget.runtimeState !== primary.buffs) {
+  const enemyBuffTarget = environment.enemyInstance(graph.primaryEnemyId)?.buffRuntime;
+  if (enemyBuffTarget?.runtimeState !== primary.buffs) {
     throw new Error('restored enemy Buff target uses another state');
   }
   return {
@@ -196,7 +190,6 @@ export function bindRestoredCombatRuntimeFoundation(
     environment,
     semanticEvents,
     boundEnvironment,
-    enemyBuffTarget,
     operatorBuffTargets,
   };
 }

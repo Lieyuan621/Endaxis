@@ -1,3 +1,5 @@
+import { projectEnemyTimelines } from './enemyTimelines';
+import { createTimelineAxis } from '../timelineGeometry';
 import { expect, it } from 'vitest';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
@@ -28,33 +30,30 @@ it.each([false, true])(
             { id: 'enemy:c', name: 'C' },
           ],
           targetSwitches: [{ id: 'draft', frame: 0, targetId: 'enemy:b' }],
-          publishedTargetSelection: {
-            order: ['enemy:a', 'enemy:b', 'enemy:c'],
-            switches: switching
-              ? [
-                  { frame: 30, targetId: 'enemy:b' },
-                  { frame: 60, targetId: 'enemy:a' },
-                ]
-              : [],
-          },
-          publishedInitialFrame: 0,
-          publishedEndFrame: 90,
-          entries,
+          timelines: projectEnemyTimelines(
+            entries,
+            {
+              order: ['enemy:a', 'enemy:b', 'enemy:c'],
+              switches: switching
+                ? [
+                    { frame: 30, targetId: 'enemy:b' },
+                    { frame: 60, targetId: 'enemy:a' },
+                  ]
+                : [],
+            },
+            0,
+            90,
+          ),
           selectedId: 'enemy:a',
           endFrame: 120,
           initialFrame: 0,
           minimumEditableFrame: 0,
           automaticDeath: false,
-          framePx: frame => frame * 4,
-          pxFrame: px => px / 4,
-          scrollLeft: 0,
           snapFrames: 1,
           headerWidth: 180,
           timelineWidth: 480,
           durationFrames: 120,
-          prepFrames: 0,
-          prepExpanded: true,
-          pxPerFrame: 4,
+          axis: createTimelineAxis(0, 4, true),
           statusLanes: () => 0,
         }),
     });
@@ -109,24 +108,16 @@ it('血量归零本身不画死亡终点，模拟死亡事件才画终点', asyn
           enemies: [{ id: 'enemy:a', name: 'A' }],
           healthCurve: health,
           selectedId: 'enemy:a',
-          entries,
           automaticDeath,
-          publishedTargetSelection: { order: ['enemy:a'], switches: [] },
-          publishedInitialFrame: 0,
-          publishedEndFrame: 90,
+          timelines: projectEnemyTimelines(entries, { order: ['enemy:a'], switches: [] }, 0, 90),
           initialFrame: 0,
           minimumEditableFrame: 0,
           endFrame: 90,
-          framePx: frame => frame * 4,
-          pxFrame: px => px / 4,
-          scrollLeft: 0,
           snapFrames: 1,
           headerWidth: 180,
           timelineWidth: 360,
           durationFrames: 90,
-          prepFrames: 0,
-          prepExpanded: true,
-          pxPerFrame: 4,
+          axis: createTimelineAxis(0, 4, true),
           statusLanes: () => 0,
         }),
     });

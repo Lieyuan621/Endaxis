@@ -166,7 +166,7 @@ describe('普通根倒地：复用真实 Buff 目标与控制标签', () => {
     s.executor.execute(exit, { ...s.context, actionOwnerId: 'enemy' });
     expect(s.control.active).toBe(false);
     expect(s.container.hasEntityTag(DOWN_TAG)).toBe(false);
-    expect(s.target.getCountByIds([DOWN_BUFF])).toBe(1);
+    expect(s.target.container.getCountById(DOWN_BUFF)).toBe(1);
   });
 
   it('恢复倒地计时后沿用剩余时间，到期只清理新分支的控制标签', () => {
@@ -221,7 +221,7 @@ describe('普通根倒地：复用真实 Buff 目标与控制标签', () => {
     ]);
     expect(s.container.hasEntityTag(DOWN_TAG)).toBe(true);
     expect(s.control.remaining).toBe(1.5);
-    const buff = s.container.findFirstByIds([DOWN_BUFF])!;
+    const buff = s.container.findFirstMatching({ kind: 'id', buffIds: [DOWN_BUFF] })!;
     expect(buff.blackboard.getNumber('duration')).toBe(9);
     expect(buff.remainingDuration).toBe(9);
     expect(buff.skillCastInfo).toEqual(s.context.skillCastInfo);
@@ -239,14 +239,16 @@ describe('普通根倒地：复用真实 Buff 目标与控制标签', () => {
     s.container.addEntityTags([physicalImmunity]);
     expect(s.executor.execute(step({ force: true, returnWhen: 'success' }), s.context)).toBe(false);
     expect(s.trace).toEqual(['triggerDodge']);
-    expect(s.target.getCountByIds([NO_GUARD, DOWN_BUFF])).toBe(0);
+    expect(s.target.container.countMatching({ kind: 'id', buffIds: [NO_GUARD, DOWN_BUFF] })).toBe(
+      0,
+    );
   });
 
   it('组件免疫不撤销已经施加的状态 Buff 或通用 After', () => {
     const s = setup();
     s.container.addEntityTags(['Immune/KnockDown']);
     expect(s.executor.execute(step({ force: true, returnWhen: 'success' }), s.context)).toBe(false);
-    expect(s.target.getCountByIds([DOWN_BUFF])).toBe(1);
+    expect(s.target.container.getCountById(DOWN_BUFF)).toBe(1);
     expect(s.trace).toContain('beforeOutputKnockDown');
     expect(s.trace).not.toContain('afterOutputKnockDown');
     expect(s.trace.slice(-3)).toEqual([

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename } from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -14,8 +14,8 @@ export async function createCompilerTemporaryDirectory(
     parentDirectory === undefined
       ? path.resolve(import.meta.dirname, '../../../tmp/game-data-writes')
       : path.resolve(parentDirectory);
-  await mkdir(parent, { recursive: true });
-  return mkdtemp(path.join(parent, `.endaxis-${prefix}-`));
+  await fs.mkdir(parent, { recursive: true });
+  return fs.mkdtemp(path.join(parent, `.endaxis-${prefix}-`));
 }
 
 /**
@@ -27,7 +27,7 @@ export async function createCompilerTemporaryDirectory(
 export async function renameWithRetry(source: string, destination: string): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await rename(source, destination);
+      await fs.rename(source, destination);
       return;
     } catch (error) {
       const code =
@@ -38,4 +38,57 @@ export async function renameWithRetry(source: string, destination: string): Prom
       await new Promise(resolve => setTimeout(resolve, Math.min(25 * 2 ** attempt, 1_000)));
     }
   }
+}
+
+/** 仅在发布或回滚结束后清理。清理失败不能改变发布结果，也不能掩盖原始错误。 */
+export async function cleanupPublicationWorkspace(workspace: string): Promise<void> {
+  try {
+    await fs.rm(workspace, { recursive: true, force: true });
+  } catch (error) {
+    console.warn(`Failed to clean up game-data publication workspace ${workspace}`, error);
+  }
+}
+
+/** 先在目标所在卷写完整文件，成功后用一次重命名发布。 */
+export async function writeAtomicFile(output: string, content: string | Uint8Array): Promise<void> {
+  const workspace = await createCompilerTemporaryDirectory('atomic-file', path.dirname(output));
+  const temporary = path.join(workspace, 'generated');
+  try {
+    await fs.writeFile(temporary, content, { flag: 'wx' });
+    await renameWithRetry(temporary, output);
+  } finally {
+    await cleanupPublicationWorkspace(workspace);
+  }
+}
+
+export async function writeAtomicJson(output: string, value: unknown): Promise<void> {
+  await writeAtomicFile(output, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export async function runConcurrent<T>(
+  values: readonly T[],
+  workers: number,
+  run: (value: T) => Promise<void>,
+): Promise<void> {
+  if (!Number.isSafeInteger(workers) || workers < 1)
+    throw new RangeError('workers must be a positive integer');
+  let nextIndex = 0;
+  let failed = false;
+  let failure: unknown;
+  await Promise.all(
+    Array.from({ length: Math.min(workers, values.length) }, async () => {
+      while (!failed && nextIndex < values.length) {
+        const value = values[nextIndex++]!;
+        try {
+          await run(value);
+        } catch (error) {
+          if (!failed) {
+            failed = true;
+            failure = error;
+          }
+        }
+      }
+    }),
+  );
+  if (failed) throw failure;
 }

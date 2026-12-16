@@ -1,3 +1,4 @@
+import { numberData, stringData } from '../../../core/projection/receiptFields';
 import type {
   CombatReceiptEntry,
   CombatReceiptValue,
@@ -14,39 +15,14 @@ export interface TimelineBattleLogEntrySummaryOptions {
   ) => string;
   /** 技能等未知身份不猜测；Buff 无显示名时允许稳定 ID 回退。 */
   readonly identityLabel: (
-    kind: 'skill' | 'buff' | 'reaction' | 'status',
+    kind: 'skill' | 'buff',
     id: string,
     entry: CombatReceiptEntry,
   ) => string | null;
 }
 
-function number(data: CombatReceiptEntry['data'], key: string): number | null {
-  const value = data?.[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function string(data: CombatReceiptEntry['data'], key: string): string | null {
-  const value = data?.[key];
-  return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function transition(
-  previous: number | null,
-  current: number | null,
-  format: (value: number) => string,
-): string | null {
-  return previous === null || current === null ? null : `${format(previous)} → ${format(current)}`;
-}
-
-function signed(value: number | null, format: (value: number) => string): string | null {
-  if (value === null) return null;
-  return `${value > 0 ? '+' : ''}${format(value)}`;
-}
-
-function compact(parts: readonly (string | null | undefined)[]): string {
-  return parts
-    .filter((part): part is string => part !== null && part !== undefined && part !== '')
-    .join(' · ');
+function compact(...parts: (string | null | undefined)[]) {
+  return parts.filter(Boolean).join(' · ');
 }
 
 /**
@@ -57,122 +33,104 @@ export function summarizeTimelineBattleLogEntry(
   entry: CombatReceiptEntry,
   options: TimelineBattleLogEntrySummaryOptions,
 ): string {
-  const data = entry.data;
-  const formatNumber = (value: number): string => options.formatValue(value);
-  const identity = (kind: 'skill' | 'buff' | 'reaction' | 'status', key: string): string | null => {
-    const id = string(data, key);
-    return id === null ? null : options.identityLabel(kind, id, entry);
-  };
+  const { data } = entry;
+  const { formatValue, formatDamage, semanticLabel, damageTypeLabel } = options;
+  function amount(key: string, format: (n: number) => string = formatValue) {
+    const value = numberData(data, key);
+    return value === undefined ? '' : format(value);
+  }
+  function change(from: string, to: string) {
+    const previous = numberData(data, from);
+    const current = numberData(data, to);
+    return previous === undefined || current === undefined
+      ? ''
+      : `${formatValue(previous)} → ${formatValue(current)}`;
+  }
+  function signed(value: number, format: (n: number) => string = formatValue) {
+    return (value > 0 ? '+' : '') + format(value);
+  }
+  function identity(kind: 'skill' | 'buff', key: string) {
+    const id = stringData(data, key);
+    return id ? (options.identityLabel(kind, id, entry) ?? '') : '';
+  }
+  function reason() {
+    const value = stringData(data, 'reason');
+    return value ? semanticLabel('reason', value) : '';
+  }
   switch (entry.event) {
     case 'SkillInterrupted':
-      return string(data, 'reason') === null
-        ? ''
-        : options.semanticLabel('reason', string(data, 'reason')!);
+    case 'AbilityEntityFinished':
+      return reason();
     case 'CombatConditionEvaluated':
       return typeof data?.passed === 'boolean'
-        ? options.semanticLabel('condition', data.passed ? 'passed' : 'failed')
+        ? semanticLabel('condition', data.passed ? 'passed' : 'failed')
         : '';
     case 'PoiseRecovered':
-      return number(data, 'poise') === null ? '' : formatNumber(number(data, 'poise')!);
+      return amount('poise');
     case 'SpellBurstApplied':
-      return compact([
-        number(data, 'value') === null ? null : options.formatDamage(number(data, 'value')!),
-      ]);
+      return amount('value', formatDamage);
     case 'HealingApplied':
-      return compact([
-        signed(number(data, 'actualHealing'), options.formatDamage),
-        number(data, 'overhealing') === null
-          ? null
-          : options.overhealingLabel(options.formatDamage(number(data, 'overhealing')!)),
-      ]);
+      return compact(
+        amount('actualHealing', value => signed(value, formatDamage)),
+        amount('overhealing', value => options.overhealingLabel(formatDamage(value))),
+      );
     case 'PoiseApplied':
-      return compact([
-        transition(number(data, 'previousPoise'), number(data, 'currentPoise'), formatNumber),
-        data?.brokePoise === true ? options.semanticLabel('flag', 'poiseBreak') : null,
-        data?.cancelled === true ? options.semanticLabel('flag', 'cancelled') : null,
-      ]);
+      return compact(
+        change('previousPoise', 'currentPoise'),
+        data?.brokePoise === true ? semanticLabel('flag', 'poiseBreak') : null,
+        data?.cancelled === true ? semanticLabel('flag', 'cancelled') : null,
+      );
     case 'SpChanged':
     case 'UltimateEnergyChanged':
-      return compact([
-        transition(number(data, 'previousValue'), number(data, 'currentValue'), formatNumber),
-        signed(number(data, 'actualValue'), formatNumber),
-      ]);
+      return compact(change('previousValue', 'currentValue'), amount('actualValue', signed));
     case 'BuffCreated':
     case 'BuffApplied':
     case 'BuffPresentationStarted':
-      return compact([
+      return compact(
         identity('buff', 'buffId'),
-        number(data, 'layers') === null ? null : `×${formatNumber(number(data, 'layers')!)}`,
-      ]);
+        amount('layers', n => `×${formatValue(n)}`),
+      );
     case 'BuffFinished':
     case 'BuffReleased':
     case 'BuffPresentationFinished':
-      return compact([
-        identity('buff', 'buffId'),
-        string(data, 'reason') === null
-          ? null
-          : options.semanticLabel('reason', string(data, 'reason')!),
-      ]);
+      return compact(identity('buff', 'buffId'), reason());
     case 'BuffEnhanceAttempted':
-      return compact([
+      return compact(
         identity('buff', 'buffId'),
-        number(data, 'attemptedLayers') === null
-          ? null
-          : `+${formatNumber(number(data, 'attemptedLayers')!)}`,
-      ]);
+        amount('attemptedLayers', n => `+${formatValue(n)}`),
+      );
     case 'BuffStackChanged':
-      return compact([
-        identity('buff', 'buffId'),
-        transition(number(data, 'previousLayers'), number(data, 'layers'), formatNumber),
-      ]);
+      return compact(identity('buff', 'buffId'), change('previousLayers', 'layers'));
     case 'ElementalInflictionApplied': {
-      const requested = string(data, 'requestedElement');
-      const current = string(data, 'currentElement');
-      return compact([
-        requested === null ? null : options.damageTypeLabel(requested),
-        current === null
-          ? null
-          : `${options.damageTypeLabel(current)} ×${formatNumber(number(data, 'currentLayers') ?? 0)}`,
-        string(data, 'outcomeKind') === null
-          ? null
-          : options.semanticLabel('inflictionOutcome', string(data, 'outcomeKind')!),
-      ]);
+      const requested = stringData(data, 'requestedElement');
+      const current = stringData(data, 'currentElement');
+      const outcome = stringData(data, 'outcomeKind');
+      return compact(
+        requested && damageTypeLabel(requested),
+        current &&
+          `${damageTypeLabel(current)} ×${formatValue(numberData(data, 'currentLayers') ?? 0)}`,
+        outcome && semanticLabel('inflictionOutcome', outcome),
+      );
     }
     case 'AbilityEntitySpawned':
-      return compact([
+      return compact(
         identity('skill', 'childSkillId'),
-        number(data, 'remainingDurationSeconds') === null
-          ? null
-          : `${options.formatValue(number(data, 'remainingDurationSeconds')!)}s`,
-      ]);
+        amount('remainingDurationSeconds', n => `${formatValue(n)}s`),
+      );
     case 'AbilityEntityChildSkillRequested':
-      return compact([identity('skill', 'childSkillId')]);
-    case 'AbilityEntityFinished':
-      return compact([
-        string(data, 'reason') === null
-          ? null
-          : options.semanticLabel('reason', string(data, 'reason')!),
-      ]);
+      return identity('skill', 'childSkillId');
     case 'SkillCostApplied':
-      return compact([
-        number(data, 'nonReturnedSpCost') === null
-          ? null
-          : `SP -${formatNumber(number(data, 'nonReturnedSpCost')!)}`,
-        number(data, 'remainingUltimateEnergy') === null
-          ? null
-          : `ULT ${formatNumber(number(data, 'remainingUltimateEnergy')!)}`,
-      ]);
+      return compact(
+        amount('nonReturnedSpCost', n => `SP -${formatValue(n)}`),
+        amount('remainingUltimateEnergy', n => `ULT ${formatValue(n)}`),
+      );
     case 'SkillTimelineJumped':
-      return number(data, 'destinationFrame') === null
-        ? ''
-        : `→ ${formatNumber(number(data, 'destinationFrame')!)}f`;
+      return amount('destinationFrame', n => `→ ${formatValue(n)}f`);
     case 'SkillCooldownAdjusted':
-      return compact([
+      return compact(
         identity('skill', 'skillId'),
-        number(data, 'remainingFrames') === null
-          ? null
-          : `${formatNumber(number(data, 'remainingFrames')!)}f`,
-      ]);
+        amount('remainingFrames', n => `${formatValue(n)}f`),
+      );
     default:
       return '';
   }

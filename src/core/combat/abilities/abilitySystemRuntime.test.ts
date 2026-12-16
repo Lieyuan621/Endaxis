@@ -6,8 +6,6 @@ import {
   storePostSkillCastRequest,
   takePostSkillCastRequest,
   takeBeforeSkillCastPreparation,
-  replaceAbilitySkillSlot,
-  finishAbilitySkillSlotReplacement,
 } from './abilitySystemExecution';
 import type { RuntimeSkillInterruptReason, RuntimeSkillTransition } from '../skills/skillRuntime';
 import type { RuntimeSkillState } from '../state/abilityState';
@@ -66,7 +64,7 @@ describe('AbilitySystemRuntime', () => {
       ],
       skillSlotGroups: [
         {
-          skillSlotKey: 'combo',
+          key: 'combo',
           input: 'comboSkill' as const,
           baseSkillKey: 'base',
           replacementSkillKeys: ['variant'],
@@ -76,9 +74,9 @@ describe('AbilitySystemRuntime', () => {
     const ability = new AbilitySystemRuntime(options);
     expect(ability.nativeSkillTypeForSkill('variant')).toBe('normalSkill');
     expect(ability.normalSkillSubTypeForSkill('variant')).toBe('additionalNormalSkill');
-    ability.changeSkillSlot('combo', 'variant');
+    ability.skillSlots.change('combo', 'variant');
     const restored = new AbilitySystemRuntime(options, structuredClone(ability.runtimeState));
-    expect(restored.currentSkillKeyForSlot('combo')).toBe('variant');
+    expect(restored.skillSlots.require('combo').currentSkillKey).toBe('variant');
     expect(restored.nativeSkillTypeForSkill('variant')).toBe('comboSkill');
     expect(restored.normalSkillSubTypeForSkill('variant')).toBeUndefined();
     restored.changeNativeSkillType('variant', 'normalSkill');
@@ -104,7 +102,7 @@ describe('AbilitySystemRuntime', () => {
       ],
       skillSlotGroups: [
         {
-          skillSlotKey: 'combo',
+          key: 'combo',
           input: 'comboSkill' as const,
           baseSkillKey: 'base',
           replacementSkillKeys: ['replacement'],
@@ -112,34 +110,19 @@ describe('AbilitySystemRuntime', () => {
       ],
     });
     const original = new AbilitySystemRuntime(options());
-    const host = (ability: AbilitySystemRuntime) => ({
-      currentSkillKey: (slot: string) => ability.currentSkillKeyForSlot(slot),
-      changeSkillSlot: (slot: string, skill: string, _inherit: boolean, reverting?: boolean) => {
-        ability.changeSkillSlot(slot, skill, reverting);
-      },
+    const registrationId = original.skillSlots.replace({
+      skillSlotKey: 'combo',
+      targetSkillKey: 'replacement',
+      inheritOriginSkillCooldownProgress: false,
     });
-    const registrationId = replaceAbilitySkillSlot(
-      original.runtimeState,
-      {
-        skillSlotKey: 'combo',
-        targetSkillKey: 'replacement',
-        inheritOriginSkillCooldownProgress: false,
-      },
-      host(original),
-    );
     expect(original.nativeSkillTypeForSkill('replacement')).toBe('comboSkill');
     original.changeNativeSkillType('base', 'attachSkill');
     const restored = new AbilitySystemRuntime(options(), structuredClone(original.runtimeState));
-    finishAbilitySkillSlotReplacement(
-      restored.runtimeState,
-      'combo',
-      registrationId,
-      host(restored),
-    );
-    expect(restored.currentSkillKeyForSlot('combo')).toBe('base');
+    restored.skillSlots.finish('combo', registrationId);
+    expect(restored.skillSlots.require('combo').currentSkillKey).toBe('base');
     expect(restored.nativeSkillTypeForSkill('replacement')).toBe('comboSkill');
     expect(restored.nativeSkillTypeForSkill('base')).toBe('attachSkill');
-    expect(original.currentSkillKeyForSlot('combo')).toBe('replacement');
+    expect(original.skillSlots.require('combo').currentSkillKey).toBe('replacement');
   });
 
   it.each([false, true])('只推进活跃技能，结束后休眠且再次启动会唤醒，共享冷却=%s', shared => {
@@ -257,7 +240,12 @@ describe('AbilitySystemRuntime', () => {
   it('恢复当前技能、替换槽和活动模式，不套用构造默认值或调用旧技能绑定', () => {
     const definition = {
       skillSlotGroups: [
-        { skillSlotKey: 'battle', baseSkillKey: 'base', replacementSkillKeys: ['enhanced'] },
+        {
+          input: 'battleSkill' as const,
+          key: 'battle',
+          baseSkillKey: 'base',
+          replacementSkillKeys: ['enhanced'],
+        },
       ],
       playerActionModes: [
         { modeId: 'default', modeLayer: 'mode', defaultEnabled: true, commandMappings: {} },
@@ -270,7 +258,7 @@ describe('AbilitySystemRuntime', () => {
       skills: [new FixtureRuntime('base', oldEvents), new FixtureRuntime('enhanced', oldEvents)],
     });
     original.tryStartSkill('base');
-    original.changeSkillSlot('battle', 'enhanced');
+    original.skillSlots.change('battle', 'enhanced');
     const mode = original.activatePlayerActionMode('changed');
     const saved = structuredClone(original.runtimeState);
     const beforeBinding = structuredClone(saved);
@@ -284,19 +272,15 @@ describe('AbilitySystemRuntime', () => {
     expect(saved).toEqual(beforeBinding);
     expect(restored.currentSkillId).toBe('base');
     expect(events).toEqual([]);
-    mode.finish();
+    original.finishPlayerActionModeActivation(mode);
     expect(saved.activePlayerActionModeByLayer.get('mode')).toBe('changed');
-    expect(saved.playerActionModeActivations.has(mode.registrationId)).toBe(true);
+    expect(saved.playerActionModeActivations.has(mode)).toBe(true);
     expect(original.runtimeState.playerActionModeActivations.size).toBe(0);
-    const reboundMode = restored.bindPlayerActionModeActivation(mode.registrationId);
     expect(saved.nextPlayerActionModeActivationId).toBe(1);
-    reboundMode.finish();
-    reboundMode.finish();
+    restored.finishPlayerActionModeActivation(mode);
+    restored.finishPlayerActionModeActivation(mode);
     expect(saved.activePlayerActionModeByLayer.get('mode')).toBe('default');
     expect(saved.playerActionModeActivations.size).toBe(0);
-    expect(() => restored.bindPlayerActionModeActivation(mode.registrationId)).toThrow(
-      'is missing',
-    );
     expect(saved.skillSlotGroups.get('battle')!.currentSkillKey).toBe('enhanced');
     oldEvents.length = 0;
     restored.advanceFrame();
@@ -425,22 +409,22 @@ describe('AbilitySystemRuntime', () => {
       const a = ability.overrideBasicAttackMapping({ skillId: 'heavy' });
       const b = ability.overrideBasicAttackMapping({ skillId: 'heavy' });
       expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
-      a.finish();
-      a.finish();
+      ability.finishBasicAttackMapping(a);
+      ability.finishBasicAttackMapping(a);
       expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
       const later = ability.overrideBasicAttackMapping({ skillId: 'attack' });
       expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
       if (removed === 'earlier') {
-        b.finish();
+        ability.finishBasicAttackMapping(b);
         expect(ability.resolvePlayerInputSkill('heavy')).toEqual({
           status: 'mismatched',
           actualSkillKey: 'attack',
         });
-        later.finish();
+        ability.finishBasicAttackMapping(later);
       } else {
-        later.finish();
+        ability.finishBasicAttackMapping(later);
         expect(ability.resolvePlayerInputSkill('heavy')).toMatchObject({ status: 'matched' });
-        b.finish();
+        ability.finishBasicAttackMapping(b);
       }
       expect(ability.resolvePlayerInputSkill('heavy')).toEqual({
         status: 'mismatched',
@@ -532,10 +516,15 @@ describe('AbilitySystemRuntime', () => {
         expect(ability.currentProcessingSkillCastId).toBe(42);
       },
       skillSlotGroups: [
-        { skillSlotKey: 'slot', baseSkillKey: 'base', replacementSkillKeys: ['replacement'] },
+        {
+          input: 'battleSkill' as const,
+          key: 'slot',
+          baseSkillKey: 'base',
+          replacementSkillKeys: ['replacement'],
+        },
       ],
     });
-    ability.changeSkillSlot('slot', 'replacement');
+    ability.skillSlots.change('slot', 'replacement');
     ability.prepareBeforeSkillCastStart('base', undefined, beforeCastPayload, false);
     expect(
       ability.tryStartEntitySkill('base', {
@@ -1016,7 +1005,12 @@ describe('AbilitySystemRuntime', () => {
           battleSkill: { kind: 'skillSlot', skillSlotKey: 'battle' },
         },
         skillSlotGroups: [
-          { skillSlotKey: 'battle', baseSkillKey: 'battle', replacementSkillKeys: [] },
+          {
+            input: 'battleSkill' as const,
+            key: 'battle',
+            baseSkillKey: 'battle',
+            replacementSkillKeys: [],
+          },
         ],
         resolveActualFrame: () => frame,
         onSkillOperableBoundaryReached: fact => reached.push(fact),
@@ -1069,7 +1063,8 @@ describe('AbilitySystemRuntime', () => {
       skills: [base, replacement],
       skillSlotGroups: [
         {
-          skillSlotKey: 'ultimate',
+          input: 'ultimate' as const,
+          key: 'ultimate',
           baseSkillKey: 'ultimate',
           replacementSkillKeys: ['arcana'],
         },
@@ -1077,14 +1072,14 @@ describe('AbilitySystemRuntime', () => {
     });
 
     expect(ability.tryStartSkill('ultimate')).toBe(true);
-    expect(ability.changeSkillSlot('ultimate', 'arcana')).toBe('ultimate');
+    expect(ability.skillSlots.change('ultimate', 'arcana')).toBe('ultimate');
     expect(ability.currentSkillId).toBe('ultimate');
 
     base.state = 'ended';
     expect(ability.tryStartSkill('ultimate')).toBe(true);
     expect(ability.currentSkillId).toBe('arcana');
 
-    expect(ability.changeSkillSlot('ultimate', 'ultimate')).toBe('arcana');
+    expect(ability.skillSlots.change('ultimate', 'ultimate')).toBe('arcana');
     expect(ability.currentSkillId).toBe('arcana');
     replacement.state = 'ended';
     expect(ability.tryStartSkill('ultimate')).toBe(true);
@@ -1104,9 +1099,10 @@ describe('AbilitySystemRuntime', () => {
       skills: [base, comboInput, end],
       skillSlotGroups: [
         {
-          skillSlotKey: 'battleSkill',
+          input: 'battleSkill' as const,
+          key: 'battleSkill',
           baseSkillKey: 'battleSkill',
-          stableInputSkillKeys: ['battleSkill', 'battleSkillCombo'],
+          stableSkillKeys: ['battleSkill', 'battleSkillCombo'],
           replacementSkillKeys: ['battleSkillEnd'],
         },
       ],
@@ -1116,12 +1112,12 @@ describe('AbilitySystemRuntime', () => {
     expect(ability.currentSkillId).toBe('battleSkillCombo');
     comboInput.state = 'ended';
 
-    expect(ability.changeSkillSlot('battleSkill', 'battleSkillEnd')).toBe('battleSkill');
+    expect(ability.skillSlots.change('battleSkill', 'battleSkillEnd')).toBe('battleSkill');
     expect(ability.tryStartSkill('battleSkillCombo')).toBe(true);
     expect(ability.currentSkillId).toBe('battleSkillEnd');
     end.state = 'ended';
 
-    expect(ability.changeSkillSlot('battleSkill', 'battleSkill')).toBe('battleSkillEnd');
+    expect(ability.skillSlots.change('battleSkill', 'battleSkill')).toBe('battleSkillEnd');
     expect(ability.tryStartSkill('battleSkillCombo')).toBe(true);
     expect(ability.currentSkillId).toBe('battleSkillCombo');
   });
@@ -1136,9 +1132,10 @@ describe('AbilitySystemRuntime', () => {
       ],
       skillSlotGroups: [
         {
-          skillSlotKey: 'battleSkill',
+          input: 'battleSkill' as const,
+          key: 'battleSkill',
           baseSkillKey: 'battleSkill',
-          stableInputSkillKeys: ['battleSkill', 'battleSkillCombo'],
+          stableSkillKeys: ['battleSkill', 'battleSkillCombo'],
           replacementSkillKeys: ['battleSkillEnd'],
         },
       ],
@@ -1149,7 +1146,7 @@ describe('AbilitySystemRuntime', () => {
       reason: 'operator has no imported player action routes',
     });
 
-    ability.changeSkillSlot('battleSkill', 'battleSkillEnd');
+    ability.skillSlots.change('battleSkill', 'battleSkillEnd');
 
     expect(ability.resolvePlayerInputSkill('battleSkillEnd')).toEqual({
       status: 'unknown',
@@ -1166,7 +1163,7 @@ describe('AbilitySystemRuntime', () => {
       ],
       skillSlotGroups: [
         {
-          skillSlotKey: 'normalSkillSlot',
+          key: 'normalSkillSlot',
           input: 'battleSkill',
           baseSkillKey: 'battleSkill',
           replacementSkillKeys: ['enhancedBattleSkill'],
@@ -1182,7 +1179,7 @@ describe('AbilitySystemRuntime', () => {
       status: 'matched',
       actualSkillKey: 'battleSkill',
     });
-    ability.changeSkillSlot('normalSkillSlot', 'enhancedBattleSkill');
+    ability.skillSlots.change('normalSkillSlot', 'enhancedBattleSkill');
     expect(ability.currentNormalSkillId).toBe('enhancedBattleSkill');
     expect(ability.resolvePlayerInputSkill('battleSkill', 'battleSkill')).toEqual({
       status: 'mismatched',
@@ -1276,11 +1273,11 @@ describe('AbilitySystemRuntime', () => {
       throw new Error('missing Buff mapping');
     const replacement = ability.overrideBasicAttackMapping({ skillId: 'enhanced' });
     expect(ability.hasAttackMapping(pending.mapping)).toBe(true);
-    original.finish();
+    ability.finishBasicAttackMapping(original);
     expect(ability.hasAttackMapping(pending.mapping)).toBe(false);
     expect(ability.resolveBasicAttackCommand(false)).toMatchObject({
       skillKey: 'enhanced',
-      mapping: { kind: 'buff', id: replacement.registrationId },
+      mapping: { kind: 'buff', id: replacement },
     });
   });
 
@@ -1321,7 +1318,7 @@ describe('AbilitySystemRuntime', () => {
       actualSkillKey: 'enhancedAttack',
     });
 
-    handle.finish();
+    ability.finishPlayerActionModeActivation(handle);
     expect(ability.resolvePlayerInputSkill('attack1', 'basicAttack')).toEqual({
       status: 'matched',
       actualSkillKey: 'attack1',
@@ -1554,14 +1551,14 @@ describe('AbilitySystemRuntime', () => {
     expect(ability.resolvePlayerInputSkill('first')).toMatchObject({ status: 'matched' });
     const replace = ability.activatePlayerActionMode('replace');
     expect(ability.resolvePlayerInputSkill('replacement')).toMatchObject({ status: 'matched' });
-    replace.finish();
+    ability.finishPlayerActionModeActivation(replace);
     expect(ability.resolvePlayerInputSkill('first')).toMatchObject({ status: 'matched' });
-    first.finish();
+    ability.finishPlayerActionModeActivation(first);
     expect(ability.resolvePlayerInputSkill('second')).toMatchObject({ status: 'matched' });
     const reenabled = ability.activatePlayerActionMode('one');
     expect(ability.resolvePlayerInputSkill('first')).toMatchObject({ status: 'matched' });
-    reenabled.finish();
-    second.finish();
+    ability.finishPlayerActionModeActivation(reenabled);
+    ability.finishPlayerActionModeActivation(second);
     expect(ability.resolvePlayerInputSkill('attack')).toMatchObject({ status: 'matched' });
   });
 
@@ -1586,11 +1583,10 @@ describe('AbilitySystemRuntime', () => {
       skills: [first, second],
       skillSlotGroups: [
         {
-          skillSlotKey: 'basicAttack',
+          key: 'basicAttack',
           input: 'basicAttack',
-          defaultForInput: true,
           baseSkillKey: 'attack1',
-          stableInputSkillKeys: ['attack1', 'attack2'],
+          stableSkillKeys: ['attack1', 'attack2'],
           replacementSkillKeys: [],
         },
       ],
@@ -1642,11 +1638,10 @@ describe('AbilitySystemRuntime', () => {
       skills: [battleSkill, attack1, attack2],
       skillSlotGroups: [
         {
-          skillSlotKey: 'basicAttack',
+          key: 'basicAttack',
           input: 'basicAttack',
-          defaultForInput: true,
           baseSkillKey: 'attack1',
-          stableInputSkillKeys: ['attack1', 'attack2'],
+          stableSkillKeys: ['attack1', 'attack2'],
           replacementSkillKeys: [],
         },
       ],
@@ -1682,15 +1677,16 @@ describe('AbilitySystemRuntime', () => {
       skills: [base, combo, end],
       skillSlotGroups: [
         {
-          skillSlotKey: 'battleSkill',
+          input: 'battleSkill' as const,
+          key: 'battleSkill',
           baseSkillKey: 'battleSkill',
-          stableInputSkillKeys: ['battleSkill', 'battleSkillCombo'],
+          stableSkillKeys: ['battleSkill', 'battleSkillCombo'],
           replacementSkillKeys: ['battleSkillEnd'],
         },
       ],
     });
 
-    ability.changeSkillSlot('battleSkill', 'battleSkillEnd');
+    ability.skillSlots.change('battleSkill', 'battleSkillEnd');
     ability.requestPostSkillCast({ skillId: 'battleSkillCombo', resolveSkillSlot: false });
     ability.advanceFrame();
 
@@ -1773,12 +1769,12 @@ it('进入和退出模式都清除旧普攻序列的连段缓存', () => {
   ability.tryStartSkill('enhanced1');
   ability.interruptCurrentSkillForDash();
   expect(ability.runtimeState.comboOffsetModifier?.targetSkillKey).toBe('enhanced2');
-  mode.finish();
+  ability.finishPlayerActionModeActivation(mode);
   expect(ability.runtimeState.comboOffsetTargetSkillKey).toBeNull();
   expect(ability.runtimeState.comboOffsetModifier).toBeNull();
   expect(ability.resolvePlayerInputSkill('attack1', 'basicAttack').status).toBe('matched');
   ability.tryStartSkill('attack1');
   ability.interruptCurrentSkillForDash();
-  mode.finish();
+  ability.finishPlayerActionModeActivation(mode);
   expect(ability.runtimeState.comboOffsetModifier?.targetSkillKey).toBe('attack2');
 });

@@ -97,7 +97,7 @@ test.describe('touch browser declaring desktop identity', () => {
     await expect(page.locator('.timeline-action-block')).toHaveCount(5);
     await expect(page.locator('#custom-drag-ghost')).toHaveCount(0);
     const swipe = (x: number, y: number, delta: number) =>
-      touchDrag(page, { x, y }, { x: x + delta, y }, 0);
+      touchDrag(page, { x, y }, { x: x + delta, y }, 'swipe');
     const viewport = page.locator('.timeline-scroll');
     const block = page.locator('.timeline-action-block').last();
     await block.click();
@@ -184,7 +184,7 @@ test.describe('landscape tablet with the persistent skill library', () => {
     const blocks = page.locator('.timeline-action-block');
     const card = await box(library.locator('.skill-card').nth(2));
     const swipe = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
-    await touchDrag(page, swipe, { x: swipe.x, y: swipe.y - 80 }, 0);
+    await touchDrag(page, swipe, { x: swipe.x, y: swipe.y - 80 }, 'swipe');
     await expect.poll(() => library.evaluate(element => element.scrollTop)).toBeGreaterThan(20);
     await expect(blocks).toHaveCount(0);
 

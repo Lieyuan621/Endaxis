@@ -6,9 +6,8 @@ import type { TimelineSkillLibraryEntryViewModel } from './timelineEditorViewMod
 import {
   skillLibraryNameEntry,
   indexSkillLibrarySegments,
-  skillLibrarySegmentLabel,
+  skillSegmentLabel,
   timelineSkillBlockLabel,
-  timelineSkillSegmentLabel,
   type TimelineSkillSegmentLabels,
 } from './timelineSkillLabels';
 
@@ -31,11 +30,9 @@ function skillLibraryEntry(
     skillGroupKey: 'test',
     operationType,
     ...(nameKey === undefined ? {} : { nameKey }),
-    groupPlacementSkillKeys: skillKeys,
     skills: skillKeys.map(skillKey => ({
       skillKey,
       timelineBlockFrames: 30,
-      source: { kind: 'operatorSkill', skillGroupKey: 'test', skillKey },
     })),
   };
 }
@@ -78,9 +75,9 @@ describe('skill sequence labels', () => {
 
   it('labels the two ultimate stages in one group', () => {
     const entry = skillLibraryEntry('ultimate', ['ultimate-1', 'ultimate-2']);
-    expect(skillLibrarySegmentLabel(entry, 'ultimate-1', labels)).toBe('U1');
-    expect(skillLibrarySegmentLabel(entry, 'ultimate-2', labels)).toBe('U2');
-    expect(timelineSkillSegmentLabel(entry, 'ultimate-2', labels)).toBe('终结技 2');
+    expect(skillSegmentLabel(entry, 'ultimate-1', labels, 'library')).toBe('U1');
+    expect(skillSegmentLabel(entry, 'ultimate-2', labels, 'library')).toBe('U2');
+    expect(skillSegmentLabel(entry, 'ultimate-2', labels, 'timeline')).toBe('终结技 2');
   });
   it('shows the original basic-attack name for a separately grouped enhanced attack', () => {
     const basic = {
@@ -99,51 +96,56 @@ describe('skill sequence labels', () => {
   it('uses operation notation in the skill library', () => {
     const entry = skillLibraryEntry('basicAttack', ['attack-1', 'attack-2', 'attack-3']);
 
-    expect(skillLibrarySegmentLabel(entry, 'attack-1', labels)).toBe('A1');
-    expect(skillLibrarySegmentLabel(entry, 'attack-2', labels)).toBe('A2');
-    expect(skillLibrarySegmentLabel(entry, 'attack-3', labels)).toBe('重击');
+    expect(skillSegmentLabel(entry, 'attack-1', labels, 'library')).toBe('A1');
+    expect(skillSegmentLabel(entry, 'attack-2', labels, 'library')).toBe('A2');
+    expect(skillSegmentLabel(entry, 'attack-3', labels, 'library')).toBe('重击');
     expect(
-      skillLibrarySegmentLabel(
+      skillSegmentLabel(
         skillLibraryEntry('battleSkill', ['skill-1', 'skill-2']),
         'skill-2',
         labels,
+        'library',
       ),
     ).toBe('C2');
     expect(
-      skillLibrarySegmentLabel(
+      skillSegmentLabel(
         skillLibraryEntry('comboSkill', ['combo-1', 'combo-2']),
         'combo-1',
         labels,
+        'library',
       ),
     ).toBe('E1');
   });
 
   it('uses semantic numbered names on timeline blocks', () => {
     expect(
-      timelineSkillSegmentLabel(
+      skillSegmentLabel(
         skillLibraryEntry('battleSkill', ['skill-1', 'skill-2']),
         'skill-1',
         labels,
+        'timeline',
       ),
     ).toBe('战技 1');
     expect(
-      timelineSkillSegmentLabel(
+      skillSegmentLabel(
         skillLibraryEntry('comboSkill', ['combo-1', 'combo-2']),
         'combo-2',
         labels,
+        'timeline',
       ),
     ).toBe('连携 2');
   });
 
   it('does not invent sequence labels for single or unknown skills', () => {
     expect(
-      skillLibrarySegmentLabel(skillLibraryEntry('battleSkill', ['skill']), 'skill', labels),
+      skillSegmentLabel(skillLibraryEntry('battleSkill', ['skill']), 'skill', labels, 'library'),
     ).toBe(null);
     expect(
-      timelineSkillSegmentLabel(
+      skillSegmentLabel(
         skillLibraryEntry('basicAttack', ['attack-1', 'attack-2']),
         'missing',
         labels,
+        'timeline',
       ),
     ).toBe(null);
   });
@@ -193,7 +195,7 @@ describe('skill sequence labels', () => {
       'A4*',
       '重击*',
     ]);
-    expect(skillLibrarySegmentLabel(attacks, keys[0]!, labels)).toBe('A1');
+    expect(skillSegmentLabel(attacks, keys[0]!, labels, 'library')).toBe('A1');
     const combo = skillLibraryEntry('comboSkill', ['combo'], 'skillNames.floating');
     expect(timelineSkillBlockLabel(combo, 'combo', labels, '连携')).toBe('连携*');
   });

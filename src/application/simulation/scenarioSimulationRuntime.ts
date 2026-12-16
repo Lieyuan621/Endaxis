@@ -1,3 +1,4 @@
+import { firstCombatEnemy } from '../../core/combat/runtime/combatRuntimeProgram';
 /** 标准战斗模拟的不可变结果与展示曲线。 */
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
@@ -8,7 +9,7 @@ import {
 import type {
   CombatEnemyProgram,
   CombatRuntimeProgram,
-} from '../../core/combat/runtime/combatRuntimeAssembly';
+} from '../../core/combat/runtime/combatRuntimeProgram';
 import type { snapshotStandardCombat } from '../../core/combat/runtime/combatRuntimeSession';
 import {
   projectResourceCurvesFromReceipt,
@@ -62,7 +63,10 @@ function freezeResourceCurves(curves: CombatResourceCurves): CombatResourceCurve
 /** 重算和续算都只消费快照与不可变回执。 */
 export function collectScenarioResult(
   snapshot: ReturnType<typeof snapshotStandardCombat>,
-  compiled: Pick<CombatRuntimeProgram, 'resources' | 'initialFrame' | 'enemy' | 'operators'>,
+  compiled: Pick<
+    CombatRuntimeProgram,
+    'resources' | 'initialFrame' | 'enemyPrograms' | 'operators'
+  >,
 ): StandardPlayerDamageScenarioResult {
   const {
     history,
@@ -74,6 +78,7 @@ export function collectScenarioResult(
     maxPoise,
     finalPoise,
   } = snapshot;
+  const [, enemy] = firstCombatEnemy(compiled.enemyPrograms);
   const operatorPanels = compiled.operators.flatMap(operator =>
     operator.panel === undefined ? [] : [operator.panel],
   );
@@ -84,7 +89,7 @@ export function collectScenarioResult(
 
   return Object.freeze({
     frame,
-    enemy: compiled.enemy,
+    enemy,
     operatorPanels,
     initialResources,
     finalResources,
@@ -101,7 +106,7 @@ export function collectScenarioResult(
     finalEnemyHealth,
     enemyVitalsById,
     enemyVitals: Object.freeze({
-      initialHealth: compiled.enemy.health,
+      initialHealth: enemy.health,
       maxHealth,
       initialPoise: maxPoise,
       maxPoise,

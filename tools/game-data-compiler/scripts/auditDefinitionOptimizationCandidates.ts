@@ -2,9 +2,9 @@
  * 串行加载本次优化前后的两套候选，比较相同输入的完整模拟事实摘要。
  * 来源生成与此审计分开：调用方应从同一批冻结来源生成两套目录，本入口不会写正式数据。
  */
+import { isMain } from './cli.ts';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { createCandidateRuntimeServer } from '../src/compiler/publication/candidateRuntimeServer.ts';
 import { OPERATOR_DEFINITION_OUTPUTS } from './operatorDefinitionOutputs.ts';
@@ -85,7 +85,7 @@ export async function auditDefinitionOptimizationCandidates(args: {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const values = process.argv.slice(2);
   const options = new Map<string, string>();
   let operatorsOnly = false;

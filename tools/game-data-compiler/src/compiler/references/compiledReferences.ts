@@ -3,6 +3,32 @@ import {
   PHYSICAL_NO_GUARD_BUFF,
   PHYSICAL_INFLICTION_BUFFS,
 } from '../../../../../src/core/combat/status/physicalInfliction.ts';
+import { isRecoveredKeywordCarrierBuffId } from '../../source/keywordActions.ts';
+import {
+  COMPILED_BUFF_CAPTURED_TARGET_GROUPS,
+  COMPILED_BUFF_TARGET_KINDS,
+  type CompiledBuffCapturedTargetGroupsSource,
+} from '../buffs/compiledBuffMetadata.ts';
+
+type CompiledRecord = Record<string, unknown>;
+type BuffParameters = CompiledRecord & {
+  readonly [COMPILED_BUFF_TARGET_KINDS]?: { target: string; source?: string };
+  readonly [COMPILED_BUFF_CAPTURED_TARGET_GROUPS]?: CompiledBuffCapturedTargetGroupsSource;
+};
+function asRecord(value: unknown): CompiledRecord | undefined {
+  return value !== null && typeof value === 'object' ? (value as CompiledRecord) : undefined;
+}
+
+/** 按声明顺序逐次访问每个引用。回调返回 false 表示本节点的子树已单独处理。 */
+function visitCompiledRecords(root: unknown, read: (node: CompiledRecord) => void | false) {
+  function visit(item: unknown): void {
+    if (Array.isArray(item)) return item.forEach(visit);
+    const record = asRecord(item);
+    if (record && read(record) !== false) Object.values(record).forEach(visit);
+  }
+  visit(root);
+}
+
 /** 从已编译动作树收集显式与隐式 Buff 依赖；动态 ID 在来源编译边界解决。 */
 export function collectCompiledBuffIds(value: unknown): ReadonlySet<string> {
   return new Set(collectCompiledBuffApplications(value).map(item => item.buffId));
@@ -22,18 +48,11 @@ export function collectCompiledAbilityEntitySpawns(
   value: unknown,
 ): readonly CompiledAbilityEntitySpawnReference[] {
   const spawns: CompiledAbilityEntitySpawnReference[] = [];
-  const visit = (item: unknown): void => {
-    if (Array.isArray(item)) {
-      item.forEach(visit);
-      return;
-    }
-    if (item === null || typeof item !== 'object') return;
-    const record = item as Record<string, unknown>;
+  visitCompiledRecords(value, record => {
     if (record.kind === 'spawnAbilityEntity') {
-      const parameters = record.parameters;
-      if (parameters === null || typeof parameters !== 'object')
+      const parameterRecord = asRecord(record.parameters);
+      if (!parameterRecord)
         throw new Error('compiled spawnAbilityEntity step is missing parameters');
-      const parameterRecord = parameters as Record<string, unknown>;
       const abilityEntityId = parameterRecord.abilityEntityId;
       const skillId = parameterRecord.childSkillId;
       if (typeof abilityEntityId !== 'string' || abilityEntityId.length === 0)
@@ -46,9 +65,7 @@ export function collectCompiledAbilityEntitySpawns(
         sourcePath: `compiled.spawnAbilityEntity.${abilityEntityId}${skillId === undefined ? '' : `.${skillId}`}`,
       });
     }
-    Object.values(record).forEach(visit);
-  };
-  visit(value);
+  });
   return spawns;
 }
 
@@ -58,63 +75,41 @@ export function collectCompiledAbilityEntitySpawns(
  */
 export function collectCompiledDefaultKeywordCarrierIds(value: unknown): ReadonlySet<string> {
   const ids = new Set<string>();
-  const visit = (item: unknown): void => {
-    if (Array.isArray(item)) {
-      item.forEach(visit);
-      return;
+  visitCompiledRecords(value, record => {
+    if (record.kind !== 'applyBuff' && record.kind !== 'aura') return;
+    const parameters = asRecord(record.parameters);
+    if (!parameters) return;
+    for (const entry of buffEntries(parameters)) {
+      const id = entry.buffId;
+      const assignments = asRecord(entry.blackboardAssignments);
+      if (
+        typeof id === 'string' &&
+        isRecoveredKeywordCarrierBuffId(id) &&
+        parameters.inheritSourceSkillCastInfo === true &&
+        assignments &&
+        Object.keys(assignments).length === 2 &&
+        Object.hasOwn(assignments, 'duration') &&
+        Object.hasOwn(assignments, 'rate') &&
+        entry.stringBlackboardAssignments === undefined
+      )
+        ids.add(id);
     }
-    if (item === null || typeof item !== 'object') return;
-    const record = item as Record<string, unknown>;
-    if (record.kind === 'applyBuff' || record.kind === 'aura') {
-      const parameters = record.parameters;
-      if (parameters !== null && typeof parameters === 'object') {
-        const parameterRecord = parameters as Record<string, unknown>;
-        for (const entry of buffEntries(parameterRecord)) {
-          const buffId = entry.buffId;
-          const assignments = entry.blackboardAssignments;
-          const assignmentKeys =
-            assignments !== null && typeof assignments === 'object'
-              ? Object.keys(assignments as Record<string, unknown>).sort()
-              : [];
-          if (
-            typeof buffId === 'string' &&
-            isRecoveredKeywordCarrierBuffId(buffId) &&
-            parameterRecord.inheritSourceSkillCastInfo === true &&
-            assignmentKeys.length === 2 &&
-            assignmentKeys[0] === 'duration' &&
-            assignmentKeys[1] === 'rate' &&
-            entry.stringBlackboardAssignments === undefined
-          )
-            ids.add(buffId);
-        }
-      }
-    }
-    Object.values(record).forEach(visit);
-  };
-  visit(value);
+  });
   return ids;
 }
 
 /** 单技能阶段只补物理异常隐式依赖；普通 Buff 的目标上下文由干员闭包装配确定。 */
 export function collectCompiledPhysicalInflictionBuffIds(value: unknown): ReadonlySet<string> {
   const ids = new Set<string>();
-  const visit = (item: unknown): void => {
-    if (Array.isArray(item)) {
-      item.forEach(visit);
-      return;
-    }
-    if (item === null || typeof item !== 'object') return;
-    const record = item as Record<string, unknown>;
+  visitCompiledRecords(value, record => {
     if (
       record.kind === 'applyPhysicalInfliction' &&
       (record.parameters as Record<string, unknown>).type !== 'knockDown'
     ) {
       collectCompiledBuffApplications(record).forEach(application => ids.add(application.buffId));
-      return;
+      return false;
     }
-    Object.values(record).forEach(visit);
-  };
-  visit(value);
+  });
   return ids;
 }
 
@@ -129,13 +124,7 @@ export function collectCompiledBuffApplications(
   value: unknown,
 ): readonly CompiledBuffApplicationReference[] {
   const applications: CompiledBuffApplicationReference[] = [];
-  const visit = (item: unknown): void => {
-    if (Array.isArray(item)) {
-      item.forEach(visit);
-      return;
-    }
-    if (item === null || typeof item !== 'object') return;
-    const record = item as Record<string, unknown>;
+  visitCompiledRecords(value, record => {
     if (record.kind === 'startTyphoeaArchery') {
       const parameters = record.parameters;
       if (
@@ -150,15 +139,11 @@ export function collectCompiledBuffApplications(
       applications.push({ buffId: parameters.markBuffId, target: 'enemy', source: 'unknown' });
     }
     if (record.kind === 'applyPhysicalInfliction') {
-      const parameters = record.parameters as Record<string, unknown>;
+      const parameters = record.parameters as BuffParameters;
       const type = parameters.type;
       if (type !== 'fracture' && type !== 'crush' && type !== 'airborne' && type !== 'knockDown')
         throw new Error('compiled physical infliction step has invalid type');
-      const kinds = (
-        parameters as {
-          readonly [COMPILED_BUFF_TARGET_KINDS]?: { target: string; source?: string };
-        }
-      )[COMPILED_BUFF_TARGET_KINDS];
+      const kinds = parameters[COMPILED_BUFF_TARGET_KINDS];
       const query = parameters.target as { kind?: string; target?: string };
       const target =
         kinds?.target ?? (query.kind === 'fixed' ? query.target : 'unknown') ?? 'unknown';
@@ -172,10 +157,9 @@ export function collectCompiledBuffApplications(
       }
     }
     if (record.kind === 'forceSpellStatus') {
-      const parameters = record.parameters as {
+      const parameters = record.parameters as BuffParameters & {
         element: keyof typeof FORCED_SPELL_STATUS_BUFFS;
         target: string | { kind?: string; target?: string };
-        readonly [COMPILED_BUFF_TARGET_KINDS]?: { target: string; source?: string };
       };
       const buffId = FORCED_SPELL_STATUS_BUFFS[parameters.element];
       if (buffId === undefined) throw new Error('compiled forceSpellStatus has invalid element');
@@ -193,15 +177,10 @@ export function collectCompiledBuffApplications(
       });
     }
     if (record.kind === 'applyBuff' || record.kind === 'aura') {
-      const parameters = record.parameters;
-      if (parameters === null || typeof parameters !== 'object')
-        throw new Error('compiled applyBuff step is missing parameters');
-      const kinds = (
-        parameters as {
-          readonly [COMPILED_BUFF_TARGET_KINDS]?: { target: string; source?: string };
-        }
-      )[COMPILED_BUFF_TARGET_KINDS];
-      const query = (parameters as { targets?: { kind?: string; target?: string } }).targets;
+      const parameters: BuffParameters | undefined = asRecord(record.parameters);
+      if (!parameters) throw new Error('compiled applyBuff step is missing parameters');
+      const kinds = parameters[COMPILED_BUFF_TARGET_KINDS];
+      const query = asRecord(parameters.targets);
       const target =
         kinds?.target ??
         (query?.kind === 'fixed'
@@ -216,15 +195,11 @@ export function collectCompiledBuffApplications(
       const source =
         kinds !== undefined
           ? kinds.source
-          : (parameters as Record<string, unknown>).source === undefined
+          : parameters.source === undefined
             ? undefined
             : 'unknown';
-      const capturedTargetGroups = (
-        parameters as {
-          readonly [COMPILED_BUFF_CAPTURED_TARGET_GROUPS]?: CompiledBuffCapturedTargetGroupsSource;
-        }
-      )[COMPILED_BUFF_CAPTURED_TARGET_GROUPS];
-      for (const entry of buffEntries(parameters as Record<string, unknown>)) {
+      const capturedTargetGroups = parameters[COMPILED_BUFF_CAPTURED_TARGET_GROUPS];
+      for (const entry of buffEntries(parameters)) {
         const buffId = entry.buffId;
         if (typeof buffId !== 'string' || buffId.length === 0)
           throw new Error('compiled applyBuff step has an invalid buffId');
@@ -236,24 +211,16 @@ export function collectCompiledBuffApplications(
         });
       }
     }
-    Object.values(record).forEach(visit);
-  };
-  visit(value);
+  });
   return applications;
 }
 
-/**
- * Collapse per-application passTargetGroupsToBuff provenance for shared Buff
- * definitions. Only identities present with the same kind on every captured
- * producer remain compile-time facts.
- */
-export function collectCompiledBuffCapturedTargetGroups(
-  value: unknown,
+/** 同一 Buff 被多处创建时，只有每处都传入且类别一致的目标组才是闭包内的已知条件。 */
+export function mergeCapturedBuffTargetGroups(
+  applications: readonly CompiledBuffApplicationReference[],
 ): ReadonlyMap<string, CompiledBuffCapturedTargetGroupsSource> {
   const grouped = Map.groupBy(
-    collectCompiledBuffApplications(value).filter(
-      application => application.capturedTargetGroups !== undefined,
-    ),
+    applications.filter(item => item.capturedTargetGroups !== undefined),
     application => application.buffId,
   );
   return new Map(
@@ -283,80 +250,48 @@ export function collectCompiledBuffCapturedTargetGroups(
 /** 收集已编译树中会观察 Buff 身份的静态条件；这种空 Buff 是逻辑标记，不能按纯表现裁剪。 */
 export function collectCompiledBuffIdentityReadIds(value: unknown): ReadonlySet<string> {
   const ids = new Set<string>();
-  const addIds = (value: unknown): void => {
-    if (!Array.isArray(value)) return;
-    for (const id of value) if (typeof id === 'string' && id.length > 0) ids.add(id);
-  };
-  const visit = (item: unknown): void => {
-    if (Array.isArray(item)) {
-      item.forEach(visit);
-      return;
-    }
-    if (item === null || typeof item !== 'object') return;
-    const record = item as Record<string, unknown>;
-    if (
-      (record.kind === 'buffIdStackCompare' ||
-        record.kind === 'eventBuffIdMatch' ||
-        record.kind === 'smartTargetByBuff') &&
-      Array.isArray(record.buffIds)
-    ) {
-      addIds(record.buffIds);
-    }
-    if (
-      record.kind === 'readBuffStackCount' ||
-      record.kind === 'readBuffBlackboard' ||
-      record.kind === 'readBuffRemainingDuration'
-    ) {
-      const parameters = record.parameters;
-      if (parameters !== null && typeof parameters === 'object') {
-        const parameterRecord = parameters as Record<string, unknown>;
-        const query = parameterRecord.query;
-        if (query !== null && typeof query === 'object') {
-          const queryRecord = query as Record<string, unknown>;
-          if (queryRecord.kind === 'id') addIds(queryRecord.buffIds);
-        }
+  function add(id: unknown) {
+    if (typeof id === 'string' && id.length > 0) ids.add(id);
+  }
+  function addIds(values: unknown) {
+    if (Array.isArray(values)) values.forEach(add);
+  }
+  visitCompiledRecords(value, record => {
+    switch (record.kind) {
+      case 'buffIdStackCompare':
+      case 'eventBuffIdMatch':
+      case 'smartTargetByBuff':
+        addIds(record.buffIds);
+        break;
+      case 'readBuffStackCount':
+      case 'readBuffBlackboard':
+      case 'readBuffRemainingDuration': {
+        const query = asRecord(asRecord(record.parameters)?.query);
+        if (query?.kind === 'id') addIds(query.buffIds);
+        break;
       }
-    }
-    if (record.kind === 'applyBuff' || record.kind === 'aura') {
-      const parameters = record.parameters;
-      if (parameters !== null && typeof parameters === 'object') {
-        const parameterRecord = parameters as Record<string, unknown>;
-        for (const entry of buffEntries(parameterRecord)) {
-          const assignments = entry.stringBlackboardAssignments;
-          if (assignments !== null && typeof assignments === 'object') {
-            const childId = (assignments as Record<string, unknown>).child_buff_id;
-            if (typeof childId === 'string' && childId.length > 0) ids.add(childId);
-          }
-          const enhancements = entry.keywordEnhancements;
-          if (Array.isArray(enhancements)) {
-            for (const enhancement of enhancements) {
-              if (enhancement === null || typeof enhancement !== 'object') continue;
-              const triggerBuffIds = (enhancement as Record<string, unknown>).triggerBuffIds;
-              if (!Array.isArray(triggerBuffIds)) continue;
-              for (const id of triggerBuffIds)
-                if (typeof id === 'string' && id.length > 0) ids.add(id);
-            }
+      case 'applyBuff':
+      case 'aura': {
+        const parameters = asRecord(record.parameters);
+        if (!parameters) return;
+        for (const entry of buffEntries(parameters)) {
+          add(asRecord(entry.stringBlackboardAssignments)?.child_buff_id);
+          if (Array.isArray(entry.keywordEnhancements)) {
+            for (const enhancement of entry.keywordEnhancements)
+              addIds(asRecord(enhancement)?.triggerBuffIds);
           }
         }
       }
     }
-    Object.values(record).forEach(visit);
-  };
-  visit(value);
+  });
   return ids;
 }
-import { isRecoveredKeywordCarrierBuffId } from '../../source/keywordActions.ts';
-import {
-  COMPILED_BUFF_CAPTURED_TARGET_GROUPS,
-  COMPILED_BUFF_TARGET_KINDS,
-  type CompiledBuffCapturedTargetGroupsSource,
-} from '../buffs/compiledBuffMetadata.ts';
 function buffEntries(parameters: Record<string, unknown>): readonly Record<string, unknown>[] {
   if (!Array.isArray(parameters.buffs))
     throw new Error('compiled applyBuff is missing its Buff list');
   return parameters.buffs.map(entry => {
-    if (entry === null || typeof entry !== 'object')
-      throw new Error('compiled applyBuff has an invalid Buff entry');
-    return entry as Record<string, unknown>;
+    const record = asRecord(entry);
+    if (!record) throw new Error('compiled applyBuff has an invalid Buff entry');
+    return record;
   });
 }

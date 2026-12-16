@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   collectCompiledAbilityEntitySpawns,
   collectCompiledBuffApplications,
-  collectCompiledBuffCapturedTargetGroups,
+  mergeCapturedBuffTargetGroups,
 } from '../src/compiler/references/compiledReferences.ts';
 
 describe('compiled definition references', () => {
@@ -96,12 +96,15 @@ it('共享 Buff 捕获目标按所有来源取交集，敌人／位置混合证�
     [enemy, mixed],
     [mixed, enemy],
   ]) {
-    const captured = collectCompiledBuffCapturedTargetGroups(producers).get('shared');
+    const captured = mergeCapturedBuffTargetGroups(collectCompiledBuffApplications(producers)).get(
+      'shared',
+    );
     expect(captured?.enemyKeys).toEqual([]);
     expect(captured?.enemyOrSpatialKeys).toEqual(['target']);
     expect(
-      collectCompiledBuffCapturedTargetGroups([...producers, operator]).get('shared')
-        ?.enemyOrSpatialKeys,
+      mergeCapturedBuffTargetGroups(collectCompiledBuffApplications([...producers, operator])).get(
+        'shared',
+      )?.enemyOrSpatialKeys,
     ).toEqual([]);
   }
 });

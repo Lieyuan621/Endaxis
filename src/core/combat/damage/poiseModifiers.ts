@@ -1,22 +1,16 @@
 import { attributeModifierValues, CombatAttributeSet } from '../attributes/combatAttributes';
 import { cloneCombatAttributes } from '../attributes/combatAttributeExecution';
+import type { DamageTag } from '../../game-data/operatorDefinition';
+import type { ModifierConditionRuntime } from '../actions/modifierConditionRuntime';
 import type {
   AttributeModifierSlot,
   AttributeModifierValues,
-} from '../../../../packages/game-data-contract/src/modifiers';
-/** 单次失衡计算包，以及 Buff 实例持有的失衡修正器。 */
-import type { PoiseProcessTiming } from '../../../../packages/game-data-contract/src/modifiers';
-import type {
   PoiseModifierDefinition,
   PoiseModifierSide,
-} from '../../../../packages/game-data-contract/src/modifiers.ts';
-import type { ModifierConditionRuntime } from '../actions/modifierConditionRuntime';
+  PoiseProcessTiming,
+} from '../../../../packages/game-data-contract/src/modifiers';
+import type { BoundModifier } from '../buffs/buffModifierBinding';
 import { resolveBuffModifierNumber } from '../buffs/buffModifierNumberSource';
-import type { PoiseModifier as PoiseModifierState } from '../state/foundationState';
-import { applyPoiseModifier } from './poiseModifierExecution';
-
-import type { DamageTag } from '../../game-data/operatorDefinition';
-import type { BuffModifierNumberSource } from '../state/foundationState';
 
 /** 同一次失衡计算持有的可变倍率快照。 */
 export class PoiseCalculationContext {
@@ -78,37 +72,34 @@ export interface PoiseModifierConditionInput {
   readonly defenderId: string;
   readonly tags: readonly DamageTag[];
 }
-export class PoiseModifier {
-  readonly runtimeState: PoiseModifierState;
-  constructor(
-    readonly ownerId: string,
-    readonly definition: Omit<PoiseModifierDefinition, 'condition'>,
-    readonly numberSource: BuffModifierNumberSource,
-    readonly condition?: ModifierConditionRuntime<PoiseModifierConditionInput>,
-    restoredState?: PoiseModifierState,
-  ) {
-    this.runtimeState = restoredState ?? {
-      ownerId,
-      definition: { enabledSide: definition.enabledSide, processors: definition.processors },
-      numberSource,
-      condition: condition?.runtimeState ?? null,
-    };
-    if (restoredState && restoredState.condition !== (condition?.runtimeState ?? null))
-      throw new Error('restored poise modifier condition is not bound to its saved state');
-  }
-  apply(
-    timing: PoiseProcessTiming,
-    side: PoiseModifierSide,
-    context: PoiseCalculationContext,
-  ): void {
-    applyPoiseModifier(
-      this.ownerId,
-      this.definition,
-      value => resolveBuffModifierNumber(this.numberSource, value, 'poise'),
-      timing,
+
+export type PoiseModifier = BoundModifier<
+  PoiseModifierDefinition,
+  ModifierConditionRuntime<PoiseModifierConditionInput>
+>;
+export function applyPoiseModifier(
+  { runtimeState: { ownerId, definition, numberSource }, condition }: PoiseModifier,
+  timing: PoiseProcessTiming,
+  side: PoiseModifierSide,
+  context: PoiseCalculationContext,
+): void {
+  if (side !== definition.enabledSide || context.getEntityId(side) !== ownerId) return;
+  if (
+    condition &&
+    !condition.execute({
       side,
-      context,
-      this.condition,
+      attackerId: context.attackerId,
+      defenderId: context.defenderId,
+      tags: context.tags ?? [],
+    })
+  )
+    return;
+  for (const processor of definition.processors) {
+    if (processor.timing !== timing) continue;
+    context.modifyScalar(
+      processor.side,
+      processor.values.slot,
+      resolveBuffModifierNumber(numberSource, processor.values.value, 'poise'),
     );
   }
 }

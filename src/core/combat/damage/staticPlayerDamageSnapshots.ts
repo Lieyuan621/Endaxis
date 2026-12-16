@@ -16,7 +16,10 @@ import {
   EQUIPMENT_DAMAGE_SCALE_ATTRIBUTES,
   resolveOperatorAttack,
 } from '../attributes/operatorAttackAttributes';
-import type { CombatEffectContext } from '../runtime/combatRuntimeAssembly';
+import type {
+  CombatEffectContext,
+  OperatorEffectContext,
+} from '../runtime/combatRuntimeEnvironment';
 import { captureAttackReceiptSnapshot } from './attackReceiptDetail';
 import { DAMAGE_SCALE_ATTRIBUTE_KEYS, type DamageScaleAttributeKey } from './damageScaleAttributes';
 import type {
@@ -102,7 +105,7 @@ function calculationAttribute(
 }
 
 /** 所有受击者在同一阶段冻结即时属性。只有敌人有独立的关卡基础抗性。 */
-export function captureDamageDefender(
+function captureDamageDefender(
   step: DamageStep,
   base: PlayerDamageDefenderSnapshot | undefined,
   attributes: CombatAttributeSet<string> | undefined,
@@ -148,9 +151,9 @@ function includesValue<T>(filter: T | readonly T[], value: T): boolean {
   return Array.isArray(filter) ? filter.includes(value) : filter === value;
 }
 
-type DamageSnapshotContext =
-  | CombatEffectContext
-  | (Pick<CombatEffectContext, 'panel' | 'enemy'> & { readonly operatorId: string });
+type DamageSnapshotContext = Pick<CombatEffectContext, 'panel'> & {
+  readonly enemy?: CombatEffectContext['enemy'];
+} & (Pick<OperatorEffectContext, 'program'> | { readonly operatorId: string });
 
 function resolveStaticDamageScales(
   context: DamageSnapshotContext,
@@ -205,7 +208,6 @@ export function resolveStaticPlayerDamageSnapshots(
     readonly attacker: readonly AppliedDamageModifier[];
     readonly defender: readonly AppliedDamageModifier[];
   },
-  defenderOverride?: PlayerDamageAttributeSnapshots['defender'],
 ): PlayerDamageAttributeSnapshots {
   const panel = context.panel;
   if (panel === undefined) {
@@ -299,13 +301,11 @@ export function resolveStaticPlayerDamageSnapshots(
       igniteDamageMultiplier: operatorAttributes.get('IgniteDamageScalar'),
       physicalInflictionDamageMultiplier: operatorAttributes.get('PhysicalInflictionDamageScalar'),
     },
-    defender:
-      defenderOverride ??
-      captureDamageDefender(
-        step,
-        context.enemy.defenderAttributes,
-        enemyAttributes,
-        additionalModifierDetails?.defender,
-      ),
+    defender: captureDamageDefender(
+      step,
+      context.enemy?.defenderAttributes,
+      enemyAttributes,
+      additionalModifierDetails?.defender,
+    ),
   };
 }

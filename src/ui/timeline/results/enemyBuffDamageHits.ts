@@ -1,6 +1,7 @@
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import {
   findBuffTimelineSegmentForDamage,
+  indexBuffSegments,
   projectBuffIconTimelineMetadata,
   type BuffTimelineSegment,
 } from '../../../core/projection/buffTimelineViz';
@@ -18,11 +19,12 @@ export function groupEnemyBuffDamageHits(
   displayOwners: Readonly<Record<number, BuffTimelineSegment>> = {},
 ) {
   const groups = new Map<string, CombatReceiptEntry[]>();
+  const index = indexBuffSegments(visibleBuffSegments);
   for (const entry of entries) {
     if (
       ((!isBuffDamageReceipt(entry) || entry.targetId !== entry.data!.buffOwnerId) &&
         displayOwners[entry.sequence] === undefined) ||
-      isSkillFollowupBuffDamageReceipt(entry, visibleBuffSegments, displayOwners) ||
+      isSkillFollowupBuffDamageReceipt(entry, index.forDamage(entry), displayOwners) ||
       typeof entry.data?.spellBurstType === 'string'
     )
       continue;

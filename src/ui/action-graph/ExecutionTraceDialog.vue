@@ -76,7 +76,7 @@ const resourceEditor = reactive(
   useResourceGraphEditor({
     view: () => resourceView,
     owner: () => ({ actionGraph: resource.value ?? props.definition.actionGraph }),
-    readonly: () => true,
+    editable: () => false,
     presentation: () => undefined,
     identity: () => `execution-resource:${activeCall.value.id}`,
     label: () => t('executionTrace.resource'),
@@ -356,7 +356,7 @@ onMounted(async () => {
     <template #alternate-graph>
       <ResourceGraphPanels
         area="canvas"
-        :resource-graph-editor="resourceEditor"
+        :editor="resourceEditor"
         readonly
         :resource-key="String(activeCall.id)"
         :label="t('executionTrace.resource')"
@@ -384,7 +384,7 @@ onMounted(async () => {
     <template #alternate-inspector>
       <ResourceGraphPanels
         area="inspector"
-        :resource-graph-editor="resourceEditor"
+        :editor="resourceEditor"
         readonly
         :resource-key="String(activeCall.id)"
         :label="t('executionTrace.resource')"

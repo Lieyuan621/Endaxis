@@ -3,19 +3,22 @@ import { describe, expect, it } from 'vitest';
 import type { ActionGraphNode } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import {
-  addGraphNode,
   addSkillTimelineSchedule,
   duplicateSkillTimelineSchedule,
   editGraphEntries,
-  getEditableGraph,
   listGraphEntryGroups,
-  listGraphPorts,
   moveSkillTimelineSchedule,
-  removeGraphNode,
   removeSkillTimelineSchedule,
-  replaceGraphNodeAction,
-  setGraphConnection,
 } from './actionGraphEditing';
+
+import { listGraphPorts } from './actionGraphPorts';
+import {
+  addResourceNode,
+  resourceGraph,
+  disconnectResourceInput,
+  replaceResourceNodeAction,
+  connectResourceNode,
+} from './actionGraphResourceEditing';
 
 const main = { kind: 'main' } as const;
 const macro = { kind: 'macro', macroId: 'shared' } as const;
@@ -88,19 +91,19 @@ describe('正式动作图编辑', () => {
       next: null,
     };
     expect(listGraphPorts(callWithIdentityNamedLikeReference)).toHaveLength(1);
-    expect(getEditableGraph(skill, macro)).toBe(skill.actionGraph.macros.shared!.graph);
-    expect(() => getEditableGraph(skill, { kind: 'macro', macroId: 'toString' })).toThrow(
+    expect(resourceGraph(skill, macro)).toBe(skill.actionGraph.macros.shared!.graph);
+    expect(() => resourceGraph(skill, { kind: 'macro', macroId: 'toString' })).toThrow(
       'has no macro',
     );
   });
 
   it('允许多入边与显式空分支，拒绝悬空边、回边和非控制路径', () => {
     const skill = fixture();
-    const connected = setGraphConnection(skill, main, 'macro', ['next'], 'b');
+    const connected = connectResourceNode(skill, main, 'macro', ['next'], 'b');
     expect(connected.actionGraph.main.nodes.macro!.next).toBe('b');
     expect(connected.actionGraph.main.nodes.a).toBe(skill.actionGraph.main.nodes.a);
     expect(skill.actionGraph.main.nodes.macro!.next).toBeNull();
-    const disconnected = setGraphConnection(
+    const disconnected = connectResourceNode(
       connected,
       main,
       'a',
@@ -108,20 +111,20 @@ describe('正式动作图编辑', () => {
       null,
     );
     expect(listGraphPorts(disconnected.actionGraph.main.nodes.a!)[1]!.target).toBeNull();
-    expect(() => setGraphConnection(skill, main, 'b', ['next'], 'a')).toThrow(
+    expect(() => connectResourceNode(skill, main, 'b', ['next'], 'a')).toThrow(
       'recursive action graph',
     );
-    expect(() => setGraphConnection(skill, main, 'a', ['next'], 'missing')).toThrow(
+    expect(() => connectResourceNode(skill, main, 'a', ['next'], 'missing')).toThrow(
       'missing action graph node',
     );
-    expect(() => setGraphConnection(skill, main, 'a', ['next'], 'toString')).toThrow(
+    expect(() => connectResourceNode(skill, main, 'a', ['next'], 'toString')).toThrow(
       'missing action graph node',
     );
     expect(() =>
-      setGraphConnection(skill, main, 'b', ['action', 'parameters', 'value'], 'a'),
+      connectResourceNode(skill, main, 'b', ['action', 'parameters', 'value'], 'a'),
     ).toThrow('no control port');
     expect(() =>
-      setGraphConnection(
+      connectResourceNode(
         skill,
         main,
         'external',
@@ -133,7 +136,7 @@ describe('正式动作图编辑', () => {
 
   it('替换动作经过正式类型、参数与图引用校验，宏内同名节点独立修改', () => {
     const skill = fixture();
-    const changed = replaceGraphNodeAction(skill, macro, 'a', {
+    const changed = replaceResourceNodeAction(skill, macro, 'a', {
       kind: 'dealStagger',
       parameters: { value: 7 },
     });
@@ -147,12 +150,32 @@ describe('正式动作图编辑', () => {
       { kind: 'dealStagger', parameters: { value: 'bad-value' } },
       { kind: 'repeatEachTick', parameters: {}, body: { $sequence: 'missing' } },
     ])
-      expect(() => replaceGraphNodeAction(skill, main, 'b', action)).toThrow();
+      expect(() => replaceResourceNodeAction(skill, main, 'b', action)).toThrow();
+  });
+
+  it('按输入端口一次断开多条连线和调度，保留节点、同名宏及其他出线', () => {
+    const skill = fixture();
+    const target = skill.actionGraph.main.nodes.b;
+    const changed = disconnectResourceInput(skill, main, 'b');
+    expect(changed.actionGraph.main.nodes.b).toBe(target);
+    expect(changed.actionGraph.macros).toBe(skill.actionGraph.macros);
+    expect(listGraphPorts(changed.actionGraph.main.nodes.a!).map(port => port.target)).toEqual([
+      null,
+      null,
+    ]);
+    expect(disconnectResourceInput(changed, main, 'b')).toBe(changed);
+    const cleared = disconnectResourceInput(skill, main, 'a');
+    expect(cleared.scheduledSequences[0]!.sequence.$sequence).toBeNull();
+    expect(cleared.switchToBuffCast!.sequence.$sequence).toBeNull();
+    expect(cleared.actionGraph.main.nodes.a).toBe(skill.actionGraph.main.nodes.a);
+    const macroOnly = disconnectResourceInput(skill, macro, 'a');
+    expect(macroOnly.actionGraph.macros.shared!.entry.$sequence).toBeNull();
+    expect(macroOnly.actionGraph.main).toBe(skill.actionGraph.main);
   });
 
   it('删除主图节点原子清空本资源入口，保留宏和独立资源内同名身份', () => {
     const skill = fixture();
-    const deletedEntry = removeGraphNode(skill, main, 'a');
+    const deletedEntry = disconnectResourceInput(skill, main, 'a', 'removeNode');
     expect(Object.hasOwn(deletedEntry.actionGraph.main.nodes, 'a')).toBe(false);
     expect(deletedEntry.scheduledSequences[0]!.sequence).toEqual({ $sequence: null });
     expect(deletedEntry.switchToBuffCast!.sequence).toEqual({ $sequence: null });
@@ -161,7 +184,7 @@ describe('正式动作图编辑', () => {
       skill.actionGraph.main.nodes.external,
     );
     expect(skill.scheduledSequences[0]!.sequence).toEqual({ $sequence: 'a' });
-    const deletedTarget = removeGraphNode(skill, main, 'b');
+    const deletedTarget = disconnectResourceInput(skill, main, 'b', 'removeNode');
     expect(
       listGraphPorts(deletedTarget.actionGraph.main.nodes.a!).map(port => port.target),
     ).toEqual([null, null]);
@@ -169,34 +192,34 @@ describe('正式动作图编辑', () => {
 
   it('删除宏入口只清空该宏入口；新建节点保留主图身份与入口', () => {
     const skill = fixture();
-    const removed = removeGraphNode(skill, macro, 'a');
+    const removed = disconnectResourceInput(skill, macro, 'a', 'removeNode');
     expect(removed.actionGraph.macros.shared!.entry).toEqual({ $sequence: null });
     expect(removed.actionGraph.macros.shared!.graph.nodes).toEqual({});
     expect(removed.actionGraph.main).toBe(skill.actionGraph.main);
     expect(removed.scheduledSequences).toBe(skill.scheduledSequences);
-    const added = addGraphNode(removed, macro, 'new', hit);
+    const added = addResourceNode(removed, macro, 'new', hit);
     expect(added.actionGraph.macros.shared!.graph.nodes.new).toEqual({ action: hit, next: null });
     expect(added.actionGraph.macros.shared!.entry).toEqual({ $sequence: null });
-    expect(() => addGraphNode(skill, main, 'a', hit)).toThrow('already exists');
-    expect(() => addGraphNode(skill, main, '', hit)).toThrow('must not be empty');
+    expect(() => addResourceNode(skill, main, 'a', hit)).toThrow('already exists');
+    expect(() => addResourceNode(skill, main, '', hit)).toThrow('must not be empty');
   });
 
   it('带 nodeBindings 的宏可改参数，但结构改动明确拒绝，避免损坏原动作身份', () => {
-    const skill = replaceGraphNodeAction(fixture(), main, 'macro', {
+    const skill = replaceResourceNodeAction(fixture(), main, 'macro', {
       kind: 'callMacro',
       macroId: 'shared',
       nodeBindings: { a: 'original-node' },
     });
-    expect(() => addGraphNode(skill, macro, 'new', hit)).toThrow('nodeBindings');
-    expect(() => removeGraphNode(skill, macro, 'a')).toThrow('nodeBindings');
+    expect(() => addResourceNode(skill, macro, 'new', hit)).toThrow('nodeBindings');
+    expect(() => disconnectResourceInput(skill, macro, 'a', 'removeNode')).toThrow('nodeBindings');
     expect(() =>
-      replaceGraphNodeAction(skill, macro, 'a', { ...hit, parameters: { value: 9 } }),
+      replaceResourceNodeAction(skill, macro, 'a', { ...hit, parameters: { value: 9 } }),
     ).not.toThrow();
     expect(skill.actionGraph.macros.shared!.graph.nodes.a!.action).toBe(hit);
   });
 
   it('省略的条件 false 分支显示空端口，画布连线创建正式字段且仍拒绝任意路径', () => {
-    const skill = replaceGraphNodeAction(fixture(), main, 'a', {
+    const skill = replaceResourceNodeAction(fixture(), main, 'a', {
       kind: 'conditional',
       parameters: { condition: { kind: 'combatActive' } },
       whenTrue: { $sequence: 'b' },
@@ -207,7 +230,7 @@ describe('正式动作图编辑', () => {
       label: 'whenFalse',
       target: null,
     });
-    const changed = setGraphConnection(skill, main, 'a', falsePath, 'b');
+    const changed = connectResourceNode(skill, main, 'a', falsePath, 'b');
     expect(changed.actionGraph.main.nodes.a!.action).toMatchObject({
       whenFalse: { $sequence: 'b' },
     });
@@ -216,13 +239,13 @@ describe('正式动作图编辑', () => {
       listGraphPorts(changed.actionGraph.main.nodes.a!).filter(port => port.label === 'whenFalse'),
     ).toHaveLength(1);
     expect(
-      setGraphConnection(changed, main, 'a', falsePath, null).actionGraph.main.nodes.a!.action,
+      connectResourceNode(changed, main, 'a', falsePath, null).actionGraph.main.nodes.a!.action,
     ).toMatchObject({ whenFalse: { $sequence: null } });
     expect(() =>
-      setGraphConnection(skill, main, 'a', ['action', 'anotherBranch', '$sequence'], 'b'),
+      connectResourceNode(skill, main, 'a', ['action', 'anotherBranch', '$sequence'], 'b'),
     ).toThrow('no control port');
-    expect(() => setGraphConnection(skill, main, 'b', falsePath, 'a')).toThrow('no control port');
-    expect(() => setGraphConnection(skill, main, 'a', falsePath, 'a')).toThrow(
+    expect(() => connectResourceNode(skill, main, 'b', falsePath, 'a')).toThrow('no control port');
+    expect(() => connectResourceNode(skill, main, 'a', falsePath, 'a')).toThrow(
       'recursive action graph',
     );
   });

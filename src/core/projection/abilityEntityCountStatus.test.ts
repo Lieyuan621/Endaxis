@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { CombatReceiptCollector } from '../combat/receipt/combatReceipt';
 import { projectAbilityEntityCountStatus } from './abilityEntityCountStatus';
+import { projectOperatorPassiveUiTimelineViz } from './operatorPassiveUiTimelineViz';
 import { CombatObjectOrigins } from './combatObjectOrigins';
 
 it('tracks actual instances through replacement and ignores other owners and Buff changes', () => {
@@ -38,9 +39,19 @@ it('tracks actual instances through replacement and ignores other owners and Buf
   spawn(5, 5);
   finish(6, 4);
   finish(7, 5);
-  const result = projectAbilityEntityCountStatus(receipts.entries, 8, 'operator', 'crystal');
+  const segments = projectOperatorPassiveUiTimelineViz(receipts.entries, 8, [
+    {
+      operatorId: 'operator',
+      definition: {
+        kind: 'abilityEntityCount',
+        abilityEntityId: 'crystal',
+        icon: 'crystal.webp',
+        nameKey: 'crystal',
+      },
+    },
+  ]).filter(segment => segment.kind === 'abilityEntityCount');
   expect(
-    result.segments.map(segment => [
+    segments.map(segment => [
       segment.startFrame,
       segment.endFrame,
       segment.entities.map(ref => ref.instanceId),
@@ -51,14 +62,14 @@ it('tracks actual instances through replacement and ignores other owners and Buf
     [5, 6, [4, 5]],
     [6, 7, [5]],
   ]);
-  expect(result.entities).toEqual([]);
+  expect(projectAbilityEntityCountStatus(receipts.entries, 8, 'operator', 'crystal')).toEqual([]);
   expect(
-    projectAbilityEntityCountStatus(receipts.entries, 5, 'operator', 'crystal').entities.map(
+    projectAbilityEntityCountStatus(receipts.entries, 5, 'operator', 'crystal').map(
       ref => ref.instanceId,
     ),
   ).toEqual([4, 5]);
   const origins = new CombatObjectOrigins(receipts.entries);
-  for (const segment of result.segments)
+  for (const segment of segments)
     for (const entity of segment.entities) {
       const node = origins.get(entity);
       expect(node.fact?.event).toBe('AbilityEntitySpawned');

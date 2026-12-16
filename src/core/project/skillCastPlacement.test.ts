@@ -52,12 +52,13 @@ describe('手动技能放置链', () => {
       cast('d', { afterCastId: 'c' }),
     ];
     const before = structuredClone(values);
+    const chains = getSkillCastPlacementChains(values);
     const actual = new Map([
       ['a', 20],
       ['c', 40],
     ]);
     expect(
-      resolveSkillCastStartFrames(values, value => (value.id === 'a' ? 0 : 5), actual),
+      resolveSkillCastStartFrames(chains, value => (value.id === 'a' ? 0 : 5), actual),
     ).toEqual(
       new Map([
         ['a', 20],
@@ -66,7 +67,7 @@ describe('手动技能放置链', () => {
         ['d', 40],
       ]),
     );
-    expect(resolveSkillCastStartFrames(values, () => 5)).toEqual(
+    expect(resolveSkillCastStartFrames(chains, () => 5)).toEqual(
       new Map([
         ['a', 10],
         ['b', 15],

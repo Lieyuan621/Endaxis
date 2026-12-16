@@ -15,6 +15,7 @@ import {
 } from '../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../src/compiler/actions/combatActionProjectionTypes.ts';
 import { compileFlatSteps, compileGraphSequence } from './support/graphSequence.ts';
+import { BuffDefinitionOperationTarget } from '../../../src/core/combat/buffs/buffDefinitionOperationTarget';
 import { BuffOperationExecutor } from '../../../src/core/combat/buffs/buffOperationExecutor';
 import { CombatBuffContainer } from '../../../src/core/combat/buffs/combatBuffs';
 import { CombatAttributeSet } from '../../../src/core/combat/attributes/combatAttributes';
@@ -86,6 +87,17 @@ function project(
     compiled: () => compileGraphSequence(entry, graph),
   };
 }
+function buffOperations(container: CombatBuffContainer<string>) {
+  const target = new BuffDefinitionOperationTarget(container, { get: () => undefined });
+  return new BuffOperationExecutor({
+    sourceId: 'caster',
+    queryTargets: (query, context) => targetQueries.queryTargets(query, context),
+    resolvePartBuffSource: target => target,
+    resolveTarget: () => target,
+    resolveEventTarget: () => target,
+  });
+}
+
 function createTarget() {
   return new CombatBuffContainer('enemy', new CombatAttributeSet());
 }
@@ -116,13 +128,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     const owner = createTarget();
     const blackboard = new ActionBlackboard({ lastType: 7 });
     const operations = testCombatOperations({
-      buffs: new BuffOperationExecutor({
-        sourceId: 'caster',
-        queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-        resolvePartBuffSource: target => target,
-        resolveTarget: () => owner,
-        resolveEventTarget: () => owner,
-      }),
+      buffs: buffOperations(owner),
     });
     const runtime = new CombatActionSequenceRuntime(operations, {
       blackboard,
@@ -202,13 +208,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     const execute = vi.fn(() => true);
     const operations = testCombatOperations(
       {
-        buffs: new BuffOperationExecutor({
-          sourceId: 'caster',
-          queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-          resolvePartBuffSource: target => target,
-          resolveTarget: () => owner,
-          resolveEventTarget: () => owner,
-        }),
+        buffs: buffOperations(owner),
       },
       {
         execute,
@@ -306,13 +306,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     const second = add('second', 4);
     const blackboard = new ActionBlackboard({ copied: -1 });
     const operations = testCombatOperations({
-      buffs: new BuffOperationExecutor({
-        sourceId: 'caster',
-        queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-        resolvePartBuffSource: target => target,
-        resolveTarget: () => owner,
-        resolveEventTarget: () => owner,
-      }),
+      buffs: buffOperations(owner),
     });
     const runtime = new CombatActionSequenceRuntime(operations, {
       blackboard,
@@ -341,13 +335,7 @@ describe('公共 Buff 环境读取：来源到正式执行器', () => {
     const execute = vi.fn(() => true);
     const operations = testCombatOperations(
       {
-        buffs: new BuffOperationExecutor({
-          sourceId: 'caster',
-          queryTargets: (query, context) => targetQueries.queryTargets(query, context),
-          resolvePartBuffSource: target => target,
-          resolveTarget: () => owner,
-          resolveEventTarget: () => owner,
-        }),
+        buffs: buffOperations(owner),
       },
       { execute, evaluate: () => false },
     );

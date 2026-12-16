@@ -6,8 +6,8 @@ import { perlica } from '../../src/data/operators/perlica.generated';
 import {
   groupPlacedSkillSequence,
   placeSkillGroup,
-} from '../../src/ui/timeline/interaction/placeSkillGroup';
-import { setTrackOperator } from '../../src/ui/timeline/interaction/timelineDocumentCommands';
+} from '../../src/application/editor/skillGroupPlacement';
+import { setTrackOperator } from '../../src/application/editor/trackCommands';
 
 export const test = base.extend<{ checkBrowserErrors: void }>({
   checkBrowserErrors: [
@@ -34,19 +34,25 @@ export async function touchDrag(
   page: Page,
   start: { x: number; y: number },
   end: { x: number; y: number },
-  holdMs = 400,
+  gesture: 'pickup' | 'swipe' = 'pickup',
 ) {
   const client = await page.context().newCDPSession(page);
   try {
     await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
-    if (holdMs > 0) await page.waitForTimeout(holdMs);
-    for (let step = 1; step <= 8; step++) {
+    if (gesture === 'pickup') {
+      // 等待技能真正被拿起，避免把长按未生效误判为放置失败。
+      await page.waitForFunction(() =>
+        Boolean(document.querySelector('#custom-drag-ghost, .mobile-library-drag-preview')),
+      );
+    }
+    const steps = 4;
+    for (let step = 1; step <= steps; step++) {
       await client.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
         touchPoints: [
           {
-            x: start.x + ((end.x - start.x) * step) / 8,
-            y: start.y + ((end.y - start.y) * step) / 8,
+            x: start.x + ((end.x - start.x) * step) / steps,
+            y: start.y + ((end.y - start.y) * step) / steps,
           },
         ],
       });
@@ -61,12 +67,10 @@ export async function touchDrag(
 export function perlicaProject(skillGroupKey?: string, startFrame = 30) {
   const project = createEmptyProject({ createdWith: 'browser-test' });
   project.scenarios[0]!.battle.durationFrames = 900;
-  let scenario = setTrackOperator(
-    project.scenarios[0]!,
-    0,
-    createDefaultOperatorInstance(perlica),
-    'track-1',
-  );
+  let scenario = setTrackOperator(project.scenarios[0]!, 0, {
+    operator: createDefaultOperatorInstance(perlica),
+    id: 'track-1',
+  });
   if (skillGroupKey) {
     const placed = placeSkillGroup({
       scenario,
@@ -92,6 +96,8 @@ export async function openProject(page: Page, project: EndaxisProjectDocument) {
     request.onsuccess = () => request.result.close();
   }, JSON.stringify(project));
   await page.goto('/timeline');
+  // 首次模拟发布之前已有部分可见控件，启动遮罩仍会拦截点击。
+  await page.waitForFunction(() => !document.getElementById('boot-loader'));
 }
 
 export async function openPerlica(page: Page, project = perlicaProject()) {

@@ -1,7 +1,8 @@
+import { mapScenarioTracks, requireTrack } from '../../core/project/scenarioTracks';
 import { resolveOperatorMaxUltimateEnergy } from '../../core/compiler/resolveScenarioResourceRules';
 import type { OperatorDefinition } from '../../core/game-data/operatorDefinition';
 import type { ScenarioDocument, TrackDocument, TrackIndex } from '../../core/project/schema';
-import { sameDocumentValue } from './sameDocumentValue';
+import { sameDocumentValue } from '../../core/sameDocumentValue';
 
 type ChargePreset = NonNullable<ScenarioDocument['editor']['initialUltimateEnergyPreset']>;
 type Maximums = readonly (number | null)[];
@@ -54,20 +55,11 @@ function setEnergy(
   value: (track: TrackDocument, index: number) => number,
   saved?: ChargePreset['customByTrackId'],
 ): ScenarioDocument {
-  const tracks = scenario.tracks.map(
-    (track, i) => track && withEnergy(track, value(track, i)),
-  ) as ScenarioDocument['tracks'];
-  const preset = { mode, customByTrackId: saved ?? currentValues(tracks) };
-  if (
-    tracks.every((t, i) => t === scenario.tracks[i]) &&
-    sameDocumentValue(preset, scenario.editor.initialUltimateEnergyPreset)
-  )
-    return scenario;
-  return {
-    ...scenario,
-    tracks,
-    editor: { ...scenario.editor, initialUltimateEnergyPreset: preset },
-  };
+  const next = mapScenarioTracks(scenario, (track, i) => withEnergy(track, value(track, i)));
+  const preset = { mode, customByTrackId: saved ?? currentValues(next.tracks) };
+  return sameDocumentValue(preset, scenario.editor.initialUltimateEnergyPreset)
+    ? next
+    : { ...next, editor: { ...scenario.editor, initialUltimateEnergyPreset: preset } };
 }
 
 function maximumAt(maxima: Maximums, i: number): number {
@@ -83,7 +75,7 @@ export function updateTrackInitialUltimateEnergy(
   value: number,
   maximum: number,
 ): ScenarioDocument {
-  if (!scenario.tracks[trackIndex]) throw new Error(`track ${trackIndex} is empty`);
+  requireTrack(scenario, trackIndex);
   if (!Number.isFinite(value) || !Number.isFinite(maximum) || maximum < 0)
     throw new RangeError('initial ultimate energy and maximum must be finite non-negative values');
   return setEnergy(scenario, 'custom', (track, i) =>

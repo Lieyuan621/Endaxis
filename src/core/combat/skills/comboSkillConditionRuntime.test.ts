@@ -308,8 +308,7 @@ describe('原生连携条件注册环境', () => {
       actionOwnerId: 'owner',
       actionSourceId: 'source',
       actionInputTargets: [inputTarget],
-      event: { event: type, payload: { sourceId: 'ally', targetId: 'enemy' } },
-      eventSkillCastInfo: null,
+      event: { event: type, payload: { sourceId: 'ally', targetId: 'enemy', skillCastInfo: null } },
     });
     expect(context?.event).toBe(published);
     expect(context?.targetContext?.getOptional('trigger')).toBeUndefined();

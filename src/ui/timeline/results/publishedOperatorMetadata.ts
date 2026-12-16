@@ -3,7 +3,11 @@ import {
   resolveOperatorPresentationFormKey,
   resolveOperatorSkillIcon,
 } from '../library/operatorFormPresentation';
-import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
+import type { OperatorPassiveUiSource } from '../../../core/projection/operatorPassiveUi';
+import type {
+  AbilityEntityDefinition,
+  OperatorDefinition,
+} from '../../../core/game-data/operatorDefinition';
 import { listOperatorSkillDefinitionBindings } from '../../../core/game-data/operatorSkillDefinitions';
 import type { ScenarioDocument } from '../../../core/project/schema';
 
@@ -18,8 +22,12 @@ export interface PublishedOperatorMetadata {
   readonly skillKeys: readonly string[];
   /** 发布时捕获的角色专属 Buff 名称键，避免旧日志跟随后续定义编辑漂移。 */
   readonly buffDisplayNameKeys?: Readonly<Record<string, string>>;
-  readonly abilityEntityNameKeys?: Readonly<Record<string, string>>;
-  readonly abilityEntityDamageBuffs?: Readonly<Record<string, string>>;
+  readonly passiveUi?: OperatorDefinition['passiveUi'];
+  readonly timelineInteractions?: OperatorDefinition['timelineInteractions'];
+  readonly entityDisplays?: ReadonlyMap<
+    string,
+    NonNullable<AbilityEntityDefinition['presentation']>
+  >;
   readonly skillIcons?: Readonly<Record<string, string>>;
   /** 单个技能自己的等级来源，用作缺少独立本地化标题时的显示回退。 */
   readonly skillLevelSources?: Readonly<Record<string, string>>;
@@ -60,16 +68,18 @@ export function capturePublishedOperatorMetadata(
         passiveKeys: (passiveSkills ?? []).map(skill => skill.key),
       })),
       skillKeys: skills.map(skill => skill.key),
-      abilityEntityDamageBuffs: Object.fromEntries(
-        Object.entries(definition.abilityEntityDefinitions ?? {}).flatMap(([id, entity]) =>
-          entity.presentation?.damageDisplayBuffId
-            ? [[id, entity.presentation.damageDisplayBuffId]]
-            : [],
+      passiveUi: definition.passiveUi && { ...definition.passiveUi },
+      timelineInteractions:
+        definition.timelineInteractions &&
+        Object.fromEntries(
+          Object.entries(definition.timelineInteractions).map(([key, rule]) => [
+            key,
+            { ...rule, entityIds: [...rule.entityIds] },
+          ]),
         ),
-      ),
-      abilityEntityNameKeys: Object.fromEntries(
+      entityDisplays: new Map(
         Object.entries(definition.abilityEntityDefinitions ?? {}).flatMap(([id, entity]) =>
-          entity.presentation?.nameKey ? [[id, entity.presentation.nameKey]] : [],
+          entity.presentation ? [[id, { ...entity.presentation }] as const] : [],
         ),
       ),
       buffDisplayNameKeys: Object.fromEntries(
@@ -91,4 +101,42 @@ export function capturePublishedOperatorMetadata(
     });
   }
   return result;
+}
+
+/** 同一次发布的实体名称、伤害归属和状态条必须使用相同的定义。 */
+export function projectOperatorStatusSources(
+  owners: ReadonlyMap<string, PublishedOperatorMetadata>,
+) {
+  const entityNames = new Map<string, string>();
+  const damageBuffs = new Map<string, string>();
+  const passives: OperatorPassiveUiSource[] = [];
+  for (const [operatorId, operator] of owners) {
+    if (operator.passiveUi) passives.push({ operatorId, definition: operator.passiveUi });
+    for (const { entityIds, icon, nameKey } of Object.values(operator.timelineInteractions ?? {})) {
+      const abilityEntityId = entityIds[0];
+      if (abilityEntityId)
+        passives.push({
+          operatorId,
+          groupedEntityIds: entityIds,
+          definition: {
+            kind: 'abilityEntityCount',
+            placement: 'operator',
+            abilityEntityId,
+            icon,
+            nameKey,
+          },
+        });
+    }
+    for (const [abilityEntityId, display] of operator.entityDisplays ?? []) {
+      if (display.nameKey) entityNames.set(abilityEntityId, display.nameKey);
+      if (display.damageDisplayBuffId)
+        damageBuffs.set(abilityEntityId, display.damageDisplayBuffId);
+      else
+        passives.push({
+          operatorId,
+          definition: { kind: 'abilityEntityCount', abilityEntityId, ...display },
+        });
+    }
+  }
+  return { entityNames, damageBuffs, passives };
 }

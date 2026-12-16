@@ -1,3 +1,4 @@
+import { layoutTimelineHits } from './timelineHitLayout';
 import { skillFixture } from '../../../test/skillFixture';
 import type { SkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
 import { describe, expect, it } from 'vitest';
@@ -9,7 +10,6 @@ import { prepareActionGraphIdentities } from '../../../../tools/game-data-compil
 import {
   projectCastGraphHitMarkers,
   projectTimelineHitMarkerLeftPx,
-  shouldDisplayTimelineHitMarker,
   type TimelineHitMarker,
 } from './timelineHitProjection';
 import type {
@@ -618,7 +618,7 @@ describe('projectCastGraphHitMarkers', () => {
   });
 });
 
-describe('shouldDisplayTimelineHitMarker', () => {
+describe('layoutTimelineHits.forCast', () => {
   const directMarker = {
     stepKey: 'direct-hit',
     hitId: 'cast:1:direct-hit',
@@ -632,14 +632,33 @@ describe('shouldDisplayTimelineHitMarker', () => {
     conditional: true,
   } as const;
 
-  it('uses unconditional definition markers only before the first simulation', () => {
-    expect(shouldDisplayTimelineHitMarker(directMarker, false, new Map())).toBe(true);
-    expect(shouldDisplayTimelineHitMarker(conditionalMarker, false, new Map())).toBe(false);
+  const cast = { id: 'cast:1', hitMarkers: [directMarker, conditionalMarker] };
+
+  it('模拟前只展示无条件的命中预览', () => {
+    const layout = layoutTimelineHits(new Map(), null, new Map(), new Map(), {}, () => '');
+    expect(layout.forCast(cast)).toEqual({ kind: 'preview', hits: [directMarker] });
   });
 
-  it('uses only actual DamageApplied hit identities after simulation', () => {
-    const actualFrames = new Map([[conditionalMarker.hitId, 24]]);
-    expect(shouldDisplayTimelineHitMarker(directMarker, true, actualFrames)).toBe(false);
-    expect(shouldDisplayTimelineHitMarker(conditionalMarker, true, actualFrames)).toBe(true);
+  it('模拟后只显示实际触发的命中，包括同一命中不同帧的多次执行', () => {
+    const hits = [24, 80].map(frame => ({
+      hitId: conditionalMarker.hitId,
+      stepKey: conditionalMarker.stepKey,
+      frame,
+      triggered: true,
+      stackIndex: 0,
+      linkBuffed: false,
+      hasOverride: false,
+      label: { damage: [], infliction: [] },
+    }));
+    const layout = layoutTimelineHits(
+      new Map([[cast.id, hits]]),
+      new Set([cast.id, 'empty']),
+      new Map(),
+      new Map(),
+      {},
+      () => '',
+    );
+    expect(layout.forCast(cast)).toEqual({ kind: 'published', hits });
+    expect(layout.forCast({ ...cast, id: 'empty' })).toEqual({ kind: 'published', hits: [] });
   });
 });

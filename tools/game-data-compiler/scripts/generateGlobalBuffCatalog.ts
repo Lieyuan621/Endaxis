@@ -1,9 +1,9 @@
+import { isMain } from './cli.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseGlobalBuffDumpSource } from '../src/source/globalBuffDumpSource.ts';
 import { parseGlobalBuffTemplateCatalogSource } from '../src/source/globalBuffTemplate.ts';
-import { writeAtomicBytes } from './downloadGameDataSources.ts';
+import { writeAtomicFile } from '../src/io.ts';
 import {
   localResource,
   parseJson,
@@ -108,7 +108,7 @@ export async function generateGlobalBuffCatalog(args: {
     if ((await fs.readFile(args.output, 'utf8')).replaceAll('\r\n', '\n') !== content)
       throw new Error(`${args.output}: generated GlobalBuff catalog is stale`);
   } else {
-    await writeAtomicBytes(args.output, new TextEncoder().encode(content));
+    await writeAtomicFile(args.output, content);
   }
   return {
     requestedCount: ids.length,
@@ -212,7 +212,7 @@ async function parseArguments(values: readonly string[]) {
   };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const result = await generateGlobalBuffCatalog(await parseArguments(process.argv.slice(2)));
   process.stdout.write(`GlobalBuff templates: ${result.templateCount}\n`);
 }

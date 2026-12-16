@@ -95,6 +95,30 @@ interface ActionHandler<S extends ResolvedCombatOperationStep = ResolvedCombatOp
   end?(step: S, context?: CombatOperationContext, data?: OperationStepData): void;
 }
 
+/**
+ * 只有执行到相应动作时才装配宿主依赖。快照、执行、结束共用同一实例。
+ * 延后的是执行器构造，不能把宿主注册或需要在施放时取值的逻辑挪到工厂内。
+ */
+export class DeferredCombatAction<
+  S extends ResolvedCombatOperationStep,
+> implements ActionHandler<S> {
+  #handler?: ActionHandler<S>;
+
+  constructor(private readonly create: () => ActionHandler<S>) {}
+
+  prepare(step: S, context: CombatOperationContext, data?: OperationStepData): void {
+    (this.#handler ??= this.create()).prepare?.(step, context, data);
+  }
+
+  execute(step: S, context?: CombatOperationContext, data?: OperationStepData): boolean {
+    return (this.#handler ??= this.create()).execute(step, context, data);
+  }
+
+  end(step: S, context?: CombatOperationContext, data?: OperationStepData): void {
+    (this.#handler ??= this.create()).end?.(step, context, data);
+  }
+}
+
 interface ConditionEvaluator<C extends CompiledCondition> {
   evaluate(condition: C, context?: CombatOperationContext): boolean;
 }

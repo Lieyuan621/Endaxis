@@ -1,14 +1,12 @@
+import { hasScheduledInputs } from '../../core/combat/runtime/scheduledMarkerInputs';
 import { firstInputAtOrAfter } from '../../core/combat/runtime/scheduledInputBoundary';
-import type {
-  CombatFrameInput,
-  CombatSkillInputPhase,
-} from '../../core/combat/runtime/combatFrameInput';
+import type { CombatFrameInput } from '../../core/combat/runtime/combatFrameInput';
 import {
   CombatInputRuntime,
   type ContinuationPlan,
   type SkillInputGroup,
 } from '../../core/combat/runtime/combatInputRuntime';
-import type { CombatSkillCastProgram } from '../../core/combat/runtime/combatRuntimeAssembly';
+import type { CombatSkillCastProgram } from '../../core/combat/runtime/combatRuntimeProgram';
 import {
   createCombatInputState,
   type CombatInputRuntimeState,
@@ -23,18 +21,32 @@ export interface ScheduledCombatFrameInput extends CombatFrameInput {
   readonly frame: number;
 }
 
+export interface CombatInputPlan {
+  readonly inputs: readonly ScheduledCombatFrameInput[];
+  readonly groups?: readonly SkillInputGroup[];
+  readonly customSkillPrograms?: readonly CombatSkillCastProgram[];
+  readonly continuationPlan?: ContinuationPlan;
+}
+
+// 普通输入和接续定义由排程器持有快照，已编译的只读技能程序按引用共享。
+function ownPlan({
+  inputs,
+  groups = [],
+  continuationPlan,
+  customSkillPrograms = [],
+}: CombatInputPlan) {
+  return {
+    ...structuredClone({ inputs, groups, continuationPlan }),
+    customSkillPrograms: [...customSkillPrograms],
+  };
+}
+
 const scheduleRestoration = Symbol('combat input schedule restoration');
 interface SavedSchedule {
-  readonly continuationPlan?: ContinuationPlan;
+  readonly plan: ReturnType<typeof ownPlan>;
   readonly forkSession: () => StandardPlayerDamageCombatSession;
-  readonly inputs: readonly ScheduledCombatFrameInput[];
-  readonly groups: readonly SkillInputGroup[];
-  readonly customSkillPrograms: readonly CombatSkillCastProgram[];
   readonly inputBoundary: number;
-  readonly skills: CombatInputRuntimeState | undefined;
-}
-interface ScheduleRestoration {
-  readonly [scheduleRestoration]: Pick<SavedSchedule, 'skills'>;
+  readonly skills?: CombatInputRuntimeState;
 }
 
 /**
@@ -42,53 +54,38 @@ interface ScheduleRestoration {
  * 延长观察直接继续当前分支；回退后重建驱动，禁止沿用旧候选游标。
  */
 export class CombatInputSchedule {
-  readonly #inputs: readonly ScheduledCombatFrameInput[];
+  readonly #plan: SavedSchedule['plan'];
   readonly #generation: number;
-  #expectedFrame: number;
-  #expectedInitialInputPending: boolean;
-  #nextIndex = 0;
-  readonly #groups: readonly SkillInputGroup[];
-  readonly #customSkillProgramsByCastId: ReadonlyMap<string, CombatSkillCastProgram>;
-  readonly #continuationPlan?: ContinuationPlan;
-  #skills: CombatInputRuntime | undefined;
-  #phase: CombatSkillInputPhase | undefined;
+  #inputBoundary: number;
+  #nextIndex: number;
+  readonly #customSkillProgramsByCastId = new Map<string, CombatSkillCastProgram>();
+  readonly #skills?: CombatInputRuntime;
 
   constructor(
     readonly session: StandardPlayerDamageCombatSession,
-    inputs: readonly ScheduledCombatFrameInput[],
-    groups: readonly SkillInputGroup[] = [],
-    customSkillPrograms: readonly CombatSkillCastProgram[] = [],
-    restoration?: ScheduleRestoration,
-    plan?: ContinuationPlan,
+    source:
+      | CombatInputPlan
+      | { readonly [scheduleRestoration]: Pick<SavedSchedule, 'plan' | 'skills'> } = { inputs: [] },
   ) {
-    const restored = restoration?.[scheduleRestoration];
-    if (restoration !== undefined && restored === undefined) {
-      throw new Error('input schedule restoration requires an owned checkpoint');
-    }
-    if (
-      (session.compiled.inputs?.length ?? 0) > 0 ||
-      (session.compiled.externalEvents?.length ?? 0) > 0 ||
-      (session.compiled.skillInputGroups?.length ?? 0) > 0 ||
-      session.compiled.continuationPlan !== undefined
-    ) {
+    if (hasScheduledInputs(session.compiled)) {
       throw new Error('candidate schedule requires a session without prearranged inputs');
     }
-    const boundary = session.runtime.frame + (session.runtime.initialInputPending ? 0 : 1);
-    validateFrames(inputs, restored ? Number.NEGATIVE_INFINITY : boundary);
-    const continuationPlan = plan && structuredClone(plan);
-    this.#continuationPlan = continuationPlan;
-    this.#inputs = structuredClone(inputs);
-    this.#groups = structuredClone(groups);
-    const scheduledSkills = new Map(
-      customSkillPrograms.length === 0
-        ? []
-        : this.#inputs.flatMap(input =>
-            (input.skills ?? []).flatMap(skill =>
-              skill.castId === undefined ? [] : [[skill.castId, skill] as const],
-            ),
-          ),
-    );
-    const programsByCastId = new Map<string, CombatSkillCastProgram>();
+    const boundary = session.runtime.nextInputFrame;
+    let restoredState: CombatInputRuntimeState | undefined;
+    if (scheduleRestoration in source) {
+      this.#plan = source[scheduleRestoration].plan;
+      restoredState = source[scheduleRestoration].skills;
+    } else {
+      validateFrames(source.inputs, boundary);
+      this.#plan = ownPlan(source);
+    }
+    const { inputs, groups, continuationPlan, customSkillPrograms } = this.#plan;
+    const scheduledSkills = new Map<string, CombatSkillInput>();
+    if (customSkillPrograms.length) {
+      for (const input of inputs)
+        for (const skill of input.skills ?? [])
+          if (skill.castId !== undefined) scheduledSkills.set(skill.castId, skill);
+    }
     for (const binding of customSkillPrograms) {
       const skill = scheduledSkills.get(binding.castId);
       if (skill === undefined) {
@@ -100,48 +97,24 @@ export class CombatInputSchedule {
       ) {
         throw new Error(`skill program '${binding.castId}' does not match its scheduled input`);
       }
-      if (programsByCastId.has(binding.castId)) {
+      if (this.#customSkillProgramsByCastId.has(binding.castId)) {
         throw new Error(`duplicate scheduled skill program '${binding.castId}'`);
       }
-      programsByCastId.set(binding.castId, binding);
+      this.#customSkillProgramsByCastId.set(binding.castId, binding);
     }
-    this.#customSkillProgramsByCastId = programsByCastId;
-    this.#nextIndex = firstInputAtOrAfter(this.#inputs, boundary);
+    this.#nextIndex = firstInputAtOrAfter(inputs, boundary);
     this.#generation = session.runtime.generation;
-    this.#expectedFrame = session.runtime.frame;
-    this.#expectedInitialInputPending = session.runtime.initialInputPending;
-    if (groups.length > 0 || continuationPlan !== undefined) {
-      const requirePhase = () => {
-        if (this.#phase === undefined)
-          throw new Error('skill schedule requires the current input phase');
-        return this.#phase;
-      };
+    this.#inputBoundary = boundary;
+    if (groups.length || continuationPlan || this.#customSkillProgramsByCastId.size) {
       this.#skills = new CombatInputRuntime({
+        currentFrame: session.runtime.frame,
         inputBoundary: boundary,
-        clock: {
-          get frame() {
-            return session.runtime.frame;
-          },
-        },
-        inputs: this.#inputs.flatMap(input =>
+        inputs: inputs.flatMap(input =>
           (input.skills ?? []).map(skill => ({ ...skill, frame: input.frame })),
         ),
-        execution: {
-          submit: (input, frame) => this.#submitSkill(requirePhase(), input, frame),
-          groupBlocked: input => requirePhase().groupBlocked(input),
-        },
-        skillInputGroups: {
-          groups: this.#groups,
-          canContinue: previous => requirePhase().canContinue(previous),
-        },
-        ...(continuationPlan && {
-          continuationPlan: {
-            ...continuationPlan,
-            resolve: (input, previous) =>
-              requirePhase().resolveContinuation(input, previous, continuationPlan),
-          },
-        }),
-        ...(restored?.skills === undefined ? {} : { restoredState: restored.skills }),
+        skillInputGroups: groups,
+        continuationPlan,
+        restoredState,
       });
     }
   }
@@ -150,47 +123,33 @@ export class CombatInputSchedule {
     this.#assertCurrent();
     return new CombatInputScheduleCheckpoint({
       forkSession: this.session.captureFork(),
-      continuationPlan: this.#continuationPlan,
-      inputBoundary: this.#expectedFrame + (this.#expectedInitialInputPending ? 0 : 1),
-      skills: this.#skills === undefined ? undefined : structuredClone(this.#skills.runtimeState),
-      inputs: this.#inputs,
-      groups: this.#groups,
-      customSkillPrograms: [...this.#customSkillProgramsByCastId.values()],
+      plan: this.#plan,
+      inputBoundary: this.#inputBoundary,
+      skills: this.#skills && structuredClone(this.#skills.runtimeState),
     });
   }
 
   #frameInput(input?: ScheduledCombatFrameInput): CombatFrameInput {
-    if (this.#skills === undefined && this.#customSkillProgramsByCastId.size === 0)
-      return input ?? {};
+    const schedule = this.#skills;
+    if (!schedule) return input ?? {};
+    const programs = this.#customSkillProgramsByCastId;
     return {
       ...input,
-      skills: phase => {
-        if (this.#skills === undefined) {
-          for (const skill of input?.skills ?? []) {
-            this.#submitSkill(phase, { ...skill, frame: input!.frame }, input!.frame);
-          }
-        } else {
-          this.#phase = phase;
-          try {
-            this.#skills.applyCurrentFrame();
-          } finally {
-            this.#phase = undefined;
-          }
-        }
-      },
+      skills: phase =>
+        schedule.applyCurrentFrame(
+          programs.size === 0
+            ? phase
+            : {
+                ...phase,
+                submit: (skill, frame) =>
+                  phase.submit(
+                    skill,
+                    frame,
+                    skill.castId === undefined ? undefined : programs.get(skill.castId),
+                  ),
+              },
+        ),
     };
-  }
-
-  #submitSkill(
-    phase: CombatSkillInputPhase,
-    input: ScheduledSkillInput,
-    actualFrame: number,
-  ): boolean {
-    if (input.castId !== undefined) {
-      const binding = this.#customSkillProgramsByCastId.get(input.castId);
-      if (binding !== undefined) return phase.submit(input, actualFrame, binding);
-    }
-    return phase.submit(input, actualFrame);
   }
 
   #assertCurrent(): void {
@@ -198,10 +157,7 @@ export class CombatInputSchedule {
     if (runtime.generation !== this.#generation) {
       throw new Error('candidate schedule belongs to a previous combat generation');
     }
-    if (
-      runtime.frame !== this.#expectedFrame ||
-      runtime.initialInputPending !== this.#expectedInitialInputPending
-    ) {
+    if (runtime.nextInputFrame !== this.#inputBoundary) {
       throw new Error('combat session advanced outside its candidate schedule');
     }
   }
@@ -212,38 +168,28 @@ export class CombatInputSchedule {
     if (!Number.isSafeInteger(endFrame) || endFrame < runtime.frame) {
       throw new RangeError('candidate end frame must be at or after the current frame');
     }
+    const { inputs } = this.#plan;
     const frameInput = (input?: ScheduledCombatFrameInput) => {
       const submitted = this.#frameInput(input);
-      return !replayPrefix
-        ? submitted
-        : {
-            ...submitted,
-            replayPrefix,
-          };
+      return replayPrefix ? { ...submitted, replayPrefix } : submitted;
     };
     if (runtime.initialInputPending) {
-      const input = this.#inputs[this.#nextIndex];
+      const input = inputs[this.#nextIndex];
       runtime.applyInitialInput(frameInput(input?.frame === runtime.frame ? input : undefined));
       if (input?.frame === runtime.frame) this.#nextIndex += 1;
     }
-    if (this.#skills !== undefined || replayPrefix) {
-      while (runtime.frame < endFrame) {
-        const input = this.#inputs[this.#nextIndex];
-        const due = input?.frame === runtime.frame + 1;
-        runtime.advanceInputFrame(frameInput(due ? input : undefined));
-        if (due) this.#nextIndex += 1;
+    while (runtime.frame < endFrame) {
+      const input = inputs[this.#nextIndex];
+      const due = input?.frame === runtime.frame + 1;
+      if (!due && !replayPrefix && !this.#skills?.hasPendingContinuation) {
+        // 无需提交输入的区间仍逐帧推进战斗、长按和预输入，不为每帧构建接续回调。
+        this.session.advanceToFrame(Math.min(endFrame, (input?.frame ?? Infinity) - 1));
+        continue;
       }
+      runtime.advanceInputFrame(frameInput(due ? input : undefined));
+      if (due) this.#nextIndex += 1;
     }
-    while (this.#nextIndex < this.#inputs.length) {
-      const input = this.#inputs[this.#nextIndex]!;
-      if (input.frame > endFrame) break;
-      this.session.advanceToFrame(input.frame - 1);
-      runtime.advanceInputFrame(this.#frameInput(input));
-      this.#nextIndex += 1;
-    }
-    this.session.advanceToFrame(endFrame);
-    this.#expectedFrame = runtime.frame;
-    this.#expectedInitialInputPending = runtime.initialInputPending;
+    this.#inputBoundary = runtime.nextInputFrame;
   }
 }
 
@@ -256,43 +202,32 @@ class CombatInputScheduleCheckpoint {
   }
 
   /** 保留已有排程，可在保存点之后追加输入。 */
-  fork(
-    additions: readonly ScheduledCombatFrameInput[] = [],
-    addedGroups: readonly SkillInputGroup[] = [],
-    addedCustomSkillPrograms: readonly CombatSkillCastProgram[] = [],
-  ): CombatInputSchedule {
-    return this.#resume(
-      'append',
-      additions,
-      addedGroups,
-      addedCustomSkillPrograms,
-      this.#saved.continuationPlan,
-    );
+  fork(additions?: Omit<CombatInputPlan, 'continuationPlan'>): CombatInputSchedule {
+    if (additions) return this.#resume('append', additions);
+    const { plan, skills, forkSession } = this.#saved;
+    return new CombatInputSchedule(forkSession(), {
+      [scheduleRestoration]: { plan, skills: structuredClone(skills) },
+    });
   }
 
   /** 只替换未提交的输入。已启动或已停止的连续组保留原定义和游标。 */
-  replaceFuture(
-    inputs: readonly ScheduledCombatFrameInput[],
-    groups: readonly SkillInputGroup[] = [],
-    customSkillPrograms: readonly CombatSkillCastProgram[] = [],
-    continuationPlan?: ContinuationPlan,
-  ): CombatInputSchedule {
-    return this.#resume('replace', inputs, groups, customSkillPrograms, continuationPlan);
+  replaceFuture(plan: CombatInputPlan): CombatInputSchedule {
+    return this.#resume('replace', plan);
   }
 
-  #resume(
-    mode: 'append' | 'replace',
-    additions: readonly ScheduledCombatFrameInput[],
-    addedGroups: readonly SkillInputGroup[],
-    addedPrograms: readonly CombatSkillCastProgram[],
-    continuationPlan?: ContinuationPlan,
-  ): CombatInputSchedule {
+  #resume(mode: 'append' | 'replace', plan: CombatInputPlan): CombatInputSchedule {
     const saved = this.#saved;
-    validateFrames(additions, saved.inputBoundary);
+    validateFrames(plan.inputs, saved.inputBoundary);
+    const {
+      inputs: additions,
+      groups: addedGroups,
+      customSkillPrograms: addedPrograms,
+      continuationPlan,
+    } = ownPlan(plan);
     const retained =
       mode === 'append'
-        ? saved.inputs
-        : saved.inputs.slice(0, firstInputAtOrAfter(saved.inputs, saved.inputBoundary));
+        ? saved.plan.inputs
+        : saved.plan.inputs.slice(0, firstInputAtOrAfter(saved.plan.inputs, saved.inputBoundary));
     const retainedIds = new Set<string>();
     for (const input of retained)
       for (const skill of input.skills ?? [])
@@ -300,7 +235,7 @@ class CombatInputScheduleCheckpoint {
 
     const groups: SkillInputGroup[] = [];
     const cursors: CombatInputRuntimeState['groups'] = [];
-    saved.groups.forEach((group, i) => {
+    saved.plan.groups.forEach((group, i) => {
       const cursor = saved.skills!.groups[i]!;
       if (
         mode === 'replace' &&
@@ -331,7 +266,9 @@ class CombatInputScheduleCheckpoint {
 
     const inputs =
       mode === 'append' ? appendInputs(retained, additions) : [...retained, ...additions];
-    const programs = saved.customSkillPrograms.filter(binding => retainedIds.has(binding.castId));
+    const programs = saved.plan.customSkillPrograms.filter(binding =>
+      retainedIds.has(binding.castId),
+    );
     const addedState = createCombatInputState(addedGroups);
     const skills = {
       continuation:
@@ -340,14 +277,15 @@ class CombatInputScheduleCheckpoint {
           : addedState.continuation,
       groups: [...structuredClone(cursors), ...addedState.groups],
     };
-    return new CombatInputSchedule(
-      saved.forkSession(),
+    const next = {
       inputs,
-      [...groups, ...addedGroups],
-      [...programs, ...addedPrograms],
-      { [scheduleRestoration]: { skills } },
-      continuationPlan,
-    );
+      groups: [...groups, ...addedGroups],
+      customSkillPrograms: [...programs, ...addedPrograms],
+      continuationPlan: mode === 'append' ? saved.plan.continuationPlan : continuationPlan,
+    };
+    return new CombatInputSchedule(saved.forkSession(), {
+      [scheduleRestoration]: { plan: next, skills },
+    });
   }
 }
 
@@ -362,6 +300,10 @@ function validateFrames(inputs: readonly ScheduledCombatFrameInput[], boundary: 
       );
     previous = frame;
   }
+}
+
+function appendList<T>(existing?: readonly T[], addition?: readonly T[]) {
+  return existing && addition ? [...existing, ...addition] : (existing ?? addition);
 }
 
 function appendInputs(
@@ -382,15 +324,29 @@ function appendInputs(
     frames.set(input.frame, {
       ...existing,
       ...input,
-      ...(input.controlledOperatorId === undefined && existing?.controlledOperatorId !== undefined
-        ? { controlledOperatorId: existing.controlledOperatorId }
-        : {}),
-      skills: [
-        ...(existing?.skills ?? []),
-        ...(input.skills ?? []).map(skill => ({ ...skill, declarationOrder: order++ })),
-      ],
-      consumableUses: [...(existing?.consumableUses ?? []), ...(input.consumableUses ?? [])],
-      externalEvents: [...(existing?.externalEvents ?? []), ...(input.externalEvents ?? [])],
+      controlledOperatorId:
+        input.controlledOperatorId === undefined
+          ? existing?.controlledOperatorId
+          : input.controlledOperatorId,
+      skills: appendList(
+        existing?.skills,
+        input.skills?.map(skill => ({ ...skill, declarationOrder: order++ })),
+      ),
+      consumableUses: appendList(existing?.consumableUses, input.consumableUses),
+      externalEvents: appendList(existing?.externalEvents, input.externalEvents),
+      dodges: appendList(existing?.dodges, input.dodges),
+      attackButtonChanges: appendList(existing?.attackButtonChanges, input.attackButtonChanges),
+      consumedAttackPresses: appendList(
+        existing?.consumedAttackPresses,
+        input.consumedAttackPresses,
+      ),
+      // 长按阈值以采样时刻计算；同一采样时刻仍按追加顺序执行。
+      skillButtonEvents:
+        existing?.skillButtonEvents && input.skillButtonEvents
+          ? [...existing.skillButtonEvents, ...input.skillButtonEvents].sort(
+              (a, b) => a.timeUs - b.timeUs,
+            )
+          : (existing?.skillButtonEvents ?? input.skillButtonEvents),
     });
   }
   return [...frames.values()].sort((left, right) => left.frame - right.frame);

@@ -2,7 +2,7 @@ import type { OperationStepData } from '../state/actionState';
 import { requireOperationState } from '../actions/operationStepData';
 import type { OperationFor } from '../../compiler/combatProgram';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type { GameplayTag } from './gameplayTags';
 
 interface EntityTagTarget {
@@ -13,7 +13,7 @@ interface EntityTagTarget {
 /** AddTagAction 的句柄由动作持有；多个动作和 Buff 的同名标签分别计数。 */
 export class EntityTagOperationExecutor {
   constructor(
-    readonly queryTargets: CombatOperationExecutor['queryTargets'],
+    readonly queryTargets: QueryCombatTargets | undefined,
     readonly resolveTarget: (target: RuntimeTargetRef) => EntityTagTarget | undefined,
   ) {}
 

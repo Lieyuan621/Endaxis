@@ -29,11 +29,10 @@ export function frameToCondensedTimelinePx(
   pxPerFrame: number,
   prepExpanded = true,
 ): number {
-  if (prepExpanded || prepFrames <= 0) return (frame + prepFrames) * pxPerFrame;
-  if (frame <= 0) {
+  if (!prepExpanded && prepFrames > 0 && frame < 0) {
     return ((frame + prepFrames) / prepFrames) * COLLAPSED_PREP_WIDTH_PX;
   }
-  return COLLAPSED_PREP_WIDTH_PX + frame * pxPerFrame;
+  return frameToTimelinePx(frame, prepFrames, pxPerFrame, prepExpanded);
 }
 
 export function timelinePxToExactFrame(
@@ -45,6 +44,18 @@ export function timelinePxToExactFrame(
   if (!(pxPerFrame > 0)) throw new RangeError('pxPerFrame must be positive');
   if (prepExpanded || prepFrames <= 0) return px / pxPerFrame - prepFrames;
   return (px - COLLAPSED_PREP_WIDTH_PX) / pxPerFrame;
+}
+
+/** 移动端的纵轴和监控曲线一样压缩准备区，触摸位置需要按同一比例还原。 */
+export function condensedTimelinePxToExactFrame(
+  px: number,
+  prepFrames: number,
+  pxPerFrame: number,
+  prepExpanded = true,
+) {
+  if (!prepExpanded && prepFrames > 0 && px < COLLAPSED_PREP_WIDTH_PX)
+    return (px / COLLAPSED_PREP_WIDTH_PX - 1) * prepFrames;
+  return timelinePxToExactFrame(px, prepFrames, pxPerFrame, prepExpanded);
 }
 
 export function timelinePxToFrame(
@@ -64,6 +75,21 @@ export function timelineTotalWidth(
 ): number {
   return frameToTimelinePx(durationFrames, prepFrames, pxPerFrame, prepExpanded);
 }
+
+/**
+ * 一次缩放或准备区变更对应一把时间尺。编辑层裁掉折叠区，监控曲线保留压缩的准备期趋势。
+ * 将正反换算绑定到同一份参数，避免滚动或切换方案时图层继续用旧比例命中。
+ */
+export function createTimelineAxis(prepFrames: number, pxPerFrame: number, prepExpanded: boolean) {
+  return {
+    prepFrames,
+    x: (frame: number) => frameToTimelinePx(frame, prepFrames, pxPerFrame, prepExpanded),
+    monitorX: (frame: number) =>
+      frameToCondensedTimelinePx(frame, prepFrames, pxPerFrame, prepExpanded),
+    frame: (x: number) => timelinePxToFrame(x, prepFrames, pxPerFrame, prepExpanded),
+  };
+}
+export type TimelineAxis = ReturnType<typeof createTimelineAxis>;
 
 export interface TimelineCursorGuidePosition {
   /** 辅助线在时间轴内容区内的真实像素位置。 */

@@ -12,10 +12,6 @@ import { parseProjectDocument, serializeProjectDocument } from '../project/seria
 import type { OperatorDefinition } from './operatorDefinition';
 import { validateComboSkillConditions } from './validateComboSkillConditions';
 import { validateOperatorDefinition } from './validateOperatorDefinition';
-import { validateActionGraphReferenceDefinition } from './validation/actionPrograms';
-
-const validateGraphComboConditions = (value: unknown, path?: string) =>
-  validateComboSkillConditions(value, path, validateActionGraphReferenceDefinition);
 
 const entry: ComboSkillConditionDefinition = {
   key: 'condition',
@@ -50,7 +46,7 @@ describe('正式原生连携条件结构与绑定', () => {
       value => ({ value }),
     ),
   )('缺省/空列表/禁用板/空板均可表示：%j', ({ value }) => {
-    expect(validateGraphComboConditions(value)).toEqual([]);
+    expect(validateComboSkillConditions(value)).toEqual([]);
   });
   it.each(
     [
@@ -71,7 +67,7 @@ describe('正式原生连携条件结构与绑定', () => {
       [{ ...entry, sequence: { $sequence: '' } }],
     ].map(value => ({ value })),
   )('损坏或尚未支持的字段给出可定位路径：%j', ({ value }) => {
-    const issues = validateGraphComboConditions(value, '$.operator.comboSkillConditions');
+    const issues = validateComboSkillConditions(value, '$.operator.comboSkillConditions');
     expect(issues.length).toBeGreaterThan(0);
     expect(issues.every(issue => issue.path.startsWith('$.operator.comboSkillConditions'))).toBe(
       true,

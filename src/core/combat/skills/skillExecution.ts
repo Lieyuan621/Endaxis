@@ -3,39 +3,36 @@
  * 扣费先于时间轴，结束检查后于时间轴；同步动作可能改变当前状态，不能提前缓存判定结果。
  */
 import { COMBAT_FRAMES_PER_SECOND } from '../time/combatClock';
-import type { SkillExecutionState } from '../state/abilityState';
+import type { SkillCastPreparation, SkillExecutionState } from '../state/abilityState';
 
 /** 初始化前黑板和时间轴已按原顺序重置；分配编号仍在原来的时点调用。 */
 export function beginSkillCast(
   state: SkillExecutionState,
   frame: number,
   allocateCastId: () => number,
-): void {
+): SkillCastPreparation | undefined {
+  const { prepared } = state;
   state.passedFrames = 0;
   state.hasOutputDamageBattle = false;
-  state.inputTargets = state.preparedInputTargets;
-  state.preparedInputTargets = undefined;
+  state.inputTargets = prepared?.inputTargets;
   state.castStartFrame = frame;
-  state.appliedCost = state.preparedSkipApplyCost;
-  state.attemptedCost = state.preparedSkipApplyCost;
-  state.forceTimelinePayment = state.preparedForceTimelinePayment;
+  state.appliedCost = prepared?.skipApplyCost ?? false;
+  state.attemptedCost = state.appliedCost;
+  state.forceTimelinePayment = prepared?.forceTimelinePayment ?? false;
   state.preparationCast = frame < 0;
   state.reachedOperableBoundaryFrame = undefined;
   state.executedExclusiveCallback = false;
   state.operableBoundaryCandidateFrame = undefined;
   state.operableBoundaryCandidateSkillIds.length = 0;
-  state.inheritedSkillCastInfo = state.preparedSkillCastInfo;
-  state.nonReturnedSpCost = state.preparedSkillCastInfo?.nonReturnedSpCost ?? 0;
-  state.skillCastId =
-    state.preparedSkillCastId === 0 ? allocateCastId() : state.preparedSkillCastId;
-  state.preparedSkillCastId = 0;
-  state.preparedSkillCastInfo = undefined;
-  state.preparedSkipApplyCost = false;
-  state.preparedForceTimelinePayment = false;
+  state.inheritedSkillCastInfo = prepared?.inheritedSkillCastInfo;
+  state.nonReturnedSpCost = state.inheritedSkillCastInfo?.nonReturnedSpCost ?? 0;
+  state.skillCastId = prepared?.skillCastId ?? allocateCastId();
+  state.prepared = undefined;
   if (!Number.isSafeInteger(state.skillCastId) || state.skillCastId <= 0) {
     throw new RangeError('allocated skill cast id must be a positive safe integer');
   }
   state.state = 'casting';
+  return prepared;
 }
 
 export interface SkillTickHost {

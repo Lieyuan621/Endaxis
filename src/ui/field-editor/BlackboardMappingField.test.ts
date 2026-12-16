@@ -223,3 +223,50 @@ it('unsets optional mappings distinctly from an empty record and can cancel', as
     f.stop();
   }
 });
+
+it('取消并重开后，旧提案的拒绝结果不会标记新的黑板映射草稿', async () => {
+  const changes: unknown[] = [];
+  const mapping = await mount(BlackboardMappingField, props({ old: 1 }, changes));
+  try {
+    mapping.state.begin();
+    mapping.state.changeValue(0, 2);
+    const submitted = mapping.state.apply();
+    mapping.state.discard();
+    mapping.state.begin();
+    mapping.state.changeValue(0, 3);
+    await submitted;
+    expect(changes).toEqual([{ old: 2 }]);
+    expect(mapping.state.editing.value).toBe(true);
+    expect(mapping.state.error.value).toBe('');
+    expect(mapping.state.rows.value).toEqual([{ originalKey: 'old', key: 'old', value: 3 }]);
+  } finally {
+    mapping.stop();
+  }
+});
+
+it('黑板映射只接受未被新编辑替代的延后确认', async () => {
+  const changes: unknown[] = [];
+  let discards = 0;
+  const panel = await mount(BlackboardMappingField, {
+    ...props({ old: 1 }, changes),
+    onDiscard: () => discards++,
+  });
+  try {
+    panel.state.begin();
+    panel.state.changeValue(0, 2);
+    await panel.state.apply();
+    await panel.update({ value: { old: 2 } });
+    expect(panel.state.editing.value).toBe(false);
+    panel.state.begin();
+    panel.state.changeValue(0, 3);
+    await panel.state.apply();
+    panel.state.changeValue(0, 4);
+    expect(discards).toBe(1);
+    await panel.update({ value: { old: 3 } });
+    expect(panel.state.conflict.value).toBe(true);
+    expect(panel.state.rows.value).toEqual([{ originalKey: 'old', key: 'old', value: 4 }]);
+    expect(changes).toEqual([{ old: 2 }, { old: 3 }]);
+  } finally {
+    panel.stop();
+  }
+});

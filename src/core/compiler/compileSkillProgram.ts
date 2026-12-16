@@ -2,10 +2,8 @@ import type { CompiledInputs } from './compiledGraphData';
 /** 技能元数据的唯一编译规则；动作入口由程序编译器绑定。 */
 import type { SkillDefinition, SkillType } from '../game-data/operatorDefinition';
 import type { CompiledSkillProgram } from './combatProgram';
-import type { CompiledGraphEntry } from './combatProgram';
-import type { ActionGraphReference } from '../../../packages/game-data-contract/src/actionGraph';
-import { createProgramDefinitionCompiler } from './compileProgramDefinitions';
-import { resolveLevelValue } from './compileActionValues';
+import { compileTimelineActions, type CompileEntry } from './compileProgramEntries';
+import { resolveLevelValue, resolveBlackboardValues } from './compileActionValues';
 
 export interface CompileSkillProgramInput {
   readonly operatorId: string;
@@ -25,134 +23,117 @@ export function compileSkillCosts(skill: Pick<SkillDefinition, 'costs'>, skillLe
 
 export function compileSkillProgram(
   input: CompileSkillProgramInput,
-  compileEntry: (entry: ActionGraphReference, path: string) => CompiledGraphEntry,
+  compileEntry: CompileEntry,
   compileInputs: <T>(value: T) => CompiledInputs<T>,
 ): CompiledSkillProgram {
-  const definitions = createProgramDefinitionCompiler(input.skillLevel, compileEntry);
-  if (!Number.isInteger(input.skillLevel) || input.skillLevel <= 0) {
+  const { skill, skillLevel } = input;
+  const { switchToBuffCast } = skill;
+  if (!Number.isInteger(skillLevel) || skillLevel <= 0) {
     throw new RangeError('skillLevel must be a positive integer');
   }
-  if (!Number.isInteger(input.skill.timelineBlockFrames) || input.skill.timelineBlockFrames < 0) {
-    throw new RangeError(
-      `skill '${input.skill.key}' must use non-negative integer timelineBlockFrames`,
-    );
+  if (!Number.isInteger(skill.timelineBlockFrames) || skill.timelineBlockFrames < 0) {
+    throw new RangeError(`skill '${skill.key}' must use non-negative integer timelineBlockFrames`);
   }
   if (
-    input.skill.naturalDurationFrames !== undefined &&
-    (!Number.isInteger(input.skill.naturalDurationFrames) || input.skill.naturalDurationFrames <= 0)
+    skill.naturalDurationFrames !== undefined &&
+    (!Number.isInteger(skill.naturalDurationFrames) || skill.naturalDurationFrames <= 0)
   ) {
-    throw new RangeError(
-      `skill '${input.skill.key}' must use positive integer naturalDurationFrames`,
-    );
+    throw new RangeError(`skill '${skill.key}' must use positive integer naturalDurationFrames`);
   }
-  if (input.skill.eventHandlers?.length) {
-    throw new Error(
-      `skill '${input.skill.key}' uses legacy eventHandlers without a listener interval`,
-    );
+  if (skill.eventHandlers?.length) {
+    throw new Error(`skill '${skill.key}' uses legacy eventHandlers without a listener interval`);
   }
-  const costs = compileSkillCosts(input.skill, input.skillLevel);
-  const initialBlackboard = definitions.blackboard(input.skill.blackboard, 'blackboard');
+  const costs = compileSkillCosts(skill, skillLevel);
+  const initialBlackboard = resolveBlackboardValues(skill.blackboard, skillLevel, 'blackboard');
   if (
-    input.skill.smartTarget !== undefined &&
-    input.skill.smartTarget !== 'enemy' &&
-    input.skill.smartTarget !== 'input' &&
-    input.skill.smartTarget !== 'trigger'
+    skill.smartTarget !== undefined &&
+    skill.smartTarget !== 'enemy' &&
+    skill.smartTarget !== 'input' &&
+    skill.smartTarget !== 'trigger'
   )
-    throw new Error(`skill '${input.skill.key}' has unsupported smartTarget`);
+    throw new Error(`skill '${skill.key}' has unsupported smartTarget`);
   const cooldownFrames =
-    input.skill.cooldownFrames === undefined
+    skill.cooldownFrames === undefined
       ? undefined
-      : resolveLevelValue(input.skill.cooldownFrames, input.skillLevel, 'cooldownFrames');
+      : resolveLevelValue(skill.cooldownFrames, skillLevel, 'cooldownFrames');
   if (costs.length > 1) {
-    throw new Error(
-      `skill '${input.skill.key}' has multiple costs, but native CastData has one cost`,
-    );
+    throw new Error(`skill '${skill.key}' has multiple costs, but native CastData has one cost`);
   }
   if (
-    input.skill.switchToBuffCast !== undefined &&
-    input.skill.switchToBuffCast.asSkillCast !== true &&
+    switchToBuffCast !== undefined &&
+    switchToBuffCast.asSkillCast !== true &&
     (costs.some(cost => cost.value !== 0) || cooldownFrames !== undefined)
   ) {
     throw new Error(
-      `skill '${input.skill.key}' uses the strict zero-cost SwitchToAddBuff runtime subset`,
+      `skill '${skill.key}' uses the strict zero-cost SwitchToAddBuff runtime subset`,
     );
   }
   if (costs.some(cost => cost.value < 0)) {
-    throw new RangeError(`skill '${input.skill.key}' cost must not be negative`);
+    throw new RangeError(`skill '${skill.key}' cost must not be negative`);
   }
-  if (costs.length > 0 && input.skill.costFrame === undefined) {
-    throw new Error(`skill '${input.skill.key}' has costs but no recovered costFrame`);
+  if (costs.length > 0 && skill.costFrame === undefined) {
+    throw new Error(`skill '${skill.key}' has costs but no recovered costFrame`);
   }
   if (
-    input.skill.costFrame !== undefined &&
-    (!Number.isInteger(input.skill.costFrame) || input.skill.costFrame < 0)
+    skill.costFrame !== undefined &&
+    (!Number.isInteger(skill.costFrame) || skill.costFrame < 0)
   ) {
-    throw new RangeError(`skill '${input.skill.key}' must use a non-negative integer costFrame`);
+    throw new RangeError(`skill '${skill.key}' must use a non-negative integer costFrame`);
   }
   if (cooldownFrames !== undefined && (!Number.isInteger(cooldownFrames) || cooldownFrames <= 0)) {
-    throw new RangeError(`skill '${input.skill.key}' must use positive integer cooldownFrames`);
+    throw new RangeError(`skill '${skill.key}' must use positive integer cooldownFrames`);
   }
-  const program: CompiledSkillProgram = {
+  function compileBuffCast({
+    currentSkillTypes,
+    requiresCurrentSkillNotInterruptible,
+    condition,
+    asSkillCast,
+    sequence,
+  }: NonNullable<SkillDefinition['switchToBuffCast']>) {
+    return {
+      ...(currentSkillTypes === undefined ? {} : { currentSkillTypes }),
+      ...(requiresCurrentSkillNotInterruptible === undefined
+        ? {}
+        : { requiresCurrentSkillNotInterruptible }),
+      ...(condition === undefined ? {} : { condition: compileInputs(condition) }),
+      asSkillCast: asSkillCast === true,
+      sequence: compileEntry(sequence, 'switchToBuffCast.sequence'),
+    };
+  }
+  return {
     operatorId: input.operatorId,
     skillGroupKey: input.skillGroupKey,
-    skillId: input.skill.key,
+    skillId: skill.key,
     skillType: input.skillType,
-    ...(input.skill.nativeSkillType === undefined
+    nativeSkillType: skill.nativeSkillType,
+    ...(skill.skillTags === undefined ? {} : { skillTags: skill.skillTags }),
+    ...(skill.normalSkillSubType === undefined
       ? {}
-      : { nativeSkillType: input.skill.nativeSkillType }),
-    ...(input.skill.skillTags === undefined ? {} : { skillTags: input.skill.skillTags }),
-    ...(input.skill.normalSkillSubType === undefined
-      ? {}
-      : { normalSkillSubType: input.skill.normalSkillSubType }),
-    skillLevel: input.skillLevel,
-    ...(input.skill.skillType === 'dodge' ? {} : { element: input.skill.element ?? 'physical' }),
+      : { normalSkillSubType: skill.normalSkillSubType }),
+    skillLevel,
+    ...(skill.skillType === 'dodge' ? {} : { element: skill.element ?? 'physical' }),
     initialBlackboard,
-    ...(input.skill.defaultTarget === undefined
+    ...(skill.defaultTarget === undefined ? {} : { defaultTarget: skill.defaultTarget }),
+    ...(skill.smartTarget === undefined ? {} : { smartTarget: skill.smartTarget }),
+    timelineBlockFrames: skill.timelineBlockFrames,
+    ...(skill.timelineBlockFollowUpSkillId === undefined
       ? {}
-      : { defaultTarget: input.skill.defaultTarget }),
-    ...(input.skill.smartTarget === undefined ? {} : { smartTarget: input.skill.smartTarget }),
-    timelineBlockFrames: input.skill.timelineBlockFrames,
-    ...(input.skill.timelineBlockFollowUpSkillId === undefined
-      ? {}
-      : { timelineBlockFollowUpSkillId: input.skill.timelineBlockFollowUpSkillId }),
-    ...(input.skill.naturalDurationFrames === undefined
-      ? {}
-      : { naturalDurationFrames: input.skill.naturalDurationFrames }),
-    ...(input.skill.exclusiveFrame === undefined
-      ? {}
-      : { exclusiveFrame: input.skill.exclusiveFrame }),
-    ...(input.skill.offsetRecordFrame === undefined
-      ? {}
-      : { offsetRecordFrame: input.skill.offsetRecordFrame }),
-    ...(input.skill.dontInterruptCombo ? { dontInterruptCombo: true } : {}),
-    ...(input.skill.switchToCenterBeforeCast ? { switchToCenterBeforeCast: true } : {}),
+      : { timelineBlockFollowUpSkillId: skill.timelineBlockFollowUpSkillId }),
+    naturalDurationFrames: skill.naturalDurationFrames,
+    exclusiveFrame: skill.exclusiveFrame,
+    offsetRecordFrame: skill.offsetRecordFrame,
+    ...(skill.dontInterruptCombo ? { dontInterruptCombo: true } : {}),
+    ...(skill.switchToCenterBeforeCast ? { switchToCenterBeforeCast: true } : {}),
     ...(cooldownFrames === undefined ? {} : { cooldownFrames }),
-    ...(input.skill.costFrame === undefined ? {} : { costFrame: input.skill.costFrame }),
+    ...(skill.costFrame === undefined ? {} : { costFrame: skill.costFrame }),
     costs,
-    ...(input.skill.switchToBuffCast === undefined
+    ...(switchToBuffCast === undefined
       ? {}
-      : {
-          switchToBuffCast: {
-            ...(input.skill.switchToBuffCast.currentSkillTypes === undefined
-              ? {}
-              : { currentSkillTypes: input.skill.switchToBuffCast.currentSkillTypes }),
-            ...(input.skill.switchToBuffCast.requiresCurrentSkillNotInterruptible === undefined
-              ? {}
-              : {
-                  requiresCurrentSkillNotInterruptible:
-                    input.skill.switchToBuffCast.requiresCurrentSkillNotInterruptible,
-                }),
-            ...(input.skill.switchToBuffCast.condition === undefined
-              ? {}
-              : { condition: compileInputs(input.skill.switchToBuffCast.condition) }),
-            asSkillCast: input.skill.switchToBuffCast.asSkillCast === true,
-            sequence: compileEntry(
-              input.skill.switchToBuffCast.sequence,
-              'switchToBuffCast.sequence',
-            ),
-          },
-        }),
-    timelineActions: definitions.timeline(input.skill.scheduledSequences, 'scheduledSequences'),
+      : { switchToBuffCast: compileBuffCast(switchToBuffCast) }),
+    timelineActions: compileTimelineActions(
+      skill.scheduledSequences,
+      'scheduledSequences',
+      compileEntry,
+    ),
   };
-  return program;
 }

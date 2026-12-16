@@ -39,6 +39,16 @@ export type ProjectedTargetGroup =
   | 'empty'
   | 'spatialPoint';
 
+export function isUnfilteredTargetGroup(write: TargetGroupActionSource): boolean {
+  return (
+    write.validatorTypes.length === 0 &&
+    write.postProcessorTypes.length === 0 &&
+    write.priorityFilters.length === 0 &&
+    write.shuffleTargets.length === 0 &&
+    write.distanceValidators.length === 0
+  );
+}
+
 /** 我方能力实体的无筛选友方命中盒，在全范围模型中取队伍成员。 */
 export function isPartyHitBoxTargetGroup(
   write: TargetGroupActionSource,
@@ -57,11 +67,7 @@ export function isPartyHitBoxTargetGroup(
     write.centerContextKey === '' &&
     write.selectorOwner === 'ActionOwner' &&
     write.selectorOwnerContextKey === '' &&
-    write.validatorTypes.length === 0 &&
-    write.postProcessorTypes.length === 0 &&
-    write.priorityFilters.length === 0 &&
-    write.shuffleTargets.length === 0 &&
-    write.distanceValidators.length === 0
+    isUnfilteredTargetGroup(write)
   );
 }
 
@@ -581,7 +587,7 @@ export function scalarOperand(source: ScalarSource): CompiledBuffNumberSource {
 }
 
 export function actionValueOperand(
-  source: ScalarSource,
+  source: Pick<ScalarSource, 'value' | 'blackboardKey'>,
   fallback?: number,
 ):
   | { readonly kind: 'constant'; readonly value: number }

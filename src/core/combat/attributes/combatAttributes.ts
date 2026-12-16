@@ -3,6 +3,10 @@ import type {
   AttributeModifierSlot,
   AttributeModifierValues,
 } from '../../../../packages/game-data-contract/src/modifiers.ts';
+import type {
+  CombatBuffDefinitionAttributeSelector,
+  CombatBuffDefinitionAttributeStage,
+} from '../../../../packages/game-data-contract/src/buffs';
 import type { CombatAttributeState } from '../state/foundationState';
 import {
   ATTRIBUTE_MODIFIER_SOURCES,
@@ -32,6 +36,13 @@ export {
  * 调用方必须按已确认的原生槽位注册修正，并显式管理启停，不能预先合并而丢失来源身份。
  */
 export { createCombatAttributeModifier } from './combatAttributeExecution';
+export interface SourceAttributeRequest {
+  readonly attribute: CombatBuffDefinitionAttributeSelector;
+  readonly stage: CombatBuffDefinitionAttributeStage;
+}
+
+export type ReadSourceAttribute = (sourceId: string, request: SourceAttributeRequest) => number;
+
 /** 八个槽位的单位值，聚合和来源明细共用。 */
 export const ATTRIBUTE_MODIFIER_IDENTITY: AttributeModifierValues = Object.freeze({
   addition: 0,

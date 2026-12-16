@@ -28,16 +28,19 @@ import type {
   ActionGraphStep,
 } from '../../../../packages/game-data-contract/src/actionGraph';
 
-/** 一个可渲染的命中点。 */
-export interface TimelineHitMarker {
+/** 同一轨道上的同一技能定义共享预览，每次释放单独分配命中身份。 */
+export interface TimelineHitPreview {
   readonly stepKey: string;
-  readonly hitId: string;
   /** 产生该候选命中的基础或运行时替换技能形态。 */
   readonly skillKey?: string;
   /** 相对技能块左边缘的帧偏移。 */
   readonly frameOffset: number;
   /** 在条件分支里，跑不跑取决于当时的条件。 */
   readonly conditional: boolean;
+}
+
+export interface TimelineHitMarker extends TimelineHitPreview {
+  readonly hitId: string;
 }
 
 /** 页面算好像素位置后交给组件画出来的命中点。 */
@@ -56,19 +59,6 @@ export interface TimelineHitMarkerView {
   readonly linkBuffed?: boolean;
   /** 聚合命中中至少有一笔伤害带有用户设置。 */
   readonly hasOverride?: boolean;
-}
-
-/**
- * 尚无模拟结果时只展示定义中无条件的命中预览；一旦有模拟快照，命中事实必须来自
- * `DamageApplied(castId, hitId)`。这样时间轴跳转或提前结束后不可达的根调度命中不会
- * 再退回原生定义帧，伪装成一次延迟命中。
- */
-export function shouldDisplayTimelineHitMarker(
-  marker: TimelineHitMarker,
-  hasSimulationRun: boolean,
-  actualFrames: ReadonlyMap<string, number>,
-): boolean {
-  return hasSimulationRun ? actualFrames.has(marker.hitId) : !marker.conditional;
 }
 
 /**
@@ -139,8 +129,18 @@ export function projectCastGraphHitMarkers(
   cast: SkillCastDocument,
   definition: SkillDefinition,
   operator: OperatorDefinition,
+  previews?: Map<SkillDefinition, readonly TimelineHitPreview[]>,
 ): readonly TimelineHitMarker[] {
-  const markers: TimelineHitMarker[] = [];
+  let preview = previews?.get(definition);
+  if (!preview) {
+    preview = projectSkillHitPreview(definition, operator);
+    previews?.set(definition, preview);
+  }
+  return preview.map(marker => ({ ...marker, hitId: deriveHitId(cast.id, marker.stepKey) }));
+}
+
+function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorDefinition) {
+  const markers: TimelineHitPreview[] = [];
   let resource: ActionGraphResourceDefinition | undefined = definition.actionGraph;
   let graph: ActionGraphDefinition = definition.actionGraph.main;
   const activeNodes = new Map<ActionGraphDefinition, Set<string>>();
@@ -252,7 +252,6 @@ export function projectCastGraphHitMarkers(
         const stepKey = step.key ?? deriveAnonymousDamageStepKey(nodeCallSite, identity);
         markers.push({
           stepKey,
-          hitId: deriveHitId(cast.id, stepKey),
           frameOffset,
           conditional,
         });

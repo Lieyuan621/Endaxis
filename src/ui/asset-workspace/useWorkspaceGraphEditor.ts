@@ -35,7 +35,7 @@ export function useWorkspaceGraphEditor(host: WorkspaceGraphHost) {
       label: host.label,
       view: host.view,
       owner: () => host.owner()!,
-      readonly: () => !host.editable(),
+      editable: () => host.editable() && !host.busy(),
       presentation: () => presentation.value,
       identity: host.identity,
       change: (change, layout) => {
@@ -47,7 +47,7 @@ export function useWorkspaceGraphEditor(host: WorkspaceGraphHost) {
   const skill = reactive(
     useSkillGraphEditor({
       view: host.view,
-      definition: () => host.skill()!,
+      owner: () => host.skill()!,
       editable: host.editable,
       busy: host.busy,
       label: host.label,

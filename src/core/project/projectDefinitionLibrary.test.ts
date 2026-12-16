@@ -13,21 +13,9 @@ import { GLOBAL_EFFECT_PRESETS } from '../../data/globalEffectPresets';
 import type { GlobalEffectDefinition } from '../game-data/globalEffectDefinition';
 import type { ScenarioDocument } from './schema';
 import {
+  writeProjectTemplate,
   withProjectDefinitions,
-  deriveProjectGlobalEffectTemplate,
-  deriveProjectOperatorTemplate,
-  deriveProjectGearTemplate,
-  deriveProjectGearSetTemplateInLibrary,
-  deriveProjectGearSetTemplate,
-  deriveProjectGearTemplateInLibrary,
-  deriveProjectWeaponTemplate,
-  deriveProjectWeaponTemplateInLibrary,
   getProjectDefinitionLibrary,
-  replaceProjectGearTemplateDefinition,
-  replaceProjectGearSetTemplateDefinition,
-  replaceProjectGlobalEffectTemplateDefinition,
-  replaceProjectOperatorTemplateDefinition,
-  replaceProjectWeaponTemplateDefinition,
   switchTrackToCompatibleGearTemplate,
   switchTrackToCompatibleWeaponTemplate,
 } from './projectDefinitionLibrary';
@@ -47,12 +35,16 @@ function operatorInstance(operatorSlug: string) {
 describe('projectDefinitionLibrary', () => {
   it('derives an isolated operator resource graph and validates edits before project commit', () => {
     const source = createEmptyProject({ createdWith: 'test' });
-    const project = deriveProjectOperatorTemplate(source, {
-      id: 'project:operator:edited',
-      name: '自定义佩丽卡',
-      baseTemplateId: perlica.slug,
-      definition: perlica,
-    });
+    const project = writeProjectTemplate(
+      source,
+      { kind: 'operator', definition: perlica },
+      {
+        mode: 'derive',
+        id: 'project:operator:edited',
+        name: '自定义佩丽卡',
+        baseTemplateId: perlica.slug,
+      },
+    );
     const template = getProjectDefinitionLibrary(project).operators['project:operator:edited']!;
     expect(template.definition.slug).toBe(template.id);
     expect(template.definition.assetSlug).toBe(perlica.slug);
@@ -60,18 +52,80 @@ describe('projectDefinitionLibrary', () => {
     expect(source.definitionLibrary?.operators[template.id]).toBeUndefined();
 
     const replacement = { ...template.definition, displayName: '新的名称' };
-    const updated = replaceProjectOperatorTemplateDefinition(project, template.id, replacement);
+    const updated = writeProjectTemplate(
+      project,
+      { kind: 'operator', definition: replacement },
+      { mode: 'replace', id: template.id },
+    );
     expect(updated.definitionLibrary?.operators[template.id]?.definition.displayName).toBe(
       '新的名称',
     );
     expect(updated.definitionLibrary?.operators[template.id]?.definition).not.toBe(replacement);
     expect(template.definition.displayName).toBe('自定义佩丽卡');
     expect(() =>
-      replaceProjectOperatorTemplateDefinition(project, template.id, {
-        ...replacement,
-        slug: perlica.slug,
-      }),
+      writeProjectTemplate(
+        project,
+        {
+          kind: 'operator',
+          definition: {
+            ...replacement,
+            slug: perlica.slug,
+          },
+        },
+        { mode: 'replace', id: template.id },
+      ),
     ).toThrow(/does not match template/);
+  });
+  it('rejects a dangling program entry before writing a template', () => {
+    const draft = structuredClone(perlica);
+    draft.skills[0]!.scheduledSequences = [{ startFrame: 0, sequence: { $sequence: 'missing' } }];
+    expect(() =>
+      writeProjectTemplate(
+        createEmptyProject({ createdWith: 'test' }),
+        { kind: 'operator', definition: draft },
+        {
+          mode: 'derive',
+          id: 'project:operator:dangling',
+          baseTemplateId: draft.slug,
+          name: 'test',
+        },
+      ),
+    ).toThrow(/missing action graph node: missing/);
+  });
+
+  it('checks operator growth, skill groups and talent slots on load as well as on save', () => {
+    const id = 'project:operator:bad';
+    const next = withProjectOperatorTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      id,
+      'test',
+      perlica,
+    );
+    const source = getProjectDefinitionLibrary(next).operators[id]!.definition;
+    const invalid = {
+      ...source,
+      skillGroups: [{ ...source.skillGroups[0]!, skillIds: ['missing'] }],
+      talents: [],
+      attributes: { ...source.attributes, strength: [] },
+    };
+    const json = JSON.parse(serializeProjectDocument(next));
+    json.definitionLibrary.operators[id].definition = invalid;
+    const result = parseProjectDocument(json);
+    if (result.ok || result.kind !== 'invalid-document')
+      throw new Error('expected invalid operator definition');
+    const prefix = `$.definitionLibrary.operators["${id}"].definition`;
+    expect(result.issues.map(i => i.path)).toEqual(
+      expect.arrayContaining(
+        ['skillGroups[0].skillIds[0]', 'talents', 'attributes.strength'].map(p => `${prefix}.${p}`),
+      ),
+    );
+    expect(() =>
+      writeProjectTemplate(
+        next,
+        { kind: 'operator', definition: invalid },
+        { mode: 'replace', id },
+      ),
+    ).toThrow(/unknown skill 'missing'/);
   });
   it('reads a saved operator template with its project identity and provenance', () => {
     const project = createEmptyProject({
@@ -115,26 +169,34 @@ describe('projectDefinitionLibrary', () => {
     const weapon = weaponDefinitions[0]!;
     const gear = gearDefinitions[0]!;
     const gearSet = gearSetDefinitions[0]!;
-    let library = getProjectDefinitionLibrary(createEmptyProject({ createdWith: 'test' }));
-    library = deriveProjectWeaponTemplateInLibrary(library, {
-      id: 'project:weapon:copy',
-      name: '自定义武器',
-      baseTemplateId: weapon.slug,
-      definition: weapon,
-    });
-    library = deriveProjectGearTemplateInLibrary(library, {
-      id: 'project:gear:copy',
-      name: '自定义装备',
-      baseTemplateId: gear.slug,
-      definition: gear,
-    });
-    library = deriveProjectGearSetTemplateInLibrary(library, {
-      id: 'project:gearSet:copy',
-      name: '自定义套装',
-      baseTemplateId: gearSet.slug,
-      definition: gearSet,
-    });
+    let project = createEmptyProject({ createdWith: 'test' });
+    project = writeProjectTemplate(
+      project,
+      { kind: 'weapon', definition: weapon },
+      {
+        mode: 'derive',
+        id: 'project:weapon:copy',
+        name: '自定义武器',
+        baseTemplateId: weapon.slug,
+      },
+    );
+    project = writeProjectTemplate(
+      project,
+      { kind: 'gear', definition: gear },
+      { mode: 'derive', id: 'project:gear:copy', name: '自定义装备', baseTemplateId: gear.slug },
+    );
+    project = writeProjectTemplate(
+      project,
+      { kind: 'gearSet', definition: gearSet },
+      {
+        mode: 'derive',
+        id: 'project:gearSet:copy',
+        name: '自定义套装',
+        baseTemplateId: gearSet.slug,
+      },
+    );
 
+    const library = getProjectDefinitionLibrary(project);
     expect(library.weapons['project:weapon:copy']?.definition).toMatchObject({
       slug: 'project:weapon:copy',
       assetSlug: weapon.assetSlug,
@@ -148,12 +210,11 @@ describe('projectDefinitionLibrary', () => {
 
   it('derives and atomically switches an equipped weapon template', () => {
     const weapon = weaponDefinitions[0]!;
-    const project = deriveProjectWeaponTemplate(createEmptyProject({ createdWith: 'test' }), {
-      id: 'project:weapon:1',
-      name: '自定义武器',
-      baseTemplateId: weapon.slug,
-      definition: weapon,
-    });
+    const project = writeProjectTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      { kind: 'weapon', definition: weapon },
+      { mode: 'derive', id: 'project:weapon:1', name: '自定义武器', baseTemplateId: weapon.slug },
+    );
     const scenario = createEmptyScenario('scenario', 'Scenario');
     scenario.tracks[0] = {
       id: 'track:weapon',
@@ -190,10 +251,10 @@ describe('projectDefinitionLibrary', () => {
         index === 0 ? { key: trait.key, levelCount: 2 } : trait,
       ),
     };
-    const replaced = replaceProjectWeaponTemplateDefinition(
+    const replaced = writeProjectTemplate(
       projectWithScenario,
-      custom.slug,
-      replacement,
+      { kind: 'weapon', definition: replacement },
+      { mode: 'replace', id: custom.slug },
     );
 
     expect(getProjectDefinitionLibrary(replaced).weapons[custom.slug]?.name).toBe('调整后的武器');
@@ -206,12 +267,11 @@ describe('projectDefinitionLibrary', () => {
 
   it('derives, switches and replaces a project gear template across referencing slots', () => {
     const gear = gearDefinitions[0]!;
-    const project = deriveProjectGearTemplate(createEmptyProject({ createdWith: 'test' }), {
-      id: 'project:gear:1',
-      name: '自定义装备',
-      baseTemplateId: gear.slug,
-      definition: gear,
-    });
+    const project = writeProjectTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      { kind: 'gear', definition: gear },
+      { mode: 'derive', id: 'project:gear:1', name: '自定义装备', baseTemplateId: gear.slug },
+    );
     const scenario = createEmptyScenario('scenario', 'Scenario');
     scenario.tracks[0] = {
       id: 'track:gear',
@@ -254,10 +314,10 @@ describe('projectDefinitionLibrary', () => {
     secondScenario.tracks[0]!.id = 'track:gear:second';
     const unrelated = { ...scenario, id: 'unrelated' };
     const projectWithScenarios = { ...project, scenarios: [switched, secondScenario, unrelated] };
-    const replaced = replaceProjectGearTemplateDefinition(
+    const replaced = writeProjectTemplate(
       projectWithScenarios,
-      custom.slug,
-      replacement,
+      { kind: 'gear', definition: replacement },
+      { mode: 'replace', id: custom.slug },
     );
 
     const replacedGear = replaced.scenarios[0]?.tracks[0]?.gears.armor;
@@ -273,17 +333,23 @@ describe('projectDefinitionLibrary', () => {
 
   it('materializes and replaces a project gear set without rewriting gear references implicitly', () => {
     const gearSet = gearSetDefinitions[0]!;
-    const project = deriveProjectGearSetTemplate(createEmptyProject({ createdWith: 'test' }), {
-      id: 'project:gearSet:1',
-      name: '自定义套装',
-      baseTemplateId: gearSet.slug,
-      definition: gearSet,
-    });
+    const project = writeProjectTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      { kind: 'gearSet', definition: gearSet },
+      { mode: 'derive', id: 'project:gearSet:1', name: '自定义套装', baseTemplateId: gearSet.slug },
+    );
     const custom = getProjectDefinitionLibrary(project).gearSets['project:gearSet:1']!.definition;
-    const replaced = replaceProjectGearSetTemplateDefinition(project, custom.slug, {
-      ...custom,
-      displayName: '调整后的套装',
-    });
+    const replaced = writeProjectTemplate(
+      project,
+      {
+        kind: 'gearSet',
+        definition: {
+          ...custom,
+          displayName: '调整后的套装',
+        },
+      },
+      { mode: 'replace', id: custom.slug },
+    );
 
     expect(getProjectDefinitionLibrary(replaced).gearSets[custom.slug]).toMatchObject({
       name: '调整后的套装',
@@ -298,60 +364,97 @@ describe('projectDefinitionLibrary', () => {
     });
     const weapon = weaponDefinitions[0]!;
     expect(() =>
-      deriveProjectWeaponTemplate(emptyProject, {
-        id: 'project:weapon:invalid-source',
-        name: '非法来源武器',
-        baseTemplateId: weapon.slug,
-        definition: { ...weapon, baseAttackAtLevelNodes: [] },
-      }),
+      writeProjectTemplate(
+        emptyProject,
+        { kind: 'weapon', definition: { ...weapon, baseAttackAtLevelNodes: [] } },
+        {
+          mode: 'derive',
+          id: 'project:weapon:invalid-source',
+          name: '非法来源武器',
+          baseTemplateId: weapon.slug,
+        },
+      ),
     ).toThrow(/invalid project weapon definition/);
-    const weaponProject = deriveProjectWeaponTemplate(emptyProject, {
-      id: 'project:weapon:invalid-guard',
-      name: '武器校验边界',
-      baseTemplateId: weapon.slug,
-      definition: weapon,
-    });
+    const weaponProject = writeProjectTemplate(
+      emptyProject,
+      { kind: 'weapon', definition: weapon },
+      {
+        mode: 'derive',
+        id: 'project:weapon:invalid-guard',
+        name: '武器校验边界',
+        baseTemplateId: weapon.slug,
+      },
+    );
     const customWeapon =
       getProjectDefinitionLibrary(weaponProject).weapons['project:weapon:invalid-guard']!
         .definition;
     expect(() =>
-      replaceProjectWeaponTemplateDefinition(weaponProject, customWeapon.slug, {
-        ...customWeapon,
-        baseAttackAtLevelNodes: [],
-      }),
+      writeProjectTemplate(
+        weaponProject,
+        {
+          kind: 'weapon',
+          definition: {
+            ...customWeapon,
+            baseAttackAtLevelNodes: [],
+          },
+        },
+        { mode: 'replace', id: customWeapon.slug },
+      ),
     ).toThrow(/invalid project weapon definition/);
 
     const gear = gearDefinitions[0]!;
-    const gearProject = deriveProjectGearTemplate(emptyProject, {
-      id: 'project:gear:invalid-guard',
-      name: '装备校验边界',
-      baseTemplateId: gear.slug,
-      definition: gear,
-    });
+    const gearProject = writeProjectTemplate(
+      emptyProject,
+      { kind: 'gear', definition: gear },
+      {
+        mode: 'derive',
+        id: 'project:gear:invalid-guard',
+        name: '装备校验边界',
+        baseTemplateId: gear.slug,
+      },
+    );
     const customGear =
       getProjectDefinitionLibrary(gearProject).gears['project:gear:invalid-guard']!.definition;
     expect(() =>
-      replaceProjectGearTemplateDefinition(gearProject, customGear.slug, {
-        ...customGear,
-        baseDefense: -1,
-      }),
+      writeProjectTemplate(
+        gearProject,
+        {
+          kind: 'gear',
+          definition: {
+            ...customGear,
+            baseDefense: -1,
+          },
+        },
+        { mode: 'replace', id: customGear.slug },
+      ),
     ).toThrow(/invalid project gear definition/);
 
     const gearSet = gearSetDefinitions[0]!;
-    const gearSetProject = deriveProjectGearSetTemplate(emptyProject, {
-      id: 'project:gearSet:invalid-guard',
-      name: '套装校验边界',
-      baseTemplateId: gearSet.slug,
-      definition: gearSet,
-    });
+    const gearSetProject = writeProjectTemplate(
+      emptyProject,
+      { kind: 'gearSet', definition: gearSet },
+      {
+        mode: 'derive',
+        id: 'project:gearSet:invalid-guard',
+        name: '套装校验边界',
+        baseTemplateId: gearSet.slug,
+      },
+    );
     const customGearSet =
       getProjectDefinitionLibrary(gearSetProject).gearSets['project:gearSet:invalid-guard']!
         .definition;
     expect(() =>
-      replaceProjectGearSetTemplateDefinition(gearSetProject, customGearSet.slug, {
-        ...customGearSet,
-        blackboard: { invalid: [] },
-      }),
+      writeProjectTemplate(
+        gearSetProject,
+        {
+          kind: 'gearSet',
+          definition: {
+            ...customGearSet,
+            blackboard: { invalid: [] },
+          },
+        },
+        { mode: 'replace', id: customGearSet.slug },
+      ),
     ).toThrow(/invalid project gear set definition/);
   });
 
@@ -387,12 +490,16 @@ describe('projectDefinitionLibrary', () => {
   it('derives and replaces a project global effect with validation at the commit boundary', () => {
     const preset = GLOBAL_EFFECT_PRESETS[0]!;
     const source = createEmptyProject({ createdWith: 'test' });
-    const project = deriveProjectGlobalEffectTemplate(source, {
-      id: 'project:globalEffect:edited',
-      name: '自定义全局效果',
-      baseTemplateId: preset.id,
-      definition: preset,
-    });
+    const project = writeProjectTemplate(
+      source,
+      { kind: 'globalEffect', definition: preset },
+      {
+        mode: 'derive',
+        id: 'project:globalEffect:edited',
+        name: '自定义全局效果',
+        baseTemplateId: preset.id,
+      },
+    );
     const template =
       getProjectDefinitionLibrary(project).globalEffects!['project:globalEffect:edited']!;
     expect(template.id).toBe('project:globalEffect:edited');
@@ -411,11 +518,10 @@ describe('projectDefinitionLibrary', () => {
         ],
       },
     };
-    const updated = replaceProjectGlobalEffectTemplateDefinition(
+    const updated = writeProjectTemplate(
       project,
-      template.id,
-      replacement,
-      '新的名称',
+      { kind: 'globalEffect', definition: replacement },
+      { mode: 'replace', id: template.id, name: '新的名称' },
     );
     const saved = getProjectDefinitionLibrary(updated).globalEffects![template.id]!;
     expect(saved.name).toBe('新的名称');
@@ -424,43 +530,69 @@ describe('projectDefinitionLibrary', () => {
     expect(template.definition.buff.attributeModifiers!).toHaveLength(1);
 
     expect(() =>
-      deriveProjectGlobalEffectTemplate(project, {
-        id: 'project:globalEffect:edited',
-        name: '重复',
-        baseTemplateId: preset.id,
-        definition: preset,
-      }),
+      writeProjectTemplate(
+        project,
+        { kind: 'globalEffect', definition: preset },
+        {
+          mode: 'derive',
+          id: 'project:globalEffect:edited',
+          name: '重复',
+          baseTemplateId: preset.id,
+        },
+      ),
     ).toThrow(/already exists/);
     expect(() =>
-      deriveProjectGlobalEffectTemplate(source, {
-        id: 'combo-cdr-50-copy',
-        name: '错误命名空间',
-        baseTemplateId: preset.id,
-        definition: preset,
-      }),
+      writeProjectTemplate(
+        source,
+        { kind: 'globalEffect', definition: preset },
+        {
+          mode: 'derive',
+          id: 'combo-cdr-50-copy',
+          name: '错误命名空间',
+          baseTemplateId: preset.id,
+        },
+      ),
     ).toThrow(/project:globalEffect:/);
     expect(() =>
-      replaceProjectGlobalEffectTemplateDefinition(project, template.id, {
-        ...replacement,
-        id: preset.id,
-      }),
+      writeProjectTemplate(
+        project,
+        {
+          kind: 'globalEffect',
+          definition: {
+            ...replacement,
+            id: preset.id,
+          },
+        },
+        { mode: 'replace', id: template.id },
+      ),
     ).toThrow(/does not match template/);
     expect(() =>
-      replaceProjectGlobalEffectTemplateDefinition(project, template.id, {
-        ...replacement,
-        buff: { stackingType: 'invalid' as never },
-      }),
+      writeProjectTemplate(
+        project,
+        {
+          kind: 'globalEffect',
+          definition: {
+            ...replacement,
+            buff: { stackingType: 'invalid' as never },
+          },
+        },
+        { mode: 'replace', id: template.id },
+      ),
     ).toThrow(/invalid project global effect definition/);
   });
 
   it('keeps scenario effect references unchanged when saving a shared effect definition', () => {
     const preset = GLOBAL_EFFECT_PRESETS[0]!;
-    let project = deriveProjectGlobalEffectTemplate(createEmptyProject({ createdWith: 'test' }), {
-      id: 'project:globalEffect:shared',
-      name: '共享效果',
-      baseTemplateId: preset.id,
-      definition: preset,
-    });
+    let project = writeProjectTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      { kind: 'globalEffect', definition: preset },
+      {
+        mode: 'derive',
+        id: 'project:globalEffect:shared',
+        name: '共享效果',
+        baseTemplateId: preset.id,
+      },
+    );
     const first = project.scenarios[0]!;
     const second: ScenarioDocument = {
       ...structuredClone(first),
@@ -477,9 +609,16 @@ describe('projectDefinitionLibrary', () => {
 
     const template =
       getProjectDefinitionLibrary(project).globalEffects!['project:globalEffect:shared']!;
-    const updated = replaceProjectGlobalEffectTemplateDefinition(project, template.id, {
-      ...template.definition,
-    });
+    const updated = writeProjectTemplate(
+      project,
+      {
+        kind: 'globalEffect',
+        definition: {
+          ...template.definition,
+        },
+      },
+      { mode: 'replace', id: template.id },
+    );
     expect(updated.scenarios[0]!.globalConfig.effects).toEqual([
       { effectId: 'project:globalEffect:shared', enabled: true },
     ]);
@@ -506,12 +645,16 @@ describe('projectDefinitionLibrary', () => {
       revision: 'definitions:test',
       globalEffects: GLOBAL_EFFECT_PRESETS,
     });
-    const project = deriveProjectGlobalEffectTemplate(createEmptyProject({ createdWith: 'test' }), {
-      id: 'project:globalEffect:catalog',
-      name: '目录效果',
-      baseTemplateId: preset.id,
-      definition: preset,
-    });
+    const project = writeProjectTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      { kind: 'globalEffect', definition: preset },
+      {
+        mode: 'derive',
+        id: 'project:globalEffect:catalog',
+        name: '目录效果',
+        baseTemplateId: preset.id,
+      },
+    );
     let current = getProjectDefinitionLibrary(project);
     const repository = withProjectDefinitions(base, () => current);
     expect(repository.getGlobalEffect('combo-cdr-50')?.id).toBe('combo-cdr-50');

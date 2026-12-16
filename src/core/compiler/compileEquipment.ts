@@ -28,6 +28,7 @@ import type {
   SkillType,
 } from '../game-data/operatorDefinition';
 import type { ResolvedActionSequence, ResolvedSkillBuffDefinition } from './combatProgram';
+import { resolveBlackboardValues, resolveLevelValue } from './compileActionValues';
 import { compileIndependentBuffResource } from './compileSkill';
 import type { EquipmentContributionSource } from '../combat/state/foundationState';
 export type { EquipmentContributionSource } from '../combat/state/foundationState';
@@ -136,20 +137,13 @@ function graphPrograms(
   };
 }
 
-function resolveLevelValue(value: number | readonly number[], level: number, path: string): number {
-  const resolved = typeof value === 'number' ? value : value[level - 1];
-  if (resolved === undefined) throw new RangeError(`${path} has no value for level ${level}`);
-  if (!Number.isFinite(resolved)) throw new TypeError(`${path} must resolve to a finite number`);
-  return resolved;
-}
-
 function compileModifier(
   modifier: EquipmentModifierDefinition,
   level: number,
   path: string,
   attributes: EquipmentAttributeContext,
 ): ResolvedEquipmentModifier {
-  const value = resolveLevelValue(modifier.value, level, `${path}.value`);
+  const value = resolveLevelValue(modifier.value, level, `${path}.value`, 'equipment');
   switch (modifier.kind) {
     case 'attribute':
       return {
@@ -216,7 +210,7 @@ function compileContribution(
   source: EquipmentContributionSource,
   path: string,
   attributes: EquipmentAttributeContext,
-  programs: ReturnType<typeof graphPrograms>,
+  repository: ActionGraphDefinitionRepository | 'modifiersOnly',
   buffDefinitions: Readonly<Record<string, ResolvedSkillBuffDefinition>> = {},
 ): CompiledEquipmentContribution {
   if (source.kind === 'weaponTrait' && 'buffDefinitions' in definition)
@@ -229,6 +223,8 @@ function compileContribution(
     path,
     attributes,
   );
+  if (repository === 'modifiersOnly') return { ...staticContribution, eventHandlers: [] };
+  const programs = graphPrograms(definition.actionGraph, repository);
   return {
     ...staticContribution,
     eventHandlers: (definition.eventHandlers ?? []).map((handler, index) =>
@@ -238,11 +234,11 @@ function compileContribution(
     ...(definition.blackboard === undefined
       ? {}
       : {
-          blackboard: Object.fromEntries(
-            Object.entries(definition.blackboard).map(([key, value]) => [
-              key,
-              resolveLevelValue(value, selectedLevel, `${path}.blackboard.${key}`),
-            ]),
+          blackboard: resolveBlackboardValues(
+            definition.blackboard,
+            selectedLevel,
+            `${path}.blackboard`,
+            'equipment',
           ),
         }),
     ...(definition.enableSequence === undefined
@@ -266,7 +262,7 @@ function compileContribution(
   };
 }
 
-export function compileModifierContribution(
+function compileModifierContribution(
   definition: Pick<EquipmentContributionDefinition, 'modifiers'>,
   selectedLevel: number,
   levelCount: number,
@@ -291,7 +287,7 @@ export function compileWeaponContributions(
   definition: WeaponDefinition,
   traitLevels: readonly number[],
   attributes: EquipmentAttributeContext,
-  repository: ActionGraphDefinitionRepository,
+  repository: ActionGraphDefinitionRepository | 'modifiersOnly',
 ): readonly CompiledEquipmentContribution[] {
   if (traitLevels.length !== definition.traits.length) {
     throw new RangeError(
@@ -306,7 +302,7 @@ export function compileWeaponContributions(
       { kind: 'weaponTrait', slug: definition.slug, traitKey: trait.key },
       `weapon '${definition.slug}'.traits[${index}]`,
       attributes,
-      graphPrograms(trait.actionGraph, repository),
+      repository,
     ),
   );
 }
@@ -320,7 +316,7 @@ export function compileWeaponBuffDefinitions(
 }
 
 /** 精锻等级以 0 为初始档，编译时转换为从 1 开始的等级索引。 */
-function compileGear(
+export function compileGearContributions(
   definition: GearDefinition,
   artificingLevels: readonly number[],
   attributes: EquipmentAttributeContext,
@@ -330,42 +326,25 @@ function compileGear(
       `gear '${definition.slug}' expects ${definition.traits.length} artificing levels, got ${artificingLevels.length}`,
     );
   }
-  return definition.traits.map((trait, index) => {
-    const path = `gear '${definition.slug}'.traits[${index}]`;
-    const selectedLevel = artificingLevels[index]! + 1;
-    if (
-      !Number.isInteger(selectedLevel) ||
-      selectedLevel <= 0 ||
-      selectedLevel > trait.levelCount
-    ) {
-      throw new RangeError(`${path} level must be an integer between 1 and ${trait.levelCount}`);
-    }
-    const contribution: CompiledEquipmentContribution = {
-      source: { kind: 'gearTrait', slug: definition.slug, traitKey: trait.key },
-      selectedLevel,
-      modifiers: (trait.modifiers ?? []).map((modifier, modifierIndex) =>
-        compileModifier(modifier, selectedLevel, `${path}.modifiers[${modifierIndex}]`, attributes),
-      ),
-      eventHandlers: [],
-      buffDefinitions: {},
-    };
-    return contribution;
-  });
-}
-
-export function compileGearContributions(
-  definition: GearDefinition,
-  artificingLevels: readonly number[],
-  attributes: EquipmentAttributeContext,
-): readonly CompiledEquipmentContribution[] {
-  return compileGear(definition, artificingLevels, attributes);
+  return definition.traits.map((trait, index) => ({
+    ...compileModifierContribution(
+      trait,
+      artificingLevels[index]! + 1,
+      trait.levelCount,
+      { kind: 'gearTrait', slug: definition.slug, traitKey: trait.key },
+      `gear '${definition.slug}'.traits[${index}]`,
+      attributes,
+    ),
+    eventHandlers: [],
+    buffDefinitions: {},
+  }));
 }
 
 /** 套装没有用户可选等级，满足三件规则后始终按唯一等级编译。 */
 export function compileGearSetContribution(
   definition: GearSetDefinition,
   attributes: EquipmentAttributeContext,
-  repository: ActionGraphDefinitionRepository,
+  repository: ActionGraphDefinitionRepository | 'modifiersOnly',
 ): CompiledEquipmentContribution {
   return compileContribution(
     definition,
@@ -374,7 +353,9 @@ export function compileGearSetContribution(
     { kind: 'gearSet', slug: definition.slug },
     `gear set '${definition.slug}'`,
     attributes,
-    graphPrograms(definition.actionGraph, repository),
-    compileEquipmentBuffDefinitions(definition.buffDefinitions, repository),
+    repository,
+    repository === 'modifiersOnly'
+      ? undefined
+      : compileEquipmentBuffDefinitions(definition.buffDefinitions, repository),
   );
 }

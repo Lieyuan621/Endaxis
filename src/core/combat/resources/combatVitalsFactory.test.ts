@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMBAT_FRAME_INTERVAL } from '../time/combatClock';
-import type { CombatEnemyProgram } from '../runtime/combatRuntimeAssembly';
+import type { CombatEnemyProgram } from '../runtime/combatRuntimeProgram';
 import { createEnemyCombatVitals } from './combatVitalsFactory';
 
 function enemy(overrides: Partial<CombatEnemyProgram> = {}): CombatEnemyProgram {

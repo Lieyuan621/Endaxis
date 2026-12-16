@@ -5,11 +5,12 @@
  * 卡片读取已经投影好的名称、头像和技能几何，不访问编辑器会话。这样预览与最终图片使用
  * 同一份稳定输入，调整尺寸时也不会触发战斗模拟。
  */
+import { PROJECT_FPS } from '../../../core/project/schema';
 import { computed, ref } from 'vue';
 import {
   timelineOperationKeycapLabel,
   type OperationKeycapMode,
-  type TimelineOperationMarkerKind,
+  skillKeycapKind,
 } from '../timelineOperationMarkers';
 
 export interface TimelineShareAction {
@@ -58,15 +59,15 @@ const visibleTracks = computed<TimelineShareTrack[]>(() => {
   return tracks;
 });
 const startFrame = computed(() => (props.showPrep ? -props.prepFrames : 0));
-const endFrame = computed(() => props.duration * 30);
-const pxPerFrame = computed(() => props.pxPerSecond / 30);
+const endFrame = computed(() => props.duration * PROJECT_FPS);
+const pxPerFrame = computed(() => props.pxPerSecond / PROJECT_FPS);
 const timelineHeight = computed(() =>
   Math.max(120, (endFrame.value - startFrame.value) * pxPerFrame.value),
 );
 const tickFrames = computed(() => {
   if (!props.showTimeTicks) return [];
   const stepSeconds = props.duration <= 30 ? 1 : props.duration <= 90 ? 5 : 10;
-  const stepFrames = stepSeconds * 30;
+  const stepFrames = stepSeconds * PROJECT_FPS;
   const first = Math.ceil(startFrame.value / stepFrames) * stepFrames;
   const values: number[] = [];
   for (let frame = first; frame <= endFrame.value; frame += stepFrames) values.push(frame);
@@ -96,14 +97,7 @@ function durationStyle(action: TimelineShareAction): Record<string, string> {
 }
 
 function keycap(action: TimelineShareAction, trackIndex: number): string | null {
-  const kind: TimelineOperationMarkerKind | null =
-    action.operationType === 'battleSkill'
-      ? 'skill'
-      : action.operationType === 'comboSkill'
-        ? 'combo'
-        : action.operationType === 'ultimate'
-          ? 'ultimate'
-          : null;
+  const kind = skillKeycapKind(action.operationType);
   return kind === null
     ? null
     : timelineOperationKeycapLabel(kind, trackIndex, props.keycapMode, true);
@@ -159,7 +153,7 @@ function visible(action: TimelineShareAction): boolean {
           :class="{ 'is-zero': frame === 0 }"
           :style="{ top: `${top(frame)}px` }"
         >
-          <i></i>{{ frame / 30 }}s
+          <i></i>{{ frame / PROJECT_FPS }}s
         </span>
       </aside>
       <aside v-else></aside>
@@ -180,7 +174,9 @@ function visible(action: TimelineShareAction): boolean {
               class="share-duration"
               :style="durationStyle(action)"
             >
-              <span>{{ (action.durationFrames / 30).toFixed(1).replace(/\.0$/, '') }}s</span>
+              <span
+                >{{ (action.durationFrames / PROJECT_FPS).toFixed(1).replace(/\.0$/, '') }}s</span
+              >
             </i>
             <div
               class="share-action"

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { runConcurrent, type GameDataSourceCatalog } from './downloadGameDataSources.ts';
+import { runConcurrent } from '../src/io.ts';
+import type { GameDataSourceCatalog } from './downloadGameDataSources.ts';
 import { requireArray, requireNonEmptyString, requireRecord } from '../src/source/primitives.ts';
 
 /** 核对输入身份和完整性；来源版本声明由调用者提供。 */

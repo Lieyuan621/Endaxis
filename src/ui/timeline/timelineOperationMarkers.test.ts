@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   projectTimelineOperationMarkers,
+  operationKeycap,
+  skillKeycapKind,
   timelineOperationKeycapLabel,
 } from './timelineOperationMarkers';
 
@@ -98,5 +100,40 @@ describe('timeline operation marker projection', () => {
     );
     expect(markers.find(marker => marker.id === 'prep')?.left).toBe(-132);
     expect(markers.find(marker => marker.id === 'battle')?.left).toBe(78);
+  });
+
+  it('非整数缩放下与终结技恰好相接的按键仍在第一行', () => {
+    const markers = projectTimelineOperationMarkers(
+      [
+        { id: 'a', kind: 'ultimate', frame: -46, trackIndex: 1, durationFrames: 56 },
+        { id: 'b', kind: 'switch', frame: 10, trackIndex: 2 },
+      ],
+      99,
+      3.7,
+      true,
+      'gamepad',
+    );
+    expect(markers.map(marker => marker.top)).toEqual([0, 0]);
+  });
+  it('推定键帽按移动端宽度简写，导入键帽始终沿用录制输入的名称和按住宽度', () => {
+    const input = {
+      id: 'r',
+      kind: 'recorded' as const,
+      frame: 0,
+      label: 'L (Hold)',
+      hold: true,
+      durationFrames: 45,
+      textWidth: 56,
+    };
+    expect(operationKeycap(input, 'keyboard', true).label).toBe(input.label);
+    expect(projectTimelineOperationMarkers([input], 0, 2)[0]?.width).toBe(90);
+    expect(projectTimelineOperationMarkers([input], 0, 1)[0]?.width).toBe(56);
+    expect(
+      operationKeycap({ id: 'a', kind: 'ultimate', frame: 0, trackIndex: 1 }, 'gamepad', true)
+        .label,
+    ).toBe('LB+YH');
+    expect(
+      ['battleSkill', 'comboSkill', 'ultimate', 'basicAttack', null].map(skillKeycapKind),
+    ).toEqual(['skill', 'combo', 'ultimate', null, null]);
   });
 });

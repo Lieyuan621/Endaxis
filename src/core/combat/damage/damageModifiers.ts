@@ -1,18 +1,24 @@
-/** Buff 实例持有的伤害修正器；条件状态随战斗切面保存。 */
+/** 伤害修正的条件与处理器只读取本次计算包，条件状态随 Buff 保存。 */
 import type { ModifierConditionRuntime } from '../actions/modifierConditionRuntime';
 import type { BuffConditionSummary } from '../receipt/combatReceipt';
+import type {
+  DamageModifierDefinition,
+  DamageProcessorDefinition,
+} from '../../../../packages/game-data-contract/src/modifiers';
+import {
+  ATTRIBUTE_MODIFIER_IDENTITY,
+  ATTRIBUTE_MODIFIER_SLOTS,
+  attributeModifierValues,
+} from '../attributes/combatAttributes';
+import type { BuffModifierNumberSource } from '../state/foundationState';
 import type { DamageModifierResult, DamageScaleSide } from './damageScale';
-
-import type { DamageModifierDefinition } from '../../../../packages/game-data-contract/src/modifiers.ts';
-
-import { resolveBuffModifierNumber } from '../buffs/buffModifierNumberSource';
-import type { BuffModifierNumberSource, DamageModifierState } from '../state/foundationState';
-import { applyDamageModifier } from './damageModifierExecution';
 import type {
   DamageModifierSide,
   DamageProcessTiming,
   PlayerDamageContext,
 } from './playerDamageContext';
+import type { BoundModifier } from '../buffs/buffModifierBinding';
+import { resolveBuffModifierNumber } from '../buffs/buffModifierNumberSource';
 
 /** 同步条件只能读取本次伤害身份；不能持有或任意修改可变 DamageContext。 */
 export interface DamageModifierConditionInput {
@@ -32,50 +38,89 @@ export interface DamageModifierConditionRuntime extends ModifierConditionRuntime
   readonly summary?: BuffConditionSummary;
 }
 
-/** 由一个已启用 Buff 实例持有的运行时修正。 */
-export class DamageModifier {
-  readonly runtimeState: DamageModifierState;
-  constructor(
-    readonly ownerId: string,
-    readonly definition: Omit<DamageModifierDefinition, 'condition'>,
-    readonly numberSource?: BuffModifierNumberSource,
-    readonly condition?: DamageModifierConditionRuntime,
-    restoredState?: DamageModifierState,
-  ) {
-    this.runtimeState = restoredState ?? {
-      ownerId,
-      numberSource,
-      condition: condition?.runtimeState ?? null,
-      // Buff 装配定义可能附带工厂函数，只保留伤害协议字段。
-      definition: {
-        enabledSide: definition.enabledSide,
-        processors: definition.processors,
-      },
-    };
-    if (restoredState !== undefined) {
-      if (restoredState.ownerId !== ownerId)
-        throw new Error('restored damage modifier owner does not match its Buff owner');
-      if (restoredState.condition !== (condition?.runtimeState ?? null))
-        throw new Error('restored damage modifier condition is not bound to its saved state');
-    }
+export type DamageModifier = BoundModifier<
+  DamageModifierDefinition,
+  DamageModifierConditionRuntime
+>;
+export function applyDamageModifier(
+  { runtimeState: { ownerId, definition, numberSource }, condition }: DamageModifier,
+  timing: DamageProcessTiming,
+  side: DamageModifierSide,
+  context: PlayerDamageContext,
+  recordModifier?: (side: DamageScaleSide, result: DamageModifierResult) => void,
+): void {
+  if (side !== definition.enabledSide || context.getEntityId(side) !== ownerId) {
+    return;
   }
-
-  apply(
-    timing: DamageProcessTiming,
-    side: DamageModifierSide,
-    context: PlayerDamageContext,
-    recordModifier?: (side: DamageScaleSide, result: DamageModifierResult) => void,
-  ): void {
-    applyDamageModifier(
-      this.runtimeState.ownerId,
-      this.runtimeState.definition,
-      (value, missingValue) =>
-        resolveBuffModifierNumber(this.runtimeState.numberSource, value, 'damage', missingValue),
-      this.condition,
-      timing,
+  if (
+    condition !== undefined &&
+    !condition.execute({
       side,
-      context,
-      recordModifier,
-    );
+      sourceId: context.sourceId,
+      targetId: context.targetId,
+      skillCastId: context.skillCastId,
+      damageType: context.damageType,
+      tags: context.tags ?? [],
+      gameplayTags: context.gameplayTags,
+    })
+  )
+    return;
+  for (const processor of definition.processors) {
+    applyProcessor(processor, timing, context, numberSource, recordModifier, side);
+  }
+}
+
+function applyProcessor(
+  processor: DamageProcessorDefinition,
+  timing: DamageProcessTiming,
+  context: PlayerDamageContext,
+  numberSource: BuffModifierNumberSource,
+  recordModifier?: (side: DamageScaleSide, result: DamageModifierResult) => void,
+  modifierSide: DamageModifierSide = 'attacker',
+): void {
+  if (context.damageType === 'lifeDrain') return;
+  switch (processor.kind) {
+    case 'multiplyValue':
+      if (
+        timing === processor.timing &&
+        processor.targetHealthTypes.includes(context.targetHealthType)
+      ) {
+        context.multiplyCalculationValue(processor.scale);
+        recordModifier?.(modifierSide, { kind: 'multiplyValue', multiplier: processor.scale });
+      }
+      return;
+    case 'damageScale':
+      if (timing === 'afterCalculation' && context.targetHealthType === 'normal') {
+        // 原生 DamageScaleProcessor 经 ActionBlackboard.GetFloat 读取，缺键时返回 0。
+        const addition = resolveBuffModifierNumber(numberSource, processor.addition, 'damage', 0);
+        context.damageScales.modify(processor.side, processor.zone, addition);
+        recordModifier?.(processor.side, { kind: 'damageScale', zone: processor.zone, addition });
+      }
+      return;
+    case 'instantAttribute':
+      if (timing === 'beforeCalculation' && context.targetHealthType === 'normal') {
+        const values =
+          'slot' in processor.values
+            ? attributeModifierValues(
+                processor.values.slot,
+                resolveBuffModifierNumber(numberSource, processor.values.value, 'damage'),
+              )
+            : processor.values;
+        context.addInstantAttributeModifier(processor.targetSide, {
+          attribute: processor.attribute,
+          values,
+          timing: processor.attributeTiming,
+        });
+        for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
+          const value = values[slot];
+          if (value !== ATTRIBUTE_MODIFIER_IDENTITY[slot])
+            recordModifier?.(processor.targetSide, {
+              kind: 'attribute',
+              attribute: processor.attribute,
+              slot,
+              value,
+            });
+        }
+      }
   }
 }

@@ -22,10 +22,13 @@ import {
   dataNodeSourceLabel,
   compactDataSymbol,
 } from './nodePresentation';
-import { listGraphPorts } from '../../application/editor/actionGraphEditing';
-import { listDataActionPorts } from '../../application/editor/actionGraphPorts';
+import {
+  listDataActionPorts,
+  listGraphPorts,
+  type GraphPort,
+} from '../../application/editor/actionGraphPorts';
 import type { GraphPresentation } from '../../core/project/graphPresentation';
-import { type DataInput, dataNodeHasEffects } from '../../core/action-graph/actionGraphDataNodes';
+import { type DataInput, effectfulDataNodes } from '../../core/action-graph/actionGraphDataNodes';
 import { actionTypedInputs, dataTypedInputs } from './typedGraphInputs';
 import TypedDataInput from './TypedDataInput.vue';
 import { fieldName } from './editorNodeText';
@@ -123,45 +126,35 @@ const viewportSize = reactive({ width: 0, height: 0 });
 const view = reactive(props.view ?? createGraphCanvasView());
 const camera = view.camera;
 const positions = reactive(new Map<string, { x: number; y: number }>());
-// 显示节点与正式节点分别登记身份；布局库从不接收原始节点 ID。
-const actionLayoutIds = new Map<string, string>();
-const entryLayoutIds = new Map<string, string>();
-const dataLayoutIds = new Map<string, string>();
-function layoutId(ids: Map<string, string>, prefix: string, id: string): string {
-  let result = ids.get(id);
-  if (result === undefined) {
-    result = `${prefix}:${ids.size}`;
-    ids.set(id, result);
-  }
-  return result;
+// 名字空间和转义隔开重名节点，也避开 Dagre 的内部控制字符及对象原型键。
+function layoutId(owner: 'action' | 'entry' | 'data', id: string) {
+  return JSON.stringify([owner, id]);
 }
 const layoutError = ref('');
-type GraphSnapshot = { readonly graph: GraphInteractionSnapshot };
-type OutputPin = GraphSnapshot &
-  (
-    | {
-        kind: 'action';
-        owner: 'action' | 'data';
-        nodeId: string;
-        path: readonly string[];
-        label: string;
-      }
-    | { kind: 'entry'; groupId: string; entryIds: readonly string[]; label: string }
-  );
-type DataPin = GraphSnapshot &
-  (
-    | {
-        kind: 'data-input';
-        owner: 'action' | 'data';
-        nodeId: string;
-        path: readonly string[];
-        type: 'number' | 'boolean' | 'string';
-        label: string;
-      }
-    | { kind: 'data-output'; nodeId: string; type: 'number' | 'boolean' | 'string'; label: string }
-  );
-type PendingConnection =
-  OutputPin | (GraphSnapshot & { kind: 'input'; nodeId: string; label: string }) | DataPin;
+type NodeKind = 'action' | 'data';
+type PinAddress =
+  | { kind: 'action'; owner: NodeKind; nodeId: string; path: readonly string[] }
+  | { kind: 'entry'; groupId: string; entryIds: readonly string[] }
+  | { kind: 'input'; nodeId: string }
+  | {
+      kind: 'data-input';
+      owner: NodeKind;
+      nodeId: string;
+      path: readonly string[];
+      type: DataInput['type'];
+    }
+  | { kind: 'data-output'; nodeId: string; type: DataInput['type'] };
+
+type PendingConnection = PinAddress & {
+  graph: GraphInteractionSnapshot;
+  label: string;
+  key: string;
+  layoutId: string;
+  x: number;
+  y: number;
+};
+type OutputPin = Extract<PendingConnection, { kind: 'action' | 'entry' }>;
+type DataPin = Extract<PendingConnection, { kind: 'data-input' | 'data-output' }>;
 const pendingConnection = shallowRef<PendingConnection | null>(null);
 const hoveredPin = ref<string | null>(null);
 const hoveredWire = ref<string | null>(null);
@@ -189,225 +182,220 @@ const menuItems = computed(
           : !item.group || item.group === menuGroup.value),
     ) ?? [],
 );
-let pinGesture:
+type GestureTarget =
+  | { kind: 'pan'; x: number; y: number }
+  | { kind: 'node'; layoutId: string; x: number; y: number }
+  | { kind: 'pin'; previous: PendingConnection | null };
+
+let gesture:
   | {
+      target: GestureTarget;
+      capture: HTMLElement;
       pointerId: number;
       startX: number;
       startY: number;
-      previous: PendingConnection | null;
       moved: boolean;
     }
   | undefined;
-let dragCapture: HTMLElement | undefined;
 let suppressContextMenu = false;
 const pointer = reactive({ x: 0, y: 0 });
 let resizeObserver: ResizeObserver | undefined;
-let drag:
-  | {
-      kind: 'pan';
-      pointerId: number;
-      startX: number;
-      startY: number;
-      x: number;
-      y: number;
-      moved: boolean;
-    }
-  | {
-      kind: 'node';
-      pointerId: number;
-      layoutId: string;
-      startX: number;
-      startY: number;
-      x: number;
-      y: number;
-      moved: boolean;
-    }
-  | undefined;
 
+const graphSnapshot = computed(() => ({ value: toRaw(props.graph), scope: props.graphScope }));
+function pinKey(pin: PinAddress) {
+  switch (pin.kind) {
+    case 'data-input':
+    case 'action':
+      return JSON.stringify([pin.kind, pin.owner, pin.nodeId, pin.path]);
+    case 'entry':
+      return JSON.stringify([pin.kind, pin.groupId, pin.entryIds]);
+    default:
+      return JSON.stringify([pin.kind, pin.nodeId]);
+  }
+}
+
+/** 绘制、拖线和点击共用端口地址。端口只记录节点内偏移，拖动不会重新解析图。 */
+function pin<const T extends PinAddress>(
+  address: T,
+  layoutId: string,
+  x: number,
+  y: number,
+  label: string,
+) {
+  return { ...address, graph: graphSnapshot.value, key: pinKey(address), layoutId, x, y, label };
+}
+
+function inputPins(
+  owner: NodeKind,
+  nodeId: string,
+  layoutId: string,
+  inputs: readonly DataInput[],
+  top: number,
+) {
+  const action = owner === 'action' ? props.graph.nodes[nodeId]?.action : undefined;
+  return inputs.map((input, i) => {
+    const { path, type } = input;
+    const label =
+      action?.kind === 'modifyActionValue' && path.join('.') === 'parameters.value'
+        ? action.parameters.key
+        : fieldName(path);
+    return {
+      ...input,
+      pin: pin(
+        { kind: 'data-input', owner, nodeId, path, type },
+        layoutId,
+        0,
+        top + (i + 0.5) * PORT_HEIGHT,
+        label,
+      ),
+    };
+  });
+}
+
+function outputPins(
+  owner: NodeKind,
+  nodeId: string,
+  layoutId: string,
+  ports: readonly GraphPort[],
+  width: number,
+  top: number,
+) {
+  return ports.map(({ path, target }, index) => {
+    let label = '执行';
+    if (owner === 'action') {
+      if (path[0] === 'next') label = t('actionGraphEditor.next');
+      else {
+        const fieldPath = path.slice(1, -1);
+        const part = fieldPath.find(part => /^\d+$/.test(part));
+        label = `${fieldName(fieldPath)}${part === undefined ? '' : ` ${Number(part) + 1}`}`;
+      }
+    }
+    return {
+      target,
+      pin: pin(
+        { kind: 'action', owner, nodeId, path },
+        layoutId,
+        width,
+        top + (index + 0.5) * PORT_HEIGHT,
+        label,
+      ),
+    };
+  });
+}
 // 动作内容与位置分开计算，拖动节点不会重新扫描整张图的参数或控制出口。
 const nodeMetadata = computed(() =>
   Object.entries(props.graph.nodes).map(([id, node]) => {
-    const title = actionNodeTitle(node.action.kind);
-    const ports = listGraphPorts(node).map(port => {
-      if (port.path[0] === 'next')
-        return {
-          ...port,
-          graph: { value: toRaw(props.graph), scope: props.graphScope },
-          label: t('actionGraphEditor.next'),
-        };
-      const fieldPath = port.path.slice(1, -1);
-      const index = fieldPath.find(part => /^\d+$/.test(part));
-      return {
-        ...port,
-        graph: { value: toRaw(props.graph), scope: props.graphScope },
-        label: `${fieldName(fieldPath)}${index === undefined ? '' : ` ${Number(index) + 1}`}`,
-      };
-    });
+    const layout = layoutId('action', id);
+    const ports = outputPins('action', id, layout, listGraphPorts(node), NODE_WIDTH, HEADER_HEIGHT);
+    const inputs = inputPins(
+      'action',
+      id,
+      layout,
+      actionTypedInputs(node.action),
+      HEADER_HEIGHT + PORT_HEIGHT,
+    );
     return {
       id,
-      graph: { value: toRaw(props.graph), scope: props.graphScope },
-      layoutId: layoutId(actionLayoutIds, 'action', id),
+      layoutId: layout,
       width: NODE_WIDTH,
       kind: node.action.kind,
-      title,
-      dataInputs: actionTypedInputs(node.action).map(input => ({
-        ...input,
-        graph: { value: toRaw(props.graph), scope: props.graphScope },
-      })),
+      title: actionNodeTitle(node.action.kind),
+      inputs,
       ports,
-      owner: 'action' as const,
-      outputTop: HEADER_HEIGHT,
-      height:
-        HEADER_HEIGHT +
-        Math.max(1, ports.length, actionTypedInputs(node.action).length + 1) * PORT_HEIGHT +
-        12,
+      mainPin: pin(
+        { kind: 'input', nodeId: id },
+        layout,
+        0,
+        HEADER_HEIGHT + PORT_HEIGHT / 2,
+        '执行入口',
+      ),
+      height: HEADER_HEIGHT + Math.max(ports.length, inputs.length + 1) * PORT_HEIGHT + 12,
       isBranch: ports.length > 1,
       isCall: node.action.kind === 'callMacro' || node.action.kind === 'callResource',
     };
   }),
 );
 const nodeMetadataById = computed(() => new Map(nodeMetadata.value.map(node => [node.id, node])));
+const effects = computed(() => effectfulDataNodes(props.graph));
 const dataMetadata = computed(() =>
   Object.entries(props.graph.dataNodes ?? {}).map(([id, node]) => {
-    const inputs = dataTypedInputs(node).map(input => ({
-      ...input,
-      graph: { value: toRaw(props.graph), scope: props.graphScope },
-    }));
+    const layout = layoutId('data', id);
     const expression = node.expression;
-    const ports = listDataActionPorts(node).map(port => ({
-      ...port,
-      label: '执行',
-      graph: { value: toRaw(props.graph), scope: props.graphScope },
-    }));
-    const stringRead =
+    const key =
       node.type === 'string' && typeof expression === 'object' && 'blackboardKey' in expression
         ? expression.blackboardKey
+        : node.type === 'number' && node.expression.kind === 'blackboard'
+          ? node.expression.key
+          : undefined;
+    const parameter =
+      node.type === 'number' && node.expression.kind === 'parameter'
+        ? node.expression.parameter
         : undefined;
-    const numeric = node.type === 'number' ? node.expression : undefined;
-    const variable =
-      stringRead !== undefined || numeric?.kind === 'blackboard' || numeric?.kind === 'parameter';
+    const variable = key !== undefined || parameter !== undefined;
+    const width = key === undefined ? NODE_WIDTH : blackboardNodeWidth(key);
+    const outputTop = HEADER_HEIGHT + PORT_HEIGHT;
+    const ports = outputPins('data', id, layout, listDataActionPorts(node), width, outputTop);
     const title = dataNodeTitle(node);
     const symbol = compactDataSymbol(node);
     const inputTop = symbol ? 8 : HEADER_HEIGHT;
+    const inputs = inputPins('data', id, layout, dataTypedInputs(node), inputTop);
     const height = variable
       ? VARIABLE_HEIGHT
       : inputTop + Math.max(1 + ports.length, inputs.length) * PORT_HEIGHT + 12;
     return {
       id,
-      graph: { value: toRaw(props.graph), scope: props.graphScope },
-      layoutId: layoutId(dataLayoutIds, 'data', id),
-      width:
-        stringRead !== undefined || numeric?.kind === 'blackboard'
-          ? blackboardNodeWidth(stringRead ?? (numeric?.kind === 'blackboard' ? numeric.key : ''))
-          : NODE_WIDTH,
+      layoutId: layout,
+      width,
       height,
-      inputTop,
       symbol,
-      outputY: variable || symbol ? height / 2 : HEADER_HEIGHT + PORT_HEIGHT / 2,
-      variableName:
-        stringRead ??
-        (numeric?.kind === 'blackboard'
-          ? numeric.key
-          : numeric?.kind === 'parameter'
-            ? numeric.parameter
-            : ''),
+      variableName: key ?? parameter ?? '',
       variable,
-      parameter: numeric?.kind === 'parameter',
+      parameter: parameter !== undefined,
       inputs,
       ports,
-      owner: 'data' as const,
-      outputTop: HEADER_HEIGHT + PORT_HEIGHT,
+      outputTop,
+      mainPin: pin(
+        { kind: 'data-output', nodeId: id, type: node.type },
+        layout,
+        width,
+        variable || symbol ? height / 2 : HEADER_HEIGHT + PORT_HEIGHT / 2,
+        '结果',
+      ),
       type: node.type,
       title,
-      effects: dataNodeHasEffects(props.graph, id),
+      effects: effects.value.has(id),
     };
   }),
 );
 const dataMetadataById = computed(() => new Map(dataMetadata.value.map(node => [node.id, node])));
-const dataModels = computed(() =>
-  dataMetadata.value.map(node => ({
-    ...node,
-    ...(positions.get(node.layoutId) ?? { x: 0, y: 0 }),
+const connectedNodes = computed(() => [...nodeMetadata.value, ...dataMetadata.value]);
+const dataConnections = computed(() =>
+  connectedNodes.value.flatMap(node =>
+    node.inputs.flatMap(({ source, pin: input }) => {
+      if (source === null) return [];
+      const output = dataMetadataById.value.get(source)?.mainPin;
+      if (!output) return [];
+      return [{ id: input.key, from: output.layoutId, to: input.layoutId, input, output, source }];
+    }),
+  ),
+);
+function pinPoint(pin: PendingConnection) {
+  const position = positions.get(pin.layoutId);
+  return { x: (position?.x ?? 0) + pin.x, y: (position?.y ?? 0) + pin.y };
+}
+function pathBetween(from: { x: number; y: number }, to: { x: number; y: number }) {
+  return curve(from.x, from.y, to.x, to.y);
+}
+const dataCurves = computed(() =>
+  dataConnections.value.map(edge => ({
+    ...edge,
+    path: pathBetween(pinPoint(edge.output), pinPoint(edge.input)),
   })),
 );
-function dataInputPin(
-  owner: 'action' | 'data',
-  nodeId: string,
-  input: DataInput & GraphSnapshot,
-): DataPin {
-  return {
-    kind: 'data-input',
-    graph: input.graph,
-    owner,
-    nodeId,
-    path: input.path,
-    type: input.type,
-    label: dataInputLabel(owner, nodeId, input.path),
-  };
-}
-function dataInputLabel(owner: 'action' | 'data', nodeId: string, path: readonly string[]): string {
-  const action = owner === 'action' ? props.graph.nodes[nodeId]?.action : undefined;
-  if (action?.kind === 'modifyActionValue' && path.join('.') === 'parameters.value')
-    return action.parameters.key;
-  return fieldName(path);
-}
-function dataOutputPin(
-  node: { id: string; type: 'number' | 'boolean' | 'string' } & GraphSnapshot,
-): DataPin {
-  return {
-    graph: node.graph,
-    kind: 'data-output',
-    nodeId: node.id,
-    type: node.type,
-    label: '结果',
-  };
-}
-const dataConnections = computed(() => {
-  const owners = [
-    ...nodeMetadata.value.map(n => ({
-      ...n,
-      owner: 'action' as const,
-      inputs: n.dataInputs,
-      offset: 1,
-    })),
-    ...dataMetadata.value.map(n => ({ ...n, owner: 'data' as const, offset: 0 })),
-  ];
-  return owners.flatMap(node =>
-    node.inputs.flatMap((input, i) => {
-      const from = input.source === null ? undefined : dataLayoutIds.get(input.source);
-      if (!from) return [];
-      return [
-        {
-          id: JSON.stringify([node.owner, node.id, input.path]),
-          from,
-          to: node.layoutId,
-          input: dataInputPin(node.owner, node.id, input),
-          source: input.source!,
-          y:
-            ('inputTop' in node ? node.inputTop : HEADER_HEIGHT) +
-            (i + node.offset + 0.5) * PORT_HEIGHT,
-        },
-      ];
-    }),
-  );
-});
-const dataCurves = computed(() =>
-  dataConnections.value.map(edge => {
-    const from = positions.get(edge.from) ?? { x: 0, y: 0 };
-    const to = positions.get(edge.to) ?? { x: 0, y: 0 };
-    return {
-      ...edge,
-      path: curve(
-        from.x + dataMetadataById.value.get(edge.source)!.width,
-        from.y + dataMetadataById.value.get(edge.source)!.outputY,
-        to.x,
-        to.y + edge.y,
-      ),
-    };
-  }),
-);
+
 const entryMetadata = computed(() =>
   props.entryGroups.map(group => {
+    const layout = layoutId('entry', group.id);
     const isTimeline = group.id === 'timeline';
     // 每个正式调度完整显示为一行和一个输出，保持原配置顺序与独立调用身份。
     const rows = group.entries.map((entry, index) => {
@@ -420,7 +408,13 @@ const entryMetadata = computed(() =>
         index,
         targetId: entry.targetId,
         targetTitle,
-        entryIds: [entry.id],
+        pin: pin(
+          { kind: 'entry', groupId: group.id, entryIds: [entry.id] },
+          layout,
+          ENTRY_WIDTH,
+          HEADER_HEIGHT + (index + 0.5) * ENTRY_ROW_HEIGHT,
+          '调度出口',
+        ),
         timeLabel:
           entry.startFrame === undefined
             ? entry.label
@@ -433,97 +427,41 @@ const entryMetadata = computed(() =>
             : `第 ${entry.startFrame} 帧启动，${entry.endFrame === undefined ? '未单独设置结束帧' : `第 ${entry.endFrame} 帧结束`}（相对此入口的触发时刻） · ${targetTitle}`,
         height: ENTRY_ROW_HEIGHT,
         top: HEADER_HEIGHT + index * ENTRY_ROW_HEIGHT,
-        outputY: HEADER_HEIGHT + (index + 0.5) * ENTRY_ROW_HEIGHT,
       };
     });
     return {
       id: group.id,
-      graph: { value: toRaw(props.graph), scope: props.graphScope },
       label: group.label,
       count: group.entries.length,
       isTimeline,
-      layoutId: layoutId(entryLayoutIds, 'entry', group.id),
+      layoutId: layout,
       width: ENTRY_WIDTH,
       height: HEADER_HEIGHT + rows.length * ENTRY_ROW_HEIGHT + 12,
       rows,
     };
   }),
 );
-const nodeModels = computed(() =>
-  nodeMetadata.value.map(node => ({
-    ...node,
-    ...(positions.get(node.layoutId) ?? { x: 0, y: 0 }),
-  })),
-);
-const entryModels = computed(() =>
-  entryMetadata.value.map(group => ({
-    ...group,
-    ...(positions.get(group.layoutId) ?? { x: 0, y: 0 }),
-  })),
-);
-const nodeById = computed(() => new Map(nodeModels.value.map(node => [node.id, node])));
-const entryById = computed(() => new Map(entryModels.value.map(group => [group.id, group])));
-function pinKey(pin: PendingConnection): string {
-  if (pin.kind === 'data-input') return JSON.stringify([pin.kind, pin.owner, pin.nodeId, pin.path]);
-  if (pin.kind === 'data-output') return JSON.stringify([pin.kind, pin.nodeId]);
-  return JSON.stringify(
-    pin.kind === 'action'
-      ? ['action', pin.owner, pin.nodeId, pin.path]
-      : pin.kind === 'entry'
-        ? ['entry', pin.groupId, pin.entryIds]
-        : ['input', pin.nodeId],
-  );
+function positioned<T extends { layoutId: string }>(nodes: readonly T[]) {
+  return nodes.map(node => ({ ...node, ...(positions.get(node.layoutId) ?? { x: 0, y: 0 }) }));
 }
-function actionPin(
-  nodeId: string,
-  port: ReturnType<typeof listGraphPorts>[number] & GraphSnapshot,
-  owner: 'action' | 'data' = 'action',
-): OutputPin {
-  return { graph: port.graph, kind: 'action', owner, nodeId, path: port.path, label: port.label };
-}
-function entryPin(groupId: string, entryId: string, graph: GraphInteractionSnapshot): OutputPin {
-  return { graph, kind: 'entry', groupId, entryIds: [entryId], label: '调度出口' };
-}
-function inputPin(nodeId: string, graph: GraphInteractionSnapshot): PendingConnection {
-  return { graph, kind: 'input', nodeId, label: '执行入口' };
-}
+const nodeModels = computed(() => positioned(nodeMetadata.value));
+const dataModels = computed(() => positioned(dataMetadata.value));
+const entryModels = computed(() => positioned(entryMetadata.value));
 const pins = computed(() => {
   const result = new Map<string, PendingConnection>();
-  for (const node of dataMetadata.value) {
-    for (const port of node.ports) {
-      const output = actionPin(node.id, port, 'data');
-      result.set(pinKey(output), output);
-    }
-    const output = dataOutputPin(node);
-    result.set(pinKey(output), output);
-    for (const input of node.inputs) {
-      const pin = dataInputPin('data', node.id, input);
-      result.set(pinKey(pin), pin);
-    }
-  }
-  for (const node of nodeMetadata.value) {
-    for (const input of node.dataInputs) {
-      const pin = dataInputPin('action', node.id, input);
-      result.set(pinKey(pin), pin);
-    }
-    const input = inputPin(node.id, node.graph);
-    result.set(pinKey(input), input);
-    for (const port of node.ports) {
-      const output = actionPin(node.id, port);
-      result.set(pinKey(output), output);
-    }
+  for (const node of connectedNodes.value) {
+    result.set(node.mainPin.key, node.mainPin);
+    for (const { pin } of node.inputs) result.set(pin.key, pin);
+    for (const { pin } of node.ports) result.set(pin.key, pin);
   }
   for (const group of entryMetadata.value)
-    for (const row of group.rows) {
-      const output = entryPin(group.id, row.id, group.graph);
-      result.set(pinKey(output), output);
-    }
+    for (const { pin } of group.rows) result.set(pin.key, pin);
   return result;
 });
 const selectedEntryTarget = computed(() => {
   if (props.selectedEntryId === null) return null;
   for (const group of entryMetadata.value) {
-    const row = group.rows.find(row => row.entryIds.includes(props.selectedEntryId!));
+    const row = group.rows.find(row => row.id === props.selectedEntryId);
     if (row !== undefined) return row.targetId;
   }
   return null;
@@ -581,58 +519,34 @@ function curve(fromX: number, fromY: number, toX: number, toY: number): string {
   const bend = Math.max(70, Math.abs(toX - fromX) * 0.46);
   return `M ${fromX} ${fromY} C ${fromX + bend} ${fromY}, ${toX - bend} ${toY}, ${toX} ${toY}`;
 }
-function outputPoint(
-  node: { x: number; y: number; width: number; outputTop: number },
-  index: number,
-) {
-  return { x: node.x + node.width, y: node.y + node.outputTop + PORT_HEIGHT * (index + 0.5) };
+function outputEdge(sourcePin: OutputPin, target: string | null) {
+  if (target === null) return [];
+  const input = nodeMetadataById.value.get(target)?.mainPin;
+  if (!input) return [];
+  return [
+    {
+      id: sourcePin.key,
+      from: sourcePin.layoutId,
+      to: input.layoutId,
+      fromAction:
+        sourcePin.kind === 'action' && sourcePin.owner === 'action' ? sourcePin.nodeId : null,
+      toAction: target,
+      entryIds: sourcePin.kind === 'entry' ? sourcePin.entryIds : [],
+      sourcePin,
+      input,
+    },
+  ];
 }
 const edgeTopology = computed(() => [
-  ...[...nodeMetadata.value, ...dataMetadata.value].flatMap(node =>
-    node.ports.flatMap((port, index) => {
-      if (port.target === null) return [];
-      const target = actionLayoutIds.get(port.target);
-      if (target === undefined || !Object.hasOwn(props.graph.nodes, port.target)) return [];
-      return [
-        {
-          id: JSON.stringify([node.owner, node.id, port.path]),
-          from: node.layoutId,
-          to: target,
-          fromAction: node.owner === 'action' ? node.id : null,
-          toAction: port.target,
-          entryIds: [] as readonly string[],
-          sourcePin: actionPin(node.id, port, node.owner),
-          width: node.width,
-          outputY: node.outputTop + PORT_HEIGHT * (index + 0.5),
-        },
-      ];
-    }),
+  ...connectedNodes.value.flatMap(node =>
+    node.ports.flatMap(port => outputEdge(port.pin, port.target)),
   ),
   ...entryMetadata.value.flatMap(group =>
-    group.rows.flatMap(row => {
-      if (row.targetId === null) return [];
-      const target = actionLayoutIds.get(row.targetId);
-      if (target === undefined || !Object.hasOwn(props.graph.nodes, row.targetId)) return [];
-      return [
-        {
-          id: JSON.stringify(['entry-edge', group.id, row.id]),
-          from: group.layoutId,
-          to: target,
-          fromAction: null,
-          toAction: row.targetId,
-          entryIds: row.entryIds,
-          sourcePin: entryPin(group.id, row.id, group.graph),
-          width: ENTRY_WIDTH,
-          outputY: row.outputY,
-        },
-      ];
-    }),
+    group.rows.flatMap(row => outputEdge(row.pin, row.targetId)),
   ),
 ]);
 const edges = computed(() =>
   edgeTopology.value.map(edge => {
-    const from = positions.get(edge.from) ?? { x: 0, y: 0 };
-    const to = positions.get(edge.to) ?? { x: 0, y: 0 };
     const selected =
       selectedWire.value !== null
         ? edge.id === selectedWire.value.id
@@ -645,86 +559,29 @@ const edges = computed(() =>
       selected,
       hovered:
         hoveredWire.value === edge.id ||
-        hoveredPin.value === pinKey(edge.sourcePin) ||
-        hoveredPin.value === pinKey(inputPin(edge.toAction, edge.sourcePin.graph)),
+        hoveredPin.value === edge.sourcePin.key ||
+        hoveredPin.value === edge.input.key,
       faded:
         (selectedWire.value !== null ||
           props.selectedEntryId !== null ||
           props.selectedId !== null) &&
         !selected,
-      path: curve(
-        from.x + edge.width,
-        from.y + edge.outputY,
-        to.x,
-        to.y + HEADER_HEIGHT + PORT_HEIGHT / 2,
-      ),
+      path: pathBetween(pinPoint(edge.sourcePin), pinPoint(edge.input)),
     };
   }),
 );
 const pendingCurve = computed(() => {
   const pending = pendingConnection.value;
-  if (pending?.kind === 'data-input' || pending?.kind === 'data-output') {
-    const metadata =
-      pending.kind === 'data-output' || pending.owner === 'data'
-        ? dataMetadata.value.find(n => n.id === pending.nodeId)
-        : nodeMetadata.value.find(n => n.id === pending.nodeId);
-    if (!metadata) return null;
-    const position = positions.get(metadata.layoutId);
-    if (!position) return null;
-    let row = 0;
-    if (pending.kind === 'data-input') {
-      const inputs = 'inputs' in metadata ? metadata.inputs : metadata.dataInputs;
-      row =
-        inputs.findIndex(p => JSON.stringify(p.path) === JSON.stringify(pending.path)) +
-        (pending.owner === 'action' ? 1 : 0);
-    }
-    const x = position.x + (pending.kind === 'data-output' ? metadata.width : 0);
-    const y =
-      position.y +
-      (pending.kind === 'data-output' && 'outputY' in metadata
-        ? metadata.outputY
-        : ('inputTop' in metadata ? metadata.inputTop : HEADER_HEIGHT) + (row + 0.5) * PORT_HEIGHT);
-    const mouseX = (pointer.x - camera.x) / camera.zoom;
-    const mouseY = (pointer.y - camera.y) / camera.zoom;
-    return pending.kind === 'data-output'
-      ? curve(x, y, mouseX, mouseY)
-      : curve(mouseX, mouseY, x, y);
-  }
-  if (pending === null) return null;
-  if (pending.kind === 'input') {
-    const node = nodeById.value.get(pending.nodeId);
-    if (!node) return null;
-    return curve(
-      (pointer.x - camera.x) / camera.zoom,
-      (pointer.y - camera.y) / camera.zoom,
-      node.x,
-      node.y + HEADER_HEIGHT + PORT_HEIGHT / 2,
-    );
-  }
-  let from: { x: number; y: number };
-  if (pending.kind === 'action') {
-    const node =
-      pending.owner === 'action'
-        ? nodeById.value.get(pending.nodeId)
-        : dataModels.value.find(node => node.id === pending.nodeId);
-    if (node === undefined) return null;
-    const index = node.ports.findIndex(
-      port => JSON.stringify(port.path) === JSON.stringify(pending.path),
-    );
-    if (index < 0) return null;
-    from = outputPoint(node, index);
-  } else {
-    const group = entryById.value.get(pending.groupId);
-    const row = group?.rows.find(row => row.entryIds[0] === pending.entryIds[0]);
-    if (group === undefined || row === undefined) return null;
-    from = { x: group.x + ENTRY_WIDTH, y: group.y + row.outputY };
-  }
-  return curve(
-    from.x,
-    from.y,
-    (pointer.x - camera.x) / camera.zoom,
-    (pointer.y - camera.y) / camera.zoom,
-  );
+  const current = pending && pins.value.get(pending.key);
+  if (!current) return null;
+  const mouse = {
+    x: (pointer.x - camera.x) / camera.zoom,
+    y: (pointer.y - camera.y) / camera.zoom,
+  };
+  const point = pinPoint(current);
+  return current.kind === 'data-input' || current.kind === 'input'
+    ? pathBetween(mouse, point)
+    : pathBetween(point, mouse);
 });
 const worldStyle = computed(() => ({
   transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`,
@@ -752,32 +609,25 @@ function fit(): void {
   fitToBounds();
 }
 
-function focusNode(id: string): void {
-  const node = nodeById.value.get(id);
-  if (node === undefined) return;
+function focusRect(x: number, y: number, width: number, height: number) {
   view.positioned = true;
   camera.zoom = Math.max(0.75, camera.zoom);
-  camera.x = viewportSize.width / 2 - (node.x + NODE_WIDTH / 2) * camera.zoom;
-  camera.y = viewportSize.height / 2 - (node.y + node.height / 2) * camera.zoom;
+  camera.x = viewportSize.width / 2 - (x + width / 2) * camera.zoom;
+  camera.y = viewportSize.height / 2 - (y + height / 2) * camera.zoom;
 }
-function focusData(id: string): void {
-  const node = dataModels.value.find(node => node.id === id);
+function focusNode(id: string, data = false) {
+  const node = (data ? dataMetadataById : nodeMetadataById).value.get(id);
   if (!node) return;
-  view.positioned = true;
-  camera.zoom = Math.max(0.75, camera.zoom);
-  camera.x = viewportSize.width / 2 - (node.x + node.width / 2) * camera.zoom;
-  camera.y = viewportSize.height / 2 - (node.y + node.height / 2) * camera.zoom;
+  const point = positions.get(node.layoutId);
+  if (point) focusRect(point.x, point.y, node.width, node.height);
 }
-
+function focusData(id: string) {
+  focusNode(id, true);
+}
 function focusEntry(id: string): void {
   for (const group of entryModels.value) {
-    const row = group.rows.find(row => row.entryIds.includes(id));
-    if (row === undefined) continue;
-    view.positioned = true;
-    camera.zoom = Math.max(0.75, camera.zoom);
-    camera.x = viewportSize.width / 2 - (group.x + ENTRY_WIDTH / 2) * camera.zoom;
-    camera.y = viewportSize.height / 2 - (group.y + row.top + row.height / 2) * camera.zoom;
-    return;
+    const row = group.rows.find(row => row.id === id);
+    if (row) return focusRect(group.x, group.y + row.top, group.width, row.height);
   }
 }
 
@@ -817,11 +667,7 @@ function openTimelineEditor(): void {
 
 function cancelConnection(): void {
   cancelGesture();
-  pendingConnection.value = null;
-  pinGesture = undefined;
-  hoveredPin.value = null;
   selectedWire.value = null;
-  if (dragCapture && !drag) releaseCapture();
 }
 
 watch([() => props.selectedId, () => props.selectedEntryId], ([nodeId, entryId]) => {
@@ -905,45 +751,36 @@ function autoLayout(): void {
   fit();
 }
 
+type LayoutNode = { id: string; layoutId: string };
 function publishPositions(userEdit: boolean): void {
+  const save = (nodes: readonly LayoutNode[]) =>
+    Object.fromEntries(nodes.map(node => [node.id, { ...positions.get(node.layoutId)! }]));
   emit(
     'changePresentation',
     {
-      nodePositions: Object.fromEntries(
-        nodeMetadata.value.map(node => [node.id, { ...positions.get(node.layoutId)! }]),
-      ),
-      dataPositions: Object.fromEntries(
-        dataMetadata.value.map(node => [node.id, { ...positions.get(node.layoutId)! }]),
-      ),
-      entryPositions: Object.fromEntries(
-        entryMetadata.value.map(node => [node.id, { ...positions.get(node.layoutId)! }]),
-      ),
+      nodePositions: save(nodeMetadata.value),
+      dataPositions: save(dataMetadata.value),
+      entryPositions: save(entryMetadata.value),
     },
     userEdit,
   );
 }
-
 watch(
   [() => props.graph, () => props.entryGroups, () => props.presentation],
   () => {
     positions.clear();
-    for (const node of dataMetadata.value) {
-      const point = props.presentation?.dataPositions?.[node.id];
-      if (point) positions.set(node.layoutId, { ...point });
-    }
-    for (const node of nodeMetadata.value) {
-      const point = props.presentation?.nodePositions[node.id];
-      if (point) positions.set(node.layoutId, { ...point });
-    }
-    for (const node of entryMetadata.value) {
-      const point = props.presentation?.entryPositions[node.id];
-      if (point) positions.set(node.layoutId, { ...point });
-    }
-    const currentIds = new Set(layoutMetadata.value.map(item => item.layoutId));
-    for (const id of positions.keys()) if (!currentIds.has(id)) positions.delete(id);
+    const restore = (nodes: readonly LayoutNode[], points: GraphPresentation['dataPositions']) => {
+      if (!points) return;
+      for (const { layoutId, id } of nodes)
+        if (Object.hasOwn(points, id)) positions.set(layoutId, { ...points[id]! });
+    };
+    restore(nodeMetadata.value, props.presentation?.nodePositions);
+    restore(entryMetadata.value, props.presentation?.entryPositions);
+    restore(dataMetadata.value, props.presentation?.dataPositions);
+    const currentIds = layoutMetadata.value.map(item => item.layoutId);
     if (positions.size === 0) {
       arrange();
-    } else if (positions.size < currentIds.size) {
+    } else if (positions.size < currentIds.length) {
       const saved = new Map(positions);
       // 新节点同样由完整 DAG 计算位置。以最近的已有消费者为参照平移新增
       // 分支，只采用新节点的坐标，避免重新打开时覆盖用户已调整的布局。
@@ -981,23 +818,7 @@ watch(
     }
     publishPositions(false);
     const pending = pendingConnection.value;
-    if (
-      pending?.kind === 'action' &&
-      !Object.hasOwn(
-        pending.owner === 'data' ? (props.graph.dataNodes ?? {}) : props.graph.nodes,
-        pending.nodeId,
-      )
-    )
-      pendingConnection.value = null;
-    if (
-      pending?.kind === 'entry' &&
-      !props.entryGroups.some(
-        group =>
-          group.id === pending.groupId &&
-          pending.entryIds.every(id => group.entries.some(entry => entry.id === id)),
-      )
-    )
-      pendingConnection.value = null;
+    if (pending && !pins.value.has(pending.key)) pendingConnection.value = null;
   },
   { immediate: true },
 );
@@ -1009,134 +830,106 @@ function updatePointer(event: PointerEvent): void {
   pointer.y = event.clientY - rect.top;
 }
 
-function startPan(event: PointerEvent): void {
-  if (drag || pinGesture) return;
-  if (event.button === 0) {
-    if (!props.beforeInteraction()) return;
-    contextMenu.value = null;
-    selectedWire.value = null;
-    cancelConnection();
-    emit('clearSelection');
-  }
-  if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
-  contextMenu.value = null;
-  view.positioned = true;
-  event.preventDefault();
-  viewport.value?.focus({ preventScroll: true });
-  updatePointer(event);
-  drag = {
-    kind: 'pan',
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    x: camera.x,
-    y: camera.y,
-    moved: false,
-  };
-  dragCapture = event.currentTarget as HTMLElement;
-  activePointerId = event.pointerId;
-  dragCapture.setPointerCapture(event.pointerId);
+function captureGesture(event: PointerEvent, target: GestureTarget) {
+  // 拖节点让标题保留双击，接线由画布捕获以便跨节点移动。
+  const capture = target.kind === 'pin' ? viewport.value : (event.currentTarget as HTMLElement);
+  if (!capture) return;
+  const { pointerId, clientX: startX, clientY: startY } = event;
+  gesture = { pointerId, startX, startY, target, capture, moved: false };
+  capture.setPointerCapture(pointerId);
 }
 
-function startItemDrag(event: PointerEvent, id: string, actionId?: string): void {
-  if (props.readonly && event.button === 0) return;
-  if (event.button === 1 || event.button === 2) {
-    startPan(event);
-    return;
+function startDrag(event: PointerEvent, id?: string, actionId?: string): void {
+  if (gesture || event.button < 0 || event.button > 2) return;
+  const layoutId = event.button === 0 ? id : undefined;
+  if (event.button === 0) {
+    if ((props.readonly && layoutId !== undefined) || !props.beforeInteraction()) return;
+    selectedWire.value = null;
+    if (layoutId === undefined) {
+      cancelConnection();
+      emit('clearSelection');
+    }
   }
-  if (event.button !== 0 || drag || pinGesture || !props.beforeInteraction()) return;
   contextMenu.value = null;
-  selectedWire.value = null;
   view.positioned = true;
   event.preventDefault();
   viewport.value?.focus({ preventScroll: true });
-  if (actionId !== undefined) emit('select', actionId);
-  const position = positions.get(id);
-  if (position === undefined) return;
-  drag = {
-    kind: 'node',
-    pointerId: event.pointerId,
-    layoutId: id,
-    startX: event.clientX,
-    startY: event.clientY,
-    x: position.x,
-    y: position.y,
-    moved: false,
-  };
-  // 由标题自身捕获，移动事件仍冒泡到画布；双击仍归属标题，可打开时间线编辑区。
-  dragCapture = event.currentTarget as HTMLElement;
-  activePointerId = event.pointerId;
-  dragCapture.setPointerCapture(event.pointerId);
+  if (layoutId === undefined) {
+    updatePointer(event);
+    captureGesture(event, { kind: 'pan', x: camera.x, y: camera.y });
+  } else {
+    if (actionId !== undefined) emit('select', actionId);
+    const position = positions.get(layoutId);
+    if (position) captureGesture(event, { kind: 'node', layoutId, ...position });
+  }
 }
 
 function pointerMove(event: PointerEvent): void {
   updatePointer(event);
-  if (pinGesture?.pointerId === event.pointerId) {
-    if (Math.hypot(event.clientX - pinGesture.startX, event.clientY - pinGesture.startY) > 3)
-      pinGesture.moved = true;
+  if (gesture?.pointerId !== event.pointerId) return;
+  const { target, startX, startY } = gesture;
+  const dx = event.clientX - startX,
+    dy = event.clientY - startY;
+  if (!gesture.moved && Math.hypot(dx, dy) > 3) gesture.moved = true;
+  if (target.kind === 'pin') {
     hoveredPin.value = pinAtPoint(event)?.key ?? null;
-    return;
+  } else if (gesture.moved) {
+    if (target.kind === 'pan') {
+      camera.x = target.x + dx;
+      camera.y = target.y + dy;
+    } else {
+      positions.set(target.layoutId, {
+        x: target.x + dx / camera.zoom,
+        y: target.y + dy / camera.zoom,
+      });
+    }
   }
-  if (drag === undefined || drag.pointerId !== event.pointerId) return;
-  const dx = event.clientX - drag.startX;
-  const dy = event.clientY - drag.startY;
-  if (Math.hypot(dx, dy) > 3) drag.moved = true;
-  if (drag.kind === 'pan') {
-    camera.x = drag.x + dx;
-    camera.y = drag.y + dy;
-  } else {
-    positions.set(drag.layoutId, { x: drag.x + dx / camera.zoom, y: drag.y + dy / camera.zoom });
-  }
+}
+
+function releaseGesture(): void {
+  if (!gesture) return;
+  const { capture, pointerId } = gesture;
+  // 先清空手势，释放引起的 lostpointercapture 不应撤销已提交的操作。
+  gesture = undefined;
+  if (capture.hasPointerCapture(pointerId)) capture.releasePointerCapture(pointerId);
 }
 
 function pointerUp(event: PointerEvent): void {
-  if (pinGesture?.pointerId === event.pointerId) {
-    const gesture = pinGesture;
+  if (gesture?.pointerId !== event.pointerId) return;
+  const { target, moved } = gesture;
+  releaseGesture();
+  if (target.kind === 'pin') {
     const origin = pendingConnection.value;
-    const target = pinAtPoint(event)?.pin;
-    pinGesture = undefined;
-    releaseCapture();
-    if (gesture.moved) {
-      if (origin && target) connectPins(origin, target);
+    if (moved) {
+      const dest = pinAtPoint(event)?.pin;
+      if (origin && dest) connectPins(origin, dest);
       pendingConnection.value = null;
-    } else if (gesture.previous && origin) {
-      if (pinKey(gesture.previous) === pinKey(origin)) pendingConnection.value = null;
-      else connectPins(gesture.previous, origin);
+    } else if (target.previous && origin) {
+      if (target.previous.key === origin.key) pendingConnection.value = null;
+      else connectPins(target.previous, origin);
     }
     return;
   }
-  if (drag === undefined || drag.pointerId !== event.pointerId) return;
-  suppressContextMenu = event.button === 2 && drag.moved;
-  if (drag.kind === 'pan' && !drag.moved) pendingConnection.value = null;
-  if (drag.kind === 'node' && drag.moved) publishPositions(true);
-  drag = undefined;
-  releaseCapture();
+  suppressContextMenu = event.button === 2 && moved;
+  if (target.kind === 'pan' && !moved) pendingConnection.value = null;
+  if (target.kind === 'node' && moved) publishPositions(true);
 }
 
-function releaseCapture(): void {
-  const capture = dragCapture;
-  dragCapture = undefined;
-  // 正常结束先清空手势，再释放捕获，避免 lostpointercapture 把已提交操作当成取消。
-  if (capture) {
-    if (activePointerId !== undefined && capture.hasPointerCapture(activePointerId))
-      capture.releasePointerCapture(activePointerId);
-  }
-  activePointerId = undefined;
+function cancelPointer(event: PointerEvent) {
+  if (gesture?.pointerId === event.pointerId) cancelGesture();
 }
-let activePointerId: number | undefined;
-function cancelGesture(event?: Event): void {
-  if (event instanceof PointerEvent && activePointerId !== event.pointerId) return;
-  if (drag?.kind === 'node') positions.set(drag.layoutId, { x: drag.x, y: drag.y });
-  else if (drag?.kind === 'pan') {
-    camera.x = drag.x;
-    camera.y = drag.y;
+
+function cancelGesture(): void {
+  const target = gesture?.target;
+  if (target?.kind === 'node') positions.set(target.layoutId, { x: target.x, y: target.y });
+  else if (target?.kind === 'pan') {
+    camera.x = target.x;
+    camera.y = target.y;
   }
-  drag = undefined;
-  pinGesture = undefined;
+  releaseGesture();
   pendingConnection.value = null;
   contextMenu.value = null;
   hoveredPin.value = null;
-  releaseCapture();
 }
 
 function pinAtPoint(event: PointerEvent) {
@@ -1186,9 +979,34 @@ function connectPins(first: PendingConnection, second: PendingConnection): void 
   else emit('connectEntry', output.entryIds, input.nodeId, output.graph);
   pendingConnection.value = null;
 }
+function pinBindings(pin: PendingConnection) {
+  return {
+    'data-graph-pin': pin.key,
+    onPointerenter: () => {
+      hoveredPin.value = pin.key;
+    },
+    onPointerleave: () => {
+      hoveredPin.value = null;
+    },
+    onPointerdown: (event: PointerEvent) => {
+      event.stopPropagation();
+      startPin(event, pin);
+    },
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      activatePin(event, pin);
+    },
+    onContextmenu: (event: MouseEvent) => {
+      event.stopPropagation();
+      event.preventDefault();
+      pinMenu(event, pin);
+    },
+  };
+}
+
 function startPin(event: PointerEvent, pin: PendingConnection): void {
   if (props.readonly) return;
-  if (event.button !== 0 || drag || pinGesture || !props.beforeInteraction()) return;
+  if (event.button !== 0 || gesture || !props.beforeInteraction()) return;
   event.preventDefault();
   contextMenu.value = null;
   selectedWire.value = null;
@@ -1197,17 +1015,8 @@ function startPin(event: PointerEvent, pin: PendingConnection): void {
     return;
   }
   updatePointer(event);
-  pinGesture = {
-    pointerId: event.pointerId,
-    startX: event.clientX,
-    startY: event.clientY,
-    previous: pendingConnection.value,
-    moved: false,
-  };
+  captureGesture(event, { kind: 'pin', previous: pendingConnection.value });
   pendingConnection.value = pin;
-  activePointerId = event.pointerId;
-  dragCapture = viewport.value;
-  dragCapture?.setPointerCapture(event.pointerId);
   viewport.value?.focus({ preventScroll: true });
 }
 function activatePin(event: MouseEvent, pin: PendingConnection): void {
@@ -1502,9 +1311,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', cancelGesture);
 });
 function placeNode(id: string, data: boolean, point: { x: number; y: number }) {
-  const layoutId = (data ? dataLayoutIds : actionLayoutIds).get(id);
-  if (layoutId) {
-    positions.set(layoutId, point);
+  const node = (data ? dataMetadataById : nodeMetadataById).value.get(id);
+  if (node) {
+    positions.set(node.layoutId, point);
     publishPositions(false);
   }
 }
@@ -1573,11 +1382,11 @@ defineExpose({
     ]"
     tabindex="0"
     aria-label="动作图画布"
-    @pointerdown="startPan"
+    @pointerdown="startDrag"
     @pointermove="pointerMove"
     @pointerup="pointerUp"
-    @pointercancel="cancelGesture"
-    @lostpointercapture="(drag || pinGesture) && cancelGesture()"
+    @pointercancel="cancelPointer"
+    @lostpointercapture="cancelPointer"
     @wheel.prevent.stop="wheel"
     @keydown="canvasKeydown"
     @contextmenu.prevent="canvasMenu($event)"
@@ -1686,7 +1495,7 @@ defineExpose({
         }"
         @pointerdown.stop="
           emit('selectData', node.id);
-          startItemDrag($event, node.layoutId);
+          startDrag($event, node.layoutId);
         "
       >
         <span v-if="node.variable" class="variable-name" :title="node.variableName">{{
@@ -1703,16 +1512,16 @@ defineExpose({
         >
           <button
             v-for="port in node.ports"
-            :key="port.path.join('.')"
+            :key="port.pin.key"
             type="button"
             class="output-port port-button"
-            :class="{ connected: port.target !== null }"
-            :data-graph-pin="pinKey(actionPin(node.id, port, 'data'))"
-            @pointerdown.stop="startPin($event, actionPin(node.id, port, 'data'))"
-            @click.stop="activatePin($event, actionPin(node.id, port, 'data'))"
-            @contextmenu.prevent.stop="pinMenu($event, actionPin(node.id, port, 'data'))"
+            :class="{
+              connected: port.target !== null,
+              pending: pendingConnection?.key === port.pin.key,
+            }"
+            v-bind="pinBindings(port.pin)"
           >
-            <span class="port-label">{{ port.label }}</span
+            <span class="port-label">{{ port.pin.label }}</span
             ><span class="port-pin" />
           </button>
         </div>
@@ -1725,29 +1534,23 @@ defineExpose({
         <button
           class="data-pin output"
           :class="node.type"
-          :style="{ top: `${node.outputY}px` }"
-          :data-graph-pin="pinKey(dataOutputPin(node))"
+          :style="{ top: `${node.mainPin.y}px` }"
+          v-bind="pinBindings(node.mainPin)"
           :aria-label="`${node.title} 结果`"
-          @pointerdown.stop="startPin($event, dataOutputPin(node))"
-          @click.stop="activatePin($event, dataOutputPin(node))"
-          @contextmenu.prevent.stop="pinMenu($event, dataOutputPin(node))"
         />
         <div
-          v-for="(input, index) in node.inputs"
-          :key="input.path.join('.')"
+          v-for="input in node.inputs"
+          :key="input.pin.key"
           class="data-input-row"
-          :style="{ top: `${node.inputTop + index * PORT_HEIGHT}px` }"
+          :style="{ top: `${input.pin.y - PORT_HEIGHT / 2}px` }"
         >
           <button
             class="data-pin input"
             :class="input.type"
-            :data-graph-pin="pinKey(dataInputPin('data', node.id, input))"
-            :aria-label="`${node.title} ${dataInputLabel('data', node.id, input.path)} 输入`"
-            @pointerdown.stop="startPin($event, dataInputPin('data', node.id, input))"
-            @click.stop="activatePin($event, dataInputPin('data', node.id, input))"
-            @contextmenu.prevent.stop="pinMenu($event, dataInputPin('data', node.id, input))"
+            v-bind="pinBindings(input.pin)"
+            :aria-label="`${node.title} ${input.pin.label} 输入`"
           />
-          <span v-if="!node.symbol">{{ fieldName(input.path) }}</span>
+          <span v-if="!node.symbol">{{ input.pin.label }}</span>
           <TypedDataInput
             class="data-input-row__control"
             :input="input"
@@ -1759,7 +1562,7 @@ defineExpose({
             "
             :label="`${node.title} ${input.path.join('.')}`"
             :readonly="readonly"
-            @constant="emit('constantData', 'data', node.id, input.path, $event, input.graph)"
+            @constant="emit('constantData', 'data', node.id, input.path, $event, input.pin.graph)"
             @locate="
               id => {
                 emit('selectData', id);
@@ -1788,9 +1591,7 @@ defineExpose({
           ])
         "
         :class="{
-          selected:
-            selectedEntryId !== null &&
-            group.rows.some(row => row.entryIds.includes(selectedEntryId!)),
+          selected: selectedEntryId !== null && group.rows.some(row => row.id === selectedEntryId),
         }"
         :style="{
           left: `${group.x}px`,
@@ -1798,7 +1599,7 @@ defineExpose({
           width: `${ENTRY_WIDTH}px`,
           height: `${group.height}px`,
         }"
-        @pointerdown.stop="($event.button === 1 || $event.button === 2) && startPan($event)"
+        @pointerdown.stop="($event.button === 1 || $event.button === 2) && startDrag($event)"
         @click.stop
       >
         <GraphNodeHeader
@@ -1806,7 +1607,7 @@ defineExpose({
           :title="group.label"
           :instance-id="group.id"
           :class="{ 'timeline-header': group.isTimeline }"
-          @pointerdown.stop="startItemDrag($event, group.layoutId)"
+          @pointerdown.stop="startDrag($event, group.layoutId)"
           @dblclick.stop="group.isTimeline && openTimelineEditor()"
         >
           <button
@@ -1844,17 +1645,9 @@ defineExpose({
             class="entry-output port-button"
             :class="{
               connected: row.targetId !== null,
-              pending:
-                pendingConnection?.kind === 'entry' &&
-                pendingConnection.groupId === group.id &&
-                pendingConnection.entryIds[0] === row.id,
+              pending: pendingConnection?.key === row.pin.key,
             }"
-            :data-graph-pin="pinKey(entryPin(group.id, row.id, group.graph))"
-            @pointerenter="hoveredPin = pinKey(entryPin(group.id, row.id, group.graph))"
-            @pointerleave="hoveredPin = null"
-            @pointerdown.stop="startPin($event, entryPin(group.id, row.id, group.graph))"
-            @click.stop="activatePin($event, entryPin(group.id, row.id, group.graph))"
-            @contextmenu.prevent.stop="pinMenu($event, entryPin(group.id, row.id, group.graph))"
+            v-bind="pinBindings(row.pin)"
           >
             <span class="port-pin" />
           </button>
@@ -1879,7 +1672,7 @@ defineExpose({
           width: `${NODE_WIDTH}px`,
           height: `${node.height}px`,
         }"
-        @pointerdown.stop="startItemDrag($event, node.layoutId, node.id)"
+        @pointerdown.stop="startDrag($event, node.layoutId, node.id)"
         @click.stop="emit('select', node.id)"
         @contextmenu.prevent.stop="nodeMenu($event, node.id)"
         @dblclick.stop="emit('openNode', node.id)"
@@ -1887,19 +1680,14 @@ defineExpose({
         <GraphNodeHeader
           :title="node.title"
           :instance-id="node.id"
-          @pointerdown.stop="startItemDrag($event, node.layoutId, node.id)"
+          @pointerdown.stop="startDrag($event, node.layoutId, node.id)"
         />
         <div class="node-ports">
           <button
             type="button"
             class="input-port port-button"
             :class="{ available: pendingConnection !== null && pendingConnection.kind !== 'input' }"
-            :data-graph-pin="pinKey(inputPin(node.id, node.graph))"
-            @pointerenter="hoveredPin = pinKey(inputPin(node.id, node.graph))"
-            @pointerleave="hoveredPin = null"
-            @pointerdown.stop="startPin($event, inputPin(node.id, node.graph))"
-            @click.stop="activatePin($event, inputPin(node.id, node.graph))"
-            @contextmenu.prevent.stop="pinMenu($event, inputPin(node.id, node.graph))"
+            v-bind="pinBindings(node.mainPin)"
           >
             <span class="port-pin" /><span class="input-label">{{
               t('actionGraphEditor.input')
@@ -1908,44 +1696,33 @@ defineExpose({
           <div class="output-ports">
             <button
               v-for="port in node.ports"
-              :key="JSON.stringify(port.path)"
+              :key="port.pin.key"
               type="button"
               class="output-port port-button"
               :class="{
                 connected: port.target !== null,
-                pending:
-                  pendingConnection?.kind === 'action' &&
-                  pendingConnection.nodeId === node.id &&
-                  JSON.stringify(pendingConnection.path) === JSON.stringify(port.path),
+                pending: pendingConnection?.key === port.pin.key,
               }"
-              :data-graph-pin="pinKey(actionPin(node.id, port))"
-              @pointerenter="hoveredPin = pinKey(actionPin(node.id, port))"
-              @pointerleave="hoveredPin = null"
-              @pointerdown.stop="startPin($event, actionPin(node.id, port))"
-              @click.stop="activatePin($event, actionPin(node.id, port))"
-              @contextmenu.prevent.stop="pinMenu($event, actionPin(node.id, port))"
+              v-bind="pinBindings(port.pin)"
             >
-              <span class="port-label">{{ port.label }}</span
+              <span class="port-label">{{ port.pin.label }}</span
               ><span class="port-pin" />
             </button>
           </div>
         </div>
         <div
-          v-for="(input, index) in node.dataInputs"
-          :key="input.path.join('.')"
+          v-for="input in node.inputs"
+          :key="input.pin.key"
           class="data-input-row action-data-input"
-          :style="{ top: `${HEADER_HEIGHT + (index + 1) * PORT_HEIGHT}px` }"
+          :style="{ top: `${input.pin.y - PORT_HEIGHT / 2}px` }"
         >
           <button
             class="data-pin input"
             :class="input.type"
-            :data-graph-pin="pinKey(dataInputPin('action', node.id, input))"
-            :aria-label="`${node.title} ${dataInputLabel('action', node.id, input.path)} 输入`"
-            @pointerdown.stop="startPin($event, dataInputPin('action', node.id, input))"
-            @click.stop="activatePin($event, dataInputPin('action', node.id, input))"
-            @contextmenu.prevent.stop="pinMenu($event, dataInputPin('action', node.id, input))"
+            v-bind="pinBindings(input.pin)"
+            :aria-label="`${node.title} ${input.pin.label} 输入`"
           />
-          <span>{{ dataInputLabel('action', node.id, input.path) }}</span>
+          <span>{{ input.pin.label }}</span>
           <TypedDataInput
             class="data-input-row__control"
             :input="input"
@@ -1957,7 +1734,7 @@ defineExpose({
             "
             :label="`${node.title} ${input.path.join('.')}`"
             :readonly="readonly"
-            @constant="emit('constantData', 'action', node.id, input.path, $event, input.graph)"
+            @constant="emit('constantData', 'action', node.id, input.path, $event, input.pin.graph)"
             @locate="
               id => {
                 emit('selectData', id);

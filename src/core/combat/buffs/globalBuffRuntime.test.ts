@@ -61,7 +61,6 @@ describe('GlobalBuffRuntime', () => {
     const party = new CombatBuffContainer('member', new CombatAttributeSet());
     const receiver = new BuffDefinitionOperationTarget(party, {
       get: () => undefined,
-      compile: entry => ({ id: entry.id, stackingType: entry.stackingType }),
     });
     const runtime: GlobalBuffRuntime = new GlobalBuffRuntime(
       () => [receiver],

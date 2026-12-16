@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as GeneratedSourceFormatter from '../src/compiler/publication/formatGeneratedSource.ts';
 
 const mocks = vi.hoisted(() => ({
+  movement: vi.fn(),
   combat: vi.fn(),
   oldGenerator: vi.fn(),
   snapshot: vi.fn(),
@@ -81,7 +82,7 @@ vi.mock('../scripts/generateBattleCommandMappingCatalog.ts', () => ({
   generateBattleCommandMappingCatalog: async () => ({}),
 }));
 vi.mock('../scripts/generateMovementSettingCatalog.ts', () => ({
-  generateMovementSettingCatalog: async () => ({}),
+  generateMovementSettingCatalog: mocks.movement,
 }));
 vi.mock('../scripts/generateHitStopCurveCatalog.ts', () => ({
   generateHitStopCurveCatalog: async () => ({}),
@@ -173,6 +174,7 @@ async function json(file: string, value: unknown) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.movement.mockResolvedValue({});
   mocks.combat.mockImplementation(
     async ({ candidateRoot, check }: { candidateRoot: string; check: boolean }) => {
       if (!check) {
@@ -228,7 +230,9 @@ beforeEach(() => {
         .replace(/\.json$/, '.asset');
       return new Response(
         JSON.stringify({
+          text: name,
           asset: {
+            Name: name.slice(0, -6),
             Container: `assets/beyond/dynamicassets/gamedata/gameplayconfig/${name === 'movementsetting_default.asset' ? 'movementsetting/' : ''}${name}`,
           },
         }),
@@ -319,6 +323,19 @@ describe('完整重建的统一战斗定义阶段', () => {
     const helper = path.join(root, 'src/data/operators/helper.ts');
     await json(helper, { handwritten: true });
     const { report, exitCode } = await rebuildGameData(args, root);
+    const configs = vi
+      .mocked(fetch)
+      .mock.calls.map(([url]) => String(url))
+      .filter(url => url.includes('/NativeConfig/'));
+    expect(configs).toHaveLength(6);
+    expect(new Set(configs).size).toBe(6);
+    expect(mocks.movement.mock.calls.map(([input]) => input)).toMatchObject(
+      [false, true].map(check => ({
+        source: { text: 'movementsetting_default.asset' },
+        misc: { text: 'gameplaymiscsetting.asset' },
+        check,
+      })),
+    );
     expect(report.stages.filter(stage => stage.status !== 'passed')).toEqual([]);
     expect(exitCode).toBe(0);
     expect(report.published).toBe(true);

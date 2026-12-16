@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
+import { useStructuredDraft } from './useStructuredDraft';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaInput } from '@/design-system';
 import type { ReferenceChoices } from '../definition-editor/fieldInputConfig';
@@ -18,13 +19,51 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [value: readonly string[] | undefined]; discard: [] }>();
 const { t } = useI18n();
-const editing = ref(false);
+
 const draft = shallowRef<readonly string[] | undefined>();
 const choice = ref('');
-const error = ref('');
-const awaiting = ref(false);
+
 const revision = ref(0);
-let session = 0;
+const {
+  editing,
+  error,
+  awaitingAcceptance: awaiting,
+  session,
+  reset,
+  begin,
+  discard,
+  revise,
+  apply,
+} = useStructuredDraft(props, emit, {
+  begin() {
+    if (
+      props.value !== undefined &&
+      (!Array.isArray(props.value) || !props.value.every(item => typeof item === 'string'))
+    )
+      throw new Error('invalid');
+    draft.value = props.value === undefined ? undefined : [...props.value];
+  },
+  clear() {
+    draft.value = undefined;
+    choice.value = '';
+  },
+  proposal() {
+    if (
+      !(draft.value === undefined && !props.required && props.kind !== 'nativeId') &&
+      !validStringCollection(
+        draft.value,
+        props.value,
+        props.kind,
+        props.referenceKind,
+        props.referenceChoices,
+      )
+    ) {
+      throw new Error('invalid');
+    }
+
+    return draft.value;
+  },
+});
 const displayed = computed(() => (editing.value ? draft.value : props.value));
 const rows = computed(() => (Array.isArray(displayed.value) ? displayed.value : []));
 const invalidNative = computed(
@@ -33,70 +72,30 @@ const invalidNative = computed(
 const validChoice = computed(() =>
   validCollectionEntry(choice.value, props.kind, props.referenceKind, props.referenceChoices),
 );
-function reset() {
-  session++;
-  editing.value = false;
-  draft.value = undefined;
-  choice.value = '';
-  error.value = '';
-  awaiting.value = false;
-}
-function begin() {
-  if (!props.editable || editing.value) return;
-  if (
-    props.value !== undefined &&
-    (!Array.isArray(props.value) || !props.value.every(item => typeof item === 'string'))
-  ) {
-    error.value = 'invalid';
-    return;
-  }
-  session++;
-  draft.value = props.value === undefined ? undefined : [...props.value];
-  editing.value = true;
-}
-function discard() {
-  reset();
-  emit('discard');
-}
-function revise() {
-  if (error.value === 'rejected') emit('discard');
-  error.value = '';
-}
 function replace(index: number, value: string) {
   if (
-    !props.editable ||
-    !editing.value ||
-    awaiting.value ||
-    (props.kind === 'nativeId'
+    props.kind === 'nativeId'
       ? typeof value !== 'string'
-      : !validCollectionEntry(value, props.kind, props.referenceKind, props.referenceChoices))
+      : !validCollectionEntry(value, props.kind, props.referenceKind, props.referenceChoices)
   )
     return;
-  revise();
+  if (!revise()) return;
   draft.value = rows.value.map((item, i) => (i === index ? value : item));
 }
 function add() {
-  if (!props.editable || !editing.value || awaiting.value || !validChoice.value) return;
-  revise();
+  if (!validChoice.value) return;
+  if (!revise()) return;
   draft.value = [...(draft.value ?? []), choice.value];
   choice.value = '';
 }
 function remove(index: number) {
-  if (!props.editable || !editing.value || awaiting.value) return;
-  revise();
+  if (!revise()) return;
   revision.value++;
   draft.value = rows.value.filter((_, i) => i !== index);
 }
 function move(index: number, delta: number) {
-  if (
-    !props.editable ||
-    !editing.value ||
-    awaiting.value ||
-    index + delta < 0 ||
-    index + delta >= rows.value.length
-  )
-    return;
-  revise();
+  if (index + delta < 0 || index + delta >= rows.value.length) return;
+  if (!revise()) return;
   revision.value++;
   const copy = [...rows.value];
   const [item] = copy.splice(index, 1);
@@ -104,46 +103,9 @@ function move(index: number, delta: number) {
   draft.value = copy;
 }
 function empty(unset = false) {
-  if (
-    !props.editable ||
-    !editing.value ||
-    awaiting.value ||
-    (unset && (props.required || props.kind === 'nativeId'))
-  )
-    return;
-  revise();
+  if (unset && (props.required || props.kind === 'nativeId')) return;
+  if (!revise()) return;
   draft.value = unset ? undefined : [];
-}
-async function apply() {
-  if (!props.editable || !editing.value || awaiting.value) return;
-  if (
-    !(draft.value === undefined && !props.required && props.kind !== 'nativeId') &&
-    !validStringCollection(
-      draft.value,
-      props.value,
-      props.kind,
-      props.referenceKind,
-      props.referenceChoices,
-    )
-  ) {
-    error.value = 'invalid';
-    return;
-  }
-  if (JSON.stringify(draft.value) === JSON.stringify(props.value)) {
-    reset();
-    return;
-  }
-  const token = session;
-  const next = draft.value;
-  awaiting.value = true;
-  emit('change', next);
-  await nextTick();
-  if (!editing.value || token !== session) return;
-  if (JSON.stringify(props.value) === JSON.stringify(next)) reset();
-  else {
-    awaiting.value = false;
-    error.value = 'rejected';
-  }
 }
 watch(() => [props.value, props.editable, props.kind, props.referenceKind], reset);
 </script>

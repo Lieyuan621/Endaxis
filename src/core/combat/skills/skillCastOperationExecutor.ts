@@ -1,10 +1,9 @@
 import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
-import type { CompiledTargetQuery, CompiledStringInput } from '../../compiler/compiledGraphData';
 
-import { stringInputExpression } from '../../compiler/compiledGraphData';
+import { resolveActionStringOperand } from '../actions/actionBlackboard';
 
 import type { CombatSkillCastInfo } from '../state/foundationState';
-import type { CombatOperationContext } from './skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from './skillRuntime';
 import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
 import {
@@ -16,10 +15,7 @@ type CastStep = ResolvedCombatStepForKind<'castSkillDuringAction'>;
 
 export interface SkillCastOperationExecutorDependencies {
   readonly casterId: string;
-  readonly queryTargets?: (
-    query: CompiledTargetQuery,
-    context: CombatOperationContext,
-  ) => readonly RuntimeTargetRef[];
+  readonly queryTargets?: QueryCombatTargets;
   readonly interruptCurrentSkill?: (target: RuntimeTargetRef) => void;
   readonly request: (
     request: {
@@ -97,7 +93,11 @@ export class SkillCastOperationExecutor {
     if (step.parameters.inheritSourceSkillCastInfo && inherited === undefined) {
       throw new Error('deferred skill cast requires source SkillCastInfo');
     }
-    const nativeSkillId = resolveNativeSkillId(step.parameters.skillId, context);
+    const nativeSkillId = resolveActionStringOperand(
+      step.parameters.skillId,
+      context?.blackboard,
+      'deferred skill id',
+    );
     const request = {
       nativeSkillId,
       inputTarget: inputTarget === null ? null : { ...inputTarget },
@@ -112,17 +112,4 @@ export class SkillCastOperationExecutor {
     else this.dependencies.request(request, caster, context);
     return true;
   }
-}
-
-function resolveNativeSkillId(
-  operand: CompiledStringInput,
-  context: CombatOperationContext | undefined,
-): string {
-  const expression = stringInputExpression(operand);
-  if (typeof expression === 'string') return expression;
-  const value = context?.blackboard.getString(expression.blackboardKey);
-  if (value === undefined || value.length === 0) {
-    throw new Error(`deferred skill id blackboard '${expression.blackboardKey}' is missing`);
-  }
-  return value;
 }

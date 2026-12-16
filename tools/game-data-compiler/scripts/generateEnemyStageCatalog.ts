@@ -1,7 +1,7 @@
+import { isMain } from './cli.ts';
 import { projectEnemyBirthBuffOption } from '../src/domains/enemy/birthBuffOptions.ts';
 import { mkdir, readFile, writeFile, readdir, unlink } from 'node:fs/promises';
 import { resolve, join, dirname, basename } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { formatGeneratedSource } from '../src/compiler/publication/formatGeneratedSource.ts';
 import { createHash } from 'node:crypto';
 import { enemyStageNameTextIds } from '../config/enemyStageNames.ts';
@@ -431,7 +431,7 @@ function stageFileKey(id: string, seriesId: string, category: string): string {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   if (!process.argv[2])
     throw new Error('Usage: generateEnemyStageCatalog.ts <TableCfg directory> [--check]');
   console.log(

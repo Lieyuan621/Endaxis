@@ -14,19 +14,24 @@ export function readActionBlackboard(
   return state.values.has(key) ? state.values.get(key) : state.entity?.values.get(key);
 }
 
+function writeValue(state: ActionBlackboardState, key: string, value: ActionBlackboardValue): void {
+  state.values.set(key, value);
+  state.artsIntensityFactors?.delete(key);
+  state.valueCalculations?.delete(key);
+}
+
 export function assignActionBlackboard(
   state: ActionBlackboardState,
   values?: Readonly<Record<string, ActionBlackboardValue>>,
 ): void {
   if (values === undefined) return;
-  for (const [key, value] of Object.entries(values)) {
-    state.values.set(key, value);
-    state.artsIntensityFactors?.delete(key);
-    state.valueCalculations?.delete(key);
-  }
+  for (const [key, value] of Object.entries(values)) writeValue(state, key, value);
 }
 
-function dynamicTarget(state: ActionBlackboardState, key: string): ActionBlackboardState {
+export function dynamicBlackboardTarget(
+  state: ActionBlackboardState,
+  key: string,
+): ActionBlackboardState {
   return key.startsWith('EntityBB_') ? (state.entity ?? state) : state;
 }
 
@@ -35,12 +40,10 @@ export function assignDynamicBlackboard(
   key: string,
   value: number,
 ): boolean {
-  const target = dynamicTarget(state, key);
+  const target = dynamicBlackboardTarget(state, key);
   const current = target.values.get(key);
   if (typeof current === 'number' && Math.abs(current - value) <= 0.00001) return false;
-  target.values.set(key, value);
-  target.artsIntensityFactors?.delete(key);
-  target.valueCalculations?.delete(key);
+  writeValue(target, key, value);
   return true;
 }
 
@@ -50,10 +53,7 @@ export function assignDynamicBlackboardUnconditionally(
   key: string,
   value: ActionBlackboardValue,
 ): void {
-  const target = dynamicTarget(state, key);
-  target.values.set(key, value);
-  target.artsIntensityFactors?.delete(key);
-  target.valueCalculations?.delete(key);
+  writeValue(dynamicBlackboardTarget(state, key), key, value);
 }
 
 export function resolveBlackboardOperand(
@@ -87,6 +87,22 @@ export function resolveBlackboardExpression(
   throw new Error(`action blackboard value '${expression.key}' is missing`);
 }
 
+/** 复制一层黑板。局部值覆盖定义初值，实体层由调用方决定共享还是复制。 */
+export function copyBlackboardLayer(
+  source: ActionBlackboardState,
+  entity = source.entity,
+  defaults?: Readonly<Record<string, ActionBlackboardValue>>,
+): ActionBlackboardState {
+  const result: ActionBlackboardState = defaults
+    ? createActionBlackboardState(defaults, entity)
+    : { values: new Map(source.values), entity };
+  if (defaults) for (const [key, value] of source.values) result.values.set(key, value);
+  if (source.artsIntensityFactors)
+    result.artsIntensityFactors = new Map(source.artsIntensityFactors);
+  if (source.valueCalculations) result.valueCalculations = new Map(source.valueCalculations);
+  return result;
+}
+
 export function createLocalBlackboardState(
   parent: ActionBlackboardState,
   initialValues: Readonly<Record<string, ActionBlackboardValue>>,
@@ -96,33 +112,23 @@ export function createLocalBlackboardState(
   resolveOperand: (operand: CompiledValueInput) => number = operand =>
     resolveBlackboardOperand(operand, parent),
 ): ActionBlackboardState {
-  const assigned =
-    entityAssignments === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(entityAssignments).map(([key, operand]) => [key, resolveOperand(operand)]),
-        );
-  const result = createActionBlackboardState(
-    inheritDirect ? { ...initialValues, ...Object.fromEntries(parent.values) } : initialValues,
-    entityInitialValues === undefined && assigned === undefined
+  const entity =
+    entityInitialValues === undefined && entityAssignments === undefined
       ? parent.entity
-      : createActionBlackboardState({ ...entityInitialValues, ...assigned }),
-  );
-  if (inheritDirect && parent.artsIntensityFactors)
-    result.artsIntensityFactors = new Map(parent.artsIntensityFactors);
-  if (inheritDirect && parent.valueCalculations)
-    result.valueCalculations = new Map(parent.valueCalculations);
-  if (assigned && result.entity) {
-    for (const [key, operand] of Object.entries(entityAssignments ?? {})) {
+      : createActionBlackboardState(entityInitialValues);
+  if (entityAssignments && entity) {
+    for (const [key, operand] of Object.entries(entityAssignments)) {
+      entity.values.set(key, resolveOperand(operand));
       const sourceKey = valueInputBlackboardKey(operand);
       if (sourceKey === undefined) continue;
       const source = parent.values.has(sourceKey) ? parent : parent.entity;
       const factor = source?.artsIntensityFactors?.get(sourceKey);
-      if (factor !== undefined) (result.entity.artsIntensityFactors ??= new Map()).set(key, factor);
+      if (factor !== undefined) (entity.artsIntensityFactors ??= new Map()).set(key, factor);
       const calculation = source?.valueCalculations?.get(sourceKey);
-      if (calculation !== undefined)
-        (result.entity.valueCalculations ??= new Map()).set(key, calculation);
+      if (calculation !== undefined) (entity.valueCalculations ??= new Map()).set(key, calculation);
     }
   }
-  return result;
+  return inheritDirect
+    ? copyBlackboardLayer(parent, entity, initialValues)
+    : createActionBlackboardState(initialValues, entity);
 }

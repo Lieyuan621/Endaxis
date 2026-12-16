@@ -1,5 +1,5 @@
 import { getEnemyRuntimeDefinitionId } from '../../../core/game-data/enemyDefinition';
-import { projectPoiseCurveFromReceipt } from '../../../core/projection/poiseCurves';
+import { projectPoiseCurve, readPoiseChanges } from '../../../core/projection/poiseCurves';
 import { compileScenarioEnemy } from '../../../core/compiler/compileScenarioEnemy';
 import {
   resolveEnemyBirthValues,
@@ -310,11 +310,10 @@ it.each(['buff_common_maxpoiseadd', 'buff_dung_maxpoisemulti'])(
     const expected = resolveEnemyBirthValues(enemy, definition, 30, spawn).stagger.maximum;
     expect(entries.find(e => e.event === 'MaxPoiseChanged')?.data?.maxPoise).toBeCloseTo(expected);
     const initial = compileScenarioEnemy(enemy, gameDataRepository).stagger.maximum;
-    const curve = projectPoiseCurveFromReceipt(
+    const curve = projectPoiseCurve(
       { poise: initial, maxPoise: initial },
-      entries,
+      readPoiseChanges(entries, firstScenarioEnemy(scenario).id),
       -scenario.battle.prepFrames,
-      firstScenarioEnemy(scenario).id,
     );
     expect(curve.maxValue).toBeCloseTo(expected);
     expect(curve.points.at(-1)?.value).toBeCloseTo(

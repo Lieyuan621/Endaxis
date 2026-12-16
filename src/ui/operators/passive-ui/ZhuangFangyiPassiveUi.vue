@@ -26,39 +26,28 @@ const zhuangPointColor = (index: number) => {
 };
 </script>
 <template>
-  <span class="passive-ui-skin">
-    <img
-      v-if="active"
-      class="zhuang-glow"
-      :src="publicAssetUrl('/next/passive-ui/zhuang-fangyi-glow.webp')"
-      alt=""
-    />
-    <span class="zhuang-frame" />
-    <span
-      v-for="point in zhuangPoints"
-      :key="point.index"
-      class="zhuang-point"
-      :style="{
-        left: `${point.left}px`,
-        top: `${point.top}px`,
-        backgroundColor: zhuangPointColor(point.index),
-      }"
-    />
-  </span>
+  <img
+    v-if="active"
+    class="zhuang-glow"
+    :src="publicAssetUrl('/next/passive-ui/zhuang-fangyi-glow.webp')"
+    alt=""
+  />
+  <span class="zhuang-frame" />
+  <span
+    v-for="point in zhuangPoints"
+    :key="point.index"
+    class="zhuang-point"
+    :style="{
+      left: `${point.left}px`,
+      top: `${point.top}px`,
+      backgroundColor: zhuangPointColor(point.index),
+    }"
+  />
 </template>
 <style scoped>
-.passive-ui-skin {
-  display: contents;
-}
 img {
   position: absolute;
   display: block;
-}
-.native-fill {
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
 }
 .zhuang-point {
   position: absolute;

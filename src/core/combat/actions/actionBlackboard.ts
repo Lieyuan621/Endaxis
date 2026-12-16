@@ -1,6 +1,10 @@
 import type { ActionBlackboardValue } from '../../../../packages/game-data-contract/src/primitives.ts';
-import { valueInputBlackboardKey } from '../../compiler/compiledGraphData';
-import type { CompiledValueInput } from '../../compiler/compiledGraphData.ts';
+import {
+  stringInputExpression,
+  valueInputBlackboardKey,
+  type CompiledStringInput,
+  type CompiledValueInput,
+} from '../../compiler/compiledGraphData';
 import type { ActionValueCalculation, ArtsIntensityFactor } from '../state/foundationState';
 /**
  * 将现有黑板对象调用接到纯数据黑板算法。共享实体板在数据中保持同一引用。
@@ -10,6 +14,8 @@ export { type ActionBlackboardValue } from '../../../../packages/game-data-contr
 
 import { createActionBlackboardState, type ActionBlackboardState } from '../state/foundationState';
 import {
+  copyBlackboardLayer,
+  dynamicBlackboardTarget,
   assignActionBlackboard,
   assignDynamicBlackboard,
   assignDynamicBlackboardUnconditionally,
@@ -60,12 +66,14 @@ export class ActionBlackboard {
     calculations?: Readonly<Record<string, ActionValueCalculation>>,
   ): void {
     assignActionBlackboard(this.#state, values);
-    for (const [key, factor] of Object.entries(factors ?? {})) {
-      if (Number.isFinite(factor.multiplier) && factor.multiplier > 0)
-        (this.#state.artsIntensityFactors ??= new Map()).set(key, factor);
-    }
-    for (const [key, calculation] of Object.entries(calculations ?? {}))
-      (this.#state.valueCalculations ??= new Map()).set(key, limitValueCalculation(calculation));
+    if (factors)
+      for (const [key, factor] of Object.entries(factors)) {
+        if (Number.isFinite(factor.multiplier) && factor.multiplier > 0)
+          (this.#state.artsIntensityFactors ??= new Map()).set(key, factor);
+      }
+    if (calculations)
+      for (const [key, calculation] of Object.entries(calculations))
+        (this.#state.valueCalculations ??= new Map()).set(key, limitValueCalculation(calculation));
   }
   getValueCalculation(key: string): ActionValueCalculation | undefined {
     return (this.#state.values.has(key) ? this.#state : this.#state.entity)?.valueCalculations?.get(
@@ -73,45 +81,26 @@ export class ActionBlackboard {
     );
   }
   setValueCalculation(key: string, calculation: ActionValueCalculation | undefined): void {
-    const state = key.startsWith('EntityBB_') ? (this.#state.entity ?? this.#state) : this.#state;
+    const state = dynamicBlackboardTarget(this.#state, key);
     if (calculation === undefined) state.valueCalculations?.delete(key);
     else (state.valueCalculations ??= new Map()).set(key, limitValueCalculation(calculation));
   }
-  getArtsIntensityFactor(key: string): number | undefined {
-    return this.getArtsIntensityDetail(key)?.multiplier;
-  }
-  getArtsIntensityDetail(key: string): ArtsIntensityFactor | undefined {
+  getArtsIntensityFactor(key: string): ArtsIntensityFactor | undefined {
     const state = this.#state.values.has(key) ? this.#state : this.#state.entity;
     return state?.artsIntensityFactors?.get(key);
   }
-  setArtsIntensityFactor(
-    key: string,
-    factor: number | undefined,
-    intensity?: number,
-    baseValue?: number,
-    additionalMultiplier?: number,
-    unitEnhancementFactor?: boolean,
-  ): void {
-    const state = key.startsWith('EntityBB_') ? (this.#state.entity ?? this.#state) : this.#state;
-    if (factor === undefined || !Number.isFinite(factor) || factor <= 0)
+  setArtsIntensityFactor(key: string, factor: ArtsIntensityFactor | undefined): void {
+    const state = dynamicBlackboardTarget(this.#state, key);
+    if (factor === undefined || !Number.isFinite(factor.multiplier) || factor.multiplier <= 0)
       state.artsIntensityFactors?.delete(key);
-    else
-      (state.artsIntensityFactors ??= new Map()).set(key, {
-        multiplier: factor,
-        intensity,
-        baseValue,
-        ...(additionalMultiplier === undefined ? {} : { additionalMultiplier }),
-        ...(unitEnhancementFactor === undefined ? {} : { unitEnhancementFactor }),
-      });
+    else (state.artsIntensityFactors ??= new Map()).set(key, factor);
   }
   getString(key: string): string | undefined {
-    const value = readActionBlackboard(this.#state, key);
-    this.#observeRead?.(key, value);
+    const value = this.getValue(key);
     return typeof value === 'string' ? value : undefined;
   }
   getNumber(key: string): number | undefined {
-    const value = readActionBlackboard(this.#state, key);
-    this.#observeRead?.(key, value);
+    const value = this.getValue(key);
     return typeof value === 'number' ? value : undefined;
   }
   getValue(key: string): ActionBlackboardValue | undefined {
@@ -129,23 +118,12 @@ export class ActionBlackboard {
   snapshot(): Readonly<Record<string, ActionBlackboardValue>> {
     return Object.fromEntries(this.#state.values);
   }
-  /** 复制 direct 值，实体板仍共享，不是整场切面。 */
-  detachedSnapshot(): ActionBlackboard {
-    const state = createActionBlackboardState(this.snapshot(), this.#state.entity);
-    if (this.#state.artsIntensityFactors)
-      state.artsIntensityFactors = new Map(this.#state.artsIntensityFactors);
-    if (this.#state.valueCalculations)
-      state.valueCalculations = new Map(this.#state.valueCalculations);
-    return ActionBlackboard.#bind(state);
-  }
-  /** 已求值的发射输入复制给新实体；同一实体的回调仍使用 detachedSnapshot 共享实体板。 */
+  /** 新实体复制发射时的实体板，随后各回调只共享这份副本。 */
   forkEntityScope(): ActionBlackboard {
-    return ActionBlackboard.#bind({
-      ...this.detachedSnapshot().runtimeState,
-      entity: this.#state.entity
-        ? ActionBlackboard.#bind(this.#state.entity).detachedSnapshot().runtimeState
-        : undefined,
-    });
+    const entity = this.#state.entity;
+    return ActionBlackboard.#bind(
+      copyBlackboardLayer(this.#state, entity && copyBlackboardLayer(entity)),
+    );
   }
   restore(
     values: Readonly<Record<string, ActionBlackboardValue>>,
@@ -186,29 +164,43 @@ export function limitValueCalculation(
   calculation: ActionValueCalculation,
   depth = 4,
 ): ActionValueCalculation {
-  return {
+  const copy: { -readonly [K in keyof ActionValueCalculation]: ActionValueCalculation[K] } = {
     operation: calculation.operation,
     left: calculation.left,
     right: calculation.right,
     result: calculation.result,
-    ...(calculation.sourceKind === undefined ? {} : { sourceKind: calculation.sourceKind }),
-    ...(calculation.sourceColumn === undefined ? {} : { sourceColumn: calculation.sourceColumn }),
-    ...(calculation.sourceSkillId === undefined
-      ? {}
-      : { sourceSkillId: calculation.sourceSkillId }),
-    ...(calculation.sourceSkillLevel === undefined
-      ? {}
-      : { sourceSkillLevel: calculation.sourceSkillLevel }),
-    ...(calculation.sourceKey === undefined ? {} : { sourceKey: calculation.sourceKey }),
-    ...(calculation.leftKey === undefined ? {} : { leftKey: calculation.leftKey }),
-    ...(calculation.rightKey === undefined ? {} : { rightKey: calculation.rightKey }),
-    ...(depth <= 1 || calculation.leftCalculation === undefined
-      ? {}
-      : { leftCalculation: limitValueCalculation(calculation.leftCalculation, depth - 1) }),
-    ...(depth <= 1 || calculation.rightCalculation === undefined
-      ? {}
-      : { rightCalculation: limitValueCalculation(calculation.rightCalculation, depth - 1) }),
   };
+  if (calculation.sourceKind !== undefined) copy.sourceKind = calculation.sourceKind;
+  if (calculation.sourceColumn !== undefined) copy.sourceColumn = calculation.sourceColumn;
+  if (calculation.sourceSkillId !== undefined) copy.sourceSkillId = calculation.sourceSkillId;
+  if (calculation.sourceSkillLevel !== undefined)
+    copy.sourceSkillLevel = calculation.sourceSkillLevel;
+  if (calculation.sourceKey !== undefined) copy.sourceKey = calculation.sourceKey;
+  if (calculation.leftKey !== undefined) copy.leftKey = calculation.leftKey;
+  if (calculation.rightKey !== undefined) copy.rightKey = calculation.rightKey;
+  if (depth > 1) {
+    if (calculation.leftCalculation)
+      copy.leftCalculation = limitValueCalculation(calculation.leftCalculation, depth - 1);
+    if (calculation.rightCalculation)
+      copy.rightCalculation = limitValueCalculation(calculation.rightCalculation, depth - 1);
+  }
+  return copy;
+}
+
+/** 字符串比较允许空值，动态技能和标记标识必须非空。 */
+export function resolveActionStringOperand(
+  operand: CompiledStringInput,
+  blackboard: ActionBlackboard | undefined,
+  identifier?: 'marker id' | 'deferred skill id',
+): string {
+  const expression = stringInputExpression(operand);
+  if (typeof expression === 'string') return expression;
+  const { blackboardKey } = expression;
+  const value = blackboard?.getString(blackboardKey);
+  if (identifier !== undefined && !value)
+    throw new Error(`${identifier} blackboard '${blackboardKey}' is missing`);
+  if (value === undefined) throw new Error(`missing string variable '${blackboardKey}'`);
+  return value;
 }
 
 /** 缺键严格报错，只有操作数显式声明 fallback 时允许回退。 */
@@ -250,7 +242,7 @@ export function resolveSkillSettingFactor(
   blackboard: ActionBlackboard,
 ): ArtsIntensityFactor | undefined {
   const key = valueInputBlackboardKey(operand);
-  return key !== undefined ? blackboard.getArtsIntensityDetail(key) : undefined;
+  return key !== undefined ? blackboard.getArtsIntensityFactor(key) : undefined;
 }
 
 /** 原生要求变量已声明的直接读取；不经过图输入构造临时节点。 */

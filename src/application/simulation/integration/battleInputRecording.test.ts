@@ -24,6 +24,7 @@ import {
   applyRecordedInputInference,
 } from '../../editor/recordedInputScenarioEditing';
 import { projectRecordedPlayerActions, type RecordedSkillAction } from '../recordedPlayerActions';
+import { CombatInputSchedule } from '../combatInputSchedule';
 import { replayBattleInputRecording } from '../replayBattleInputRecording';
 
 function scene(operators = [perlica, rossi]) {
@@ -129,6 +130,48 @@ function replayAfter(
 
 const service = createScenarioSimulationService(gameDataRepository);
 describe('录制操作与手排共用战斗', () => {
+  it('切面追加同帧操作时，保留已有的按下、松开和闪避声明', () => {
+    const operatorId = perlica.slug;
+    const base = new CombatInputSchedule(service.createInputCombatSession(scene()), {
+      inputs: [
+        { frame: 1, attackButtonChanges: [{ kind: 'press', pressIndex: 0 }] },
+        {
+          frame: 35,
+          skillButtonEvents: [
+            { kind: 'press', pressIndex: 1, timeUs: 1140000, operatorId: rossi.slug },
+          ],
+        },
+        {
+          frame: 80,
+          dodges: [{ kind: 'dash', dodgeId: 'dash', operatorId, direction: 'forward' }],
+        },
+      ],
+    });
+    const added = base.save().fork({
+      inputs: [
+        { frame: 1, attackButtonChanges: [{ kind: 'release' }] },
+        {
+          frame: 35,
+          skillButtonEvents: [
+            { kind: 'release', pressIndex: 1, timeUs: 1150000, operatorId: rossi.slug },
+          ],
+        },
+        { frame: 80, dodges: [{ kind: 'perfectDodgeSuccess', dodgeId: 'dash', operatorId }] },
+      ],
+    });
+    added.advanceToFrame(85);
+    const history = added.session.runtime.readHistory().toArray();
+    expect(
+      history
+        .filter(item => item.event === 'PlayerSkillStarted')
+        .map(item => item.data?.pressIndex),
+    ).toEqual([0, 1]);
+    const { dodges } = added.session.runtime.readState().inputs;
+    expect(dodges.executedDashIds.has('dash')).toBe(true);
+    expect(dodges.declaredSuccessIds.has('dash')).toBe(true);
+    expect(base.session.runtime.initialInputPending).toBe(true);
+  });
+
   it('转换覆盖正常模拟终止线后的按键；负偏移裁掉片头点击并带入跨越零帧的长按', () => {
     const scenario = scene([perlica]);
     scenario.battle.simulationRange = { endFrame: 2 };
@@ -766,6 +809,66 @@ describe('录制操作与手排共用战斗', () => {
     expect(fixed.controlSwitches).toEqual([]);
     expect(fixed.session.runtime.readState().inputs.control.get(rossi.slug)).toBe(true);
   });
+  it('同一帧的物品、切人、闪避和受击在整轴和逐帧执行中顺序相同，且不能混用两套输入', () => {
+    const scenario = scene();
+    const owner = operatorOwner(scenario, 1);
+    const frame = 2;
+    scenario.markers.push(
+      { kind: 'operatorHit', frame, id: 'hit', owner },
+      { kind: 'controlSwitch', frame, id: 'switch', owner },
+      {
+        kind: 'dodge',
+        frame,
+        id: 'dodge',
+        owner,
+        direction: 'forward',
+        mode: { kind: 'perfectDodge', successDelayFrames: 2 },
+      },
+      {
+        kind: 'consumableUse',
+        frame,
+        id: 'item',
+        owner,
+        consumableId: gameDataRepository.getConsumables()[0]!.id,
+      },
+    );
+    for (const marker of scenario.markers) {
+      const fixed = service.createCombatSession({ ...scenario, markers: [marker] });
+      expect(() => new CombatInputSchedule(fixed), marker.kind).toThrow(
+        'without prearranged inputs',
+      );
+    }
+    const fixed = service.createCombatSession(scenario);
+    fixed.advanceToFrame(10);
+    const inputs = service.compileFixedInputs(scenario);
+    const driver = service.createScheduledCombat(scenario, { inputs });
+    driver.advanceToFrame(frame);
+    const branch = driver.save().fork();
+    for (const run of [driver, branch]) {
+      run.advanceToFrame(10);
+      expect(run.session.runtime.readHistory().toArray()).toEqual(
+        fixed.runtime.readHistory().toArray(),
+      );
+    }
+  });
+
+  it.each([-12, 0])('开场第 %i 帧指定主控不会阻止按键立即切回第一轨', frame => {
+    const scenario = scene();
+    scenario.battle.prepFrames = 30;
+    scenario.markers.push({
+      kind: 'controlSwitch',
+      id: 'initial-control',
+      frame,
+      owner: operatorOwner(scenario, 1),
+    });
+    const keys = commands([
+      { timeUs: 40000, press: ['F1'] },
+      { timeUs: 60000, release: ['F1'] },
+    ]);
+    const result = replayBattleInputRecording(service, scenario, keys);
+    expect(result.controlSwitches.map(action => action.operatorId)).toEqual([perlica.slug]);
+  });
+
   it('轮换主控在松键时根据当前队伍顺序切人', () => {
     const keys = commands([
       { timeUs: 1000, press: ['KeyQ'] },

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import {
   addResourceNode,
-  connectResourceEntry,
+  connectResourceEntries,
   connectResourceNode,
   listResourceGraphEntries,
-  removeResourceNode,
+  disconnectResourceInput,
   resourceGraph,
 } from './actionGraphResourceEditing';
 
@@ -56,6 +56,16 @@ describe('independent resource graph editing', () => {
     expect(() =>
       connectResourceNode(source, { kind: 'main' }, 'result', port, 'check', 'data'),
     ).toThrow('recursive action graph');
+    expect(() =>
+      connectResourceNode(
+        source,
+        { kind: 'main' },
+        'result',
+        ['expression.action', '$sequence'],
+        'effect',
+        'data',
+      ),
+    ).toThrow('no control port');
     const connected = connectResourceNode(
       source,
       { kind: 'main' },
@@ -64,7 +74,10 @@ describe('independent resource graph editing', () => {
       'effect',
       'data',
     );
-    const removed = removeResourceNode(connected, { kind: 'main' }, 'effect');
+    const cleared = disconnectResourceInput(connected, { kind: 'main' }, 'effect');
+    expect(cleared.actionGraph.main.nodes).toBe(connected.actionGraph.main.nodes);
+    expect(cleared.actionGraph.main.dataNodes).toEqual(source.actionGraph.main.dataNodes);
+    const removed = disconnectResourceInput(connected, { kind: 'main' }, 'effect', 'removeNode');
     expect(removed.actionGraph.main.dataNodes).toEqual(source.actionGraph.main.dataNodes);
     expect(connected.actionGraph.main.nodes.effect).toBeDefined();
   });
@@ -72,7 +85,7 @@ describe('independent resource graph editing', () => {
     const source = resource();
     const entries = listResourceGraphEntries(source, { kind: 'main' });
     expect(entries.map(item => item.targetId)).toEqual(['first']);
-    const connected = connectResourceEntry(source, { kind: 'main' }, entries[0]!.id, 'second');
+    const connected = connectResourceEntries(source, { kind: 'main' }, [entries[0]!.id], 'second');
     expect(connected.onApply.$sequence).toBe('second');
     expect(source.onApply.$sequence).toBe('first');
     const chained = connectResourceNode(connected, { kind: 'main' }, 'first', ['next'], 'second');
@@ -82,9 +95,24 @@ describe('independent resource graph editing', () => {
     ).toThrow();
   });
 
+  it('rejects inherited node ids and unknown entries before committing the batch', () => {
+    const source = resource();
+    const address = { kind: 'main' } as const;
+    const entry = listResourceGraphEntries(source, address)[0]!;
+    expect(() => connectResourceEntries(source, address, [entry.id, 'missing'], 'second')).toThrow(
+      'missing graph entry',
+    );
+    expect(() => connectResourceEntries(source, address, [entry.id], 'constructor')).toThrow(
+      'missing action graph node',
+    );
+    expect(() => disconnectResourceInput(source, address, 'constructor')).toThrow(
+      'missing action graph node',
+    );
+    expect(source.onApply.$sequence).toBe('first');
+  });
   it('clears resource entries when removing a node and guards missing macro identities', () => {
     const source = resource();
-    const removed = removeResourceNode(source, { kind: 'main' }, 'first');
+    const removed = disconnectResourceInput(source, { kind: 'main' }, 'first', 'removeNode');
     expect(removed.onApply.$sequence).toBeNull();
     expect(source.onApply.$sequence).toBe('first');
     expect(() => resourceGraph(source, { kind: 'macro', macroId: 'toString' })).toThrow(

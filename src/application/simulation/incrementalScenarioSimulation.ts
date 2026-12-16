@@ -5,11 +5,15 @@
 import type { ScenarioDocument } from '../../core/project/schema';
 import { encodeProjectNumber } from '../../core/project/serialization';
 import { resolveScenarioInitialFrame } from '../../core/project/skillCastPlacement';
-import { CombatInputSchedule, type CombatInputScheduleCheckpoint } from './combatInputSchedule';
+import type { CombatInputSchedule, CombatInputScheduleCheckpoint } from './combatInputSchedule';
 import type { ScenarioSimulationService } from './scenarioSimulationService';
 import { assertScenarioSimulationEndFrame } from './runStandardPlayerDamageScenarioSimulation';
 
-import { simulationSettings } from './scenarioSimulationInputs';
+import {
+  PREVIEW_HISTORY_LIMIT,
+  PREVIEW_IDLE_MS,
+  simulationSettings,
+} from './scenarioSimulationInputs';
 
 type InputPlan = ReturnType<ScenarioSimulationService['compileInputSchedule']>;
 interface SavedPrefix {
@@ -23,9 +27,7 @@ function describeInputs(scenario: ScenarioDocument, plan: InputPlan, initialFram
     {
       ...simulationSettings(scenario),
       tracks: scenario.tracks.map(track => track && { ...track, skillCasts: undefined }),
-      markers: scenario.markers.filter(
-        m => m.kind === 'enemyTargetSwitch' || m.kind === 'cycleBoundary',
-      ),
+      markers: scenario.markers.filter(m => m.kind === 'enemyTargetSwitch'),
       initialFrame,
     },
     encodeProjectNumber,
@@ -103,12 +105,7 @@ export class IncrementalScenarioSimulation {
       schedule = this.#fork(saved, plan);
     } else {
       this.#saved = undefined;
-      schedule = new CombatInputSchedule(
-        service.createInputCombatSession(scenario, initialFrame),
-        plan.inputs,
-        plan.groups,
-        plan.customSkillPrograms,
-      );
+      schedule = service.createScheduledCombat(scenario, plan, initialFrame);
     }
     // 只在离编辑处超过三秒时前移切面，短轴免去保存和恢复成本。
     const resumed = this.resumedFromFrame;
@@ -119,7 +116,7 @@ export class IncrementalScenarioSimulation {
       schedule.advanceToFrame(target);
       if (
         (resumed !== null || this.now() - startedAt >= 25) &&
-        schedule.session.runtime.readHistory().length <= 20_000
+        schedule.session.runtime.readHistory().length <= PREVIEW_HISTORY_LIMIT
       ) {
         candidate = { frame: target, checkpoint: schedule.save() };
       }
@@ -135,16 +132,16 @@ export class IncrementalScenarioSimulation {
   #releaseWhenIdle(): void {
     if (this.#expiry !== undefined) clearTimeout(this.#expiry);
     // 只为一轮连续编辑付出额外内存，停手后不长期保留。
-    this.#expiry = setTimeout(() => this.clear(), 15_000);
+    this.#expiry = setTimeout(() => this.clear(), PREVIEW_IDLE_MS);
   }
 
   #fork(saved: SavedPrefix, plan: InputPlan): CombatInputSchedule {
     const inputs = plan.inputs.filter(input => input.frame > saved.frame);
     const ids = new Set(inputs.flatMap(input => (input.skills ?? []).map(skill => skill.castId)));
-    return saved.checkpoint.replaceFuture(
+    return saved.checkpoint.replaceFuture({
       inputs,
-      plan.groups.filter(group => group.castIds.every(id => ids.has(id))),
-      plan.customSkillPrograms.filter(binding => ids.has(binding.castId)),
-    );
+      groups: plan.groups.filter(group => group.castIds.every(id => ids.has(id))),
+      customSkillPrograms: plan.customSkillPrograms.filter(binding => ids.has(binding.castId)),
+    });
   }
 }

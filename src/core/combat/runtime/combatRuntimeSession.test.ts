@@ -11,14 +11,15 @@ import type {
   ResolvedSkillBuffDefinition,
 } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
+import { logicalAbilityEntityRuntimeId } from '../../game-data/logicalAbilityEntity';
+import { BuffDefinitionOperationTarget } from '../buffs/buffDefinitionOperationTarget';
 import type { CombatReceiptView } from '../receipt/combatReceiptHistory';
-import { CombatVitals } from '../resources/combatVitals';
-import { createEnemyCombatVitals } from '../resources/combatVitalsFactory';
 import { CombatSkillPrograms } from '../skills/combatSkillPrograms';
 import type { OperatorControlConfiguration } from '../skills/operatorControlRuntime';
 import type { CombatStateGraph } from '../state/combatState';
 import { deriveHitId } from '../timeline/deriveHitId';
-import { CombatRuntimeAssembly, type CombatOperatorProgram } from './combatRuntimeAssembly';
+import { CombatRuntimeAssembly } from './combatRuntimeAssembly';
+import type { CombatOperatorProgram, CombatRuntimeProgram } from './combatRuntimeProgram';
 import { CombatRuntimeSession } from './combatRuntimeSession';
 import { StandardPlayerDamageEnvironment } from './standardPlayerDamageEnvironment';
 
@@ -109,18 +110,8 @@ function createFixture(
   operatorControl?: OperatorControlConfiguration,
 ) {
   const environment = new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', enemy]]),
     ...environmentInput(isOperatorControlled),
-    enemyVitals: new CombatVitals({
-      health: 100,
-      maxHealth: 100,
-      maxPoise: 0,
-      poise: 0,
-      poiseRecoveryTime: 0,
-      poiseRecoveryTimeMultiplier: 1,
-      poiseBrokenEndTime: 0,
-      poiseImmune: false,
-    }),
   });
   const skillPrograms = new CombatSkillPrograms();
   const skillProgramsInput: CompiledSkillProgram[] = [
@@ -271,7 +262,7 @@ function createFixture(
     ...environment.runtimeOptions,
     ...(isOperatorControlled === undefined ? {} : { isOperatorControlled }),
     resources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators,
     ...(operatorControl === undefined ? {} : { operatorControl }),
     inputs: live ? [] : inputs,
@@ -283,6 +274,7 @@ function createFixture(
       candidateInputs = live ? [] : inputs,
       candidateExternalEvents = live ? [] : externalEvents,
       candidateOperators = operators,
+      markers: Pick<CombatRuntimeProgram, 'consumableUses' | 'operatorControl'> = {},
     ) =>
     (
       graph: typeof original.stateGraph,
@@ -295,16 +287,19 @@ function createFixture(
         graph,
         operatorControl,
         resources,
-        enemy,
+        enemyPrograms: new Map([['enemy', enemy]]),
         operators: candidateOperators,
         inputs: candidateInputs,
         environment: environmentInput(isOperatorControlled),
         fixedPrograms: original.fixedPrograms,
         combatSkillPrograms: branchSkillPrograms,
         externalEvents: candidateExternalEvents,
+        ...markers,
       });
   const restore = vi.fn(createRestore());
   return {
+    original,
+    environment,
     session: new CombatRuntimeSession(original, restore),
     restore,
     createRestore,
@@ -315,9 +310,56 @@ function createFixture(
   };
 }
 
-it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能块与命中身份', saveFrame => {
+it('恢复后能力实体结束只释放一次自己的 Buff 容器，原分支不受影响', () => {
+  const { original, environment, restore } = createFixture();
+  const definition = { lifetime: { kind: 'infinite' } } as const;
+  const target = original.abilityEntities.spawn({
+    abilityEntityId: 'summon',
+    definition,
+    definitionProgramId: original.fixedPrograms.entityDefinitions.register(definition),
+    ownerId: 'operator',
+    source: { kind: 'operator', operatorId: 'operator' },
+  });
+  if (target.kind !== 'abilityEntity') throw new Error('召唤物未创建');
+  const entity = original.stateGraph.instances.abilityEntities.instances.get(target.instanceId)!;
+  const ownerId = logicalAbilityEntityRuntimeId(target.instanceId);
+  const buffs = environment.runtimeOptions.createAbilityEntityBuffRuntime!(
+    ownerId,
+    original.abilityEntities.entityBlackboard(target),
+    target,
+    [],
+  );
+  entity.buffContainerCreated = true;
+  entity.buffs = buffs.runtimeState!;
+  const restored = restore(
+    structuredClone(original.stateGraph),
+    original.combatSkillPrograms.fork(),
+    original.receipt.history.snapshot(),
+  );
+  const release = vi.spyOn(BuffDefinitionOperationTarget.prototype, 'releaseAll');
+  try {
+    restored.abilityEntities.finish(target, 'explicit');
+    expect(release.mock.contexts).toEqual([expect.objectContaining({ ownerId })]);
+    expect(restored.abilityEntities.isActive(target)).toBe(false);
+    expect(original.abilityEntities.isActive(target)).toBe(true);
+  } finally {
+    release.mockRestore();
+  }
+});
+
+it.each([
+  [0, 'cast'],
+  [4, 'cast'],
+  [6, 'cast'],
+  [0, 'passive'],
+  [4, 'passive'],
+] as const)('投射物在第 %i 帧分支恢复后保留 %s 的来源、修正和命中身份', (saveFrame, kind) => {
+  const passive = kind === 'passive';
+
   const program: CompiledSkillProgram = {
     operatorId: 'operator',
+    executionSkillId: 'launch:variant',
+    statModifiers: { criticalRate: 0.45 },
     skillId: 'launch',
     skillGroupKey: 'battleSkill',
     skillType: 'battleSkill',
@@ -370,6 +412,18 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
                               tags: ['normalSkill'],
                             },
                           },
+                          next: 'gain',
+                        },
+                        gain: {
+                          action: {
+                            kind: 'changeResource',
+                            parameters: {
+                              resource: 'sp',
+                              amount: 1,
+                              source: { kind: 'fixed', target: 'caster' },
+                              targets: { kind: 'fixed', target: 'caster' },
+                            },
+                          },
                           next: null,
                         },
                       },
@@ -387,7 +441,16 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
   const operators: CombatOperatorProgram[] = [
     {
       operatorId: 'operator',
-      skills: [program],
+      skills: [{ ...program, statModifiers: { criticalRate: 0.1 } }],
+      passivePrograms: passive
+        ? [
+            {
+              key: 'passiveLauncher',
+              initialBlackboard: {},
+              enableSequence: program.timelineActions[0]!.sequence,
+            },
+          ]
+        : [],
       skillCasts: [{ castId: 'cast:projectile', program }],
       panel: {
         operatorId: 'operator',
@@ -400,7 +463,7 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
         health: 1000,
         defense: 0,
         criticalRate: 0,
-        criticalDamage: 0,
+        criticalDamage: 0.5,
         artsIntensity: 0,
         ultimateEnergyGainEfficiency: 1,
         skillCooldownReduction: 0,
@@ -410,19 +473,18 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
       },
     },
   ];
-  const inputs = [
-    { frame: 0, operatorId: 'operator', skillId: 'launch', castId: 'cast:projectile' },
-  ];
+  const inputs = passive
+    ? []
+    : [{ frame: 0, operatorId: 'operator', skillId: 'launch', castId: 'cast:projectile' }];
   const environment = new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', enemy]]),
     ...environmentInput(),
-    enemyVitals: createEnemyCombatVitals(enemy),
   });
   const original = new CombatRuntimeAssembly({
     comboSkillPendingInterval: 5,
     ...environment.runtimeOptions,
     resources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators,
     inputs,
   });
@@ -432,7 +494,7 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
     graph: structuredClone(original.stateGraph),
     receiptHistory: original.receipt.history.snapshot(),
     resources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators,
     inputs,
     environment: environmentInput(),
@@ -443,11 +505,20 @@ it.each([0, 4, 6])('投射物在第 %i 帧分支恢复后保留伤害的技能�
   restored.advanceFrames(12 - saveFrame);
   const hits = original.receipt.entries.filter(entry => entry.event === 'DamageApplied');
   expect(hits).toHaveLength(2);
-  for (const hit of hits) {
-    expect(hit.data).toMatchObject({
-      castId: 'cast:projectile',
-      hitId: deriveHitId('cast:projectile', 'impact-hit'),
-    });
+  const gains = original.receipt.entries.filter(
+    entry => entry.event === 'SpChanged' && entry.data?.skillId,
+  );
+  expect(gains.map(e => e.data?.skillId)).toEqual(
+    Array(2).fill(passive ? 'passive:passiveLauncher' : 'launch'),
+  );
+  if (!passive) {
+    for (const hit of hits) {
+      expect(hit.data).toMatchObject({
+        castId: 'cast:projectile',
+        hitId: deriveHitId('cast:projectile', 'impact-hit'),
+        criticalRate: 0.45,
+      });
+    }
   }
   expect(restored.receipt.entries).toEqual(original.receipt.entries);
   expect(restored.stateGraph).toEqual(original.stateGraph);
@@ -475,25 +546,15 @@ it('恢复后群体 GlobalBuff 仍按原生队伍逆序应用子 Buff', () => {
   };
   const createEnvironment = () =>
     new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', enemy]]),
       ...environmentInput(),
-      enemyVitals: new CombatVitals({
-        health: 100,
-        maxHealth: 100,
-        maxPoise: 0,
-        poise: 0,
-        poiseRecoveryTime: 0,
-        poiseRecoveryTimeMultiplier: 1,
-        poiseBrokenEndTime: 0,
-        poiseImmune: false,
-      }),
     });
   const environment = createEnvironment();
   const original = new CombatRuntimeAssembly({
     comboSkillPendingInterval: 5,
     ...environment.runtimeOptions,
     resources: twoOperatorResources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators,
   });
   const saved = structuredClone(original.stateGraph);
@@ -502,7 +563,7 @@ it('恢复后群体 GlobalBuff 仍按原生队伍逆序应用子 Buff', () => {
     receiptHistory: original.receipt.history.snapshot(),
     graph: saved,
     resources: twoOperatorResources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators,
     environment: environmentInput(),
     fixedPrograms: original.fixedPrograms,
@@ -587,6 +648,53 @@ it.each([true, false])('未来候选和父分支登记互不污染，候选先�
   ).toThrow('uses another program');
   expect(session.readState()).toEqual(parent);
 });
+
+it.each(['operatorControl', 'consumableUses'] as const)(
+  '切面不能补写已结算的 %s，但下一帧仍可改',
+  kind => {
+    const operatorControl = {
+      initialOperatorId: 'operator',
+      automaticSwitches: false,
+      scheduledSwitches: [],
+    };
+    const { session, createRestore } = createFixture(
+      undefined,
+      false,
+      false,
+      false,
+      false,
+      operatorControl,
+    );
+    session.advanceFrames(3);
+    const checkpoint = session.save();
+    const state = session.readState();
+    const candidate = (frame: number) =>
+      createRestore(
+        undefined,
+        undefined,
+        undefined,
+        kind === 'operatorControl'
+          ? {
+              operatorControl: {
+                ...operatorControl,
+                scheduledSwitches: [{ frame, operatorId: null }],
+              },
+            }
+          : {
+              consumableUses: [
+                { frame, useId: 'use:1', operatorId: 'operator', consumableId: 'test' },
+              ],
+            },
+      );
+    expect(() => session.fork(checkpoint, candidate(3))).toThrow('prefix does not match program');
+    expect(() => session.restore(checkpoint, candidate(3))).toThrow(
+      'prefix does not match program',
+    );
+    expect(session.readState()).toEqual(state);
+    expect(session.generation).toBe(0);
+    expect(session.fork(checkpoint, candidate(4)).readState()).toEqual(state);
+  },
+);
 
 it('从同一完整帧按 A、B、A 回退，失败候选不替换当前装配', () => {
   const { session, restore, createRestore, inputs, externalEvents } = createFixture();

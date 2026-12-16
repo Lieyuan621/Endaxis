@@ -1,12 +1,11 @@
+import { selectProjectExportScope } from '../../application/editor/projectTransfer';
 import sharp from 'sharp';
 import { effectScope } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyProject, createEmptyScenario } from '../../core/project/createProject';
 import {
-  deriveProjectGearSetTemplate,
-  deriveProjectGearTemplate,
+  writeProjectTemplate,
   getProjectDefinitionLibrary,
-  replaceProjectGearTemplateDefinition,
 } from '../../core/project/projectDefinitionLibrary';
 import { withProjectOperatorTemplate } from '../../test/projectOperatorTemplateFixture';
 import { createDefaultOperatorInstance } from '../../application/editor/loadoutBuildFactory';
@@ -22,7 +21,6 @@ import { embedProjectCodeInPng } from './pngProjectData';
 import {
   createProjectFileReader,
   readTimelineFile,
-  selectProjectExportScope,
   useProjectFileSession,
 } from './projectFileSession';
 
@@ -52,22 +50,37 @@ describe('project export scope', () => {
   it('exports only templates used by the selected scenario, including its custom gear set', async () => {
     let project = createEmptyProject({ createdWith: 'test' });
     project = withProjectOperatorTemplate(project, 'project:operator:unused', '未使用', perlica);
-    project = deriveProjectGearSetTemplate(project, {
-      id: 'project:gearSet:1',
-      name: '自定义套装',
-      baseTemplateId: generatedSet.slug,
-      definition: generatedSet,
-    });
-    project = deriveProjectGearTemplate(project, {
-      id: 'project:gear:1',
-      name: '自定义手套',
-      baseTemplateId: generatedGear.slug,
-      definition: generatedGear,
-    });
-    project = replaceProjectGearTemplateDefinition(project, 'project:gear:1', {
-      ...getProjectDefinitionLibrary(project).gears['project:gear:1']!.definition,
-      gearSetSlug: 'project:gearSet:1',
-    });
+    project = writeProjectTemplate(
+      project,
+      { kind: 'gearSet', definition: generatedSet },
+      {
+        mode: 'derive',
+        id: 'project:gearSet:1',
+        name: '自定义套装',
+        baseTemplateId: generatedSet.slug,
+      },
+    );
+    project = writeProjectTemplate(
+      project,
+      { kind: 'gear', definition: generatedGear },
+      {
+        mode: 'derive',
+        id: 'project:gear:1',
+        name: '自定义手套',
+        baseTemplateId: generatedGear.slug,
+      },
+    );
+    project = writeProjectTemplate(
+      project,
+      {
+        kind: 'gear',
+        definition: {
+          ...getProjectDefinitionLibrary(project).gears['project:gear:1']!.definition,
+          gearSetSlug: 'project:gearSet:1',
+        },
+      },
+      { mode: 'replace', id: 'project:gear:1' },
+    );
     const second = createEmptyScenario('scenario:2', 'Second');
     second.tracks[0] = {
       id: 'track:1',

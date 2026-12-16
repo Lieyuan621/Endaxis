@@ -119,10 +119,7 @@ function canonicalizeProgramRevisions(value: unknown): unknown {
 
 const projectPath = resolve(input);
 const projectSource = readFileSync(projectPath, 'utf8');
-await withProjectSimulation(projectSource, async (project, service, server) => {
-  const { CombatInputSchedule } = await server.ssrLoadModule(
-    '/src/application/simulation/combatInputSchedule.ts',
-  );
+await withProjectSimulation(projectSource, async (project, service) => {
   const sourceScenario = project.scenarios[scenarioIndex];
   if (sourceScenario === undefined) throw new Error(`项目不存在方案 ${scenarioIndex}`);
 
@@ -138,14 +135,7 @@ await withProjectSimulation(projectSource, async (project, service, server) => {
     const scheduledReceipts = scheduled.runtime.readHistory().toArray();
     const scheduledResult = scheduled.collectResult();
 
-    const initialFrame = schedule.inputs.reduce((frame, input) => Math.min(frame, input.frame), 0);
-    const createLiveSchedule = () =>
-      new CombatInputSchedule(
-        service.createInputCombatSession(scenario, initialFrame),
-        schedule.inputs,
-        schedule.groups,
-        schedule.customSkillPrograms,
-      );
+    const createLiveSchedule = () => service.createScheduledCombat(scenario, schedule);
     const live = createLiveSchedule();
     live.advanceToFrame(endFrame);
     assertSame('逐帧提交回执', live.session.runtime.readHistory().toArray(), scheduledReceipts);

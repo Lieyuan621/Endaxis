@@ -32,7 +32,7 @@ function commands() {
     toggleConnectionTool: command(),
     cycleTrack: vi.fn((_direction: -1 | 1) => true),
     selectTrack: vi.fn((_trackIndex: 0 | 1 | 2 | 3) => true),
-    placeSkill: vi.fn((_slot: 1 | 2 | 3 | 4 | 5 | 6) => true),
+    placeSkill: command(),
     cancelPlacement: command(),
   };
 }
@@ -78,14 +78,14 @@ describe('handleTimelineEditorShortcut', () => {
     expect(handlers.cycleTrack).toHaveBeenNthCalledWith(2, -1);
   });
 
-  it('passes zero-based track indices and legacy skill slots', () => {
+  it('passes zero-based track indices and the selected skill type', () => {
     const handlers = commands();
 
     handleTimelineEditorShortcut(keyboardEvent('F4'), handlers);
     handleTimelineEditorShortcut(keyboardEvent('6'), handlers);
 
     expect(handlers.selectTrack).toHaveBeenCalledWith(3);
-    expect(handlers.placeSkill).toHaveBeenCalledWith(6);
+    expect(handlers.placeSkill).toHaveBeenCalledWith('finisher');
   });
 
   it('uses the physical digit row for skill placement across keyboard layouts', () => {
@@ -93,9 +93,19 @@ describe('handleTimelineEditorShortcut', () => {
 
     handleTimelineEditorShortcut(keyboardEvent('&', { code: 'Digit1' }), handlers);
 
-    expect(handlers.placeSkill).toHaveBeenCalledWith(1);
+    expect(handlers.placeSkill).toHaveBeenCalledWith('basicAttack');
   });
 
+  it('places a dive on 5 and does not claim the rest of the digit row', () => {
+    const handlers = commands();
+    expect(handleTimelineEditorShortcut(keyboardEvent('5'), handlers)).toBe(true);
+    expect(handlers.placeSkill).toHaveBeenCalledWith('plungingAttack');
+    expect(handleTimelineEditorShortcut(keyboardEvent('7', { code: 'Digit7' }), handlers)).toBe(
+      false,
+    );
+    expect(handleTimelineEditorShortcut(keyboardEvent('0'), handlers)).toBe(false);
+    expect(handlers.placeSkill).toHaveBeenCalledOnce();
+  });
   it('does not claim unsupported modifier combinations', () => {
     const handlers = commands();
 

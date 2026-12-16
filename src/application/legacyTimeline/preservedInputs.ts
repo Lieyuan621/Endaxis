@@ -74,7 +74,7 @@ export function createLegacyPreservedInputRunner(
     const inputs = simulation.compileFixedInputs(scenario);
     const lastSkillFrame = inputs.findLast(input => (input.skills?.length ?? 0) > 0)?.frame;
     if (lastSkillFrame === undefined) return;
-    const session = simulation.createInputCombatSession(scenario, Math.min(0, inputs[0]!.frame));
+    const session = simulation.createInputCombatSession(scenario, { firstInput: inputs[0] });
     for (const input of inputs) {
       if (input.frame > lastSkillFrame) break;
       const frameInput: CombatFrameInput = {

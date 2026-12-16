@@ -1,3 +1,4 @@
+import { compileSkillCastPlayerInput } from './compileScenarioInputs';
 import { createTestTrack } from '../project/fixtures/track';
 import { skillFixture } from '../../test/skillFixture';
 import type { AbilityEntityDefinition } from '../../../packages/game-data-contract/src/skills.ts';
@@ -11,12 +12,8 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../project/createProject';
 import type { ScenarioDocument } from '../project/schema';
 import { perlica } from '../../data/operators/perlica.generated';
-import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
-import {
-  compileOperatorDefinitionSkills,
-  compileOperatorSkillCastPrograms,
-  compileSkillCastPlayerInput,
-} from './compileScenarioTimeline';
+import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
+import { compileOperatorSkills } from './compileScenarioTimeline';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { compileOperatorComboSkillConditions } from './compileOperatorComboSkillConditions';
 import { typhoeus } from '../../data/operators/typhoeus.generated';
@@ -38,8 +35,8 @@ it('展示组重命名、重排不改变技能养成、费用或原生连携条�
   };
   const repository = new ActionGraphDefinitionRepository();
   const compile = (operator: OperatorDefinition) =>
-    compileOperatorDefinitionSkills('track:0', build, operator, undefined, undefined, repository)
-      .map(({ skillGroupKey: _presentation, ...program }) => program)
+    compileOperatorSkills({ operatorId: 'track:0', build, operator, programs: repository })
+      .definitionSkillPrograms.map(({ skillGroupKey: _presentation, ...program }) => program)
       .sort((a, b) => a.skillId.localeCompare(b.skillId));
   // 编译图 revision 是按编译次序分配的内存缓存身份，不属于执行语义；Map 内容仍完整比较。
   const semanticData = (value: unknown) =>
@@ -226,6 +223,7 @@ describe('compileResolvedScenarioTimeline', () => {
     const operator = {
       ...perlica,
       abilityEntityDefinitions: {
+        ...perlica.abilityEntityDefinitions,
         generated: {
           lifetime: { kind: 'limited' as const, durationSeconds: 3 },
         },
@@ -245,6 +243,37 @@ describe('compileResolvedScenarioTimeline', () => {
       generated: { lifetime: { kind: 'limited', durationSeconds: 3 } },
       custom: { lifetime: { kind: 'infinite' } },
     });
+  });
+
+  it('同一技能的重复放置共用已编译动作，不同技能块保留独立施放身份和自定义覆盖', () => {
+    const scenario = place(createScenario(), 'battleSkill', 0);
+    const casts = scenario.tracks[0]!.skillCasts;
+    const first = casts[0]!;
+    casts.push(
+      { ...first, id: 'repeat', placement: { startFrame: 60 } },
+      {
+        ...first,
+        id: 'custom',
+        placement: { startFrame: 120 },
+        customDefinition: {
+          ...requireSingleSkill('battleSkill'),
+          blackboard: { custom_marker: 42 },
+        },
+      },
+    );
+    const operator = compileTimeline(scenario, index()).operators[0]!;
+    const [original, repeat, custom] = operator.skillCasts!;
+    const fixed = operator.definitionSkillPrograms!.find(
+      skill => skill.skillId === original!.program.skillId,
+    )!;
+    expect(operator.skillCasts!.map(item => item.castId)).toEqual([first.id, 'repeat', 'custom']);
+    for (const cast of [original!, repeat!]) {
+      expect(cast.program.timelineActions).toBe(fixed.timelineActions);
+      expect(cast.program.initialBlackboard).toBe(fixed.initialBlackboard);
+      expect(cast.program.skillGroupKey).toBe('battleSkill');
+    }
+    expect(custom!.program.initialBlackboard.custom_marker).toBe(42);
+    expect(fixed.initialBlackboard).not.toHaveProperty('custom_marker');
   });
 
   it('keeps runtime catalog skills separate from placed casts', () => {
@@ -286,7 +315,8 @@ describe('compileResolvedScenarioTimeline', () => {
     ).toEqual([['chr_0004_pelica_normal_skill', 'skillCast:1']]);
     expect(compiled.operators[0]!.skillSlotGroups).toContainEqual(
       expect.objectContaining({
-        skillSlotKey: 'battleSkill',
+        key: 'battleSkill',
+        input: 'battleSkill',
         baseSkillKey: 'chr_0004_pelica_normal_skill',
         replacementSkillKeys: ['battleSkillVariant'],
       }),
@@ -350,7 +380,8 @@ describe('compileResolvedScenarioTimeline', () => {
 
     expect(compiled.operators[0]!.skillSlotGroups).toContainEqual(
       expect.objectContaining({
-        skillSlotKey: 'battleSkill',
+        key: 'battleSkill',
+        input: 'battleSkill',
         baseSkillKey: 'chr_0004_pelica_normal_skill',
         replacementSkillKeys: ['battleSkillEnd'],
       }),
@@ -381,11 +412,11 @@ describe('compileResolvedScenarioTimeline', () => {
       getCommonDefinitionSources: () => [],
     });
 
-    expect(compiled.operators[0]!.skillSlotGroups!.filter(group => group.defaultForInput)).toEqual(
-      [],
+    expect(compiled.operators[0]!.skillSlotGroups?.map(slot => slot.key)).toEqual(
+      operator.skillSlots?.map(slot => slot.key),
     );
     expect(compiled.operators[0]!.skillSlotGroups).not.toContainEqual(
-      expect.objectContaining({ skillGroupKey: 'enhancedBasicAttack' }),
+      expect.objectContaining({ key: 'enhancedBasicAttack' }),
     );
   });
 
@@ -467,7 +498,8 @@ describe('compileResolvedScenarioTimeline', () => {
     });
     expect(compiled.operators[0]!.skillSlotGroups).toContainEqual(
       expect.objectContaining({
-        skillSlotKey: 'battleSkill',
+        key: 'battleSkill',
+        input: 'battleSkill',
         baseSkillKey: 'chr_0004_pelica_normal_skill',
         replacementSkillKeys: ['battleSkillRoutedToCombo'],
       }),
@@ -944,15 +976,16 @@ it('binds graph timeline casts and custom overrides without losing cast or input
     { ...source, id: 'custom-cast', customDefinition: customSkill },
     { ...source, id: 'disabled-cast', presentation: { disabled: true } },
   ];
-  const programs = compileOperatorSkillCastPrograms(
-    track.id,
+  const programs = compileOperatorSkills(
+    {
+      operatorId: track.id,
+      build: track.operator!,
+      operator: perlica,
+      programs: new ActionGraphDefinitionRepository(),
+    },
     casts,
-    track.operator!,
-    perlica,
-    undefined,
-    undefined,
-    new ActionGraphDefinitionRepository(),
-  );
+    'casts',
+  ).skillCasts;
   expect(programs.map(binding => binding.castId)).toEqual([source.id, 'custom-cast']);
   expect(programs[1]!.program.initialBlackboard.custom_marker).toBe(42);
   expect(compileSkillCastPlayerInput(track.id, casts[0]!, perlica, 30)).toMatchObject({
@@ -989,36 +1022,31 @@ it('keeps a routed cast custom graph and blackboard instead of substituting the 
       actionGraph: { main: { nodes: {} }, macros: {} },
     },
   };
-  const [binding] = compileOperatorSkillCastPrograms(
-    track.id,
+  const [binding] = compileOperatorSkills(
+    {
+      operatorId: track.id,
+      build: track.operator!,
+      operator,
+      programs: new ActionGraphDefinitionRepository(),
+    },
     [cast],
-    track.operator!,
-    operator,
-    undefined,
-    undefined,
-    new ActionGraphDefinitionRepository(),
-  );
+    'casts',
+  ).skillCasts;
   expect(binding!.program.initialBlackboard.custom_marker).toBe(42);
   expect(binding!.program.timelineActions).toEqual([]);
   expect(binding!.program.executionSkillId).toBe(requireSingleSkill('comboSkill').key);
   const programs = new ActionGraphDefinitionRepository();
-  const fixed = compileOperatorDefinitionSkills(
-    track.id,
-    track.operator!,
+  const fixed = compileOperatorSkills({
+    operatorId: track.id,
+    build: track.operator!,
     operator,
-    undefined,
-    undefined,
     programs,
-  ).find(program => program.skillId === wrapper.key)!;
-  const [placed] = compileOperatorSkillCastPrograms(
-    track.id,
+  }).definitionSkillPrograms.find(program => program.skillId === wrapper.key)!;
+  const [placed] = compileOperatorSkills(
+    { operatorId: track.id, build: track.operator!, operator, programs },
     [{ ...cast, customDefinition: undefined }],
-    track.operator!,
-    operator,
-    undefined,
-    undefined,
-    programs,
-  );
+    'casts',
+  ).skillCasts;
   // 独立编译允许不同修订身份，但不能改变路由技能及其调度入口。
   expect(placed!.program.executionSkillId).toBe(fixed.executionSkillId);
   const schedule = (program: typeof fixed) =>

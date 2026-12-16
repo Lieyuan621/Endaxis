@@ -1,5 +1,6 @@
+import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { firstScenarioEnemy, levelEnemies } from '../../core/project/level';
-import { shallowRef } from 'vue';
+import { shallowRef, nextTick } from 'vue';
 import { describe, expect, it } from 'vitest';
 import { createScenarioEditorSession } from '../../test/scenarioEditorSession';
 import { createEmptyScenario } from '../../core/project/createProject';
@@ -9,32 +10,28 @@ import { useTimelineEnemyEditor } from './useTimelineEnemyEditor';
 import { generatedEnemyStages } from '../../data/enemies/generated/stages.generated';
 import { createEmptyProject } from '../../core/project/createProject';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
-import {
-  captureScenarioSimulationGameData,
-  restoreScenarioSimulationGameData,
-} from '../../application/simulation/scenarioSimulationGameData';
+import { ScenarioGameDataSelection } from '../../application/simulation/scenarioSimulationGameData';
 import { compileScenarioEnemy } from '../../core/compiler/compileScenarioEnemy';
 
 function createEditor(
   initial = createEmptyScenario('scenario:enemy', '敌人场景'),
-  enemyInstanceId = shallowRef<string | undefined>(),
+  enemyInstanceId?: string,
 ) {
   const session = createScenarioEditorSession(initial);
   const scenario = shallowRef<ScenarioDocument>(initial);
   session.subscribe(snapshot => {
     scenario.value = snapshot.scenario;
   });
-  return {
+  let nextId = 0;
+  const allocate = (kind: string) => `${kind}:${++nextId}`;
+  const editor = useTimelineEnemyEditor({
     scenario,
-    session,
-    editor: useTimelineEnemyEditor({
-      scenario,
-      session,
-      gameData: gameDataRepository,
-      fps: 30,
-      enemyInstanceId,
-    }),
-  };
+    commit: (name, change) => session.commit(name, change),
+    ids: { batch: () => ({ allocate }), allocate },
+    gameData: gameDataRepository,
+  });
+  if (enemyInstanceId) editor.monitoredEnemyId.value = enemyInstanceId;
+  return { scenario, session, editor };
 }
 
 describe('useTimelineEnemyEditor', () => {
@@ -57,7 +54,7 @@ describe('useTimelineEnemyEditor', () => {
         ...[{ id: 'a', name: 'A', enemy }].map(item => ({ ...item, id: 'enemy:' + item.id })),
       ],
     };
-    const { editor, scenario, session } = createEditor(initial, shallowRef('enemy:a'));
+    const { editor, scenario, session } = createEditor(initial, 'enemy:a');
     editor.selectDefinitionEnemy('eny-0125-fdcentur', 90);
     const replaced = scenario.value;
     expect(levelEnemies(replaced.level).slice(1)![0]!.enemy.lifecycle).toEqual(enemy.lifecycle);
@@ -104,12 +101,12 @@ describe('useTimelineEnemyEditor', () => {
     if (!parsed.ok) throw new Error('expected a valid stage enemy');
     const restored = parsed.value.scenarios[0]!;
     expect(firstScenarioEnemy(restored).enemy).toEqual(saved);
-    const data = captureScenarioSimulationGameData(restored, gameDataRepository);
+    const data = new ScenarioGameDataSelection(restored).capture(gameDataRepository);
     expect(data.enemies.map(enemy => enemy.id)).toEqual([
       ...new Set([entry.source.templateId, entry.definitionId]),
     ]);
     expect(data.enemyStages?.map(stage => stage.id)).toEqual([stage.id]);
-    const workerRepository = restoreScenarioSimulationGameData(data);
+    const workerRepository = createGameDataRepository(data);
     expect(compileScenarioEnemy(firstScenarioEnemy(restored).enemy, workerRepository).health).toBe(
       compileScenarioEnemy(saved, gameDataRepository).health,
     );
@@ -171,16 +168,14 @@ it('批量应用关卡是完整可撤销事务，坏条目不会部分提交', (
     level: entry.level!,
     source: entry.source,
   }));
-  let nextId = 0;
-  const allocate = () => `enemy:${++nextId}`;
   expect(() =>
-    editor.selectStageEnemies(
-      [...selections, { ...selections[0]!, definitionId: 'missing-test-enemy' }],
-      allocate,
-    ),
+    editor.selectStageEnemies([
+      ...selections,
+      { ...selections[0]!, definitionId: 'missing-test-enemy' },
+    ]),
   ).toThrow();
   expect(scenario.value).toEqual(original);
-  editor.selectStageEnemies(selections, allocate);
+  editor.selectStageEnemies(selections);
   const applied = structuredClone(scenario.value);
   const instances = selections.flatMap(entry => Array.from({ length: entry.count }, () => entry));
   expect(applied.level.kind).toBe('multiEnemies');
@@ -211,4 +206,39 @@ it('批量应用关卡是完整可撤销事务，坏条目不会部分提交', (
   expect(scenario.value).toEqual(original);
   expect(session.redo()).toBe(true);
   expect(scenario.value).toEqual(applied);
+});
+
+it('总览、属性和详情共用一个选择，换轨保留选择，删除选中敌人后即时改选', async () => {
+  const { editor, scenario } = createEditor();
+  editor.toggleMultiEnemy();
+  await nextTick();
+  const first = editor.monitoredEnemyId.value;
+  editor.addEnemyInstance();
+  const second = editor.monitoredEnemyId.value;
+  expect(second).not.toBe(first);
+  editor.renameEnemyInstance(second, '  新敌人  ');
+  expect(editor.selectedInstance.value.name).toBe('新敌人');
+  editor.renameEnemyInstance(second, '  ');
+  expect(editor.selectedInstance.value).not.toHaveProperty('name');
+  editor.reorderEnemyInstance(second, first);
+  expect(editor.selectedIndex.value).toBe(0);
+  editor.toggleMultiEnemy();
+  expect(editor.showingEnemyOverview.value).toBe(true);
+  editor.openEnemyDetail(second);
+  expect(editor.showingEnemyOverview.value).toBe(false);
+  editor.setEnemyTarget(second, 11);
+  editor.setEnemyTarget(first, 11);
+  expect(scenario.value.markers).toHaveLength(1);
+  expect(scenario.value.markers[0]).toMatchObject({ kind: 'enemyTargetSwitch', enemyId: first });
+  editor.setEnemyTarget(second, 12);
+  editor.removeEnemyInstance(second);
+  expect(editor.monitoredEnemyId.value).toBe(first);
+  expect(editor.selectedIndex.value).toBe(0);
+  expect(scenario.value.markers).toHaveLength(1);
+  editor.removeEnemyTarget(scenario.value.markers[0]!.id);
+  expect(scenario.value.markers).toHaveLength(0);
+  editor.toggleMultiEnemy();
+  await nextTick();
+  expect(scenario.value.level.kind).toBe('singleEnemy');
+  expect(editor.enemyDetailOpen.value).toBe(false);
 });

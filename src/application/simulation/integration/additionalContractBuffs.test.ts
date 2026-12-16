@@ -2,7 +2,7 @@ import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { prepareStandardPlayerDamageScenarioRuntime } from '../runStandardPlayerDamageScenarioSimulation';
 import { createStandardPlayerDamageCombatSession } from '../standardPlayerDamageCombatSession';
-import { projectPoiseCurveFromReceipt } from '../../../core/projection/poiseCurves';
+import { projectPoiseCurve, readPoiseChanges } from '../../../core/projection/poiseCurves';
 import { skillFixture } from '../../../test/skillFixture';
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 import { compoundStatusFactories } from '../../../data/buffs/compoundStatusFactories';
@@ -376,11 +376,10 @@ it('原生失衡上限增幅同步敌方账本，后续命中与曲线不中断'
   expect(change?.data?.maxPoise).toBeCloseTo(Number(change?.data?.previousMaxPoise) * 1.15, 4);
   expect(change?.data?.currentPoise).toBeCloseTo(Number(change?.data?.previousPoise) * 1.15, 4);
   expect(change?.data?.maxPoise).toBeCloseTo(345, 4);
-  const curve = projectPoiseCurveFromReceipt(
+  const curve = projectPoiseCurve(
     { poise: 300, maxPoise: 300 },
-    result.receiptEntries,
+    readPoiseChanges(result.receiptEntries, 'enemy'),
     0,
-    'enemy',
   );
   expect(curve.maxValue).toBeCloseTo(345, 4);
   expect(curve.maximumPoints?.at(-1)?.value).toBeCloseTo(345, 4);

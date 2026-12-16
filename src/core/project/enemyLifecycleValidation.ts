@@ -1,4 +1,5 @@
-import { isObject, requireBoolean, requireString, type ValidationIssue } from './validationHelpers';
+import { isObject } from './validationHelpers';
+import { booleanValue, requireString, type ValidationIssue } from '../validationFields';
 
 /** 在导入和编译边界共用；出生前可有准备时间，因此帧允许负数。 */
 export function validateEnemyLifecycle(
@@ -42,7 +43,7 @@ export function validateEnemyLifecycle(
         issues.push({ path: `${itemPath}.id`, message: 'duplicate presence marker identity' });
       ids.add(id);
     }
-    requireBoolean(change.present, `${itemPath}.present`, issues);
+    booleanValue(change.present, `${itemPath}.present`, issues);
     const frame = change.frame;
     if (
       typeof frame !== 'number' ||

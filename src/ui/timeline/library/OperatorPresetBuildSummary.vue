@@ -1,19 +1,13 @@
 <script setup lang="ts">
+import { activeGearSets, loadoutText } from './loadoutText';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaCollapse, EaTooltip } from '@/design-system';
 import type { OperatorBuildPreset } from '../../../application/editor/operatorBuildPreset';
 import type { GameDataRepository } from '../../../core/game-data/gameDataRepository';
-import {
-  getGearSetGameName,
-  getGearPieceGameName,
-  getWeaponGameName,
-  getOperatorGameName,
-} from '../../gameText';
 import { formatOperatorSkillLevel } from '../../progression';
 import { resolveImage } from '../../imageResources';
 import OperatorAvatar from '../../components/OperatorAvatar.vue';
-import { projectActiveGearSetLabels } from './activeGearSetHint';
 import SelectionIconFrame from './SelectionIconFrame.vue';
 import { getOperatorAvatarPath, DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 
@@ -24,6 +18,7 @@ const props = defineProps<{
   detailsId?: string;
 }>();
 const { t, locale } = useI18n();
+const names = computed(() => loadoutText(props.gameData, locale.value));
 const operatorDetails = computed(() => {
   const build = props.build.operator;
   const definition = props.gameData.getOperator(build.operatorSlug);
@@ -49,22 +44,19 @@ const operatorDetails = computed(() => {
   }
   return rows;
 });
-const activeSets = computed(() => {
-  const gears = Object.fromEntries(
-    Object.entries(props.build.gears).map(([slot, gear]) => {
-      const definition = gear && props.gameData.getGear(gear.gearSlug);
-      return [slot, definition ? { definition } : null];
-    }),
-  );
-  const names = Object.fromEntries(
-    Object.values(gears).flatMap(gear => {
-      const slug = gear?.definition.gearSetSlug;
-      const set = slug ? props.gameData.getGearSet(slug) : null;
-      return set ? [[set.slug, set.displayName ?? getGearSetGameName(set.slug, locale.value)]] : [];
-    }),
-  );
-  return projectActiveGearSetLabels({ gears }, names);
-});
+const gears = computed(() =>
+  Object.entries(props.build.gears).map(([key, gear]) => ({
+    key,
+    gear,
+    definition: gear && props.gameData.getGear(gear.gearSlug),
+  })),
+);
+const activeSets = computed(() =>
+  activeGearSets(
+    gears.value.map(({ definition }) => (definition ? { definition } : null)),
+    names.value.gearSet,
+  ).map(set => set.name),
+);
 const equipment = computed(() => {
   const weapon = props.build.weapon;
   const definition = weapon && props.gameData.getWeapon(weapon.weaponSlug);
@@ -74,7 +66,7 @@ const equipment = computed(() => {
       key: 'operator',
       rarity: operator?.rarity,
       equipmentLevel: undefined,
-      name: getOperatorGameName(props.build.operator.operatorSlug, locale.value),
+      name: names.value.operator(props.build.operator.operatorSlug),
       icon: getOperatorAvatarPath(operator?.assetSlug ?? props.build.operator.operatorSlug),
       brief: '',
       details: operatorDetails.value,
@@ -83,9 +75,7 @@ const equipment = computed(() => {
       key: 'weapon',
       rarity: definition?.rarity,
       equipmentLevel: undefined,
-      name: weapon
-        ? getWeaponGameName(weapon.weaponSlug, locale.value)
-        : t('operatorPresets.emptyWeapon'),
+      name: weapon ? names.value.weapon(weapon.weaponSlug) : t('operatorPresets.emptyWeapon'),
       icon: definition?.icon,
       brief: '',
       details: weapon
@@ -99,12 +89,12 @@ const equipment = computed(() => {
           ]
         : [],
     },
-    ...Object.entries(props.build.gears).map(([key, gear]) => ({
+    ...gears.value.map(({ key, gear, definition }) => ({
       key,
       rarity: undefined,
-      equipmentLevel: gear ? props.gameData.getGear(gear.gearSlug)?.levelRequirement : undefined,
-      name: gear ? getGearPieceGameName(gear.gearSlug, locale.value) : t(`operatorPresets.${key}`),
-      icon: gear && props.gameData.getGear(gear.gearSlug)?.icon,
+      equipmentLevel: definition?.levelRequirement,
+      name: gear ? names.value.gear(gear.gearSlug) : t(`operatorPresets.${key}`),
+      icon: definition?.icon,
       details: [],
       brief: gear ? gear.artificingLevels.join(' / ') : '',
     })),

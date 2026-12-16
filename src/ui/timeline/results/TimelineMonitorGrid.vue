@@ -1,26 +1,23 @@
 <script setup lang="ts">
-/** 旧版 ResourceMonitor 三段共用的时间背景层。 */
+import type { TimelineAxis } from '../timelineGeometry';
+/** 监控区各行共用的时间背景。 */
 import { computed } from 'vue';
-import { frameToCondensedTimelinePx } from '../timelineGeometry';
+
+import { useMonitorScroll } from './monitorScroll';
+const vMonitorScroll = useMonitorScroll();
 
 const props = defineProps<{
   width: number;
   durationFrames: number;
-  prepFrames: number;
+  axis: TimelineAxis;
 
-  prepExpanded: boolean;
-  pxPerFrame: number;
   trackHeaderWidth: number;
-  scrollLeft: number;
 }>();
 
 const GRID_LINE_FRAME_STEP = 150;
 
 function pointX(frame: number): number {
-  return (
-    props.trackHeaderWidth +
-    frameToCondensedTimelinePx(frame, props.prepFrames, props.pxPerFrame, props.prepExpanded)
-  );
+  return props.trackHeaderWidth + props.axis.monitorX(frame);
 }
 
 const gridLines = computed(() => {
@@ -31,7 +28,7 @@ const gridLines = computed(() => {
   return lines;
 });
 
-const prepStartX = computed(() => pointX(-props.prepFrames));
+const prepStartX = computed(() => pointX(-props.axis.prepFrames));
 const zeroX = computed(() => pointX(0));
 </script>
 
@@ -44,9 +41,9 @@ const zeroX = computed(() => pointX(0));
     preserveAspectRatio="none"
     aria-hidden="true"
   >
-    <g :transform="`translate(${-scrollLeft} 0)`">
+    <g v-monitor-scroll>
       <rect
-        v-if="prepFrames > 0"
+        v-if="axis.prepFrames > 0"
         :x="prepStartX"
         y="0"
         :width="Math.max(0, zeroX - prepStartX)"
@@ -63,7 +60,7 @@ const zeroX = computed(() => pointX(0));
         class="monitor-grid__line"
       />
       <line
-        v-if="prepFrames > 0"
+        v-if="axis.prepFrames > 0"
         :x1="zeroX"
         y1="0"
         :x2="zeroX"

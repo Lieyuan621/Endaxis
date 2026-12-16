@@ -1,22 +1,29 @@
+import type { AbilityEventState } from '../state/foundationState';
 import { createKillEvent } from './killEventTestFixture';
-import type { AbilityEventPayloadMap } from './combatAbilityEvent';
+import type { CombatAbilityEvent, AbilityEventPayloadMap } from './combatAbilityEvent';
 import { AbilityEventDispatcher } from './abilityEventDispatcher';
 import {
   CombatSemanticEventRuntime,
   type RegisterCombatAbilityEvent,
 } from './combatSemanticEventRuntime';
 
+export function createDamageActionEvent(
+  skillCastInfo: AbilityEventPayloadMap['beforeDamageAction']['skillCastInfo'],
+): CombatAbilityEvent<'beforeDamageAction'> {
+  return {
+    event: 'beforeDamageAction',
+    payload: { sourceId: 'operator', tags: [], gameplayTags: [], skillCastInfo },
+  };
+}
+
 /** 测试也使用真实公共分发器，不能通过旧语义 emit 绕过原生发布阶段。 */
-export function createNativeEventFixture() {
+export function createNativeEventFixture(state?: AbilityEventState<keyof AbilityEventPayloadMap>) {
   const dispatcher = new AbilityEventDispatcher<
     keyof AbilityEventPayloadMap,
     AbilityEventPayloadMap
-  >();
-  const register: RegisterCombatAbilityEvent = (_owner, _scope, name, phase, priority, handle) => {
-    if (phase === 'callback') return dispatcher.registerCallback(name, handle);
-    if (phase === 'dataAction') return dispatcher.registerAction(name, priority, handle);
-    return dispatcher.registerListener(name, phase, handle);
-  };
+  >(state);
+  const register: RegisterCombatAbilityEvent = (request, handle) =>
+    dispatcher.subscribe(request, handle, request.subscriptions?.[0]);
   const semanticEvents = new CombatSemanticEventRuntime(register);
   const emitAddedBuff = (payload: AbilityEventPayloadMap['addedBuff']) =>
     dispatcher.dispatch({ event: 'addedBuff', payload }, []);

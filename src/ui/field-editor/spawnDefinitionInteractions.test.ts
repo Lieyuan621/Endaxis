@@ -10,6 +10,7 @@ import OwnedSpawnResourceField from './OwnedSpawnResourceField.vue';
 import BlackboardKeyField from './BlackboardKeyField.vue';
 import StringCollectionField from './StringCollectionField.vue';
 import GameplayTagField from './GameplayTagField.vue';
+import EditorFieldLabel from '../editor/EditorFieldLabel.vue';
 import EditorHelp from '../editor/EditorHelp.vue';
 import { i18n } from '../../i18n';
 import { actionNodeSchemas } from '../action-graph/actionNodeSchemas.generated';
@@ -23,10 +24,7 @@ import { createWorkspaceDocumentViews, resourceView } from '../asset-workspace/w
 import { useWorkspaceGraphEditor } from '../asset-workspace/useWorkspaceGraphEditor';
 import { listDefinitionResources } from '../definition-editor/definitionResources';
 import { fieldValueAt } from '../definition-editor/definitionFieldRuntime';
-import {
-  replaceResourceNodeAction,
-  type ActionGraphResourceOwner,
-} from '../../application/editor/actionGraphResourceEditing';
+import { type ActionGraphResourceOwner } from '../../application/editor/actionGraphResourceEditing';
 import { arclight } from '../../data/operators/arclight.generated';
 vi.mock('@/design-system', async importOriginal => {
   const original = await importOriginal<Record<string, unknown>>();
@@ -70,6 +68,7 @@ beforeAll(() => {
       [OwnedSpawnResourceField, './OwnedSpawnResourceField.vue'],
       [BlackboardKeyField, './BlackboardKeyField.vue'],
       [EditorHelp, '../editor/EditorHelp.vue'],
+      [EditorFieldLabel, '../editor/EditorFieldLabel.vue'],
       [StringCollectionField, './StringCollectionField.vue'],
       [GameplayTagField, './GameplayTagField.vue'],
     ],
@@ -203,12 +202,11 @@ it('rendered field opens an existing independent child graph, shares editor hist
               editable: true,
               label: 'definition',
               onChange: next => {
-                editor.resource.edit(current =>
-                  replaceResourceNodeAction(current, { kind: 'main' }, 'spawn', {
-                    ...spawn,
-                    parameters: { ...spawn.parameters, definition: next },
-                  }),
-                );
+                editor.resource.selectNode('spawn');
+                editor.resource.applyAction({
+                  ...spawn,
+                  parameters: { ...spawn.parameters, definition: next },
+                });
               },
             })
           : h(
@@ -243,13 +241,12 @@ it('rendered field opens an existing independent child graph, shares editor hist
   const childOwner = owner(),
     id = Object.keys(childOwner.actionGraph.main.nodes)[0]!,
     original = childOwner.actionGraph.main.nodes[id]!;
+  expect(editor.resource.selectNode(id)).toBe(true);
   expect(
-    editor.resource.edit(current =>
-      replaceResourceNodeAction(current, { kind: 'main' }, id, {
-        ...original.action,
-        key: 'edited-through-child',
-      }),
-    ),
+    editor.resource.applyAction({
+      ...original.action,
+      key: 'edited-through-child',
+    }),
   ).toBe(true);
   expect(editor.resource.graph.nodes[id]!.action.key).toBe('edited-through-child');
   editor.resource.changePresentation(

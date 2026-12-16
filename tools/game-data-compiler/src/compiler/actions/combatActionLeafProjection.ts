@@ -7,6 +7,7 @@ import { nativeAbilityEventHasNoBuffContext } from '../abilities/abilityEventPro
 import type { KnownNativeActionLeafSource } from '../../source/actionLeaf.ts';
 import type { BlackboardAssignmentSource } from '../../source/assignments.ts';
 import type { BuffApplicationActionSource } from '../../source/buffActions.ts';
+import type { TargetReferenceSource } from '../../source/target.ts';
 import type { NativeActionNodeSource } from '../../source/controlFlow.ts';
 import type { SkillTypeMutationActionSource } from '../../source/presentationActions.ts';
 import { projectBuffIgniteAction } from '../buffs/buffIgniteProjection.ts';
@@ -115,27 +116,27 @@ export function compileActionNode(
   context: CombatActionProjectionContextSource,
   extensions: CombatActionProjectionExtensionsSource = {},
 ): CompiledBuffStepSource[] {
-  if (node.body.kind === 'leaf' && node.body.value.family === 'actionEnvironmentSkill')
-    return [{ kind: 'changeOriginSkillToEventContextSkill', parameters: {} }];
-  if (node.body.kind === 'leaf' && node.body.value.family === 'buffApplicationTermination')
-    return [{ kind: 'terminateAddingBuff', parameters: {} }];
+  const { sourcePath } = node;
   if (node.body.kind !== 'leaf') {
-    throw new Error(`${node.sourcePath}: unsupported Buff runtime action`);
+    throw new Error(`${sourcePath}: unsupported Buff runtime action`);
   }
-  if (node.body.value.family === 'skillAffix') {
+  const { family, action } = node.body.value;
+  const targetQuery = (target: TargetReferenceSource, field?: string) =>
+    projectActionTargetQuery(target, context, field ? `${sourcePath}.${field}` : sourcePath);
+
+  if (family === 'actionEnvironmentSkill')
+    return [{ kind: 'changeOriginSkillToEventContextSkill', parameters: {} }];
+  if (family === 'buffApplicationTermination')
+    return [{ kind: 'terminateAddingBuff', parameters: {} }];
+  if (family === 'skillAffix') {
     return [{ kind: 'skillAffix', parameters: {} }];
   }
-  if (node.body.value.family === 'rawAttributeOverride') {
-    const action = node.body.value.action;
+  if (family === 'rawAttributeOverride') {
     return [
       {
         kind: 'overrideRawAttributes',
         parameters: {
-          targets: projectActionTargetQuery(
-            action.target,
-            context,
-            `${node.sourcePath}.targetSettings`,
-          ),
+          targets: targetQuery(action.target, 'targetSettings'),
           attributes: action.attributes.map(entry => ({
             attribute: projectCombatRuntimeAttributeKey(entry.attribute),
             value: actionValueOperand(entry.value),
@@ -144,8 +145,7 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'characterIdentity') {
-    const action = node.body.value.action;
+  if (family === 'characterIdentity') {
     if (
       action.kind === 'findCharacterBySquadSlot' ||
       action.kind === 'findNextAliveCharacterBySquadSlot'
@@ -154,7 +154,7 @@ export function compileActionNode(
         {
           kind: action.kind,
           parameters: {
-            slotIndex: actionValueOperand({ ...action.slotIndex, levelValues: null }),
+            slotIndex: actionValueOperand(action.slotIndex),
             saveToContextKey: action.saveToContextKey,
           },
         },
@@ -164,7 +164,7 @@ export function compileActionNode(
         {
           kind: action.kind,
           parameters: {
-            slotIndex: actionValueOperand({ ...action.slotIndex, levelValues: null }),
+            slotIndex: actionValueOperand(action.slotIndex),
             defaultValue: action.defaultValue,
             outputKey: action.outputKey,
           },
@@ -184,13 +184,13 @@ export function compileActionNode(
                 ? 'storeProfession'
                 : 'storeSquadSlot',
           parameters: {
-            target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+            target: targetQuery(action.target, 'target'),
             outputKey: action.outputKey,
           },
         },
       ];
     if (!isPlainTargetReference(action.target, action.target.targetSource))
-      throw new Error(`${node.sourcePath}: unsupported character type target selector`);
+      throw new Error(`${sourcePath}: unsupported character type target selector`);
     const target =
       action.target.targetSource === 'Owner'
         ? context.actionOwnerTarget
@@ -206,7 +206,7 @@ export function compileActionNode(
       target !== 'currentOperator' &&
       target !== 'enemy'
     )
-      throw new Error(`${node.sourcePath}: unsupported character type target ${target}`);
+      throw new Error(`${sourcePath}: unsupported character type target ${target}`);
     return [
       {
         kind: 'storeCharacterTypeId',
@@ -217,26 +217,14 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'uiVisibility') {
-    return [
-      { kind: 'hideUi', parameters: { onlyBlockInput: node.body.value.action.onlyBlockInput } },
-    ];
+  if (family === 'uiVisibility') {
+    return [{ kind: 'hideUi', parameters: { onlyBlockInput: action.onlyBlockInput } }];
   }
-  if (node.body.value.family === 'physicalInfliction') {
+  if (family === 'physicalInfliction') {
     return [
-      node.body.value.action.kind === 'knockDown'
-        ? projectKnockDownAction(
-            node.body.value.action,
-            node.sourcePath,
-            context,
-            partyTargetGroups,
-          )
-        : projectPhysicalInflictionAction(
-            node.body.value.action,
-            node.sourcePath,
-            context,
-            partyTargetGroups,
-          ),
+      action.kind === 'knockDown'
+        ? projectKnockDownAction(action, sourcePath, context, partyTargetGroups)
+        : projectPhysicalInflictionAction(action, sourcePath, context, partyTargetGroups),
     ];
   }
   if (
@@ -253,9 +241,9 @@ export function compileActionNode(
       'skillCast',
       // 纯表现动作不依赖目标类型；有战斗语义的表现动作仍由下方处理器验证接收者。
       'presentation',
-    ].includes(node.body.value.family)
+    ].includes(family)
   )
-    throw new Error(`${node.sourcePath}: unaudited AbilityEntity action ${node.body.value.family}`);
+    throw new Error(`${sourcePath}: unaudited AbilityEntity action ${family}`);
   if (
     context.actionTargetTarget === 'enemy' &&
     ![
@@ -321,9 +309,9 @@ export function compileActionNode(
       'aura',
       'keywordBuff',
       'rayCastTargetGroup',
-    ].includes(node.body.value.family)
+    ].includes(family)
   )
-    throw new Error(`${node.sourcePath}: unaudited single-enemy action ${node.body.value.family}`);
+    throw new Error(`${sourcePath}: unaudited single-enemy action ${family}`);
   if (
     context.restrictEventSourceTargetProjection === true &&
     ![
@@ -361,13 +349,10 @@ export function compileActionNode(
       'levelEvent',
       // 标记的身份由 Owner/Source 解析，与受击事件的对端对象无关。
       'globalCooldown',
-    ].includes(node.body.value.family)
+    ].includes(family)
   )
-    throw new Error(
-      `${node.sourcePath}: unaudited receiving Buff event action ${node.body.value.family}`,
-    );
-  if (node.body.value.family === 'collectedBuffBlackboard') {
-    const action = node.body.value.action;
+    throw new Error(`${sourcePath}: unaudited receiving Buff event action ${family}`);
+  if (family === 'collectedBuffBlackboard') {
     return action.kind === 'storeCollectedBuffValue'
       ? [{ kind: action.kind, parameters: { key: action.key, outputKey: action.outputKey } }]
       : [
@@ -383,20 +368,13 @@ export function compileActionNode(
           },
         ];
   }
-  if (node.body.value.family === 'damageSkillCastRecord') {
+  if (family === 'damageSkillCastRecord') {
     return [{ kind: 'saveDamageSkillCastId', parameters: {} }];
   }
-  if (node.body.value.family === 'buffApplication') {
-    return compileBuffApplication(
-      node.body.value.action,
-      visualOnlyIds,
-      node.sourcePath,
-      partyTargetGroups,
-      context,
-    );
+  if (family === 'buffApplication') {
+    return compileBuffApplication(action, visualOnlyIds, sourcePath, partyTargetGroups, context);
   }
-  if (node.body.value.family === 'timelineRead') {
-    const action = node.body.value.action;
+  if (family === 'timelineRead') {
     const target = action.target;
     if (
       action.kind !== 'storeCurrentSkillExecuteFrame' ||
@@ -408,12 +386,11 @@ export function compileActionNode(
       ) ||
       !hasNoTargetSelection(target)
     ) {
-      throw new Error(`${node.sourcePath}: unsupported current skill timeline frame target`);
+      throw new Error(`${sourcePath}: unsupported current skill timeline frame target`);
     }
     return [{ kind: 'storeCurrentTimelineFrame', parameters: { outputKey: action.outputKey } }];
   }
-  if (node.body.value.family === 'eventPayload') {
-    const action = node.body.value.action;
+  if (family === 'eventPayload') {
     if (action.kind === 'saveDamageContext') {
       const values = {
         FinalValue: 'final',
@@ -432,7 +409,7 @@ export function compileActionNode(
     }
     if (action.kind === 'saveHealValue') {
       if (action.finalHealKey.length === 0 && action.realHealKey.length === 0) {
-        throw new Error(`${node.sourcePath}: SaveHealValue has no output key`);
+        throw new Error(`${sourcePath}: SaveHealValue has no output key`);
       }
       return [
         {
@@ -448,17 +425,13 @@ export function compileActionNode(
     }
     if (action.kind === 'saveShieldValue') {
       if (action.outputKey.length === 0) {
-        throw new Error(`${node.sourcePath}: SaveShieldValueToBB requires an output key`);
+        throw new Error(`${sourcePath}: SaveShieldValueToBB requires an output key`);
       }
       return [
         {
           kind: 'storeShieldValue',
           parameters: {
-            target: projectActionTargetQuery(
-              action.target,
-              context,
-              `${node.sourcePath}.shieldValue`,
-            ),
+            target: targetQuery(action.target, 'shieldValue'),
             value: action.valueType === 'GainedValue' ? 'gained' : 'current',
             outputKey: action.outputKey,
           },
@@ -466,7 +439,7 @@ export function compileActionNode(
       ];
     }
     if (action.valueKey.length === 0 && action.realDeltaKey.length === 0) {
-      throw new Error(`${node.sourcePath}: SaveAtbObtainValue has no output key`);
+      throw new Error(`${sourcePath}: SaveAtbObtainValue has no output key`);
     }
     return [
       {
@@ -478,48 +451,42 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'levelEvent') {
+  if (family === 'levelEvent') {
     if (
-      node.body.value.action.kind === 'physicalNoGuardStartedEvent' &&
+      action.kind === 'physicalNoGuardStartedEvent' &&
       context.actionOwnerTarget !== 'buffOwner'
     ) {
-      throw new Error(`${node.sourcePath}: OnPhysicalNoGuardStart requires a Buff environment`);
+      throw new Error(`${sourcePath}: OnPhysicalNoGuardStart requires a Buff environment`);
     }
     // 该动作只发布 GameLevelEvent/BattleRecorder 事实；被动木桩没有其消费者，
     // 状态本身由承载 Buff 生命周期表示，故不重复建立另一套状态。
     return [];
   }
-  if (node.body.value.family === 'buffIgnite') {
-    return [projectBuffIgniteAction(node.body.value.action, node.sourcePath, context)];
+  if (family === 'buffIgnite') {
+    return [projectBuffIgniteAction(action, sourcePath, context)];
   }
-  if (node.body.value.family === 'spellBurstEvent') {
+  if (family === 'spellBurstEvent') {
     return [
       {
         kind: 'triggerSpellBurst',
-        parameters: { burstType: node.body.value.action.element },
+        parameters: { burstType: action.element },
       },
     ];
   }
-  if (node.body.value.family === 'buffConsumeEvent') {
-    const action = node.body.value;
+  if (family === 'buffConsumeEvent') {
     return [
       {
         kind: 'triggerBuffConsumeEvent',
         parameters: {
-          source: projectActionTargetQuery(
-            action.source,
-            context,
-            node.sourcePath + '.eventSource',
-          ),
-          owner: projectActionTargetQuery(action.owner, context, node.sourcePath + '.buffOwner'),
+          source: targetQuery(action.source, 'eventSource'),
+          owner: targetQuery(action.owner, 'buffOwner'),
           buffId: action.buffId,
           layers: actionValueOperand(action.layers),
         },
       },
     ];
   }
-  if (node.body.value.family === 'customAbilityEvent') {
-    const action = node.body.value.action;
+  if (family === 'customAbilityEvent') {
     const sourceIsCaster =
       (action.eventSource.targetSource === 'Source' &&
         action.eventSource.targetGroupKey === '' &&
@@ -543,7 +510,7 @@ export function compileActionNode(
         context.actionOwnerTarget === 'buffOwner' &&
         context.fixedBuffOwnerTarget === 'caster');
     if (action.eventName.blackboardKey !== null || action.eventName.value.length === 0) {
-      throw new Error(`${node.sourcePath}: unsupported custom ability event source/target/value`);
+      throw new Error(`${sourcePath}: unsupported custom ability event source/target/value`);
     }
     return [
       {
@@ -554,24 +521,17 @@ export function compileActionNode(
             action.eventParam.blackboardKey === null
               ? action.eventParam.value
               : actionValueOperand(action.eventParam),
-          target: targetIsCaster
-            ? 'caster'
-            : projectActionTargetQuery(action.targets, context, `${node.sourcePath}.targets`),
+          target: targetIsCaster ? 'caster' : targetQuery(action.targets, 'targets'),
           source: sourceIsActionOwnerAbilityEntity
             ? 'currentAbilityEntity'
             : sourceIsCaster
               ? 'caster'
-              : projectActionTargetQuery(
-                  action.eventSource,
-                  context,
-                  `${node.sourcePath}.eventSource`,
-                ),
+              : targetQuery(action.eventSource, 'eventSource'),
         },
       },
     ];
   }
-  if (node.body.value.family === 'skillCast') {
-    const action = node.body.value.action;
+  if (family === 'skillCast') {
     const abilityEntityCaster =
       action.caster.targetSource === 'Target' &&
       action.caster.targetGroupKey === '' &&
@@ -589,18 +549,18 @@ export function compileActionNode(
       (action.skillId.blackboardKey === null && action.skillId.value.length === 0) ||
       (action.skillId.blackboardKey !== null && action.skillId.blackboardKey.length === 0)
     ) {
-      throw new Error(`${node.sourcePath}: unsupported deferred skill cast source/target/id`);
+      throw new Error(`${sourcePath}: unsupported deferred skill cast source/target/id`);
     }
     return [
       {
         kind: 'castSkillDuringAction',
         parameters: {
-          caster: projectActionTargetQuery(action.caster, context, node.sourcePath + '.caster'),
+          caster: targetQuery(action.caster, 'caster'),
           skillId:
             action.skillId.blackboardKey === null
               ? action.skillId.value
               : { blackboardKey: action.skillId.blackboardKey },
-          target: projectActionTargetQuery(action.target, context, node.sourcePath + '.target'),
+          target: targetQuery(action.target, 'target'),
           skipApplyCost: action.skipApplyCost,
           inheritSourceSkillCastInfo: action.inheritSourceSkillCastId,
           ...(action.interruptCurrentSkillOnlyWhenTargetCastable
@@ -610,28 +570,26 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'aiMarker') {
-    const action = node.body.value.action;
+  if (family === 'aiMarker') {
     if (
       action.owner.targetSource !== 'Source' ||
       action.owner.targetGroupKey !== '' ||
       context.actionSourceTarget !== 'caster'
     ) {
-      throw new Error(`${node.sourcePath}: unsupported AI marker owner`);
+      throw new Error(`${sourcePath}: unsupported AI marker owner`);
     }
     // AI 标记的消费者位于敌方主动 AI 行为。Endaxis 的被动单木桩
     // 不执行该系统；来源字段仍被完整解析，不能伪装为 GameplayTag 或 TimedMarker。
     return [];
   }
-  if (node.body.value.family === 'buffInheritance') {
-    const action = node.body.value.action;
+  if (family === 'buffInheritance') {
     if (visualOnlyIds.has(action.targetBuffId)) return [];
     const targetsCaster =
       action.owner.targetGroupKey === '' &&
       ((action.owner.targetSource === 'Source' && context.actionSourceTarget === 'caster') ||
         (action.owner.targetSource === 'Owner' && context.actionOwnerTarget === 'caster'));
     if (!targetsCaster) {
-      throw new Error(`${node.sourcePath}: unsupported inherited Buff owner`);
+      throw new Error(`${sourcePath}: unsupported inherited Buff owner`);
     }
     return [
       {
@@ -646,28 +604,27 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'comboLock') {
+  if (family === 'comboLock') {
     return [
       {
         kind: 'queueComboLock',
         parameters: {
-          durationSeconds: actionValueOperand(node.body.value.action.duration),
+          durationSeconds: actionValueOperand(action.duration),
         },
       },
     ];
   }
-  if (node.body.value.family === 'disableNormalSkill') {
-    return [{ kind: 'disableNormalSkill', parameters: node.body.value.action }];
+  if (family === 'disableNormalSkill') {
+    return [{ kind: 'disableNormalSkill', parameters: action }];
   }
-  if (node.body.value.family === 'modeAndResourcePolicy') {
-    const action = node.body.value.action;
+  if (family === 'modeAndResourcePolicy') {
     if (action.kind === 'switchMode') {
       if (
         !action.resetOnEnd ||
         action.interruptCurrentSkillWhenStart ||
         action.interruptCurrentSkillWhenEnd
       ) {
-        throw new Error(`${node.sourcePath}: unsupported SwitchMode lifecycle options`);
+        throw new Error(`${sourcePath}: unsupported SwitchMode lifecycle options`);
       }
       return [
         {
@@ -680,24 +637,23 @@ export function compileActionNode(
       {
         kind: 'restrictUltimateEnergyRecovery',
         parameters: {
-          target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+          target: targetQuery(action.target, 'target'),
           allowedRecoveryTags: projectGameplayTags(
             action.allowedRecoveryTagIds,
             context,
-            node.sourcePath,
+            sourcePath,
           ),
           clearUltimateEnergyOnEnd: action.clearUltimateEnergyOnEnd,
         },
       },
     ];
   }
-  if (node.body.value.family === 'skillCooldownMutation') {
-    const action = node.body.value.action;
+  if (family === 'skillCooldownMutation') {
     return [
       {
         kind: 'adjustSkillCooldown',
         parameters: {
-          target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+          target: targetQuery(action.target, 'target'),
           skill: action.skill,
           operation: action.operation,
           basis: action.basis,
@@ -706,12 +662,12 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'buffModifierRefresh') {
+  if (family === 'buffModifierRefresh') {
     return [{ kind: 'refreshCurrentBuffAttributeModifiers', parameters: {} }];
   }
-  if (node.body.value.family === 'eventListener') {
+  if (family === 'eventListener') {
     if (
-      node.body.value.action.events.every(
+      action.events.every(
         event => standardStumpBuffAbilityEventOmissionReason(event.abilityEvent) !== null,
       )
     ) {
@@ -719,20 +675,17 @@ export function compileActionNode(
       // 响应动作只保留在来源 IR，不能被提升为无条件清理或跳转。
       return [];
     }
-    if (
-      node.body.value.action.events.every(event => event.abilityEvent === 'OnBeforeOutputAirborne')
-    ) {
+    if (action.events.every(event => event.abilityEvent === 'OnBeforeOutputAirborne')) {
       // 1.4.4 AirborneAction 反编译路径只发布通用物理异常事件，
       // 明确不合成旧的 OnBeforeOutputAirborne/OnAfterOutputAirborne 事件。
       return [];
     }
-    throw new Error(`${node.sourcePath}: unsupported combat-visible EventListenerAction`);
+    throw new Error(`${sourcePath}: unsupported combat-visible EventListenerAction`);
   }
-  if (node.body.value.family === 'buffFinish') {
-    const action = node.body.value.action;
+  if (family === 'buffFinish') {
     if (action.kind === 'finishCurrentBuff') {
       if (context.actionOwnerTarget !== 'buffOwner')
-        throw new Error(`${node.sourcePath}: FinishCurBuff requires a Buff environment`);
+        throw new Error(`${sourcePath}: FinishCurBuff requires a Buff environment`);
       return [{ kind: 'finishCurrentBuff', parameters: { reason: 'other', finishSource: 'none' } }];
     }
     if (
@@ -748,11 +701,11 @@ export function compileActionNode(
     ) {
       // 1.6.3 FinishBuffAdvanced 的 BuffContext 转换失败只跳过本目标，动作仍成功。
       // 此处仅省略已证明无副作用的 Owner 查询；绝不将 Context 改为结束监听 Buff。
-      projectActionTargetQuery(action.owner, context, `${node.sourcePath}.buffOwner`);
+      targetQuery(action.owner, 'buffOwner');
       return [];
     }
     if (action.limitSource) {
-      throw new Error(`${node.sourcePath}: limited-source Buff finish is not supported`);
+      throw new Error(`${sourcePath}: limited-source Buff finish is not supported`);
     }
     if (
       action.kind === 'buffFinishByQuery' &&
@@ -761,12 +714,8 @@ export function compileActionNode(
       action.settings.tagQuery.tagIds.length === 0
     )
       return [];
-    const targets = projectActionTargetQuery(action.owner, context, `${node.sourcePath}.buffOwner`);
-    const finishSource = projectActionTargetQuery(
-      action.finishSource,
-      context,
-      `${node.sourcePath}.finishSource`,
-    );
+    const targets = targetQuery(action.owner, 'buffOwner');
+    const finishSource = targetQuery(action.finishSource, 'finishSource');
     if (
       action.kind === 'buffFinishByQuery' &&
       action.settings.checkType === 'Tag' &&
@@ -779,11 +728,7 @@ export function compileActionNode(
             targets,
             finishSource,
             tagQueryType: action.settings.tagQuery.queryType,
-            buffTags: projectGameplayTags(
-              action.settings.tagQuery.tagIds,
-              context,
-              node.sourcePath,
-            ),
+            buffTags: projectGameplayTags(action.settings.tagQuery.tagIds, context, sourcePath),
             reason: action.isFinishedEarly ? 'early' : action.isAbsorbed ? 'absorbed' : 'other',
             ...(action.finishAll ? {} : { count: actionValueOperand(action.finishLayerCount) }),
           },
@@ -827,7 +772,7 @@ export function compileActionNode(
           ? action.settings.buffIds
           : null;
     if (buffIds === null || buffIds.length === 0 || buffIds.some(id => id.length === 0)) {
-      throw new Error(`${node.sourcePath}: unsupported Buff finish query`);
+      throw new Error(`${sourcePath}: unsupported Buff finish query`);
     }
     return [
       {
@@ -848,8 +793,7 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'buffHold') {
-    const action = node.body.value.action;
+  if (family === 'buffHold') {
     const targetsCaster =
       action.owner.targetGroupKey === '' &&
       ((action.owner.targetSource === 'Source' && context.actionSourceTarget === 'caster') ||
@@ -858,7 +802,7 @@ export function compileActionNode(
             (context.actionOwnerTarget === 'buffOwner' &&
               context.fixedBuffOwnerTarget === 'caster'))));
     if (!targetsCaster) {
-      throw new Error(`${node.sourcePath}: unsupported ExtendBuffAction owner`);
+      throw new Error(`${sourcePath}: unsupported ExtendBuffAction owner`);
     }
     const buffIds =
       action.settings.checkType === 'Id' &&
@@ -868,7 +812,7 @@ export function compileActionNode(
         ? action.settings.buffIds
         : null;
     if (buffIds === null) {
-      throw new Error(`${node.sourcePath}: unsupported ExtendBuffAction query`);
+      throw new Error(`${sourcePath}: unsupported ExtendBuffAction query`);
     }
     return [
       {
@@ -877,27 +821,18 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'dispel') {
-    const action = node.body.value.action;
+  if (family === 'dispel') {
     return [
       {
         kind: 'dispelBuffs',
         parameters: {
-          source: projectActionTargetQuery(
-            action.dispelSource,
-            context,
-            `${node.sourcePath}.dispelSource`,
-          ),
-          targets: projectActionTargetQuery(
-            action.dispelTargets,
-            context,
-            `${node.sourcePath}.dispelTargets`,
-          ),
+          source: targetQuery(action.dispelSource, 'dispelSource'),
+          targets: targetQuery(action.dispelTargets, 'dispelTargets'),
           level: action.dispelLevel,
           ...(action.checkTag
             ? {
                 query: {
-                  buffTags: projectGameplayTags(action.tagQuery.tagIds, context, node.sourcePath),
+                  buffTags: projectGameplayTags(action.tagQuery.tagIds, context, sourcePath),
                   tagQueryType: action.tagQuery.queryType,
                 },
               }
@@ -906,8 +841,7 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'normalSkillUltimateEnergy') {
-    const action = node.body.value.action;
+  if (family === 'normalSkillUltimateEnergy') {
     const sourceIsCaster =
       action.source.targetGroupKey === '' &&
       ((action.source.targetSource === 'Source' && context.actionSourceTarget === 'caster') ||
@@ -920,7 +854,7 @@ export function compileActionNode(
           ? action.coefficient.levelValues
           : null;
     if (!sourceIsCaster || coefficient === null)
-      throw new Error(`${node.sourcePath}: unsupported ObtainUspInNormalSkill projection`);
+      throw new Error(`${sourcePath}: unsupported ObtainUspInNormalSkill projection`);
     return [
       {
         kind: 'gainSquadUltimateEnergyFromSkillCost',
@@ -928,8 +862,8 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'damage') {
-    const damageAction = node.body.value.action;
+  if (family === 'damage') {
+    const damageAction = action;
     if (damageAction.units.length === 0 && damageAction.hitEnvironment && damageAction.alwaysNext) {
       // 来源层已确认 hitEnvData 只描述环境命中特效。没有 DamageUnit 且始终继续的动作
       // 不会修改唯一木桩的数值或控制后续流程，Next 无场景交互后端时可安全省略。
@@ -941,7 +875,7 @@ export function compileActionNode(
       (context.actionOwnerTarget === 'currentAbilityEntity' &&
         damageAction.attacker === 'ActionOwner')
     )
-      throw new Error(`${node.sourcePath}: unsupported damage attacker binding`);
+      throw new Error(`${sourcePath}: unsupported damage attacker binding`);
     const damageContext = {
       ...context,
       // AbilityEntity child skills can attribute damage to their proven caster through
@@ -955,34 +889,29 @@ export function compileActionNode(
     } as const;
     return [
       damageAction.units.length === 1 && damageAction.units[0]?.attributeType === 'Poise'
-        ? compileEventTargetSimplePoiseOperationSource(damageAction, node.sourcePath, damageContext)
-        : compileEventTargetSimpleDamageOperationSource(
-            damageAction,
-            node.sourcePath,
-            damageContext,
-          ),
+        ? compileEventTargetSimplePoiseOperationSource(damageAction, sourcePath, damageContext)
+        : compileEventTargetSimpleDamageOperationSource(damageAction, sourcePath, damageContext),
     ];
   }
-  if (node.body.value.family === 'elementalInfliction') {
-    return [projectElementalInflictionAction(node.body.value.action, node.sourcePath, context)];
+  if (family === 'elementalInfliction') {
+    return [projectElementalInflictionAction(action, sourcePath, context)];
   }
-  if (node.body.value.family === 'characterInflictionEvent') {
-    const action = node.body.value.action;
+  if (family === 'characterInflictionEvent') {
     if (
       action.source.targetGroupKey !== '' ||
       action.source.finderType !== null ||
       action.source.validatorTypes.length > 0 ||
       action.source.postProcessorTypes.length > 0
     )
-      throw new Error(`${node.sourcePath}: unsupported character infliction event source`);
+      throw new Error(`${sourcePath}: unsupported character infliction event source`);
     const eventSource =
       action.source.targetSource === 'Source'
         ? context.actionSourceTarget
         : action.source.targetSource === 'Owner'
-          ? requireActionOwnerProjection(context, node.sourcePath)
+          ? requireActionOwnerProjection(context, sourcePath)
           : null;
     if (eventSource === null)
-      throw new Error(`${node.sourcePath}: unsupported character infliction event source`);
+      throw new Error(`${sourcePath}: unsupported character infliction event source`);
     return [
       {
         kind: 'triggerCharacterInflictionEvent',
@@ -990,10 +919,9 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'characterSpellInfliction') {
-    const action = node.body.value.action;
-    const source = projectActionTargetQuery(action.source, context, `${node.sourcePath}.source`);
-    const target = projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`);
+  if (family === 'characterSpellInfliction') {
+    const source = targetQuery(action.source, 'source');
+    const target = targetQuery(action.target, 'target');
     return [
       {
         kind: 'applyCharacterInfliction',
@@ -1013,14 +941,13 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'forcedElementalStatus') {
-    const action = node.body.value.action;
-    const source = projectActionTargetQuery(action.source, context, node.sourcePath);
-    const target = projectActionTargetQuery(action.target, context, node.sourcePath);
+  if (family === 'forcedElementalStatus') {
+    const source = targetQuery(action.source);
+    const target = targetQuery(action.target);
     const elements = ['Fire', 'Pulse', 'Cryst', 'Natural'] as const;
     const consumedElement = elements[action.consumedElement.value];
     if (consumedElement === undefined) {
-      throw new Error(`${node.sourcePath}.consumedType: unknown element index`);
+      throw new Error(`${sourcePath}.consumedType: unknown element index`);
     }
     const elementsByNative = {
       Fire: 'heat',
@@ -1051,13 +978,10 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'keywordBuff') {
-    return [
-      projectKeywordBuffAction(node.body.value.action, node.sourcePath, context, partyTargetGroups),
-    ];
+  if (family === 'keywordBuff') {
+    return [projectKeywordBuffAction(action, sourcePath, context, partyTargetGroups)];
   }
-  if (node.body.value.family === 'heal' || node.body.value.family === 'recoverPoise') {
-    const action = node.body.value.action;
+  if (family === 'heal' || family === 'recoverPoise') {
     const healer =
       action.healer === 'ActionSource'
         ? { kind: 'source' as const }
@@ -1096,7 +1020,7 @@ export function compileActionNode(
             action.calculation.valueSource !== 'Target') ||
           attribute === undefined))
     ) {
-      throw new Error(`${node.sourcePath}: unsupported Buff runtime heal`);
+      throw new Error(`${sourcePath}: unsupported Buff runtime heal`);
     }
     const calculation =
       action.calculation.kind === 'definite'
@@ -1107,7 +1031,7 @@ export function compileActionNode(
             addition: actionValueOperand(action.calculation.addition),
           };
     const commonParameters = {
-      target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+      target: targetQuery(action.target, 'target'),
       healer,
       ...(action.alwaysNext ? { alwaysNext: true } : {}),
     };
@@ -1122,13 +1046,13 @@ export function compileActionNode(
     const tags = projectGameplayTags(
       action.useHealTags ? action.healTagIds : [],
       context,
-      node.sourcePath,
+      sourcePath,
     );
     if (parameters.amount !== undefined)
       return [{ kind: 'heal', parameters: { ...commonParameters, tags, ...parameters } }];
     const healingAttribute = parameters.attribute;
     if (healingAttribute === 'MaxUltimateSp')
-      throw new Error(`${node.sourcePath}: unsupported healing calculation attribute`);
+      throw new Error(`${sourcePath}: unsupported healing calculation attribute`);
     return [
       {
         kind: 'heal',
@@ -1136,10 +1060,9 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'buffQuery') {
-    const action = node.body.value.action;
+  if (family === 'buffQuery') {
     if (action.countType !== 'BuffCount' || action.limitSkillCastId)
-      throw new Error(`${node.sourcePath}: unsupported Buff stack read`);
+      throw new Error(`${sourcePath}: unsupported Buff stack read`);
     const query =
       action.checkType === 'Environment' &&
       action.buffIds.length === 0 &&
@@ -1151,26 +1074,22 @@ export function compileActionNode(
             ? {
                 kind: 'tag' as const,
                 tagQueryType: action.tagQueryType,
-                buffTags: projectGameplayTags(action.buffTagIds, context, node.sourcePath),
+                buffTags: projectGameplayTags(action.buffTagIds, context, sourcePath),
               }
             : null;
-    if (query === null) throw new Error(`${node.sourcePath}: unsupported BuffCount query`);
+    if (query === null) throw new Error(`${sourcePath}: unsupported BuffCount query`);
     return [
       {
         kind: 'readBuffStackCount',
         parameters: {
-          target:
-            query.kind === 'environment'
-              ? { kind: 'owner' }
-              : projectActionTargetQuery(action.target, context, node.sourcePath),
+          target: query.kind === 'environment' ? { kind: 'owner' } : targetQuery(action.target),
           outputKey: action.outputKey,
           query,
         },
       },
     ];
   }
-  if (node.body.value.family === 'buffBlackboardRead') {
-    const action = node.body.value.action;
+  if (family === 'buffBlackboardRead') {
     const query =
       action.settings.checkType === 'Id' &&
       action.settings.buffIds.length > 0 &&
@@ -1183,11 +1102,7 @@ export function compileActionNode(
           ? {
               kind: 'tag' as const,
               tagQueryType: action.settings.tagQuery.queryType,
-              buffTags: projectGameplayTags(
-                action.settings.tagQuery.tagIds,
-                context,
-                node.sourcePath,
-              ),
+              buffTags: projectGameplayTags(action.settings.tagQuery.tagIds, context, sourcePath),
             }
           : null;
     if (query !== null) {
@@ -1195,7 +1110,7 @@ export function compileActionNode(
         {
           kind: 'readBuffBlackboard',
           parameters: {
-            target: projectActionTargetQuery(action.target, context, node.sourcePath),
+            target: targetQuery(action.target),
             query,
             desiredKey: action.desiredKey,
             outputKey: action.outputKey,
@@ -1210,7 +1125,7 @@ export function compileActionNode(
       action.settings.buffIds.some(id => id !== '') ||
       action.settings.tagQuery.tagIds.length !== 0
     ) {
-      throw new Error(`${node.sourcePath}: unsupported event Buff blackboard read`);
+      throw new Error(`${sourcePath}: unsupported event Buff blackboard read`);
     }
     return [
       {
@@ -1219,27 +1134,22 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'buffLifeTimeRead') {
-    const action = node.body.value.action;
+  if (family === 'buffLifeTimeRead') {
     const settings = action.settings;
     if (settings.checkType === 'Context')
-      throw new Error(`${node.sourcePath}: unsupported Context Buff lifetime query`);
+      throw new Error(`${sourcePath}: unsupported Context Buff lifetime query`);
     return [
       {
         kind: 'readBuffRemainingDuration',
         parameters: {
-          target: projectActionTargetQuery(action.owner, context, `${node.sourcePath}.buffOwner`),
+          target: targetQuery(action.owner, 'buffOwner'),
           query:
             settings.checkType === 'Id'
               ? { kind: 'id', buffIds: settings.buffIds }
               : settings.checkType === 'Tag'
                 ? {
                     kind: 'tag',
-                    buffTags: projectGameplayTags(
-                      settings.tagQuery.tagIds,
-                      context,
-                      node.sourcePath,
-                    ),
+                    buffTags: projectGameplayTags(settings.tagQuery.tagIds, context, sourcePath),
                     tagQueryType: settings.tagQuery.queryType,
                   }
                 : { kind: 'environment' },
@@ -1248,8 +1158,7 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'buffDurationMutation') {
-    const action = node.body.value.action;
+  if (family === 'buffDurationMutation') {
     const operation = ACTION_VALUE_OPERATIONS[action.operation];
     const target =
       action.target.targetSource === 'Target' &&
@@ -1261,12 +1170,12 @@ export function compileActionNode(
         action.isFinishedEarly ||
         (operation !== 'assign' && operation !== 'add' && operation !== 'multiply')
       )
-        throw new Error(`${node.sourcePath}: unsupported Buff duration query`);
+        throw new Error(`${sourcePath}: unsupported Buff duration query`);
       return [
         {
           kind: 'setBuffRemainingDuration',
           parameters: {
-            target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+            target: targetQuery(action.target, 'target'),
             query:
               action.settings.checkType === 'Id'
                 ? { kind: 'id', buffIds: action.settings.buffIds.filter(Boolean) }
@@ -1276,7 +1185,7 @@ export function compileActionNode(
                     buffTags: projectGameplayTags(
                       action.settings.tagQuery.tagIds,
                       context,
-                      node.sourcePath,
+                      sourcePath,
                     ),
                   },
             operation,
@@ -1292,7 +1201,7 @@ export function compileActionNode(
       action.isFinishedEarly ||
       (operation !== 'assign' && operation !== 'add' && operation !== 'multiply')
     ) {
-      throw new Error(`${node.sourcePath}: unsupported Buff duration mutation`);
+      throw new Error(`${sourcePath}: unsupported Buff duration mutation`);
     }
     return [
       {
@@ -1305,28 +1214,27 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'buffTimePause') {
+  if (family === 'buffTimePause') {
     // PauseBuffTime.ExecuteInternal 读取当前 Buff 实例；主动技能或 AbilityEntity 动作图没有
     // 这个隐式宿主，不能仅因运行时契约存在同名步骤就放宽接受范围。
     if (context.actionOwnerTarget !== 'buffOwner') {
-      throw new Error(`${node.sourcePath}: PauseBuffTime requires a current Buff action owner`);
+      throw new Error(`${sourcePath}: PauseBuffTime requires a current Buff action owner`);
     }
     return [
       {
         kind: 'setCurrentBuffTimePaused',
-        parameters: { paused: node.body.value.action.paused },
+        parameters: { paused: action.paused },
       },
     ];
   }
-  if (node.body.value.family === 'blackboardMutation') {
-    const action = node.body.value.action;
+  if (family === 'blackboardMutation') {
     if (context.unconsumedSkillLocalKeys?.has(action.key)) return [];
     if (context.combatInvisiblePresentationBlackboardKeys?.has(action.key)) return [];
     if (!action.directValue)
-      throw new Error(`${node.sourcePath}: indirect blackboard mutation is unsupported`);
+      throw new Error(`${sourcePath}: indirect blackboard mutation is unsupported`);
     const operation = ACTION_VALUE_OPERATIONS[action.operation];
     if (operation === undefined)
-      throw new Error(`${node.sourcePath}: unsupported blackboard operation ${action.operation}`);
+      throw new Error(`${sourcePath}: unsupported blackboard operation ${action.operation}`);
     return [
       {
         kind: 'modifyActionValue',
@@ -1338,21 +1246,19 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'spatialMeasurement') {
-    const action = node.body.value.action;
+  if (family === 'spatialMeasurement') {
     return [
       {
         kind: 'saveTargetDistance',
         parameters: {
-          source: projectActionTargetQuery(action.source, context, `${node.sourcePath}.source`),
-          target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+          source: targetQuery(action.source, 'source'),
+          target: targetQuery(action.target, 'target'),
           outputKey: action.outputKey,
         },
       },
     ];
   }
-  if (node.body.value.family === 'attributeSnapshot') {
-    const action = node.body.value.action;
+  if (family === 'attributeSnapshot') {
     const supportedSpecificAttributes = new Set([
       'Str',
       'Agi',
@@ -1367,24 +1273,19 @@ export function compileActionNode(
       'CrystAbnormalDamageIncrease',
       'NaturalAbnormalDamageIncrease',
     ]);
-    if (action.target.targetSource === 'Owner')
-      requireActionOwnerProjection(context, node.sourcePath);
+    if (action.target.targetSource === 'Owner') requireActionOwnerProjection(context, sourcePath);
     if (
       action.primaryAttributeType !== 'Sub' &&
       (action.primaryAttributeType !== 'Specific' ||
         !supportedSpecificAttributes.has(action.attributeType))
     ) {
-      throw new Error(`${node.sourcePath}: unsupported attribute snapshot target or selector`);
+      throw new Error(`${sourcePath}: unsupported attribute snapshot target or selector`);
     }
     return [
       {
         kind: 'storeSourceAttributeValue',
         parameters: {
-          target: projectActionTargetQuery(
-            action.target,
-            context,
-            `${node.sourcePath}.targetSettings`,
-          ),
+          target: targetQuery(action.target, 'targetSettings'),
           // StoreAttributeValue：Sub 由目标副属性决定，attributeType 此时不参与选择。
           // 保留动态属性读取，不能把生成时面板或 SkillPatch 等级值固化为快照。
           attribute:
@@ -1412,12 +1313,11 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'entityPropertySnapshot') {
-    const action = node.body.value.action;
+  if (family === 'entityPropertySnapshot') {
     if (action.target.targetSource !== 'Owner') {
-      throw new Error(`${node.sourcePath}: unsupported entity-property snapshot target`);
+      throw new Error(`${sourcePath}: unsupported entity-property snapshot target`);
     }
-    requireActionOwnerProjection(context, node.sourcePath);
+    requireActionOwnerProjection(context, sourcePath);
     return [
       {
         kind: 'storeEntityPropertyValue',
@@ -1433,15 +1333,14 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'blackboardCalculation') {
-    const action = node.body.value.action;
+  if (family === 'blackboardCalculation') {
     if (context.combatInvisiblePresentationBlackboardKeys?.has(action.key)) return [];
     const operation = ACTION_VALUE_OPERATIONS[action.operation];
     if (
       (operation !== 'add' && operation !== 'multiply' && operation !== 'divide') ||
       action.addend !== null
     ) {
-      throw new Error(`${node.sourcePath}: unsupported blackboard calculation`);
+      throw new Error(`${sourcePath}: unsupported blackboard calculation`);
     }
     return [
       {
@@ -1455,16 +1354,15 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'resource') {
-    const action = node.body.value.action;
+  if (family === 'resource') {
     const operation: CompiledBuffStepSource = {
       kind: 'changeResource',
       parameters: {
         resource: action.resource,
         amount: actionValueOperand(action.amount),
         coefficient: actionValueOperand(action.coefficient),
-        source: projectActionTargetQuery(action.source, context, `${node.sourcePath}.source`),
-        targets: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+        source: targetQuery(action.source, 'source'),
+        targets: targetQuery(action.target, 'target'),
         ...(action.onlyMainOperator ? { onlyMainOperator: true } : {}),
         ...(action.spGainKind === null ? {} : { spGainKind: action.spGainKind }),
         ...(action.spGainSource === null ? {} : { spGainSource: action.spGainSource }),
@@ -1474,7 +1372,7 @@ export function compileActionNode(
               ultimateRecoveryTag: projectGameplayTags(
                 [action.ultimateRecoveryTagId],
                 context,
-                node.sourcePath,
+                sourcePath,
               )[0]!,
             }
           : {}),
@@ -1483,43 +1381,39 @@ export function compileActionNode(
     };
     return [operation];
   }
-  if (node.body.value.family === 'dashEnergyRecovery') {
-    if ((node.body.value.action.recoverTagId ?? 0) !== 0) {
-      throw new Error(
-        `${node.sourcePath}: tagged dash recovery requires recovery-limit tag projection`,
-      );
+  if (family === 'dashEnergyRecovery') {
+    if ((action.recoverTagId ?? 0) !== 0) {
+      throw new Error(`${sourcePath}: tagged dash recovery requires recovery-limit tag projection`);
     }
     return [
       {
         kind: 'recoverDashEnergy',
         parameters: {
-          amount: actionValueOperand(node.body.value.action.amount),
-          canRecoverWhenOverdraft: node.body.value.action.canRecoverWhenOverdraft,
+          amount: actionValueOperand(action.amount),
+          canRecoverWhenOverdraft: action.canRecoverWhenOverdraft,
         },
       },
     ];
   }
-  if (node.body.value.family === 'battleDetailRecord') {
+  if (family === 'battleDetailRecord') {
     return [{ kind: 'recordPerfectDodge', parameters: {} }];
   }
-  if (node.body.value.family === 'finisherSpGain') {
-    const action = node.body.value.action;
+  if (family === 'finisherSpGain') {
     return [
       {
         kind: 'gainFinisherSp',
         parameters: {
-          source: projectActionTargetQuery(action.source, context, `${node.sourcePath}.source`),
-          target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+          source: targetQuery(action.source, 'source'),
+          target: targetQuery(action.target, 'target'),
           factor: actionValueOperand(action.factor),
         },
       },
     ];
   }
-  if (node.body.value.family === 'globalCooldown') {
-    const action = node.body.value.action;
-    const target = projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`);
+  if (family === 'globalCooldown') {
+    const target = targetQuery(action.target, 'target');
     if (action.buffId.length === 0) {
-      throw new Error(`${node.sourcePath}: global cooldown application requires a marker ID`);
+      throw new Error(`${sourcePath}: global cooldown application requires a marker ID`);
     }
     return [
       {
@@ -1532,20 +1426,19 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'timedMarker') {
-    const action = node.body.value.action;
+  if (family === 'timedMarker') {
     if (
       context.restrictEventSourceTargetProjection === true &&
       action.target.targetSource === 'Target'
     )
-      throw new Error(`${node.sourcePath}: unaudited receiving Buff event marker target`);
+      throw new Error(`${sourcePath}: unaudited receiving Buff event marker target`);
     if (action.marker.blackboardKey === null && action.marker.value.length === 0)
-      throw new Error(`${node.sourcePath}: empty timed marker ID`);
+      throw new Error(`${sourcePath}: empty timed marker ID`);
     return [
       {
         kind: 'createTimedMarker',
         parameters: {
-          targets: projectActionTargetQuery(action.target, context, node.sourcePath),
+          targets: targetQuery(action.target),
           markerId:
             action.marker.blackboardKey === null
               ? action.marker.value
@@ -1557,8 +1450,7 @@ export function compileActionNode(
       },
     ];
   }
-  if (node.body.value.family === 'presentation') {
-    const action = node.body.value.action;
+  if (family === 'presentation') {
     if (action.kind === 'rewardComboState') {
       const ownerIsPresent =
         isPlainTargetReference(action.target, 'Owner') &&
@@ -1571,7 +1463,7 @@ export function compileActionNode(
         context.fixedBuffSourceTarget === 'caster';
       if (!ownerIsPresent && !sourceIsPresent)
         throw new Error(
-          `${node.sourcePath}: reward combo UI state requires a proven present AbilitySystem target`,
+          `${sourcePath}: reward combo UI state requires a proven present AbilitySystem target`,
         );
       // 原生只有连携面板/队伍图标读取该标志；实际冷却由相邻独立动作修改。
       // 已证明 GetFirstTarget 成功，才可省略表现写入及其动作结束清理。
@@ -1582,7 +1474,7 @@ export function compileActionNode(
         {
           kind: 'setCountShieldUi',
           parameters: {
-            target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+            target: targetQuery(action.target, 'target'),
             remove: action.remove,
             maximum: actionValueOperand(action.maximum),
             current: actionValueOperand(action.current),
@@ -1592,12 +1484,12 @@ export function compileActionNode(
     }
     if (action.kind === 'passiveUiValue') {
       if (action.target === undefined || action.value === undefined)
-        throw new Error(`${node.sourcePath}: character passive UI requires target and value`);
+        throw new Error(`${sourcePath}: character passive UI requires target and value`);
       return [
         {
           kind: 'setCharacterPassiveUiValue',
           parameters: {
-            target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+            target: targetQuery(action.target, 'target'),
             value: actionValueOperand(action.value),
           },
         },
@@ -1605,14 +1497,13 @@ export function compileActionNode(
     }
     if (action.kind === 'skillTypeMutation') {
       const compile = extensions.compileSkillTypeMutation;
-      if (compile === undefined) throw new Error(`${node.sourcePath}: missing SkillType compiler`);
-      return [...compile(action as SkillTypeMutationActionSource, node.sourcePath, context)];
+      if (compile === undefined) throw new Error(`${sourcePath}: missing SkillType compiler`);
+      return [...compile(action as SkillTypeMutationActionSource, sourcePath, context)];
     }
     return [];
   }
-  if (node.body.value.family === 'presentationCalculation') return [];
-  if (node.body.value.family === 'curveCalculation') {
-    const action = node.body.value.action;
+  if (family === 'presentationCalculation') return [];
+  if (family === 'curveCalculation') {
     if (context.combatInvisiblePresentationBlackboardKeys?.has(action.outputKey)) return [];
     return [
       {
@@ -1620,49 +1511,30 @@ export function compileActionNode(
         parameters: {
           key: action.outputKey,
           input: actionValueOperand(action.input),
-          curve: projectAnimationCurveKeys(action.curve, node.sourcePath),
+          curve: projectAnimationCurveKeys(action.curve, sourcePath),
         },
       },
     ];
   }
-  if (node.body.value.family === 'directionAngle') {
-    const action = node.body.value.action;
+  if (family === 'directionAngle') {
     return [
       {
         kind: 'saveTwoDirectionAngle',
         parameters: {
           ...(action.clampToXZ === undefined ? {} : { clampToXZ: action.clampToXZ }),
-          direction1Source: projectActionTargetQuery(
-            action.direction1Source,
-            context,
-            `${node.sourcePath}.dir1Source`,
-          ),
-          direction1Target: projectActionTargetQuery(
-            action.direction1Target,
-            context,
-            `${node.sourcePath}.dir1Target`,
-          ),
+          direction1Source: targetQuery(action.direction1Source, 'dir1Source'),
+          direction1Target: targetQuery(action.direction1Target, 'dir1Target'),
           direction1Type: action.direction1Type,
-          direction2Source: projectActionTargetQuery(
-            action.direction2Source,
-            context,
-            `${node.sourcePath}.dir2Source`,
-          ),
-          direction2Target: projectActionTargetQuery(
-            action.direction2Target,
-            context,
-            `${node.sourcePath}.dir2Target`,
-          ),
+          direction2Source: targetQuery(action.direction2Source, 'dir2Source'),
+          direction2Target: targetQuery(action.direction2Target, 'dir2Target'),
           direction2Type: action.direction2Type,
           outputKey: action.outputKey,
         },
       },
     ];
   }
-  if (node.body.value.family === 'randomBlackboard') {
-    if (context.combatInvisibleRandomBlackboardKeys?.has(node.body.value.action.targetKey))
-      return [];
-    const action = node.body.value.action;
+  if (family === 'randomBlackboard') {
+    if (context.combatInvisibleRandomBlackboardKeys?.has(action.targetKey)) return [];
     if (action.randomType === 'Int')
       return [
         {
@@ -1685,14 +1557,10 @@ export function compileActionNode(
           },
         },
       ];
-    throw new Error(`${node.sourcePath}: unsupported combat-visible RandomAction`);
+    throw new Error(`${sourcePath}: unsupported combat-visible RandomAction`);
   }
-  if (node.body.value.family === 'environment') return [];
-  if (
-    node.body.value.family === 'spatial' &&
-    node.body.value.action.kind === 'additionalBattleShape'
-  ) {
-    const action = node.body.value.action;
+  if (family === 'environment') return [];
+  if (family === 'spatial' && action.kind === 'additionalBattleShape') {
     if (
       !(
         (action.target.targetSource === 'Source' && context.actionSourceTarget === 'caster') ||
@@ -1708,25 +1576,20 @@ export function compileActionNode(
       action.durationSeconds !== 0 ||
       !action.followTargetPosition
     ) {
-      throw new Error(`${node.sourcePath}: unsupported additional battle shape projection`);
+      throw new Error(`${sourcePath}: unsupported additional battle shape projection`);
     }
     // 原生只注册额外战斗碰撞形状；固定模型中范围恒覆盖、木桩唯一且敌人不主动攻击，
     // 因而该形状不改变伤害、资源、Buff 或技能时钟。动态形状键仍由来源层完整保留。
     return [];
   }
-  if (node.body.value.family === 'spatial' && node.body.value.action.kind === 'boneAttach') {
-    const action = node.body.value.action;
+  if (family === 'spatial' && action.kind === 'boneAttach') {
     if (action.enhancedAnchor) {
       return [
         {
           kind: 'boneAttach',
           parameters: {
-            target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
-            anchor: projectActionTargetQuery(
-              action.enhancedAnchor,
-              context,
-              `${node.sourcePath}.anchor`,
-            ),
+            target: targetQuery(action.target, 'target'),
+            anchor: targetQuery(action.enhancedAnchor, 'anchor'),
           },
         },
       ];
@@ -1737,78 +1600,73 @@ export function compileActionNode(
         (action.target.targetGroupKey !== '' &&
           context.staticEnemyTargetGroupKeys?.has(action.target.targetGroupKey) === true));
     if (!targetIsProvenEnemy)
-      throw new Error(`${node.sourcePath}: unsupported BoneAttach target projection`);
+      throw new Error(`${sourcePath}: unsupported BoneAttach target projection`);
     // BoneAttach 只接管目标移动/旋转，临时添加 BeCaught、Undeadable
     // 与地图传送限制，并在结束时恢复。固定敌人是不会死亡或主动移动的唯一木桩，
     // 所有距离又归零；这些状态不会改变对敌伤害、Buff、资源或技能时间轴。
     return [];
   }
   // Endaxis 的固定木桩空间模型中朝向不改变目标集合或数值；来源层仍完整保留动作载荷。
-  if (node.body.value.family === 'spatial') return [];
+  if (family === 'spatial') return [];
   // 木桩模型不投影受击保护动作。
-  if (node.body.value.family === 'selfDefense') return [];
-  if (node.body.value.family === 'movementGait') {
-    requireActionOwnerProjection(context, node.sourcePath);
+  if (family === 'selfDefense') return [];
+  if (family === 'movementGait') {
+    requireActionOwnerProjection(context, sourcePath);
     // 敌人的步态不改变固定木桩的目标或输出；干员的上限仍参与闪避准入。
     if (context.fixedBuffOwnerTarget === 'enemy') return [];
-    return [{ kind: 'limitMovementGait', parameters: node.body.value.action }];
+    return [{ kind: 'limitMovementGait', parameters: action }];
   }
-  if (node.body.value.family === 'projectileControl') {
-    const action = node.body.value.action;
+  if (family === 'projectileControl') {
     if (
       !isPlainTargetReference(action.clearSource, 'Owner') ||
       action.playFinishEffect ||
       action.finishAction !== 'NotCastSkill'
     ) {
-      throw new Error(`${node.sourcePath}: unsupported clear projectile projection`);
+      throw new Error(`${sourcePath}: unsupported clear projectile projection`);
     }
     // 固定木桩投影只接受能同步完成回调的零距离投射物，不保留跨帧飞行实例；因此清理由
     // 当前施法者拥有、且不会在结束时施放技能的投射物，不会再改变伤害、Buff 或资源账本。
     // 范围和 ID 筛选仍由来源层完整保留；出现结束回调时必须显式建模，不能走此省略路径。
     return [];
   }
-  if (node.body.value.family === 'animationTiming') {
-    const action = node.body.value.action;
+  if (family === 'animationTiming') {
     if (
       action.kind === 'targetAnimationTimeScale' &&
       !isPlainTargetReference(action.target, 'Owner')
     ) {
-      throw new Error(
-        `${node.sourcePath}: animation component scale requires a plain Owner target`,
-      );
+      throw new Error(`${sourcePath}: animation component scale requires a plain Owner target`);
     }
 
     if (context.enabledAnimationEventListenerPresent !== false) {
       throw new Error(
-        `${node.sourcePath}: animation time scale may affect enabled animation-event combat callbacks`,
+        `${sourcePath}: animation time scale may affect enabled animation-event combat callbacks`,
       );
     }
     // 两种动画倍率动作只维护动画组件句柄。完整宿主图已证明
     // 没有动画事件驱动的战斗回调后，按现有非渲染后端省略；不能据此暂停技能或 Buff 时钟。
     return [];
   }
-  if (node.body.value.family === 'animationEventListener') {
-    if (!isPresentationOnlyActionSequence(node.body.value.action.actionOnEvent)) {
-      throw new Error(`${node.sourcePath}: unsupported combat animation-event listener`);
+  if (family === 'animationEventListener') {
+    if (!isPresentationOnlyActionSequence(action.actionOnEvent)) {
+      throw new Error(`${sourcePath}: unsupported combat animation-event listener`);
     }
     // 动画事件只触发严格证明为纯表现的回调时，不进入木桩战斗时间线。
     return [];
   }
-  if (node.body.value.family === 'inputControl') {
-    const action = node.body.value.action;
+  if (family === 'inputControl') {
     if (action.kind === 'addEntityControlTags') {
       if (action.useBlackboard)
-        throw new Error(`${node.sourcePath}: dynamic entity tag requires a runtime string binding`);
+        throw new Error(`${sourcePath}: dynamic entity tag requires a runtime string binding`);
       const tags = retainReviewedEntityTags(
-        projectGameplayTags(action.tagIds, context, `${node.sourcePath}.tags`),
-        `${node.sourcePath}.tags`,
+        projectGameplayTags(action.tagIds, context, `${sourcePath}.tags`),
+        `${sourcePath}.tags`,
       );
       if (tags.length === 0) return [];
       return [
         {
           kind: 'addEntityTags',
           parameters: {
-            targets: projectActionTargetQuery(action.owner, context, `${node.sourcePath}.owner`),
+            targets: targetQuery(action.owner, 'owner'),
             tags,
           },
         },
@@ -1825,7 +1683,7 @@ export function compileActionNode(
         !isPlainTargetReference(action.target, 'Owner') ||
         context.fixedBuffOwnerTarget !== 'caster'
       ) {
-        throw new Error(`${node.sourcePath}: multi-dash limit requires an operator Buff owner`);
+        throw new Error(`${sourcePath}: multi-dash limit requires an operator Buff owner`);
       }
       return [
         {
@@ -1851,10 +1709,10 @@ export function compileActionNode(
     const mappings = action.mappings.filter(mapping => mapping.commandType === 'Attack');
     if (mappings.length === 0) return [];
     if (!skillMapping && context.fixedBuffOwnerTarget !== 'caster') {
-      throw new Error(`${node.sourcePath}: Buff command mapping requires an operator owner`);
+      throw new Error(`${sourcePath}: Buff command mapping requires an operator owner`);
     }
     if (mappings.some(mapping => mapping.skillId.length === 0)) {
-      throw new Error(`${node.sourcePath}: unsupported empty command mapping target`);
+      throw new Error(`${sourcePath}: unsupported empty command mapping target`);
     }
     return mappings.map(mapping => ({
       kind: 'overrideBasicAttackMapping',
@@ -1869,11 +1727,10 @@ export function compileActionNode(
       },
     }));
   }
-  if (node.body.value.family === 'comboPending') {
-    const action = node.body.value.action;
+  if (family === 'comboPending') {
     // Pending 保存完整的输入/触发目标组，只有 owner 在运行时取首个角色。
     if (action.assignmentCount !== 0) {
-      throw new Error(`${node.sourcePath}: unsupported combo Pending projection`);
+      throw new Error(`${sourcePath}: unsupported combo Pending projection`);
     }
     // needTrigger=false 时原生传空触发句柄，不读取序列化 trigger。
     // 该动作只开启候选，不代替玩家施法；实际技能身份在执行时读取 owner 当前连携槽。
@@ -1882,15 +1739,11 @@ export function compileActionNode(
         kind: 'openComboWindow',
         parameters: {
           nextSkillKeyFromSlot: 'comboSkill',
-          owner: projectActionTargetQuery(action.owner, context, `${node.sourcePath}.owner`),
-          target: projectActionTargetQuery(action.target, context, `${node.sourcePath}.target`),
+          owner: targetQuery(action.owner, 'owner'),
+          target: targetQuery(action.target, 'target'),
           ...(action.needTrigger
             ? {
-                trigger: projectActionTargetQuery(
-                  action.trigger,
-                  context,
-                  `${node.sourcePath}.trigger`,
-                ),
+                trigger: targetQuery(action.trigger, 'trigger'),
               }
             : {}),
         },
@@ -1898,25 +1751,24 @@ export function compileActionNode(
     ];
   }
   // 技能内施法限制由现实时间轴的技能占用区间覆盖；原生载荷仍在来源层严格解析。
-  if (node.body.value.family === 'castingControl') return [];
+  if (family === 'castingControl') return [];
   // 单技能编译不知道原生 skillId 对应哪个产品技能组；整名生成器必须提供稳定身份映射。
   // Buff 顶层换槽仍由 Buff 定义装配器单独处理，故无扩展时保持来源审计但不重复执行。
-  if (node.body.value.family === 'skillSlotReplacement') return [];
-  if (node.body.value.family === 'skillCastInheritance') {
+  if (family === 'skillSlotReplacement') return [];
+  if (family === 'skillCastInheritance') {
     return [{ kind: 'inheritSkillCastInfoForBasicAttack', parameters: {} }];
   }
-  if (node.body.value.family === 'typhoeaArcherySelection') {
-    const action = node.body.value.action;
+  if (family === 'typhoeaArcherySelection') {
     if (
       action.targetCount.blackboardKey !== null ||
       action.targetCount.value < 1 ||
       action.markBuffId.length === 0
     ) {
-      throw new Error(`${node.sourcePath}: unsupported Typhoea target selection count or mark`);
+      throw new Error(`${sourcePath}: unsupported Typhoea target selection count or mark`);
     }
     const priority = action.smartPrioritySelection;
     if (priority.strategy !== 'SelectByTag')
-      throw new Error(`${node.sourcePath}: unsupported archery priority ${priority.strategy}`);
+      throw new Error(`${sourcePath}: unsupported archery priority ${priority.strategy}`);
     // 屏幕和距离筛选按重合木桩处理；保留持续选择、数量上限、标签优先级及标记生命周期。
     return [
       {
@@ -1924,14 +1776,13 @@ export function compileActionNode(
         parameters: {
           targetCount: { kind: 'constant', value: action.targetCount.value },
           markBuffId: action.markBuffId,
-          priorityTags: projectGameplayTags(priority.tagQuery.tagIds, context, node.sourcePath),
+          priorityTags: projectGameplayTags(priority.tagQuery.tagIds, context, sourcePath),
           priorityTagQueryType: priority.tagQuery.queryType,
         },
       },
     ];
   }
-  if (node.body.value.family === 'incomingDamageDefense') {
-    const action = node.body.value.action;
+  if (family === 'incomingDamageDefense') {
     if (
       action.kind !== 'damageTagImmunity' ||
       action.target.targetSource !== 'Owner' ||
@@ -1939,15 +1790,13 @@ export function compileActionNode(
       context.actionOwnerTarget !== 'buffOwner' ||
       context.fixedBuffOwnerTarget !== 'caster'
     ) {
-      throw new Error(
-        `${node.sourcePath}: incoming-damage immunity target is not a caster Buff owner`,
-      );
+      throw new Error(`${sourcePath}: incoming-damage immunity target is not a caster Buff owner`);
     }
     // Endaxis 的固定木桩不会主动攻击干员；该规则只过滤宿主收到的伤害，不能改变宿主
     // 对木桩输出的 DamagePack。仍严格解析目标和查询，防止敌方免疫被误删。
     return [];
   }
-  throw new Error(`${node.sourcePath}: unsupported Buff runtime action`);
+  throw new Error(`${sourcePath}: unsupported Buff runtime action`);
 }
 
 /** 命名组到施加目标的显式归属；新增组必须决定是否可直接作为 Buff 接收者。 */

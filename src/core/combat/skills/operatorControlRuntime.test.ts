@@ -1,3 +1,4 @@
+import { indexFrameInputs } from '../runtime/scheduledMarkerInputs';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { expect, it } from 'vitest';
 import { CombatClock } from '../time/combatClock';
@@ -90,7 +91,8 @@ it('自动切人只记录实际变化，空帧保留身份，手动切人按同�
   expect(branch.runtimeState.get('b')).toBe(true);
   expect(receipt.entries).toHaveLength(1);
   clock.advanceFrame();
-  branch.advanceFrame();
+  const frames = indexFrameInputs(options.configuration);
+  branch.advanceFrame(frames.get(clock.frame)?.controlledOperatorId);
   expect(branchState.get('a')).toBe(true);
   expect(state.get('b')).toBe(true);
   branch.beforeSkillInput('b', undefined, 'finisher', 'third');

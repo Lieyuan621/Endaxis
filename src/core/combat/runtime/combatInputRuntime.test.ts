@@ -5,24 +5,41 @@ import {
   type TryStartCombatSkill,
 } from '../skills/combatInputExecution';
 import { SkillInputGroupTiming } from '../skills/skillInputGroupTiming';
-import { type ScheduledSkillInput } from '../state/environmentState';
+import { type CombatSkillInput, type ScheduledSkillInput } from '../state/environmentState';
 import { CombatClock } from '../time/combatClock';
-import type { CombatInputRuntimeOptions } from './combatInputRuntime';
+import type { CombatInputRuntimeOptions, SkillSchedulePhase } from './combatInputRuntime';
 import { CombatInputRuntime } from './combatInputRuntime';
 
-function createRuntime(
-  options: Pick<
-    CombatInputRuntimeOptions,
-    'clock' | 'inputs' | 'skillInputGroups' | 'continuationPlan' | 'restoredState'
-  > & {
-    readonly receipt: CombatReceiptCollector;
-    readonly tryStartSkill: TryStartCombatSkill;
-  },
-) {
-  return new CombatInputRuntime({
-    ...options,
-    execution: createCombatInputExecution(options.tryStartSkill, options.receipt),
-  });
+function createRuntime({
+  clock,
+  receipt,
+  tryStartSkill,
+  canContinue,
+  resolveContinuation,
+  ...options
+}: Omit<CombatInputRuntimeOptions, 'currentFrame'> & {
+  readonly clock: CombatClock;
+  readonly receipt: CombatReceiptCollector;
+  readonly tryStartSkill: TryStartCombatSkill;
+  readonly canContinue?: SkillSchedulePhase['canContinue'];
+  readonly resolveContinuation?: SkillSchedulePhase['resolveContinuation'];
+}) {
+  const runtime = new CombatInputRuntime({ ...options, currentFrame: clock.frame });
+  const phase: SkillSchedulePhase = {
+    ...createCombatInputExecution(tryStartSkill, receipt),
+    get frame() {
+      return clock.frame;
+    },
+    canContinue: canContinue ?? (() => false),
+    resolveContinuation: resolveContinuation ?? (input => input.skillId),
+  };
+  return {
+    runtimeState: runtime.runtimeState,
+    get hasPendingContinuation() {
+      return runtime.hasPendingContinuation;
+    },
+    applyCurrentFrame: () => runtime.applyCurrentFrame(phase),
+  };
 }
 
 describe('CombatInputRuntime', () => {
@@ -45,16 +62,14 @@ describe('CombatInputRuntime', () => {
         receipt,
         inputs,
         tryStartSkill: () => true,
-        skillInputGroups: {
-          groups: [{ anchorCastId: 'a', castIds: ['a', 'b', 'c'] }],
-          canContinue: previous => clock.frame >= previous.frame + 2,
-        },
+        skillInputGroups: [{ anchorCastId: 'a', castIds: ['a', 'b', 'c'] }],
+        canContinue: previous => clock.frame >= previous.frame + 2,
         continuationPlan: {
           castIds: ['x', 'y', 'z'],
           mode: 'continuation',
-          resolve: (input, previous) =>
-            clock.frame >= previous.frame + 3 ? input.skillId : undefined,
         },
+        resolveContinuation: (input, previous) =>
+          clock.frame >= previous.frame + 3 ? input.skillId : undefined,
         ...(restoredState === undefined ? {} : { restoredState, inputBoundary: clock.frame + 1 }),
       });
     const originalClock = new CombatClock();
@@ -102,8 +117,7 @@ describe('CombatInputRuntime', () => {
     const clock = new CombatClock();
     const receipt = new CombatReceiptCollector();
     const tryStartSkill = vi.fn(
-      (_operatorId: string, skillId: string, castId?: string) =>
-        skillId === 'first' && castId === 'cast:first',
+      ({ skillId, castId }: CombatSkillInput) => skillId === 'first' && castId === 'cast:first',
     );
     const runtime = createRuntime({
       clock,
@@ -118,8 +132,8 @@ describe('CombatInputRuntime', () => {
     runtime.applyCurrentFrame();
 
     expect(tryStartSkill.mock.calls).toEqual([
-      ['operator', 'first', 'cast:first'],
-      ['operator', 'second', 'cast:second'],
+      [{ frame: 0, operatorId: 'operator', skillId: 'first', castId: 'cast:first' }],
+      [{ frame: 0, operatorId: 'operator', skillId: 'second', castId: 'cast:second' }],
     ]);
     expect(receipt.entries.map(entry => entry.data?.accepted)).toEqual([true, false]);
     expect(receipt.entries.map(entry => entry.data?.castId)).toEqual(['cast:first', 'cast:second']);
@@ -154,7 +168,7 @@ describe('CombatInputRuntime', () => {
           receipt: new CombatReceiptCollector(),
           inputs: chain(),
           tryStartSkill: () => true,
-          continuationPlan: { castIds, mode: 'continuation', resolve: input => input.skillId },
+          continuationPlan: { castIds, mode: 'continuation' },
         }),
       ).toThrow(/continuation plan/);
     },
@@ -174,7 +188,6 @@ describe('CombatInputRuntime', () => {
           continuationPlan: {
             castIds: ['a', 'b'],
             mode: 'continuation',
-            resolve: input => input.skillId,
           },
         }),
       ).toThrow(/continuation plan/);
@@ -196,7 +209,8 @@ describe('CombatInputRuntime', () => {
         receipt,
         inputs,
         tryStartSkill: () => true,
-        continuationPlan: { castIds: ['a', 'b', 'c'], mode: 'continuation', resolve },
+        continuationPlan: { castIds: ['a', 'b', 'c'], mode: 'continuation' },
+        resolveContinuation: resolve,
       });
       runtime.applyCurrentFrame();
       runtime.applyCurrentFrame();
@@ -237,7 +251,6 @@ describe('CombatInputRuntime', () => {
       continuationPlan: {
         castIds: ['a', 'b', 'c'],
         mode: 'continuation',
-        resolve: input => input.skillId,
       },
     });
     runtime.applyCurrentFrame();
@@ -273,7 +286,6 @@ describe('CombatInputRuntime', () => {
       continuationPlan: {
         castIds: ['a', 'b', 'c'],
         mode: 'continuation',
-        resolve: input => input.skillId,
       },
     });
     runtime.applyCurrentFrame();
@@ -300,7 +312,6 @@ describe('CombatInputRuntime', () => {
       continuationPlan: {
         castIds: ['a', 'b', 'c'],
         mode: 'compact',
-        resolve: input => input.skillId,
       },
     });
     runtime.applyCurrentFrame();
@@ -323,11 +334,10 @@ describe('CombatInputRuntime', () => {
       clock,
       receipt,
       inputs: chain(),
-      tryStartSkill: (_operator, _skill, castId) => castId !== failedCastId,
+      tryStartSkill: ({ castId }) => castId !== failedCastId,
       continuationPlan: {
         castIds: ['a', 'b', 'c'],
         mode: 'continuation',
-        resolve: input => input.skillId,
       },
     });
     runtime.applyCurrentFrame();
@@ -354,11 +364,9 @@ describe('持久连续组输入', () => {
       clock,
       receipt,
       inputs,
-      tryStartSkill: (_operatorId, _skillId, castId) => castId !== rejected,
-      skillInputGroups: {
-        groups: groups.map(castIds => ({ anchorCastId: castIds[0]!, castIds })),
-        canContinue: previous => clock.frame >= previous.frame + 2,
-      },
+      tryStartSkill: ({ castId }) => castId !== rejected,
+      skillInputGroups: groups.map(castIds => ({ anchorCastId: castIds[0]!, castIds })),
+      canContinue: previous => clock.frame >= previous.frame + 2,
     });
     const advance = (frames: number) => {
       runtime.applyCurrentFrame();
@@ -368,7 +376,7 @@ describe('持久连续组输入', () => {
         runtime.applyCurrentFrame();
       }
     };
-    return { receipt, advance };
+    return { receipt, advance, runtime };
   }
   const input = (castId: string, operatorId: string, declarationOrder: number, frame = 0) => ({
     castId,
@@ -381,6 +389,55 @@ describe('持久连续组输入', () => {
     receipt.entries
       .filter(entry => entry.event === 'SkillInputProcessed')
       .map(entry => [entry.data?.castId, entry.frame]);
+
+  it('只等待已启动且仍有后续输入的组，完成、拒绝和中断后不再等待', () => {
+    const { advance, runtime } = fixture(
+      [
+        input('a', 'one', 0, 2),
+        input('b', 'one', 1, 2),
+        input('x', 'one', 2, 6),
+        input('y', 'one', 3, 6),
+        input('c', 'one', 4, 9),
+        input('d', 'one', 5, 9),
+        input('other', 'one', 6, 10),
+      ],
+      [
+        ['a', 'b'],
+        ['x', 'y'],
+        ['c', 'd'],
+      ],
+      'x',
+    );
+    advance(1);
+    expect(runtime.hasPendingContinuation).toBe(false);
+    advance(1);
+    expect(runtime.hasPendingContinuation).toBe(true);
+    advance(2);
+    expect(runtime.hasPendingContinuation).toBe(false);
+    advance(2);
+    expect(runtime.hasPendingContinuation).toBe(false);
+    advance(3);
+    expect(runtime.hasPendingContinuation).toBe(true);
+    advance(1);
+    expect(runtime.hasPendingContinuation).toBe(false);
+  });
+
+  it('同时就绪的接续在输入序号相同时保持组声明顺序', () => {
+    const { receipt, advance } = fixture(
+      [input('a', 'one', 0), input('b', 'one', 2), input('x', 'two', 1), input('y', 'two', 2)],
+      [
+        ['x', 'y'],
+        ['a', 'b'],
+      ],
+    );
+    advance(2);
+    expect(processed(receipt)).toEqual([
+      ['a', 0],
+      ['x', 0],
+      ['y', 2],
+      ['b', 2],
+    ]);
+  });
 
   it('不同轨道的多个组独立推进，并按原声明顺序与同帧固定输入合并', () => {
     const { receipt, advance } = fixture(
@@ -530,16 +587,14 @@ describe('持久连续组输入', () => {
         input('b', 'one', 2, 1),
         input('y', 'one', 3, 10),
       ],
-      tryStartSkill: (_operatorId, _skillId, castId) => castId !== 'y' || accepted,
-      skillInputGroups: {
-        groups: [{ anchorCastId: 'a', castIds: ['a', 'b'] }],
-        canContinue: () => false,
-      },
+      tryStartSkill: ({ castId }) => castId !== 'y' || accepted,
+      skillInputGroups: [{ anchorCastId: 'a', castIds: ['a', 'b'] }],
+      canContinue: () => false,
       continuationPlan: {
         castIds: ['x', 'y'],
         mode: 'compact',
-        resolve: input => (clock.frame >= 2 ? input.skillId : undefined),
       },
+      resolveContinuation: input => (clock.frame >= 2 ? input.skillId : undefined),
     });
     runtime.applyCurrentFrame();
     for (let i = 0; i < 3; i += 1) {

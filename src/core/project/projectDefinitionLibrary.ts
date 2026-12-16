@@ -1,23 +1,21 @@
+import { resolveGearArtificingLevels } from '../game-data/buildProgression';
+import { mapScenarioTracks, replaceTrack } from './scenarioTracks';
+import { TRACK_GEAR_SLOTS, type TrackGearSlot } from './trackEquipment';
 import type { GameDataBrowser, GameDataRepository } from '../game-data/gameDataRepository';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
-import { validateOperatorDefinition } from '../game-data/validateOperatorDefinition';
 import type { GlobalEffectDefinition } from '../game-data/globalEffectDefinition';
-import { validateGlobalEffectDefinition } from '../game-data/validateGlobalEffectDefinition';
-import type { ValidationIssue } from './validationHelpers';
+import { templateValidators } from './templateValidation';
+import { readGraphPresentation } from './graphPresentation';
+import { PROJECT_TEMPLATE_COLLECTIONS } from './schema';
 import type {
   GearDefinition,
   GearSetDefinition,
   WeaponDefinition,
 } from '../game-data/equipmentDefinition';
-import {
-  validateGearDefinition,
-  validateGearSetDefinition,
-  validateWeaponDefinition,
-  type EquipmentDefinitionValidationIssue,
-} from '../game-data/equipmentDefinitionValidation';
 import type {
   EndaxisProjectDocument,
   ProjectDefinitionLibraryDocument,
+  ProjectTemplateDocument,
   ScenarioDocument,
   TrackDocument,
   TrackIndex,
@@ -30,31 +28,15 @@ export const EMPTY_PROJECT_DEFINITION_LIBRARY: ProjectDefinitionLibraryDocument 
   gearSets: Object.freeze({}),
 });
 
-function assertValidEquipmentDefinition(
-  kind: 'weapon' | 'gear' | 'gear set',
-  issues: readonly EquipmentDefinitionValidationIssue[],
-): void {
-  if (issues.length === 0) return;
-  const summary = issues.map(issue => `${issue.path}: ${issue.message}`).join('; ');
-  throw new Error(`invalid project ${kind} definition: ${summary}`);
-}
+export type ProjectTemplateEdit =
+  | { readonly kind: 'operator'; readonly definition: OperatorDefinition }
+  | { readonly kind: 'weapon'; readonly definition: WeaponDefinition }
+  | { readonly kind: 'gear'; readonly definition: GearDefinition }
+  | { readonly kind: 'gearSet'; readonly definition: GearSetDefinition }
+  | { readonly kind: 'globalEffect'; readonly definition: GlobalEffectDefinition };
 
-function assertValidOperatorDefinition(definition: OperatorDefinition, path: string): void {
-  const issues = validateOperatorDefinition(definition, path);
-  if (issues.length === 0) return;
-  throw new Error(
-    `invalid project operator definition: ${issues.map(issue => `${issue.path}: ${issue.message}`).join('; ')}`,
-  );
-}
-
-function assertValidGlobalEffectDefinition(definition: GlobalEffectDefinition, path: string): void {
-  const issues: ValidationIssue[] = [];
-  validateGlobalEffectDefinition(definition, path, issues);
-  if (issues.length === 0) return;
-  throw new Error(
-    `invalid project global effect definition: ${issues.map(issue => `${issue.path}: ${issue.message}`).join('; ')}`,
-  );
-}
+export type ProjectTemplateDefinition = ProjectTemplateEdit['definition'];
+type Template = ProjectTemplateDocument<ProjectTemplateDefinition>;
 
 export function getProjectDefinitionLibrary(
   project: EndaxisProjectDocument,
@@ -62,229 +44,99 @@ export function getProjectDefinitionLibrary(
   return project.definitionLibrary ?? EMPTY_PROJECT_DEFINITION_LIBRARY;
 }
 
-function requireProjectTemplateId(id: string, kind: string): void {
-  if (!id.startsWith(`project:${kind}:`) || id.length === `project:${kind}:`.length) {
-    throw new Error(`project ${kind} template id '${id}' must use the project:${kind}: namespace`);
-  }
+/** 编辑结果进入撤销历史前，按完整的对应类型校验定义。 */
+function assertValidDefinition(edit: ProjectTemplateEdit, path: string): void {
+  const issues = templateValidators[edit.kind](edit.definition, path);
+  if (!issues.length) return;
+  const kind =
+    edit.kind === 'globalEffect'
+      ? 'global effect'
+      : edit.kind === 'gearSet'
+        ? 'gear set'
+        : edit.kind;
+  const summary = issues.map(issue => `${issue.path}: ${issue.message}`).join('; ');
+  throw new Error(`invalid project ${kind} definition: ${summary}`);
 }
 
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
+type TemplateChange = {
+  readonly id: string;
+  readonly graphPresentations?: Template['graphPresentations'];
+} & (
+  | { readonly mode: 'derive'; readonly baseTemplateId: string; readonly name: string }
+  | { readonly mode: 'replace'; readonly draftSourceId?: string; readonly name?: string }
+);
 
-interface DeriveEquipmentTemplateInput<T> {
-  id: string;
-  name: string;
-  baseTemplateId: string;
-  definition: T;
-}
-
-export interface DeriveOperatorTemplateInput {
-  id: string;
-  name: string;
-  baseTemplateId: string;
-  definition: OperatorDefinition;
-}
-
-/** 创建项目干员模板，保持内置定义及其附属图只读。 */
-export function deriveProjectOperatorTemplateInLibrary(
-  library: ProjectDefinitionLibraryDocument,
-  input: DeriveOperatorTemplateInput,
-): ProjectDefinitionLibraryDocument {
-  requireProjectTemplateId(input.id, 'operator');
-  if (!input.name.trim()) throw new Error('project operator template name must not be empty');
-  if (library.operators[input.id] !== undefined)
-    throw new Error(`project operator template '${input.id}' already exists`);
-  if (input.definition.slug !== input.baseTemplateId)
-    throw new Error(
-      `operator source '${input.definition.slug}' does not match '${input.baseTemplateId}'`,
-    );
-  assertValidOperatorDefinition(input.definition, '$.source.operator');
-  const definition = clone({
-    ...input.definition,
-    slug: input.id,
-    displayName: input.name.trim(),
-    assetSlug: input.definition.assetSlug ?? input.definition.slug,
-  });
-  return {
-    ...library,
-    operators: {
-      ...library.operators,
-      [input.id]: {
-        id: input.id,
-        name: input.name.trim(),
-        origin: { templateId: input.baseTemplateId },
-        definition,
-      },
-    },
-  };
-}
-
-export function deriveProjectOperatorTemplate(
+/** 派生时记录原始资源；覆盖时保留来源及未重新提交的布局。一次写入模板和引用它的配装。 */
+export function writeProjectTemplate(
   project: EndaxisProjectDocument,
-  input: DeriveOperatorTemplateInput,
+  edit: ProjectTemplateEdit,
+  change: TemplateChange,
 ): EndaxisProjectDocument {
-  return {
-    ...project,
-    definitionLibrary: deriveProjectOperatorTemplateInLibrary(
-      getProjectDefinitionLibrary(project),
-      input,
-    ),
-  };
-}
-
-/** 在项目历史边界校验并保存整个干员定义；外部传入对象不会成为可变存档引用。 */
-export function replaceProjectOperatorTemplateDefinition(
-  project: EndaxisProjectDocument,
-  templateId: string,
-  definition: OperatorDefinition,
-): EndaxisProjectDocument {
+  const { id } = change;
+  const { kind } = edit;
   const library = getProjectDefinitionLibrary(project);
-  const template = library.operators[templateId];
-  if (template === undefined) throw new Error(`missing project operator template '${templateId}'`);
-  if (definition.slug !== templateId)
-    throw new Error(
-      `project operator definition slug '${definition.slug}' does not match template '${templateId}'`,
+  const collection = PROJECT_TEMPLATE_COLLECTIONS[kind];
+  const templates = library[collection];
+  const current = templates?.[id];
+  const sourceId = edit.kind === 'globalEffect' ? edit.definition.id : edit.definition.slug;
+  let name: string;
+  if (change.mode === 'derive') {
+    const prefix = `project:${kind}:`;
+    if (!id.startsWith(prefix) || id.length === prefix.length)
+      throw new Error(`project ${kind} template id '${id}' must use the ${prefix} namespace`);
+    name = change.name.trim();
+    if (!name) throw new Error(`project ${kind} template name must not be empty`);
+    if (current) throw new Error(`project ${kind} template '${id}' already exists`);
+    if ((kind === 'operator' || kind === 'globalEffect') && sourceId !== change.baseTemplateId)
+      throw new Error(`${kind} source '${sourceId}' does not match '${change.baseTemplateId}'`);
+    assertValidDefinition(edit, `$.source.${kind}`);
+  } else {
+    if (!current) throw new Error(`missing project ${kind} template '${id}'`);
+    // 派生后继续编辑同一份草稿时，草稿仍使用来源 ID。重新打开已保存的模板则使用项目 ID。
+    const fromDraft = change.draftSourceId === sourceId && current.origin?.templateId === sourceId;
+    if (sourceId !== id && !fromDraft)
+      throw new Error(`project ${kind} definition '${sourceId}' does not match template '${id}'`);
+    assertValidDefinition(
+      edit,
+      `$.definitionLibrary.${collection}[${JSON.stringify(id)}].definition`,
     );
-  assertValidOperatorDefinition(
-    definition,
-    `$.definitionLibrary.operators['${templateId}'].definition`,
-  );
-  const nextDefinition = clone(definition);
-  return {
-    ...project,
-    definitionLibrary: {
-      ...library,
-      operators: {
-        ...library.operators,
-        [templateId]: {
-          ...template,
-          name: nextDefinition.displayName?.trim() || template.name,
-          definition: nextDefinition,
-        },
-      },
-    },
-  };
-}
-
-function deriveEquipmentTemplate<T extends { readonly slug: string }>(
-  values: Record<
-    string,
-    {
-      id: string;
-      name: string;
-      origin?: { templateId: string };
-      definition: T;
-    }
-  >,
-  kind: 'weapon' | 'gear' | 'gearSet',
-  input: DeriveEquipmentTemplateInput<T>,
-): typeof values {
-  requireProjectTemplateId(input.id, kind);
-  if (input.name.trim().length === 0)
-    throw new Error(`project ${kind} template name must not be empty`);
-  if (values[input.id] !== undefined)
-    throw new Error(`project ${kind} template '${input.id}' already exists`);
-  const definition = clone({
-    ...input.definition,
-    slug: input.id,
-    displayName: input.name.trim(),
-    ...(kind === 'gearSet'
-      ? {}
+    const displayName = edit.kind === 'globalEffect' ? undefined : edit.definition.displayName;
+    name = (change.name ?? displayName)?.trim() || current.name;
+  }
+  const asset =
+    (change.mode === 'derive' || sourceId !== id) &&
+    edit.kind !== 'gearSet' &&
+    edit.kind !== 'globalEffect'
+      ? { assetSlug: edit.definition.assetSlug ?? sourceId }
+      : {};
+  const definition =
+    edit.kind === 'globalEffect'
+      ? { ...edit.definition, id }
       : {
-          assetSlug:
-            (input.definition as { assetSlug?: string }).assetSlug ?? input.definition.slug,
-        }),
-  }) as T;
-  return {
-    ...values,
-    [input.id]: {
-      id: input.id,
-      name: input.name.trim(),
-      origin: { templateId: input.baseTemplateId },
-      definition,
-    },
+          ...edit.definition,
+          slug: id,
+          ...(change.name !== undefined && { displayName: name }),
+          ...asset,
+        };
+  const template: Template = {
+    ...(change.mode === 'derive' ? { origin: { templateId: change.baseTemplateId } } : current),
+    id,
+    name,
+    definition: structuredClone(definition),
+    ...(change.graphPresentations && {
+      graphPresentations: Object.fromEntries(
+        Object.entries(change.graphPresentations).map(([key, value]) => [
+          key,
+          readGraphPresentation(value),
+        ]),
+      ),
+    }),
   };
-}
-
-export function deriveProjectWeaponTemplateInLibrary(
-  library: ProjectDefinitionLibraryDocument,
-  input: DeriveEquipmentTemplateInput<WeaponDefinition>,
-): ProjectDefinitionLibraryDocument {
-  assertValidEquipmentDefinition(
-    'weapon',
-    validateWeaponDefinition(input.definition, `$.source.weapons['${input.baseTemplateId}']`),
-  );
-  return {
-    ...library,
-    weapons: deriveEquipmentTemplate(library.weapons, 'weapon', input),
-  };
-}
-
-export function deriveProjectGearTemplateInLibrary(
-  library: ProjectDefinitionLibraryDocument,
-  input: DeriveEquipmentTemplateInput<GearDefinition>,
-): ProjectDefinitionLibraryDocument {
-  assertValidEquipmentDefinition(
-    'gear',
-    validateGearDefinition(input.definition, `$.source.gears['${input.baseTemplateId}']`),
-  );
-  return {
-    ...library,
-    gears: deriveEquipmentTemplate(library.gears, 'gear', input),
-  };
-}
-
-export function deriveProjectGearSetTemplateInLibrary(
-  library: ProjectDefinitionLibraryDocument,
-  input: DeriveEquipmentTemplateInput<GearSetDefinition>,
-): ProjectDefinitionLibraryDocument {
-  assertValidEquipmentDefinition(
-    'gear set',
-    validateGearSetDefinition(input.definition, `$.source.gearSets['${input.baseTemplateId}']`),
-  );
-  return {
-    ...library,
-    gearSets: deriveEquipmentTemplate(library.gearSets, 'gearSet', input),
-  };
-}
-
-export function deriveProjectWeaponTemplate(
-  project: EndaxisProjectDocument,
-  input: DeriveEquipmentTemplateInput<WeaponDefinition>,
-): EndaxisProjectDocument {
   return {
     ...project,
-    definitionLibrary: deriveProjectWeaponTemplateInLibrary(
-      getProjectDefinitionLibrary(project),
-      input,
-    ),
-  };
-}
-
-export function deriveProjectGearTemplate(
-  project: EndaxisProjectDocument,
-  input: DeriveEquipmentTemplateInput<GearDefinition>,
-): EndaxisProjectDocument {
-  return {
-    ...project,
-    definitionLibrary: deriveProjectGearTemplateInLibrary(
-      getProjectDefinitionLibrary(project),
-      input,
-    ),
-  };
-}
-
-export function deriveProjectGearSetTemplate(
-  project: EndaxisProjectDocument,
-  input: DeriveEquipmentTemplateInput<GearSetDefinition>,
-): EndaxisProjectDocument {
-  return {
-    ...project,
-    definitionLibrary: deriveProjectGearSetTemplateInLibrary(
-      getProjectDefinitionLibrary(project),
-      input,
-    ),
+    definitionLibrary: { ...library, [collection]: { ...templates, [id]: template } },
+    scenarios:
+      change.mode === 'replace' ? reconcileEquipmentBuilds(project, id, edit) : project.scenarios,
   };
 }
 
@@ -303,12 +155,10 @@ export function switchTrackToCompatibleWeaponTemplate(
       `weapon template '${nextTemplateId}' cannot preserve ${track.weapon.traitLevels.length} trait levels with ${nextDefinition.traits.length} traits`,
     );
   }
-  const tracks = [...scenario.tracks] as ScenarioDocument['tracks'];
-  tracks[trackIndex] = {
+  return replaceTrack(scenario, trackIndex, {
     ...track,
     weapon: { ...track.weapon, weaponSlug: nextTemplateId },
-  };
-  return { ...scenario, tracks };
+  });
 }
 
 /** 保留未引用该模板的方案对象，避免将无关的只读方案判定为已修改。 */
@@ -316,71 +166,14 @@ function updateEquipmentBuilds(
   project: EndaxisProjectDocument,
   update: (track: TrackDocument) => TrackDocument,
 ): ScenarioDocument[] {
-  return project.scenarios.map(scenario => {
-    const tracks = scenario.tracks.map(
-      track => track && update(track),
-    ) as ScenarioDocument['tracks'];
-    return tracks.every((track, index) => track === scenario.tracks[index])
-      ? scenario
-      : { ...scenario, tracks };
-  });
-}
-
-/** Replace one materialized weapon definition and keep every referencing build structurally valid. */
-export function replaceProjectWeaponTemplateDefinition(
-  project: EndaxisProjectDocument,
-  templateId: string,
-  definition: WeaponDefinition,
-): EndaxisProjectDocument {
-  const library = getProjectDefinitionLibrary(project);
-  const template = library.weapons[templateId];
-  if (template === undefined) throw new Error(`missing project weapon template '${templateId}'`);
-  if (definition.slug !== templateId) {
-    throw new Error(
-      `project weapon definition slug '${definition.slug}' does not match template '${templateId}'`,
-    );
-  }
-  // 项目命令是定义进入撤销历史的最后边界，不能只依赖某个 UI 入口预先校验。
-  assertValidEquipmentDefinition(
-    'weapon',
-    validateWeaponDefinition(definition, `$.definitionLibrary.weapons['${templateId}'].definition`),
-  );
-
-  const nextDefinition = clone(definition);
-  return {
-    ...project,
-    definitionLibrary: {
-      ...library,
-      weapons: {
-        ...library.weapons,
-        [templateId]: {
-          ...template,
-          name: definition.displayName?.trim() || template.name,
-          definition: nextDefinition,
-        },
-      },
-    },
-    scenarios: updateEquipmentBuilds(project, track => {
-      const weapon = track.weapon;
-      if (weapon?.weaponSlug !== templateId) return track;
-      return {
-        ...track,
-        weapon: {
-          ...weapon,
-          traitLevels: nextDefinition.traits.map((trait, index) =>
-            Math.min(Math.max(weapon.traitLevels[index] ?? 1, 1), trait.levelCount),
-          ),
-        },
-      };
-    }),
-  };
+  return project.scenarios.map(scenario => mapScenarioTracks(scenario, update));
 }
 
 /** A derived gear template preserves the selected slot and its artificing state. */
 export function switchTrackToCompatibleGearTemplate(
   scenario: ScenarioDocument,
   trackIndex: TrackIndex,
-  slot: keyof TrackDocument['gears'],
+  slot: TrackGearSlot,
   nextTemplateId: string,
   nextDefinition: GearDefinition,
 ): ScenarioDocument {
@@ -393,184 +186,45 @@ export function switchTrackToCompatibleGearTemplate(
       `gear template '${nextTemplateId}' cannot preserve ${gear.artificingLevels.length} artificing levels with ${nextDefinition.traits.length} traits`,
     );
   }
-  const tracks = [...scenario.tracks] as ScenarioDocument['tracks'];
-  tracks[trackIndex] = {
+  return replaceTrack(scenario, trackIndex, {
     ...track,
     gears: { ...track.gears, [slot]: { ...gear, gearSlug: nextTemplateId } },
-  };
-  return { ...scenario, tracks };
+  });
 }
 
-/** Replace one materialized gear definition and normalize every referencing slot. */
-export function replaceProjectGearTemplateDefinition(
+function reconcileEquipmentBuilds(
   project: EndaxisProjectDocument,
   templateId: string,
-  definition: GearDefinition,
-): EndaxisProjectDocument {
-  const library = getProjectDefinitionLibrary(project);
-  const template = library.gears[templateId];
-  if (template === undefined) throw new Error(`missing project gear template '${templateId}'`);
-  if (definition.slug !== templateId) {
-    throw new Error(
-      `project gear definition slug '${definition.slug}' does not match template '${templateId}'`,
-    );
-  }
-  assertValidEquipmentDefinition(
-    'gear',
-    validateGearDefinition(definition, `$.definitionLibrary.gears['${templateId}'].definition`),
-  );
-  const nextDefinition = clone(definition);
-  const slots = ['armor', 'gloves', 'accessory1', 'accessory2'] as const;
-  return {
-    ...project,
-    definitionLibrary: {
-      ...library,
-      gears: {
-        ...library.gears,
-        [templateId]: {
-          ...template,
-          name: definition.displayName?.trim() || template.name,
-          definition: nextDefinition,
-        },
-      },
-    },
-    scenarios: updateEquipmentBuilds(project, track => {
-      let changed = false;
-      const gears = { ...track.gears };
-      for (const slot of slots) {
-        const gear = track.gears[slot];
-        if (gear?.gearSlug !== templateId) continue;
-        changed = true;
-        gears[slot] = {
-          ...gear,
-          artificingLevels: nextDefinition.traits.map((trait, index) =>
-            Math.min(Math.max(gear.artificingLevels[index] ?? 0, 0), trait.levelCount - 1),
+  edit: ProjectTemplateEdit,
+): ScenarioDocument[] {
+  if (edit.kind === 'weapon')
+    return updateEquipmentBuilds(project, track => {
+      const weapon = track.weapon;
+      if (weapon?.weaponSlug !== templateId) return track;
+      return {
+        ...track,
+        weapon: {
+          ...weapon,
+          traitLevels: edit.definition.traits.map((trait, index) =>
+            Math.min(Math.max(weapon.traitLevels[index] ?? 1, 1), trait.levelCount),
           ),
-        };
-      }
-      return changed ? { ...track, gears } : track;
-    }),
-  };
-}
-
-export function replaceProjectGearSetTemplateDefinition(
-  project: EndaxisProjectDocument,
-  templateId: string,
-  definition: GearSetDefinition,
-): EndaxisProjectDocument {
-  const library = getProjectDefinitionLibrary(project);
-  const template = library.gearSets[templateId];
-  if (template === undefined) throw new Error(`missing project gear set template '${templateId}'`);
-  if (definition.slug !== templateId) {
-    throw new Error(
-      `project gear set definition slug '${definition.slug}' does not match template '${templateId}'`,
-    );
-  }
-  assertValidEquipmentDefinition(
-    'gear set',
-    validateGearSetDefinition(
-      definition,
-      `$.definitionLibrary.gearSets['${templateId}'].definition`,
-    ),
-  );
-  return {
-    ...project,
-    definitionLibrary: {
-      ...library,
-      gearSets: {
-        ...library.gearSets,
-        [templateId]: {
-          ...template,
-          name: definition.displayName?.trim() || template.name,
-          definition: clone(definition),
         },
-      },
-    },
-  };
-}
-
-export interface DeriveGlobalEffectTemplateInput {
-  id: string;
-  name: string;
-  baseTemplateId: string;
-  definition: GlobalEffectDefinition;
-}
-
-/** 创建项目全局效果资产，保持内置定义及其附属图只读。 */
-export function deriveProjectGlobalEffectTemplateInLibrary(
-  library: ProjectDefinitionLibraryDocument,
-  input: DeriveGlobalEffectTemplateInput,
-): ProjectDefinitionLibraryDocument {
-  requireProjectTemplateId(input.id, 'globalEffect');
-  if (!input.name.trim()) throw new Error('project global effect template name must not be empty');
-  if (library.globalEffects?.[input.id] !== undefined)
-    throw new Error(`project global effect template '${input.id}' already exists`);
-  if (input.definition.id !== input.baseTemplateId)
-    throw new Error(
-      `global effect source '${input.definition.id}' does not match '${input.baseTemplateId}'`,
-    );
-  assertValidGlobalEffectDefinition(input.definition, '$.source.globalEffect');
-  const definition = clone({ ...input.definition, id: input.id });
-  return {
-    ...library,
-    globalEffects: {
-      ...library.globalEffects,
-      [input.id]: {
-        id: input.id,
-        name: input.name.trim(),
-        origin: { templateId: input.baseTemplateId },
-        definition,
-      },
-    },
-  };
-}
-
-export function deriveProjectGlobalEffectTemplate(
-  project: EndaxisProjectDocument,
-  input: DeriveGlobalEffectTemplateInput,
-): EndaxisProjectDocument {
-  return {
-    ...project,
-    definitionLibrary: deriveProjectGlobalEffectTemplateInLibrary(
-      getProjectDefinitionLibrary(project),
-      input,
-    ),
-  };
-}
-
-/** 在项目历史边界校验并保存整个全局效果定义；外部传入对象不会成为可变存档引用。 */
-export function replaceProjectGlobalEffectTemplateDefinition(
-  project: EndaxisProjectDocument,
-  templateId: string,
-  definition: GlobalEffectDefinition,
-  name?: string,
-): EndaxisProjectDocument {
-  const library = getProjectDefinitionLibrary(project);
-  const template = library.globalEffects?.[templateId];
-  if (template === undefined)
-    throw new Error(`missing project global effect template '${templateId}'`);
-  if (definition.id !== templateId)
-    throw new Error(
-      `project global effect definition id '${definition.id}' does not match template '${templateId}'`,
-    );
-  assertValidGlobalEffectDefinition(
-    definition,
-    `$.definitionLibrary.globalEffects['${templateId}'].definition`,
-  );
-  return {
-    ...project,
-    definitionLibrary: {
-      ...library,
-      globalEffects: {
-        ...library.globalEffects,
-        [templateId]: {
-          ...template,
-          name: name?.trim() || template.name,
-          definition: clone(definition),
-        },
-      },
-    },
-  };
+      };
+    });
+  if (edit.kind !== 'gear') return project.scenarios;
+  return updateEquipmentBuilds(project, track => {
+    let gears = track.gears;
+    for (const slot of TRACK_GEAR_SLOTS) {
+      const gear = gears[slot];
+      if (gear?.gearSlug !== templateId) continue;
+      if (gears === track.gears) gears = { ...gears };
+      gears[slot] = {
+        ...gear,
+        artificingLevels: resolveGearArtificingLevels(edit.definition, gear.artificingLevels),
+      };
+    }
+    return gears === track.gears ? track : { ...track, gears };
+  });
 }
 
 type ProjectGameData = GameDataRepository & GameDataBrowser;

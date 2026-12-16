@@ -1,6 +1,5 @@
-import type { ContinuationPlan } from './combatInputRuntime';
+import type { SkillSchedulePhase } from './combatInputRuntime';
 import type { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
-import type { CombatInputExecution } from '../skills/combatInputExecution';
 import type {
   CombatSkillInput,
   ConsumableUseInput,
@@ -8,11 +7,11 @@ import type {
   ExternalCombatEventInput,
   ScheduledSkillInput,
 } from '../state/environmentState';
-import type { CombatSkillCastProgram } from './combatRuntimeAssembly';
+import type { CombatSkillCastProgram } from './combatRuntimeProgram';
 import type { RecordedAttackButtonChange } from '../skills/recordedAttackInput';
 import type { RecordedSkillButtonEvent } from '../skills/recordedSkillButtons';
 
-export interface CombatSkillInputPhase extends CombatInputExecution {
+export interface CombatSkillInputPhase extends SkillSchedulePhase {
   /** 在当前输入阶段查询原生槽位；不执行技能，也不改变运行状态。 */
   resolvePlayerInputSkill(
     input: ScheduledSkillInput,
@@ -23,13 +22,6 @@ export interface CombatSkillInputPhase extends CombatInputExecution {
     actualFrame: number,
     skillProgram?: CombatSkillCastProgram,
   ): boolean;
-  canContinue(previous: ScheduledSkillInput): boolean;
-  /** 在提交位置解析临时接续。递归普攻会先执行本次输入的自动主控切换。 */
-  resolveContinuation(
-    input: ScheduledSkillInput,
-    previous: ScheduledSkillInput,
-    plan: ContinuationPlan,
-  ): string | undefined;
 }
 
 /** 一次提交的玩家输入；用于下一帧或尚未提交的起始帧，不能写入已经完成的帧。 */

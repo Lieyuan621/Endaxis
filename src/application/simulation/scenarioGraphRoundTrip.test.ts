@@ -1,3 +1,4 @@
+import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createScenarioEditorSession } from '../../test/scenarioEditorSession';
@@ -9,10 +10,7 @@ import { withProjectDefinitions } from '../../core/project/projectDefinitionLibr
 import { createEmptyProject } from '../../core/project/createProject';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
 import { createScenarioSimulationService } from './createScenarioSimulationService';
-import {
-  captureScenarioSimulationGameData,
-  restoreScenarioSimulationGameData,
-} from './scenarioSimulationGameData';
+import { ScenarioGameDataSelection } from './scenarioSimulationGameData';
 
 it('方案自定义局部图保存重开、Worker 传输和执行中切面恢复保持相同结果', () => {
   const project = createEmptyProject({ createdWith: 'graph-round-trip' });
@@ -138,9 +136,11 @@ it('方案自定义局部图保存重开、Worker 传输和执行中切面恢复
   ).toEqual([0, 75, 90]);
   expect(fork.collectResult()).toEqual(expected);
 
-  const packet = structuredClone(captureScenarioSimulationGameData(restoredScenario, repository));
+  const packet = structuredClone(
+    new ScenarioGameDataSelection(restoredScenario).capture(repository),
+  );
   const worker = createScenarioSimulationService(
-    restoreScenarioSimulationGameData(packet),
+    createGameDataRepository(packet),
   ).createCombatSession(restoredScenario);
   worker.advanceToFrame(120);
   expect(worker.collectResult()).toEqual(expected);

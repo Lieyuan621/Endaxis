@@ -134,7 +134,7 @@ export class AbilityEntityOperationExecutor {
         step.parameters.objectType === 'none'
           ? []
           : this.#entities.findOwnerSpawned({
-              ownerId: runtimeTargetEntityId(owner)!,
+              ownerId: runtimeTargetEntityId(owner),
               ...(sourceSkillCastId === undefined ? {} : { sourceSkillCastId }),
             });
       if (step.parameters.tagFilters?.length) {

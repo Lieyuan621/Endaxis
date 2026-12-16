@@ -4,23 +4,18 @@ import type { PassiveUiWidgetState } from './state';
 defineProps<PassiveUiWidgetState>();
 </script>
 <template>
-  <span class="passive-ui-skin">
-    <img class="laevatain-bg" :src="publicAssetUrl('/next/passive-ui/laevatain-bg.webp')" alt="" />
-    <span v-if="value >= maximum" class="laevatain-max" />
-    <template v-else>
-      <span
-        v-for="index in Math.min(value, 4)"
-        :key="index"
-        class="laevatain-leaf"
-        :class="`laevatain-leaf--${index}`"
-      />
-    </template>
-  </span>
+  <img class="laevatain-bg" :src="publicAssetUrl('/next/passive-ui/laevatain-bg.webp')" alt="" />
+  <span v-if="value >= maximum" class="laevatain-max" />
+  <template v-else>
+    <span
+      v-for="index in Math.min(value, 4)"
+      :key="index"
+      class="laevatain-leaf"
+      :class="`laevatain-leaf--${index}`"
+    />
+  </template>
 </template>
 <style scoped>
-.passive-ui-skin {
-  display: contents;
-}
 img {
   position: absolute;
   display: block;

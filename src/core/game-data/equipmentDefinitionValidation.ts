@@ -1,9 +1,13 @@
-import { validateActionGraphOwner } from '../action-graph/actionGraphValidation';
-import type {
-  ActionGraphDefinition,
-  ActionGraphResourceDefinition,
-} from '../../../packages/game-data-contract/src/actionGraph';
-import { validateBuffDefinition } from './validation/buffApplication';
+import {
+  push,
+  asRecord,
+  type ValidationIssue,
+  RecordFields,
+  requireString,
+  requireFiniteNumber,
+  requirePositiveInteger,
+} from '../validationFields';
+import { validateOwnedBuffs } from './validation/buffDefinition';
 /**
  * 武器、装备与套装定义的严格结构校验。
  *
@@ -24,22 +28,13 @@ import {
   GEAR_SLOT_TYPES,
   WEAPON_RARITIES,
 } from './equipmentDefinition';
+import { validateCombatCondition } from './validation/combatConditions';
+import { validateLevelValues, levelBlackboard } from './validation/definitionValues';
+import { ActionGraphEntries, validateOwnedGraphs } from './validation/actionGraphEntries';
 import {
-  validateCombatConditionDefinition,
-  validateLevelValuesDefinition,
-  type SkillDefinitionValidationIssue,
-} from './validateSkillDefinition';
-import {
-  type ActionGraphContextEntry,
   validateActionGraphActions,
-  validateActionGraphContexts,
-  validateActionGraphReference,
-  validateActionGraphReferenceDefinition,
-  validateScheduledSequence,
   validateCombatEventTriggerDefinition,
 } from './validation/actionPrograms';
-
-export type EquipmentDefinitionValidationIssue = SkillDefinitionValidationIssue;
 
 const weaponRarities = new Set<unknown>(WEAPON_RARITIES);
 const weaponTypes = new Set<unknown>(OPERATOR_WEAPON_TYPES);
@@ -52,70 +47,12 @@ const damageScaleTargets = new Set<unknown>(EQUIPMENT_DAMAGE_SCALE_TARGETS);
 const equipmentAbilityEvents = new Set<unknown>(EQUIPMENT_ABILITY_EVENTS);
 const equipmentTraitDisplayComposites = new Set<unknown>(EQUIPMENT_TRAIT_DISPLAY_COMPOSITES);
 
-function push(issues: EquipmentDefinitionValidationIssue[], path: string, message: string): void {
-  issues.push({ path, message });
-}
-
-function asRecord(
-  value: unknown,
-  path: string,
-  issues: EquipmentDefinitionValidationIssue[],
-): Record<string, unknown> | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    push(issues, path, 'expected an object');
-    return null;
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-  issues: EquipmentDefinitionValidationIssue[],
-): string | null {
-  const value = record[key];
-  if (typeof value !== 'string' || value.length === 0) {
-    push(issues, `${path}.${key}`, 'expected a non-empty string');
-    return null;
-  }
-  return value;
-}
-
-function requireFiniteNumber(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-  issues: EquipmentDefinitionValidationIssue[],
-): number | null {
-  const value = record[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    push(issues, `${path}.${key}`, 'expected a finite number');
-    return null;
-  }
-  return value;
-}
-
-function requirePositiveInteger(
-  record: Record<string, unknown>,
-  key: string,
-  path: string,
-  issues: EquipmentDefinitionValidationIssue[],
-): number | null {
-  const value = record[key];
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
-    push(issues, `${path}.${key}`, 'expected a positive integer');
-    return null;
-  }
-  return value;
-}
-
 function requireEnum(
   record: Record<string, unknown>,
   key: string,
   allowed: ReadonlySet<unknown>,
   path: string,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
 ): void {
   if (!allowed.has(record[key])) push(issues, `${path}.${key}`, 'unexpected value');
 }
@@ -124,7 +61,7 @@ function validateEnumList(
   value: unknown,
   allowed: ReadonlySet<unknown>,
   path: string,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
 ): void {
   const values = Array.isArray(value) ? value : [value];
   if (values.length === 0) {
@@ -141,13 +78,13 @@ function validateModifier(
   value: unknown,
   path: string,
   levelCount: number,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
   allowSingleValue = false,
 ): void {
   const record = asRecord(value, path, issues);
   if (record === null) return;
   const kind = requireString(record, 'kind', path, issues);
-  issues.push(...validateLevelValuesDefinition(record.value, `${path}.value`));
+  validateLevelValues(record.value, `${path}.value`, issues);
   if (
     Array.isArray(record.value) &&
     record.value.length !== levelCount &&
@@ -201,7 +138,7 @@ function validateTraitDisplay(
   value: unknown,
   path: string,
   levelCount: number,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
 ): void {
   const record = asRecord(value, path, issues);
   if (record === null) return;
@@ -213,7 +150,7 @@ function validateTraitDisplay(
   }
   if (kind === 'composite') {
     requireEnum(record, 'composite', equipmentTraitDisplayComposites, path, issues);
-    issues.push(...validateLevelValuesDefinition(record.value, `${path}.value`));
+    validateLevelValues(record.value, `${path}.value`, issues);
     if (
       Array.isArray(record.value) &&
       record.value.length !== 1 &&
@@ -230,115 +167,61 @@ function validateContribution(
   record: Record<string, unknown>,
   path: string,
   levelCount: number,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
 ): void {
   if (Object.hasOwn(record, 'initializationBlackboard')) {
     push(issues, `${path}.initializationBlackboard`, 'use the shared contribution blackboard');
   }
   validateContributionModifiers(record, path, levelCount, issues);
-  const validateProgram = validateActionGraphReferenceDefinition;
+  const entries = new ActionGraphEntries();
+  const fields = new RecordFields(record, path, issues);
+  fields.optional('enableSequence', entries.action);
+  fields.optional('initializationSequence', entries.action);
 
-  if (record.enableSequence !== undefined) {
-    issues.push(...validateProgram(record.enableSequence, `${path}.enableSequence`));
-  }
-  if (record.initializationSequence !== undefined) {
-    issues.push(
-      ...validateProgram(record.initializationSequence, `${path}.initializationSequence`),
-    );
-  }
+  fields.optional('blackboard', levelBlackboard(levelCount, 'any'));
 
-  // 贡献自己的图：扁平校验节点动作，再沿实际入口检查实体上下文。
-  if (record.actionGraph !== undefined) {
-    issues.push(...validateActionGraphActions(record.actionGraph, `${path}.actionGraph`));
-    const entries: ActionGraphContextEntry[] = [];
-    if (record.enableSequence !== undefined)
-      entries.push({
-        reference: record.enableSequence,
-        path: `${path}.enableSequence`,
-        currentTargetAvailable: false,
-      });
-    if (record.initializationSequence !== undefined)
-      entries.push({
-        reference: record.initializationSequence,
-        path: `${path}.initializationSequence`,
-        currentTargetAvailable: false,
-      });
-    if (Array.isArray(record.eventHandlers))
-      record.eventHandlers.forEach((handler, index) => {
-        const handlerRecord = asRecord(handler, `${path}.eventHandlers[${index}]`, []);
-        if (handlerRecord === null) return;
-        entries.push({
-          reference: handlerRecord.sequence,
-          path: `${path}.eventHandlers[${index}].sequence`,
-          currentTargetAvailable: false,
-        });
-      });
-    validateActionGraphContexts(record.actionGraph, `${path}.actionGraph`, entries, issues);
-  }
-
-  if (record.blackboard !== undefined) {
-    const blackboard = asRecord(record.blackboard, `${path}.blackboard`, issues);
-    if (blackboard !== null) {
-      for (const [blackboardKey, value] of Object.entries(blackboard)) {
-        issues.push(...validateLevelValuesDefinition(value, `${path}.blackboard.${blackboardKey}`));
-        if (Array.isArray(value) && value.length !== levelCount) {
-          push(
-            issues,
-            `${path}.blackboard.${blackboardKey}`,
-            `expected ${levelCount} level values`,
-          );
-        }
-      }
-    }
-  }
-
-  if (record.eventHandlers === undefined) return;
-  if (!Array.isArray(record.eventHandlers)) {
-    push(issues, `${path}.eventHandlers`, 'expected an array');
-    return;
-  }
   const keys = new Set<string>();
-  record.eventHandlers.forEach((handler, index) => {
-    const handlerPath = `${path}.eventHandlers[${index}]`;
-    const handlerRecord = asRecord(handler, handlerPath, issues);
-    if (handlerRecord === null) return;
-    const key = requireString(handlerRecord, 'key', handlerPath, issues);
-    if (key !== null) {
-      if (keys.has(key)) push(issues, `${handlerPath}.key`, `duplicate event handler key '${key}'`);
-      keys.add(key);
-    }
-    const hasEvent = handlerRecord.event !== undefined;
-    const hasAbilityEvent = handlerRecord.abilityEvent !== undefined;
-    if (hasEvent === hasAbilityEvent) {
-      push(issues, handlerPath, 'expected exactly one of event or abilityEvent');
-    } else if (hasEvent) {
-      issues.push(
-        ...validateCombatEventTriggerDefinition(handlerRecord.event, `${handlerPath}.event`),
-      );
-    } else {
-      requireEnum(handlerRecord, 'abilityEvent', equipmentAbilityEvents, handlerPath, issues);
-    }
-    if (handlerRecord.condition !== undefined) {
-      issues.push(
-        ...validateCombatConditionDefinition(handlerRecord.condition, `${handlerPath}.condition`),
-      );
-    }
-    if (handlerRecord.blackboard !== undefined) {
-      push(
-        issues,
-        `${handlerPath}.blackboard`,
-        'blackboard belongs to the equipment contribution, not its event handler',
-      );
-    }
-    issues.push(...validateProgram(handlerRecord.sequence, `${handlerPath}.sequence`));
-  });
+  if (record.eventHandlers !== undefined)
+    fields.each('eventHandlers', (handler, handlerPath) => {
+      const handlerRecord = asRecord(handler, handlerPath, issues);
+      if (handlerRecord === null) return;
+      const key = requireString(handlerRecord, 'key', handlerPath, issues);
+      if (key !== null) {
+        if (keys.has(key))
+          push(issues, `${handlerPath}.key`, `duplicate event handler key '${key}'`);
+        keys.add(key);
+      }
+      const hasEvent = handlerRecord.event !== undefined;
+      const hasAbilityEvent = handlerRecord.abilityEvent !== undefined;
+      if (hasEvent === hasAbilityEvent) {
+        push(issues, handlerPath, 'expected exactly one of event or abilityEvent');
+      } else if (hasEvent) {
+        issues.push(
+          ...validateCombatEventTriggerDefinition(handlerRecord.event, `${handlerPath}.event`),
+        );
+      } else {
+        requireEnum(handlerRecord, 'abilityEvent', equipmentAbilityEvents, handlerPath, issues);
+      }
+      if (handlerRecord.condition !== undefined)
+        validateCombatCondition(handlerRecord.condition, `${handlerPath}.condition`, issues);
+      if (handlerRecord.blackboard !== undefined) {
+        push(
+          issues,
+          `${handlerPath}.blackboard`,
+          'blackboard belongs to the equipment contribution, not its event handler',
+        );
+      }
+      entries.action(handlerRecord.sequence, `${handlerPath}.sequence`, issues);
+    });
+  if (record.actionGraph !== undefined)
+    issues.push(...validateActionGraphActions(record.actionGraph, `${path}.actionGraph`, entries));
 }
 
 function validateContributionModifiers(
   record: Record<string, unknown>,
   path: string,
   levelCount: number,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
 ): void {
   if (record.modifiers !== undefined) {
     if (!Array.isArray(record.modifiers)) {
@@ -354,7 +237,7 @@ function validateContributionModifiers(
 function validateTraits(
   value: unknown,
   path: string,
-  issues: EquipmentDefinitionValidationIssue[],
+  issues: ValidationIssue[],
   requireDisplay: boolean,
 ): void {
   if (!Array.isArray(value)) {
@@ -408,11 +291,8 @@ function validateTraits(
 }
 
 /** 校验一把武器的只读定义。 */
-export function validateWeaponDefinition(
-  value: unknown,
-  path = '$',
-): EquipmentDefinitionValidationIssue[] {
-  const issues: EquipmentDefinitionValidationIssue[] = [];
+export function validateWeaponDefinition(value: unknown, path = '$'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
   const record = asRecord(value, path, issues);
   if (record === null) return issues;
   requireString(record, 'slug', path, issues);
@@ -438,11 +318,8 @@ export function validateWeaponDefinition(
 }
 
 /** 校验一件装备的只读定义。 */
-export function validateGearDefinition(
-  value: unknown,
-  path = '$',
-): EquipmentDefinitionValidationIssue[] {
-  const issues: EquipmentDefinitionValidationIssue[] = [];
+export function validateGearDefinition(value: unknown, path = '$'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
   const record = asRecord(value, path, issues);
   if (record === null) return issues;
   if (Object.hasOwn(record, 'actionGraph')) {
@@ -469,11 +346,8 @@ export function validateGearDefinition(
 }
 
 /** 校验一个固定三件触发的套装定义。 */
-export function validateGearSetDefinition(
-  value: unknown,
-  path = '$',
-): EquipmentDefinitionValidationIssue[] {
-  const issues: EquipmentDefinitionValidationIssue[] = [];
+export function validateGearSetDefinition(value: unknown, path = '$'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
   const record = asRecord(value, path, issues);
   if (record === null) return issues;
   requireString(record, 'slug', path, issues);
@@ -484,41 +358,4 @@ export function validateGearSetDefinition(
   validateOwnedBuffs(record, path, issues);
   validateOwnedGraphs(record, path, issues);
   return issues;
-}
-
-function validateOwnedGraphs(
-  record: Record<string, unknown>,
-  path: string,
-  issues: EquipmentDefinitionValidationIssue[],
-): void {
-  try {
-    validateActionGraphOwner(
-      record as { actionGraph?: ActionGraphDefinition | ActionGraphResourceDefinition },
-      path,
-    );
-  } catch (error) {
-    push(issues, path, error instanceof Error ? error.message : 'invalid action graph');
-  }
-}
-
-function validateOwnedBuffs(
-  record: Record<string, unknown>,
-  path: string,
-  issues: EquipmentDefinitionValidationIssue[],
-): void {
-  if (record.buffDefinitions === undefined) return;
-  const definitions = asRecord(record.buffDefinitions, `${path}.buffDefinitions`, issues);
-  if (definitions === null) return;
-  for (const [id, value] of Object.entries(definitions)) {
-    const buffPath = `${path}.buffDefinitions.${id}`;
-    const definition = asRecord(value, buffPath, issues);
-    if (definition === null) continue;
-    validateBuffDefinition(definition, id, buffPath, issues, {
-      action: validateActionGraphReference,
-      scheduled: validateScheduledSequence,
-      graph: (value, path, out) => out.push(...validateActionGraphActions(value, path)),
-      contexts: (value, path, entries, out) =>
-        validateActionGraphContexts(value, path, entries, out),
-    });
-  }
 }

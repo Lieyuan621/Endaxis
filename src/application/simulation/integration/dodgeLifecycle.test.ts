@@ -9,8 +9,8 @@ import type { ScenarioDocument } from '../../../core/project/schema';
 import { prepareStandardPlayerDamageScenarioRuntime } from '../runStandardPlayerDamageScenarioSimulation';
 import { createStandardPlayerDamageCombatSession } from '../standardPlayerDamageCombatSession';
 import { CombatRuntimeAssembly } from '../../../core/combat/runtime/combatRuntimeAssembly';
-import { swapTimelineTracks } from '../../../ui/timeline/interaction/timelineDocumentCommands';
-import { compileScenarioDodgeInputs } from '../../../core/compiler/compileScenarioRuntimeAssembly';
+import { swapTimelineTracks } from '../../editor/trackCommands';
+import { compileScenarioMarkerInputs } from '../../../core/compiler/compileScenarioInputs';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { projectDodgeMarkerEffects } from '../../../core/projection/dodgeMarkerEffects';
 import { projectDodgeMarkerDiagnostics } from '../../../core/projection/dodgeMarkerDiagnostics';
@@ -51,7 +51,7 @@ function prepare(value = scenario(), live = false) {
       appliesPhysicalInflictionDamageMultiplier: false,
     }),
     options: {
-      ...(live ? { liveInputInitialFrame: 0 } : {}),
+      ...(live ? { liveInputStart: { frame: 0 } } : {}),
       index: {
         actionPrograms: new ActionGraphDefinitionRepository(),
         getCommonDefinitionSources: () => [
@@ -391,7 +391,7 @@ describe('闪避输入、恢复与连续组集成', () => {
       receiptHistory: parent.receipt.history.snapshot(),
       graph: structuredClone(parent.stateGraph),
       resources: prepared.compiled.resources,
-      enemy: prepared.compiled.enemy,
+      enemyPrograms: prepared.compiled.enemyPrograms,
       operators: prepared.compiled.operators,
       dashTiming: prepared.compiled.dashTiming,
       skillAvailabilityTags: prepared.compiled.skillAvailabilityTags,
@@ -502,7 +502,7 @@ describe('闪避输入、恢复与连续组集成', () => {
     value.markers = [...value.markers.filter(marker => marker.kind !== 'dodge'), marker('swap', 1)];
     value.tracks[1] = { ...structuredClone(value.tracks[0]!), id: 'other' };
     const swapped = swapTimelineTracks(value, 0, 1);
-    expect(compileScenarioDodgeInputs(swapped)[0]!.operatorId).toBe('op');
+    expect(compileScenarioMarkerInputs(swapped).dodges[0]!.operatorId).toBe('op');
   });
 
   it('Dash 后一帧提交普通攻击应记录输入窗口未开放', () => {
@@ -539,7 +539,7 @@ describe('闪避输入、恢复与连续组集成', () => {
       receiptHistory: parent.receipt.history.snapshot(),
       graph: structuredClone(parent.stateGraph),
       resources: p.compiled.resources,
-      enemy: p.compiled.enemy,
+      enemyPrograms: p.compiled.enemyPrograms,
       operators: p.compiled.operators,
       dashTiming: p.compiled.dashTiming,
       skillAvailabilityTags: p.compiled.skillAvailabilityTags,

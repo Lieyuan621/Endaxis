@@ -147,9 +147,6 @@ describe('heal modifiers', () => {
                   testCombatOperations(
                     {
                       vitals: new CombatVitalsConditionExecutor({
-                        resolveTarget: () => {
-                          throw new Error('expected explicit target');
-                        },
                         queryTargets: (_query, context) =>
                           context.actionInputTargets?.[0] ? [context.actionInputTargets?.[0]] : [],
                         resolveVitals: target => {

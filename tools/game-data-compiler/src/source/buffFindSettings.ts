@@ -1,11 +1,14 @@
 import {
   requireArray,
+  requireBoolean,
+  requireNonEmptyString,
+  type SourceRecord,
   requireExactFields,
   requireNativeEnum,
   requireRecord,
   readOptionalReferenceKey,
 } from './primitives.ts';
-import { parseTagQuerySource, type TagQuerySource } from './tagQuery.ts';
+import { parseTagQuerySource, type TagQuerySource, type TagQueryType } from './tagQuery.ts';
 
 // 原生 BuffFindSettings.CheckType，不是所有名为 checkType 的字段。
 const CHECK_TYPES = new Map([
@@ -44,5 +47,74 @@ export function parseBuffFindSettingsSource(value: unknown, path: string): BuffF
       readOptionalReferenceKey(item, `${path}.buffIdList[${index}]`),
     ),
     tagQuery: parseTagQuerySource(settings.tagQuery, `${path}.tagQuery`),
+  };
+}
+
+export interface BuffStackParameters {
+  readonly buffIds: readonly string[];
+  readonly tagQueryType: TagQueryType;
+  readonly buffTagIds: readonly number[];
+  readonly countType: string;
+  readonly limitSkillCastId: boolean;
+}
+
+export function parseBuffFindSettings(
+  value: unknown,
+  path: string,
+): {
+  readonly checkType: string;
+  readonly buffIds: readonly string[];
+  readonly tagQueryType: TagQueryType;
+  readonly buffTagIds: readonly number[];
+} {
+  const settings = parseBuffFindSettingsSource(value, path);
+  return {
+    checkType: settings.checkType,
+    buffIds: settings.buffIds.filter(Boolean),
+    tagQueryType: settings.tagQuery.queryType,
+    buffTagIds: settings.tagQuery.tagIds,
+  };
+}
+
+/** 层数比较和黑板写入共享查询字段。仅 Advanced 支持按本次技能施放筛选。 */
+export function readBuffStackQuery(
+  record: SourceRecord,
+  path: string,
+  sourceType:
+    | 'CheckBuffStackNum'
+    | 'CheckBuffStackNumByTag'
+    | 'CheckBuffStackNumAdvanced'
+    | 'SaveBuffStackNum'
+    | 'SaveBuffStackNumByTag'
+    | 'SaveBuffStackNumAdvanced',
+): BuffStackParameters & { readonly checkType: string } {
+  if (sourceType === 'CheckBuffStackNum' || sourceType === 'SaveBuffStackNum') {
+    const buff = requireRecord(record.buffId, `${path}.buffId`);
+    if (sourceType === 'SaveBuffStackNum')
+      requireExactFields(buff, new Set(['buffId']), `${path}.buffId`);
+    return {
+      checkType: 'Id',
+      buffIds: [requireNonEmptyString(buff.buffId, `${path}.buffId.buffId`)],
+      tagQueryType: 'hasAny',
+      buffTagIds: [],
+      countType: 'BuffCount',
+      limitSkillCastId: false,
+    };
+  }
+  if (sourceType === 'CheckBuffStackNumByTag' || sourceType === 'SaveBuffStackNumByTag') {
+    const query = parseTagQuerySource(record.tagQuery, `${path}.tagQuery`);
+    return {
+      checkType: 'Tag',
+      buffIds: [],
+      tagQueryType: query.queryType,
+      buffTagIds: query.tagIds,
+      countType: readBuffStackNumType(record.buffStackNumType, `${path}.buffStackNumType`),
+      limitSkillCastId: false,
+    };
+  }
+  return {
+    ...parseBuffFindSettings(record.buffSettings, `${path}.buffSettings`),
+    countType: readBuffStackNumType(record.buffStackNumType, `${path}.buffStackNumType`),
+    limitSkillCastId: requireBoolean(record.limitSkillCastId, `${path}.limitSkillCastId`),
   };
 }

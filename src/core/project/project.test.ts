@@ -1,3 +1,4 @@
+import { BUFF_STACKING_TYPES } from '../../../packages/game-data-contract/src/buffs';
 import { createTestTrack } from './fixtures/track';
 import { operatorOwner } from './scenarioMarkers';
 import { firstScenarioEnemy, levelEnemies } from './level';
@@ -207,6 +208,18 @@ it('preserves infinite curve tangents through text and parsed JSON without mutat
 });
 
 describe('current project document', () => {
+  it('accepts a preset mode only as a string, even when the array coerces to a valid name', () => {
+    const project = createEmptyProject({ createdWith: 'test' });
+    const preset = { mode: 'custom' as const, customByTrackId: {} };
+    project.scenarios[0]!.editor.initialUltimateEnergyPreset = preset;
+    expect(validateProjectDocument(project).ok).toBe(true);
+    Object.assign(preset, { mode: ['custom'] });
+    expect(validateProjectDocument(project)).toMatchObject({
+      ok: false,
+      issues: [{ path: '$.scenarios[0].editor.initialUltimateEnergyPreset.mode' }],
+    });
+  });
+
   it('preserves creation time when saving and rejects invalid dates', () => {
     const project = createEmptyProject({
       createdWith: 'test',
@@ -402,13 +415,27 @@ describe('current project document', () => {
             message: 'expected exactly four weights',
           },
           {
-            path: '$.scenarios[0].globalConfig.customBuff',
-            message: "$.scenarios[0].globalConfig.customBuff.stackingType: unknown value 'invalid'",
+            path: '$.scenarios[0].globalConfig.customBuff.stackingType',
+            message: `expected one of ${BUFF_STACKING_TYPES.join(', ')}`,
           },
         ]),
       );
     }
   });
+
+  it.each(['enemy', 'enemy:a', 'enemy:', 'ability-entity:1', 'god-entity'])(
+    '轨道 ID 不能占用其他战斗实体的身份 %s',
+    id => {
+      const project = createEmptyProject({ createdWith: 'test' });
+      project.scenarios[0]!.tracks[0] = { ...createTrack(), id };
+      const result = validateProjectDocument(project);
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.issues).toContainEqual(
+          expect.objectContaining({ path: expect.stringContaining('tracks[0].id') }),
+        );
+    },
+  );
 
   it('rejects duplicate track ids across tracks', () => {
     const project = createEmptyProject({

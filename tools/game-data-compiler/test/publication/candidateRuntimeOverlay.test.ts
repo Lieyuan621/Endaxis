@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type ViteDevServer } from 'vite';
+import { auditCandidateEquipment } from '../../scripts/auditCandidateEquipment.ts';
 import { createCandidateRuntimeOverlayPlugin } from '../../src/compiler/publication/candidateRuntimeOverlay.ts';
 
 let root: string;
@@ -111,6 +112,22 @@ async function withServer(
     await server.close();
   }
 }
+
+it('装备门禁遇到缺失的候选目录应明确报错，不能让正式产物替代候选参与审计', async () => {
+  const incomplete = path.join(root, 'incomplete');
+  for (const file of [
+    'src/data/buffs/generated/commonBuffDefinitions.generated.ts',
+    'src/data/equipment/generated-weapons/index.generated.ts',
+    'src/data/equipment/generated/index.generated.ts',
+  ]) {
+    const entry = path.join(incomplete, file);
+    fs.mkdirSync(path.dirname(entry), { recursive: true });
+    fs.writeFileSync(entry, '');
+  }
+  await expect(
+    auditCandidateEquipment({ candidateRoot: incomplete, endFrame: 300 }),
+  ).rejects.toThrow(/generated-gear-sets[/\\]index\.generated\.ts/);
+});
 
 describe.each(['formal', 'formal-link'])('候选运行视图的实际模块加载：%s', directory => {
   beforeAll(() => {

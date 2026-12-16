@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEmptyProject } from '../core/project/createProject';
-import { deriveProjectGearTemplate } from '../core/project/projectDefinitionLibrary';
+import { writeProjectTemplate } from '../core/project/projectDefinitionLibrary';
 import { withProjectOperatorTemplate } from '../test/projectOperatorTemplateFixture';
 import { openProject } from '../application/openProject';
 import { createDefaultOperatorInstance } from '../application/editor/loadoutBuildFactory';
@@ -149,12 +149,16 @@ describe('project game data repository', () => {
   });
 
   it('loads the built-in set referenced by a materialized project gear', async () => {
-    const project = deriveProjectGearTemplate(createEmptyProject({ createdWith: 'test' }), {
-      id: 'project:gear:1',
-      name: '自定义手套',
-      baseTemplateId: generatedGear.slug,
-      definition: generatedGear,
-    });
+    const project = writeProjectTemplate(
+      createEmptyProject({ createdWith: 'test' }),
+      { kind: 'gear', definition: generatedGear },
+      {
+        mode: 'derive',
+        id: 'project:gear:1',
+        name: '自定义手套',
+        baseTemplateId: generatedGear.slug,
+      },
+    );
     project.scenarios[0]!.tracks[0] = {
       id: 'track:1',
       operator: createDefaultOperatorInstance(perlica),

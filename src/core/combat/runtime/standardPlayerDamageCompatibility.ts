@@ -11,7 +11,8 @@ import type {
 } from '../../compiler/combatProgram';
 import { supportsLifeDrainCalculation } from '../damage/playerDamageOperationExecutor';
 import type { ScheduledSkillInput } from '../state/environmentState';
-import type { CombatOperatorProgram } from './combatRuntimeAssembly';
+import { skillStateKey } from '../skills/combatSkillPrograms';
+import { indexOperatorSkills, type CombatOperatorProgram } from './combatRuntimeProgram';
 
 export const STANDARD_PLAYER_DAMAGE_COMPATIBILITY_CODES = [
   'unsupported-step',
@@ -323,19 +324,15 @@ export function inspectStandardPlayerDamageCompatibility(
   input.operators.forEach((operator, operatorIndex) => {
     const path = `operators[${operatorIndex}]('${operator.operatorId}')`;
     const skills = inspectOperatorPrograms(input, operator, issues, 'skill');
-    const definitions = new Map<string, CompiledSkillProgram>();
-    for (const program of operator.definitionSkillPrograms ?? [])
-      definitions.set(program.skillId, program);
-    for (const program of operator.skills) definitions.set(program.skillId, program);
-    const casts = new Map<string, CompiledSkillProgram>();
-    for (const binding of operator.skillCasts ?? []) casts.set(binding.castId, binding.program);
+    const programs = indexOperatorSkills(operator);
     const earliest = new Map<CompiledSkillProgram, number>();
     for (const scheduled of input.inputs ?? []) {
       if (scheduled.operatorId !== operator.operatorId || scheduled.frame > input.endFrame)
         continue;
-      const program =
-        (scheduled.castId === undefined ? undefined : casts.get(scheduled.castId)) ??
-        definitions.get(scheduled.skillId);
+      const { skillId, castId } = scheduled;
+      const program = (
+        programs.get(skillStateKey(skillId, castId)) ?? programs.get(skillStateKey(skillId))
+      )?.program;
       if (program && scheduled.frame < (earliest.get(program) ?? Infinity))
         earliest.set(program, scheduled.frame);
     }

@@ -48,12 +48,10 @@ test('preset operators use native directory IDs within rarity groups in both loc
           .map(operator => operator.slug),
       );
       expect(
-        mounted.state.operatorGroups.value.map(
-          (group: { rarity: number; list: { value: string }[] }) => ({
-            rarity: group.rarity,
-            ids: group.list.map(operator => operator.value),
-          }),
-        ),
+        mounted.state.operatorGroups.value.map(([rarity, list]: [number, { value: string }[]]) => ({
+          rarity,
+          ids: list.map(operator => operator.value),
+        })),
       ).toEqual([
         { rarity: 6, ids: [endministrator.slug, ember.slug, gilberta.slug] },
         { rarity: 5, ids: [perlica.slug] },
@@ -84,7 +82,11 @@ test('project operators follow built-ins within a rarity group without using the
   });
   stop = mounted.stop;
   expect(
-    mounted.state.operatorGroups.value[0].list.map((operator: { value: string }) => operator.value),
+    mounted.state.operators.value.find((entry: { value: string }) => entry.value === custom.slug)
+      ?.label,
+  ).toBe(custom.displayName);
+  expect(
+    mounted.state.operatorGroups.value[0][1].map((operator: { value: string }) => operator.value),
   ).toEqual([endministrator.slug, ember.slug, custom.slug]);
 });
 
@@ -98,7 +100,7 @@ test('zero-count current and selected operators keep directory order after delet
   mounted.state.selectOperator(perlica.slug);
   await mounted.update({ presets: [] });
   expect(mounted.state.selectedOperator.value).toMatchObject({ value: perlica.slug, count: 0 });
-  expect(
-    mounted.state.operatorGroups.value.map((group: { rarity: number }) => group.rarity),
-  ).toEqual([perlica.rarity]);
+  expect(mounted.state.operatorGroups.value.map(([rarity]: [number, unknown[]]) => rarity)).toEqual(
+    [perlica.rarity],
+  );
 });

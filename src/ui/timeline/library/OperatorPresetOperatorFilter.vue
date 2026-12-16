@@ -7,7 +7,7 @@ import { DEFAULT_GAME_ICON_PATH, getOperatorAvatarPath } from '@/ui/gameAssetPat
 import { getOperatorGameName } from '@/ui/gameText';
 import type { OperatorBuildPreset } from '@/application/editor/operatorBuildPreset';
 import type { GameDataRepository, GameDataBrowser } from '@/core/game-data/gameDataRepository';
-import { groupOperatorsByRarity, orderByOperatorDirectory } from '../../appearance/operatorGroups';
+import { rankedGroups, orderByOperatorDirectory } from '../../appearance/loadout';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
 const props = defineProps<{
@@ -28,7 +28,7 @@ usePopoverInteractionBoundary(
   () => {
     open.value = false;
   },
-  closeAndFocusTrigger,
+  { closeOnEscape: closeAndFocusTrigger },
 );
 const operators = computed(() => {
   const options = new Map<
@@ -45,7 +45,7 @@ const operators = computed(() => {
     const assetSlug = definition?.assetSlug ?? slug;
     options.set(slug, {
       value: slug,
-      label: getOperatorGameName(slug, locale.value),
+      label: definition?.displayName ?? getOperatorGameName(assetSlug, locale.value),
       avatar: /^[A-Za-z0-9_-]+$/.test(assetSlug)
         ? getOperatorAvatarPath(assetSlug)
         : DEFAULT_GAME_ICON_PATH,
@@ -63,7 +63,9 @@ const operators = computed(() => {
     props.gameData.getOperators?.() ?? [],
   );
 });
-const operatorGroups = computed(() => groupOperatorsByRarity(operators.value));
+const operatorGroups = computed(() =>
+  rankedGroups(operators.value, operator => operator.rarity ?? 0),
+);
 const selectedOperator = computed(() =>
   operators.value.find(option => option.value === model.value),
 );
@@ -151,16 +153,16 @@ watch(
       </EaButton>
       <div class="preset-operator-filter__operator-groups">
         <section
-          v-for="group in operatorGroups"
-          :key="group.rarity"
+          v-for="[rarity, list] in operatorGroups"
+          :key="rarity"
           class="preset-operator-filter__operator-group"
         >
           <h3 class="preset-operator-filter__group-title">
-            {{ group.rarity ? group.rarity + ' ★' : t('operatorPresets.unknownRarity') }}
+            {{ rarity ? rarity + ' ★' : t('operatorPresets.unknownRarity') }}
           </h3>
           <div class="preset-operator-filter__operator-grid">
             <EaButton
-              v-for="option in group.list"
+              v-for="option in list"
               :key="option.value"
               variant="ghost"
               class="preset-operator-filter__operator-option"

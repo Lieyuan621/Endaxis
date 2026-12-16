@@ -13,7 +13,7 @@ import type { ResolvedSkillBuffDefinition } from '../../compiler/combatProgram';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import type { BuffDefinitionOperationTarget } from '../buffs/buffDefinitionOperationTarget';
 import type { BuffApplicationHandle } from '../buffs/buffOperationExecutor';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type { CombatSkillCastInfo } from '../state/foundationState';
 import type { GameplayTagPredefine } from '../tags/gameplayTagPredefine';
 import type { KnockDownComponentEvent, OrdinaryKnockDownRuntime } from './ordinaryKnockDownRuntime';
@@ -45,7 +45,7 @@ export interface KnockDownTargetBinding {
 }
 
 export interface KnockDownOperationDependencies {
-  readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>;
+  readonly queryTargets: QueryCombatTargets;
   readonly resolveTarget: (target: RuntimeTargetRef) => KnockDownTargetBinding | undefined;
   readonly exitOwnerControl?: (ownerId: string) => void;
   readonly predefine: GameplayTagPredefine;
@@ -104,7 +104,7 @@ export class KnockDownOperationExecutor {
         if (
           !step.parameters.force &&
           binding.isTargetAlive() &&
-          binding.target.getCountByIds([NO_GUARD]) <= 0
+          binding.target.container.getCountById(NO_GUARD) <= 0
         ) {
           this.#applyBuff(binding.target, NO_GUARD, payload, context);
           d.onNoGuard(payload);

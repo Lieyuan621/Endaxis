@@ -13,14 +13,13 @@ const props = defineProps<{
   iconSize: number;
   top: number;
   framePx: (frame: number) => number;
-  burstLabel: string;
 }>();
 const emit = defineEmits<{ 'open-damage-detail': [sequence: number] }>();
 const { t, te } = useI18n();
 function spellBurstTitle(burstType: string | undefined): string {
-  if (burstType === undefined) return props.burstLabel;
+  if (burstType === undefined) return t('timeline.effect.burst');
   const key = `timeline.skillEditing.spellBurstTypes.${burstType}`;
-  return te(key) ? t(key) : `${props.burstLabel} ${burstType}`;
+  return te(key) ? t(key) : `${t('timeline.effect.burst')} ${burstType}`;
 }
 
 const markers = computed(() =>

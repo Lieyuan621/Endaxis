@@ -2,7 +2,6 @@ import type { EnemyStageDefinition } from '../../packages/game-data-contract/src
 import { ActionGraphDefinitionRepository } from '../core/compiler/actionGraphDefinitionRepository';
 import { validateActionGraphOwner } from '../core/action-graph/actionGraphValidation';
 import { validateGlobalEffectDefinition } from '../core/game-data/validateGlobalEffectDefinition';
-import type { SkillDefinitionValidationIssue } from '../core/game-data/validation/definitionValues';
 import type {
   ActionGraphDefinition,
   ActionGraphResourceDefinition,
@@ -203,8 +202,7 @@ export function createGameDataRepository(
   const consumables = indexDefinitions(consumableList, value => value.id, 'consumable');
   const globalEffectList = Object.freeze([...(input.globalEffects ?? [])]);
   for (const effect of globalEffectList) {
-    const issues: SkillDefinitionValidationIssue[] = [];
-    validateGlobalEffectDefinition(effect, `global effect '${effect.id}'`, issues);
+    const issues = validateGlobalEffectDefinition(effect, `global effect '${effect.id}'`);
     if (issues.length)
       throw new Error(issues.map(issue => `${issue.path}: ${issue.message}`).join('; '));
   }

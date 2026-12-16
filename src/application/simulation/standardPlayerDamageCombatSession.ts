@@ -1,10 +1,10 @@
 import type { CombatStateGraph } from '../../core/combat/state/combatState';
 import {
   CombatRuntimeAssembly,
-  getCombatRuntimeProgram,
-  type CombatRuntimeProgram,
   type CombatRuntimeAssemblyOptions,
 } from '../../core/combat/runtime/combatRuntimeAssembly';
+import { getCombatRuntimeProgram } from '../../core/combat/runtime/combatRuntimeEnvironment';
+import type { CombatRuntimeProgram } from '../../core/combat/runtime/combatRuntimeProgram';
 import {
   CombatRuntimeSession,
   type CombatRuntimeCheckpoint,

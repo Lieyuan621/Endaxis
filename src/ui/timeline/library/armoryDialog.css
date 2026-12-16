@@ -1,5 +1,187 @@
 .next-armory-dialog {
   max-width: calc(100vw - 24px);
+  --armory-pad: var(--ea-keycap-bg, #1a1a1e);
+}
+html[data-theme='light'] .next-armory-dialog {
+  --armory-pad: var(--ea-workbench-panel);
+  --armory-rarity-border: var(--ea-border-strong);
+  --armory-header-bg: transparent;
+}
+.armory-dialog .portrait-frame,
+.gear-loadout-dialog .gear-icon-frame {
+  background: var(--armory-pad);
+}
+.armory-dialog .tag {
+  color: var(--ea-fg-secondary);
+  background: var(--ea-fill-soft);
+}
+
+.armory-build-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.armory-build-layout .header {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.armory-build-layout .portrait-frame {
+  width: var(--portrait-size);
+  min-width: var(--portrait-size);
+  height: var(--portrait-size);
+  border: 2px solid var(--ea-border-strong, #555);
+  overflow: hidden;
+}
+.armory-build-layout .portrait {
+  width: 100%;
+  height: 100%;
+}
+.armory-build-layout .header-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.armory-build-layout .name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.armory-build-layout .name {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ea-fg, #f0f0f0);
+}
+.armory-build-layout .stars {
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+.armory-build-layout .header-rarity-6.stars {
+  background: linear-gradient(45deg, var(--ea-gold), #ff8c00, #ff4500);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent !important;
+}
+.armory-build-layout .tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.armory-build-layout .tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  font-size: 11px;
+  border: 1px solid var(--ea-border-strong, #555);
+}
+.armory-build-layout .level-display {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+  white-space: nowrap;
+}
+.armory-build-layout .level-num {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ea-fg, #f0f0f0);
+  line-height: 1;
+}
+.armory-build-layout .level-text,
+.armory-build-layout .section-label {
+  font-size: 11px;
+  color: var(--ea-dialog-hint, #888);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.armory-build-layout .level-text {
+  letter-spacing: 2px;
+}
+.armory-build-layout .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.armory-build-layout .value {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ea-fg, #f0f0f0);
+}
+.armory-build-layout .diamonds {
+  display: flex;
+  gap: 8px;
+}
+.armory-build-layout .diamond {
+  width: 16px;
+  height: 16px;
+  transform: rotate(45deg);
+  border: 1.5px solid var(--ea-border-strong, #555);
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.armory-build-layout .diamond[aria-pressed='true'] {
+  border-color: transparent;
+  box-shadow: none;
+}
+.armory-build-layout .level-selector {
+  display: flex;
+  gap: 6px;
+}
+.armory-build-layout .level-btn {
+  flex: 1;
+  justify-content: center;
+}
+.armory-build-layout .section {
+  padding: 16px;
+  background: var(--ea-fill-soft);
+  border: 1px solid var(--ea-border-soft);
+}
+.armory-build-layout .section-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ea-dialog-hint, #888);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+}
+.armory-build-layout .rarity-6-style.portrait-frame {
+  box-shadow: 0 4px 12px rgba(255, 140, 0, 0.2);
+  border: 2px solid var(--armory-rarity-border, transparent);
+  background:
+    linear-gradient(var(--armory-pad), var(--armory-pad)) padding-box,
+    linear-gradient(135deg, var(--ea-gold), #ff8c00, #ff4500) border-box;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .armory-build-layout .diamond[aria-pressed='true']:hover:not(:disabled) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 768px) {
+  :where(.operator-build-dialog, .weapon-build-dialog) .armory-build-layout,
+  :where(.operator-build-dialog, .weapon-build-dialog) .armory-build-layout .header {
+    gap: 12px;
+  }
+  :where(.operator-build-dialog, .weapon-build-dialog) .armory-build-layout .name {
+    font-size: 18px;
+  }
+  .armory-build-layout .level-num {
+    font-size: 22px;
+  }
+  .armory-build-layout .level-selector {
+    overflow-x: auto;
+  }
+  .armory-build-layout .level-btn {
+    min-width: 42px;
+    flex: 0 0 auto;
+  }
+  :where(.operator-build-dialog, .weapon-build-dialog) .armory-build-layout .section {
+    padding: 12px;
+  }
 }
 
 .build-progression-bar {
@@ -10,11 +192,6 @@
   padding: 8px 10px;
   border: 1px solid var(--ea-border-soft);
   background: var(--ea-fill-soft);
-}
-
-.build-progression-bar .level-display {
-  margin-top: 0;
-  white-space: nowrap;
 }
 
 .build-progression-bar .level-selector {
@@ -46,10 +223,6 @@
     overflow-x: hidden;
   }
 
-  .next-armory-dialog .footer {
-    flex-wrap: wrap;
-  }
-
   .next-armory-dialog .header-info {
     min-width: 0;
   }
@@ -60,4 +233,102 @@
     padding-right: 12px;
     padding-left: 12px;
   }
+}
+
+@media (max-width: 768px) {
+  .next-armory-dialog .el-dialog__body {
+    padding: 10px 12px;
+  }
+}
+
+html[data-theme='light'] .armory-dialog .section {
+  background: var(--ea-surface-sunken);
+  border-color: var(--ea-border, #d8dbe0);
+}
+
+html[data-theme='light'] .armory-dialog .section .ea-button,
+html[data-theme='light'] .armory-dialog .section .ea-button:disabled {
+  --ea-control-bg: var(--ea-chip-fill);
+  --ea-control-border: rgba(26, 27, 30, 0.14);
+  --ea-control-fg: #3a3d44;
+  --ea-control-bg-hover: var(--ea-chip-fill-hover);
+  background: var(--ea-chip-fill);
+  border-color: rgba(26, 27, 30, 0.14);
+  color: #3a3d44;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme='light'] .armory-dialog .section .ea-button:hover:not(:disabled) {
+    --ea-control-bg: var(--ea-chip-fill-hover);
+    --ea-control-border: rgba(26, 27, 30, 0.28);
+    border-color: rgba(26, 27, 30, 0.28);
+    background: var(--ea-chip-fill-hover);
+    color: #1a1b1e;
+  }
+}
+
+html[data-theme='light'] .armory-dialog .skill-controls {
+  gap: 0;
+  border: 1px solid rgba(26, 27, 30, 0.14);
+  background: var(--ea-chip-fill);
+  overflow: hidden;
+}
+
+html[data-theme='light'] .armory-dialog .skill-controls .ea-button {
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  --ea-control-bg: transparent;
+  --ea-control-border: transparent;
+}
+
+html[data-theme='light'] .armory-dialog .skill-rank {
+  min-width: 36px;
+  padding: 0 6px;
+  background: transparent;
+  border-left: 1px solid rgba(26, 27, 30, 0.12);
+  border-right: 1px solid rgba(26, 27, 30, 0.12);
+  color: var(--ea-fg, #1a1b1e);
+  line-height: 28px;
+}
+
+html[data-theme='light'] .armory-dialog .skill-icon-frame,
+html[data-theme='light'] .armory-dialog .talent-node {
+  background: color-mix(in srgb, var(--ea-surface-sunken) 55%, var(--ea-panel-elevated));
+  border-color: rgba(26, 27, 30, 0.22);
+}
+
+/* 浅色面板将白色天赋图形转为深色，透明度只在图标上调整。 */
+html[data-theme='light'] .armory-dialog .skill-icon,
+html[data-theme='light'] .armory-dialog .talent-icon {
+  filter: brightness(0) opacity(0.72);
+}
+
+html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='false'] {
+  opacity: 0.62;
+  filter: none;
+}
+
+html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='false'] .talent-icon {
+  filter: brightness(0) opacity(0.42);
+}
+
+html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='true'] {
+  opacity: 1;
+  filter: none;
+}
+
+html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='true'] .talent-icon {
+  filter: brightness(0) opacity(0.88);
+}
+
+html[data-theme='light'] .armory-dialog .talent-node.disabled {
+  opacity: 0.32;
+}
+
+html[data-theme='light'] .gear-loadout-dialog .gear-slot-card,
+html[data-theme='light'] .gear-loadout-dialog .gear-set-bonus-panel {
+  background: var(--ea-surface-row);
+  border-color: var(--ea-border, #d8dbe0);
 }

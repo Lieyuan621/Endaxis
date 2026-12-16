@@ -250,7 +250,13 @@ describe('compileCombatBuffDefinitions', () => {
     const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
     requireAddedBuff(container.add(definition, 'operator'));
 
-    expect(container.getCountByTags(['Combat/Buff/Pulse'])).toBe(1);
+    expect(
+      container.countMatching({
+        kind: 'tag',
+        buffTags: ['Combat/Buff/Pulse'],
+        tagQueryType: 'hasAny',
+      }),
+    ).toBe(1);
   });
 
   it('parses and registers fixed and blackboard-backed attribute modifiers', () => {
@@ -450,7 +456,7 @@ describe('compileCombatBuffDefinitions', () => {
     const exact = requireAddedBuff(container.add(definition, 'operator'));
     expect(exact.blackboard.getNumber('def_decrease')).toBeCloseTo(-0.15);
 
-    container.finishByIds(['status.corrosion'], 'other');
+    container.finishMatching({ kind: 'id', buffIds: ['status.corrosion'] }, { reason: 'other' });
     const overshot = requireAddedBuff(
       container.add(definition, 'operator', {
         blackboardValues: { def_decrease_tick: -0.02 },

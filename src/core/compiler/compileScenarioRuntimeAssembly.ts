@@ -1,31 +1,22 @@
-import {
-  consumableInputs,
-  controlSwitchInputs,
-  interactionMarkers,
-  resolveScenarioMarkerTrack,
-  dodgeInputs,
-  enemyTargetInputs,
-} from '../project/scenarioMarkers';
-import { firstScenarioEnemy } from '../project/level';
-import { scenarioEnemyOrder } from '../project/enemyTargeting';
-/**
- * 将场景的时间轴、初始资源和应用层提供的运行环境组合成运行时装配参数。
- *
- * 本模块是纯编译边界：场景拥有的数据只交给对应编译器解释，敌人、实体容器和操作执行器
- * 由调用方显式注入。调用方可以把返回值直接交给 `CombatRuntimeAssembly`，但不得把这里当作
- * 缺失规则的默认值来源。
- */
+import { resolveBattleSettings, orderComboOperators } from '../project/battleSettings';
+import { enemyTargetInputs } from '../project/scenarioMarkers';
+import { compileScenarioMarkerInputs } from './compileScenarioInputs';
+import { levelEnemies } from '../project/level';
+/** 场景只编译一次，初次运行与切面恢复共享同一份程序。 */
 import type {
   CombatOperatorProgram,
-  CombatRuntimeAssemblyOptions,
-  CombatRuntimeEnvironmentOptions,
   CombatSkillCastProgram,
-} from '../combat/runtime/combatRuntimeAssembly';
-import { isOperatorControlledAt } from '../combat/skills/operatorControlTimeline';
+  CombatRuntimeScenarioOptions,
+} from '../combat/runtime/combatRuntimeProgram';
+import type { CombatRuntimeAssemblyOptions } from '../combat/runtime/combatRuntimeAssembly';
 import type {
-  ScheduledDodgeInput,
-  ScheduledExternalCombatEventInput,
-} from '../combat/state/environmentState';
+  CombatOperatorRuntimeBindings,
+  CombatRuntimeOperator,
+} from '../combat/runtime/combatRuntimeEnvironment';
+import {
+  isOperatorControlledAt,
+  resolveControlledOperator,
+} from '../combat/skills/operatorControlTimeline';
 import type { GameDataRepository } from '../game-data/gameDataRepository';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { compareCombatNumbers } from '../math/combatNumbers.ts';
@@ -39,20 +30,14 @@ import type { ScenarioDocument } from '../project/schema';
 import { resolveScenarioInitialFrame } from '../project/skillCastPlacement';
 import type { CompiledEquipmentContribution } from './compileEquipment';
 import { compileGlobalEffects } from './compileGlobalEffects';
-import { compileScenarioEnemy } from './compileScenarioEnemy';
-import { compileEnemyLifecycle } from './compileEnemyLifecycle';
+import { compileScenarioEnemyInstances } from './compileScenarioEnemyInstances';
 import { compileResolvedScenarioEquipment } from './compileScenarioEquipment';
 import {
   compileScenarioResources,
   type CompileScenarioResourcesOptions,
 } from './compileScenarioResources';
-import {
-  compileOperatorDefinitionSkills,
-  compileOperatorSkillCastPrograms,
-  compileResolvedScenarioTimeline,
-} from './compileScenarioTimeline';
-import type { ResolvedOperatorPanel } from './resolveOperatorPanel';
-import { resolveScenarioOperatorPanels } from './resolveOperatorPanel';
+import { compileOperatorSkills, compileResolvedScenarioTimeline } from './compileScenarioTimeline';
+import { resolveOperatorPanel, type ResolvedOperatorPanel } from './resolveOperatorPanel';
 import { resolveScenarioBuilds } from './resolveScenarioBuilds';
 import { resolveScenarioOperatorResourceRules } from './resolveScenarioResourceRules';
 
@@ -75,24 +60,12 @@ export type ScenarioRuntimeBuildIndex = Pick<
     >
   >;
 
-/**
- * 已编译技能之外、单个干员进入战斗所需的可变运行时依赖。
- * 只需列出确实存在额外实体运行时的干员；未提供的可选端口仍由运行时在实际使用处严格检查。
- */
-export type CombatOperatorRuntimeBindings = Pick<
-  CombatOperatorProgram,
-  'buffRuntime' | 'actionRuntime'
->;
-
-export type { CombatRuntimeEnvironmentOptions } from '../combat/runtime/combatRuntimeAssembly';
-
 /** 编译完整运行时装配参数所需的显式依赖。 */
 export interface CompileScenarioRuntimeAssemblyOptions {
   /** 逐帧会话只编译构筑与固定定义；人工输入由调用方在此起点之后提交。 */
-  readonly liveInputInitialFrame?: number;
+  readonly liveInputStart?: { frame: number; controlledOperatorId?: string | null };
   readonly index: ScenarioRuntimeBuildIndex;
   readonly resources: Omit<CompileScenarioResourcesOptions, 'operators'>;
-  readonly environment: CombatRuntimeEnvironmentOptions;
   /** 以 `OperatorInstanceDocument.id` 为键，不接受未上场干员。 */
   readonly operatorRuntimeBindings?: ReadonlyMap<string, CombatOperatorRuntimeBindings>;
   /** 只有场景实际选择机制时才要求对应 family 的数据适配器。 */
@@ -197,104 +170,30 @@ export function compileScenarioCustomSkillCastPrograms(
   const importsForLevel = index.actionPrograms.compileCommonDefinitions(
     index.getCommonDefinitionSources(),
   ).importsForLevel;
-  const panels = new Map(
-    resolveScenarioOperatorPanels(builds).map(panel => [panel.operatorId, panel]),
-  );
   return builds.flatMap(build => {
     const casts = build.track.skillCasts.filter(cast => cast.customDefinition !== undefined);
     if (casts.length === 0) return [];
-    const panel = panels.get(build.track.id);
-    if (panel === undefined) throw new Error('missing operator panel: ' + build.track.id);
-    return compileOperatorSkillCastPrograms(
-      build.track.id,
+    const panel = resolveOperatorPanel(build);
+    return compileOperatorSkills(
+      {
+        operatorId: build.track.id,
+        build: build.operatorInstance,
+        operator: build.operator,
+        commonAbilityEntityDefinitions: index.getCommonAbilityEntityDefinitions?.(),
+        buildAttributes: panel.attributes,
+        programs: index.actionPrograms,
+        importsForLevel,
+      },
       casts,
-      build.operatorInstance,
-      build.operator,
-      index.getCommonAbilityEntityDefinitions?.(),
-      panel.attributes,
-      index.actionPrograms,
-      importsForLevel,
-    );
+      'casts',
+    ).skillCasts;
   });
-}
-
-/** 把轨道引用解析为本场稳定干员实例；不为缺席轨道制造虚拟受击者。 */
-export function compileScenarioExternalEventInputs(
-  scenario: ScenarioDocument,
-): readonly ScheduledExternalCombatEventInput[] {
-  const activeOperatorIds = scenario.tracks.flatMap(track => (track === null ? [] : [track.id]));
-  return interactionMarkers(scenario)
-    .filter(marker => {
-      if (marker.kind === 'comboCooldownControl') return activeOperatorIds.length > 0;
-      return marker.kind !== 'pickup' || scenario.battle.automaticPickup === false;
-    })
-    .map((marker): ScheduledExternalCombatEventInput => {
-      const { frame, kind } = marker;
-      if (kind === 'comboCooldownControl')
-        return { frame, kind, mode: marker.mode, operatorIds: activeOperatorIds };
-      const trackIndex = resolveScenarioMarkerTrack(scenario.tracks, marker.owner);
-      const track = scenario.tracks[trackIndex];
-      if (!track)
-        throw new Error(`interaction marker '${marker.id}' references empty track ${trackIndex}`);
-      return kind === 'pickup'
-        ? { frame, kind, operatorId: track.id, group: marker.group }
-        : { frame, kind, operatorId: track.id };
-    })
-    .sort((left, right) => left.frame - right.frame);
-}
-
-/**
- * 把一个闪避标签拆成原生执行顺序中的输入事实。极限闪避先进入 Dash，成功事实随后到达；
- * 同帧时也保持这个顺序，避免成功声明观察到尚未开始的 Dash。
- */
-export function compileScenarioDodgeInputs(
-  scenario: ScenarioDocument,
-): readonly ScheduledDodgeInput[] {
-  return dodgeInputs(scenario)
-    .flatMap((marker, declarationOrder) => {
-      const track = scenario.tracks[marker.trackIndex];
-      if (track === null) {
-        throw new Error(`dodge marker '${marker.id}' references empty track ${marker.trackIndex}`);
-      }
-      const dash: ScheduledDodgeInput & { readonly declarationOrder: number; readonly phase: 0 } = {
-        kind: 'dash',
-        frame: marker.frame,
-        dodgeId: marker.id,
-        operatorId: track.id,
-        direction: marker.direction,
-        declarationOrder,
-        phase: 0,
-      };
-      if (marker.mode.kind === 'dodge') return [dash];
-      const successFrame = marker.frame + marker.mode.successDelayFrames;
-      if (!Number.isSafeInteger(successFrame)) {
-        throw new RangeError(`dodge marker '${marker.id}' success frame must be a safe integer`);
-      }
-      return [
-        dash,
-        {
-          kind: 'perfectDodgeSuccess' as const,
-          frame: successFrame,
-          dodgeId: marker.id,
-          operatorId: track.id,
-          declarationOrder,
-          phase: 1 as const,
-        },
-      ];
-    })
-    .sort(
-      (left, right) =>
-        left.frame - right.frame ||
-        left.phase - right.phase ||
-        left.declarationOrder - right.declarationOrder,
-    )
-    .map(({ declarationOrder: _declarationOrder, phase: _phase, ...input }) => input);
 }
 
 function bindOperatorRuntimes(
   operators: readonly CombatOperatorProgram[],
   bindings: ReadonlyMap<string, CombatOperatorRuntimeBindings> | undefined,
-): readonly CombatOperatorProgram[] {
+): readonly CombatRuntimeOperator[] {
   if (bindings === undefined) return operators;
   const activeOperatorIds = new Set(operators.map(operator => operator.operatorId));
   for (const operatorId of bindings.keys()) {
@@ -311,15 +210,19 @@ function bindOperatorRuntimes(
   });
 }
 
-/**
- * 编译可直接传给 `CombatRuntimeAssembly` 的完整参数对象。
- */
+export type CompiledScenarioRuntime = CombatRuntimeScenarioOptions &
+  Pick<
+    CombatRuntimeAssemblyOptions,
+    'initialFrame' | 'deferInitialInput' | 'comboSkillOrder' | 'operators'
+  >;
+
+/** 编译队伍、敌人、初始资源与输入，运行环境按分支绑定。 */
 export function compileScenarioRuntimeAssembly(
   scenario: ScenarioDocument,
   options: CompileScenarioRuntimeAssemblyOptions,
-): CombatRuntimeAssemblyOptions {
+): CompiledScenarioRuntime {
   // 空白的战前准备区不推进模拟。实际输入和实时输入都必须从可编辑范围内开始。
-  const initialFrame = options.liveInputInitialFrame ?? resolveScenarioInitialFrame(scenario);
+  const initialFrame = options.liveInputStart?.frame ?? resolveScenarioInitialFrame(scenario);
   if (
     !Number.isSafeInteger(initialFrame) ||
     initialFrame < -scenario.battle.prepFrames ||
@@ -346,84 +249,30 @@ export function compileScenarioRuntimeAssembly(
   const compiledCommonDefinitions =
     options.index.actionPrograms.compileCommonDefinitions(commonDefinitionSources);
   const importsForLevel = compiledCommonDefinitions.importsForLevel;
-  const timelineBuilds =
-    options.liveInputInitialFrame === undefined
-      ? builds
-      : builds.map(build => ({ ...build, track: { ...build.track, skillCasts: [] } }));
-  const timeline = compileResolvedScenarioTimeline(timelineBuilds, commonDefinitions, {
+  // 轨道按构筑顺序编译。属性计算和战斗使用同一份装备词条及等级。
+  const equipment = compileResolvedScenarioEquipment(builds, options.index.actionPrograms);
+  const tracks = builds.map((build, i) => ({
+    ...build,
+    track: options.liveInputStart === undefined ? build.track : { ...build.track, skillCasts: [] },
+    panel: resolveOperatorPanel(build, equipment[i]!.contributions),
+  }));
+  const timeline = compileResolvedScenarioTimeline(tracks, commonDefinitions, {
     programs: options.index.actionPrograms,
     commonDefinitionSources,
     compiledCommonDefinitions,
     importsForLevel,
   });
-  const panels = new Map(
-    resolveScenarioOperatorPanels(builds).map(panel => [panel.operatorId, panel]),
-  );
-  const equipment = new Map(
-    compileResolvedScenarioEquipment(builds, options.index.actionPrograms).map(entry => [
-      entry.operatorId,
-      entry,
-    ]),
-  );
-  // 资源和常驻槽位共用同一次完整定义编译；绝不把这些动作安装成虚构的技能块。
-  const definitionPrograms = new Map(
-    builds.map(build => {
-      const operatorId = build.track.id;
-      const panel = panels.get(operatorId);
-      if (panel === undefined) throw new Error(`operator '${operatorId}' has no resolved panel`);
-      return [
-        operatorId,
-        compileOperatorDefinitionSkills(
-          operatorId,
-          build.operatorInstance,
-          build.operator,
-          commonDefinitions,
-          panel.attributes,
-          options.index.actionPrograms,
-          importsForLevel,
-        ),
-      ] as const;
-    }),
-  );
-  const resources = compileScenarioResources(scenario, {
-    ...options.resources,
-    // 资源规则与放置无关：maxUltimateEnergy 来自定义全部技能（已应用养成补丁）的费用。
-    operators: resolveScenarioOperatorResourceRules(
-      timeline.operators.map(operator => {
-        const build = builds.find(candidate => candidate.track.id === operator.operatorId);
-        if (build === undefined) {
-          throw new Error(
-            `timeline operator '${operator.operatorId}' has no resolved operator build`,
-          );
-        }
-        const panel = panels.get(operator.operatorId);
-        if (panel === undefined) {
-          throw new Error(
-            `timeline operator '${operator.operatorId}' has no resolved operator panel`,
-          );
-        }
-        return {
-          operatorId: operator.operatorId,
-          skills: definitionPrograms.get(operator.operatorId)!,
-        };
-      }),
-      [...panels.values()],
-    ),
-  });
   const operators = bindOperatorRuntimes(
     timeline.operators.map((operator, operatorIndex) => {
-      const build = builds.find(candidate => candidate.track.id === operator.operatorId);
-      const panel = panels.get(operator.operatorId);
-      if (build === undefined || panel === undefined) {
-        throw new Error(`timeline operator '${operator.operatorId}' has no resolved build panel`);
-      }
-      const compiledEquipment = equipment.get(operator.operatorId);
-      const equipmentContributions = compiledEquipment?.contributions ?? [];
+      const build = tracks[operatorIndex]!;
+      const { panel, trackIndex } = build;
+      const compiledEquipment = equipment[operatorIndex]!;
+      const equipmentContributions = compiledEquipment.contributions;
       const equipmentBuffDefinitions = mergeEquipmentBuffDefinitions(
         operator.operatorId,
         { ...operator.buffDefinitions, ...mechanics.buffDefinitions },
         equipmentContributions,
-        compiledEquipment?.buffDefinitions,
+        compiledEquipment.buffDefinitions,
       );
       const equipmentInitializationPrograms = equipmentContributions.flatMap(
         (contribution, contributionIndex) => {
@@ -450,7 +299,6 @@ export function compileScenarioRuntimeAssembly(
       );
       return {
         ...operator,
-        definitionSkillPrograms: definitionPrograms.get(operator.operatorId)!,
         ...(build.operator.dodgeSkillId === undefined
           ? {}
           : {
@@ -459,28 +307,9 @@ export function compileScenarioRuntimeAssembly(
                 dashBuffs: build.operator.dashBuffs ?? [],
               },
             }),
-        skillCooldownPrograms: definitionPrograms.get(operator.operatorId)!.map(program => ({
-          operatorId: program.operatorId,
-          skillGroupKey: program.skillGroupKey,
-          skillId: program.skillId,
-          skillType: program.skillType,
-          ...(program.executionSkillId === undefined
-            ? {}
-            : { executionSkillId: program.executionSkillId }),
-          ...(program.nativeSkillType === undefined
-            ? {}
-            : { nativeSkillType: program.nativeSkillType }),
-          ...(program.normalSkillSubType === undefined
-            ? {}
-            : { normalSkillSubType: program.normalSkillSubType }),
-          ...(program.cooldownFrames === undefined
-            ? {}
-            : { cooldownFrames: program.cooldownFrames }),
-          ...(program.costFrame === undefined ? {} : { costFrame: program.costFrame }),
-        })),
         element: build.operator.element,
         characterTypeId: build.operator.characterTypeId,
-        squadSlotIndex: scenario.tracks.findIndex(track => track?.id === operator.operatorId),
+        squadSlotIndex: trackIndex,
         operatorRole: build.operator.role,
         weaponType: build.operator.weaponType,
         ...(Object.keys(equipmentBuffDefinitions).length === 0
@@ -501,55 +330,49 @@ export function compileScenarioRuntimeAssembly(
     }),
     options.operatorRuntimeBindings,
   );
+  const resources = compileScenarioResources(scenario, {
+    ...options.resources,
+    operators: resolveScenarioOperatorResourceRules(operators),
+  });
+  const settings = resolveBattleSettings(scenario.battle);
+  const markers =
+    options.liveInputStart === undefined ? compileScenarioMarkerInputs(scenario) : undefined;
   const controlTimeline = resolveControlTimeline(
     scenario.tracks,
-    options.liveInputInitialFrame === undefined ? controlSwitchInputs(scenario) : [],
+    markers?.switches ?? [],
     initialFrame,
+    options.liveInputStart?.controlledOperatorId,
   );
-  const initialControlledOperatorId =
-    scenario.tracks.find(
-      track => track !== null && isOperatorControlledAt(controlTimeline, track.id, initialFrame),
-    )?.id ?? null;
-
-  return {
-    ...options.environment,
+  const enemyPrograms = compileScenarioEnemyInstances(
+    levelEnemies(scenario.level),
     initialFrame,
-    automaticPickup: scenario.battle.automaticPickup !== false,
+    options.index,
+  );
+  return {
+    enemyPrograms,
+    initialFrame,
+    automaticPickup: settings.automaticPickup,
     enemyTargeting: {
-      order: scenarioEnemyOrder(scenario),
+      order: [...enemyPrograms.keys()],
       switches: enemyTargetInputs(scenario),
     },
     squadSlotCount: scenario.tracks.length,
     operatorControl: {
-      initialOperatorId: initialControlledOperatorId,
-      automaticSwitches: scenario.battle.automaticControlSwitches !== false,
-      scheduledSwitches:
-        options.liveInputInitialFrame === undefined
-          ? controlSwitchInputs(scenario).map(marker => ({
-              frame: marker.frame,
-              operatorId: scenario.tracks[marker.trackIndex]?.id ?? null,
-            }))
-          : [],
+      initialOperatorId: resolveControlledOperator(controlTimeline, initialFrame),
+      automaticSwitches: settings.automaticControlSwitches,
+      scheduledSwitches: markers?.scheduledSwitches ?? [],
     },
-    ...(scenario.battle.comboSkillPriority?.enabled
+    ...(settings.comboSkillPriorityEnabled
       ? {
-          comboSkillOrder: [
-            ...new Set([
-              ...scenario.battle.comboSkillPriority.operatorOrder.filter(id =>
-                operators.some(operator => operator.operatorId === id),
-              ),
-              ...operators.map(operator => operator.operatorId),
-            ]),
-          ],
+          comboSkillOrder: orderComboOperators(
+            operators,
+            scenario.battle.comboSkillPriority?.operatorOrder,
+            operator => operator.operatorId,
+          ).map(operator => operator.operatorId),
         }
       : {}),
-    ...(options.liveInputInitialFrame === undefined ? {} : { deferInitialInput: true }),
+    ...(options.liveInputStart === undefined ? {} : { deferInitialInput: true }),
     resources,
-    enemy: {
-      id: firstScenarioEnemy(scenario).id,
-      ...compileScenarioEnemy(firstScenarioEnemy(scenario).enemy, options.index),
-      lifecycle: compileEnemyLifecycle(firstScenarioEnemy(scenario).enemy.lifecycle, initialFrame),
-    },
     ...(scenario.battle.enemyAutomaticDeath === undefined
       ? {}
       : { enemyAutomaticDeath: scenario.battle.enemyAutomaticDeath }),
@@ -566,29 +389,13 @@ export function compileScenarioRuntimeAssembly(
         }
       : {}),
     consumables: options.index.getConsumables?.() ?? [],
-    consumableUses:
-      options.liveInputInitialFrame === undefined
-        ? scenario.tracks.flatMap(track =>
-            track === null
-              ? []
-              : consumableInputs(scenario, track.id).map(use => ({
-                  frame: use.frame,
-                  useId: use.id,
-                  operatorId: track.id,
-                  consumableId: use.consumableId,
-                })),
-          )
-        : [],
+    consumableUses: markers?.consumableUses ?? [],
     inputs: timeline.inputs,
     ...(timeline.skillInputGroups === undefined
       ? {}
       : { skillInputGroups: timeline.skillInputGroups }),
-    externalEvents:
-      options.liveInputInitialFrame === undefined
-        ? compileScenarioExternalEventInputs(scenario)
-        : [],
-    dodgeInputs:
-      options.liveInputInitialFrame === undefined ? compileScenarioDodgeInputs(scenario) : [],
+    externalEvents: markers?.externalEvents ?? [],
+    dodgeInputs: markers?.dodges ?? [],
     isOperatorControlled: (operatorId, frame) =>
       isOperatorControlledAt(controlTimeline, operatorId, frame),
   };

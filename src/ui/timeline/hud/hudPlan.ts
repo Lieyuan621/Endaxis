@@ -1,7 +1,10 @@
 import type { ScenarioSimulationRun } from '@/application/simulation/scenarioSimulationService';
 import { PROJECT_FPS, type ScenarioDocument } from '@/core/project/schema';
 import { markersOfKind } from '@/core/project/scenarioMarkers';
-import { resolveSkillCastStartFrames } from '@/core/project/skillCastPlacement';
+import {
+  resolveSkillCastStartFrames,
+  trackSkillCastChains,
+} from '@/core/project/skillCastPlacement';
 import { projectComboWindowTimelineViz } from '@/core/projection/comboWindowTimelineViz';
 import type { ResourceCurvePoint } from '@/core/projection/resourceCurves';
 import { projectSkillCastTiming } from '@/core/projection/timelineDisplayTime';
@@ -113,7 +116,7 @@ export function buildHudPlan(
     });
     const definitions = new Map(track.skillCasts.map(cast => [cast.id, cast.durationFrames]));
     const resolvedStarts = resolveSkillCastStartFrames(
-      scenario.tracks[track.trackIndex]?.skillCasts ?? [],
+      trackSkillCastChains(scenario.tracks[track.trackIndex]),
       cast => durations.get(cast.id) ?? definitions.get(cast.id) ?? 0,
       starts,
     );
@@ -138,8 +141,8 @@ export function buildHudPlan(
         track.skillLibrary.some(
           entry =>
             entry.skillGroupKey === source.skillGroupKey &&
-            entry.groupPlacementSkillKeys.length > 1 &&
-            entry.groupPlacementSkillKeys.at(-1) === source.skillKey,
+            entry.skills.length > 1 &&
+            entry.skills.at(-1)?.skillKey === source.skillKey,
         );
       const type = operation === 'plungingAttack' ? 'dive' : hudText(operation, 'other');
       const { name, icon, actionLabel, element } = presentation.action(cast, track);

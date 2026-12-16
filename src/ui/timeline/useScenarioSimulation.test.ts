@@ -1,3 +1,4 @@
+import { trackSkillCastChains } from '../../core/project/skillCastPlacement';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ import { createEmptyScenario } from '../../core/project/createProject';
 import { arclight, perlica, zhuangFangyi } from '../../data/operators';
 import { gameDataRepository } from '../../data/gameDataRepository';
 import { skillSettings } from '../../data/combat/skillSettings';
-import { placeSkillGroup } from './interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
 import {
   filterHideUiPlacementReceipts,
   projectHideUiPlacementIntervals,
@@ -19,7 +20,15 @@ import {
   ScenarioSimulationService,
   type ScenarioSimulationRun,
 } from '../../application/simulation/scenarioSimulationService';
-import { useScenarioSimulation, type UseScenarioSimulationResult } from './useScenarioSimulation';
+import {
+  PREVIEW_HISTORY_LIMIT,
+  PREVIEW_IDLE_MS,
+} from '../../application/simulation/scenarioSimulationInputs';
+import {
+  useScenarioSimulation,
+  type UseScenarioSimulationResult,
+  type UseScenarioSimulationOptions,
+} from './useScenarioSimulation';
 import {
   CombatReceiptCollector,
   type CombatReceiptEntry,
@@ -59,7 +68,10 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void
   }
 }
 
-function createHarness(initial: ScenarioDocument, simulationService = service) {
+function createHarness(
+  initial: ScenarioDocument,
+  simulationService: UseScenarioSimulationOptions['service'] = service,
+) {
   const session = createScenarioEditorSession(initial);
   const scenario = shallowRef<ScenarioDocument>(initial);
   session.subscribe(snapshot => {
@@ -86,6 +98,143 @@ function withDuration(scenario: ScenarioDocument, durationFrames: number): Scena
 }
 
 describe('useScenarioSimulation', () => {
+  it('循环分界线和终止线外平移不重算，技能压线时必须重算', async () => {
+    const initial = placeSkillGroup({
+      scenario: createPerlicaScenario(),
+      trackIndex: 0,
+      operator: perlica,
+      skillGroupKey: 'plungingAttack',
+      startFrame: 150,
+      ids: { allocate: kind => kind + ':1' },
+    }).scenario;
+    initial.battle.simulationRange = { endFrame: 120 };
+    const { result, scenario, stop } = createHarness(initial);
+    const move = (startFrame: number) => {
+      const track = initial.tracks[0]!;
+      scenario.value = {
+        ...scenario.value,
+        tracks: [
+          {
+            ...track,
+            skillCasts: track.skillCasts.map(cast => ({ ...cast, placement: { startFrame } })),
+          },
+          null,
+          null,
+          null,
+        ],
+      };
+    };
+    try {
+      await result.ensureCurrentSimulation();
+      const run = result.run.value!;
+      expect(run).not.toBeNull();
+      scenario.value = { ...initial, markers: [{ kind: 'cycleBoundary', id: 'cycle', frame: 15 }] };
+      move(121);
+      expect(result.running.value).toBe(false);
+      expect(result.run.value).toBe(run);
+      expect((await service.simulate(scenario.value, 120)).receiptEntries).toEqual(
+        run.receiptEntries,
+      );
+      move(120);
+      expect(result.running.value).toBe(true);
+      await result.ensureCurrentSimulation();
+      expect(
+        result.run.value?.receiptEntries.some(
+          e => e.event === 'SkillInputProcessed' && e.frame === 120,
+        ),
+      ).toBe(true);
+      scenario.value = {
+        ...scenario.value,
+        markers: [
+          {
+            kind: 'controlSwitch',
+            frame: 15,
+            id: 'switch',
+            owner: { scope: 'operator', trackId: 'track:0' },
+          },
+        ],
+      };
+      expect(result.running.value).toBe(true);
+    } finally {
+      stop();
+    }
+  });
+
+  it('紧邻的撤销与重做可以交换两份完整结果，显式重算和项目重置不能复用旧结果', async () => {
+    const { session, result, stop } = createHarness(createPerlicaScenario());
+    try {
+      await result.ensureCurrentSimulation();
+      const first = result.run.value;
+      session.commit(
+        'place',
+        current =>
+          placeSkillGroup({
+            scenario: current,
+            trackIndex: 0,
+            operator: perlica,
+            skillGroupKey: 'plungingAttack',
+            startFrame: 1,
+            ids: { allocate: kind => kind + ':1' },
+          }).scenario,
+      );
+      await result.ensureCurrentSimulation();
+      const second = result.run.value;
+      expect(second).not.toBe(first);
+      expect(session.undo()).toBe(true);
+      expect(result.run.value).toBe(first);
+      expect(result.stale.value).toBe(false);
+      expect(session.redo()).toBe(true);
+      expect(result.run.value).toBe(second);
+      expect(await result.simulateNow()).toBe(true);
+      expect(result.run.value).not.toBe(second);
+      session.undo();
+      await result.ensureCurrentSimulation();
+      result.resetPublication();
+      session.redo();
+      expect(result.running.value).toBe(true);
+      await result.ensureCurrentSimulation();
+      expect(result.run.value).not.toBe(second);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([
+    { length: PREVIEW_HISTORY_LIMIT, wait: PREVIEW_IDLE_MS - 1, reuse: true },
+    { length: PREVIEW_HISTORY_LIMIT, wait: PREVIEW_IDLE_MS, reuse: false },
+    { length: PREVIEW_HISTORY_LIMIT + 1, wait: 0, reuse: false },
+  ])(
+    '上次结果有 $length 条回执，$wait 毫秒后撤销，复用为 $reuse',
+    async ({ length, wait, reuse }) => {
+      vi.useFakeTimers();
+      const initial = createPerlicaScenario();
+      const simulate = vi.fn(async () => ({ receiptHistory: { length } }) as ScenarioSimulationRun);
+      const { scenario, result, stop } = createHarness(initial, {
+        simulate,
+        subscribePerformance: () => () => undefined,
+      });
+      try {
+        await result.ensureCurrentSimulation();
+        const first = result.run.value;
+        scenario.value = withDuration(initial, 280);
+        await result.ensureCurrentSimulation();
+        vi.advanceTimersByTime(wait);
+        scenario.value = initial;
+        await result.ensureCurrentSimulation();
+        expect(result.run.value === first).toBe(reuse);
+        expect(simulate).toHaveBeenCalledTimes(reuse ? 2 : 3);
+        scenario.value = { ...initial, id: 'other' };
+        await result.ensureCurrentSimulation();
+        scenario.value = initial;
+        await result.ensureCurrentSimulation();
+        expect(simulate).toHaveBeenCalledTimes(reuse ? 4 : 5);
+      } finally {
+        stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('改名、连线、折叠准备区、锁定和布局只更新展示，禁用技能必须重算', async () => {
     const initial = createPerlicaScenario();
     initial.tracks[0]!.skillCasts = [
@@ -696,7 +845,7 @@ describe('useScenarioSimulation', () => {
         expect(firstPresentationEnd[0]!.data?.sourceCastId).toBe(first.skillCastIds[0]);
         const presentationReceipts = filterHideUiPlacementReceipts(
           entries,
-          matchPublishedSkillCasts(initial.tracks, initial.tracks).ids,
+          matchPublishedSkillCasts(initial.tracks.map(trackSkillCastChains), initial.tracks).ids,
         );
         const intervals = projectHideUiPlacementIntervals(presentationReceipts);
         expect(intervals[0]?.startFrame).toBe(1);
@@ -730,6 +879,42 @@ describe('useScenarioSimulation', () => {
       }
     },
   );
+
+  it('换装请求已发布临时面板时，撤销会重新发布原构筑', async () => {
+    const initial = createPerlicaScenario();
+    const changed = { ...initial, tracks: [...initial.tracks] as ScenarioDocument['tracks'] };
+    changed.tracks[0] = createTestTrack('track:0', arclight.slug);
+    let panel: ScenarioDocument | undefined;
+    let finish!: () => void;
+    const simulate = vi.fn(async (current: ScenarioDocument) => {
+      panel = current;
+      if (current === changed)
+        await new Promise<void>(resolve => {
+          finish = resolve;
+        });
+      return {} as ScenarioSimulationRun;
+    });
+    const scope = effectScope();
+    const scenario = shallowRef(initial);
+    const result = scope.run(() =>
+      useScenarioSimulation({
+        scenario,
+        service: { simulate, subscribePerformance: () => () => undefined },
+      }),
+    )!;
+    try {
+      await result.ensureCurrentSimulation();
+      scenario.value = changed;
+      expect(panel).toBe(changed);
+      scenario.value = initial;
+      finish();
+      expect(await result.ensureCurrentSimulation()).toBe(true);
+      expect(panel).toBe(initial);
+      expect(simulate).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+    }
+  });
 
   it('取消拖动恢复原场景后，不发布迟到的临时模拟结果', async () => {
     const initial = createPerlicaScenario();

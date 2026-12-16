@@ -2,8 +2,10 @@
  * 定义时间轴视图缩放的边界与换算规则。
  * 缩放属于编辑器会话状态，不进入存档；调用方只应把换算后的每帧像素传给几何函数。
  */
-// UI 的 100% 表示 50px / 现实秒；当前模拟帧仍为 30Hz。
-export const DEFAULT_TIMELINE_PX_PER_FRAME = 50 / 30;
+import { PROJECT_FPS } from '../../../core/project/schema';
+
+// 100% 缩放下，每秒占 50 像素。
+export const DEFAULT_TIMELINE_PX_PER_FRAME = 50 / PROJECT_FPS;
 export const MIN_TIMELINE_ZOOM_PERCENT = 30;
 export const MAX_TIMELINE_ZOOM_PERCENT = 2400;
 export const TIMELINE_ZOOM_SLIDER_MIDPOINT = 500;

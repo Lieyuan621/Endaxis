@@ -1,23 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import VChart from 'vue-echarts';
-import type { ComposeOption } from 'echarts/core';
-import type { PieSeriesOption } from 'echarts/charts';
-import type { LegendComponentOption, TooltipComponentOption } from 'echarts/components';
-import { useAppearance } from '../../appearance/useAppearance';
-import { lightenColor } from '../../gameColors';
-import type {
-  TimelineDamageAnalysis,
-  TimelineDamageAnalysisEntry,
-} from '../results/timelineDamageAnalysis';
-import '../../../utils/echartsSetup';
-
-type ChartOption = ComposeOption<PieSeriesOption | TooltipComponentOption | LegendComponentOption>;
+import DamageAnalysisChart from '../results/DamageAnalysisChart.vue';
+import type { TimelineDamageAnalysis } from '../results/timelineDamageAnalysis';
+import { createTimelineDamageAnalysisNumberFormat } from '../results/timelineDamageAnalysisNumberFormat';
 
 const props = defineProps<{ analysis: TimelineDamageAnalysis }>();
 const { t, locale } = useI18n();
-const { appearance } = useAppearance();
 const analysisRoot = ref<HTMLElement | null>(null);
 const chartsReady = ref(false);
 let sizeObserver: ResizeObserver | null = null;
@@ -39,107 +28,7 @@ onMounted(async () => {
 });
 onUnmounted(() => sizeObserver?.disconnect());
 
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat(locale.value, { maximumFractionDigits: 0 }).format(value);
-}
-
-function tooltip(params: unknown): HTMLElement {
-  const item = (Array.isArray(params) ? params[0] : params) as
-    | {
-        name?: unknown;
-        value?: unknown;
-        percent?: unknown;
-      }
-    | undefined;
-  const content = document.createElement('span');
-  content.textContent = `${String(item?.name ?? '')}: ${formatNumber(Number(item?.value ?? 0))} (${Number(item?.percent ?? 0).toFixed(1)}%)`;
-  return content;
-}
-
-function pie(entries: readonly TimelineDamageAnalysisEntry[]): ChartOption {
-  const light = appearance.value === 'light';
-  return {
-    backgroundColor: 'transparent',
-    tooltip: {
-      trigger: 'item',
-      formatter: tooltip,
-      backgroundColor: light ? '#ffffff' : '#2a2a2a',
-      borderColor: light ? '#d8dbe0' : '#444444',
-      textStyle: { color: light ? '#1a1b1e' : '#f0f0f0', fontSize: 12 },
-    },
-    legend: {
-      type: 'scroll',
-      orient: 'horizontal',
-      left: 8,
-      right: 8,
-      bottom: 0,
-      textStyle: { color: light ? '#3a3d44' : '#cccccc', fontSize: 11 },
-    },
-    series: [
-      {
-        type: 'pie',
-        radius: ['34%', '62%'],
-        center: ['50%', '48%'],
-        itemStyle: { borderColor: light ? '#ffffff' : '#252528', borderWidth: 2 },
-        label: { color: light ? '#3a3d44' : '#cccccc', formatter: '{b}\n{d}%', fontSize: 11 },
-        labelLine: { length: 10, length2: 6 },
-        data: entries.map(entry => ({
-          name: entry.label,
-          value: entry.value,
-          itemStyle: { color: entry.color ?? '#888888' },
-        })),
-      },
-    ],
-  };
-}
-
-const operatorChart = computed(() => pie(props.analysis.byOperator));
-const elementChart = computed(() => pie(props.analysis.byDamageType));
-const contributionChart = computed<ChartOption>(() => {
-  const light = appearance.value === 'light';
-  const base = pie(props.analysis.byContribution);
-  const parts = props.analysis.contributionParts;
-  return {
-    ...base,
-    series: [
-      {
-        type: 'pie',
-        radius: ['0%', '34%'],
-        center: ['50%', '48%'],
-        itemStyle: { borderColor: light ? '#ffffff' : '#252528', borderWidth: 2 },
-        label: {
-          position: 'inner',
-          formatter: '{d}%',
-          fontSize: 10,
-          color: light ? '#1a1b1e' : '#ffffff',
-        },
-        data: props.analysis.byContribution.map(entry => ({
-          name: entry.label,
-          value: entry.value,
-          itemStyle: { color: entry.color ?? '#888888' },
-        })),
-      },
-      {
-        type: 'pie',
-        radius: ['44%', '66%'],
-        center: ['50%', '48%'],
-        itemStyle: { borderColor: light ? '#ffffff' : '#252528', borderWidth: 1 },
-        label: { color: light ? '#3a3d44' : '#cccccc', formatter: '{b}\n{d}%', fontSize: 10 },
-        labelLine: { length: 9, length2: 5 },
-        data: parts.map(entry => ({
-          name: `${entry.label} · ${entry.kind === 'self' ? t('timeline.analysis.damage') : t('timeline.analysis.buff')}`,
-          value: entry.value,
-          itemStyle: {
-            color:
-              entry.kind === 'self'
-                ? (entry.color ?? '#888888')
-                : lightenColor(entry.color ?? '#888888', 0.45),
-          },
-        })),
-      },
-    ],
-  };
-});
+const formatter = computed(() => createTimelineDamageAnalysisNumberFormat(locale.value));
 </script>
 
 <template>
@@ -151,11 +40,11 @@ const contributionChart = computed<ChartOption>(() => {
       <div class="metrics">
         <div>
           <span>{{ t('timeline.analysis.totalDamage') }}</span
-          ><strong>{{ formatNumber(analysis.totalDamage) }}</strong>
+          ><strong>{{ formatter.damage(analysis.totalDamage) }}</strong>
         </div>
         <div>
           <span>{{ t('timeline.analysis.dps') }}</span
-          ><strong>{{ formatNumber(analysis.dps) }}</strong>
+          ><strong>{{ formatter.damage(analysis.dps) }}</strong>
         </div>
         <div>
           <span>{{ t('timeline.analysis.rotationTime') }}</span
@@ -164,20 +53,25 @@ const contributionChart = computed<ChartOption>(() => {
       </div>
       <section class="analysis-section">
         <h2>{{ t('timeline.analysis.damageByOperator') }}</h2>
-        <VChart v-if="chartsReady" :option="operatorChart" autoresize class="damage-chart" />
+        <DamageAnalysisChart v-if="chartsReady" :analysis="analysis" series="byOperator" compact />
       </section>
       <section class="analysis-section">
         <h2>{{ t('timeline.analysis.contributionByOperator') }}</h2>
-        <VChart
+        <DamageAnalysisChart
           v-if="chartsReady"
-          :option="contributionChart"
-          autoresize
-          class="damage-chart contribution-chart"
+          :analysis="analysis"
+          series="byContribution"
+          compact
         />
       </section>
       <section class="analysis-section">
         <h2>{{ t('timeline.analysis.damageByElement') }}</h2>
-        <VChart v-if="chartsReady" :option="elementChart" autoresize class="damage-chart" />
+        <DamageAnalysisChart
+          v-if="chartsReady"
+          :analysis="analysis"
+          series="byDamageType"
+          compact
+        />
       </section>
     </div>
     <div v-else class="empty">{{ t('timeline.analysis.noData') }}</div>
@@ -238,13 +132,6 @@ h1 {
 h2 {
   margin: 0 0 8px;
   font-size: 14px;
-}
-.damage-chart {
-  width: 100%;
-  height: 300px;
-}
-.contribution-chart {
-  height: 320px;
 }
 .empty {
   padding: 48px 20px;

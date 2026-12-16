@@ -2,17 +2,13 @@
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import { EaDialog } from '../../../design-system/index';
 
-withDefaults(
-  defineProps<{
-    visible: boolean;
-    embedded?: boolean;
-    width: string;
-    panelClass: string;
-  }>(),
-  { embedded: false },
-);
+defineProps<{
+  embedded?: boolean;
+  width: string;
+  panelClass: string;
+}>();
 
-const emit = defineEmits<{ 'update:visible': [visible: boolean] }>();
+const emit = defineEmits<{ close: [] }>();
 </script>
 
 <template>
@@ -20,14 +16,14 @@ const emit = defineEmits<{ 'update:visible': [visible: boolean] }>();
     <slot />
     <div class="build-dialog-surface__footer"><slot name="footer" /></div>
   </div>
-  <InputRegionBoundary v-else label="build-dialog" :active="visible" modal>
+  <InputRegionBoundary v-else label="build-dialog" active modal>
     <EaDialog
-      :model-value="visible"
+      model-value
       :width="width"
       append-to-body
       align-center
       :class="panelClass"
-      @update:model-value="emit('update:visible', $event)"
+      @update:model-value="!$event && emit('close')"
     >
       <slot />
       <template #footer><slot name="footer" /></template>

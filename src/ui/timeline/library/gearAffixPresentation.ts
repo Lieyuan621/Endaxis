@@ -1,3 +1,8 @@
+import { gearPieceName, type LoadoutText } from './loadoutText';
+import { resolveGearArtificingLevels } from '../../../core/game-data/buildProgression';
+import { getGameSlotTypeName } from '../../gameText';
+import { getEquipmentLevelColor, isEquipmentArtificable } from '../../progression';
+import type { GearInstanceViewModel } from './loadoutBuildViewModel';
 import type { GearDefinition } from '../../../core/game-data/equipmentDefinition';
 import {
   getEquipmentModifierIconPath,
@@ -18,7 +23,7 @@ export interface GearAffixPresentationRow {
   readonly title: string;
 }
 
-function formatRows(
+export function gearAffixRows(
   definition: GearDefinition,
   t: (key: string, named?: Record<string, unknown>) => string,
   selectedLevels?: readonly number[],
@@ -50,19 +55,32 @@ function formatRows(
   });
 }
 
-/** 选择装备时列出每级精锻的值。 */
-export function getGearDefinitionSelectionAffixRows(
-  definition: GearDefinition,
+/** 四槽概览和单件编辑共用一份词条读数。每个词条只对应一行，数值和上限以同一编号取出。 */
+export function gearCard(
+  build: GearInstanceViewModel,
+  gearSet: LoadoutText['gearSet'],
+  locale: string,
   t: (key: string, named?: Record<string, unknown>) => string,
-): readonly GearAffixPresentationRow[] {
-  return formatRows(definition, t);
+) {
+  const { definition } = build;
+  const { levelRequirement, gearSetSlug } = definition;
+  const levels = resolveGearArtificingLevels(definition, build.artificingLevels);
+  const maxLevels = resolveGearArtificingLevels(definition, 'max');
+  const tiers = Array.from({ length: Math.max(0, ...maxLevels) + 1 }, (_, i) => i);
+  return {
+    slot: build.slot,
+    definition,
+    name: gearPieceName(definition, locale),
+    setName: gearSetSlug ? (gearSet(gearSetSlug)?.name ?? '') : '',
+    slotTypeName: getGameSlotTypeName(definition.slotType, locale),
+    levelColor: getEquipmentLevelColor(levelRequirement),
+    isArtificable: isEquipmentArtificable(levelRequirement),
+    levels,
+    maxLevels,
+    tiers,
+    uniform: levels.every(level => level === levels[0]) ? levels[0] : undefined,
+    affixRows: gearAffixRows(definition, t, levels),
+  };
 }
 
-/** 编辑已穿戴的装备时按各词条的精锻等级取值。 */
-export function getGearDefinitionInstanceAffixRows(
-  definition: GearDefinition,
-  artificingLevels: readonly number[],
-  t: (key: string, named?: Record<string, unknown>) => string,
-): readonly GearAffixPresentationRow[] {
-  return formatRows(definition, t, artificingLevels);
-}
+export type GearCard = ReturnType<typeof gearCard>;

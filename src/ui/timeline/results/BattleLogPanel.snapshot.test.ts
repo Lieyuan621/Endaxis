@@ -101,18 +101,27 @@ it('holds receipts, group labels and source labels until one explicit refresh', 
   const first = log('佩丽卡', 100);
   const f = await mount(first);
   try {
-    expect(f.panel.sourceLabel(firstEntry(first))).toBe('佩丽卡 · 战技');
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: '佩丽卡',
+      label: '战技',
+    });
     expect(f.panel.groupedEntries.value[0].damage).toBe(100);
     f.current.value = log('弧光', 500);
     await nextTick();
     expect(f.panel.dirty.value).toBe(true);
     expect(f.panel.snapshot.value).toBe(first);
-    expect(f.panel.sourceLabel(firstEntry(first))).toBe('佩丽卡 · 战技');
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: '佩丽卡',
+      label: '战技',
+    });
     expect(f.panel.groupedEntries.value[0].damage).toBe(100);
-    expect(f.panel.ownerBySourceId.value.get('track:1').operatorLabel).toBe('佩丽卡');
+    expect(f.panel.sources.value.ownerBySource.get('track:1').operatorLabel).toBe('佩丽卡');
     f.panel.refresh();
     expect(f.panel.dirty.value).toBe(false);
-    expect(f.panel.sourceLabel(firstEntry(first))).toBe('弧光 · 战技');
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: '弧光',
+      label: '战技',
+    });
     expect(f.panel.groupedEntries.value[0].damage).toBe(500);
   } finally {
     f.stop();
@@ -157,7 +166,10 @@ it('relocalizes the retained snapshot without refreshing to a newer publication'
     f.current.value = log('弧光', 500);
     await nextTick();
     language.value = 'en';
-    expect(f.panel.sourceLabel(firstEntry(first))).toBe('Perlica · Battle skill');
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: 'Perlica',
+      label: 'Battle skill',
+    });
     expect(f.panel.groupedEntries.value[0].damage).toBe(100);
     expect(f.panel.dirty.value).toBe(true);
   } finally {
@@ -171,12 +183,15 @@ it('clears the retained log when its publication scope is cleared', async () => 
     f.current.value = null;
     await nextTick();
     expect(f.panel.entries.value).toEqual([]);
-    expect(f.panel.castOwners.value).toEqual([]);
+    expect(f.panel.sources.value.castOwner(firstEntry(log('佩丽卡', 100)))).toBeUndefined();
     expect(f.panel.dirty.value).toBe(false);
     f.current.value = log('弧光', 500);
     await nextTick();
     expect(f.panel.groupedEntries.value[0].damage).toBe(500);
-    expect(f.panel.sourceLabel(f.panel.entries.value[0])).toBe('弧光 · 战技');
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: '弧光',
+      label: '战技',
+    });
   } finally {
     f.stop();
   }
@@ -216,6 +231,25 @@ it('hides only frame-by-frame SP recovery until debug events are enabled', async
     ).toEqual([0, 1, 2]);
     f.panel.showDebugEvents.value = false;
     expect(f.panel.filteredEntries.value).toHaveLength(2);
+  } finally {
+    f.stop();
+  }
+});
+
+it('刷新同序号回执时清除原文展开状态和搜索缓存', async () => {
+  const f = await mount(log('甲', 12345));
+  try {
+    f.panel.keyword.value = '12345';
+    f.panel.toggleRawReceipt(0);
+    expect(f.panel.filteredEntries.value).toHaveLength(1);
+    f.current.value = log('乙', 98765);
+    await nextTick();
+    expect(f.panel.filteredEntries.value).toHaveLength(1);
+    f.panel.refresh();
+    expect(f.panel.filteredEntries.value).toHaveLength(0);
+    expect(f.panel.expandedRawSequences.value.size).toBe(0);
+    f.panel.keyword.value = '98765';
+    expect(f.panel.filteredEntries.value).toHaveLength(1);
   } finally {
     f.stop();
   }

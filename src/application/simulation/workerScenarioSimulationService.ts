@@ -1,5 +1,5 @@
 import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
-import type { ScenarioBuildAttributes } from '../editor/scenarioBuildAttributes';
+import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
 import type { ScenarioDocument } from '../../core/project/schema';
 import type { RecursiveSkillChain } from './recursiveSkillChain';
 import type {
@@ -15,7 +15,7 @@ import type {
 import type { RecordedPlayerActions } from './recordedPlayerActions';
 import { fromSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
 import {
-  scenarioSimulationGameDataSelectionKey,
+  ScenarioGameDataSelection,
   type ScenarioSimulationGameData,
 } from './scenarioSimulationGameData';
 
@@ -71,7 +71,9 @@ export class WorkerScenarioSimulationService {
   private subscribers = new Set<ScenarioSimulationPerformanceSubscriber>();
   constructor(
     private readonly worker: Worker,
-    private readonly captureGameData: (scenario: ScenarioDocument) => ScenarioSimulationGameData,
+    private readonly captureGameData: (
+      selection: ScenarioGameDataSelection,
+    ) => ScenarioSimulationGameData,
     private readonly buildPreview?: {
       needsUpdate(scenario: ScenarioDocument): boolean;
       publish(scenario: ScenarioDocument, attributes: ScenarioBuildAttributes): void;
@@ -244,12 +246,10 @@ export class WorkerScenarioSimulationService {
     this.active = task;
     try {
       // 定义集合未变化时由 Worker 复用。
-      const selectionKey = scenarioSimulationGameDataSelectionKey(task.request.scenario);
-      const gameDataKey = `${this.revision}\u001e${selectionKey}`;
+      const selection = new ScenarioGameDataSelection(task.request.scenario);
+      const gameDataKey = `${this.revision}\u001e${selection.key}`;
       const gameData =
-        this.sentGameDataKey === gameDataKey
-          ? undefined
-          : this.captureGameData(task.request.scenario);
+        this.sentGameDataKey === gameDataKey ? undefined : this.captureGameData(selection);
       const previewBuild =
         !task.request.plan &&
         !task.request.replay &&

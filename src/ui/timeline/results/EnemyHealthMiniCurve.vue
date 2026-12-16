@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFrameSeconds } from '../timeFormatting';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { EnemyHealthCurve } from '../../../core/projection/enemyHealthCurves';
@@ -14,7 +15,6 @@ const props = defineProps<{
   top: number;
   framePx: (frame: number) => number;
   pxFrame: (px: number) => number;
-  scrollLeft: number;
 }>();
 const { t } = useI18n();
 const hoverFrame = ref<number>();
@@ -47,7 +47,7 @@ const tooltip = computed(() => {
     props.endFrame,
     Math.max(props.startFrame, hoverFrame.value ?? props.endFrame),
   );
-  return `${props.name} · ${t('resourceMonitor.labels.enemyHp')} ${Math.round(valueAt(frame)).toLocaleString()} / ${Math.round(props.curve.maxValue).toLocaleString()} · ${(frame / 30).toFixed(2)}s`;
+  return `${props.name} · ${t('resourceMonitor.labels.enemyHp')} ${Math.round(valueAt(frame)).toLocaleString()} / ${Math.round(props.curve.maxValue).toLocaleString()} · ${formatFrameSeconds(frame, 'fixed')}`;
 });
 function updateHover(event: PointerEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -61,7 +61,7 @@ function updateHover(event: PointerEvent): void {
     <div
       class="enemy-health-mini"
       :style="{
-        left: framePx(startFrame) - scrollLeft + 'px',
+        left: framePx(startFrame) + 'px',
         top: top + 'px',
         width: width + 'px',
         height: HEIGHT + 'px',

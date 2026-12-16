@@ -2,9 +2,10 @@
  * 轨道内嵌的干员、武器与装备实例和版本化游戏数据之间的严格校验。
  * 调用方必须先完成项目结构校验；本层只处理定义身份、装备约束和跨定义引用。
  */
-import type { EndaxisProjectDocument, TrackDocument } from '../project/schema';
+import { TRACK_GEAR_SLOT_TYPES, TRACK_GEAR_SLOTS } from '../project/trackEquipment';
+import type { EndaxisProjectDocument } from '../project/schema';
 import type { ValidationIssue } from '../project/validation';
-import type { GearDefinition, GearSlotType, WeaponDefinition } from './equipmentDefinition';
+import type { GearDefinition, WeaponDefinition } from './equipmentDefinition';
 import type { OperatorDefinition } from './operatorDefinition';
 
 type BuildDefinitionIndex = {
@@ -20,19 +21,6 @@ type BuildDefinitionIndex = {
   ): Pick<GearDefinition, 'slug' | 'slotType' | 'traits' | 'gearSetSlug'> | null;
   getGearSet(slug: string): { readonly slug: string } | null;
 };
-
-const trackGearSlotTypes = {
-  armor: 'armor',
-  gloves: 'gloves',
-  accessory1: 'accessory',
-  accessory2: 'accessory',
-} as const satisfies Record<keyof TrackDocument['gears'], GearSlotType>;
-const trackGearSlots = [
-  'armor',
-  'gloves',
-  'accessory1',
-  'accessory2',
-] as const satisfies readonly (keyof TrackDocument['gears'])[];
 
 function validateDefinitionIdentity(
   requestedSlug: string,
@@ -153,7 +141,7 @@ export function validateProjectBuildDefinitionReferences(
         }
       }
 
-      for (const slot of trackGearSlots) {
+      for (const slot of TRACK_GEAR_SLOTS) {
         const instance = track.gears[slot];
         if (instance === null) continue;
         const gearPath = `${trackPath}.gears.${slot}`;
@@ -174,7 +162,7 @@ export function validateProjectBuildDefinitionReferences(
           continue;
         }
 
-        const expectedSlotType = trackGearSlotTypes[slot];
+        const expectedSlotType = TRACK_GEAR_SLOT_TYPES[slot];
         if (definition.slotType !== expectedSlotType) {
           issues.push({
             path: `${gearPath}.gearSlug`,

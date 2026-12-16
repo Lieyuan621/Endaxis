@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CombatOperatorProgram } from '../combat/runtime/combatRuntimeAssembly';
+import type { CombatOperatorProgram } from '../combat/runtime/combatRuntimeProgram';
 import type { ResolvedOperatorPanel } from './resolveOperatorPanel';
 import { createDefaultOperatorInstance } from '../../application/editor/loadoutBuildFactory';
 import { perlica } from '../../data/operators/perlica.generated';
@@ -12,6 +12,7 @@ import {
 function operator(costs: readonly number[]): CombatOperatorProgram {
   return {
     operatorId: 'operator:alpha',
+    panel: panel(),
     skills: costs.map((value, index) => ({
       operatorId: 'operator:alpha',
       skillGroupKey: 'ultimate',
@@ -58,9 +59,7 @@ describe('resolveScenarioOperatorResourceRules', () => {
   });
 
   it('uses patched ultimate costs and the resolved panel gain multiplier', () => {
-    expect(
-      resolveScenarioOperatorResourceRules([operator([68])], [panel()]).get('operator:alpha'),
-    ).toEqual({
+    expect(resolveScenarioOperatorResourceRules([operator([68])]).get('operator:alpha')).toEqual({
       maxUltimateEnergy: 68,
       ultimateEnergyGainMultiplier: 1.25,
       allowedUltimateEnergyRecoveryTags: null,
@@ -68,15 +67,20 @@ describe('resolveScenarioOperatorResourceRules', () => {
   });
 
   it('accepts form variants only when their resulting costs agree', () => {
-    expect(resolveScenarioOperatorResourceRules([operator([80, 80])], [panel()])).toBeDefined();
-    expect(() => resolveScenarioOperatorResourceRules([operator([80, 100])], [panel()])).toThrow(
+    expect(resolveScenarioOperatorResourceRules([operator([80, 80])])).toBeDefined();
+    expect(() => resolveScenarioOperatorResourceRules([operator([80, 100])])).toThrow(
       'inconsistent ultimate energy costs',
     );
   });
 
   it('requires the panel from the same resolved build', () => {
-    expect(() => resolveScenarioOperatorResourceRules([operator([80])], [])).toThrow(
-      'has no resolved panel',
-    );
+    expect(() =>
+      resolveScenarioOperatorResourceRules([
+        { ...operator([80]), panel: { ...panel(), operatorId: 'other' } },
+      ]),
+    ).toThrow('has no resolved panel');
+    expect(() =>
+      resolveScenarioOperatorResourceRules([{ ...operator([80]), panel: undefined }]),
+    ).toThrow('has no resolved panel');
   });
 });

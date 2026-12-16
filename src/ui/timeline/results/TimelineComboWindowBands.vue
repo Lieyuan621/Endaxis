@@ -1,57 +1,36 @@
 <script setup lang="ts">
+import { formatFrameSeconds } from '../timeFormatting';
+import type { TimelineAxis } from '../timelineGeometry';
 /** 复刻旧版轨道底边的连携窗口线；几何只读取运行时生命周期投影。 */
 import { computed } from 'vue';
 import { PROJECT_FPS } from '../../../core/project/schema';
 import type { ComboWindowTimelineSegment } from '../../../core/projection/comboWindowTimelineViz';
-import { frameToTimelinePx } from '../timelineGeometry';
 
 const props = defineProps<{
   segments: readonly ComboWindowTimelineSegment[];
-  prepFrames: number;
-  pxPerFrame: number;
+  axis: TimelineAxis;
   actionTop: number;
   label: string;
   lockedLabel: string;
   perfectLabel?: string;
-
-  prepExpanded: boolean;
 }>();
 
 /** 旧版连携窗口固定使用连携技主题金色，不跟随干员属性色。 */
 const COMBO_WINDOW_COLOR = '#fdd900';
 const ACTION_HEIGHT = 50;
 
-function formatDuration(frames: number): string {
-  if (frames < PROJECT_FPS) return `${frames}f`;
-  const seconds = frames / PROJECT_FPS;
-  return `${Number(seconds.toFixed(2))}s`;
-}
-
 const items = computed(() =>
   props.segments.map(segment => {
     const durationFrames = Math.max(0, segment.endFrame - segment.startFrame);
+    const left = props.axis.x(segment.startFrame);
     return {
       ...segment,
-      left: frameToTimelinePx(
-        segment.startFrame,
-        props.prepFrames,
-        props.pxPerFrame,
-        props.prepExpanded,
-      ),
-      width:
-        frameToTimelinePx(
-          segment.endFrame,
-          props.prepFrames,
-          props.pxPerFrame,
-          props.prepExpanded,
-        ) -
-        frameToTimelinePx(
-          segment.startFrame,
-          props.prepFrames,
-          props.pxPerFrame,
-          props.prepExpanded,
-        ),
-      duration: formatDuration(durationFrames),
+      left,
+      width: props.axis.x(segment.endFrame) - left,
+      duration:
+        durationFrames < PROJECT_FPS
+          ? `${durationFrames}f`
+          : formatFrameSeconds(durationFrames, 'compact'),
     };
   }),
 );

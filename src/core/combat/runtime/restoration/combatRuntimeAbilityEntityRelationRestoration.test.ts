@@ -1,3 +1,4 @@
+import { TestBuffTarget } from '../../buffs/buffTestFixtures';
 import { expect, it, vi } from 'vitest';
 import type {
   CompiledAbilityEntityChildSkillProgram,
@@ -7,10 +8,9 @@ import type {
 import { createActionGraphCompilation } from '../../../compiler/compileActionGraph';
 import type { ActionGraphStep } from '../../../../../packages/game-data-contract/src/actionGraph';
 import { ProgramIndex } from '../programIndex';
-import type { CombatOperatorProgram } from '../combatRuntimeAssembly';
+import type { CombatOperatorProgram } from '../combatRuntimeProgram';
 import type { BuffOperationTarget } from '../../buffs/buffOperationExecutor';
 import { buffReferenceKey } from '../../buffs/buffReference';
-import { CombatBuffContainer } from '../../buffs/combatBuffs';
 import { CombatAttributeSet } from '../../attributes/combatAttributes';
 import { CallbackSkillPrograms } from '../../abilities/callbackSkillPrograms';
 import { AbilityEntityChildSkillRuntime } from '../../abilities/abilityEntityChildSkillRuntime';
@@ -151,7 +151,7 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
   const finishAttached = vi.fn(() => true);
   const execute = vi.fn(() => true);
   const target = Object.assign(
-    new CombatBuffContainer(reference.ownerId, new CombatAttributeSet<string>()),
+    new TestBuffTarget(reference.ownerId, new CombatAttributeSet<string>()),
     {
       resolveHandle: (ref: typeof reference) => ({
         isRecycled: false,
@@ -167,23 +167,21 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
   const relations = bindRestoredCombatRuntimeAbilityEntityRelations({
     foundation: { semanticEvents: new CombatSemanticEventRuntime() },
     entities,
-    operators: {
-      programs: new Map([
-        [
-          'operator',
-          {
-            operatorId: 'operator',
-            skills: [],
-            abilityEntityDefinitions: {
-              orb: {
-                lifetime: { kind: 'infinite' },
-                childSkill: childProgram,
-              },
+    operators: new Map([
+      [
+        'operator',
+        {
+          operatorId: 'operator',
+          skills: [],
+          abilityEntityDefinitions: {
+            orb: {
+              lifetime: { kind: 'infinite' },
+              childSkill: childProgram,
             },
           },
-        ],
-      ]),
-    },
+        },
+      ],
+    ]),
     childSkillPrograms: programs,
     createPassiveOperations: () => {
       throw new Error('fixture has no passives');
@@ -191,10 +189,13 @@ it('统一恢复能力实体子技能和直属子 Buff，且不重放子技能�
     registerPassive: () => {
       throw new Error('fixture has no passive subscriptions');
     },
-    createChildSkillBindings: () => ({
-      createCallbackSkillHost,
-      operations: { execute, evaluate: () => true },
-    }),
+    createChildSkillBindings: ({ ownerId, entityId, program, origin }) => {
+      expect(ownerId).toBe('operator');
+      expect(entityId).toBe('orb');
+      expect(program).toBe(childProgram);
+      expect(origin).toBeUndefined();
+      return { createCallbackSkillHost, operations: { execute, evaluate: () => true } };
+    },
   });
 
   expect(execute).not.toHaveBeenCalled();

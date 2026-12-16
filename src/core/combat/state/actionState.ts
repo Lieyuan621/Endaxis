@@ -204,6 +204,10 @@ export interface BoneAttachState {
   targetId: string | null;
 }
 
+export interface SingleActionRegistration {
+  registrationId: number | null;
+}
+
 /** 当前动作按顺序持有的登记；结束时逐项解除，同一动作的多项登记共享寿命。 */
 export interface ActionRegistrationState {
   registrationIds: number[];
@@ -237,14 +241,14 @@ export interface OperationStateByKind {
   dealDamage: { snapshot?: DamageCalculationSnapshot };
   addEntityTags: ActionEntityTagsState;
   boneAttach: BoneAttachState;
-  changePlayerActionMode: ActionRegistrationState;
+  changePlayerActionMode: SingleActionRegistration;
   overrideBasicAttackMapping: ActionRegistrationState;
-  overrideMultiDashLimit: ActionRegistrationState;
-  changeSkillSlot: ActionRegistrationState;
-  disableNormalSkill: ActionRegistrationState;
-  limitMovementGait: ActionRegistrationState;
-  skillAffix: ActionRegistrationState;
-  startTyphoeaArchery: ActionRegistrationState;
+  overrideMultiDashLimit: { active: boolean };
+  changeSkillSlot: SingleActionRegistration;
+  disableNormalSkill: { applications: number };
+  limitMovementGait: { applications: number };
+  skillAffix: SingleActionRegistration;
+  startTyphoeaArchery: SingleActionRegistration;
   applyBuff: ActionBuffReferencesState;
   inheritBuffById: ActionBuffReferencesState;
   holdBuffsById: ActionBuffReferencesState;

@@ -1,24 +1,24 @@
 import type {
+  BuffBaseProperties,
   BuffDuration,
   BuffKeywordEnhancementDefinition,
   BuffMaxStackCount,
-  BuffPriority,
   BuffShieldAttributeValue,
   BuffShieldDefinition,
   BuffStackingType,
   BuffSustainedProtectionDefinition,
   BuffTimeClock,
   BuffTriggerCount,
-  CombatBuffChildPresentation,
-  CombatBuffPresentation,
 } from '../../../../packages/game-data-contract/src/buffs.ts';
+import type { BuffLookupQuery } from '../../../../packages/game-data-contract/src/conditions';
 import type { ModifierConditionRuntime } from '../actions/modifierConditionRuntime';
 import type { DamageModifierConditionRuntime } from '../damage/damageModifiers';
+import { mapActiveBuffAttributes } from './activeBuffAttributes';
 import type { AppliedDamageModifier } from '../damage/damageScale';
 import type { PoiseModifierConditionInput } from '../damage/poiseModifiers';
 import type { HealModifierConditionInput } from '../heal/healModifiers';
 import type { CombatObjectRef } from '../receipt/combatReceipt';
-import type { ActionSequenceState } from '../state/actionState';
+import { bindBuffModifiers, type CompiledModifier } from './buffModifierBinding';
 import type { RuntimeTargetContextState } from '../state/abilityState';
 import type {
   ActionValueCalculation,
@@ -26,7 +26,7 @@ import type {
   BuffFinishReason,
   BuffReference,
 } from '../state/foundationState';
-import type { BuffShieldState, BuffStackingState } from '../state/instanceState';
+import type { BuffShieldState } from '../state/instanceState';
 import {
   createBuffContainerState,
   createBuffInstanceState,
@@ -53,16 +53,13 @@ import {
 import { resolveBuffReferenceState } from './buffReference';
 import { BuffChildren } from './buffChildren';
 import { SHIELD_EPSILON, absorbShieldDamage, refreshShieldConsumed } from './buffShieldExecution';
+import { BuffStackingGroup, isEnhancement } from './buffStackingExecution';
 import {
-  applyTimedBuffEnhancement,
-  canGrowBuffStacking,
-  countBuffStackingEnhancements,
-  countBuffStackingInstances,
-  enhanceBuffStacking,
-  growBuffStacking,
-  refreshBuffStackingPriority,
-  type BuffStackingHost,
-} from './buffStackingExecution';
+  resolveBuffCount,
+  resolveBuffDuration,
+  resolveBuffPriority,
+  resolveOptionalBuffNumber,
+} from './buffNumbers';
 // 纯数据契约由独立包唯一声明；此路径保留兼容导出。
 export {
   BUFF_STACKING_TYPES,
@@ -96,8 +93,6 @@ import type {
 import type { DamageType } from '../../game-data/operatorDefinition';
 import { ActionBlackboard, type ActionBlackboardValue } from '../actions/actionBlackboard';
 import {
-  ATTRIBUTE_MODIFIER_IDENTITY,
-  ATTRIBUTE_MODIFIER_SLOTS,
   attributeModifierValues,
   createCombatAttributeModifier,
   type AttributeModifierSlot,
@@ -105,14 +100,22 @@ import {
   type AttributeModifierValues,
   type CombatAttributeSet,
 } from '../attributes/combatAttributes';
-import { DamageModifier } from '../damage/damageModifiers';
+import { applyDamageModifier, type DamageModifier } from '../damage/damageModifiers';
 import type {
   DamageModifierSide,
   DamageProcessTiming,
   PlayerDamageContext,
 } from '../damage/playerDamageContext';
-import { PoiseModifier, type PoiseCalculationContext } from '../damage/poiseModifiers';
-import { HealModifier, type HealCalculationContext } from '../heal/healModifiers';
+import {
+  applyPoiseModifier,
+  type PoiseModifier,
+  type PoiseCalculationContext,
+} from '../damage/poiseModifiers';
+import {
+  applyHealModifier,
+  type HealModifier,
+  type HealCalculationContext,
+} from '../heal/healModifiers';
 import {
   createSharedSpGainModifier,
   type SharedSpGainModifierSet,
@@ -127,8 +130,8 @@ import {
   ATTRIBUTE_MODIFIER_SOURCES,
   type AttributeModifierSource,
   type CombatAttributeModifier,
-  type HealModifier as HealModifierState,
-  type PoiseModifier as PoiseModifierState,
+  type HealModifierState,
+  type PoiseModifierState,
   type SharedSpGainAttribute,
   type SharedSpGainModifierOperation,
 } from '../state/foundationState';
@@ -141,7 +144,6 @@ import type { AbilityTickDeltas } from '../time/timeDilationRuntime';
 import { advanceBuffTriggers } from './buffLifecycleExecution';
 
 const BUFF_LIFETIME_EPSILON = 0.00001;
-const BUFF_PRIORITY_EPSILON = 0.00001;
 
 /** 从 Buff 实例黑板读取单个原生属性槽位值的动态修正。 */
 export interface BuffBlackboardAttributeModifierValues {
@@ -224,50 +226,24 @@ export interface BuffLifecycleActions<Key extends string> {
 }
 
 /** 可复用、不可变的 Buff 定义；实例状态不应写回这里。 */
-export interface CombatBuffDefinition<Key extends string> {
+export interface CombatBuffDefinition<Key extends string> extends BuffBaseProperties {
   readonly id: string;
-  readonly affixSkillCastIdentity?: 'sourceSkillCast';
-  readonly presentation?: CombatBuffPresentation;
-  /** 原生关键词载体创建的表现子 Buff，可同时显示多个元素图标。 */
-  readonly childPresentations?: readonly CombatBuffChildPresentation[];
-  readonly timeClock?: BuffTimeClock;
-  /** Buff 实例自身的原生分类标签；不等同于启用期间可能挂到所属实体的标签。 */
-  readonly applyTags?: readonly GameplayTag[];
-  /** 跳过施加标签对应的免疫检查。 */
-  readonly ignoreTagImmune?: boolean;
-  readonly dispelLevel?: number;
-  /** Buff 到期但被 ExtendBuffAction 阻止结束后，临时注册到所属实体的标签。 */
-  readonly extendTags?: readonly GameplayTag[];
-  readonly stackingType: BuffStackingType;
-  readonly stackingKey?: string;
-  readonly priority?: BuffPriority;
   readonly maxStackCount?: BuffMaxStackCount;
-  /** 缺少持续时间表示已还原出的无限生命周期。 */
-  readonly durationSeconds?: BuffDuration;
-  readonly addingCooldownSeconds?: BuffDuration;
-  readonly ignoreAddingCooldown?: boolean;
-  readonly triggerIntervalSeconds?: BuffDuration;
-  readonly waitFirstTriggerInterval?: boolean;
-  readonly maxTriggerCount?: BuffTriggerCount;
-  readonly blackboard?: Readonly<Record<string, ActionBlackboardValue>>;
-  readonly damageModifiers?: readonly (Omit<DamageModifierDefinition, 'condition'> & {
-    readonly createCondition?: (
-      buff: CombatBuff<Key>,
-      state?: ActionSequenceState,
-    ) => DamageModifierConditionRuntime;
-  })[];
-  readonly healModifiers?: readonly (Omit<HealModifierDefinition, 'condition'> & {
-    readonly createCondition?: (
-      buff: CombatBuff<Key>,
-      state?: ActionSequenceState,
-    ) => ModifierConditionRuntime<HealModifierConditionInput>;
-  })[];
-  readonly poiseModifiers?: readonly (Omit<PoiseModifierDefinition, 'condition'> & {
-    readonly createCondition?: (
-      buff: CombatBuff<Key>,
-      state?: ActionSequenceState,
-    ) => ModifierConditionRuntime<PoiseModifierConditionInput>;
-  })[];
+  readonly damageModifiers?: readonly CompiledModifier<
+    Key,
+    DamageModifierDefinition,
+    DamageModifierConditionRuntime
+  >[];
+  readonly healModifiers?: readonly CompiledModifier<
+    Key,
+    HealModifierDefinition,
+    ModifierConditionRuntime<HealModifierConditionInput>
+  >[];
+  readonly poiseModifiers?: readonly CompiledModifier<
+    Key,
+    PoiseModifierDefinition,
+    ModifierConditionRuntime<PoiseModifierConditionInput>
+  >[];
   readonly keywordEnhancements?: readonly BuffKeywordEnhancementDefinition[];
   readonly attributeModifiers?: readonly BuffAttributeModifierDefinition<Key>[];
   /**
@@ -408,97 +384,97 @@ export class CombatBuff<Key extends string> {
     options?: CombatBuffAddOptions,
     restoredState?: BuffInstanceState<Key>,
   ) {
-    if (restoredState !== undefined) {
+    this.finishParentGlobalBuff = options?.finishParentGlobalBuff ?? null;
+    this.getSourceAttributeValue = options?.getSourceAttributeValue ?? null;
+    const sourceAttributeOwnerId =
+      options?.sourceAttributeOwnerId ?? (this.getSourceAttributeValue === null ? null : sourceId);
+    if (restoredState) {
+      const identity = restoredState.identity;
       if (
-        restoredState.identity.ownerId !== owner.ownerId ||
-        restoredState.identity.instanceId !== instanceId ||
-        restoredState.identity.definitionId !== definition.id ||
-        restoredState.identity.sourceId !== sourceId
-      ) {
+        identity.ownerId !== owner.ownerId ||
+        identity.instanceId !== instanceId ||
+        identity.definitionId !== definition.id ||
+        identity.sourceId !== sourceId
+      )
         throw new Error(`restored Buff '${definition.id}' identity does not match its binding`);
-      }
-      this.#state = restoredState;
-      this.blackboard = ActionBlackboard.bindRuntimeState(restoredState.blackboard);
-      // 切面保留与来源实体的黑板别名；来源可能已回收，不重新绑定到接收者。
-      this.finishParentGlobalBuff = options?.finishParentGlobalBuff ?? null;
-      this.getSourceAttributeValue = options?.getSourceAttributeValue ?? null;
-      const sourceAttributeOwnerId =
-        options?.sourceAttributeOwnerId ??
-        (this.getSourceAttributeValue === null ? null : restoredState.identity.sourceId);
       if (
         restoredState.sourceAttributeOwnerId !== sourceAttributeOwnerId ||
-        (restoredState.sourceAttributeOwnerId !== null && this.getSourceAttributeValue === null)
-      ) {
+        (sourceAttributeOwnerId !== null && this.getSourceAttributeValue === null)
+      )
         throw new Error(`restored Buff '${definition.id}' source attribute binding does not match`);
+      for (const [key, label] of [
+        ['damageModifiers', 'damage modifier'],
+        ['healModifiers', 'heal modifier'],
+        ['poiseModifiers', 'poise modifier'],
+        ['sharedSpGainModifiers', 'SP modifier'],
+        ['shields', 'shield'],
+      ] as const) {
+        if ((definition[key]?.length ?? 0) !== restoredState[key].length)
+          throw new Error(`restored Buff '${definition.id}' ${label} count does not match`);
       }
-      const damageDefinitions = definition.damageModifiers ?? [];
-      if (damageDefinitions.length !== restoredState.damageModifiers.length) {
-        throw new Error(`restored Buff '${definition.id}' damage modifier count does not match`);
-      }
-      if ((definition.healModifiers?.length ?? 0) !== restoredState.healModifiers.length) {
-        throw new Error(`restored Buff '${definition.id}' heal modifier count does not match`);
-      }
-      if ((definition.poiseModifiers?.length ?? 0) !== restoredState.poiseModifiers.length) {
-        throw new Error(`restored Buff '${definition.id}' poise modifier count does not match`);
-      }
-      if (
-        (definition.sharedSpGainModifiers?.length ?? 0) !==
-        restoredState.sharedSpGainModifiers.length
-      ) {
-        throw new Error(`restored Buff '${definition.id}' SP modifier count does not match`);
-      }
-      this.damageModifiers = damageDefinitions.map(
-        (modifier, index) =>
-          new DamageModifier(
-            owner.ownerId,
-            modifier,
-            restoredState.damageModifiers[index]!.numberSource,
-            modifier.createCondition?.(
-              this,
-              restoredState.damageModifiers[index]!.condition ?? undefined,
-            ),
-            restoredState.damageModifiers[index],
-          ),
+      // 切面保留与来源实体的黑板别名。来源可能已回收，不重新绑定到接收者。
+      this.#state = restoredState;
+      this.blackboard = ActionBlackboard.bindRuntimeState(restoredState.blackboard);
+    } else {
+      this.blackboard = new ActionBlackboard(
+        definition.blackboard,
+        owner.sourceEntityBlackboard(sourceId),
       );
-      this.healModifiers = (definition.healModifiers ?? []).map((modifier, index) => {
-        const saved = restoredState.healModifiers[index]!;
-        return new HealModifier(
-          owner.ownerId,
-          modifier,
-          saved.numberSource,
-          modifier.createCondition?.(this, saved.condition ?? undefined),
-          saved,
-        );
-      });
-      this.poiseModifiers = (definition.poiseModifiers ?? []).map((modifier, index) => {
-        const saved = restoredState.poiseModifiers[index]!;
-        return new PoiseModifier(
-          owner.ownerId,
-          modifier,
-          saved.numberSource,
-          modifier.createCondition?.(this, saved.condition ?? undefined),
-          saved,
-        );
-      });
-      this.#duringEnableAction = definition.actions?.duringEnable?.createRuntimeInstance() ?? null;
-      const shieldDefinitions = definition.shields ?? [];
-      if (shieldDefinitions.length !== restoredState.shields.length) {
-        throw new Error(`restored Buff '${definition.id}' shield count does not match`);
-      }
-      this.shields = shieldDefinitions.map(
-        (shield, index) => new CombatShield(this, shield, restoredState.shields[index]),
+      this.#state = createBuffInstanceState<Key>(
+        { ownerId: owner.ownerId, instanceId, definitionId: definition.id, sourceId },
+        this.blackboard.runtimeState,
       );
-      this.#tickHost = this.#createTickHost();
-      return;
+      this.#initialize(options, sourceAttributeOwnerId);
     }
-    this.blackboard = new ActionBlackboard(
-      definition.blackboard,
-      owner.sourceEntityBlackboard(sourceId),
+
+    this.damageModifiers = bindBuffModifiers(
+      this,
+      definition.damageModifiers,
+      restoredState?.damageModifiers,
     );
-    this.#state = createBuffInstanceState<Key>(
-      { ownerId: owner.ownerId, instanceId, definitionId: definition.id, sourceId },
-      this.blackboard.runtimeState,
+    this.healModifiers = bindBuffModifiers(
+      this,
+      definition.healModifiers,
+      restoredState?.healModifiers,
     );
+    this.poiseModifiers = bindBuffModifiers(
+      this,
+      definition.poiseModifiers,
+      restoredState?.poiseModifiers,
+    );
+    if (!restoredState) {
+      this.#state.damageModifiers = this.damageModifiers.map(modifier => modifier.runtimeState);
+      this.#state.healModifiers = this.healModifiers.map(modifier => modifier.runtimeState);
+      this.#state.poiseModifiers = this.poiseModifiers.map(modifier => modifier.runtimeState);
+      this.#state.attributes.modifiers = this.createAttributeModifiers();
+      this.#state.sharedSpGainModifiers = (definition.sharedSpGainModifiers ?? []).map(modifier =>
+        createSharedSpGainModifier(
+          modifier.attribute,
+          modifier.operation,
+          modifier.value,
+          modifier.applyToReturnSpGain,
+        ),
+      );
+      if (this.#state.sharedSpGainModifiers.length > 0 && owner.sharedSpGainModifiers === null) {
+        throw new Error(
+          `buff '${definition.id}' requires a shared SP gain modifier set on its owner`,
+        );
+      }
+    }
+    this.#duringEnableAction = definition.actions?.duringEnable?.createRuntimeInstance() ?? null;
+    this.shields = (definition.shields ?? []).map(
+      (shield, index) => new CombatShield(this, shield, restoredState?.shields[index]),
+    );
+    if (!restoredState)
+      for (const shield of this.shields) this.#state.shields.push(shield.runtimeState);
+    this.#tickHost = this.#createTickHost();
+  }
+
+  #initialize(
+    options: CombatBuffAddOptions | undefined,
+    sourceAttributeOwnerId: string | null,
+  ): void {
+    const { definition, owner, sourceId } = this;
     if (options?.partTransferInfo !== undefined)
       this.#state.partTransferInfo = copyEnemyPartTransferInfo(
         options.partTransferInfo,
@@ -522,9 +498,7 @@ export class CombatBuff<Key extends string> {
       this.#state.inheritedTargetGroups = new RuntimeTargetContext(
         options.inheritedTargetGroups,
       ).snapshot();
-    this.getSourceAttributeValue = options?.getSourceAttributeValue ?? null;
-    this.#state.sourceAttributeOwnerId =
-      options?.sourceAttributeOwnerId ?? (this.getSourceAttributeValue === null ? null : sourceId);
+    this.#state.sourceAttributeOwnerId = sourceAttributeOwnerId;
     if ((this.getSourceAttributeValue === null) !== (this.#state.sourceAttributeOwnerId === null)) {
       throw new Error(`buff '${definition.id}' source attribute binding requires owner identity`);
     }
@@ -556,7 +530,6 @@ export class CombatBuff<Key extends string> {
       }
       this.recordBuffAffixSkillCastId(this.skillCastInfo.skillCastId);
     }
-    this.finishParentGlobalBuff = options?.finishParentGlobalBuff ?? null;
     this.#state.priority = resolveBuffPriority(definition, this.blackboard);
     const duration = resolveBuffDuration(definition, this.blackboard);
     if (definition.stackingType === 'timedGrowingEnhance') {
@@ -570,7 +543,12 @@ export class CombatBuff<Key extends string> {
       this.#state.lifecycle.remainingDuration = duration;
       this.#state.lifecycle.timedGrowthPeriod = null;
     }
-    this.#state.trigger.remainingCount = resolveBuffTriggerCount(definition, this.blackboard);
+    this.#state.trigger.remainingCount = resolveBuffCount(
+      definition.id,
+      'trigger count',
+      definition.maxTriggerCount,
+      this.blackboard,
+    );
     const triggerInterval = resolveOptionalBuffNumber(
       definition.id,
       'trigger interval',
@@ -586,54 +564,6 @@ export class CombatBuff<Key extends string> {
         ? triggerInterval
         : 0;
     }
-    this.damageModifiers = (definition.damageModifiers ?? []).map(
-      modifier =>
-        new DamageModifier(
-          owner.ownerId,
-          modifier,
-          { buffId: definition.id, blackboard: this.#state.blackboard },
-          modifier.createCondition?.(this),
-        ),
-    );
-    this.#state.damageModifiers = this.damageModifiers.map(modifier => modifier.runtimeState);
-    this.healModifiers = (definition.healModifiers ?? []).map(
-      modifier =>
-        new HealModifier(
-          owner.ownerId,
-          modifier,
-          { buffId: definition.id, blackboard: this.#state.blackboard },
-          modifier.createCondition?.(this),
-        ),
-    );
-    this.#state.healModifiers = this.healModifiers.map(modifier => modifier.runtimeState);
-    this.poiseModifiers = (definition.poiseModifiers ?? []).map(
-      modifier =>
-        new PoiseModifier(
-          owner.ownerId,
-          modifier,
-          { buffId: definition.id, blackboard: this.#state.blackboard },
-          modifier.createCondition?.(this),
-        ),
-    );
-    this.#state.poiseModifiers = this.poiseModifiers.map(modifier => modifier.runtimeState);
-    this.#state.attributes.modifiers = this.createAttributeModifiers();
-    this.#state.sharedSpGainModifiers = (definition.sharedSpGainModifiers ?? []).map(modifier =>
-      createSharedSpGainModifier(
-        modifier.attribute,
-        modifier.operation,
-        modifier.value,
-        modifier.applyToReturnSpGain,
-      ),
-    );
-    if (this.#state.sharedSpGainModifiers.length > 0 && owner.sharedSpGainModifiers === null) {
-      throw new Error(
-        `buff '${definition.id}' requires a shared SP gain modifier set on its owner`,
-      );
-    }
-    this.#duringEnableAction = definition.actions?.duringEnable?.createRuntimeInstance() ?? null;
-    this.shields = (definition.shields ?? []).map(shield => new CombatShield(this, shield));
-    this.#state.shields.push(...this.shields.map(shield => shield.runtimeState));
-    this.#tickHost = this.#createTickHost();
   }
 
   #createTickHost(): BuffTickHost {
@@ -789,53 +719,61 @@ export class CombatBuff<Key extends string> {
   enable(): void {
     if (this.#state.lifecycle.finished || this.#state.lifecycle.enabled) return;
     this.#state.lifecycle.enabled = true;
+    // 启用过程中事件可以同步停用或结束自身，之后不能继续登记效果。
     this.owner.options.onBuffEnabledChanged?.(this);
+    if (!this.isEnabled) return;
     if (!this.#state.lifecycle.started) {
       this.#state.lifecycle.started = true;
       this.definition.actions?.start?.(this);
+      if (!this.isEnabled) return;
       this.triggerInternal(0);
+      if (!this.isEnabled) return;
     }
 
     try {
       this.assertAttributeModifierTargetsSupported();
-      this.owner.registerDamageModifiers(this);
-      this.owner.registerHealModifiers(this.healModifiers);
-      this.owner.registerPoiseModifiers(this.poiseModifiers);
-      this.owner.registerShields(this.shields);
+      this.owner.registerCombatModifiers(this);
+      if (!this.isEnabled) return;
       this.owner.registerSustainedProtection(this);
       this.addApplyTags();
+      if (!this.isEnabled) {
+        // 标签逐项通知。完成整批登记后再撤回，避免提前移除其他实例持有的同名标签。
+        this.removeApplyTags();
+        return;
+      }
       this.owner.attributes.batchChanges(() => {
         for (const modifier of this.attributeModifiers) this.owner.attributes.addModifier(modifier);
       });
+      if (!this.isEnabled) return;
       this.registerSharedSpGainModifiers();
     } catch (error) {
       this.unregisterSharedSpGainModifiers();
       this.removeAttributeModifiers();
-      this.owner.unregisterDamageModifiers(this.damageModifiers);
-      this.owner.unregisterHealModifiers(this.healModifiers);
-      this.owner.unregisterPoiseModifiers(this.poiseModifiers);
-      this.owner.unregisterShields(this.shields);
-      this.owner.unregisterSustainedProtection(this);
-      this.removeApplyTags();
+      this.#unregisterCombatModifiers();
       this.#state.lifecycle.enabled = false;
       throw error;
     }
     this.definition.actions?.enable?.(this);
-    this.#duringEnableAction?.tryExecute(this);
+    if (this.isEnabled) this.#duringEnableAction?.tryExecute(this);
+  }
+
+  #unregisterCombatModifiers(): void {
+    this.owner.unregisterCombatModifiers(this);
+    this.removeApplyTags();
+  }
+
+  #unregisterEffects(): void {
+    this.#unregisterCombatModifiers();
+    this.removeAttributeModifiers();
+    this.unregisterSharedSpGainModifiers();
   }
 
   disable(): void {
     if (!this.#state.lifecycle.enabled) return;
     this.definition.actions?.disable?.(this);
+    if (!this.isEnabled) return;
     this.endDuringEnableAction();
-    this.owner.unregisterDamageModifiers(this.damageModifiers);
-    this.owner.unregisterHealModifiers(this.healModifiers);
-    this.owner.unregisterPoiseModifiers(this.poiseModifiers);
-    this.owner.unregisterShields(this.shields);
-    this.owner.unregisterSustainedProtection(this);
-    this.removeApplyTags();
-    this.removeAttributeModifiers();
-    this.unregisterSharedSpGainModifiers();
+    this.#unregisterEffects();
     this.#state.lifecycle.enabled = false;
     this.owner.options.onBuffEnabledChanged?.(this);
   }
@@ -845,20 +783,14 @@ export class CombatBuff<Key extends string> {
     if (this.#state.lifecycle.released) return false;
     this.#state.lifecycle.released = true;
     this.definition.actions?.beforeRelease?.(this);
-    this.owner.unregisterDamageModifiers(this.damageModifiers);
-    this.owner.unregisterHealModifiers(this.healModifiers);
-    this.owner.unregisterPoiseModifiers(this.poiseModifiers);
-    this.owner.unregisterShields(this.shields);
-    this.owner.unregisterSustainedProtection(this);
-    this.removeApplyTags();
-    this.removeAttributeModifiers();
-    this.unregisterSharedSpGainModifiers();
+    this.#unregisterEffects();
     this.removeExtendTags();
     if (!this.#state.lifecycle.finished) this.endDuringEnableAction();
     this.definition.actions?.release?.(this);
     this.#state.lifecycle.enabled = false;
     // 现有 isFinished 是目录/执行器的终止门禁；finishReason 不因此改变。
     this.#state.lifecycle.finished = true;
+    this.owner.markRecyclePending();
     this.#children?.release();
     this.owner.options.onBuffReleased?.(this);
     this.#notifyFinishedCallbacks();
@@ -879,19 +811,13 @@ export class CombatBuff<Key extends string> {
       addExtendTags: () => this.addExtendTags(),
       finishAction: () => this.definition.actions?.finish?.(this, context),
       endDuringEnable: () => this.endDuringEnableAction(),
-      finishChildren: () => this.#children?.finish(),
+      finishChildren: () => {
+        this.owner.markRecyclePending();
+        this.#children?.finish();
+      },
       removeExtendTags: () => this.removeExtendTags(),
       refreshStacking: () => this.#stackingGroup?.refreshAfterFinish(),
-      unregisterModifiers: () => {
-        this.owner.unregisterDamageModifiers(this.damageModifiers);
-        this.owner.unregisterHealModifiers(this.healModifiers);
-        this.owner.unregisterPoiseModifiers(this.poiseModifiers);
-        this.owner.unregisterShields(this.shields);
-        this.owner.unregisterSustainedProtection(this);
-        this.removeApplyTags();
-        this.removeAttributeModifiers();
-        this.unregisterSharedSpGainModifiers();
-      },
+      unregisterModifiers: () => this.#unregisterEffects(),
       notifyFinished: () => this.owner.handleBuffFinished(this, reason, finishSkillCastInfo),
     });
     if (finished) this.#notifyFinishedCallbacks();
@@ -1146,14 +1072,14 @@ export class CombatBuff<Key extends string> {
 
   private removeApplyTags(): void {
     if (!this.#state.lifecycle.appliedTags) return;
-    this.owner.removeEntityTags(this.definition.applyTags ?? []);
     this.#state.lifecycle.appliedTags = false;
+    this.owner.removeEntityTags(this.definition.applyTags ?? []);
   }
 
   private removeExtendTags(): void {
     if (!this.#state.lifecycle.appliedExtendTags) return;
-    this.owner.removeEntityTags(this.definition.extendTags ?? []);
     this.#state.lifecycle.appliedExtendTags = false;
+    this.owner.removeEntityTags(this.definition.extendTags ?? []);
   }
 }
 
@@ -1279,6 +1205,21 @@ export interface CombatBuffContainerOptions<Key extends string> {
   readonly tagPredefine?: GameplayTagPredefine;
 }
 
+type BuffFilter = BuffLookupQuery & { readonly exact?: boolean };
+interface BuffFinishOptions {
+  readonly reason: BuffFinishReason;
+  readonly sourceId?: string;
+  readonly skillCastInfo?: CombatSkillCastInfo | null;
+  readonly count?: number;
+}
+
+type BuffConsumptionObserver<Key extends string> = (
+  buff: CombatBuff<Key>,
+  sourceId: string,
+  layers: number,
+  skillCastInfo?: CombatSkillCastInfo | null,
+) => void;
+
 /** 按实体隔离的 Buff 存储与活动伤害修正注册表。 */
 export class CombatBuffContainer<Key extends string> {
   resolveSourceEntityBlackboard?: (sourceId: string) => ActionBlackboard | undefined;
@@ -1299,6 +1240,8 @@ export class CombatBuffContainer<Key extends string> {
   }
 
   #bindMember(buff: CombatBuff<Key>): void {
+    // 恢复切面或启动时同步结束的实例都可能一登记就需要回收。
+    if (buff.isFinished) this.markRecyclePending();
     this.#members.push(buff);
     this.#memberBindings.set(buff.instanceId, buff);
   }
@@ -1322,18 +1265,8 @@ export class CombatBuffContainer<Key extends string> {
     if (shield === undefined) throw new Error('active shield binding is missing');
     return shield;
   }
-  #onBuffConsumed?: (
-    buff: CombatBuff<Key>,
-    sourceId: string,
-    layers: number,
-    skillCastInfo?: CombatSkillCastInfo | null,
-  ) => void;
-  #onBuffAbsorbed?: (
-    buff: CombatBuff<Key>,
-    sourceId: string,
-    layers: number,
-    skillCastInfo?: CombatSkillCastInfo | null,
-  ) => void;
+  #onBuffConsumed?: BuffConsumptionObserver<Key>;
+  #onBuffAbsorbed?: BuffConsumptionObserver<Key>;
 
   readonly entityBlackboard: ActionBlackboard;
   readonly sharedSpGainModifiers: SharedSpGainModifierSet | null;
@@ -1414,16 +1347,10 @@ export class CombatBuffContainer<Key extends string> {
         );
       }
       this.#bindMember(buff);
-      for (const modifier of buff.healModifiers)
-        this.#healBindings.set(modifier.runtimeState, modifier);
-      for (const modifier of buff.poiseModifiers)
-        this.#poiseBindings.set(modifier.runtimeState, modifier);
-      for (const modifier of buff.damageModifiers)
-        this.#damageBindings.set(modifier.runtimeState, { modifier, buff });
-      for (const shield of buff.shields) this.#shieldBindings.set(shield.runtimeState, shield);
+      this.#bindEffects(buff);
     }
     for (const [key, state] of this.#state.stackingGroups) {
-      const group = new BuffStackingGroup(this, key, state.stackingType, state);
+      const group = new BuffStackingGroup(this, key, state);
       for (const instanceId of state.members) {
         const buff = this.#requireMember(instanceId);
         const stackingKey = buff.definition.stackingKey ?? buff.definition.id;
@@ -1483,28 +1410,14 @@ export class CombatBuffContainer<Key extends string> {
     this.options.onBuffEnhanceChanged?.(buff, layerCount, reason, finishSkillCastInfo);
   }
 
-  configureConsumedObserver(
-    observer: (
-      buff: CombatBuff<Key>,
-      sourceId: string,
-      layers: number,
-      skillCastInfo?: CombatSkillCastInfo | null,
-    ) => void,
-  ): void {
+  configureConsumedObserver(observer: BuffConsumptionObserver<Key>): void {
     if (this.#onBuffConsumed !== undefined) {
       throw new Error(`Buff container '${this.ownerId}' consumed observer is already configured`);
     }
     this.#onBuffConsumed = observer;
   }
 
-  configureAbsorbedObserver(
-    observer: (
-      buff: CombatBuff<Key>,
-      sourceId: string,
-      layers: number,
-      skillCastInfo?: CombatSkillCastInfo | null,
-    ) => void,
-  ): void {
+  configureAbsorbedObserver(observer: BuffConsumptionObserver<Key>): void {
     if (this.#onBuffAbsorbed !== undefined) {
       throw new Error(`Buff container '${this.ownerId}' absorbed observer is already configured`);
     }
@@ -1585,7 +1498,11 @@ export class CombatBuffContainer<Key extends string> {
     beforeStack?.();
     let group = this.#stackingGroups.get(stackingKey);
     if (group === undefined) {
-      group = new BuffStackingGroup(this, stackingKey, definition.stackingType);
+      group = new BuffStackingGroup(
+        this,
+        stackingKey,
+        createBuffStackingState(definition.stackingType),
+      );
       this.#stackingGroups.set(stackingKey, group);
       this.#state.stackingGroups.set(stackingKey, group.runtimeState);
     }
@@ -1616,64 +1533,102 @@ export class CombatBuffContainer<Key extends string> {
     return buff;
   }
 
-  getCountById(id: string): number {
-    let count = 0;
-    for (const buff of this.#members) {
-      if (!buff.isFinished && buff.definition.id === id) count += buff.enhanceCount;
-    }
-    return count;
+  #matches(buff: CombatBuff<Key>, query: BuffFilter, skillCastId?: number): boolean {
+    if (
+      buff.isFinished ||
+      (skillCastId !== undefined && buff.skillCastInfo?.skillCastId !== skillCastId)
+    )
+      return false;
+    return query.kind === 'id'
+      ? query.buffIds.includes(buff.definition.id)
+      : queryGameplayTags(
+          buff.definition.applyTags ?? [],
+          query.buffTags,
+          query.tagQueryType,
+          query.exact ?? false,
+        );
   }
 
-  /** 统计所有未结束且 ID 命中任一候选项的 Buff 层数。 */
-  getCountByIds(ids: readonly string[], skillCastId?: number): number {
-    let count = 0;
-    for (const buff of this.#members) {
-      if (
-        !buff.isFinished &&
-        ids.includes(buff.definition.id) &&
-        (skillCastId === undefined || buff.skillCastInfo?.skillCastId === skillCastId)
-      )
-        count += buff.enhanceCount;
-    }
-    return count;
+  /** 按插入顺序查询。实例在返回前仍须有效，同步回调可能结束后续成员。 */
+  *findMatching(query: BuffFilter) {
+    for (const buff of this.#members) if (this.#matches(buff, query)) yield buff;
   }
 
-  /** 显式实例数模式；原生 SaveBuffStackNumAdvanced 的 BuffCount 不使用此入口。 */
-  getInstanceCountByIds(ids: readonly string[]): number {
-    let count = 0;
-    for (const id of ids) {
-      for (const buff of this.#members) {
-        if (!buff.isFinished && buff.definition.id === id) count++;
-      }
-    }
-    return count;
-  }
-
-  /** 按容器插入顺序返回首个未结束且 ID 命中任一候选项的 Buff。 */
-  findFirstByIds(ids: readonly string[]): CombatBuff<Key> | undefined {
-    for (const buff of this.#members) {
-      if (!buff.isFinished && ids.includes(buff.definition.id)) return buff;
-    }
+  findFirstMatching(query: BuffFilter): CombatBuff<Key> | undefined {
+    for (const buff of this.#members) if (this.#matches(buff, query)) return buff;
     return undefined;
   }
 
-  /** 按容器插入顺序结束所有 ID 命中任一候选项的 Buff。 */
-  finishByIds(
-    ids: readonly string[],
-    reason: BuffFinishReason,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
+  /** 统计命中筛选的层数、实例数或定义数。重复筛选条件不会增加命中的实例。 */
+  countMatching(
+    query: BuffFilter,
+    mode: 'enhance' | 'instance' | 'distinctId' = 'enhance',
+    skillCastId?: number,
   ): number {
-    const accepted = new Set(ids);
+    const ids = mode === 'distinctId' ? new Set<string>() : undefined;
     let count = 0;
     for (const buff of this.#members) {
-      if (!buff.isFinished && accepted.has(buff.definition.id)) {
-        if (this.#finishWithSource(buff, reason, sourceId, finishSkillCastInfo)) {
-          count += 1;
-        }
-      }
+      if (!this.#matches(buff, query, skillCastId)) continue;
+      if (ids) ids.add(buff.definition.id);
+      else count += mode === 'instance' ? 1 : buff.enhanceCount;
     }
-    return count;
+    return ids?.size ?? count;
+  }
+
+  getCountById(id: string): number {
+    return this.countMatching({ kind: 'id', buffIds: [id] });
+  }
+
+  /** 不限数量时按容器顺序结束。限量标签查询先记录所有匹配 ID，再逐项扣除。 */
+  finishMatching(query: BuffFilter, options: BuffFinishOptions): number {
+    const { count, reason, sourceId, skillCastInfo } = options;
+    let changed = 0;
+    if (count === undefined) {
+      for (const buff of this.findMatching(query)) {
+        if (this.#finishWithSource(buff, reason, sourceId, skillCastInfo)) changed++;
+      }
+      return changed;
+    }
+    if (!Number.isFinite(count) || count < 0)
+      throw new RangeError('Buff finish count must be a finite non-negative number');
+    if (query.kind === 'id') return this.#finishLimited(query, count, options);
+
+    // 同 ID 的多个实例各产生一项。回调可能增删实例，不可边枚举边更新。
+    const ids = Array.from(this.findMatching(query), buff => buff.definition.id);
+    for (const id of ids)
+      changed += this.#finishLimited({ kind: 'id', buffIds: [id] }, count, options);
+    return changed;
+  }
+
+  #finishLimited(
+    query: BuffFilter,
+    count: number,
+    { reason, sourceId, skillCastInfo }: BuffFinishOptions,
+  ): number {
+    const first = this.findFirstMatching(query);
+    if (!first) return 0;
+    const mode = first.definition.stackingType;
+    let changed = 0;
+    if (
+      mode === 'enhance' ||
+      mode === 'enhanceAndRefresh' ||
+      mode === 'enhanceAndOverwriteDuration'
+    ) {
+      for (const buff of this.findMatching(query)) {
+        if (buff.decreaseEnhanceCount(count, reason, skillCastInfo, sourceId)) changed++;
+      }
+      return changed;
+    }
+    // 限量结束普通实例时只有吸收上报来源。强化扣层由 decreaseEnhanceCount 上报。
+    for (const buff of this.findMatching(query)) {
+      if (changed >= count) break;
+      const layers = buff.enhanceCount;
+      if (!buff.finish(reason, skillCastInfo)) continue;
+      changed++;
+      if (reason === 'absorbed' && sourceId !== undefined)
+        this.#onBuffAbsorbed?.(buff, sourceId, layers, skillCastInfo);
+    }
+    return changed;
   }
 
   /** 按已解析实例结束，避免重新按 ID 查询而误消费另一实例。 */
@@ -1716,54 +1671,6 @@ export class CombatBuffContainer<Key extends string> {
       else if (reason === 'absorbed')
         this.#onBuffAbsorbed?.(buff, sourceId, layers, finishSkillCastInfo);
     }
-  }
-
-  /** 按容器插入顺序结束最多 count 个 ID 匹配的 Buff 实例。 */
-  finishCountByIds(
-    ids: readonly string[],
-    count: number,
-    reason: BuffFinishReason,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    if (!Number.isFinite(count) || count < 0) {
-      throw new RangeError('Buff finish count must be a finite non-negative number');
-    }
-    const accepted = new Set(ids);
-    const firstMatch = this.#members.find(
-      buff => !buff.isFinished && accepted.has(buff.definition.id),
-    );
-    if (
-      firstMatch !== undefined &&
-      ['enhance', 'enhanceAndRefresh', 'enhanceAndOverwriteDuration'].includes(
-        firstMatch.definition.stackingType,
-      )
-    ) {
-      let changed = 0;
-      for (const buff of this.#members) {
-        if (
-          !buff.isFinished &&
-          accepted.has(buff.definition.id) &&
-          buff.decreaseEnhanceCount(count, reason, finishSkillCastInfo, sourceId)
-        ) {
-          changed += 1;
-        }
-      }
-      return changed;
-    }
-    let finished = 0;
-    for (const buff of this.#members) {
-      if (finished >= count) break;
-      if (!buff.isFinished && accepted.has(buff.definition.id)) {
-        const layers = buff.enhanceCount;
-        if (buff.finish(reason, finishSkillCastInfo)) {
-          finished += 1;
-          if (reason === 'absorbed' && sourceId !== undefined)
-            this.#onBuffAbsorbed?.(buff, sourceId, layers, finishSkillCastInfo);
-        }
-      }
-    }
-    return finished;
   }
 
   /** 同步点燃所有在调用开始时仍活动的 Buff；响应可在处理过程中结束自身。 */
@@ -1873,71 +1780,6 @@ export class CombatBuffContainer<Key extends string> {
     return queryGameplayTags(this.#state.entityTagCounts.keys(), tags, type, exact);
   }
 
-  #matchesBuffTags(
-    buff: CombatBuff<Key>,
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    exact: boolean,
-    skillCastId?: number,
-  ): boolean {
-    return (
-      !buff.isFinished &&
-      (skillCastId === undefined || buff.skillCastInfo?.skillCastId === skillCastId) &&
-      queryGameplayTags(buff.definition.applyTags ?? [], tags, type, exact)
-    );
-  }
-
-  /** 统计所有未结束且分类标签满足查询的 Buff 层数。 */
-  getCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType = 'hasAny',
-    exact = false,
-    skillCastId?: number,
-  ): number {
-    let count = 0;
-    for (const buff of this.#members) {
-      if (this.#matchesBuffTags(buff, tags, type, exact, skillCastId)) count += buff.enhanceCount;
-    }
-    return count;
-  }
-
-  /** 对应原生 BuffContainer.GetBuffIdCountByTag：统计匹配活动 Buff 的不同定义 ID。 */
-  getDistinctIdCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType = 'hasAny',
-    exact = false,
-    skillCastId?: number,
-  ): number {
-    const ids = new Set<string>();
-    for (const buff of this.#members) {
-      if (this.#matchesBuffTags(buff, tags, type, exact, skillCastId)) ids.add(buff.definition.id);
-    }
-    return ids.size;
-  }
-
-  /** 统计所有未结束且分类标签满足查询的 Buff 实例数，不把 Enhance 层数计入结果。 */
-  getInstanceCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType = 'hasAny',
-    exact = false,
-    skillCastId?: number,
-  ): number {
-    let count = 0;
-    for (const buff of this.#members) {
-      if (this.#matchesBuffTags(buff, tags, type, exact, skillCastId)) count++;
-    }
-    return count;
-  }
-
-  /** 按容器插入顺序返回首个未结束且分类标签满足查询的 Buff。 */
-  findFirstByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType = 'hasAny',
-    exact = false,
-  ): CombatBuff<Key> | undefined {
-    return this.#members.find(buff => this.#matchesBuffTags(buff, tags, type, exact));
-  }
-
   /** 按容器顺序驱散允许的实例，驱散回调先于普通结束。 */
   dispel(
     sourceId: string,
@@ -1959,49 +1801,6 @@ export class CombatBuffContainer<Key extends string> {
     }
   }
 
-  /** 按容器插入顺序结束所有匹配标签查询的 Buff，并返回实际结束数量。 */
-  finishByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    reason: BuffFinishReason,
-    exact = false,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    let count = 0;
-    for (const buff of this.#members) {
-      if (
-        this.#matchesBuffTags(buff, tags, type, exact) &&
-        this.#finishWithSource(buff, reason, sourceId, finishSkillCastInfo)
-      ) {
-        count += 1;
-      }
-    }
-    return count;
-  }
-
-  /** 原生 FinishBuffByTag 限层路径：先快照匹配实例 ID，再逐项复用 ID 扣层入口。 */
-  finishCountByTags(
-    tags: readonly GameplayTag[],
-    type: GameplayTagQueryType,
-    count: number,
-    reason: BuffFinishReason,
-    exact = false,
-    sourceId?: string,
-    finishSkillCastInfo?: CombatSkillCastInfo | null,
-  ): number {
-    if (!Number.isFinite(count) || count < 0) {
-      throw new RangeError('Buff finish count must be a finite non-negative number');
-    }
-    const matchingIds = this.#members
-      .filter(buff => this.#matchesBuffTags(buff, tags, type, exact))
-      .map(buff => buff.definition.id);
-    let changed = 0;
-    for (const id of matchingIds)
-      changed += this.finishCountByIds([id], count, reason, sourceId, finishSkillCastInfo);
-    return changed;
-  }
-
   findFirst(predicate: (buff: CombatBuff<Key>) => boolean): CombatBuff<Key> | undefined {
     const length = this.#members.length;
     for (let index = 0; index < length; index++) {
@@ -2021,7 +1820,7 @@ export class CombatBuffContainer<Key extends string> {
       const binding = this.#damageBindings.get(state);
       if (binding === undefined) throw new Error('active damage modifier binding is missing');
       const { modifier, buff } = binding;
-      modifier.apply(timing, side, context, (side, result) => {
+      applyDamageModifier(modifier, timing, side, context, (side, result) => {
         if (result.kind === 'damageScale' && result.addition === 0) return;
         // 启动动作触发伤害时，新实例可能尚未发布到容器。
         if (!this.#memberBindings.has(buff.instanceId)) return;
@@ -2045,30 +1844,20 @@ export class CombatBuffContainer<Key extends string> {
 
   /** 读取实际注册的直接属性修正，不重算 Buff 定义或保存来源链。 */
   captureAttributeModifierDetails(side: DamageModifierSide): AppliedDamageModifier[] {
-    const active = this.attributes.runtimeState.modifiersByAttribute;
-    if (active.size === 0) return [];
-    const result: AppliedDamageModifier[] = [];
-    for (const buff of this.#memberBindings.values()) {
-      for (const modifier of buff.attributeModifiers) {
-        if (!active.get(modifier.attribute)?.includes(modifier)) continue;
-        for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
-          const value = modifier.values[slot];
-          if (value === ATTRIBUTE_MODIFIER_IDENTITY[slot]) continue;
-          result.push({
-            kind: 'attribute',
-            buff: buff.reference,
-            buffId: buff.definition.id,
-            sourceId: buff.sourceId,
-            sourceActionId: buff.sourceActionId,
-            side,
-            attribute: modifier.attribute,
-            slot,
-            value,
-          });
-        }
-      }
-    }
-    return result;
+    return mapActiveBuffAttributes(
+      this.#state,
+      ({ identity, sourceActionId }, attribute, slot, value) => ({
+        kind: 'attribute' as const,
+        buff: { ownerId: identity.ownerId, instanceId: identity.instanceId },
+        buffId: identity.definitionId,
+        sourceId: identity.sourceId,
+        sourceActionId,
+        side,
+        attribute,
+        slot,
+        value,
+      }),
+    );
   }
 
   applyHealModifiers(
@@ -2079,7 +1868,7 @@ export class CombatBuffContainer<Key extends string> {
     for (const saved of this.#state.healModifiers) {
       const modifier = this.#healBindings.get(saved);
       if (!modifier) throw new Error('active heal modifier binding is missing');
-      modifier.apply(timing, side, context);
+      applyHealModifier(modifier, timing, side, context);
     }
   }
 
@@ -2091,7 +1880,7 @@ export class CombatBuffContainer<Key extends string> {
     for (const saved of this.#state.poiseModifiers) {
       const modifier = this.#poiseBindings.get(saved);
       if (!modifier) throw new Error('active poise modifier binding is missing');
-      modifier.apply(timing, side, context);
+      applyPoiseModifier(modifier, timing, side, context);
     }
   }
 
@@ -2104,8 +1893,16 @@ export class CombatBuffContainer<Key extends string> {
       this.#members[index]!.tick(deltaTime);
   }
 
-  /** 原生回收独立于 tick。回调可能递归释放宿主，使更早的成员也被移除。 */
+  #recyclePending = false;
+
+  markRecyclePending(): void {
+    this.#recyclePending = true;
+  }
+
+  /** 仍按逆序检查当下的结束状态。回调若结束了已访问的成员，留给下一轮。 */
   recycleFinishedBuffs(): void {
+    if (!this.#recyclePending) return;
+    this.#recyclePending = false;
     for (let index = this.#members.length - 1; index >= 0; index--) {
       const buff = this.#members[index];
       if (buff?.isFinished) this.#recycleMember(index, buff);
@@ -2118,6 +1915,10 @@ export class CombatBuffContainer<Key extends string> {
     try {
       // 回收回调仍可用引用访问本实例。
       buff.recycleFinished();
+    } catch (error) {
+      // 本轮逆序遍历被打断，尚未访问的成员仍可能需要回收。
+      this.#recyclePending = true;
+      throw error;
     } finally {
       this.#memberBindings.delete(buff.instanceId);
       this.#state.instances.delete(buff.instanceId);
@@ -2140,74 +1941,49 @@ export class CombatBuffContainer<Key extends string> {
     }
   }
 
-  registerDamageModifiers(buff: CombatBuff<Key>): void {
-    for (const modifier of buff.damageModifiers) {
+  /** 恢复时只绑定已有对象，启用时还要把各项修正按触发顺序加入活动列表。 */
+  #bindEffects(buff: CombatBuff<Key>): void {
+    for (const modifier of buff.damageModifiers)
       this.#damageBindings.set(modifier.runtimeState, { modifier, buff });
-      this.#state.damageModifiers.push(modifier.runtimeState);
-    }
-  }
-
-  unregisterDamageModifiers(modifiers: readonly DamageModifier[]): void {
-    for (const modifier of modifiers) {
-      const index = this.#state.damageModifiers.indexOf(modifier.runtimeState);
-      if (index >= 0) this.#state.damageModifiers.splice(index, 1);
-    }
-  }
-
-  registerHealModifiers(modifiers: readonly HealModifier[]): void {
-    for (const modifier of modifiers) {
+    for (const modifier of buff.healModifiers)
       this.#healBindings.set(modifier.runtimeState, modifier);
-      this.#state.healModifiers.push(modifier.runtimeState);
-    }
-  }
-
-  unregisterHealModifiers(modifiers: readonly HealModifier[]): void {
-    for (const modifier of modifiers) {
-      const index = this.#state.healModifiers.indexOf(modifier.runtimeState);
-      if (index >= 0) this.#state.healModifiers.splice(index, 1);
-    }
-  }
-
-  registerPoiseModifiers(modifiers: readonly PoiseModifier[]): void {
-    for (const modifier of modifiers) {
+    for (const modifier of buff.poiseModifiers)
       this.#poiseBindings.set(modifier.runtimeState, modifier);
-      this.#state.poiseModifiers.push(modifier.runtimeState);
-    }
+    for (const shield of buff.shields) this.#shieldBindings.set(shield.runtimeState, shield);
   }
 
-  unregisterPoiseModifiers(modifiers: readonly PoiseModifier[]): void {
-    for (const modifier of modifiers) {
-      const index = this.#state.poiseModifiers.indexOf(modifier.runtimeState);
-      if (index >= 0) this.#state.poiseModifiers.splice(index, 1);
-    }
-  }
-
-  registerShields(shields: readonly CombatShield<Key>[]): void {
+  registerCombatModifiers(buff: CombatBuff<Key>): void {
+    this.#bindEffects(buff);
+    const state = buff.runtimeState;
+    for (const effect of state.damageModifiers) this.#state.damageModifiers.push(effect);
+    for (const effect of state.healModifiers) this.#state.healModifiers.push(effect);
+    for (const effect of state.poiseModifiers) this.#state.poiseModifiers.push(effect);
+    if (state.shields.length === 0) return;
     const beforeValue = this.currentFiniteShieldValue;
-    for (const shield of shields) {
-      this.#shieldBindings.set(shield.runtimeState, shield);
-      this.#state.activeShields.push(shield.runtimeState);
-    }
+    for (const effect of state.shields) this.#state.activeShields.push(effect);
     this.#state.activeShields.sort((left, right) =>
       compareShields(this.#requireShield(left), this.#requireShield(right)),
     );
-    if (shields.length > 0) {
-      const currentValue = this.currentFiniteShieldValue;
-      this.options.onShieldsAdded?.(currentValue - beforeValue, currentValue);
-    }
+    const currentValue = this.currentFiniteShieldValue;
+    this.options.onShieldsAdded?.(currentValue - beforeValue, currentValue);
   }
 
   get currentFiniteShieldValue(): number {
-    return this.shields
-      .filter(shield => !shield.infiniteValue)
-      .reduce((total, shield) => total + shield.remainingValue, 0);
+    let total = 0;
+    for (const state of this.#state.activeShields) {
+      const shield = this.#requireShield(state);
+      if (!shield.infiniteValue) total += shield.remainingValue;
+    }
+    return total;
   }
 
-  unregisterShields(shields: readonly CombatShield<Key>[]): void {
-    for (const shield of shields) {
-      const index = this.#state.activeShields.indexOf(shield.runtimeState);
-      if (index >= 0) this.#state.activeShields.splice(index, 1);
-    }
+  unregisterCombatModifiers(buff: CombatBuff<Key>): void {
+    const state = buff.runtimeState;
+    unregisterEffects(this.#state.damageModifiers, state.damageModifiers);
+    unregisterEffects(this.#state.healModifiers, state.healModifiers);
+    unregisterEffects(this.#state.poiseModifiers, state.poiseModifiers);
+    unregisterEffects(this.#state.activeShields, state.shields);
+    this.#state.sustainedProtections.delete(state);
   }
 
   absorbDamage(damageType: DamageType, inputValue: number): number {
@@ -2232,9 +2008,12 @@ export class CombatBuffContainer<Key extends string> {
       resolveBuffNumber(buff, definition.impactResistance, 'impact resistance'),
     ]);
   }
+}
 
-  unregisterSustainedProtection(buff: CombatBuff<Key>): void {
-    this.#state.sustainedProtections.delete(buff.runtimeState);
+function unregisterEffects<T>(active: T[], effects: readonly T[]): void {
+  for (const effect of effects) {
+    const index = active.indexOf(effect);
+    if (index >= 0) active.splice(index, 1);
   }
 }
 
@@ -2255,25 +2034,21 @@ function resolveShieldAttributeValue<Key extends string>(
   buff: CombatBuff<Key>,
   calculation: BuffShieldAttributeValue,
 ): number {
-  const useSource = calculation.attributeSource === 'buffSource';
-  if (useSource && buff.sourceId !== buff.owner.ownerId) {
+  let attributeValue: number;
+  if (calculation.attributeSource === 'buffSource' && buff.sourceId !== buff.owner.ownerId) {
     const resolve = buff.getSourceAttributeValue;
-    if (resolve === null) {
+    if (!resolve)
       throw new Error(
         `buff '${buff.definition.id}' shield source attribute '${calculation.attribute}' is unavailable`,
       );
-    }
-    const value = resolve(calculation.attribute);
-    const multiplier = resolveBuffNumber(buff, calculation.multiplier, 'shield multiplier');
-    const addition = resolveBuffNumber(buff, calculation.addition, 'shield addition');
-    return value * multiplier + addition;
+    attributeValue = resolve(calculation.attribute);
+  } else {
+    if (!buff.owner.attributes.has(calculation.attribute))
+      throw new Error(
+        `buff '${buff.definition.id}' shield attribute '${calculation.attribute}' is missing`,
+      );
+    attributeValue = buff.owner.attributes.get(calculation.attribute as Key);
   }
-  if (!buff.owner.attributes.has(calculation.attribute)) {
-    throw new Error(
-      `buff '${buff.definition.id}' shield attribute '${calculation.attribute}' is missing`,
-    );
-  }
-  const attributeValue = buff.owner.attributes.get(calculation.attribute as Key);
   const multiplier = resolveBuffNumber(buff, calculation.multiplier, 'shield multiplier');
   const addition = resolveBuffNumber(buff, calculation.addition, 'shield addition');
   return attributeValue * multiplier + addition;
@@ -2316,353 +2091,8 @@ function resolveBuffTickDelta(clock: BuffTimeClock, deltas: BuffTickDeltas): num
   }
 }
 
-/** 1.4.4 Buff.MarkFinish 中位图 0xD0C 对应的当前契约内精确事件集合。 */
-function isEnhanceChangedStackingType(stackingType: BuffStackingType): boolean {
-  return (
-    stackingType === 'stack' ||
-    stackingType === 'enhance' ||
-    stackingType === 'enhanceAndRefresh' ||
-    stackingType === 'enhanceAndOverwriteDuration' ||
-    stackingType === 'highPriorityWithMaxStack' ||
-    stackingType === 'timedGrowingEnhance'
-  );
-}
-
-class BuffStackingGroup<Key extends string> {
-  readonly #state: BuffStackingState;
-  /** 容器持有同一份叠层数据，实例关系按编号保留。 */
-  get runtimeState(): BuffStackingState {
-    return this.#state;
-  }
-  // 迁移期间的对象绑定；完整恢复时须从恢复后的容器重建。
-  readonly #bindings = new Map<number, CombatBuff<Key>>();
-  #buff(id: number): CombatBuff<Key> {
-    const buff = this.#bindings.get(id);
-    if (buff === undefined) throw new Error(`stacking Buff ${id} is missing`);
-    return buff;
-  }
-  #members(): CombatBuff<Key>[] {
-    return this.#state.members.map(id => this.#buff(id));
-  }
-  #host(): BuffStackingHost {
-    return {
-      compare: (left, right) => compareBuffPriority(this.#buff(left), this.#buff(right)),
-      isFinished: id => this.#buff(id).isFinished,
-      enhanceCount: id => this.#buff(id).enhanceCount,
-      resolve: id => {
-        const buff = this.#buff(id);
-        return {
-          isFinished: () => buff.isFinished,
-          enable: () => buff.enable(),
-          disable: () => buff.disable(),
-        };
-      },
-    };
-  }
-
-  constructor(
-    readonly owner: CombatBuffContainer<Key>,
-    readonly key: string,
-    readonly stackingType: BuffStackingType,
-    state = createBuffStackingState(stackingType),
-  ) {
-    this.#state = state;
-  }
-
-  bindRestored(buff: CombatBuff<Key>): void {
-    if (!this.#state.members.includes(buff.instanceId))
-      throw new Error(
-        `restored stacking group '${this.key}' does not contain Buff ${buff.instanceId}`,
-      );
-    if (this.#bindings.has(buff.instanceId))
-      throw new Error(`restored stacking Buff ${buff.instanceId} is already bound`);
-    this.#bindings.set(buff.instanceId, buff);
-    buff.attachStackingGroup(this);
-  }
-
-  stack(
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> | null {
-    if (definition.stackingType !== this.stackingType) {
-      throw new Error(
-        `buff stacking key '${this.key}' changed type from '${this.stackingType}' to '${definition.stackingType}'`,
-      );
-    }
-    const existing = this.#members().find(buff => !buff.isFinished);
-    switch (this.stackingType) {
-      case 'unlimited':
-        return this.allocate(definition, sourceId, options);
-      case 'highPriority':
-        return this.allocatePrioritized(definition, sourceId, options);
-      case 'highPriorityWithMaxStack':
-        return this.allocatePrioritized(definition, sourceId, options);
-      case 'stack':
-        return this.stackInstances(definition, sourceId, options);
-      case 'enhance':
-        return this.enhance(existing, definition, sourceId, options);
-      case 'refresh':
-        return this.refresh(existing, definition, sourceId, options);
-      case 'extend':
-        return this.extend(existing, definition, sourceId, options);
-      case 'modify':
-        return this.modify(existing, definition, sourceId, options);
-      case 'unique':
-        return existing === undefined ? this.allocate(definition, sourceId, options) : null;
-      case 'enhanceAndRefresh':
-        return this.enhanceAndRefresh(existing, definition, sourceId, options);
-      case 'overwriteDuration':
-        return this.overwriteDuration(existing, definition, sourceId, options);
-      case 'enhanceAndOverwriteDuration':
-        return this.enhanceAndOverwriteDuration(existing, definition, sourceId, options);
-      case 'timedGrowingEnhance':
-        return this.timedGrowingEnhance(existing, definition, sourceId, options);
-      default:
-        throw new Error(`buff stacking type '${this.stackingType}' is not implemented`);
-    }
-  }
-
-  removeRecycled(buff: CombatBuff<Key>): void {
-    const index = this.#state.members.indexOf(buff.instanceId);
-    if (index >= 0) this.#state.members.splice(index, 1);
-    this.#bindings.delete(buff.instanceId);
-  }
-
-  refreshAfterFinish(): void {
-    this.#state.currentStackCount = countBuffStackingInstances(this.#state, this.#host());
-    if (this.stackingType === 'highPriority' || this.stackingType === 'highPriorityWithMaxStack') {
-      this.refreshPriority();
-    }
-  }
-
-  refreshAfterEnhanceDecrease(): void {
-    this.#state.currentStackCount = countBuffStackingEnhancements(this.#state, this.#host());
-  }
-
-  private allocate(
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    const buff = this.owner.allocateBuff(definition, sourceId, options);
-    buff.attachStackingGroup(this);
-    buff.enable();
-    this.#bindings.set(buff.instanceId, buff);
-    this.#state.members.push(buff.instanceId);
-    return buff;
-  }
-
-  private stackInstances(
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    const initialMaxStackCount =
-      this.#state.currentStackCount === 0
-        ? resolveIncomingMaxStackCount(definition, options)
-        : undefined;
-
-    const buff = this.owner.allocateBuff(definition, sourceId, options);
-    buff.attachStackingGroup(this);
-    if (initialMaxStackCount !== undefined) this.#state.maxStackCount = initialMaxStackCount;
-    if (
-      this.#state.maxStackCount > 0 &&
-      this.#state.currentStackCount >= this.#state.maxStackCount
-    ) {
-      this.getLastUnfinishedBuff()?.finish('other', null);
-    }
-
-    this.#bindings.set(buff.instanceId, buff);
-    this.#state.members.push(buff.instanceId);
-    this.#state.currentStackCount = countBuffStackingInstances(this.#state, this.#host());
-    buff.enable();
-    return buff;
-  }
-
-  private allocatePrioritized(
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    const initialMaxStackCount =
-      this.stackingType === 'highPriorityWithMaxStack' && this.#state.currentStackCount === 0
-        ? resolveIncomingMaxStackCount(definition, options)
-        : undefined;
-    const buff = this.owner.allocateBuff(definition, sourceId, options);
-    buff.attachStackingGroup(this);
-    if (initialMaxStackCount !== undefined) this.#state.maxStackCount = initialMaxStackCount;
-    this.#bindings.set(buff.instanceId, buff);
-    this.#state.members.push(buff.instanceId);
-    this.#state.currentStackCount += 1;
-    this.refreshPriority();
-    return buff;
-  }
-
-  private refreshPriority(): void {
-    const enabledLimit =
-      this.stackingType === 'highPriority' ? 1 : Math.max(0, this.#state.maxStackCount);
-    refreshBuffStackingPriority(this.#state, enabledLimit, this.#host());
-  }
-
-  private getLastUnfinishedBuff(): CombatBuff<Key> | undefined {
-    const sorted = this.#members()
-      .filter(buff => !buff.isFinished)
-      .sort(compareBuffPriority);
-    return sorted[sorted.length - 1];
-  }
-
-  private enhanceAndRefresh(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocateEnhanced(definition, sourceId, options);
-
-    const incomingDuration = resolveIncomingDuration(definition, options);
-    existing.executeBeforeEnhance(sourceId);
-    this.enhanceWithinLimit(existing, sourceId, options);
-    existing.refreshDuration(incomingDuration);
-    existing.executeAfterEnhance(sourceId, options?.skillCastInfo ?? null);
-    return existing;
-  }
-
-  private enhanceAndOverwriteDuration(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocateEnhanced(definition, sourceId, options);
-
-    const incomingDuration = resolveIncomingDuration(definition, options);
-    existing.executeBeforeEnhance(sourceId);
-    this.enhanceWithinLimit(existing, sourceId, options);
-    existing.overwriteDuration(incomingDuration);
-    existing.executeAfterEnhance(sourceId, options?.skillCastInfo ?? null);
-    return existing;
-  }
-
-  private enhance(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocateEnhanced(definition, sourceId, options);
-
-    existing.executeBeforeEnhance(sourceId);
-    this.enhanceWithinLimit(existing, sourceId, options);
-    existing.executeAfterEnhance(sourceId, options?.skillCastInfo ?? null);
-    return existing;
-  }
-
-  private allocateEnhanced(
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    const maxStackCount = resolveIncomingMaxStackCount(definition, options);
-    const buff = this.allocate(definition, sourceId, options);
-    this.#state.currentStackCount = 1;
-    this.#state.maxStackCount = maxStackCount;
-    // 原生首次增强类施加也执行 after；定时增长不属于该分支。
-    if (this.stackingType !== 'timedGrowingEnhance') {
-      buff.executeAfterEnhance(sourceId, options?.skillCastInfo ?? null);
-    }
-    return buff;
-  }
-
-  private enhanceWithinLimit(
-    buff: CombatBuff<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): void {
-    enhanceBuffStacking(this.#state, () => buff.enhance(sourceId, options));
-  }
-
-  canTimedGrow(buff: CombatBuff<Key>): boolean {
-    return canGrowBuffStacking(
-      this.#state,
-      buff.instanceId,
-      this.stackingType === 'timedGrowingEnhance',
-      () => buff.isFinished,
-    );
-  }
-
-  growTimed(buff: CombatBuff<Key>): boolean {
-    return growBuffStacking(
-      this.#state,
-      () => this.canTimedGrow(buff),
-      () => buff.enhance(buff.sourceId, { producedBy: { kind: 'buff', ...buff.reference } }),
-    );
-  }
-
-  private timedGrowingEnhance(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocateEnhanced(definition, sourceId, options);
-    applyTimedBuffEnhancement(this.#state, {
-      before: () => existing.executeBeforeEnhance(sourceId),
-      enhance: () => existing.enhance(sourceId, options),
-      resetPeriod: () => existing.resetTimedGrowthPeriod(),
-      after: () => existing.executeAfterEnhance(sourceId, options?.skillCastInfo ?? null),
-    });
-    return existing;
-  }
-
-  private refresh(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocate(definition, sourceId, options);
-
-    // 原生 Refresh 只借用本次输入计算初始时长，不替换旧实例或重跑启用流程。
-    existing.refreshDuration(resolveIncomingDuration(definition, options));
-    return existing;
-  }
-
-  private extend(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocate(definition, sourceId, options);
-
-    existing.extendDuration(resolveIncomingDuration(definition, options));
-    return existing;
-  }
-
-  private overwriteDuration(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocate(definition, sourceId, options);
-
-    existing.overwriteDuration(resolveIncomingDuration(definition, options));
-    return existing;
-  }
-
-  private modify(
-    existing: CombatBuff<Key> | undefined,
-    definition: CombatBuffDefinition<Key>,
-    sourceId: string,
-    options?: CombatBuffAddOptions,
-  ): CombatBuff<Key> {
-    if (existing === undefined) return this.allocate(definition, sourceId, options);
-
-    existing.modify(options);
-    return existing;
-  }
+function isEnhanceChangedStackingType(type: BuffStackingType): boolean {
+  return type === 'stack' || type === 'highPriorityWithMaxStack' || isEnhancement(type);
 }
 
 function resolveBuffAttributeModifierValues(
@@ -2679,156 +2109,4 @@ function resolveBuffAttributeModifierValues(
     );
   }
   return attributeModifierValues(configured.slot, value);
-}
-
-function resolveIncomingDuration<Key extends string>(
-  definition: CombatBuffDefinition<Key>,
-  options?: CombatBuffAddOptions,
-): number | null {
-  const blackboard = new ActionBlackboard(definition.blackboard);
-  blackboard.assign(options?.blackboardValues);
-  return resolveBuffDuration(definition, blackboard);
-}
-
-function resolveIncomingMaxStackCount<Key extends string>(
-  definition: CombatBuffDefinition<Key>,
-  options?: CombatBuffAddOptions,
-): number {
-  const blackboard = new ActionBlackboard(definition.blackboard);
-  blackboard.assign(options?.blackboardValues);
-  const configured = definition.maxStackCount ?? 0;
-  if (typeof configured === 'number') {
-    validateBuffMaxStackCount(configured);
-    return configured;
-  }
-  const value = blackboard.getNumber(configured.blackboardKey);
-  if (value === undefined) {
-    throw new Error(
-      `buff '${definition.id}' max stack count blackboard key ` +
-        `'${configured.blackboardKey}' is missing or not numeric`,
-    );
-  }
-  validateBuffMaxStackCount(value);
-  return value;
-}
-
-function validateBuffMaxStackCount(value: number): void {
-  if (!Number.isSafeInteger(value)) {
-    throw new RangeError('buff max stack count must resolve to a safe integer');
-  }
-}
-
-function resolveBuffDuration<Key extends string>(
-  definition: CombatBuffDefinition<Key>,
-  blackboard: ActionBlackboard,
-): number | null {
-  const value = resolveOptionalBuffNumber(
-    definition.id,
-    'duration',
-    definition.durationSeconds,
-    blackboard,
-  );
-  if (value === null) return null;
-  if (!Number.isFinite(value))
-    throw new RangeError('buff duration must resolve to a finite number');
-  // 原生 Buff.Reset 将求值后小于 -1e-5f 的寿命转为 Infinity；零与阈值本身仍有限。
-  // 比较发生在 double→float 之后，不能把所有非正值一概当成无限。
-  if (Math.fround(value) < Math.fround(-0.00001)) return null;
-  return value;
-}
-
-function resolveBuffPriority<Key extends string>(
-  definition: CombatBuffDefinition<Key>,
-  blackboard: ActionBlackboard,
-): number {
-  // Stack 等非优先级类型不会加载残留的配置字段。
-  if (
-    definition.stackingType !== 'highPriority' &&
-    definition.stackingType !== 'highPriorityWithMaxStack'
-  )
-    return 0;
-  const configured = definition.priority ?? 0;
-  if (typeof configured === 'number') {
-    validateFiniteBuffPriority(configured);
-    return configured;
-  }
-  const value = blackboard.getNumber(configured.blackboardKey);
-  if (value === undefined) {
-    throw new Error(
-      `buff '${definition.id}' priority blackboard key '${configured.blackboardKey}' is missing or not numeric`,
-    );
-  }
-  const priority = configured.negate ? -value : value;
-  validateFiniteBuffPriority(priority);
-  return priority;
-}
-
-function compareBuffPriority<Key extends string>(
-  left: CombatBuff<Key>,
-  right: CombatBuff<Key>,
-): number {
-  const priority = compareDescending(left.priority, right.priority);
-  if (priority !== 0) return priority;
-
-  const duration = compareDurationDescending(left.remainingDuration, right.remainingDuration);
-  return duration !== 0 ? duration : left.instanceId - right.instanceId;
-}
-
-function compareDurationDescending(left: number | null, right: number | null): number {
-  if (left === null) return right === null ? 0 : -1;
-  if (right === null) return 1;
-  return compareDescending(left, right);
-}
-
-function compareDescending(left: number, right: number): number {
-  if (Math.abs(left - right) <= BUFF_PRIORITY_EPSILON) return 0;
-  return left > right ? -1 : 1;
-}
-
-function validateFiniteBuffPriority(value: number): void {
-  if (!Number.isFinite(value))
-    throw new RangeError('buff priority must resolve to a finite number');
-}
-
-function resolveBuffTriggerCount<Key extends string>(
-  definition: CombatBuffDefinition<Key>,
-  blackboard: ActionBlackboard,
-): number {
-  const configured = definition.maxTriggerCount;
-  if (configured === undefined) return 0;
-  if (typeof configured === 'number') {
-    validateBuffTriggerCount(configured);
-    return configured;
-  }
-  const value = blackboard.getNumber(configured.blackboardKey);
-  if (value === undefined) {
-    throw new Error(
-      `buff '${definition.id}' trigger count blackboard key '${configured.blackboardKey}' is missing or not numeric`,
-    );
-  }
-  validateBuffTriggerCount(value);
-  return value;
-}
-
-function validateBuffTriggerCount(value: number): void {
-  if (!Number.isSafeInteger(value)) {
-    throw new RangeError('buff trigger count must resolve to a safe integer');
-  }
-}
-
-function resolveOptionalBuffNumber(
-  buffId: string,
-  field: string,
-  configured: BuffDuration | undefined,
-  blackboard: ActionBlackboard,
-): number | null {
-  if (configured === undefined) return null;
-  if (typeof configured === 'number') return configured;
-  const value = blackboard.getNumber(configured.blackboardKey);
-  if (value === undefined) {
-    throw new Error(
-      `buff '${buffId}' ${field} blackboard key '${configured.blackboardKey}' is missing or not numeric`,
-    );
-  }
-  return value;
 }

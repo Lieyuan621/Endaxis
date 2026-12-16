@@ -1064,7 +1064,7 @@ function leafActionReadsContextKey(leaf: KnownNativeActionLeafSource, key: strin
   if (leaf.family === 'spatial' && leaf.action.kind === 'teleportPositionSelection') {
     return JSON.stringify({ ...leaf.action, outputContextKey: '' }).includes(JSON.stringify(key));
   }
-  return JSON.stringify('action' in leaf ? leaf.action : leaf).includes(JSON.stringify(key));
+  return JSON.stringify(leaf.action).includes(JSON.stringify(key));
 }
 
 function createBuffSequenceProjection(

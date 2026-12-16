@@ -1,6 +1,6 @@
 import type { ScenarioDocument } from '../../../core/project/schema';
 import type { ScenarioSimulationService } from '../../../application/simulation/scenarioSimulationService';
-import type { PlaceSkillGroupResult } from './placeSkillGroup';
+import type { PlaceSkillGroupResult } from '../../../application/editor/skillGroupPlacement';
 
 /** 只管理异步放置的身份与过期检查，不解释任何技能接续规则。 */
 export class SkillPlacementTransaction {

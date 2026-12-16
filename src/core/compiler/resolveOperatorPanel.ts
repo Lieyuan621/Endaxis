@@ -1,9 +1,4 @@
-/**
- * 根据已解析构筑计算战斗开始前的干员面板与来源回执。
- *
- * 本模块只消费 Build Resolver 和已编译静态配装贡献，不读取定义或 UI。动态 Buff、按技能筛选的
- * 伤害加成和运行时状态不进入可见面板；调用方应把返回快照同时用于属性详情与战斗初始属性。
- */
+/** 合并等级、养成和装备的静态贡献，作为干员初始化的输入。 */
 import type { EquipmentPanelStat } from '../game-data/equipmentDefinition';
 import type {
   OperatorAttribute,
@@ -12,24 +7,28 @@ import type {
   UpgradeModifierDefinition,
   UpgradeStaticDamageIncreaseTarget,
 } from '../game-data/operatorDefinition';
-import { DEFAULT_TRUST_ATTRIBUTE_BONUS } from '../game-data/operatorDefinition';
-import type { OperatorInstanceDocument } from '../project/schema';
+import {
+  DEFAULT_TRUST_ATTRIBUTE_BONUS,
+  OPERATOR_ATTRIBUTES,
+} from '../game-data/operatorDefinition';
+import { BUILD_LEVELS, operatorProgression } from '../game-data/buildProgression';
 import type {
   CompiledEquipmentModifierContribution,
   ResolvedEquipmentModifier,
 } from './compileEquipment';
-import type { OperatorPanelContributionSource } from '../combat/state/foundationState';
+import type {
+  AttackComponents,
+  OperatorPanelContributionSource,
+} from '../combat/state/foundationState';
 export type { OperatorPanelContributionSource } from '../combat/state/foundationState';
 import { resolveActiveOperatorUpgrades } from './compileOperatorUpgrades';
-import { compileResolvedScenarioEquipmentModifiers } from './compileScenarioEquipment';
+import { compileEquipmentModifiers } from './compileScenarioEquipment';
 import type { ResolvedScenarioBuild } from './resolveScenarioBuilds';
 import {
   MAIN_ATTRIBUTE_ATTACK_FACTOR,
   SECONDARY_ATTRIBUTE_ATTACK_FACTOR,
 } from '../game-data/battleConstants';
 
-const LEVEL_NODES = [1, 20, 40, 60, 80, 90] as const;
-const ATTRIBUTES = ['strength', 'agility', 'intellect', 'will'] as const;
 const PANEL_STAT_TARGETS: Readonly<Record<EquipmentPanelStat, OperatorPanelStat>> = {
   attackFlat: 'attack',
   attackPercent: 'attack',
@@ -78,13 +77,8 @@ export interface ResolvedOperatorPanel {
   readonly level: number;
   readonly attributes: OperatorPanelAttributes;
   readonly attack: number;
-  /** 旧版伤害详情攻击展开树需要的静态构筑分量；运行时攻击改变后不得继续冒充当前明细。 */
-  readonly attackDetail?: {
-    readonly operatorBaseAttack: number;
-    readonly weaponBaseAttack: number;
-    readonly attackPercent: number;
-    readonly flatAttack: number;
-  };
+  /** 构筑面板中的攻击分量。命中详情使用该次命中的快照。 */
+  readonly attackDetail?: AttackComponents;
   /** 运行时重新计算攻击派生倍率所需的、尚未乘四维倍率的攻击值。 */
   readonly attackBeforeAttributeScalar: number;
   /** 模拟初始化使用基础槽位，不从展示用 attackDetail 反推攻击公式。 */
@@ -169,8 +163,8 @@ function createPanelStatRecord(): Record<EquipmentPanelStat, number> {
 }
 
 function requireLevelIndex(level: number, path: string): number {
-  const index = LEVEL_NODES.indexOf(level as (typeof LEVEL_NODES)[number]);
-  if (index < 0) throw new RangeError(`${path} must be one of ${LEVEL_NODES.join(', ')}`);
+  const index = BUILD_LEVELS.findIndex(node => node === level);
+  if (index < 0) throw new RangeError(`${path} must be one of ${BUILD_LEVELS.join(', ')}`);
   return index;
 }
 
@@ -190,15 +184,6 @@ function resolveTrustAttribute(
     : attribute === 'secondary'
       ? build.operator.secondaryAttribute
       : attribute;
-}
-
-function maxTrustLevel(build: OperatorInstanceDocument): number {
-  if (build.level >= 90) return 4;
-  if (build.level >= 80) return build.promoted ? 4 : 3;
-  if (build.level >= 60) return build.promoted ? 3 : 2;
-  if (build.level >= 40) return build.promoted ? 2 : 1;
-  if (build.level >= 20) return build.promoted ? 1 : 0;
-  return 0;
 }
 
 function applyUpgradeModifier(
@@ -288,7 +273,12 @@ function applyEquipmentContribution(
 }
 
 /** 计算单个已解析干员构筑的静态面板。 */
-export function resolveOperatorPanel(build: ResolvedScenarioBuild): ResolvedOperatorPanel {
+export function resolveOperatorPanel(
+  build: ResolvedScenarioBuild,
+  contributions: readonly CompiledEquipmentModifierContribution[] = compileEquipmentModifiers(
+    build,
+  ),
+): ResolvedOperatorPanel {
   if (build.operatorInstance.baseStatOverrides !== undefined) {
     throw new Error(
       `operator '${build.track.id}' has base stat overrides, but Next panel override semantics are not normalized`,
@@ -301,7 +291,7 @@ export function resolveOperatorPanel(build: ResolvedScenarioBuild): ResolvedOper
   const receipt: OperatorPanelContributionReceipt[] = [];
   const operatorSource = { kind: 'operatorBase', operatorSlug: build.operator.slug } as const;
   const attributes = Object.fromEntries(
-    ATTRIBUTES.map(attribute => {
+    OPERATOR_ATTRIBUTES.map(attribute => {
       const value = requireFinite(
         build.operator.attributes[attribute][operatorLevelIndex],
         `operator '${build.operator.slug}'.attributes.${attribute}[${operatorLevelIndex}]`,
@@ -361,7 +351,10 @@ export function resolveOperatorPanel(build: ResolvedScenarioBuild): ResolvedOper
   );
 
   const trust = build.operator.trustAttributeBonus ?? DEFAULT_TRUST_ATTRIBUTE_BONUS;
-  const unlockedTrustLevel = maxTrustLevel(build.operatorInstance);
+  const { maxTrust: unlockedTrustLevel } = operatorProgression(
+    build.operatorInstance.level,
+    build.operatorInstance.promoted,
+  );
   if (
     !Number.isInteger(build.operatorInstance.trustLevel) ||
     build.operatorInstance.trustLevel < 0 ||
@@ -425,11 +418,10 @@ export function resolveOperatorPanel(build: ResolvedScenarioBuild): ResolvedOper
     });
   }
 
-  const equipment = compileResolvedScenarioEquipmentModifiers([build])[0]!;
-  for (const contribution of equipment.contributions) {
+  for (const contribution of contributions) {
     applyEquipmentContribution(contribution, values, receipt, combatModifiers);
   }
-  for (const attribute of ATTRIBUTES) {
+  for (const attribute of OPERATOR_ATTRIBUTES) {
     values.attributes[attribute] *= 1 + values.attributePercent[attribute];
   }
 

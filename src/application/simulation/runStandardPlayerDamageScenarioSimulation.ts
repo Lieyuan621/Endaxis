@@ -1,10 +1,6 @@
 import { snapshotStandardCombat } from '../../core/combat/runtime/combatRuntimeSession';
 import type { ContinuationPlan } from '../../core/combat/runtime/combatInputRuntime';
-import { controlSwitchInputs } from '../../core/project/scenarioMarkers';
-import { firstScenarioEnemy, levelEnemies } from '../../core/project/level';
-import { compileScenarioEnemyInstances } from '../../core/compiler/compileScenarioEnemyInstances';
 import type { ActionExecutionTrace } from '../../core/combat/actions/actionExecutionTrace';
-import type { ResolvedCombatStepForKind } from '../../core/compiler/combatProgram';
 import { skillSettingResources } from '../../data/combat/skillSettings';
 import { GAMEPLAY_MISC_SETTING } from '../../data/combat/movementSettingCatalog.generated';
 
@@ -12,19 +8,8 @@ import { GAMEPLAY_MISC_SETTING } from '../../data/combat/movementSettingCatalog.
  * 一条现成的模拟入口：编译场景 → 跑标准战斗环境 → 返回结果。
  * 随机样本等输入由调用方给；环境不支持的东西在跑之前就报错。
  */
-import type { CombatBuffDefinitionsDocument } from '../../../packages/game-data-contract/src/buffs';
-import type { PlayerDamageNonRandomRuntimeSnapshot } from '../../core/combat/damage/playerActiveDamageInput';
-import type { CompoundStatusFactoriesDocument } from '../../core/combat/infliction/compoundStatusFactories';
-import type { SkillSettingsDocument } from '../../core/combat/infliction/skillSettings';
-import type { CriticalSampleSource } from '../../core/combat/random/criticalSampleSource';
-import type { ProbabilitySampleSource } from '../../core/combat/random/probabilitySampleSource';
-import type {
-  SimulationRandomMode,
-  SimulationRandomSettings,
-} from '../../core/combat/random/simulationRandom';
-import { createEnemyCombatVitals } from '../../core/combat/resources/combatVitalsFactory';
+import type { SimulationRandomSettings } from '../../core/combat/random/simulationRandom';
 import {
-  type CombatEffectContext,
   CombatRuntimeAssembly,
   type CombatRuntimeAssemblyOptions,
 } from '../../core/combat/runtime/combatRuntimeAssembly';
@@ -32,15 +17,12 @@ import type { RestoredCombatEnvironmentInput } from '../../core/combat/runtime/r
 import { assertStandardPlayerDamageCompatibility } from '../../core/combat/runtime/standardPlayerDamageCompatibility';
 import {
   StandardPlayerDamageEnvironment,
-  type StandardPlayerDamageEnvironmentOptions,
+  type PlayerDamageOptions,
 } from '../../core/combat/runtime/standardPlayerDamageEnvironment';
-import { isOperatorControlledAt } from '../../core/combat/skills/operatorControlTimeline';
 import type { OrdinaryKnockDownRuntime } from '../../core/combat/status/ordinaryKnockDownRuntime';
 import { GameplayTagPredefine } from '../../core/combat/tags/gameplayTagPredefine';
-import { compileScenarioEnemy } from '../../core/compiler/compileScenarioEnemy';
 import type { CompileScenarioRuntimeAssemblyOptions } from '../../core/compiler/compileScenarioRuntimeAssembly';
 import { compileScenarioRuntimeAssembly } from '../../core/compiler/compileScenarioRuntimeAssembly';
-import { resolveControlTimeline } from '../../core/project/resolveControlTimeline';
 import type { ScenarioDocument } from '../../core/project/schema';
 import {
   battleCommandMappingConfig,
@@ -56,28 +38,13 @@ import {
 } from './scenarioSimulationRuntime';
 export type { StandardPlayerDamageScenarioResult } from './scenarioSimulationRuntime';
 
-type DamageStep = ResolvedCombatStepForKind<'dealDamage'>;
-
-export interface RunStandardPlayerDamageScenarioInput {
+export interface RunStandardPlayerDamageScenarioInput extends PlayerDamageOptions {
   readonly executionTrace?: ActionExecutionTrace;
   readonly scenario: ScenarioDocument;
-  readonly options: Omit<CompileScenarioRuntimeAssemblyOptions, 'environment'>;
+  readonly options: CompileScenarioRuntimeAssemblyOptions;
   readonly endFrame: number;
-  readonly criticalSamples: CriticalSampleSource;
-  readonly probabilitySamples?: ProbabilitySampleSource;
-  readonly randomMode?: SimulationRandomMode;
-  readonly randomState?: StandardPlayerDamageEnvironmentOptions['randomState'];
   /** 存在完整随机状态时用于恢复分支重建样本源；自定义无状态样本端口省略。 */
   readonly simulationRandomSettings?: SimulationRandomSettings;
-  readonly resolveNonRandomRuntimeSnapshot: (
-    context: CombatEffectContext,
-    step: DamageStep,
-  ) => PlayerDamageNonRandomRuntimeSnapshot;
-  /** 提供后 `applyElementalInfliction` 步骤按定义附着状态机执行。 */
-  readonly elementalInflictionDocument?: CombatBuffDefinitionsDocument;
-  /** 法术爆发倍率（SkillSetting）；缺失时爆发触发会明确报错。 */
-  readonly spellInflictionSettings?: SkillSettingsDocument;
-  readonly compoundStatusFactories?: CompoundStatusFactoriesDocument;
   /** 临时规划不进入项目协议或模拟缓存。 */
   readonly continuationPlan?: ContinuationPlan;
 }
@@ -120,9 +87,9 @@ export function prepareStandardPlayerDamageScenarioRuntime(
   input: RunStandardPlayerDamageScenarioInput,
 ): PreparedStandardPlayerDamageScenarioRuntime {
   assertScenarioSimulationEndFrame(input.scenario, input.endFrame);
-  const enemy = compileScenarioEnemy(firstScenarioEnemy(input.scenario).enemy, input.options.index);
-  const enemyVitals = createEnemyCombatVitals(enemy);
-  const restoredEnvironmentBase = createEnvironmentSettings(input);
+  const compiled = compileScenarioRuntimeAssembly(input.scenario, input.options);
+  const tagPredefine = new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE);
+  const restoredEnvironmentBase = createEnvironmentSettings(input, tagPredefine);
   const directSamples = {
     criticalSamples: input.criticalSamples,
     probabilitySamples: input.probabilitySamples,
@@ -132,28 +99,7 @@ export function prepareStandardPlayerDamageScenarioRuntime(
     ...restoredEnvironmentBase,
     ...directSamples,
     randomState: input.randomState,
-    enemyVitals,
-  });
-  const compiled = compileScenarioRuntimeAssembly(input.scenario, {
-    ...input.options,
-    environment: {
-      ...environment.runtimeOptions,
-      comboSkillPendingInterval: skillSettingResources.comboSkillPendingInterval,
-      skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
-      dashTiming: createNativeDashTimingProgram(),
-      controlSwitchCooldownSeconds: GAMEPLAY_MISC_SETTING.switchCenterCooldownSeconds,
-      skillButtonTiming: skillInputTiming,
-      normalSkillCacheSeconds: battleCommandMappingConfig.defaultCacheTimes[3],
-      attackCacheSeconds: {
-        normal: battleCommandMappingConfig.defaultCacheTimes[0],
-        dash: battleCommandMappingConfig.attackCacheTimeInDash,
-        perfectDodge: battleCommandMappingConfig.attackCacheTimeInPerfectDodge,
-      },
-      plungingAttackMotion: createNativePlungingAttackMotion(),
-      timeDilation: {
-        config: timeDilationRuntimeConfig,
-      },
-    },
+    enemyPrograms: compiled.enemyPrograms,
   });
   const plan = input.continuationPlan;
   assertStandardPlayerDamageCompatibility({
@@ -182,6 +128,22 @@ export function prepareStandardPlayerDamageScenarioRuntime(
     supportsKnockDown: true,
   });
   const executable: CombatRuntimeAssemblyOptions = {
+    ...environment.runtimeOptions,
+    comboSkillPendingInterval: skillSettingResources.comboSkillPendingInterval,
+    skillAvailabilityTags: tagPredefine,
+    dashTiming: createNativeDashTimingProgram(),
+    controlSwitchCooldownSeconds: GAMEPLAY_MISC_SETTING.switchCenterCooldownSeconds,
+    skillButtonTiming: skillInputTiming,
+    normalSkillCacheSeconds: battleCommandMappingConfig.defaultCacheTimes[3],
+    attackCacheSeconds: {
+      normal: battleCommandMappingConfig.defaultCacheTimes[0],
+      dash: battleCommandMappingConfig.attackCacheTimeInDash,
+      perfectDodge: battleCommandMappingConfig.attackCacheTimeInPerfectDodge,
+    },
+    plungingAttackMotion: createNativePlungingAttackMotion(),
+    timeDilation: {
+      config: timeDilationRuntimeConfig,
+    },
     ...compiled,
     ...(input.executionTrace === undefined ? {} : { executionTrace: input.executionTrace }),
     ...(input.continuationPlan && { continuationPlan: input.continuationPlan }),
@@ -201,49 +163,27 @@ export function prepareStandardPlayerDamageScenarioRuntime(
   return { compiled: executable, restoredEnvironment };
 }
 
-/** 恢复所用的主控查询只依赖场景时间线，避免闭包持有装配后的战斗。 */
-function createEnvironmentSettings(input: RunStandardPlayerDamageScenarioInput) {
-  const controlTimeline = resolveControlTimeline(
-    input.scenario.tracks,
-    input.options.liveInputInitialFrame === undefined ? controlSwitchInputs(input.scenario) : [],
-    input.options.liveInputInitialFrame ?? -input.scenario.battle.prepFrames,
-  );
-  const additionalEnemies = new Map(
-    [
-      ...compileScenarioEnemyInstances(
-        levelEnemies(input.scenario.level).slice(1),
-        input.options.liveInputInitialFrame ?? -input.scenario.battle.prepFrames,
-        input.options.index,
-      ),
-    ].map(([id, program]) => [id, { program, vitals: createEnemyCombatVitals(program) }]),
-  );
+/** 初次执行和分支恢复只共享配置，生命、Buff 和主控身份由各自的环境持有。 */
+function createEnvironmentSettings(
+  input: RunStandardPlayerDamageScenarioInput,
+  tagPredefine: GameplayTagPredefine,
+) {
   const weaknessBreakStagger = new Map<string, number>();
   for (const [hit, mark] of Object.entries(input.scenario.battle.hitWeaknessBreaks ?? {})) {
     if (mark) weaknessBreakStagger.set(hit, mark === true ? 0 : mark.stagger);
   }
   return {
-    primaryEnemyId: firstScenarioEnemy(input.scenario).id,
-    enemyAutomaticDeath: input.scenario.battle.enemyAutomaticDeath ?? false,
-    additionalEnemies,
     weaknessBreakStagger,
     hitCriticalOverrides: input.scenario.battle.hitCriticalOverrides,
     resolveNonRandomRuntimeSnapshot: input.resolveNonRandomRuntimeSnapshot,
-    tagPredefine: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
+    tagPredefine,
     knockDown: {
-      predefine: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
+      predefine: tagPredefine,
       // 下方整场消费者预检通过后才会执行；没有可观察起身阶段时只结束倒地，不模拟动画。
       onDurationElapsed: (runtime: OrdinaryKnockDownRuntime) => runtime.exit(),
     },
-    isOperatorControlled: (operatorId: string, frame: number) =>
-      isOperatorControlledAt(controlTimeline, operatorId, frame),
-    ...(input.elementalInflictionDocument === undefined
-      ? {}
-      : { elementalInflictionDocument: input.elementalInflictionDocument }),
-    ...(input.spellInflictionSettings === undefined
-      ? {}
-      : { spellInflictionSettings: input.spellInflictionSettings }),
-    ...(input.compoundStatusFactories === undefined
-      ? {}
-      : { compoundStatusFactories: input.compoundStatusFactories }),
+    elementalInflictionDocument: input.elementalInflictionDocument,
+    spellInflictionSettings: input.spellInflictionSettings,
+    compoundStatusFactories: input.compoundStatusFactories,
   };
 }

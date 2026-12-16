@@ -1,7 +1,6 @@
 import type { OperationStepData, DamageCalculationSnapshot } from '../state/actionState';
 import { requireOperationState } from '../actions/operationStepData';
 import { isPhysicalInflictionDamage, isIgniteDamage } from './damageDecorationGroups';
-import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
 
 import { resolveDirectActionTargets } from '../abilities/targetContextOperationExecutor';
 import {
@@ -10,11 +9,16 @@ import {
   runtimeTargetFromEntityId,
 } from '../../game-data/logicalAbilityEntity';
 import type { OperationFor, ResolvedCombatStepForKind } from '../../compiler/combatProgram';
-import { valueInputBlackboardKey } from '../../compiler/compiledGraphData';
-import type { CompiledValueInput } from '../../compiler/compiledGraphData';
-import type { ArtsIntensityFactor, CombatSkillCastInfo } from '../state/foundationState';
-
-import type { ActionValueCalculation } from '../state/foundationState';
+import {
+  valueInputBlackboardKey,
+  type CompiledTargetQuery,
+  type CompiledValueInput,
+} from '../../compiler/compiledGraphData';
+import type {
+  ActionValueCalculation,
+  ArtsIntensityFactor,
+  CombatSkillCastInfo,
+} from '../state/foundationState';
 /**
  * 生命伤害与独立失衡步骤进入玩家主动伤害生命周期的装配点。
  * 调用方必须提供同一命中的属性快照和事件端口；此处顺序具有战斗语义，不能随意拆分或并行。
@@ -28,11 +32,7 @@ import type {
   PoiseProcessTiming,
 } from '../../../../packages/game-data-contract/src/modifiers';
 import type { SkillType } from '../../game-data/operatorDefinition';
-import {
-  limitValueCalculation,
-  resolveActionValueOperand,
-  resolveSkillSettingFactor,
-} from '../actions/actionBlackboard';
+import { limitValueCalculation, resolveActionValueOperand } from '../actions/actionBlackboard';
 import {
   ATTRIBUTE_MODIFIER_IDENTITY,
   attributeModifierValues,
@@ -44,7 +44,7 @@ import { operationProducer } from '../receipt/combatObjectIdentity';
 import type { CombatReceiptSink, CombatObjectRef } from '../receipt/combatReceipt';
 import type { CombatVitals } from '../resources/combatVitals';
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type { CombatClock } from '../time/combatClock';
 import type { AbilityEventPayloadMap } from '../events/combatAbilityEvent';
 import { deriveHitId } from '../timeline/deriveHitId';
@@ -57,7 +57,11 @@ import {
 import { calculateBreakingAttackValue } from './breakingAttackDamage';
 import { type AppliedDamageModifier, type DamageScaleZone } from './damageScale';
 import { classifyDamageTags, injectDamageScaleAttributes } from './damageScaleAttributes';
-import { applyHealthDamageWithKillEvents, executeHealthDamage } from './healthDamage';
+import {
+  applyHealthDamageWithKillEvents,
+  executeHealthDamage,
+  type ExecuteHealthDamageInput,
+} from './healthDamage';
 import { calculatePlayerActiveDamage, resolvePlayerDamageHit } from './playerActiveDamage';
 import {
   rawDamageFormulaInput,
@@ -88,6 +92,13 @@ export function supportsLifeDrainCalculation(parameters: DamageStep['parameters'
   );
 }
 type DamageOperation = OperationFor<'damage'>;
+
+function explicitDamageQuery({
+  parameters: { target },
+}: DamageOperation): CompiledTargetQuery | undefined {
+  if (target === 'actionInputTarget') return { kind: 'inputTarget' };
+  return typeof target === 'object' ? target : undefined;
+}
 
 /** 按原来源顺序追加匹配项，不为每个属性拼接、过滤整份明细。 */
 function appendAttributeDetails(
@@ -147,14 +158,14 @@ export interface PlayerDamageOperationDependencies {
   ) => PlayerDamageOperationDependencies;
   /** 按真实攻击者绑定整套属性、修正器和事件端口，不改变当前动作的执行身份。 */
   readonly resolveAttackerDependencies?: (sourceId: string) => PlayerDamageOperationDependencies;
-  readonly queryTargets?: CombatOperationExecutor['queryTargets'];
+  readonly queryTargets?: QueryCombatTargets;
   /** LifeDrain 读取真实动作来源与目标，不采样普通玩家对敌人伤害的乘区。 */
   readonly lifeDrain?: {
     readonly resolveVitals: (entityId: string) => CombatVitals;
     readonly readAttribute: (entityId: string, attribute: string) => number;
     readonly emitPreparationEvent: EmitDamagePreparationEvent;
-    readonly emitSourceEvent: Parameters<typeof executeHealthDamage>[0]['emitSourceEvent'];
-    readonly emitTargetEvent: Parameters<typeof executeHealthDamage>[0]['emitTargetEvent'];
+    readonly emitSourceEvent: ExecuteHealthDamageInput['emitSourceEvent'];
+    readonly emitTargetEvent: ExecuteHealthDamageInput['emitTargetEvent'];
     readonly absorbDamage: (entityId: string, value: number) => number;
   };
   /** 主动技能的默认命中选择；Buff 和显式目标不使用此策略。 */
@@ -180,10 +191,7 @@ export interface PlayerDamageOperationDependencies {
   readonly canTargetDie?: (targetId: string) => boolean;
   readonly clock: CombatClock;
   readonly receipt: CombatReceiptSink;
-  readonly captureAttributeSnapshots: (
-    step: DamageStep,
-    defender?: PlayerDamageAttributeSnapshots['defender'],
-  ) => PlayerDamageAttributeSnapshots;
+  readonly captureAttributeSnapshots: (step: DamageStep) => PlayerDamageAttributeSnapshots;
   readonly damageAttributes?: {
     readonly attacker: Pick<CombatAttributeSet<string>, 'revision'>;
     readonly defender: Pick<CombatAttributeSet<string>, 'revision'>;
@@ -209,8 +217,8 @@ export interface PlayerDamageOperationDependencies {
         weaknessBreakStagger?: number;
       }
     | undefined;
-  readonly emitWeaknessBreak?: Parameters<typeof executeHealthDamage>[0]['onWeaknessBreak'];
-  readonly resolveNonRandomRuntimeSnapshot: (
+  readonly emitWeaknessBreak?: ExecuteHealthDamageInput['onWeaknessBreak'];
+  readonly resolveNonRandomRuntimeSnapshot?: (
     step: DamageStep,
   ) => PlayerDamageNonRandomRuntimeSnapshot;
   readonly applyDamageModifiers: (
@@ -231,9 +239,9 @@ export interface PlayerDamageOperationDependencies {
     context: PoiseCalculationContext,
   ) => void;
   readonly isSourceControlled?: () => boolean;
-  readonly emitHealthSourceEvent: Parameters<typeof executeHealthDamage>[0]['emitSourceEvent'];
-  readonly emitHealthTargetEvent: Parameters<typeof executeHealthDamage>[0]['emitTargetEvent'];
-  readonly absorbHealthDamage?: Parameters<typeof executeHealthDamage>[0]['absorbDamage'];
+  readonly emitHealthSourceEvent: ExecuteHealthDamageInput['emitSourceEvent'];
+  readonly emitHealthTargetEvent: ExecuteHealthDamageInput['emitTargetEvent'];
+  readonly absorbHealthDamage?: ExecuteHealthDamageInput['absorbDamage'];
   readonly consumeFinisherEligibility?: () => void;
   readonly emitPoiseSourceEvent: (event: PoiseDamageEvent, modifier: PoiseDamageModifier) => void;
   readonly emitPoiseTargetEvent: (event: PoiseDamageEvent, modifier: PoiseDamageModifier) => void;
@@ -256,16 +264,7 @@ export class PlayerDamageOperationExecutor {
     if (state.snapshot !== undefined) return;
     if (step.parameters.calculation !== undefined && step.parameters.calculation !== 'standard')
       throw new Error('attack snapshot currently requires standard attack-scale damage');
-    const attackScale = this.#resolveActionValue(
-      step.parameters.attackScale,
-      operationContext,
-      'snapshot damage scale',
-    );
-    const attackScaleSourceKey = valueInputBlackboardKey(step.parameters.attackScale);
-    const attackScaleCalculation =
-      attackScaleSourceKey === undefined
-        ? undefined
-        : operationContext.blackboard.getValueCalculation(attackScaleSourceKey);
+    const { attackScaleCalculation, ...scale } = this.#attackScale(step, operationContext);
     const attributes = this.dependencies.captureAttributeSnapshots(step).attacker;
     const attackKeys = attackReceiptAttributes(attributes.attackDetail);
     state.snapshot = {
@@ -279,16 +278,11 @@ export class PlayerDamageOperationExecutor {
       ),
       attack: attributes.attack,
       ...(attributes.attackDetail === undefined ? {} : { attackDetail: attributes.attackDetail }),
-      attackScale,
-      ...(attackScaleSourceKey === undefined ? {} : { attackScaleSourceKey }),
+      ...scale,
       ...(attackScaleCalculation === undefined
         ? {}
         : { attackScaleCalculation: limitValueCalculation(attackScaleCalculation) }),
-      skillSettingFactor: resolveSkillSettingFactor(
-        step.parameters.attackScale,
-        operationContext.blackboard,
-      ),
-      baseValue: attributes.attack * attackScale,
+      baseValue: attributes.attack * scale.attackScale,
     };
   }
 
@@ -305,16 +299,9 @@ export class PlayerDamageOperationExecutor {
       step.kind === 'dealDamage' && step.parameters.takeAttackSnapshot === true
         ? requireOperationState(data, step.kind).snapshot
         : undefined;
-    if (
-      typeof step.parameters.target === 'object' ||
-      step.parameters.target === 'actionInputTarget'
-    ) {
-      if (operationContext === undefined)
-        throw new Error('damage query requires an action context');
-      const query =
-        step.parameters.target === 'actionInputTarget'
-          ? { kind: 'inputTarget' as const }
-          : step.parameters.target;
+    const query = explicitDamageQuery(step);
+    if (query) {
+      if (!operationContext) throw new Error('damage query requires an action context');
       const targets = this.#queryTargets(query, operationContext);
       this.#emitBeforeDamageAction(step, operationContext);
       let succeeded = false;
@@ -335,20 +322,30 @@ export class PlayerDamageOperationExecutor {
       return step.parameters.alwaysNext !== false || succeeded;
     }
     this.#emitBeforeDamageAction(step, operationContext);
-    const target = this.#resolveDamageTarget(step, operationContext);
+    const target =
+      step.parameters.target === 'enemy' && operationContext && this.dependencies.queryTargets
+        ? this.#queryTargets({ kind: 'fixed', target: 'enemy' }, operationContext)[0]
+        : this.dependencies.resolveDefaultDamageTarget
+          ? this.dependencies.resolveDefaultDamageTarget()
+          : runtimeTargetFromEntityId(this.dependencies.targetId);
     return (
       target !== undefined && this.#executeTarget(step, target, operationContext, attackSnapshot)
     );
+  }
+
+  #attackerId(step: DamageOperation, context: CombatOperationContext | undefined) {
+    const { attacker } = step.parameters;
+    if (!attacker) return this.dependencies.sourceOperatorId;
+    const id = attacker === 'actionOwner' ? context?.actionOwnerId : context?.actionSourceId;
+    if (id === undefined) throw new Error('damage attacker has no action identity');
+    return id;
   }
 
   #attackerExecutor(
     step: DamageOperation,
     context: CombatOperationContext | undefined,
   ): PlayerDamageOperationExecutor {
-    if (step.parameters.attacker === undefined) return this;
-    const sourceId =
-      step.parameters.attacker === 'actionOwner' ? context?.actionOwnerId : context?.actionSourceId;
-    if (sourceId === undefined) throw new Error('damage attacker has no action identity');
+    const sourceId = this.#attackerId(step, context);
     if (sourceId === this.dependencies.sourceOperatorId) return this;
     const bound = this.dependencies.resolveAttackerDependencies?.(sourceId);
     if (bound === undefined || bound.sourceOperatorId !== sourceId)
@@ -469,7 +466,26 @@ export class PlayerDamageOperationExecutor {
     const hitId =
       step.hitId ??
       (castId === undefined || step.key === undefined ? undefined : deriveHitId(castId, step.key));
-    return { producedBy, marks, hitId };
+    return {
+      marks,
+      hit: {
+        producedBy,
+        sourceId,
+        targetId,
+        damageType: context.damageType,
+        tags: context.tags,
+        gameplayTags: context.gameplayTags,
+        skillCastInfo: context.skillCastInfo,
+        executingSkillId: this.dependencies.executingSkillId,
+        clock: this.dependencies.clock,
+        receipt: this.dependencies.receipt,
+        stepKey: step.key,
+        castId,
+        hitId,
+        weaknessBreakStagger: marks?.weaknessBreakStagger,
+        onWeaknessBreak: this.dependencies.emitWeaknessBreak,
+      },
+    };
   }
 
   #applyHit(
@@ -579,7 +595,7 @@ export class PlayerDamageOperationExecutor {
         recordAttribute,
         attackSnapshot,
       );
-      context.setCalculationResult(calculation.value);
+      context.setCalculationResult(calculation.baseValue);
       injectDamageScaleAttributes(
         context.damageScales,
         {
@@ -608,14 +624,9 @@ export class PlayerDamageOperationExecutor {
         context.damageScales.modify(modifier.side, modifier.zone, addition);
       }
       const finalAttackValue = context.resolveFinalAttackValue();
-      const runtimeSnapshot = this.dependencies.resolveNonRandomRuntimeSnapshot(step);
+      const runtimeSnapshot = this.dependencies.resolveNonRandomRuntimeSnapshot?.(step);
       const reactionKind = reactionDamageKind(tags);
-      const { producedBy, marks, hitId } = this.#identifyHit(
-        step,
-        operationContext,
-        context,
-        castId,
-      );
+      const { marks, hit } = this.#identifyHit(step, operationContext, context, castId);
       const canCritical = !fixedDamage && this.dependencies.canCritical !== false;
       const criticalOverride = canCritical ? marks?.hitCriticalOverride : undefined;
       const formulaInput = resolvePlayerActiveDamageInput(
@@ -625,12 +636,12 @@ export class PlayerDamageOperationExecutor {
           attacker: context.attackerAttributes,
           defender: context.defenderAttributes,
           runtime: {
-            ...runtimeSnapshot,
+            runtimeExtensionMultiplier: runtimeSnapshot?.runtimeExtensionMultiplier ?? 1,
             // DamageEnums：Shatter 属于 IgniteDamageSet，不属于 PhysicalInfliction。
             appliesIgniteDamageMultiplier:
-              runtimeSnapshot.appliesIgniteDamageMultiplier || isIgniteDamage(tags),
+              runtimeSnapshot?.appliesIgniteDamageMultiplier || isIgniteDamage(tags),
             appliesPhysicalInflictionDamageMultiplier:
-              runtimeSnapshot.appliesPhysicalInflictionDamageMultiplier ||
+              runtimeSnapshot?.appliesPhysicalInflictionDamageMultiplier ||
               isPhysicalInflictionDamage(tags),
             criticalSample:
               this.dependencies.randomMode !== 'expected' &&
@@ -668,25 +679,24 @@ export class PlayerDamageOperationExecutor {
       const baseScale = skillSettingFactor?.baseValue ?? calculation.attackScale;
       const multiplierSourceMatches =
         standardCalculation &&
-        calculation.attackScale !== undefined &&
         baseScale !== undefined &&
-        Math.abs(calculation.attackScale - baseScale) <= 0.00001 * Math.max(1, Math.abs(baseScale));
+        sameScale(calculation.attackScale, baseScale);
       const multiplierCalculation =
-        calculation.attackScaleCalculation === undefined || baseScale === undefined
-          ? undefined
-          : multiplierSourceMatches &&
-              Math.abs(calculation.attackScaleCalculation.result - baseScale) <=
-                0.00001 * Math.max(1, Math.abs(baseScale))
-            ? calculation.attackScaleCalculation
-            : skillSettingFactor?.baseValue !== undefined
-              ? skillSettingBaseCalculation(calculation.attackScaleCalculation, baseScale)
-              : undefined;
-      const separateScale = skillSettingFactor?.baseValue !== undefined;
+        multiplierSourceMatches && sameScale(calculation.attackScaleCalculation?.result, baseScale)
+          ? calculation.attackScaleCalculation
+          : skillSettingFactor?.baseValue !== undefined
+            ? skillSettingBaseCalculation(
+                calculation.attackScaleCalculation,
+                skillSettingFactor.baseValue,
+              )
+            : undefined;
+      const separateScale = skillSettingFactor?.baseValue;
       const finisherMultiplier =
         step.parameters.calculation === 'breakingAttack'
           ? context.defenderAttributes.breakingAttackDamageTakenMultiplier
           : 1;
-      const receiptAttack = attackSnapshot?.attack ?? calculationAttackAttributes.attack;
+      const { attack: receiptAttack, attackDetail = this.dependencies.attackDetail } =
+        attackSnapshot ?? calculationAttackAttributes;
       const unscaledCalculationValue = context.baseValue * damageScaleMultiplier;
       const calculationMultiplier =
         Math.abs(unscaledCalculationValue) <= Number.EPSILON
@@ -701,16 +711,12 @@ export class PlayerDamageOperationExecutor {
         step.parameters.damageType === 'true' || fixedDamage
           ? 1
           : Math.max(0, 1 - formulaInput.resistancePercent / 100);
-      const attackDetail =
-        attackSnapshot === undefined
-          ? (calculationAttackAttributes.attackDetail ?? this.dependencies.attackDetail)
-          : (attackSnapshot.attackDetail ?? this.dependencies.attackDetail);
       executeHealthDamage({
         partTransferInfo,
         targetCanDie: this.dependencies.canTargetDie?.(this.dependencies.targetId),
         consumeFinisherEligibility: this.dependencies.consumeFinisherEligibility,
         skillMultiplierCalculation: multiplierCalculation,
-        producedBy,
+        ...hit,
         appliedDamageModifiers: [
           ...(attackSnapshot?.attackModifiers ?? []),
           // 属性来源在公式实际读取阶段收集，不把完整属性快照当成本次生效加成。
@@ -724,13 +730,6 @@ export class PlayerDamageOperationExecutor {
               ? item.multiplier !== 1
               : item.value !== ATTRIBUTE_MODIFIER_IDENTITY[item.slot],
         ),
-        skillCastInfo: skillCastInfo ?? null,
-        executingSkillId: this.dependencies.executingSkillId,
-        sourceId: this.dependencies.sourceOperatorId,
-        targetId: this.dependencies.targetId,
-        damageType,
-        tags,
-        gameplayTags,
         result: damageResult,
         triggersCriticalEffects,
         detail: {
@@ -752,18 +751,19 @@ export class PlayerDamageOperationExecutor {
                 usesAttackSnapshot: true,
                 currentAttack: context.attackerAttributes.attack,
               }),
-          baseDamage: separateScale
-            ? receiptAttack * baseScale!
-            : finisherMultiplier === 0
-              ? context.baseValue
-              : context.baseValue / finisherMultiplier,
-          ...(separateScale
+          baseDamage:
+            separateScale !== undefined
+              ? receiptAttack * separateScale
+              : finisherMultiplier === 0
+                ? context.baseValue
+                : context.baseValue / finisherMultiplier,
+          ...(skillSettingFactor && separateScale !== undefined
             ? {
-                artsIntensityMultiplier: skillSettingFactor!.multiplier,
-                ...(skillSettingFactor!.intensity === undefined
+                artsIntensityMultiplier: skillSettingFactor.multiplier,
+                ...(skillSettingFactor.intensity === undefined
                   ? {}
-                  : { artsIntensity: skillSettingFactor!.intensity }),
-                additionalScaleMultiplier: skillSettingFactor!.additionalMultiplier ?? 1,
+                  : { artsIntensity: skillSettingFactor.intensity }),
+                additionalScaleMultiplier: skillSettingFactor.additionalMultiplier ?? 1,
               }
             : {}),
           ...(finisherMultiplier === 1 ? {} : { finisherMultiplier }),
@@ -810,13 +810,6 @@ export class PlayerDamageOperationExecutor {
           resistancePercentMultiplier,
         },
         target: this.dependencies.targetVitals,
-        clock: this.dependencies.clock,
-        receipt: this.dependencies.receipt,
-        castId,
-        stepKey: step.key,
-        hitId,
-        weaknessBreakStagger: marks?.weaknessBreakStagger,
-        onWeaknessBreak: this.dependencies.emitWeaknessBreak,
         emitSourceEvent: this.dependencies.emitHealthSourceEvent,
         emitTargetEvent: this.dependencies.emitHealthTargetEvent,
         absorbDamage: this.dependencies.absorbHealthDamage,
@@ -857,19 +850,8 @@ export class PlayerDamageOperationExecutor {
       throw new Error('life-drain damage requires entity and action context ports');
     if (!supportsLifeDrainCalculation(step.parameters))
       throw new Error('unsupported life-drain calculation or processors');
-    const sourceId =
-      step.parameters.attacker === 'actionOwner'
-        ? operationContext.actionOwnerId
-        : step.parameters.attacker === 'actionSource'
-          ? operationContext.actionSourceId
-          : this.dependencies.sourceOperatorId;
-    if (sourceId === undefined) throw new Error('life-drain attacker has no action identity');
-    const query =
-      typeof step.parameters.target === 'object'
-        ? step.parameters.target
-        : step.parameters.target === 'actionInputTarget'
-          ? { kind: 'inputTarget' as const }
-          : { kind: 'fixed' as const, target: 'enemy' as const };
+    const sourceId = this.#attackerId(step, operationContext);
+    const query = explicitDamageQuery(step) ?? { kind: 'fixed', target: 'enemy' };
     const targets = this.#queryTargets(query, operationContext);
     const { skillCastInfo, skillType, castId } = this.#origin(operationContext);
     this.#emitBeforeDamageAction(step, operationContext, ports.emitPreparationEvent, sourceId);
@@ -914,39 +896,22 @@ export class PlayerDamageOperationExecutor {
             attribute,
           ),
       );
-      context.setCalculationResult(calculation.value);
+      context.setCalculationResult(calculation.baseValue);
       const result = calculatePlayerActiveDamage(
         rawDamageFormulaInput('lifeDrain', context.resolveFinalAttackValue()),
       );
       if (operationContext.skillExecution !== undefined)
         operationContext.skillExecution.hasOutputDamageBattle = true;
-      const { producedBy, marks, hitId } = this.#identifyHit(
-        step,
-        operationContext,
-        context,
-        castId,
-      );
+      const { marks, hit } = this.#identifyHit(step, operationContext, context, castId);
       executeHealthDamage({
         targetCanDie: this.dependencies.canTargetDie?.(targetId),
-        producedBy,
-        sourceId,
-        targetId,
-        damageType: 'lifeDrain',
-        tags: context.tags ?? [],
-        gameplayTags: context.gameplayTags,
-        skillCastInfo: skillCastInfo ?? null,
-        executingSkillId: this.dependencies.executingSkillId,
+        ...hit,
         result,
         target: vitals,
-        clock: this.dependencies.clock,
-        receipt: this.dependencies.receipt,
-        stepKey: step.key,
-        castId,
-        hitId,
         detail: {
           ...operationContext.executingBuff,
           sourceActionId: this.dependencies.sourceActionId,
-          baseDamage: calculation.value,
+          baseDamage: calculation.baseValue,
           finalAttackValue: context.value,
           nonCriticalDamage: result.value,
           criticalDamage: result.value,
@@ -955,8 +920,6 @@ export class PlayerDamageOperationExecutor {
           ...marks,
           ...(marks ? { hitCriticalOverride: null } : {}),
         },
-        weaknessBreakStagger: marks?.weaknessBreakStagger,
-        onWeaknessBreak: this.dependencies.emitWeaknessBreak,
         emitSourceEvent: ports.emitSourceEvent,
         emitTargetEvent: ports.emitTargetEvent,
         absorbDamage: (_type, value) => ports.absorbDamage(targetId, value),
@@ -964,6 +927,21 @@ export class PlayerDamageOperationExecutor {
       succeeded = true;
     }
     return step.parameters.alwaysNext !== false || succeeded;
+  }
+
+  /** 取快照和实时结算从同一个倍率输入读取数值、来源和计算过程。 */
+  #attackScale(step: DamageStep, context: CombatOperationContext | undefined) {
+    const input = step.parameters.attackScale;
+    const attackScale = this.#resolveActionValue(input, context, 'dynamic damage scale');
+    const key = valueInputBlackboardKey(input);
+    return {
+      attackScale,
+      ...(key === undefined ? {} : { attackScaleSourceKey: key }),
+      attackScaleCalculation:
+        key === undefined ? undefined : context?.blackboard.getValueCalculation(key),
+      skillSettingFactor:
+        key === undefined ? undefined : context?.blackboard.getArtsIntensityFactor(key),
+    };
   }
 
   /** 只选择原生基础值计算分支；所有分支完成后仍共享同一伤害修正和最终公式。 */
@@ -975,7 +953,7 @@ export class PlayerDamageOperationExecutor {
     snapshot: DamageCalculationSnapshot | undefined,
     readRawAttribute?: (attribute: string) => number,
   ): {
-    readonly value: number;
+    readonly baseValue: number;
     readonly attackScale?: number;
     readonly skillSettingFactor?: ArtsIntensityFactor;
     readonly attackScaleSourceKey?: string;
@@ -999,32 +977,14 @@ export class PlayerDamageOperationExecutor {
                 'definite damage scale',
               ),
             );
-      return { value: value * scale };
+      return { baseValue: value * scale };
     }
     if (step.parameters.takeAttackSnapshot === true) {
       if (snapshot === undefined) throw new Error('attack snapshot was not prepared');
-      return {
-        value: snapshot.baseValue,
-        attackScale: snapshot.attackScale,
-        attackScaleSourceKey: snapshot.attackScaleSourceKey,
-        attackScaleCalculation: snapshot.attackScaleCalculation,
-        skillSettingFactor: snapshot.skillSettingFactor,
-      };
+      return snapshot;
     }
-    const skillSettingFactor =
-      operationContext === undefined
-        ? undefined
-        : resolveSkillSettingFactor(step.parameters.attackScale, operationContext.blackboard);
-    const attackScale = this.#resolveActionValue(
-      step.parameters.attackScale,
-      operationContext,
-      'dynamic damage scale',
-    );
-    const attackScaleSourceKey = valueInputBlackboardKey(step.parameters.attackScale);
-    const attackScaleCalculation =
-      attackScaleSourceKey === undefined
-        ? undefined
-        : operationContext?.blackboard.getValueCalculation(attackScaleSourceKey);
+    const scale = this.#attackScale(step, operationContext);
+    const { attackScale } = scale;
     if (step.parameters.calculation === 'attribute') {
       const attributeValue =
         readRawAttribute === undefined
@@ -1048,23 +1008,17 @@ export class PlayerDamageOperationExecutor {
           step.parameters.attributeSource === 'target' ? 'defender' : 'attacker',
           step.parameters.calculationAttribute,
         );
-      return { value: attributeValue * attackScale + addition, attackScale };
+      return { baseValue: attributeValue * attackScale + addition, attackScale };
     }
     if (readRawAttribute !== undefined)
-      return { value: readRawAttribute('Atk') * attackScale, attackScale };
+      return { baseValue: readRawAttribute('Atk') * attackScale, attackScale };
     for (const attribute of attackReceiptAttributes(context.attackerAttributes.attackDetail))
       recordAttribute('attacker', attribute);
     if (step.parameters.calculation !== 'breakingAttack') {
-      return {
-        value: context.attackerAttributes.attack * attackScale,
-        attackScale,
-        skillSettingFactor,
-        attackScaleSourceKey,
-        attackScaleCalculation,
-      };
+      return { baseValue: context.attackerAttributes.attack * attackScale, ...scale };
     }
     return {
-      value: calculateBreakingAttackValue({
+      baseValue: calculateBreakingAttackValue({
         attack: context.attackerAttributes.attack,
         targetDamageTakenMultiplier: context.defenderAttributes.breakingAttackDamageTakenMultiplier,
         calculationMultiplier: step.parameters.calculationMultiplier ?? 1,
@@ -1083,28 +1037,6 @@ export class PlayerDamageOperationExecutor {
       this.dependencies.queryTargets?.(query, context);
     if (targets === undefined) throw new Error('damage requires a target query port');
     return targets;
-  }
-
-  #resolveDamageTarget(
-    step: DamageOperation,
-    context: CombatOperationContext | undefined,
-  ): RuntimeTargetRef | undefined {
-    if (step.parameters.target === 'enemy') {
-      if (context && this.dependencies.queryTargets)
-        return this.#queryTargets({ kind: 'fixed', target: 'enemy' }, context)[0];
-      return this.dependencies.resolveDefaultDamageTarget
-        ? this.dependencies.resolveDefaultDamageTarget()
-        : runtimeTargetFromEntityId(this.dependencies.targetId);
-    }
-    const target =
-      step.parameters.target === undefined
-        ? this.dependencies.resolveDefaultDamageTarget === undefined
-          ? runtimeTargetFromEntityId(this.dependencies.targetId)
-          : this.dependencies.resolveDefaultDamageTarget()
-        : context?.actionInputTargets?.[0];
-    if (target === undefined && step.parameters.target !== undefined)
-      throw new Error('damage requires a current target');
-    return target;
   }
 
   #executePoise(
@@ -1172,15 +1104,17 @@ export class PlayerDamageOperationExecutor {
   }
 }
 
+function sameScale(value: number | undefined, base: number): boolean {
+  return value !== undefined && Math.abs(value - base) <= 0.00001 * Math.max(1, Math.abs(base));
+}
+
 /** 技艺强度已单列显示时，只追溯技能表原值，不把强化后的倍率冒充基础倍率。 */
 function skillSettingBaseCalculation(
-  calculation: ActionValueCalculation,
+  calculation: ActionValueCalculation | undefined,
   baseScale: number,
 ): ActionValueCalculation | undefined {
-  if (
-    calculation.sourceKind === 'skillSetting' &&
-    Math.abs(calculation.left - baseScale) <= 0.00001 * Math.max(1, Math.abs(baseScale))
-  ) {
+  if (!calculation) return;
+  if (calculation.sourceKind === 'skillSetting' && sameScale(calculation.left, baseScale)) {
     return {
       operation: 'multiply',
       left: baseScale,
@@ -1191,11 +1125,7 @@ function skillSettingBaseCalculation(
     };
   }
   return (
-    (calculation.leftCalculation === undefined
-      ? undefined
-      : skillSettingBaseCalculation(calculation.leftCalculation, baseScale)) ??
-    (calculation.rightCalculation === undefined
-      ? undefined
-      : skillSettingBaseCalculation(calculation.rightCalculation, baseScale))
+    skillSettingBaseCalculation(calculation.leftCalculation, baseScale) ??
+    skillSettingBaseCalculation(calculation.rightCalculation, baseScale)
   );
 }

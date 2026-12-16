@@ -1,3 +1,4 @@
+import { TestBuffTarget } from '../combat/buffs/buffTestFixtures';
 import { testCombatOperations } from '../../test/combatOperations';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -15,7 +16,6 @@ import {
   BuffOperationExecutor,
   type BuffApplicationRequest,
 } from '../combat/buffs/buffOperationExecutor';
-import { CombatBuffContainer } from '../combat/buffs/combatBuffs';
 import { TargetContextOperationExecutor } from '../combat/abilities/targetContextOperationExecutor';
 import { createStateTestSession } from '../../test/stateTestSession';
 import {
@@ -215,7 +215,7 @@ describe('字符串数据图实际消费与切面恢复', () => {
       board.assign({ id: 'second' });
       return true;
     });
-    const target = Object.assign(new CombatBuffContainer('caster', new CombatAttributeSet()), {
+    const target = Object.assign(new TestBuffTarget('caster', new CombatAttributeSet()), {
       apply,
     });
     const lookup = vi.fn((_id: string) => ({ stackingType: 'unique' as const }));

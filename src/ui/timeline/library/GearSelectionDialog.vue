@@ -1,37 +1,20 @@
 <script setup lang="ts">
+import { TRACK_GEAR_SLOTS, type TrackGearSlot } from '../../../core/project/trackEquipment';
+import SelectionCardTooltip from './SelectionCardTooltip.vue';
 import SelectionIconFrame from './SelectionIconFrame.vue';
 import { resolveImage } from '../../imageResources';
-/**
- * Next 时间轴的装备选择器。父层决定正在编辑的轨道和槽位，并负责把选择、卸下及精锻档位写回项目；
- * 本组件只复刻旧版装备选择弹窗的定义浏览流程，不读取旧 store，也不把适配状态写入存档。
- */
-import {
-  EaButton,
-  EaChevronIcon,
-  EaCollapse,
-  EaDialog,
-  EaFilterChip,
-  EaInput,
-  EaTabs,
-  EaArrowOutIcon,
-  EaTooltip,
-} from '@/design-system';
-import { computed, nextTick, ref, watch } from 'vue';
+import { EaButton, EaChevronIcon, EaCollapse, EaFilterChip, EaTabs } from '@/design-system';
+import { rankedGroups, byName } from '../../appearance/loadout';
+import { computed, ref, watch } from 'vue';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
-import { Search } from '@element-plus/icons-vue';
+import LoadoutSelectionDialog from './LoadoutSelectionDialog.vue';
 import { useI18n } from 'vue-i18n';
-import {
-  getGearPieceGameName,
-  getGearSetGameDescription,
-  getGearSetGameName,
-} from '../../gameText';
+import { gearPieceName, type LoadoutText } from './loadoutText';
 import { getEquipmentLevelColor } from '../../progression';
 import type { GearDefinition } from '../../../core/game-data/equipmentDefinition';
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
-import type { TrackGearSlot } from '../interaction/timelineDocumentCommands';
 import EquipmentSelectionTooltip from './EquipmentSelectionTooltip.vue';
-import './selectionDialog.css';
-import { getGearDefinitionSelectionAffixRows } from './gearAffixPresentation';
+import { gearAffixRows } from './gearAffixPresentation';
 import {
   GEAR_AFFIX_FILTER_GROUPS,
   GEAR_ATTRIBUTE_FILTER_OPTIONS,
@@ -41,36 +24,15 @@ import {
 } from './gearSelectionFilters';
 import { getEquipmentModifierLabel } from './equipmentModifierPresentation';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
-import { matchesLocalizedNameSearch } from './localizedNameSearch';
 
-export interface GearSelectionDialogLabels {
-  readonly title: string;
-  readonly searchPlaceholder: string;
-  readonly unequip: string;
-  readonly empty: string;
-  readonly noSet: string;
-}
-
-const props = withDefaults(
-  defineProps<{
-    visible: boolean;
-    /** 父层已经按当前槽位筛选好的装备定义。 */
-    gears: readonly GearDefinition[];
-    selectedSlug: string | null;
-    /** 已装备 Build 的精锻档位；未装备时默认预选满精锻，与旧版一致。 */
-    selectedArtificingLevels?: readonly number[];
-    /** 当前槽位由父层指定，两个配件槽仍保留各自的稳定身份。 */
-    activeSlotKey?: TrackGearSlot;
-    operatorDefinition?: OperatorDefinition | null;
-    gearSetNames?: Readonly<Record<string, string>>;
-    labels: GearSelectionDialogLabels;
-  }>(),
-  {
-    selectedArtificingLevels: () => [],
-    activeSlotKey: 'armor',
-    gearSetNames: () => ({}),
-  },
-);
+const props = defineProps<{
+  gears: readonly GearDefinition[];
+  selectedSlug: string | null;
+  selectedArtificingLevels: readonly number[];
+  activeSlotKey: TrackGearSlot;
+  operatorDefinition: OperatorDefinition | null;
+  gearSet: LoadoutText['gearSet'];
+}>();
 
 const emit = defineEmits<{
   close: [];
@@ -80,40 +42,23 @@ const emit = defineEmits<{
   'change-refine-tier': [tier: number];
 }>();
 
-interface GearListItem {
-  readonly definition: GearDefinition;
-  readonly name: string;
-  readonly gearSetSlug: string | null;
-  readonly gearSetName: string;
-  readonly matchesOperatorAttributes: boolean;
-  readonly previewRows: ReturnType<typeof getGearDefinitionSelectionAffixRows>;
-}
-
-interface GearLevelGroup {
-  readonly level: number;
-  readonly items: readonly GearListItem[];
-}
-
 const { locale, t } = useI18n({ useScope: 'global' });
-const searchQuery = ref('');
-const gearSetFilter = ref('ALL');
+// undefined 选择全部套装，null 只匹配无套装加成的装备。
+const gearSetFilter = ref<string | null>();
 const filtersExpanded = ref(false);
 const attributeFilters = ref<string[]>([]);
 const affixFilter = ref('ALL');
 const levelFilter = ref<number | 'ALL'>('ALL');
 const refineTier = ref(3);
-const rosterScrollContainer = ref<HTMLElement | null>(null);
 const refineTiers = [0, 1, 2, 3] as const;
-const gearSlots: readonly TrackGearSlot[] = ['armor', 'gloves', 'accessory1', 'accessory2'];
 const slotTabs = computed(() =>
-  gearSlots.map(slot => ({
+  TRACK_GEAR_SLOTS.map(slot => ({
     value: slot,
     label: t(`timelineGrid.equipmentSlot.${slot}`),
     id: `gear-selector-tab-${slot}`,
     panelId: 'gear-selector-list',
   })),
 );
-const NO_SET_FILTER = '__NO_SET__';
 
 const currentArtificingTier = computed(() => {
   if (props.selectedArtificingLevels.length === 0) return 0;
@@ -121,33 +66,13 @@ const currentArtificingTier = computed(() => {
 });
 
 watch(
-  () => props.visible,
-  visible => {
-    if (!visible) return;
-    searchQuery.value = '';
-    gearSetFilter.value = 'ALL';
-    filtersExpanded.value = false;
-    attributeFilters.value = [];
-    affixFilter.value = 'ALL';
-    levelFilter.value = 'ALL';
-    refineTier.value = props.selectedSlug === null ? 3 : currentArtificingTier.value;
-  },
-  { immediate: true },
-);
-
-watch(
   () => props.activeSlotKey,
   () => {
-    if (!props.visible) return;
-    searchQuery.value = '';
-    void nextTick(() => rosterScrollContainer.value?.scrollTo(0, 0));
     if (
-      gearSetFilter.value !== 'ALL' &&
-      gearSetFilter.value !== NO_SET_FILTER &&
+      gearSetFilter.value != null &&
       !gearSets.value.some(set => set.slug === gearSetFilter.value)
-    ) {
-      gearSetFilter.value = 'ALL';
-    }
+    )
+      gearSetFilter.value = undefined;
     if (levelFilter.value !== 'ALL' && !levels.value.includes(levelFilter.value)) {
       levelFilter.value = 'ALL';
     }
@@ -157,191 +82,119 @@ watch(
 watch(
   () => [props.activeSlotKey, props.selectedSlug, currentArtificingTier.value] as const,
   () => {
-    if (props.visible) {
-      refineTier.value = props.selectedSlug === null ? 3 : currentArtificingTier.value;
-    }
+    refineTier.value = props.selectedSlug === null ? 3 : currentArtificingTier.value;
   },
+  { immediate: true },
 );
 
-const gearItems = computed<readonly GearListItem[]>(() =>
+const gearItems = computed(() =>
   props.gears.map(definition => {
-    const gearSetSlug =
-      definition.gearSetSlug && definition.gearSetSlug !== 'no-set-bonuses'
-        ? definition.gearSetSlug
-        : null;
+    const set = definition.gearSetSlug ? props.gearSet(definition.gearSetSlug) : null;
     return {
       definition,
-      name: definition.displayName ?? getGearPieceGameName(definition.slug, locale.value),
-      gearSetSlug,
-      gearSetName: gearSetSlug
-        ? (props.gearSetNames[gearSetSlug] ?? getGearSetGameName(gearSetSlug, locale.value))
-        : props.labels.noSet,
+      slug: definition.slug,
+      level: definition.levelRequirement,
+      name: gearPieceName(definition, locale.value),
+      set,
       matchesOperatorAttributes: gearMatchesOperatorAttributes(
         definition,
         props.operatorDefinition,
       ),
-      previewRows: getGearDefinitionSelectionAffixRows(definition, t),
+      previewRows: gearAffixRows(definition, t),
     };
   }),
 );
 
 const gearSets = computed(() => {
-  const sets = new Map<string, { name: string; maxLevel: number }>();
+  const sets = new Map<string, { name: string; level: number }>();
   for (const item of gearItems.value) {
-    if (item.gearSetSlug === null) continue;
-    const previous = sets.get(item.gearSetSlug);
-    sets.set(item.gearSetSlug, {
-      name: item.gearSetName,
-      maxLevel: Math.max(previous?.maxLevel ?? 0, item.definition.levelRequirement),
+    if (!item.set) continue;
+    const { slug, name } = item.set;
+    const previous = sets.get(slug);
+    sets.set(slug, {
+      name,
+      level: Math.max(previous?.level ?? 0, item.level),
     });
   }
   return [...sets.entries()].map(([slug, set]) => ({ slug, ...set }));
 });
 
-const gearSetGroups = computed(() => {
-  const byLevel = new Map<number, (typeof gearSets.value)[number][]>();
-  for (const set of gearSets.value) {
-    const group = byLevel.get(set.maxLevel) ?? [];
-    group.push(set);
-    byLevel.set(set.maxLevel, group);
-  }
-  return [...byLevel.entries()]
-    .sort(([left], [right]) => right - left)
-    .map(([level, sets]) => ({
-      level,
-      sets: sets.sort((left, right) => left.name.localeCompare(right.name)),
-    }));
-});
-
-const selectedGearSetLabel = computed(
-  () =>
-    (gearSetFilter.value === NO_SET_FILTER
-      ? props.labels.noSet
-      : gearSets.value.find(set => set.slug === gearSetFilter.value)?.name) ??
-    t('timelineGrid.equipmentDialog.allCategories'),
-);
-
+const gearSetGroups = computed(() => rankedGroups(gearSets.value, set => set.level, byName));
 const levels = computed(() =>
-  [...new Set(gearItems.value.map(item => item.definition.levelRequirement))].sort(
-    (left, right) => right - left,
-  ),
+  [...new Set(gearItems.value.map(item => item.level))].sort((left, right) => right - left),
 );
 
-const affixFilterGroups = computed(() =>
-  GEAR_AFFIX_FILTER_GROUPS.map(group => {
-    const items = group.items.map(item => ({
-      ...item,
-      label:
-        item.value === 'primary_ability' || item.value === 'secondary_ability'
-          ? t(`timelineGrid.equipmentDialog.percentAffixFilters.${item.value}`)
-          : getEquipmentModifierLabel(item.value, t),
-    }));
-    return {
-      ...group,
-      items,
-      rows: Array.from({ length: Math.ceil(items.length / group.rowSize) }, (_, index) =>
-        items.slice(index * group.rowSize, (index + 1) * group.rowSize),
-      ),
-    };
-  }),
-);
-
-const attributeFilterOptions = computed(() =>
-  GEAR_ATTRIBUTE_FILTER_OPTIONS.map(item => ({
-    ...item,
-    label: getEquipmentModifierLabel(item.value, t),
-  })),
-);
-
-const selectedAffixLabel = computed(
-  () =>
-    affixFilterGroups.value
-      .flatMap(group => group.items)
-      .find(item => item.value === affixFilter.value)?.label ??
-    t('timelineGrid.equipmentDialog.allAffixes'),
-);
-
-type FilterKind = 'level' | 'set' | 'attribute' | 'affix';
-
-interface ActiveFilter {
-  readonly kind: FilterKind;
-  readonly label: string;
-  readonly value?: string;
+function affixLabel(value: string) {
+  return value === 'primary_ability' || value === 'secondary_ability'
+    ? t(`timelineGrid.equipmentDialog.percentAffixFilters.${value}`)
+    : getEquipmentModifierLabel(value, t);
 }
 
-const activeFilters = computed<readonly ActiveFilter[]>(() => {
-  const filters: ActiveFilter[] = [];
-  for (const value of attributeFilters.value) {
-    const label = attributeFilterOptions.value.find(item => item.value === value)?.label;
-    if (label) filters.push({ kind: 'attribute', label, value });
-  }
-  if (gearSetFilter.value !== 'ALL') {
-    filters.push({ kind: 'set', label: selectedGearSetLabel.value });
-  }
-  if (affixFilter.value !== 'ALL') {
-    filters.push({ kind: 'affix', label: selectedAffixLabel.value });
-  }
-  if (levelFilter.value !== 'ALL') {
-    filters.push({ kind: 'level', label: `Lv${levelFilter.value}` });
-  }
+const affixFilterGroups = GEAR_AFFIX_FILTER_GROUPS.map(({ items, key, rowSize }) => ({
+  key,
+  rows: Array.from({ length: Math.ceil(items.length / rowSize) }, (_, index) =>
+    items.slice(index * rowSize, (index + 1) * rowSize),
+  ),
+}));
+
+const activeFilters = computed(() => {
+  const filters = attributeFilters.value.map(value => ({
+    id: `attribute:${value}`,
+    label: getEquipmentModifierLabel(value, t),
+    clear: () => toggleAttributeFilter(value),
+  }));
+  const set = gearSetFilter.value;
+  if (set !== undefined)
+    filters.push({
+      id: 'set',
+      label:
+        set === null
+          ? t('timeline.gearDialog.noSet')
+          : (gearSets.value.find(row => row.slug === set)?.name ?? set),
+      clear: () => {
+        gearSetFilter.value = undefined;
+      },
+    });
+  if (affixFilter.value !== 'ALL')
+    filters.push({
+      id: 'affix',
+      label: affixLabel(affixFilter.value),
+      clear: () => {
+        affixFilter.value = 'ALL';
+      },
+    });
+  if (levelFilter.value !== 'ALL')
+    filters.push({
+      id: 'level',
+      label: `Lv${levelFilter.value}`,
+      clear: () => {
+        levelFilter.value = 'ALL';
+      },
+    });
   return filters;
 });
 
-const groups = computed<readonly GearLevelGroup[]>(() => {
-  const filtered = gearItems.value.filter(item => {
-    if (
-      gearSetFilter.value !== 'ALL' &&
-      (gearSetFilter.value === NO_SET_FILTER
-        ? item.gearSetSlug !== null
-        : item.gearSetSlug !== gearSetFilter.value)
-    ) {
-      return false;
-    }
-    if (levelFilter.value !== 'ALL' && item.definition.levelRequirement !== levelFilter.value) {
-      return false;
-    }
-    if (!gearMatchesAttributeFilter(item.previewRows, attributeFilters.value)) return false;
-    if (!gearMatchesAffixFilter(item.previewRows, affixFilter.value)) return false;
-    return matchesLocalizedNameSearch(item.name, searchQuery.value);
-  });
-  const byLevel = new Map<number, GearListItem[]>();
-  for (const item of filtered) {
-    const level = item.definition.levelRequirement;
-    const items = byLevel.get(level) ?? [];
-    items.push(item);
-    byLevel.set(level, items);
-  }
-  return [...byLevel.entries()]
-    .sort(([left], [right]) => right - left)
-    .map(([level, items]) => ({
-      level,
-      items: items.sort((left, right) => left.name.localeCompare(right.name)),
-    }));
-});
-
+const items = computed(() =>
+  gearItems.value.filter(
+    item =>
+      (gearSetFilter.value === undefined || (item.set?.slug ?? null) === gearSetFilter.value) &&
+      (levelFilter.value === 'ALL' || item.level === levelFilter.value) &&
+      gearMatchesAttributeFilter(item.previewRows, attributeFilters.value) &&
+      gearMatchesAffixFilter(item.previewRows, affixFilter.value),
+  ),
+);
 function setRefineTier(tier: number): void {
   refineTier.value = tier;
   if (props.selectedSlug !== null) emit('change-refine-tier', tier);
 }
 
-function selectGear(slug: string): void {
-  emit('select', slug, refineTier.value);
-}
-
-function clearGear(): void {
-  emit('clear');
-}
-
 function selectSlot(value: string): void {
-  const slot = gearSlots.find(item => item === value);
+  const slot = TRACK_GEAR_SLOTS.find(item => item === value);
   if (slot) emit('change-slot', slot);
 }
 
-function clearAllFilters(): void {
-  levelFilter.value = 'ALL';
-  gearSetFilter.value = 'ALL';
-  attributeFilters.value = [];
-  affixFilter.value = 'ALL';
+function clearAllFilters() {
+  for (const filter of activeFilters.value) filter.clear();
 }
 
 function toggleAttributeFilter(value: string): void {
@@ -351,77 +204,60 @@ function toggleAttributeFilter(value: string): void {
     attributeFilters.value = [...attributeFilters.value, value];
   }
 }
-
-function clearFilter(kind: FilterKind, value?: string): void {
-  if (kind === 'level') levelFilter.value = 'ALL';
-  else if (kind === 'set') gearSetFilter.value = 'ALL';
-  else if (kind === 'attribute') {
-    attributeFilters.value = attributeFilters.value.filter(filter => filter !== value);
-  } else affixFilter.value = 'ALL';
-}
 </script>
 
 <template>
-  <InputRegionBoundary label="gear-selection" :active="visible" modal>
-    <EaDialog
-      :model-value="visible"
-      :title="labels.title"
-      width="600px"
-      align-center
-      class="char-selector-dialog gear-selector-dialog"
-      scroll-mode="body"
-      append-to-body
-      @closed="emit('close')"
+  <InputRegionBoundary label="gear-selection" active modal>
+    <LoadoutSelectionDialog
+      :items="items"
+      :empty-label="t('timelineGrid.equipmentDialog.empty')"
+      :selection="{ kind: 'gear', slot: activeSlotKey }"
+      @select="emit('select', $event, refineTier)"
+      :title="
+        t('timelineGrid.equipmentDialog.title', {
+          slot: t(`timelineGrid.equipmentSlot.${activeSlotKey}`),
+        })
+      "
+      class="gear-selector-dialog"
+      :search-placeholder="t('timelineGrid.equipmentDialog.searchPlaceholder')"
+      :selected-slug="selectedSlug"
+      @clear="emit('clear')"
+      @close="emit('close')"
     >
-      <div class="selector-header gear-selector-header">
-        <EaTabs
+      <template #tabs
+        ><EaTabs
           :tabs="slotTabs"
           :model-value="activeSlotKey"
           :label="t('timelineGrid.equipmentSlot.equipment')"
           size="sm"
           @update:model-value="selectSlot"
         />
-        <div class="header-left-group">
-          <EaInput
-            v-model="searchQuery"
-            :placeholder="labels.searchPlaceholder"
-            :prefix-icon="Search"
-            clearable
-            style="width: 180px"
-          />
-          <EaButton
-            class="selector-unequip-button"
-            type="button"
-            :disabled="selectedSlug === null"
-            :title="labels.unequip"
-            @click="clearGear"
-          >
-            <EaArrowOutIcon />
-            {{ labels.unequip }}
-          </EaButton>
-          <div class="equipment-tier-picker">
-            <span class="tier-label">{{ t('timelineGrid.equipmentDialog.refine') }}</span>
-            <div class="equipment-refine-buttons">
-              <EaFilterChip
-                size="sm"
-                v-for="tier in refineTiers"
-                :key="tier"
-                class="equipment-refine-btn"
-                @click="setRefineTier(tier)"
-                :selected="refineTier === tier"
-              >
-                {{ tier === 0 ? t('timelineGrid.equipmentDialog.refineBase') : tier }}
-              </EaFilterChip>
-            </div>
+      </template>
+      <template #actions
+        ><div class="equipment-tier-picker">
+          <span class="tier-label">{{ t('timelineGrid.equipmentDialog.refine') }}</span>
+          <div class="equipment-refine-buttons">
+            <EaFilterChip
+              size="sm"
+              v-for="tier in refineTiers"
+              :key="tier"
+              class="equipment-refine-btn"
+              @click="setRefineTier(tier)"
+              :selected="refineTier === tier"
+            >
+              {{ tier === 0 ? t('timelineGrid.equipmentDialog.refineBase') : tier }}
+            </EaFilterChip>
           </div>
         </div>
-        <div class="equipment-filter-section">
+      </template>
+      <template #filters
+        ><div class="equipment-filter-section">
           <div class="equipment-filter-heading">
             <button
               class="equipment-filter-toggle"
               type="button"
               :aria-expanded="filtersExpanded"
-              aria-controls="gear-filter-options"
+              :aria-controls="filtersExpanded ? 'gear-filter-options' : undefined"
               @click="filtersExpanded = !filtersExpanded"
             >
               <EaChevronIcon :direction="filtersExpanded ? 'up' : 'down'" :size="16" />
@@ -445,17 +281,17 @@ function clearFilter(kind: FilterKind, value?: string): void {
           <div v-if="activeFilters.length > 0" class="equipment-filter-active">
             <button
               v-for="filter in activeFilters"
-              :key="filter.kind + (filter.value ?? '')"
+              :key="filter.id"
               class="equipment-filter-tag"
               type="button"
               :aria-label="t('timelineGrid.equipmentDialog.removeFilter', { label: filter.label })"
               :title="t('timelineGrid.equipmentDialog.removeFilter', { label: filter.label })"
-              @click="clearFilter(filter.kind, filter.value)"
+              @click="filter.clear()"
             >
               <span class="equipment-filter-tag-label">{{ filter.label }}</span>
             </button>
           </div>
-          <EaCollapse :expanded="filtersExpanded" keep-mounted>
+          <EaCollapse :expanded="filtersExpanded">
             <div id="gear-filter-options" class="equipment-filter-panel">
               <div class="equipment-filter-group">
                 <span class="equipment-filter-label">{{
@@ -471,8 +307,8 @@ function clearFilter(kind: FilterKind, value?: string): void {
                     {{ t('timelineGrid.equipmentDialog.allAttributes') }}
                   </EaFilterChip>
                   <EaFilterChip
-                    v-for="option in attributeFilterOptions"
-                    :key="'next_gear_attribute_filter_' + option.value"
+                    v-for="option in GEAR_ATTRIBUTE_FILTER_OPTIONS"
+                    :key="option.value"
                     :selected="attributeFilters.includes(option.value)"
                     :disabled="
                       attributeFilters.length >= 2 && !attributeFilters.includes(option.value)
@@ -480,7 +316,7 @@ function clearFilter(kind: FilterKind, value?: string): void {
                     :accent="option.accent"
                     @click="toggleAttributeFilter(option.value)"
                   >
-                    {{ option.label }}
+                    {{ getEquipmentModifierLabel(option.value, t) }}
                   </EaFilterChip>
                 </div>
               </div>
@@ -492,33 +328,33 @@ function clearFilter(kind: FilterKind, value?: string): void {
                   <div class="equipment-filter-reset">
                     <EaFilterChip
                       type="button"
-                      :selected="gearSetFilter === 'ALL'"
+                      :selected="gearSetFilter === undefined"
                       accent="#2dd4bf"
-                      @click="gearSetFilter = 'ALL'"
+                      @click="gearSetFilter = undefined"
                     >
                       {{ t('timelineGrid.equipmentDialog.allCategories') }}
                     </EaFilterChip>
                     <EaFilterChip
                       type="button"
-                      :selected="gearSetFilter === NO_SET_FILTER"
+                      :selected="gearSetFilter === null"
                       accent="#888"
-                      @click="gearSetFilter = NO_SET_FILTER"
+                      @click="gearSetFilter = null"
                     >
-                      {{ labels.noSet }}
+                      {{ t('timeline.gearDialog.noSet') }}
                     </EaFilterChip>
                   </div>
                   <div class="equipment-set-filter-strip">
                     <div
-                      v-for="group in gearSetGroups"
-                      :key="group.level"
+                      v-for="[level, sets] in gearSetGroups"
+                      :key="level"
                       class="equipment-set-filter-group"
                     >
                       <span class="equipment-set-filter-level">{{
-                        t('timelineGrid.equipmentDialog.gearSetMaxLevel', { level: group.level })
+                        t('timelineGrid.equipmentDialog.gearSetMaxLevel', { level: level })
                       }}</span>
                       <div class="equipment-set-filter-options">
                         <EaFilterChip
-                          v-for="gearSet in group.sets"
+                          v-for="gearSet in sets"
                           :key="gearSet.slug"
                           :selected="gearSetFilter === gearSet.slug"
                           accent="#2dd4bf"
@@ -559,12 +395,12 @@ function clearFilter(kind: FilterKind, value?: string): void {
                       >
                         <EaFilterChip
                           v-for="option in row"
-                          :key="'next_gear_affix_filter_' + option.value"
+                          :key="option.value"
                           :selected="affixFilter === option.value"
                           :accent="option.accent"
                           @click="affixFilter = option.value"
                         >
-                          {{ option.label }}
+                          {{ affixLabel(option.value) }}
                         </EaFilterChip>
                       </div>
                     </div>
@@ -598,115 +434,76 @@ function clearFilter(kind: FilterKind, value?: string): void {
             </div>
           </EaCollapse>
         </div>
-      </div>
+      </template>
+      <template #default="{ item: gear }"
+        ><SelectionCardTooltip popper-class="equipment-selection-preview-popper">
+          <template #content>
+            <EquipmentSelectionTooltip
+              :name="gear.name"
+              :affix-rows="gear.previewRows"
+              :gear-set-name="gear.set?.name ?? ''"
+              :gear-set-description="gear.set?.description ?? ''"
+            />
+          </template>
 
-      <div
-        id="gear-selector-list"
-        ref="rosterScrollContainer"
-        class="roster-scroll-container"
-        role="tabpanel"
-        :aria-labelledby="`gear-selector-tab-${activeSlotKey}`"
-      >
-        <template v-for="group in groups" :key="group.level">
-          <div class="rarity-header" :style="{ color: getEquipmentLevelColor(group.level) }">
-            <span class="rarity-label">Lv{{ group.level }}</span>
-            <div class="rarity-line"></div>
-          </div>
-          <div class="roster-grid">
-            <EaButton
-              v-for="gear in group.items"
-              :key="gear.definition.slug"
-              class="roster-card equipment-roster-card"
-              :class="{ 'is-ability-match-both': gear.matchesOperatorAttributes }"
-              :pressed="selectedSlug === gear.definition.slug"
-              @click="selectGear(gear.definition.slug)"
-              variant="ghost"
-            >
-              <EaTooltip
-                placement="top-start"
-                effect="dark"
-                :show-after="160"
-                popper-class="equipment-selection-preview-popper"
+          <SelectionIconFrame
+            :equipment-level="gear.definition.levelRequirement"
+            :class="{ 'is-ability-match-both': gear.matchesOperatorAttributes }"
+          >
+            <div class="eq-affix-icon-stack">
+              <div
+                v-for="icon in gear.previewRows"
+                :key="icon.key"
+                class="eq-affix-icon-cell"
+                :class="{
+                  'has-img': Boolean(icon.src),
+                  'has-hollow-marker': icon.marker === 'hollow-dot',
+                }"
+                :title="icon.title"
               >
-                <template #content>
-                  <EquipmentSelectionTooltip
-                    :name="gear.name"
-                    :affix-rows="gear.previewRows"
-                    :gear-set-name="gear.gearSetName === labels.noSet ? '' : gear.gearSetName"
-                    :gear-set-description="
-                      gear.gearSetSlug
-                        ? (getGearSetGameDescription(gear.gearSetSlug, locale) ?? '')
-                        : ''
-                    "
+                <span class="eq-affix-icon-dot" aria-hidden="true"></span>
+                <svg
+                  v-if="icon.marker === 'hollow-dot'"
+                  class="eq-affix-icon-hollow"
+                  viewBox="0 0 12 12"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="6"
+                    cy="6"
+                    r="3.25"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
                   />
-                </template>
-                <div class="selection-card-tooltip-target">
-                  <SelectionIconFrame
-                    :equipment-level="gear.definition.levelRequirement"
-                    :class="{ 'is-ability-match-both': gear.matchesOperatorAttributes }"
-                  >
-                    <div class="eq-affix-icon-stack">
-                      <div
-                        v-for="icon in gear.previewRows"
-                        :key="`next_gear_affix_${gear.definition.slug}_${icon.key}`"
-                        class="eq-affix-icon-cell"
-                        :class="{
-                          'has-img': Boolean(icon.src),
-                          'has-hollow-marker': icon.marker === 'hollow-dot',
-                        }"
-                        :title="icon.title"
-                      >
-                        <span class="eq-affix-icon-dot" aria-hidden="true"></span>
-                        <svg
-                          v-if="icon.marker === 'hollow-dot'"
-                          class="eq-affix-icon-hollow"
-                          viewBox="0 0 12 12"
-                          aria-hidden="true"
-                        >
-                          <circle
-                            cx="6"
-                            cy="6"
-                            r="3.25"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="1.5"
-                          />
-                        </svg>
-                        <img
-                          v-else-if="icon.src"
-                          class="eq-affix-icon-img"
-                          :src="icon.src"
-                          alt=""
-                          @error="
-                            ($event.currentTarget as HTMLImageElement)
-                              .closest('.eq-affix-icon-cell')
-                              ?.classList.add('img-failed')
-                          "
-                          @load="
-                            ($event.currentTarget as HTMLImageElement)
-                              .closest('.eq-affix-icon-cell')
-                              ?.classList.remove('img-failed')
-                          "
-                        />
-                      </div>
-                    </div>
-                    <img
-                      :src="resolveImage(gear.definition.icon) || DEFAULT_GAME_ICON_PATH"
-                      :alt="gear.name"
-                      loading="lazy"
-                    />
-                  </SelectionIconFrame>
-                  <div class="card-name">{{ gear.name }}</div>
-                </div>
-              </EaTooltip>
-              <div v-if="selectedSlug === gear.definition.slug" class="in-team-tag weapon-equipped">
-                {{ t('timelineGrid.weaponDialog.equipped') }}
+                </svg>
+                <img
+                  v-else-if="icon.src"
+                  class="eq-affix-icon-img"
+                  :src="icon.src"
+                  alt=""
+                  @error="
+                    ($event.currentTarget as HTMLImageElement)
+                      .closest('.eq-affix-icon-cell')
+                      ?.classList.add('img-failed')
+                  "
+                  @load="
+                    ($event.currentTarget as HTMLImageElement)
+                      .closest('.eq-affix-icon-cell')
+                      ?.classList.remove('img-failed')
+                  "
+                />
               </div>
-            </EaButton>
-          </div>
-        </template>
-        <div v-if="groups.length === 0" class="empty-roster">{{ labels.empty }}</div>
-      </div>
-    </EaDialog>
+            </div>
+            <img
+              :src="resolveImage(gear.definition.icon) || DEFAULT_GAME_ICON_PATH"
+              :alt="gear.name"
+              loading="lazy"
+            />
+          </SelectionIconFrame>
+          <div class="card-name">{{ gear.name }}</div>
+        </SelectionCardTooltip></template
+      >
+    </LoadoutSelectionDialog>
   </InputRegionBoundary>
 </template>

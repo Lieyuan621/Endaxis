@@ -2,7 +2,6 @@ import { resolveImage } from '../../imageResources';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import type { CombatObjectNode } from '../../../core/projection/combatObjectOrigins';
 import { eventBuff } from '../../../core/projection/combatObjectOrigins';
-import type { ScenarioDocument } from '../../../core/project/schema';
 import { combatObjectKey } from '../../../core/combat/receipt/combatObjectIdentity';
 import {
   getOperatorAvatarPath,
@@ -10,8 +9,7 @@ import {
   getSpellBurstIconPath,
   getElementIconPath,
 } from '../../gameAssetPaths';
-import type { PublishedOperatorMetadata } from './publishedOperatorMetadata';
-import { resolvePublishedBuffSource, type PublishedBuffSource } from './publishedBuffSource';
+import type { CombatSources } from './publishedBuffSource';
 import { physicalStatusIconPath } from './physicalStatusDisplay';
 
 export type CombatObjectIconResolver = (
@@ -22,18 +20,9 @@ export type CombatObjectIconResolver = (
 /** 与发布结果绑定的展示索引；按实例找 Buff 图标，不按定义 ID 猜实例或读取新草稿。 */
 export function createCombatObjectIconResolver(
   entries: readonly CombatReceiptEntry[],
-  scenario: ScenarioDocument | undefined,
-  operators: ReadonlyMap<string, PublishedOperatorMetadata>,
-  weapons: ReadonlyMap<string, PublishedBuffSource>,
-  gearIcons: ReadonlyMap<string, string> = new Map(),
-  gearSetIcons: ReadonlyMap<string, string> = new Map(),
+  { operators, owners, resolve, buffIcon: sourceBuffIcon }: CombatSources,
 ): CombatObjectIconResolver {
   const presentations = new Map<string, CombatReceiptEntry[]>();
-  const owners = new Map(
-    scenario?.tracks.flatMap(track =>
-      track?.operator ? [[track.id, operators.get(track.operator.operatorSlug)] as const] : [],
-    ) ?? [],
-  );
   const byAsset = new Map([...operators.values()].map(operator => [operator.assetSlug, operator]));
   for (const entry of entries) {
     if (
@@ -52,15 +41,10 @@ export function createCombatObjectIconResolver(
     presentations.set(key, values);
   }
   const sourceIcon = (sourceId?: string, sourceActionId?: string) => {
-    const source = resolvePublishedBuffSource(
-      { sourceId, sourceActionId },
-      scenario,
-      operators,
-      weapons,
-    );
-    if (source?.kind === 'weapon') return source.iconPath;
-    if (source?.kind === 'gear') return gearIcons.get(source.slug);
-    if (source?.kind === 'gearSet') return gearSetIcons.get(source.slug);
+    const source = resolve({ sourceId, sourceActionId });
+    if (source?.kind === 'gear') return source.iconPath;
+    const icon = sourceBuffIcon(source);
+    if (icon) return icon;
     if (source?.kind === 'talent') {
       // 来源名称使用展开等级后的索引，图标按天赋槽位编号。
       const talents = byAsset.get(source.slug)?.talents ?? [];
@@ -79,20 +63,11 @@ export function createCombatObjectIconResolver(
     const physicalIcon =
       typeof data?.buffId === 'string' ? physicalStatusIconPath(data.buffId) : undefined;
     if (physicalIcon) return physicalIcon;
-    const source = resolvePublishedBuffSource(
-      {
-        sourceId: entry.sourceId,
-        sourceActionId: typeof data?.sourceActionId === 'string' ? data.sourceActionId : undefined,
-      },
-      scenario,
-      operators,
-      weapons,
-    );
-    return (
-      (source?.kind === 'weapon' ? source.iconPath : undefined) ??
-      (source?.kind === 'gearSet' ? gearSetIcons.get(source.slug) : undefined) ??
-      resolveImage(data?.icon)
-    );
+    const source = resolve({
+      sourceId: entry.sourceId,
+      sourceActionId: typeof data?.sourceActionId === 'string' ? data.sourceActionId : undefined,
+    });
+    return sourceBuffIcon(source) ?? resolveImage(data?.icon);
   };
   const buffIcon = (key: string, cutoff: number) => {
     const records = presentations.get(key) ?? [];

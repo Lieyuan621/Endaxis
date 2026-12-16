@@ -65,15 +65,11 @@ describe('compileGlobalEffects', () => {
         macros: {},
       },
     };
-    const validate = (buffDefinition: unknown) => {
-      const issues: { path: string; message: string }[] = [];
+    const validate = (buffDefinition: unknown) =>
       validateGlobalEffectDefinition(
         { id: 'project:globalEffect:test', buff: buffDefinition },
         '$.definition',
-        issues,
       );
-      return issues;
-    };
     expect(validate(buff)).toEqual([]);
     expect(validate({ ...buff, lifecycleSequences: { start: [{ steps: [] }] } })).not.toEqual([]);
     expect(

@@ -1,5 +1,4 @@
 import { expect, it } from 'vitest';
-import { CombatVitals } from '../../core/combat/resources/combatVitals';
 import { StandardPlayerDamageEnvironment } from '../../core/combat/runtime/standardPlayerDamageEnvironment';
 import { createStandardPlayerDamageCombatSession } from './standardPlayerDamageCombatSession';
 
@@ -53,24 +52,14 @@ const environmentInput = {
 
 it('应用会话从检查点分叉并用同一状态图投影结果', () => {
   const environment = new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', enemy]]),
     ...environmentInput,
-    enemyVitals: new CombatVitals({
-      health: 100,
-      maxHealth: 100,
-      maxPoise: 0,
-      poise: 0,
-      poiseRecoveryTime: 0,
-      poiseRecoveryTimeMultiplier: 1,
-      poiseBrokenEndTime: 0,
-      poiseImmune: false,
-    }),
   });
   const compiled = {
     comboSkillPendingInterval: 5,
     ...environment.runtimeOptions,
     resources,
-    enemy,
+    enemyPrograms: new Map([['enemy', enemy]]),
     operators: [],
   };
   const session = createStandardPlayerDamageCombatSession(compiled, environmentInput);

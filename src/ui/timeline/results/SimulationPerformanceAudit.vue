@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PROJECT_FPS } from '../../../core/project/schema';
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { useI18n } from 'vue-i18n';
 import { computed } from 'vue';
@@ -73,7 +74,7 @@ function formatMs(value: number | null): string {
           {{
             recentSamples.at(-1)?.resumedFromFrame == null
               ? t('timeline.performance.fullRun')
-              : `${(recentSamples.at(-1)!.resumedFromFrame! / 30).toFixed(2)} s`
+              : `${(recentSamples.at(-1)!.resumedFromFrame! / PROJECT_FPS).toFixed(2)} s`
           }}
         </dd>
       </div>

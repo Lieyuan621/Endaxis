@@ -2,73 +2,62 @@
 import { EaDialog } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import { computed } from 'vue';
+import { SKILL_SHORTCUTS } from './timelineKeyboardShortcuts';
 import { useI18n } from 'vue-i18n';
 
 defineProps<{ visible: boolean }>();
 defineEmits<{ 'update:visible': [visible: boolean] }>();
 const { t } = useI18n({ useScope: 'global' });
 
-const sections = computed(() => [
-  {
-    title: t('timeline.shortcuts.sections.tracksSkills'),
-    items: [
-      ['F1 – F4', t('timeline.shortcuts.items.selectTrack')],
-      ['Tab / Shift + Tab', t('timeline.shortcuts.items.cycleOperatorTrack')],
-      [
-        '1',
-        t('timeline.shortcuts.items.placeSkill', { skill: t('hitEditor.skillTypes.basicAttack') }),
+const sections = computed(() => {
+  const shortcut = (name: string) => [
+    t(`timeline.shortcuts.keys.${name}`),
+    t(`timeline.shortcuts.items.${name}`),
+  ];
+  return [
+    {
+      title: t('timeline.shortcuts.sections.tracksSkills'),
+      items: [
+        ['F1 – F4', t('timeline.shortcuts.items.selectTrack')],
+        ['Tab / Shift + Tab', t('timeline.shortcuts.items.cycleOperatorTrack')],
+        ...SKILL_SHORTCUTS.map((skill, index) => [
+          String(index + 1),
+          t('timeline.shortcuts.items.placeSkill', {
+            skill: t(`hitEditor.skillTypes.${skill === 'plungingAttack' ? 'dive' : skill}`),
+          }),
+        ]),
+        shortcut('cancelPlace'),
       ],
-      [
-        '2',
-        t('timeline.shortcuts.items.placeSkill', { skill: t('hitEditor.skillTypes.battleSkill') }),
-      ],
-      [
-        '3',
-        t('timeline.shortcuts.items.placeSkill', { skill: t('hitEditor.skillTypes.comboSkill') }),
-      ],
-      [
-        '4',
-        t('timeline.shortcuts.items.placeSkill', { skill: t('hitEditor.skillTypes.ultimate') }),
-      ],
-      ['5', t('timeline.shortcuts.items.placeSkill', { skill: t('hitEditor.skillTypes.dive') })],
-      [
-        '6',
-        t('timeline.shortcuts.items.placeSkill', { skill: t('hitEditor.skillTypes.finisher') }),
-      ],
-      [t('timeline.shortcuts.keys.cancelPlace'), t('timeline.shortcuts.items.cancelPlace')],
-    ],
-  },
-  {
-    title: t('timeline.shortcuts.sections.edit'),
-    items: [
-      [t('timeline.shortcuts.keys.undo'), t('timeline.shortcuts.items.undo')],
-      [t('timeline.shortcuts.keys.redo'), t('timeline.shortcuts.items.redo')],
-      [t('timeline.shortcuts.keys.copy'), t('timeline.shortcuts.items.copy')],
-      [t('timeline.shortcuts.keys.cut'), t('timeline.shortcuts.items.cut')],
-      [
-        t('timeline.shortcuts.keys.selectTrackContents'),
-        t('timeline.shortcuts.items.selectTrackContents'),
-      ],
-      [t('timeline.shortcuts.keys.paste'), t('timeline.shortcuts.items.paste')],
-      [t('timeline.shortcuts.keys.delete'), t('timeline.shortcuts.items.delete')],
-      [t('timeline.shortcuts.keys.nudgeLeft'), t('timeline.shortcuts.items.nudgeLeft')],
-      [t('timeline.shortcuts.keys.nudgeRight'), t('timeline.shortcuts.items.nudgeRight')],
-    ],
-  },
-  {
-    title: t('timeline.shortcuts.sections.tools'),
-    items: [
-      [t('timeline.shortcuts.keys.cursorGuide'), t('timeline.shortcuts.items.cursorGuide')],
-      [t('timeline.shortcuts.keys.boxSelect'), t('timeline.shortcuts.items.boxSelect')],
-      [t('timeline.shortcuts.keys.multiSelect'), t('timeline.shortcuts.items.multiSelect')],
-      [t('timeline.shortcuts.keys.panTimeline'), t('timeline.shortcuts.items.panTimeline')],
-      [t('timeline.shortcuts.keys.snapPrecision'), t('timeline.shortcuts.items.snapPrecision')],
-      [t('timeline.shortcuts.keys.connectionTool'), t('timeline.shortcuts.items.connectionTool')],
-      [t('timeline.shortcuts.keys.snapToAction'), t('timeline.shortcuts.items.snapToAction')],
-      [t('timeline.shortcuts.keys.alignToAction'), t('timeline.shortcuts.items.alignToAction')],
-    ],
-  },
-]);
+    },
+    {
+      title: t('timeline.shortcuts.sections.edit'),
+      items: [
+        'undo',
+        'redo',
+        'copy',
+        'cut',
+        'selectTrackContents',
+        'paste',
+        'delete',
+        'nudgeLeft',
+        'nudgeRight',
+      ].map(shortcut),
+    },
+    {
+      title: t('timeline.shortcuts.sections.tools'),
+      items: [
+        'cursorGuide',
+        'boxSelect',
+        'multiSelect',
+        'panTimeline',
+        'snapPrecision',
+        'connectionTool',
+        'snapToAction',
+        'alignToAction',
+      ].map(shortcut),
+    },
+  ];
+});
 </script>
 
 <template>

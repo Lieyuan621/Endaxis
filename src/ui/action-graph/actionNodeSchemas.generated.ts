@@ -6593,7 +6593,8 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
                         options: ['source', 'target'],
                         semantics: schema_a4c41ed6f378,
                         optional: true,
-                        description: '只监听治疗来源或受治疗者；省略时两者都可触发。',
+                        description:
+                          'source 监听施加治疗，target 监听接受治疗。省略时按 target 处理。',
                       },
                     },
                   },

@@ -1,3 +1,4 @@
+import { isUnfilteredTargetGroup } from '../combatProjectionCommon.ts';
 import { collectEnabledNativeActionNodes } from '../../source/actionLeaf.ts';
 import {
   collectCombatInvisibleRandomKeys,
@@ -610,11 +611,7 @@ export function collectPresentationOnlyTargetGroups(
   const isSpatialPointQuery = (action: TargetGroupActionSource) =>
     action.producerType === 'FindTargetAction' &&
     (action.finderType === 'SnapPointFinder' || action.finderType === 'PointFinder') &&
-    action.validatorTypes.length === 0 &&
-    action.postProcessorTypes.length === 0 &&
-    action.priorityFilters.length === 0 &&
-    action.shuffleTargets.length === 0 &&
-    action.distanceValidators.length === 0;
+    isUnfilteredTargetGroup(action);
   const spatialPointCandidates = new Set(
     leafNodesForSpatialPoints.flatMap(node => {
       if (node.body.kind !== 'leaf' || node.body.value.family !== 'targetGroup') return [];

@@ -1,13 +1,7 @@
 import { onScopeDispose, ref, toRaw } from 'vue';
 import type { ProjectEditorSession } from '../../application/editor/projectEditorSession';
-import { serializeProjectDocument } from '../../core/project/serialization';
 import { saveBrowserProject } from '../../data/browserProjectStorage';
-import { decompressProjectCode, downloadBlob, projectFilename } from './timelineExport';
-import {
-  selectProjectExportScope,
-  type ExportScenarioScope,
-} from '../../application/editor/projectTransfer';
-export { selectProjectExportScope } from '../../application/editor/projectTransfer';
+import { decompressProjectCode } from './timelineExport';
 import { readProjectCodeFromPng } from './pngProjectData';
 import type { BattleInputRecording } from '../../core/input-recording/battleInputRecording';
 import type { RecordedButtonPress } from '../../core/input-recording/recordedButtonPresses';
@@ -41,18 +35,6 @@ export function useProjectFileSession(
       );
     }
   });
-  function exportProjectFile(filename?: string, scope: ExportScenarioScope = 'all') {
-    const project = selectProjectExportScope(projectSession.viewedProject, scope);
-    const content = serializeProjectDocument(project, true);
-    const activeScenario = project.scenarios.find(value => value.id === project.activeScenarioId);
-    const fileBase = (activeScenario?.name ?? project.activeScenarioId)
-      .replace(/[^A-Za-z0-9._-]+/g, '-')
-      .replace(/^-+|-+$/g, '');
-    downloadProjectJson(
-      content,
-      filename === undefined ? `${fileBase || 'endaxis-project'}.json` : projectFilename(filename),
-    );
-  }
   function protectPendingBrowserSave(event: BeforeUnloadEvent) {
     if (!options.persistToBrowser || (pendingBrowserSaves === 0 && browserSaveError.value === null))
       return;
@@ -68,7 +50,6 @@ export function useProjectFileSession(
   return {
     browserSaveError,
     projectFileReader,
-    exportProjectFile,
   };
 }
 
@@ -153,9 +134,4 @@ async function readWithImportWorker(
     if (abort) signal?.removeEventListener('abort', abort);
     worker.terminate();
   }
-}
-
-/** 触发浏览器下载，不把点击等同于持久化备份；对象 URL 保留到浏览器消费后再释放。 */
-export function downloadProjectJson(content: string, filename: string): void {
-  downloadBlob(new Blob([content], { type: 'application/json' }), filename);
 }

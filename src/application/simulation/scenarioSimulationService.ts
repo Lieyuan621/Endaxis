@@ -1,12 +1,17 @@
+import { resolveBattleSettings } from '../../core/project/battleSettings';
 import { CombatRuntimeAssembly } from '../../core/combat/runtime/combatRuntimeAssembly';
 import type { ContinuationPlan } from '../../core/combat/runtime/combatInputRuntime';
 import type { ActionExecutionTrace } from '../../core/combat/actions/actionExecutionTrace';
-import type { ResolvedCombatStepForKind } from '../../core/compiler/combatProgram';
 
 import {
   compileCombatInputSchedule,
   compileFixedCombatInputSchedule,
 } from './compileFixedCombatInputSchedule';
+import {
+  CombatInputSchedule,
+  type CombatInputPlan,
+  type ScheduledCombatFrameInput,
+} from './combatInputSchedule';
 import { IncrementalScenarioSimulation } from './incrementalScenarioSimulation';
 import { previewEndFrame } from './scenarioSimulationInputs';
 import { planRecursiveSkillChain, type RecursiveSkillChain } from './recursiveSkillChain';
@@ -16,17 +21,10 @@ import { planRecursiveSkillChain, type RecursiveSkillChain } from './recursiveSk
  * 跑完会把资源曲线、敌人生命、失衡、技能警告都算好再返回。
  * 完整结果由调用方持有，服务不缓存；请求调度与过期结果处理由页面调度层负责。
  */
-import type { CombatBuffDefinitionsDocument } from '../../../packages/game-data-contract/src/buffs';
-import type { PlayerDamageNonRandomRuntimeSnapshot } from '../../core/combat/damage/playerActiveDamageInput';
-import type { CompoundStatusFactoriesDocument } from '../../core/combat/infliction/compoundStatusFactories';
-import type { SkillSettingsDocument } from '../../core/combat/infliction/skillSettings';
+import type { PlayerDamageRules } from '../../core/combat/runtime/standardPlayerDamageEnvironment';
 import type { CriticalSampleSource } from '../../core/combat/random/criticalSampleSource';
 import type { ProbabilitySampleSource } from '../../core/combat/random/probabilitySampleSource';
-import {
-  SimulationRandomSource,
-  type SimulationRandomMode,
-} from '../../core/combat/random/simulationRandom';
-import type { CombatEffectContext } from '../../core/combat/runtime/combatRuntimeAssembly';
+import { SimulationRandomSource } from '../../core/combat/random/simulationRandom';
 import { createSimulationRandomState } from '../../core/combat/state/environmentState';
 import type { CompileScenarioResourcesOptions } from '../../core/compiler/compileScenarioResources';
 import {
@@ -53,43 +51,13 @@ import {
   type StandardPlayerDamageCombatSession,
 } from './standardPlayerDamageCombatSession';
 
-type DamageStep = ResolvedCombatStepForKind<'dealDamage'>;
-
-/** 命中时需要的几个运行时数值的默认值；这些是中性基线，不假装是游戏原版规则。 */
-export function defaultNonRandomRuntimeSnapshot(): PlayerDamageNonRandomRuntimeSnapshot {
-  return {
-    runtimeExtensionMultiplier: 1,
-    appliesIgniteDamageMultiplier: false,
-    appliesPhysicalInflictionDamageMultiplier: false,
-  };
-}
-
-function resolveScenarioRandomSettings(scenario: ScenarioDocument): {
-  readonly mode: SimulationRandomMode;
-  readonly globalSeed: number;
-} {
-  return {
-    mode: scenario.battle.random?.mode ?? 'expected',
-    globalSeed: scenario.battle.random?.globalSeed ?? 0,
-  };
-}
-
-export interface ScenarioSimulationServiceOptions {
-  /** 慢轴单切面复用试验；只在 Worker 中开启，完整重算保留作对照。 */
+export interface ScenarioSimulationServiceOptions extends PlayerDamageRules {
+  /** 编辑器主线程与 Worker 都可复用未发生变化的前缀。 */
   readonly reuseCheckpoint?: boolean;
   readonly index: CompileScenarioRuntimeAssemblyOptions['index'];
   readonly resources: Omit<CompileScenarioResourcesOptions, 'operators'>;
   readonly criticalSamples?: CriticalSampleSource;
   readonly probabilitySamples?: ProbabilitySampleSource;
-  readonly resolveNonRandomRuntimeSnapshot?: (
-    context: CombatEffectContext,
-    step: DamageStep,
-  ) => PlayerDamageNonRandomRuntimeSnapshot;
-  /** 元素附着定义集；默认使用当前游戏数据版本已审核的附着定义。 */
-  readonly elementalInflictionDocument?: CombatBuffDefinitionsDocument;
-  /** 法术爆发倍率（SkillSetting）；缺失时爆发触发会明确报错。 */
-  readonly spellInflictionSettings?: SkillSettingsDocument;
-  readonly compoundStatusFactories?: CompoundStatusFactoriesDocument;
   /** 仅用于性能计时；测试可注入单调时钟，产品环境默认使用 performance.now()。 */
   readonly performanceNow?: () => number;
   readonly mechanicAdapters?: MechanicAdapterRegistry;
@@ -130,9 +98,7 @@ function assertNotAborted(signal: AbortSignal | undefined): void {
  * 不缓存完整结果；可选复用未变化的前缀切面。想换数据或规则就新建一个实例。
  */
 export class ScenarioSimulationService {
-  readonly #options: ScenarioSimulationServiceOptions & {
-    readonly elementalInflictionDocument: CombatBuffDefinitionsDocument;
-  };
+  readonly #options: ScenarioSimulationServiceOptions;
   readonly #usesRuntimeSampling: boolean;
   readonly #incrementalSimulation: IncrementalScenarioSimulation;
   readonly #performanceNow: () => number;
@@ -144,8 +110,6 @@ export class ScenarioSimulationService {
       options.criticalSamples === undefined && options.probabilitySamples === undefined;
     this.#options = {
       ...options,
-      resolveNonRandomRuntimeSnapshot:
-        options.resolveNonRandomRuntimeSnapshot ?? defaultNonRandomRuntimeSnapshot,
       elementalInflictionDocument: options.elementalInflictionDocument ?? elementalAttachments,
       compoundStatusFactories: options.compoundStatusFactories ?? compoundStatusFactories,
       mechanicAdapters:
@@ -294,9 +258,10 @@ export class ScenarioSimulationService {
       return this.#incrementalSimulation.run(this, scenario, endFrame);
     }
     this.#incrementalSimulation.clear();
-    return runStandardPlayerDamageScenarioSimulation(
-      this.#createStandardSimulationInput(scenario, endFrame, continuationPlan),
-    );
+    return runStandardPlayerDamageScenarioSimulation({
+      ...this.#createStandardSimulationInput(scenario, endFrame),
+      continuationPlan,
+    });
   }
 
   /** 创建完整战斗会话，供真实轴检查点和后续输入试探使用。 */
@@ -307,23 +272,47 @@ export class ScenarioSimulationService {
     return this.#createCombatSession(scenario, endFrame);
   }
 
-  /** 只装配构筑与固定定义，停在首帧输入前；原场景的人工排程不会执行。 */
+  /** 停在首帧输入前。只有明确传入的开场主控参与初始化，后续操作仍由调用方提交。 */
   createInputCombatSession(
     scenario: ScenarioDocument,
-    initialFrame = 0,
-    endFrame = scenario.battle.durationFrames,
+    {
+      firstInput,
+      initialFrame = Math.min(0, firstInput?.frame ?? 0),
+      endFrame = scenario.battle.durationFrames,
+    }: {
+      firstInput?: ScheduledCombatFrameInput;
+      initialFrame?: number;
+      endFrame?: number;
+    } = {},
   ): StandardPlayerDamageCombatSession {
-    return this.#createCombatSession(scenario, endFrame, initialFrame);
+    return this.#createCombatSession(scenario, endFrame, {
+      frame: initialFrame,
+      controlledOperatorId:
+        firstInput?.frame === initialFrame ? firstInput.controlledOperatorId : undefined,
+    });
   }
 
-  /** 完成正常开场初始化后供构筑面板读取；不推进时间或执行时间轴输入。 */
-  createBuildAttributeRuntime(scenario: ScenarioDocument): CombatRuntimeAssembly {
-    const input = this.#createStandardSimulationInput(scenario, 0);
-    const prepared = prepareStandardPlayerDamageScenarioRuntime({
-      ...input,
-      options: { ...input.options, liveInputInitialFrame: 0 },
+  /** 整份排程的开场主控、接续组和自定义技能必须来自同一个输入计划。 */
+  createScheduledCombat(
+    scenario: ScenarioDocument,
+    plan: CombatInputPlan,
+    initialFrame?: number,
+    endFrame?: number,
+  ) {
+    const session = this.createInputCombatSession(scenario, {
+      firstInput: plan.inputs[0],
+      initialFrame,
+      endFrame,
     });
-    return new CombatRuntimeAssembly(prepared.compiled);
+    return new CombatInputSchedule(session, plan);
+  }
+
+  /** 返回同一次编译的干员面板和开场状态；不执行时间轴输入或推进时间。 */
+  initializeCombat(scenario: ScenarioDocument) {
+    const { compiled } = prepareStandardPlayerDamageScenarioRuntime(
+      this.#createStandardSimulationInput(scenario, 0, { frame: 0 }),
+    );
+    return { runtime: new CombatRuntimeAssembly(compiled), operators: compiled.operators };
   }
 
   /** 仅解析已指定帧的人工输入；不包含自定义技能程序，普通固定轴转换优先用此入口。 */
@@ -342,46 +331,39 @@ export class ScenarioSimulationService {
   #createCombatSession(
     scenario: ScenarioDocument,
     endFrame: number,
-    liveInputInitialFrame?: number,
+    liveInputStart?: CompileScenarioRuntimeAssemblyOptions['liveInputStart'],
   ): StandardPlayerDamageCombatSession {
     if (!this.#usesRuntimeSampling) {
       throw new Error('checkpoint combat sessions require the stateful simulation random source');
     }
-    const input = this.#createStandardSimulationInput(scenario, endFrame);
-    const prepared = prepareStandardPlayerDamageScenarioRuntime({
-      ...input,
-      options: {
-        ...input.options,
-        ...(liveInputInitialFrame === undefined ? {} : { liveInputInitialFrame }),
-      },
-    });
-    return createStandardPlayerDamageCombatSession(prepared.compiled, prepared.restoredEnvironment);
+    const { compiled, restoredEnvironment } = prepareStandardPlayerDamageScenarioRuntime(
+      this.#createStandardSimulationInput(scenario, endFrame, liveInputStart),
+    );
+    return createStandardPlayerDamageCombatSession(compiled, restoredEnvironment);
   }
 
   #createStandardSimulationInput(
     scenario: ScenarioDocument,
     endFrame: number,
-    continuationPlan?: ContinuationPlan,
+    liveInputStart?: CompileScenarioRuntimeAssemblyOptions['liveInputStart'],
   ): RunStandardPlayerDamageScenarioInput {
-    const randomSettings = resolveScenarioRandomSettings(scenario);
+    const randomSettings = resolveBattleSettings(scenario.battle).random;
     const randomState = createSimulationRandomState();
     const randomSource = new SimulationRandomSource(randomSettings, () => randomState);
     return {
       scenario,
       endFrame,
-      ...(continuationPlan && { continuationPlan }),
       criticalSamples: this.#options.criticalSamples ?? randomSource,
       probabilitySamples: this.#options.probabilitySamples ?? randomSource,
       randomMode: randomSettings.mode,
       simulationRandomSettings: randomSettings,
       ...(this.#usesRuntimeSampling ? { randomState } : {}),
-      resolveNonRandomRuntimeSnapshot: this.#options.resolveNonRandomRuntimeSnapshot!,
+      resolveNonRandomRuntimeSnapshot: this.#options.resolveNonRandomRuntimeSnapshot,
       elementalInflictionDocument: this.#options.elementalInflictionDocument,
-      ...(this.#options.spellInflictionSettings === undefined
-        ? {}
-        : { spellInflictionSettings: this.#options.spellInflictionSettings }),
+      spellInflictionSettings: this.#options.spellInflictionSettings,
       compoundStatusFactories: this.#options.compoundStatusFactories,
       options: {
+        liveInputStart,
         index: this.#options.index,
         resources: this.#options.resources,
         mechanicAdapters: this.#options.mechanicAdapters,

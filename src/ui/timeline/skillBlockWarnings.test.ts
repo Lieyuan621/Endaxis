@@ -3,7 +3,7 @@ import { createI18n } from 'vue-i18n';
 import zh from '../../i18n/locales/zh-CN/common.json';
 import en from '../../i18n/locales/en/common.json';
 import { formatSkillBlockWarnings, indexSkillResourceWarnings } from './skillBlockWarnings';
-import type { TimelineSkillDiagnosticReason } from './useScenarioSimulation';
+import type { TimelineSkillDiagnosticReason } from './results/skillCastDiagnostics';
 
 const i18n = createI18n({ legacy: false, locale: 'zh', messages: { zh, en } });
 function format(reasons: TimelineSkillDiagnosticReason[], definitionUnavailable = false) {

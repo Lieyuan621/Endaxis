@@ -3,7 +3,6 @@ import type {
   SkillBuffDefinition,
   AbilityEntityDefinition,
   AbilityEntityChildSkillDefinition,
-  SkillActionProgramDefinition,
 } from '../game-data/operatorDefinition';
 import type {
   ResolvedSkillBuffDefinition,
@@ -11,24 +10,103 @@ import type {
   CompiledAbilityEntityChildSkillProgram,
   CompiledTimelineAction,
 } from './combatProgram';
-import { resolveLevelValue } from './compileActionValues';
+import {
+  compileAbilityResponses,
+  compilePassiveProgram,
+  compileTimelineActions,
+  type CompileEntry,
+} from './compileProgramEntries';
+import { resolveBlackboardValues, resolveLevelValue } from './compileActionValues';
 import { deriveChildSkillCallSite } from '../combat/timeline/deriveHitId';
 import type {
   ActionGraphReference,
   ActionGraphResourceDefinition,
 } from '../../../packages/game-data-contract/src/actionGraph';
-import type { CompiledGraphEntry } from './combatProgram';
+
+// 编译器只写入新建的蓝图，交给各宿主后保持只读。
+type Draft<T> = { -readonly [Key in keyof T]: T[Key] };
 
 /** 为独立资源取得入口编译器，调用方负责缓存；不能用父图解释子资源节点。 */
 export type BindProgramResource = (
   graph: ActionGraphResourceDefinition,
   path: string,
   callbackSkills?: ReadonlyMap<string, CompiledAbilityEntityChildSkillProgram>,
-) => (source: ActionGraphReference, path: string) => CompiledGraphEntry;
+) => CompileEntry;
+
+/** 目录与技能共用同一套生命周期入口和条件编译。调用者指定所属动作图和入口路径。 */
+export function compileBuffProgram(
+  definition: Omit<SkillBuffDefinition, 'actionGraph'>,
+  path: string,
+  compileBuffEntry: CompileEntry,
+  lifecyclePath = `${path}.lifecycleSequences`,
+): ResolvedSkillBuffDefinition {
+  const {
+    scheduledSequences,
+    lifecycleSequences,
+    abilityEventResponses,
+    igniteEventResponses,
+    damageModifiers,
+    healModifiers,
+    poiseModifiers,
+    ...fields
+  } = definition;
+  function compileModifiers<T extends { readonly condition?: ActionGraphReference }>(
+    modifiers: readonly T[],
+    name: string,
+  ) {
+    return modifiers.map(({ condition, ...fields }, index) =>
+      condition === undefined
+        ? fields
+        : {
+            ...fields,
+            condition: compileBuffEntry(condition, `${path}.${name}[${index}].condition`),
+          },
+    );
+  }
+  function compileSequences(sequences: readonly ActionGraphReference[], group: string) {
+    return sequences.map((sequence, index) => compileBuffEntry(sequence, `${group}[${index}]`));
+  }
+
+  const buff: Draft<ResolvedSkillBuffDefinition> = fields;
+  if (damageModifiers !== undefined)
+    buff.damageModifiers = compileModifiers(damageModifiers, 'damageModifiers');
+  if (healModifiers !== undefined)
+    buff.healModifiers = compileModifiers(healModifiers, 'healModifiers');
+  if (poiseModifiers !== undefined)
+    buff.poiseModifiers = compileModifiers(poiseModifiers, 'poiseModifiers');
+  if (scheduledSequences !== undefined)
+    buff.scheduledSequences = compileTimelineActions(
+      scheduledSequences,
+      `${path}.scheduledSequences`,
+      compileBuffEntry,
+    );
+  if (lifecycleSequences !== undefined)
+    buff.lifecycleSequences = Object.fromEntries(
+      Object.entries(lifecycleSequences).map(([key, sequences]) => [
+        key,
+        compileSequences(sequences, `${lifecyclePath}.${key}`),
+      ]),
+    );
+  if (abilityEventResponses !== undefined)
+    buff.abilityEventResponses = compileAbilityResponses(
+      abilityEventResponses,
+      path,
+      compileBuffEntry,
+    );
+  if (igniteEventResponses !== undefined)
+    buff.igniteEventResponses = igniteEventResponses.map(
+      ({ igniteType, finishAfterIgnited, sequences }, index) => ({
+        igniteType,
+        finishAfterIgnited,
+        sequences: compileSequences(sequences, `${path}.igniteEventResponses[${index}].sequences`),
+      }),
+    );
+  return buff;
+}
 
 export function createProgramDefinitionCompiler(
   skillLevel: number,
-  compileEntry: (source: ActionGraphReference, path: string) => CompiledGraphEntry,
+  compileEntry: CompileEntry,
   bindResource: BindProgramResource = (_graph, path) => {
     throw new Error(`${path}: independent resource compiler is required`);
   },
@@ -38,189 +116,59 @@ export function createProgramDefinitionCompiler(
     definition: SkillBuffDefinition,
     path: string,
   ): ResolvedSkillBuffDefinition {
-    const compileBuffEntry =
-      definition.actionGraph === undefined
-        ? compileEntry
-        : bindResource(definition.actionGraph, path);
-    const {
-      actionGraph: _actionGraph,
-      scheduledSequences,
-      lifecycleSequences,
-      abilityEventResponses,
-      igniteEventResponses,
-      damageModifiers,
-      healModifiers,
-      poiseModifiers,
-      ...fields
-    } = definition;
-    const compileModifiers = <T extends { readonly condition?: ActionGraphReference }>(
-      modifiers: readonly T[],
-      name: string,
-    ) =>
-      modifiers.map(({ condition, ...fields }, index) => ({
-        ...fields,
-        ...(condition === undefined
-          ? {}
-          : {
-              condition: compileBuffEntry(condition, `${path}.${name}[${index}].condition`),
-            }),
-      }));
-    return {
-      ...fields,
-      ...(damageModifiers === undefined
-        ? {}
-        : { damageModifiers: compileModifiers(damageModifiers, 'damageModifiers') }),
-      ...(healModifiers === undefined
-        ? {}
-        : { healModifiers: compileModifiers(healModifiers, 'healModifiers') }),
-      ...(poiseModifiers === undefined
-        ? {}
-        : { poiseModifiers: compileModifiers(poiseModifiers, 'poiseModifiers') }),
-      ...(scheduledSequences === undefined
-        ? {}
-        : {
-            scheduledSequences: scheduledSequences.map((scheduled, index) => ({
-              startFrame: scheduled.startFrame,
-              ...(scheduled.endFrame === undefined ? {} : { endFrame: scheduled.endFrame }),
-              sequence: compileBuffEntry(
-                scheduled.sequence,
-                `${path}.scheduledSequences[${index}].sequence`,
-              ),
-            })),
-          }),
-      ...(lifecycleSequences === undefined
-        ? {}
-        : {
-            lifecycleSequences: Object.fromEntries(
-              Object.entries({ ...lifecycleSequences }).map(([key, sequences]) => [
-                key,
-                sequences.map((sequence, index) =>
-                  compileBuffEntry(sequence, `${path}.lifecycleSequences.${key}[${index}]`),
-                ),
-              ]),
-            ),
-          }),
-      ...(abilityEventResponses === undefined
-        ? {}
-        : {
-            abilityEventResponses: abilityEventResponses.map((response, index) => ({
-              event: response.event,
-              priority: response.priority,
-              sequence: compileBuffEntry(
-                response.sequence,
-                `${path}.abilityEventResponses[${index}].sequence`,
-              ),
-            })),
-          }),
-      ...(igniteEventResponses === undefined
-        ? {}
-        : {
-            igniteEventResponses: igniteEventResponses.map((response, index) => ({
-              igniteType: response.igniteType,
-              finishAfterIgnited: response.finishAfterIgnited,
-              sequences: response.sequences.map((sequence, sequenceIndex) =>
-                compileBuffEntry(
-                  sequence,
-                  `${path}.igniteEventResponses[${index}].sequences[${sequenceIndex}]`,
-                ),
-              ),
-            })),
-          }),
-    };
+    const { actionGraph, ...fields } = definition;
+    return compileBuffProgram(
+      fields,
+      path,
+      actionGraph === undefined ? compileEntry : bindResource(actionGraph, path),
+    );
   }
 
   function compileAbilityEntityDefinition(
     definition: AbilityEntityDefinition,
     path: string,
   ): ResolvedAbilityEntityDefinition {
-    return {
-      ...(definition.bornTags === undefined ? {} : { bornTags: definition.bornTags }),
-      ...(definition.faction === undefined ? {} : { faction: definition.faction }),
-      ...(definition.blackboard === undefined ? {} : { blackboard: definition.blackboard }),
-      lifetime: definition.lifetime,
-      ...(definition.soul === undefined ? {} : { soul: definition.soul }),
-      ...(definition.deathReleaseDelaySeconds === undefined
-        ? {}
-        : { deathReleaseDelaySeconds: definition.deathReleaseDelaySeconds }),
-      ...(definition.maxStackingCount === undefined
-        ? {}
-        : { maxStackingCount: definition.maxStackingCount }),
-      ...(definition.childSkill === undefined
-        ? {}
-        : {
-            childSkill: compileAbilityEntityChildSkill(definition.childSkill, `${path}.childSkill`),
-          }),
-      ...(definition.childSkills === undefined
-        ? {}
-        : {
-            childSkills: Object.fromEntries(
-              Object.entries(definition.childSkills).map(([skillId, childSkill]) => [
-                skillId,
-                compileAbilityEntityChildSkill(
-                  childSkill,
-                  `${path}.childSkills.${JSON.stringify(skillId)}`,
-                ),
-              ]),
-            ),
-          }),
-      ...(definition.passiveSkills === undefined
-        ? {}
-        : {
-            passiveSkills: definition.passiveSkills.map((passive, index) => {
-              const compilePassiveEntry = bindResource(
-                passive.actionGraph,
-                `${path}.passiveSkills[${index}]`,
-              );
-              return {
-                key: passive.key,
-                initialBlackboard: compileSkillBlackboard(
-                  passive.blackboard,
-                  `${path}.passiveSkills[${index}].blackboard`,
-                ),
-                enableSequence: compilePassiveEntry(
-                  passive.enableSequence,
-                  `${path}.passiveSkills[${index}].enableSequence`,
-                ),
-                ...(passive.abilityEventResponses === undefined
-                  ? {}
-                  : {
-                      abilityEventResponses: passive.abilityEventResponses.map(
-                        (response, responseIndex) => ({
-                          ...response,
-                          sequence: compilePassiveEntry(
-                            response.sequence,
-                            `${path}.passiveSkills[${index}].abilityEventResponses[${responseIndex}].sequence`,
-                          ),
-                        }),
-                      ),
-                    }),
-              };
-            }),
-          }),
-    };
-  }
-
-  function compileSkillBlackboard(
-    blackboard: SkillActionProgramDefinition['blackboard'],
-    path: string,
-  ): Readonly<Record<string, number>> {
-    return Object.fromEntries(
-      Object.entries(blackboard ?? {}).map(([key, value]) => [
-        key,
-        resolveLevelValue(value, skillLevel, `${path}.${key}`),
-      ]),
-    );
-  }
-
-  function compileSkillTimelineActions(
-    sequences: SkillActionProgramDefinition['scheduledSequences'],
-    path: string,
-  ): readonly CompiledTimelineAction[] {
-    return sequences.map((scheduled, index) => ({
-      startFrame: scheduled.startFrame,
-      ...(scheduled.endFrame === undefined ? {} : { endFrame: scheduled.endFrame }),
-      sequence: compileEntry(scheduled.sequence, `${path}[${index}].sequence`),
-    }));
+    const {
+      bornTags,
+      faction,
+      blackboard,
+      lifetime,
+      soul,
+      deathReleaseDelaySeconds,
+      maxStackingCount,
+      childSkill,
+      childSkills,
+      passiveSkills,
+    } = definition;
+    const entity: Draft<ResolvedAbilityEntityDefinition> = { lifetime };
+    if (bornTags !== undefined) entity.bornTags = bornTags;
+    if (faction !== undefined) entity.faction = faction;
+    if (blackboard !== undefined) entity.blackboard = blackboard;
+    if (soul !== undefined) entity.soul = soul;
+    if (deathReleaseDelaySeconds !== undefined)
+      entity.deathReleaseDelaySeconds = deathReleaseDelaySeconds;
+    if (maxStackingCount !== undefined) entity.maxStackingCount = maxStackingCount;
+    if (childSkill !== undefined)
+      entity.childSkill = compileAbilityEntityChildSkill(childSkill, `${path}.childSkill`);
+    if (childSkills !== undefined)
+      entity.childSkills = Object.fromEntries(
+        Object.entries(childSkills).map(([id, child]) => [
+          id,
+          compileAbilityEntityChildSkill(child, `${path}.childSkills.${JSON.stringify(id)}`),
+        ]),
+      );
+    if (passiveSkills !== undefined)
+      entity.passiveSkills = passiveSkills.map((passive, index) => {
+        const passivePath = `${path}.passiveSkills[${index}]`;
+        return compilePassiveProgram(
+          passive,
+          skillLevel,
+          'skill',
+          passivePath,
+          bindResource(passive.actionGraph, passivePath),
+        );
+      });
+    return entity;
   }
 
   function compileAbilityEntityChildSkill(
@@ -235,6 +183,7 @@ export function createProgramDefinitionCompiler(
     }
     if (!Number.isInteger(childSkill.naturalDurationFrames) || childSkill.naturalDurationFrames < 1)
       throw new RangeError(`${path}.naturalDurationFrames must be a positive integer`);
+    const { cost } = childSkill.castResource;
     const timelineActions: CompiledTimelineAction[] = [];
     const program: CompiledAbilityEntityChildSkillProgram = {
       skillId: childSkill.skillId,
@@ -248,34 +197,30 @@ export function createProgramDefinitionCompiler(
       castResource: {
         ...childSkill.castResource,
         cost: {
-          resource: childSkill.castResource.cost.resource,
-          value: resolveLevelValue(
-            childSkill.castResource.cost.value,
-            skillLevel,
-            `${path}.castResource.cost.value`,
-          ),
+          resource: cost.resource,
+          value: resolveLevelValue(cost.value, skillLevel, `${path}.castResource.cost.value`),
           availabilityThreshold: resolveLevelValue(
-            childSkill.castResource.cost.availabilityThreshold,
+            cost.availabilityThreshold,
             skillLevel,
             `${path}.castResource.cost.availabilityThreshold`,
           ),
         },
       },
-      initialBlackboard: compileSkillBlackboard(childSkill.blackboard, `${path}.blackboard`),
+      initialBlackboard: resolveBlackboardValues(
+        childSkill.blackboard,
+        skillLevel,
+        `${path}.blackboard`,
+      ),
       timelineActions,
     };
     const childScope = new Map(callbackSkills);
     childScope.set(childSkill.skillId, program);
-    const compiler = createProgramDefinitionCompiler(
-      skillLevel,
-      bindResource(childSkill.actionGraph, path, childScope),
-      bindResource,
-      childScope,
-    );
+    const compileChild = bindResource(childSkill.actionGraph, path, childScope);
     timelineActions.push(
-      ...compiler.timeline(
+      ...compileTimelineActions(
         childSkill.scheduledSequences,
         `${deriveChildSkillCallSite(path, childSkill.skillId)}.scheduledSequences`,
+        compileChild,
       ),
     );
     return program;
@@ -285,7 +230,5 @@ export function createProgramDefinitionCompiler(
     buff: resolveSkillBuffDefinition,
     entity: compileAbilityEntityDefinition,
     childSkill: compileAbilityEntityChildSkill,
-    blackboard: compileSkillBlackboard,
-    timeline: compileSkillTimelineActions,
   };
 }

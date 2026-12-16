@@ -17,9 +17,10 @@ it('附着图标不占持续条位置，同次连携的异常和冷却不能相�
       { segment: { ...common, instanceId: 2, buffId: 'corrosion' }, icon: 'corrosion' },
     ],
     new Set(['heat']),
-    0,
-    [{ offsetFrames: 0, durationFrames: 100 }],
+    -5,
+    [{ startFrame: 10, endFrame: 110 }],
   );
   expect(bars).toHaveLength(2);
+  expect(bars[1]).toMatchObject({ startFrame: 5, endFrame: 105 });
   expect(bars[0]!.lane).not.toBe(bars[1]!.lane);
 });

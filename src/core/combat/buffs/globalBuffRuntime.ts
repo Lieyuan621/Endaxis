@@ -22,7 +22,7 @@ import {
   type SharedSpGainModifierSet,
   type SharedSpRecoveryModifierSet,
 } from '../resources/sharedSpGainModifiers';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type {
   BuffReference,
   GlobalBuffInstanceState,
@@ -272,7 +272,7 @@ function resolveGlobalDuration(
 }
 
 export interface GlobalBuffOperationDependencies {
-  readonly queryTargets?: CombatOperationExecutor['queryTargets'];
+  readonly queryTargets?: QueryCombatTargets;
   readonly sourceId: string;
   readonly sourceActionId?: string;
   readonly runtime: GlobalBuffRuntime;

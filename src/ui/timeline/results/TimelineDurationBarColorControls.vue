@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TimelineToggleRow from '../components/TimelineToggleRow.vue';
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaChevronIcon, EaCollapse } from '@/design-system';
@@ -89,41 +90,29 @@ function tune(field: 'saturation' | 'lightness', event: Event) {
           {{ t('timeline.header.durationBarColorSources') }}
         </h5>
         <div class="header-more-checklist header-more-checklist--grid">
-          <EaButton
+          <TimelineToggleRow
             variant="ghost"
             v-for="source in DURATION_COLOR_SOURCES"
             :key="source"
-            type="button"
-            class="header-more-check-row header-more-check-row--compact"
-            :aria-pressed="prefs.sources[source]"
+            :checked="prefs.sources[source]"
             @click="prefs.sources[source] = !prefs.sources[source]"
-          >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-              <rect x="1" y="1" width="14" height="14" rx="2" />
-              <polyline v-if="prefs.sources[source]" points="3,8 6.5,11.5 13,4.5" />
-            </svg>
-            <span>{{ t(`timeline.header.durationBarColorSource.${source}`) }}</span>
-          </EaButton>
+            :tick-width="2"
+            :label="t(`timeline.header.durationBarColorSource.${source}`)"
+          />
         </div>
         <h5 class="timeline-display-subsection__title">
           {{ t('timeline.header.durationBarColorSurfaces') }}
         </h5>
         <div class="header-more-checklist header-more-checklist--grid">
-          <EaButton
+          <TimelineToggleRow
             variant="ghost"
             v-for="surface in DURATION_COLOR_SURFACES"
             :key="surface"
-            type="button"
-            class="header-more-check-row header-more-check-row--compact"
-            :aria-pressed="prefs.surfaces[surface]"
+            :checked="prefs.surfaces[surface]"
             @click="prefs.surfaces[surface] = !prefs.surfaces[surface]"
-          >
-            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-              <rect x="1" y="1" width="14" height="14" rx="2" />
-              <polyline v-if="prefs.surfaces[surface]" points="3,8 6.5,11.5 13,4.5" />
-            </svg>
-            <span>{{ t(`timeline.header.durationBarColorSurface.${surface}`) }}</span>
-          </EaButton>
+            :tick-width="2"
+            :label="t(`timeline.header.durationBarColorSurface.${surface}`)"
+          />
         </div>
       </div>
     </EaCollapse>
@@ -209,17 +198,6 @@ function tune(field: 'saturation' | 'lightness', event: Event) {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
-}
-.header-more-check-row svg {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-  fill: none;
-  stroke: color-mix(in srgb, var(--ea-gold) 85%, transparent);
-  stroke-width: 1.5;
-}
-.header-more-check-row polyline {
-  stroke-width: 2;
 }
 .timeline-display-tune-row {
   display: flex;

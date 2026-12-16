@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE } from '../../../core/combat/attributes/operatorAttackAttributes';
-import type { BuildAttributeModifier } from '../../../application/editor/scenarioBuildAttributes';
+import { panelAttackBreakdown } from '../../../core/projection/attackBreakdown';
+import {
+  OPERATOR_ATTRIBUTES,
+  type OperatorDefinition,
+  type OperatorAttribute,
+} from '../../../core/game-data/operatorDefinition';
+import StatDetailRows from '../StatDetailRows.vue';
+import { attackDetailLabels, attackDetailRows, type StatDetailRow } from '../statDetailRows';
+import type { BuildAttributeModifier } from '../../../application/simulation/scenarioBuildAttributes';
 import type { MechanicSelectionDocument } from '../../../core/project/schema';
 import {
   resolveContingencyContractBuffPresentation,
@@ -9,12 +16,7 @@ import {
 import { ElIcon } from 'element-plus';
 import { EaDialog } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
-/**
- * 展示 Next Build Resolver 生成的静态面板及来源回执。
- *
- * 组件只负责本地化和展开交互，不重新计算面板；比率由核心统一以小数提供，在此格式化为百分数。
- */
-import { computed, ref, watch } from 'vue';
+import { computed, reactive } from 'vue';
 import { ArrowRight } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import type {
@@ -22,16 +24,10 @@ import type {
   OperatorPanelStat,
   ResolvedOperatorPanel,
 } from '../../../core/compiler/resolveOperatorPanel';
-import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
-import {
-  MAIN_ATTRIBUTE_ATTACK_FACTOR,
-  SECONDARY_ATTRIBUTE_ATTACK_FACTOR,
-} from '../../../core/game-data/battleConstants';
 import { resolveOperatorPanelContributionSourceLabel } from './operatorPanelContributionPresentation';
 import type { PublishedBuffSource } from '../results/publishedBuffSource';
 
 const props = defineProps<{
-  visible: boolean;
   panel: ResolvedOperatorPanel | null;
   buildModifiers?: readonly BuildAttributeModifier[];
   buildModifierSourceName?: (source: BuildAttributeModifier) => string | undefined;
@@ -42,45 +38,15 @@ const props = defineProps<{
   weapons?: ReadonlyMap<string, PublishedBuffSource>;
 }>();
 
-defineEmits<{ 'update:visible': [visible: boolean] }>();
+defineEmits<{ close: [] }>();
 const { t, locale } = useI18n({ useScope: 'global' });
-const expanded = ref(new Set<OperatorPanelStat>());
-
-const ATTRIBUTE_KEYS = ['strength', 'agility', 'intellect', 'will'] as const;
-
-interface StatRow {
-  readonly key: OperatorPanelStat;
-  readonly label: string;
-  readonly value: string;
-}
-
-watch(
-  () => props.visible,
-  visible => {
-    if (!visible) expanded.value = new Set();
-  },
-);
-
-function formatNumber(value: number): string {
-  return new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }).format(value);
-}
-
-function formatPercent(value: number): string {
-  return `${formatNumber(value * 100)}%`;
-}
-
-function statLabel(stat: OperatorPanelStat): string {
-  if (ATTRIBUTE_KEYS.includes(stat as (typeof ATTRIBUTE_KEYS)[number])) return t(`stats.${stat}`);
-  if (stat === 'attack') return t('stats.attack');
-  if (stat === 'health') return t('stats.hp');
-  if (stat === 'defense') return t('statDetail.defense');
-  if (stat === 'criticalRate') return t('stats.crit_rate');
-  if (stat === 'criticalDamage') return t('stats.crit_dmg');
-  if (stat === 'artsIntensity') return t('stats.originium_arts_power');
-  if (stat === 'ultimateEnergyGainEfficiency') return t('stats.ult_charge_eff');
-  if (stat === 'skillCooldownReduction') return t('stats.link_cd_reduction');
-  return t('timeline.panel.staggerDamage');
-}
+const expanded = reactive(new Set<OperatorPanelStat>());
+const numbers = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }));
+const formatNumber = (n: number) => numbers.value.format(n);
+const formatPercent = (n: number) => `${formatNumber(n * 100)}%`;
+const signedNumber = (n: number) => `${n >= 0 ? '+' : ''}${formatNumber(n)}`;
+const signedPercent = (n: number) => `${n >= 0 ? '+' : ''}${formatPercent(n)}`;
+const attackFormats = { number: formatNumber, percent: formatPercent, signedNumber, signedPercent };
 
 function sourceLabel(entry: OperatorPanelContributionReceipt): string {
   return resolveOperatorPanelContributionSourceLabel(entry, {
@@ -91,53 +57,6 @@ function sourceLabel(entry: OperatorPanelContributionReceipt): string {
   });
 }
 
-function attributeSourceLabel(entry: OperatorPanelContributionReceipt): string {
-  return entry.operation === 'base'
-    ? sourceLabel(entry)
-    : t('statDetail.fromSource', { name: sourceLabel(entry) });
-}
-
-function statSourceLabel(entry: OperatorPanelContributionReceipt): string {
-  return t('statDetail.fromSource', { name: sourceLabel(entry) });
-}
-
-function sourceValue(entry: OperatorPanelContributionReceipt): string {
-  if (
-    entry.operation === 'percent' ||
-    entry.stat === 'criticalRate' ||
-    entry.stat === 'criticalDamage' ||
-    entry.stat === 'ultimateEnergyGainEfficiency' ||
-    entry.stat === 'skillCooldownReduction' ||
-    entry.stat === 'staggerDamagePercent'
-  ) {
-    const prefix = entry.operation === 'percent' && entry.value >= 0 ? '+' : '';
-    return `${prefix}${formatPercent(entry.value)}`;
-  }
-  const prefix = entry.operation === 'flat' && entry.value >= 0 ? '+' : '';
-  return `${prefix}${formatNumber(entry.value)}`;
-}
-
-function sourcesFor(stat: OperatorPanelStat): readonly OperatorPanelContributionReceipt[] {
-  return props.panel?.receipt.filter(entry => entry.stat === stat) ?? [];
-}
-
-const statAttributes: Partial<Record<OperatorPanelStat, string>> = {
-  attack: 'Atk',
-  health: 'MaxHp',
-  defense: 'Def',
-  criticalRate: 'criticalRate',
-  criticalDamage: 'criticalDamageIncrease',
-  artsIntensity: 'PhysicalAndSpellInflictionEnhance',
-  ultimateEnergyGainEfficiency: 'UltimateSpGainScalar',
-  skillCooldownReduction: 'ComboSkillCooldownScalar',
-};
-function buildSources(stat: OperatorPanelStat): readonly BuildAttributeModifier[] {
-  return (
-    props.buildModifiers?.filter(
-      modifier => modifier.attribute === (statAttributes[stat] ?? stat),
-    ) ?? []
-  );
-}
 function buildSourceLabel(source: BuildAttributeModifier): string {
   const contract = resolveContingencyContractBuffPresentation(
     source.sourceActionId,
@@ -146,384 +65,222 @@ function buildSourceLabel(source: BuildAttributeModifier): string {
   if (contract) return localizedContingencyContractTagName(contract.tag, locale.value);
   return props.buildModifierSourceName?.(source) ?? source.buffId;
 }
-function buildSourceValue(source: BuildAttributeModifier): string {
-  const multiplicative = source.slot.toLowerCase().includes('multiplier');
+function buildSourceValue(source: BuildAttributeModifier, percent: boolean): string {
   const value =
     source.slot === 'finalMultiplier' || source.slot === 'baseFinalMultiplier'
       ? source.value - 1
       : source.value;
-  return multiplicative ||
-    [
-      'criticalRate',
-      'criticalDamageIncrease',
-      'UltimateSpGainScalar',
-      'ComboSkillCooldownScalar',
-    ].includes(source.attribute)
+  return percent || source.slot.toLowerCase().includes('multiplier')
     ? signedPercent(value)
     : signedNumber(value);
 }
-function hasSources(stat: OperatorPanelStat): boolean {
-  return (
-    buildSources(stat).length > 0 ||
-    (stat === 'attack' && props.panel?.attackDetail !== undefined) ||
-    (stat === 'health' && props.panel?.healthDetail !== undefined) ||
-    (props.panel?.receipt.some(entry => entry.stat === stat) ?? false)
-  );
+
+function isAttribute(key: OperatorPanelStat): key is OperatorAttribute {
+  return OPERATOR_ATTRIBUTES.some(attribute => attribute === key);
 }
 
-function toggle(stat: OperatorPanelStat): void {
-  if (!hasSources(stat)) return;
-  const next = new Set(expanded.value);
-  if (next.has(stat)) next.delete(stat);
-  else next.add(stat);
-  expanded.value = next;
+type Format = 'attribute' | 'integer' | 'number' | 'percent';
+
+function breakdown(
+  panel: ResolvedOperatorPanel,
+  key: OperatorPanelStat,
+  format: Format,
+  sources: readonly OperatorPanelContributionReceipt[],
+): StatDetailRow[] {
+  const percent = format === 'percent';
+  function contribution(entry: OperatorPanelContributionReceipt) {
+    const value =
+      entry.operation === 'percent'
+        ? signedPercent(entry.value)
+        : percent
+          ? formatPercent(entry.value)
+          : entry.operation === 'flat'
+            ? signedNumber(entry.value)
+            : formatNumber(entry.value);
+    return { label: sourceLabel(entry), value };
+  }
+  function sourceRows(entries: readonly OperatorPanelContributionReceipt[], indent: number) {
+    return entries.map(entry => {
+      const { label, value } = contribution(entry);
+      const base = entry.operation === 'base' && format === 'attribute';
+      return {
+        indent,
+        dim: true,
+        label: base ? label : t('statDetail.fromSource', { name: label }),
+        value,
+      };
+    });
+  }
+  const detail = key === 'attack' ? panelAttackBreakdown(panel, props.buildAttributes) : null;
+  if (detail) {
+    return attackDetailRows(detail, attackDetailLabels(t), attackFormats, {
+      flat: sources.filter(entry => entry.operation === 'flat').map(contribution),
+      percent: sources.filter(entry => entry.operation === 'percent').map(contribution),
+    });
+  }
+  if (key === 'health' && panel.healthDetail) {
+    const { baseHealthTotal, operatorBaseHealth, strengthHealth } = panel.healthDetail;
+    // 升级和装备分阶段修正生命，其他生命只展示最终差值。
+    const other = panel.health - baseHealthTotal;
+    const lines = sourceRows(
+      sources.filter(source => source.operation !== 'base'),
+      2,
+    );
+    if (other !== 0 || lines.length)
+      lines.unshift({
+        indent: 1,
+        dim: false,
+        label: t('statDetail.otherHp'),
+        value: signedNumber(other),
+      });
+    return [
+      { indent: 1, label: t('statDetail.baseHp'), value: formatNumber(baseHealthTotal) },
+      {
+        indent: 2,
+        dim: true,
+        label: t('statDetail.operatorHp'),
+        value: formatNumber(operatorBaseHealth),
+      },
+      {
+        indent: 2,
+        dim: true,
+        label: t('statDetail.hpFromStrength'),
+        value: formatNumber(strengthHealth),
+      },
+      ...lines,
+    ];
+  }
+  return sourceRows(sources, 1);
 }
 
-const displayPanel = computed(() => {
-  const panel = props.panel;
-  const values = props.buildAttributes;
-  if (!panel || !values) return panel;
-  return {
-    ...panel,
-    attributes: {
-      strength: values.strength!,
-      agility: values.agility!,
-      intellect: values.intellect!,
-      will: values.will!,
-    },
-    attack: values.attack!,
-    health: values.MaxHp!,
-    defense: values.Def!,
-    criticalRate: values.criticalRate!,
-    criticalDamage: values.criticalDamageIncrease!,
-    artsIntensity: values.PhysicalAndSpellInflictionEnhance!,
-    ultimateEnergyGainEfficiency: values.UltimateSpGainScalar!,
-    skillCooldownReduction: 1 - values.comboSkillCooldownMultiplier!,
-  };
-});
-const attributeRows = computed<readonly StatRow[]>(() =>
-  ATTRIBUTE_KEYS.map(key => ({
-    key,
-    label: statLabel(key),
-    value: formatNumber(Math.floor(displayPanel.value?.attributes[key] ?? 0)),
-  })),
-);
-
-const attackBreakdown = computed(() => {
-  const panel = displayPanel.value;
-  const detail = panel?.attackDetail;
-  if (panel === null || detail === undefined) return null;
-  const baseAttackTotal = detail.operatorBaseAttack + detail.weaponBaseAttack;
-  const attributeContributions = ATTRIBUTE_KEYS.map(key => {
-    const isMain = key === panel.mainAttribute;
-    const isSub = key === panel.secondaryAttribute;
-    const coefficient =
-      props.buildAttributes?.[ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[key]] ??
-      (isMain ? MAIN_ATTRIBUTE_ATTACK_FACTOR : 0) + (isSub ? SECONDARY_ATTRIBUTE_ATTACK_FACTOR : 0);
+const sections = computed(() => {
+  const { panel, buildAttributes: values, operator } = props;
+  if (!panel) return [];
+  const row = (key: OperatorPanelStat, label: string, format: Format, attribute: string = key) => {
+    const value = isAttribute(key)
+      ? (values?.[key] ?? panel.attributes[key])
+      : key === 'attack'
+        ? (values?.attack ?? panel.attack)
+        : key === 'skillCooldownReduction' && values?.comboSkillCooldownMultiplier !== undefined
+          ? 1 - values.comboSkillCooldownMultiplier
+          : (values?.[attribute] ?? panel[key]);
+    const isMain = operator?.mainAttribute === key;
+    const isSecondary = operator?.secondaryAttribute === key;
+    const sources = panel.receipt.filter(entry => entry.stat === key);
+    const modifiers = props.buildModifiers?.filter(entry => entry.attribute === attribute) ?? [];
+    const enabled = !!(
+      sources.length ||
+      modifiers.length ||
+      (key === 'attack' && panel.attackDetail) ||
+      (key === 'health' && panel.healthDetail)
+    );
+    const open = enabled && expanded.has(key);
+    const details: StatDetailRow[] = [];
+    if (open) {
+      details.push(...breakdown(panel, key, format, sources));
+      for (const source of modifiers) {
+        details.push({
+          indent: 1,
+          dim: true,
+          label: buildSourceLabel(source),
+          value: buildSourceValue(source, format === 'percent'),
+        });
+      }
+    }
     return {
       key,
+      label: t(label),
+      value:
+        format === 'percent'
+          ? formatPercent(value)
+          : formatNumber(format === 'number' ? value : Math.floor(value)),
+      bold: format === 'integer',
       isMain,
-      isSub,
-      contribution: Math.floor(panel.attributes[key]) * coefficient,
+      isSecondary,
+      enabled,
+      open,
+      details:
+        isMain || isSecondary ? details.map(line => ({ ...line, isMain, isSecondary })) : details,
     };
-  })
-    .filter(row => row.isMain || row.isSub)
-    .sort((left, right) => Number(right.isMain) - Number(left.isMain));
-  return {
-    ...detail,
-    baseAttackTotal,
-    basicTotal: props.buildAttributes?.Atk ?? panel.attackBeforeAttributeScalar,
-    attackBonus: baseAttackTotal * detail.attackPercent + detail.flatAttack,
-    attributeContributions,
-    attributeBonus: attributeContributions.reduce((sum, row) => sum + row.contribution, 0),
   };
-});
-
-const attackFlatSources = computed(() =>
-  sourcesFor('attack').filter(entry => entry.operation === 'flat'),
-);
-const attackPercentSources = computed(() =>
-  sourcesFor('attack').filter(entry => entry.operation === 'percent'),
-);
-const healthBreakdown = computed(() => {
-  const panel = props.panel;
-  const detail = panel?.healthDetail;
-  // 升级与装备的生命修正分阶段应用；“其他”只表示最终净差，不把原始百分比相加。
-  return panel === null || detail === undefined
-    ? null
-    : { ...detail, otherHealth: panel.health - detail.baseHealthTotal };
-});
-const healthOtherSources = computed(() =>
-  sourcesFor('health').filter(entry => entry.operation !== 'base'),
-);
-
-function signedNumber(value: number): string {
-  return `${value >= 0 ? '+' : ''}${formatNumber(value)}`;
-}
-
-function signedPercent(value: number): string {
-  return `${value >= 0 ? '+' : ''}${formatNumber(value * 100)}%`;
-}
-
-function isPrimaryStat(stat: OperatorPanelStat): boolean {
-  return stat === 'attack' || stat === 'health' || stat === 'defense';
-}
-
-const statRows = computed<readonly StatRow[]>(() => {
-  const panel = displayPanel.value;
-  if (panel === null) return [];
   return [
-    { key: 'attack', label: statLabel('attack'), value: formatNumber(Math.floor(panel.attack)) },
-    { key: 'health', label: statLabel('health'), value: formatNumber(Math.floor(panel.health)) },
-    { key: 'defense', label: statLabel('defense'), value: formatNumber(Math.floor(panel.defense)) },
     {
-      key: 'criticalRate',
-      label: statLabel('criticalRate'),
-      value: formatPercent(panel.criticalRate),
+      heading: t('statDetail.attributes'),
+      rows: OPERATOR_ATTRIBUTES.map(key => row(key, `stats.${key}`, 'attribute')),
     },
     {
-      key: 'criticalDamage',
-      label: statLabel('criticalDamage'),
-      value: formatPercent(panel.criticalDamage),
-    },
-    {
-      key: 'artsIntensity',
-      label: statLabel('artsIntensity'),
-      value: formatNumber(panel.artsIntensity),
-    },
-    {
-      key: 'ultimateEnergyGainEfficiency',
-      label: statLabel('ultimateEnergyGainEfficiency'),
-      value: formatPercent(panel.ultimateEnergyGainEfficiency),
-    },
-    {
-      key: 'skillCooldownReduction',
-      label: statLabel('skillCooldownReduction'),
-      value: formatPercent(panel.skillCooldownReduction),
+      heading: t('statDetail.stats'),
+      rows: [
+        row('attack', 'stats.attack', 'integer', 'Atk'),
+        row('health', 'stats.hp', 'integer', 'MaxHp'),
+        row('defense', 'statDetail.defense', 'integer', 'Def'),
+        row('criticalRate', 'stats.crit_rate', 'percent'),
+        row('criticalDamage', 'stats.crit_dmg', 'percent', 'criticalDamageIncrease'),
+        row(
+          'artsIntensity',
+          'stats.originium_arts_power',
+          'number',
+          'PhysicalAndSpellInflictionEnhance',
+        ),
+        row(
+          'ultimateEnergyGainEfficiency',
+          'stats.ult_charge_eff',
+          'percent',
+          'UltimateSpGainScalar',
+        ),
+        row(
+          'skillCooldownReduction',
+          'stats.link_cd_reduction',
+          'percent',
+          'ComboSkillCooldownScalar',
+        ),
+      ],
     },
   ];
 });
 </script>
 
 <template>
-  <InputRegionBoundary label="OperatorPanelDialog" :active="visible" modal>
+  <InputRegionBoundary label="OperatorPanelDialog" active modal>
     <EaDialog
-      :model-value="visible"
+      model-value
       :title="t('statDetail.title', { name: operatorName })"
       width="420px"
       append-to-body
-      @update:model-value="$emit('update:visible', $event)"
+      @update:model-value="!$event && $emit('close')"
     >
       <div v-if="panel" class="ea-detail-breakdown">
-        <section>
-          <div class="section-label">{{ t('statDetail.attributes') }}</div>
+        <section v-for="section in sections" :key="section.heading">
+          <div class="section-label">{{ section.heading }}</div>
           <table class="stat-table">
             <tbody>
-              <template v-for="row in attributeRows" :key="row.key">
+              <template v-for="row in section.rows" :key="row.key">
                 <tr
                   class="expandable-row"
                   :class="{
-                    'is-disabled': !hasSources(row.key),
-                    'is-main': operator?.mainAttribute === row.key,
-                    'is-sub': operator?.secondaryAttribute === row.key,
+                    'is-disabled': !row.enabled,
+                    'is-main': row.isMain,
+                    'is-sub': row.isSecondary,
                   }"
-                  @click="toggle(row.key)"
+                  @click="
+                    row.enabled && (row.open ? expanded.delete(row.key) : expanded.add(row.key))
+                  "
                 >
-                  <td class="label-cell">
-                    <el-icon
-                      v-if="hasSources(row.key)"
-                      class="expand-icon"
-                      :class="{ 'is-open': expanded.has(row.key) }"
-                    >
-                      <ArrowRight />
-                    </el-icon>
+                  <td class="label-cell" :class="{ bold: row.bold }">
+                    <el-icon v-if="row.enabled" class="expand-icon" :class="{ 'is-open': row.open }"
+                      ><ArrowRight
+                    /></el-icon>
                     {{ row.label }}
-                    <span
-                      v-if="operator?.mainAttribute === row.key"
-                      class="attr-badge main-badge"
-                      >{{ t('statDetail.main') }}</span
-                    >
-                    <span
-                      v-if="operator?.secondaryAttribute === row.key"
-                      class="attr-badge sub-badge"
-                      >{{ t('statDetail.sub') }}</span
-                    >
+                    <span v-if="row.isMain" class="attr-badge main-badge">{{
+                      t('statDetail.main')
+                    }}</span>
+                    <span v-if="row.isSecondary" class="attr-badge sub-badge">{{
+                      t('statDetail.sub')
+                    }}</span>
                   </td>
-                  <td class="value-cell">{{ row.value }}</td>
+                  <td class="value-cell" :class="{ bold: row.bold }">{{ row.value }}</td>
                 </tr>
-                <tr
-                  v-for="(source, index) in expanded.has(row.key) ? sourcesFor(row.key) : []"
-                  :key="`${row.key}:${index}`"
-                  class="sub-row dim"
-                  :class="{
-                    'is-main': operator?.mainAttribute === row.key,
-                    'is-sub': operator?.secondaryAttribute === row.key,
-                  }"
-                >
-                  <td class="label-cell indent-1 source-label">
-                    {{ attributeSourceLabel(source) }}
-                  </td>
-                  <td class="value-cell">{{ sourceValue(source) }}</td>
-                </tr>
-                <tr
-                  v-for="(source, index) in expanded.has(row.key) ? buildSources(row.key) : []"
-                  :key="`build:${row.key}:${index}`"
-                  class="sub-row dim"
-                  :class="{
-                    'is-main': operator?.mainAttribute === row.key,
-                    'is-sub': operator?.secondaryAttribute === row.key,
-                  }"
-                >
-                  <td class="label-cell indent-1 source-label">{{ buildSourceLabel(source) }}</td>
-                  <td class="value-cell">{{ buildSourceValue(source) }}</td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
-        </section>
-
-        <section>
-          <div class="section-label">{{ t('statDetail.stats') }}</div>
-          <table class="stat-table">
-            <tbody>
-              <template v-for="row in statRows" :key="row.key">
-                <tr
-                  class="expandable-row"
-                  :class="{ 'is-disabled': !hasSources(row.key) }"
-                  @click="toggle(row.key)"
-                >
-                  <td class="label-cell" :class="{ bold: isPrimaryStat(row.key) }">
-                    <el-icon
-                      v-if="hasSources(row.key)"
-                      class="expand-icon"
-                      :class="{ 'is-open': expanded.has(row.key) }"
-                    >
-                      <ArrowRight />
-                    </el-icon>
-                    {{ row.label }}
-                  </td>
-                  <td class="value-cell" :class="{ bold: isPrimaryStat(row.key) }">
-                    {{ row.value }}
-                  </td>
-                </tr>
-                <template v-if="row.key === 'attack' && expanded.has(row.key) && attackBreakdown">
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ t('statDetail.basicTotal') }}</td>
-                    <td class="value-cell">{{ formatNumber(attackBreakdown.basicTotal) }}</td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-2">{{ t('statDetail.baseAtk') }}</td>
-                    <td class="value-cell">{{ formatNumber(attackBreakdown.baseAttackTotal) }}</td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ t('statDetail.operatorAtk') }}</td>
-                    <td class="value-cell">
-                      {{ formatNumber(attackBreakdown.operatorBaseAttack) }}
-                    </td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ t('statDetail.weaponAtk') }}</td>
-                    <td class="value-cell">{{ formatNumber(attackBreakdown.weaponBaseAttack) }}</td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-2">{{ t('statDetail.atkBonus') }}</td>
-                    <td class="value-cell">{{ signedNumber(attackBreakdown.attackBonus) }}</td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ t('statDetail.flatAtk') }}</td>
-                    <td class="value-cell">{{ signedNumber(attackBreakdown.flatAttack) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in attackFlatSources"
-                    :key="`attack-flat:${index}`"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-4 source-label">
-                      {{ statSourceLabel(source) }}
-                    </td>
-                    <td class="value-cell">{{ sourceValue(source) }}</td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-3">{{ t('statDetail.percentageAtk') }}</td>
-                    <td class="value-cell">{{ formatPercent(attackBreakdown.attackPercent) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in attackPercentSources"
-                    :key="`attack-percent:${index}`"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-4 source-label">
-                      {{ statSourceLabel(source) }}
-                    </td>
-                    <td class="value-cell">{{ sourceValue(source) }}</td>
-                  </tr>
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ t('statDetail.attributeBonus') }}</td>
-                    <td class="value-cell">{{ signedPercent(attackBreakdown.attributeBonus) }}</td>
-                  </tr>
-                  <tr
-                    v-for="attribute in attackBreakdown.attributeContributions"
-                    :key="attribute.key"
-                    class="sub-row dim"
-                    :class="{ 'is-main': attribute.isMain, 'is-sub': attribute.isSub }"
-                  >
-                    <td class="label-cell indent-2">
-                      {{ t('statDetail.fromSource', { name: statLabel(attribute.key) }) }}
-                    </td>
-                    <td class="value-cell">{{ signedPercent(attribute.contribution) }}</td>
-                  </tr>
-                </template>
-                <template v-if="row.key === 'health' && expanded.has(row.key) && healthBreakdown">
-                  <tr class="sub-row">
-                    <td class="label-cell indent-1">{{ t('statDetail.baseHp') }}</td>
-                    <td class="value-cell">{{ formatNumber(healthBreakdown.baseHealthTotal) }}</td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-2">{{ t('statDetail.operatorHp') }}</td>
-                    <td class="value-cell">
-                      {{ formatNumber(healthBreakdown.operatorBaseHealth) }}
-                    </td>
-                  </tr>
-                  <tr class="sub-row dim">
-                    <td class="label-cell indent-2">{{ t('statDetail.hpFromStrength') }}</td>
-                    <td class="value-cell">{{ formatNumber(healthBreakdown.strengthHealth) }}</td>
-                  </tr>
-                  <tr
-                    v-if="healthBreakdown.otherHealth !== 0 || healthOtherSources.length > 0"
-                    class="sub-row"
-                  >
-                    <td class="label-cell indent-1">{{ t('statDetail.otherHp') }}</td>
-                    <td class="value-cell">{{ signedNumber(healthBreakdown.otherHealth) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in healthOtherSources"
-                    :key="`health-other:${index}`"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-2 source-label">{{ statSourceLabel(source) }}</td>
-                    <td class="value-cell">{{ sourceValue(source) }}</td>
-                  </tr>
-                </template>
-                <tr
-                  v-for="(source, index) in expanded.has(row.key) &&
-                  (row.key !== 'attack' || attackBreakdown === null) &&
-                  (row.key !== 'health' || healthBreakdown === null)
-                    ? sourcesFor(row.key)
-                    : []"
-                  :key="`${row.key}:${index}`"
-                  class="sub-row dim"
-                >
-                  <td class="label-cell indent-1 source-label">{{ statSourceLabel(source) }}</td>
-                  <td class="value-cell">{{ sourceValue(source) }}</td>
-                </tr>
-                <tr
-                  v-for="(source, index) in expanded.has(row.key) ? buildSources(row.key) : []"
-                  :key="`build:${row.key}:${index}`"
-                  class="sub-row dim"
-                >
-                  <td class="label-cell indent-1 source-label">{{ buildSourceLabel(source) }}</td>
-                  <td class="value-cell">{{ buildSourceValue(source) }}</td>
-                </tr>
+                <StatDetailRows v-if="row.open" :rows="row.details" />
               </template>
             </tbody>
           </table>
@@ -536,18 +293,6 @@ const statRows = computed<readonly StatRow[]>(() => {
 <style scoped>
 .ea-detail-breakdown section + section {
   margin-top: 12px;
-}
-
-.source-label {
-  overflow-wrap: anywhere;
-}
-
-tr.is-main {
-  background: color-mix(in srgb, var(--ea-gold) 10%, transparent);
-}
-
-tr.is-sub {
-  background: var(--ea-fill-soft);
 }
 
 .attr-badge {

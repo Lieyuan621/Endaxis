@@ -1,12 +1,12 @@
+import { TestBuffTarget } from '../buffs/buffTestFixtures';
 import { expect, it } from 'vitest';
 import type { CompiledSkillProgram } from '../../compiler/combatProgram';
-import type { CombatOperatorProgram } from './combatRuntimeAssembly';
+import type { CombatRuntimeOperator } from './combatRuntimeEnvironment';
 import {
   bindOperatorSkillCooldowns,
   resolveCombatSkillCooldownConfiguration,
 } from './operatorSkillCooldowns';
 import { SkillCooldown } from '../skills/skillCooldown';
-import { CombatBuffContainer } from '../buffs/combatBuffs';
 import { CombatAttributeSet } from '../attributes/combatAttributes';
 
 function skill(overrides: Partial<CompiledSkillProgram> = {}): CompiledSkillProgram {
@@ -29,7 +29,7 @@ function skill(overrides: Partial<CompiledSkillProgram> = {}): CompiledSkillProg
 it('恢复沿用放置技能的冷却配置，独立推进已预约的计时', () => {
   const base = skill({ cooldownFrames: 60 });
   const program = skill();
-  const operator: CombatOperatorProgram = {
+  const operator: CombatRuntimeOperator = {
     operatorId: 'operator',
     skills: [],
     skillCooldownPrograms: [base],
@@ -55,17 +55,14 @@ it('恢复后的连携冷却在实际预占时读取当前分支 Buff 倍率和�
   let multiplier = 2;
   let addition = 3;
   const program = skill({ skillType: 'comboSkill', skillGroupKey: 'comboSkill' });
-  const operator: CombatOperatorProgram = {
+  const operator: CombatRuntimeOperator = {
     operatorId: 'operator',
     skills: [program],
-    buffRuntime: Object.assign(
-      new CombatBuffContainer('operator', new CombatAttributeSet<string>()),
-      {
-        getAttributeValue: (attribute: string) =>
-          attribute === 'ComboSkillCooldownScalar' ? multiplier : addition,
-        advanceFrame: () => {},
-      },
-    ),
+    buffRuntime: Object.assign(new TestBuffTarget('operator', new CombatAttributeSet<string>()), {
+      getAttributeValue: (attribute: string) =>
+        attribute === 'ComboSkillCooldownScalar' ? multiplier : addition,
+      advanceFrame: () => {},
+    }),
   };
   const saved = new Map([['skill', new SkillCooldown(100, 10).runtimeState]]);
   const cooldown = bindOperatorSkillCooldowns(operator, saved).get('skill')!.cooldown;
@@ -81,7 +78,7 @@ it('恢复后的连携冷却在实际预占时读取当前分支 Buff 倍率和�
 
 it('固定面板修正只改变基础周期，错误的数据形状在绑定前失败', () => {
   const program = skill();
-  const operator: CombatOperatorProgram = {
+  const operator: CombatRuntimeOperator = {
     operatorId: 'operator',
     skills: [program],
     panel: {

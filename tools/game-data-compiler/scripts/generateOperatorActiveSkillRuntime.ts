@@ -1,3 +1,4 @@
+import { isMain } from './cli.ts';
 import { OperatorPlanningSources } from './operatorPlanningSources.ts';
 import {
   configuredProjectileSchedule,
@@ -12,7 +13,6 @@ export { readGameplayTagPaths } from './readGameplayTagPaths.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { collectNativeActionNodes } from '../src/source/controlFlow.ts';
 import { collectBuffRuntimeClosure } from '../src/compiler/buffs/buffReferenceClosure.ts';
 import { inspectExternalBlackboardUsage } from '../src/compiler/references/externalBlackboardUsage.ts';
@@ -42,7 +42,8 @@ import { writeGeneratedDefinitionFiles } from '../src/compiler/publication/write
 import { compileStandardStumpBuffClosure } from '../src/compiler/buffs/standardStumpBuffClosure.ts';
 import { collectCombatInvisibleBuffClosureIds } from '../src/compiler/buffs/combatInvisibleBuffClosure.ts';
 import {
-  collectCompiledBuffCapturedTargetGroups,
+  collectCompiledBuffApplications,
+  mergeCapturedBuffTargetGroups,
   collectCompiledBuffIds,
   collectCompiledPhysicalInflictionBuffIds,
 } from '../src/compiler/references/compiledReferences.ts';
@@ -688,19 +689,20 @@ export function planOperatorActiveSkillRuntime(
     }
     throw error;
   }
-  const runtimeBuffIds = new Set(collectCompiledBuffIds(definition));
+  const applications = collectCompiledBuffApplications(definition);
+  const runtimeBuffIds = new Set(applications.map(item => item.buffId));
   for (const id of args.supplementalBuffIds)
     if (!runtimeBuffIds.has(id))
       throw new Error(`supplemental Buff '${id}' is not applied by the compiled runtime`);
   // 此阶段补齐物理异常隐式依赖；普通 Buff 在干员阶段按真实目标上下文编译。
+  const switchToBuffIds = collectCompiledBuffIds(definition.switchToBuffCast);
   const buffClosureRoots = [
     ...new Set([
       ...collectCompiledPhysicalInflictionBuffIds(definition),
-      ...collectCompiledBuffIds(definition.switchToBuffCast),
+      ...switchToBuffIds,
       ...args.supplementalBuffIds,
     ]),
   ].sort();
-  const switchToBuffIds = collectCompiledBuffIds(definition.switchToBuffCast);
   const buffData = loadBuffClosureSources(
     buffClosureRoots,
     args.buffDataRoot,
@@ -723,7 +725,7 @@ export function planOperatorActiveSkillRuntime(
     // 当前主动技能命中施加。不能只种 owner 而让后继 Buff 的 Source 链退化成 unknown。
     new Map(buffClosureRoots.map(id => [id, 'caster'] as const)),
     new Set(),
-    collectCompiledBuffCapturedTargetGroups(definition),
+    mergeCapturedBuffTargetGroups(applications),
     undefined,
     undefined,
     predefinedTagQueries,
@@ -884,7 +886,7 @@ function requireExactOwnedDirectory(directory: string, parent: string, slug: str
     throw new Error(`directory must be exactly ${path.join(parent, slug)}`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const values = new Map<string, string>();
   let check = false;
   const allowed = new Set([

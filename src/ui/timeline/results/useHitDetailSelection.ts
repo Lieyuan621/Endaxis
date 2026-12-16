@@ -4,7 +4,6 @@ import type { HitWeaknessBreak } from '../../../core/project/schema';
 import type { EnemyWeaknessBreakOption } from '../../../../packages/game-data-contract/src/enemies';
 
 export interface HitSelectionProps {
-  visible: boolean;
   criticalOverrides?: Readonly<Record<string, boolean>>;
   weaknessBreaks?: Readonly<Record<string, HitWeaknessBreak>>;
   weaknessBreakOptions?: (targetId: string) => readonly EnemyWeaknessBreakOption[];
@@ -90,17 +89,14 @@ export function useHitDetailSelection(props: HitSelectionProps, emit: HitDetailE
   }
   // 回执序号只在当前结果内有效；换一组结果后不能继承上一组的展开状态。
   watch(
-    [damageEntries, () => props.initialSequence, () => props.visible],
-    ([entries, initial, visible], [previous, oldInitial, wasVisible]) => {
+    [damageEntries, () => props.initialSequence],
+    ([entries, initial], [previous, oldInitial]) => {
       const initialHit = entries.find(entry => entry.sequence === initial);
       const oldAnchor = previous?.find(entry => entry.sequence === oldInitial)?.data?.hitIdentity;
       const sameAnchor =
         initial === oldInitial ||
         (typeof oldAnchor === 'string' && initialHit?.data?.hitIdentity === oldAnchor);
-      const previousKey =
-        visible && wasVisible && sameAnchor
-          ? previous?.[damageIndex.value]?.data?.hitIdentity
-          : undefined;
+      const previousKey = sameAnchor ? previous?.[damageIndex.value]?.data?.hitIdentity : undefined;
       const index =
         typeof previousKey === 'string'
           ? entries.findIndex(entry => entry.data?.hitIdentity === previousKey)

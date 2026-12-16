@@ -5,17 +5,16 @@
  * 它不复制数据、不创建对象、不执行初始化，也不是可单独使用的整场恢复入口。完整装配会在本检查
  * 通过后，按共享层、环境、实体和跨容器关系的顺序绑定同一份候选数据。
  */
-import type { CombatOperatorProgram } from '../combatRuntimeAssembly';
+import { indexOperatorSkills, type CombatOperatorProgram } from '../combatRuntimeProgram';
 import type { CombatOperatorState, CombatStateGraph } from '../../state/combatState';
 import type { SkillRuntimeState } from '../../state/abilityState';
 import type { CompiledSkillProgram } from '../../../compiler/combatProgram';
-import type { CombatSkillProgramBinding } from '../../skills/combatSkillPrograms';
-import { CombatSkillPrograms, combatSkillProgramKey } from '../../skills/combatSkillPrograms';
+import { type CombatSkillPrograms, skillStateKey } from '../../skills/combatSkillPrograms';
+import { requiresEquipmentRuntime } from '../../abilities/equipmentEventRuntime';
 import { validateCombatBuffRestore } from './combatRuntimeBuffRestorePreflight';
 
 export interface PreparedCombatSkillRestoreBinding {
   readonly program: CompiledSkillProgram;
-  readonly fixed: CombatSkillProgramBinding;
   readonly state: SkillRuntimeState;
 }
 
@@ -39,70 +38,11 @@ function requireExactKeys(
   }
 }
 
-function skillStateKey(skillId: string, castId?: string): string {
-  return `${skillId}\u0000${castId ?? ''}`;
-}
-
 function validateOperatorState(program: CombatOperatorProgram, state: CombatOperatorState): void {
   if (state.buffs !== null && state.buffs.entityBlackboard !== state.blackboard) {
     throw new Error(`restored operator '${program.operatorId}' Buffs use another blackboard`);
   }
 
-  const definitions = [...program.skills, ...(program.definitionSkillPrograms ?? [])];
-  const availableSkills = new Set<string>();
-  const requiredSkills = new Set<string>();
-  for (const skill of definitions) {
-    const key = skillStateKey(skill.skillId);
-    availableSkills.add(key);
-    requiredSkills.add(key);
-  }
-  for (const binding of program.skillCasts ?? []) {
-    const key = skillStateKey(binding.program.skillId, binding.castId);
-    availableSkills.add(key);
-  }
-  for (const [key, skill] of state.skills) {
-    const expectedCastId = key.slice(key.indexOf('\u0000') + 1) || null;
-    if (skill.castId !== expectedCastId) {
-      throw new Error(
-        `restored operator '${program.operatorId}' skill '${key}' has another cast identity`,
-      );
-    }
-    if (!availableSkills.has(key)) {
-      throw new Error(`restored operator '${program.operatorId}' has unknown skill '${key}'`);
-    }
-    const separator = key.indexOf('\u0000');
-    const skillId = separator < 0 ? key : key.slice(0, separator);
-    const cooldown = state.cooldowns.get(skillId);
-    if (cooldown === undefined) {
-      throw new Error(
-        `restored skill '${program.operatorId}:${key}' has no shared cooldown ledger`,
-      );
-    }
-    if (skill.cooldown !== cooldown) {
-      throw new Error(`restored skill '${program.operatorId}:${key}' uses another cooldown ledger`);
-    }
-    if (skill.blackboard.entity !== state.blackboard) {
-      throw new Error(
-        `restored skill '${program.operatorId}:${key}' uses another entity blackboard`,
-      );
-    }
-  }
-  for (const key of requiredSkills) {
-    if (!state.skills.has(key)) {
-      throw new Error(`restored operator '${program.operatorId}' is missing skill '${key}'`);
-    }
-  }
-
-  const expectedCooldowns = new Set([
-    ...(program.skillCooldownPrograms ?? []).map(skill => skill.skillId),
-    ...program.skills.map(skill => skill.skillId),
-    ...(program.skillCasts ?? []).map(binding => binding.program.skillId),
-  ]);
-  requireExactKeys(
-    state.cooldowns,
-    expectedCooldowns,
-    `operator '${program.operatorId}' cooldowns`,
-  );
   requireExactKeys(
     state.passives,
     new Set((program.passivePrograms ?? []).map(passive => passive.key)),
@@ -133,12 +73,7 @@ function validateOperatorState(program: CombatOperatorProgram, state: CombatOper
     }
   }
 
-  const hasEquipmentRuntime = (program.equipmentContributions ?? []).some(
-    contribution =>
-      contribution.eventHandlers.length > 0 ||
-      contribution.initializationSequence !== undefined ||
-      contribution.enableSequence !== undefined,
-  );
+  const hasEquipmentRuntime = (program.equipmentContributions ?? []).some(requiresEquipmentRuntime);
   if ((state.equipment !== null) !== hasEquipmentRuntime) {
     throw new Error(`restored operator '${program.operatorId}' equipment topology does not match`);
   }
@@ -146,12 +81,7 @@ function validateOperatorState(program: CombatOperatorProgram, state: CombatOper
     const expectedContributions = new Set(
       (program.equipmentContributions ?? [])
         .map((contribution, index) => ({ contribution, index }))
-        .filter(
-          ({ contribution }) =>
-            contribution.eventHandlers.length > 0 ||
-            contribution.initializationSequence !== undefined ||
-            contribution.enableSequence !== undefined,
-        )
+        .filter(({ contribution }) => requiresEquipmentRuntime(contribution))
         .map(({ index }) => index),
     );
     for (const index of state.equipment.contributions.keys()) {
@@ -179,6 +109,11 @@ function validateOperatorState(program: CombatOperatorProgram, state: CombatOper
     if (saved.equipmentContributionIndex !== initialization.equipmentContributionIndex) {
       throw new Error(
         `restored initialization '${program.operatorId}:${initialization.key}' has another equipment contribution`,
+      );
+    }
+    if ((saved.enableSequence === null) !== (initialization.enableSequence === undefined)) {
+      throw new Error(
+        `restored initialization '${program.operatorId}:${initialization.key}' has a different enable sequence`,
       );
     }
     if (initialization.equipmentContributionIndex === undefined) {
@@ -238,46 +173,60 @@ function validateAbilityEntityBuffTopology(graph: CombatStateGraph): void {
   }
 }
 
-function prepareSkillBindings(
-  programs: readonly CombatOperatorProgram[],
-  states: ReadonlyMap<string, CombatOperatorState>,
+/**
+ * 按切面中的顺序接回已实例化的施放。尚未发生的施放只留在程序中。
+ * 逐帧输入可以增加施放，但它必须属于原有技能并且已登记在当前分支。
+ */
+function prepareOperatorSkills(
+  operator: CombatOperatorProgram,
+  state: CombatOperatorState,
   fixedPrograms: CombatSkillPrograms,
-): ReadonlyMap<string, readonly PreparedCombatSkillRestoreBinding[]> {
-  const result = new Map<string, readonly PreparedCombatSkillRestoreBinding[]>();
-  for (const operator of programs) {
-    const programsByKey = new Map<string, CompiledSkillProgram>();
-    for (const program of [...operator.skills, ...(operator.definitionSkillPrograms ?? [])]) {
-      const key = combatSkillProgramKey(program);
-      const previous = programsByKey.get(key);
-      if (previous !== undefined && previous !== program) {
-        throw new Error(`combat operator '${operator.operatorId}' has duplicate skill '${key}'`);
-      }
-      programsByKey.set(key, program);
-    }
-    for (const { castId, program } of operator.skillCasts ?? []) {
-      const key = combatSkillProgramKey(program, castId);
-      const previous = programsByKey.get(key);
-      if (previous !== undefined && previous !== program) {
-        throw new Error(`combat operator '${operator.operatorId}' has duplicate skill '${key}'`);
-      }
-      programsByKey.set(key, program);
-    }
-    const bindings: PreparedCombatSkillRestoreBinding[] = [];
-    for (const [stateKey, state] of states.get(operator.operatorId)!.skills) {
-      const fullKey = `${operator.operatorId}\u0000${stateKey}`;
-      const program = programsByKey.get(fullKey);
-      if (program === undefined) {
-        throw new Error(`restored skill '${operator.operatorId}:${stateKey}' has no program`);
-      }
-      const fixed = fixedPrograms.resolve(fullKey);
-      if (fixed.program !== program) {
-        throw new Error(`restored skill '${operator.operatorId}:${stateKey}' uses another program`);
-      }
-      bindings.push({ program, fixed, state });
-    }
-    result.set(operator.operatorId, bindings);
+) {
+  const { operatorId } = operator;
+  const configured = indexOperatorSkills(operator);
+  const cooldowns = new Set(
+    (operator.skillCooldownPrograms ?? operator.definitionSkillPrograms ?? []).map(
+      skill => skill.skillId,
+    ),
+  );
+  for (const [key, { program, castId }] of configured) {
+    cooldowns.add(program.skillId);
+    if (castId === undefined && !state.skills.has(key))
+      throw new Error(`restored operator '${operatorId}' is missing skill '${key}'`);
   }
-  return result;
+  requireExactKeys(state.cooldowns, cooldowns, `operator '${operatorId}' cooldowns`);
+  const bindings: PreparedCombatSkillRestoreBinding[] = [];
+  const additional: NonNullable<CombatOperatorProgram['skillCasts']>[number][] = [];
+  for (const [key, skill] of state.skills) {
+    const fullKey = `${operatorId}\u0000${key}`;
+    const { program, castId } = fixedPrograms.resolve(fullKey);
+    if (skill.castId !== (castId ?? null))
+      throw new Error(`restored operator '${operatorId}' skill '${key}' has another cast identity`);
+    const entry = configured.get(key);
+    if (!entry) {
+      if (
+        castId === undefined ||
+        program.operatorId !== operatorId ||
+        !configured.has(skillStateKey(program.skillId))
+      )
+        throw new Error(`restored dynamic skill '${fullKey}' uses another definition`);
+      additional.push({ castId, program });
+    } else if (entry.program !== program) {
+      throw new Error(`restored skill '${operatorId}:${key}' uses another program`);
+    }
+    if (skill.cooldown !== state.cooldowns.get(program.skillId))
+      throw new Error(`restored skill '${operatorId}:${key}' uses another cooldown ledger`);
+    if (skill.blackboard.entity !== state.blackboard)
+      throw new Error(`restored skill '${operatorId}:${key}' uses another entity blackboard`);
+    bindings.push({ program, state: skill });
+  }
+  return {
+    bindings,
+    program:
+      additional.length === 0
+        ? operator
+        : { ...operator, skillCasts: [...(operator.skillCasts ?? []), ...additional] },
+  };
 }
 
 /**
@@ -288,40 +237,14 @@ export function prepareCombatRuntimeRestore(
   programs: readonly CombatOperatorProgram[],
   fixedSkillPrograms: CombatSkillPrograms,
 ): CombatRuntimeRestorePreparation {
-  // 输入后新增的施放不必出现在原始排程，但必须绑定同一份固定定义。
-  programs = programs.map(operator => {
-    const configured = [...operator.skills, ...(operator.definitionSkillPrograms ?? [])];
-    const byKey = new Map(configured.map(program => [combatSkillProgramKey(program), program]));
-    for (const { castId, program } of operator.skillCasts ?? []) {
-      byKey.set(combatSkillProgramKey(program, castId), program);
-    }
-    const additional: NonNullable<CombatOperatorProgram['skillCasts']>[number][] = [];
-    for (const key of graph.operators.get(operator.operatorId)?.skills.keys() ?? []) {
-      const fullKey = `${operator.operatorId}\u0000${key}`;
-      if (byKey.has(fullKey)) continue;
-      const binding = fixedSkillPrograms.resolve(fullKey);
-      if (
-        binding.castId === undefined ||
-        binding.program.operatorId !== operator.operatorId ||
-        !configured.some(program => program.skillId === binding.program.skillId)
-      ) {
-        throw new Error(`restored dynamic skill '${fullKey}' uses another definition`);
-      }
-      additional.push({ castId: binding.castId, program: binding.program });
-    }
-    return additional.length === 0
-      ? operator
-      : { ...operator, skillCasts: [...(operator.skillCasts ?? []), ...additional] };
-  });
-  const programIds = new Set<string>();
   const programsById = new Map<string, CombatOperatorProgram>();
   for (const program of programs) {
-    if (programIds.has(program.operatorId)) {
+    if (programsById.has(program.operatorId)) {
       throw new Error(`duplicate combat operator '${program.operatorId}'`);
     }
-    programIds.add(program.operatorId);
     programsById.set(program.operatorId, program);
   }
+  const programIds = new Set(programsById.keys());
   requireExactKeys(graph.operators, programIds, 'operator directory');
   requireExactKeys(graph.inputs.control, programIds, 'control operator directory');
 
@@ -339,12 +262,16 @@ export function prepareCombatRuntimeRestore(
       throw new Error(`restored resource operator '${member.operatorId}' uses another ledger`);
     }
   }
-  for (const program of programs) {
-    validateOperatorState(program, graph.operators.get(program.operatorId)!);
+  const skills = new Map<string, readonly PreparedCombatSkillRestoreBinding[]>();
+  for (const operator of programs) {
+    const state = graph.operators.get(operator.operatorId)!;
+    const { bindings, program } = prepareOperatorSkills(operator, state, fixedSkillPrograms);
+    validateOperatorState(program, state);
+    skills.set(operator.operatorId, bindings);
+    programsById.set(operator.operatorId, program);
   }
   validateAbilityEntityBuffTopology(graph);
   validateCombatBuffRestore(graph);
-  const skills = prepareSkillBindings(programs, graph.operators, fixedSkillPrograms);
   return Object.freeze({
     graph,
     programs: programsById,

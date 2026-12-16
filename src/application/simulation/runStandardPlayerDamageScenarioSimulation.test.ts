@@ -43,7 +43,7 @@ import perlicaGeneratedOperator, {
 import { rossi as rossiGeneratedOperator } from '../../data/operators/rossi.generated';
 import { tangtang as tangtangGeneratedOperator } from '../../data/operators/tangtang.generated';
 import { skillFixture, type SkillFixtureProperties } from '../../test/skillFixture';
-import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../editor/skillGroupPlacement';
 import { findBuffDamageSegment } from '../../ui/timeline/results/enemyBuffDamageHits';
 import { projectPhysicalStatusDisplay } from '../../ui/timeline/results/physicalStatusDisplay';
 import {

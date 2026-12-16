@@ -1,5 +1,7 @@
 import {
-  type CombatConditionKind,
+  type ActionEntitySelection,
+  type ActionTargetQuery,
+  type CombatConditionExpression,
   BUFF_FINISH_REASONS,
   SKILL_INTERRUPT_REASONS,
   ABILITY_ENTITY_FINISH_REASONS,
@@ -7,7 +9,6 @@ import {
 import { GAMEPLAY_TAG_MATCH_TYPES } from '../../../../packages/game-data-contract/src/gameplayTags';
 import {
   BUFF_SINGLE_TARGETS,
-  COMBAT_CONDITION_KINDS,
   COMPARISON_OPERATORS,
   OPERATOR_ROLES,
   SP_GAIN_KINDS,
@@ -20,513 +21,398 @@ import {
   COMBAT_OBJECT_TYPES,
 } from '../../../../packages/game-data-contract/src/primitives';
 import {
-  DefinitionFields,
-  requireInteger,
-  type SkillDefinitionValidationIssue,
+  COMBAT_TARGETS_SET,
   DAMAGE_ELEMENTS_SET,
   DAMAGE_TYPES_SET,
   INFLICTION_ELEMENTS_SET,
-  COMBAT_TARGETS_SET,
+  NORMAL_SKILL_SUB_TYPES_SET,
   OPERATOR_ATTRIBUTES_SET,
   PHYSICAL_INFLICTION_TYPES_SET,
   SKILL_TYPES_SET,
-  NORMAL_SKILL_SUB_TYPES_SET,
   TAG_QUERY_TYPES_SET,
-  push,
-  asRecord,
-  requireString,
-  requireBoolean,
-  requireFiniteNumber,
-  requireEnum,
-  validateActionValueOperand,
   validateActionStringOperand,
-  validateLevelValuesOrActionValueOperand,
-  validateNonEmptyStringArray,
+  validateActionValueOperand,
   validateDamageTags,
   validateGameplayTags,
+  validateLevelValuesOrActionValueOperand,
+  validateNonEmptyStringArray,
+  validateStringArray,
 } from './definitionValues';
+import {
+  RecordFields,
+  type VariantFields,
+  fieldsByKind,
+  asRecord,
+  push,
+  booleanValue,
+  stringValue,
+  integerValue,
+  finiteNumber,
+  arrayOf,
+  oneOf,
+  optional,
+  type FieldValidator,
+  type ValidationIssue,
+} from '../../validationFields';
 
-const CONDITION_KINDS = new Set<string>(COMBAT_CONDITION_KINDS);
-function isConditionKind(kind: string): kind is CombatConditionKind {
-  return CONDITION_KINDS.has(kind);
+import { validateActionGraphReference } from './actionGraphEntries';
+
+/** 读层数与剩余时间允许使用当前 Buff，按 ID 或标签查找的动作不允许。 */
+export function validateBuffLookup(
+  value: unknown,
+  path: string,
+  out: ValidationIssue[],
+  usage: 'lookup' | 'read' | 'filter' = 'lookup',
+): string | null {
+  const query = asRecord(value, path, out);
+  if (!query) return null;
+  const fields = new RecordFields(query, path, out);
+  const kind = fields.oneOf(
+    'kind',
+    usage === 'read' ? ['id', 'tag', 'environment'] : ['id', 'tag'],
+  );
+  if (kind === 'id')
+    fields.check('buffIds', usage === 'filter' ? validateStringArray : validateNonEmptyStringArray);
+  if (kind === 'tag') {
+    fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+    fields.check('buffTags', validateGameplayTags);
+  }
+  return kind;
 }
 
-const ENEMY_RANKS_SET = new Set<string>(ENEMY_RANKS);
+type TargetRule = ((fields: RecordFields, query: Record<string, unknown>) => void) | null;
 
-const BUFF_CONDITION_TARGETS_SET = new Set<string>([...BUFF_SINGLE_TARGETS, 'actionInputTarget']);
+function targetValidator(rules: Readonly<Record<string, TargetRule>>): FieldValidator {
+  const kinds = new Set(Object.keys(rules));
+  return (value, path, out) => {
+    const query = asRecord(value, path, out);
+    if (!query) return;
+    const fields = new RecordFields(query, path, out);
+    const kind = fields.oneOf('kind', kinds);
+    if (kind !== null) rules[kind]?.(fields, query);
+  };
+}
 
-const COMPARISON_OPERATORS_SET = new Set<string>(COMPARISON_OPERATORS);
+// 单体引用只能取上下文中的一个实体，不能嵌套一个会产生任意数量目标的查询。
+const selections: Record<ActionEntitySelection['kind'], TargetRule> = {
+  owner: null,
+  source: null,
+  inputTarget: null,
+  mainCharacter: null,
+  context: fields => {
+    fields.string('key');
+  },
+};
+export const validateEntitySelection = targetValidator(selections);
+export const validateHealerSelection = targetValidator({ ...selections, currentTarget: null });
+function owner(fields: RecordFields) {
+  fields.check('owner', validateEntitySelection);
+}
+function tags(fields: RecordFields) {
+  fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+  fields.check('tags', validateGameplayTags);
+}
 
-const HEALTH_VALUE_TYPES_SET = new Set<string>(['current', 'ratio']);
+const targetRules: Record<ActionTargetQuery['kind'], TargetRule> = {
+  ...selections,
+  battleMainTarget: null,
+  godEntity: null,
+  typhoeaArcherySelected: null,
+  unfinishedProjectiles: null,
+  enemyByTags(fields, query) {
+    fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
+    fields.check('tags', (v, p, out) => validateGameplayTags(v, p, out, true));
+    fields.optionalBooleans('reverse');
+    if (query.scope !== undefined) fields.oneOf('scope', ['global']);
+  },
+  smartTargetByTag(fields) {
+    owner(fields);
+    tags(fields);
+  },
+  smartTargetByBuff(fields) {
+    owner(fields);
+    // 空 ID 列表合法，仍可走技能自身的选敌规则。
+    fields.check('buffIds', validateStringArray);
+  },
+  fixed(fields) {
+    fields.oneOf('target', ['enemy', 'caster']);
+  },
+  characterTeam(fields) {
+    fields.boolean('excludeOwner');
+    fields.optional('owner', validateEntitySelection);
+  },
+  exclude(fields) {
+    fields.check('targets', validateTargetQuery);
+    fields.check('excludeTargets', validateTargetQuery);
+  },
+  intersection(fields) {
+    fields.check('targets', validateTargetQuery);
+    fields.check('parentTargets', validateTargetQuery);
+  },
+  limit(fields, query) {
+    fields.check('targets', validateTargetQuery);
+    const count = query.count;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
+      fields.reject('count', 'expected a non-negative safe integer');
+  },
+  buffFilter(fields) {
+    fields.check('targets', validateTargetQuery);
+    fields.boolean('requireBuff');
+    fields.check('query', (value, path, out) => validateBuffLookup(value, path, out, 'filter'));
+  },
+  tagFilter(fields) {
+    fields.check('targets', validateTargetQuery);
+    tags(fields);
+  },
+  distanceFilter(fields) {
+    fields.check('targets', validateTargetQuery);
+    fields.check('center', validateTargetQuery);
+    fields.oneOf('operator', COMPARISON_OPERATORS);
+    fields.check('threshold', validateActionValueOperand);
+    fields.boolean('clampToXZ');
+  },
+  mainTarget: owner,
+  abilitySystemSource: owner,
+  abilityEntityTarget: owner,
+  ownerSoul: owner,
+  partBuffSource(fields) {
+    fields.check('targets', validateTargetQuery);
+  },
+  factionHitBox(fields) {
+    owner(fields);
+    fields.optional('targetFactions', arrayOf(oneOf(COMBAT_FACTIONS)));
+    fields.oneOf('factionTarget', ['ally', 'anti']);
+    fields.boolean('checkAlive');
+    fields.boolean('containsUnmarkable');
+    fields.boolean('replacePartsWithMainBodies');
+  },
+  fixedPoint(fields) {
+    owner(fields);
+    fields.check('center', validateEntitySelection);
+    fields.check('directionTarget', validateEntitySelection);
+  },
+  ownerSpawned(fields) {
+    owner(fields);
+    fields.oneOf('objectType', ['abilityEntity', 'all']);
+    fields.boolean('sameSourceSkillCast');
+  },
+};
 
-const TAG_QUERY_TYPES_WITH_EXACT_SET = new Set<string>(GAMEPLAY_TAG_MATCH_TYPES);
+export const validateTargetQuery = targetValidator(targetRules);
 
-/**
- * 校验布尔节点的操作及输入字段；节点引用的归属和连线类型由所属图校验。
- */
+const comparison = oneOf(COMPARISON_OPERATORS);
+const compareValue = { operator: comparison, value: validateActionValueOperand };
+const optionalOutput = { outputKey: optional(stringValue) };
+const compareLayer = { ...compareValue, ...optionalOutput };
+const tagQuery = { tagQueryType: oneOf(TAG_QUERY_TYPES_SET), tags: validateGameplayTags };
+const compareBuffTags = {
+  target: validateTargetQuery,
+  compareZeroWhenTargetMissing: booleanValue,
+  tagQueryType: oneOf(TAG_QUERY_TYPES_SET),
+  buffTags: validateGameplayTags,
+  ...compareValue,
+};
+const skillTypes = arrayOf(oneOf(SKILL_TYPES_SET), 'nonEmpty');
+const normalSkillSubType = optional(oneOf(NORMAL_SKILL_SUB_TYPES_SET));
+const conditionList = arrayOf(validateCombatCondition, 'nonEmpty');
+const attribute = oneOf(OPERATOR_ATTRIBUTES_SET);
+const deckOperand: FieldValidator = (value, path, out) => {
+  if (typeof value === 'string') attribute(value, path, out);
+  else validateActionValueOperand(value, path, out);
+};
+const conditionBoolean: FieldValidator = (value, path, out) => {
+  if (typeof value !== 'boolean') push(out, path, 'expected boolean');
+};
+
+/** 条件节点与常量共用一份字段表，操作数和输出字段均按契约校验。 */
+const CONDITION_FIELDS = {
+  conditionNode: { nodeId: stringValue },
+  constant: { value: conditionBoolean },
+  checkActionResult: {
+    action(value, path, out) {
+      validateActionGraphReference(value, path, out, 'expected an action graph reference');
+    },
+  },
+  skillHasHit: {},
+  combatActive: {},
+  eventDamageSkillCastRecorded: {},
+  eventSkillCastMatchesBuffSource: {},
+  checkMainCharacter: { target: validateTargetQuery },
+  comboSkillPending: { target: validateTargetQuery },
+  ownerSpawnedAbilityEntityPresent: { sameSourceSkillCast: optional(booleanValue) },
+  characterTypeIn: {
+    target: oneOf(['caster', 'buffOwner']),
+    characterTypes: arrayOf(oneOf(DAMAGE_ELEMENTS_SET), 'nonEmpty'),
+    // 此条件只返回布尔值。输入附带 outputKey 时仍检查键名，不据此写入黑板。
+    ...optionalOutput,
+  },
+  operatorRoleIn: {
+    target: validateTargetQuery,
+    roles: arrayOf(oneOf(OPERATOR_ROLES), 'nonEmpty'),
+  },
+  operatorWeaponTypeIn: {
+    target: validateTargetQuery,
+    weaponTypes: arrayOf(oneOf(OPERATOR_WEAPON_TYPES)),
+  },
+  targetContains: { parent: validateTargetQuery, child: validateTargetQuery },
+  targetsEqual: { first: validateTargetQuery, second: validateTargetQuery },
+  enemyRankIn: { target: validateTargetQuery, ranks: arrayOf(oneOf(ENEMY_RANKS)) },
+  enemySuperArmorCompare: { target: validateTargetQuery, ...compareValue },
+  targetDistance: {
+    distance: finiteNumber,
+    lessThan: booleanValue,
+    includeTargetRadius: booleanValue,
+    containsHittableObject: booleanValue,
+    source: validateTargetQuery,
+    target: validateTargetQuery,
+  },
+  targetStaggered: { target: oneOf(COMBAT_TARGETS_SET) },
+  targetObjectTypeMatch: {
+    target: validateTargetQuery,
+    objectTypes(value, path, out) {
+      if (
+        value !== 'all' &&
+        (!Array.isArray(value) || !value.every(v => COMBAT_OBJECT_TYPES.some(t => t === v)))
+      )
+        push(out, path, 'expected readable object types or all');
+    },
+  },
+  healthCompare: {
+    target: validateTargetQuery,
+    valueType: oneOf(['current', 'ratio']),
+    ...compareValue,
+  },
+  poiseCompare: {
+    target: validateTargetQuery,
+    returnValueIfMissing: booleanValue,
+    ...compareValue,
+  },
+  probability: { probability: validateActionValueOperand },
+  stringEquals: { left: validateActionStringOperand, right: validateActionStringOperand },
+  globalBuffCountCompare: { globalBuffId: stringValue, ...compareValue },
+  actionValueCompare: {
+    left: validateActionValueOperand,
+    operator: comparison,
+    right: validateActionValueOperand,
+  },
+  buffBlackboardValueCompare: {
+    target: oneOf(BUFF_SINGLE_TARGETS),
+    query: validateBuffLookup,
+    desiredKey: stringValue,
+    outputKey: stringValue,
+    ...compareValue,
+  },
+  entityCountCompare: {
+    target: validateTargetQuery,
+    containsHittableTarget: booleanValue,
+    excludeDeadEntity: booleanValue,
+    operator: comparison,
+    value(value, path, out) {
+      if (!Number.isInteger(value)) push(out, path, 'expected integer');
+    },
+    ...optionalOutput,
+  },
+  abilityEntityRemainingDurationCompare: {
+    ...compareValue,
+    target: validateTargetQuery,
+    ...optionalOutput,
+  },
+  buffStackCompare: { ...compareBuffTags, sameSourceSkillCast: optional(booleanValue) },
+  buffTagIdCountCompare: compareBuffTags,
+  currentBuffStackCompare: compareValue,
+  entityTagMatch: {
+    checkPartTags: optional(booleanValue),
+    target: validateTargetQuery,
+    ...tagQuery,
+  },
+  buffIdStackCompare: {
+    target: validateTargetQuery,
+    compareZeroWhenTargetMissing: booleanValue,
+    buffIds: validateNonEmptyStringArray,
+    operator: comparison,
+    value: validateLevelValuesOrActionValueOperand,
+    sameSourceSkillCast: optional(booleanValue),
+  },
+  timedMarkerPresent: {
+    returnTrueIfNotExists: booleanValue,
+    target: validateTargetQuery,
+    markerId: validateActionStringOperand,
+  },
+  globalCooldownPresent: {
+    target: validateTargetQuery,
+    returnTrueIfNotExists: booleanValue,
+    markerId: stringValue,
+  },
+  eventProjectilePerfectDodgeCooldownEquals: { value: conditionBoolean },
+  eventProjectileIgnoreImmuneLevelCompare: { operator: comparison, value: integerValue },
+  eventCustomAbilityNameMatch: { eventName: stringValue, ...optionalOutput },
+  eventSpGainMatch: {
+    sources: optional(arrayOf(oneOf(SP_GAIN_SOURCES))),
+    gainKinds: optional(arrayOf(oneOf(SP_GAIN_KINDS))),
+  },
+  eventDamageTagsMatch: {
+    match: oneOf(GAMEPLAY_TAG_MATCH_TYPES),
+    tags: validateDamageTags,
+  },
+  eventSkillTagsMatch: tagQuery,
+  eventTransferredPartTagsMatch: { ...tagQuery, saveToContextKey: optional(stringValue) },
+  eventDamageGameplayTagsMatch: {
+    match: oneOf(GAMEPLAY_TAG_MATCH_TYPES),
+    tags: validateGameplayTags,
+  },
+  skillDamageTypeIn: { damageTypes: arrayOf(oneOf(DAMAGE_ELEMENTS_SET), 'nonEmpty') },
+  eventDamageTypeIn: { damageTypes: arrayOf(oneOf(DAMAGE_TYPES_SET), 'nonEmpty') },
+  // 原生 mask=0 合法且恒不匹配，不能把它扩大为全部元素。
+  eventInflictionElementIn: {
+    elements: arrayOf(oneOf(INFLICTION_ELEMENTS_SET)),
+    ...optionalOutput,
+  },
+  eventPhysicalInflictionTypeIn: {
+    types: arrayOf(oneOf(PHYSICAL_INFLICTION_TYPES_SET), 'nonEmpty'),
+    ...optionalOutput,
+  },
+  currentSkillTypeIn: { normalSkillSubType, target: validateTargetQuery, skillTypes },
+  eventSkillTypeIn: { normalSkillSubType, skillTypes },
+  originSkillTypeIn: { skillTypes },
+  skillInterruptReasonIn: { reasons: arrayOf(oneOf(SKILL_INTERRUPT_REASONS)) },
+  eventSkillIdIn: { skillIds: validateNonEmptyStringArray },
+  eventBuffIdMatch: {
+    buffIds: validateNonEmptyStringArray,
+    buffIdOutputKey: optional(stringValue),
+  },
+  eventBuffEndedEarly: {},
+  eventBuffFinishReasonIn: { reasons: arrayOf(oneOf(BUFF_FINISH_REASONS)) },
+  eventAbilityEntityFinishReasonIn: { reasons: arrayOf(oneOf(ABILITY_ENTITY_FINISH_REASONS)) },
+  eventBuffTagsMatch: {
+    match: oneOf(TAG_QUERY_TYPES_SET),
+    buffTags: validateGameplayTags,
+    buffIdOutputKey: optional(stringValue),
+  },
+  eventConsumedBuffLayerCompare: compareLayer,
+  eventBuffEnhanceLayerCompare: compareLayer,
+  eventHealTagsMatch: { match: oneOf(TAG_QUERY_TYPES_SET), tags: validateGameplayTags },
+  eventOverheal: {
+    overHealKey: optional(stringValue),
+    finalHealKey: optional(stringValue),
+    realHealKey: optional(stringValue),
+  },
+  not: { condition: validateCombatCondition },
+  all: { conditions: conditionList },
+  any: { conditions: conditionList },
+  deckAttributeCompare: {
+    target: validateTargetQuery,
+    left: deckOperand,
+    operator: comparison,
+    right: deckOperand,
+  },
+} satisfies VariantFields<CombatConditionExpression>;
+const validateConditionFields = fieldsByKind(CONDITION_FIELDS, 'unknown condition kind');
+
+/** 节点引用的归属和连线类型由所属图校验。 */
 export function validateCombatCondition(
   value: unknown,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
 ): void {
-  const record = asRecord(value, path, out);
-  if (record === null) return;
-  const fields = new DefinitionFields(record, path, out);
-  const kind = fields.string('kind');
-  if (kind === 'conditionNode') {
-    fields.string('nodeId');
-    return;
-  }
-  if (kind === null || !isConditionKind(kind)) {
-    if (kind !== null) push(out, `${path}.kind`, 'unknown condition kind');
-    return;
-  }
-
-  switch (kind) {
-    case 'checkActionResult': {
-      const action = asRecord(record.action, `${path}.action`, out);
-      if (
-        action &&
-        (Object.keys(action).length !== 1 ||
-          !Object.hasOwn(action, '$sequence') ||
-          (action.$sequence !== null &&
-            (typeof action.$sequence !== 'string' || !action.$sequence)))
-      )
-        push(out, `${path}.action`, 'expected an action graph reference');
-      break;
-    }
-    case 'eventProjectilePerfectDodgeCooldownEquals':
-    case 'constant':
-      if (typeof record.value !== 'boolean') push(out, `${path}.value`, 'expected boolean');
-      break;
-    case 'eventProjectileIgnoreImmuneLevelCompare':
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      requireInteger(record, 'value', path, out);
-      break;
-    case 'eventCustomAbilityNameMatch':
-      fields.string('eventName');
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    case 'eventSpGainMatch':
-      if (record.sources !== undefined) fields.listOf('sources', SP_GAIN_SOURCES, 'any');
-      if (record.gainKinds !== undefined) fields.listOf('gainKinds', SP_GAIN_KINDS, 'any');
-      break;
-    case 'skillHasHit':
-    case 'combatActive':
-    case 'eventDamageSkillCastRecorded':
-    case 'eventSkillCastMatchesBuffSource':
-      break;
-    case 'checkMainCharacter':
-    case 'comboSkillPending':
-      fields.check('target', validateTargetQuery);
-      break;
-    case 'ownerSpawnedAbilityEntityPresent':
-      fields.optionalBooleans('sameSourceSkillCast');
-      break;
-    case 'characterTypeIn':
-      fields.oneOf('target', ['caster', 'buffOwner']);
-      fields.listOf('characterTypes', DAMAGE_ELEMENTS_SET);
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    case 'operatorRoleIn':
-      fields.check('target', validateTargetQuery);
-      fields.listOf('roles', OPERATOR_ROLES);
-      break;
-    case 'operatorWeaponTypeIn':
-      fields.check('target', validateTargetQuery);
-      fields.listOf('weaponTypes', OPERATOR_WEAPON_TYPES, 'any');
-      break;
-    case 'targetContains':
-      fields.check('parent', validateTargetQuery);
-      fields.check('child', validateTargetQuery);
-      break;
-    case 'targetsEqual':
-      fields.check('first', validateTargetQuery);
-      fields.check('second', validateTargetQuery);
-      break;
-    case 'enemyRankIn':
-      fields.check('target', validateTargetQuery);
-      fields.listOf('ranks', ENEMY_RANKS_SET, 'any');
-      break;
-    case 'enemySuperArmorCompare':
-      fields.check('target', validateTargetQuery);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    case 'targetDistance':
-      requireFiniteNumber(record, 'distance', path, out);
-      for (const field of ['lessThan', 'includeTargetRadius', 'containsHittableObject'])
-        fields.boolean(field);
-      for (const field of ['source', 'target'])
-        validateTargetQuery(record[field], `${path}.${field}`, out);
-      break;
-    case 'targetStaggered':
-      fields.oneOf('target', COMBAT_TARGETS_SET);
-      break;
-    case 'healthCompare':
-      fields.check('target', validateTargetQuery);
-      fields.oneOf('valueType', HEALTH_VALUE_TYPES_SET);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    case 'poiseCompare':
-      fields.check('target', validateTargetQuery);
-      fields.boolean('returnValueIfMissing');
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    case 'probability':
-      fields.check('probability', validateActionValueOperand);
-      break;
-    case 'stringEquals':
-      fields.check('left', validateActionStringOperand);
-      fields.check('right', validateActionStringOperand);
-      break;
-    case 'globalBuffCountCompare':
-      fields.string('globalBuffId');
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    case 'actionValueCompare':
-      fields.check('left', validateActionValueOperand);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('right', validateActionValueOperand);
-      break;
-    case 'buffBlackboardValueCompare': {
-      fields.oneOf('target', BUFF_CONDITION_TARGETS_SET);
-      const query = asRecord(record.query, `${path}.query`, out);
-      if (query !== null) {
-        const queryKind = requireEnum(query, 'kind', new Set(['id', 'tag']), `${path}.query`, out);
-        if (queryKind === 'id') {
-          validateNonEmptyStringArray(query.buffIds, `${path}.query.buffIds`, out);
-        } else if (queryKind === 'tag') {
-          requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.query`, out);
-          validateGameplayTags(query.buffTags, `${path}.query.buffTags`, out);
-        }
-      }
-      fields.string('desiredKey');
-      fields.string('outputKey');
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    }
-    case 'entityCountCompare':
-      fields.check('target', validateTargetQuery);
-      fields.boolean('containsHittableTarget');
-      fields.boolean('excludeDeadEntity');
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      if (!Number.isInteger(record.value)) push(out, `${path}.value`, 'expected integer');
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    case 'targetObjectTypeMatch':
-      fields.check('target', validateTargetQuery);
-      if (
-        record.objectTypes !== 'all' &&
-        (!Array.isArray(record.objectTypes) ||
-          !record.objectTypes.every(value => COMBAT_OBJECT_TYPES.some(type => type === value)))
-      ) {
-        push(out, `${path}.objectTypes`, 'expected readable object types or all');
-      }
-      break;
-    case 'abilityEntityRemainingDurationCompare':
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      fields.check('target', validateTargetQuery);
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    case 'buffStackCompare':
-      fields.check('target', validateTargetQuery);
-      fields.boolean('compareZeroWhenTargetMissing');
-      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
-      fields.check('buffTags', validateGameplayTags);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      fields.optionalBooleans('sameSourceSkillCast');
-      break;
-    case 'buffTagIdCountCompare':
-      fields.check('target', validateTargetQuery);
-      fields.boolean('compareZeroWhenTargetMissing');
-      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
-      fields.check('buffTags', validateGameplayTags);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    case 'currentBuffStackCompare':
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      break;
-    case 'entityTagMatch':
-      fields.optionalBooleans('checkPartTags');
-      fields.check('target', validateTargetQuery);
-      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
-      fields.check('tags', validateGameplayTags);
-      break;
-    case 'buffIdStackCompare':
-      fields.check('target', validateTargetQuery);
-      fields.boolean('compareZeroWhenTargetMissing');
-      fields.check('buffIds', validateNonEmptyStringArray);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateLevelValuesOrActionValueOperand);
-      fields.optionalBooleans('sameSourceSkillCast');
-      break;
-    case 'timedMarkerPresent':
-      fields.boolean('returnTrueIfNotExists');
-      fields.check('target', validateTargetQuery);
-      fields.check('markerId', validateActionStringOperand);
-      break;
-    case 'globalCooldownPresent':
-      fields.check('target', validateTargetQuery);
-      fields.boolean('returnTrueIfNotExists');
-      fields.string('markerId');
-      break;
-    case 'eventDamageTagsMatch':
-      fields.oneOf('match', TAG_QUERY_TYPES_WITH_EXACT_SET);
-      validateDamageTags(record.tags, `${path}.tags`, out, false);
-      break;
-    case 'eventSkillTagsMatch':
-      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
-      fields.check('tags', validateGameplayTags);
-      break;
-    case 'eventTransferredPartTagsMatch':
-      fields.oneOf('tagQueryType', TAG_QUERY_TYPES_SET);
-      fields.check('tags', validateGameplayTags);
-      if (record.saveToContextKey !== undefined) fields.string('saveToContextKey');
-      break;
-    case 'eventDamageGameplayTagsMatch':
-      fields.oneOf('match', TAG_QUERY_TYPES_WITH_EXACT_SET);
-      fields.check('tags', validateGameplayTags);
-      break;
-    case 'skillDamageTypeIn':
-    case 'eventDamageTypeIn':
-      fields.listOf(
-        'damageTypes',
-        kind === 'skillDamageTypeIn' ? DAMAGE_ELEMENTS_SET : DAMAGE_TYPES_SET,
-      );
-      break;
-    case 'eventInflictionElementIn':
-      // 原生 mask=0 合法且恒不匹配；不能把它扩大为全部元素。
-      fields.listOf('elements', INFLICTION_ELEMENTS_SET, 'any');
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    case 'eventPhysicalInflictionTypeIn': {
-      fields.listOf('types', PHYSICAL_INFLICTION_TYPES_SET);
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    }
-    case 'currentSkillTypeIn':
-    case 'eventSkillTypeIn':
-    case 'originSkillTypeIn':
-      if (kind !== 'originSkillTypeIn' && record.normalSkillSubType !== undefined)
-        fields.oneOf('normalSkillSubType', NORMAL_SKILL_SUB_TYPES_SET);
-      if (kind === 'currentSkillTypeIn') fields.check('target', validateTargetQuery);
-      fields.listOf('skillTypes', SKILL_TYPES_SET);
-      break;
-    case 'skillInterruptReasonIn':
-      fields.listOf('reasons', SKILL_INTERRUPT_REASONS, 'any');
-      break;
-    case 'eventSkillIdIn':
-      fields.check('skillIds', validateNonEmptyStringArray);
-      break;
-    case 'eventBuffIdMatch':
-      fields.check('buffIds', validateNonEmptyStringArray);
-      if (record.buffIdOutputKey !== undefined) fields.string('buffIdOutputKey');
-      break;
-    case 'eventBuffEndedEarly':
-      break;
-    case 'eventBuffFinishReasonIn':
-      fields.listOf('reasons', BUFF_FINISH_REASONS, 'any');
-      break;
-    case 'eventAbilityEntityFinishReasonIn':
-      fields.listOf('reasons', ABILITY_ENTITY_FINISH_REASONS, 'any');
-      break;
-    case 'eventBuffTagsMatch':
-      fields.oneOf('match', TAG_QUERY_TYPES_SET);
-      fields.check('buffTags', validateGameplayTags);
-      if (record.buffIdOutputKey !== undefined) fields.string('buffIdOutputKey');
-      break;
-    case 'eventConsumedBuffLayerCompare':
-    case 'eventBuffEnhanceLayerCompare':
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      fields.check('value', validateActionValueOperand);
-      if (record.outputKey !== undefined) fields.string('outputKey');
-      break;
-    case 'eventHealTagsMatch':
-      fields.oneOf('match', TAG_QUERY_TYPES_SET);
-      fields.check('tags', validateGameplayTags);
-      break;
-    case 'eventOverheal':
-      for (const key of ['overHealKey', 'finalHealKey', 'realHealKey'] as const) {
-        if (record[key] !== undefined) fields.string(key);
-      }
-      break;
-    case 'not':
-      fields.check('condition', validateCombatCondition);
-      break;
-    case 'all':
-    case 'any':
-      if (!Array.isArray(record.conditions) || record.conditions.length === 0) {
-        push(out, `${path}.conditions`, 'expected a non-empty array');
-      } else {
-        record.conditions.forEach((condition, index) => {
-          validateCombatCondition(condition, `${path}.conditions[${index}]`, out);
-        });
-      }
-      break;
-    case 'deckAttributeCompare':
-      fields.check('target', validateTargetQuery);
-      if (typeof record.left === 'string') fields.oneOf('left', OPERATOR_ATTRIBUTES_SET);
-      else fields.check('left', validateActionValueOperand);
-      fields.oneOf('operator', COMPARISON_OPERATORS_SET);
-      if (typeof record.right === 'string') fields.oneOf('right', OPERATOR_ATTRIBUTES_SET);
-      else fields.check('right', validateActionValueOperand);
-      break;
-    default:
-      return kind satisfies never;
-  }
-}
-
-export function validateTargetQuery(
-  value: unknown,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-): void {
-  const query = asRecord(value, path, out);
-  if (!query) return;
-  requireEnum(
-    query,
-    'kind',
-    new Set([
-      'owner',
-      'source',
-      'inputTarget',
-      'context',
-      'mainCharacter',
-      'battleMainTarget',
-      'godEntity',
-      'typhoeaArcherySelected',
-      'unfinishedProjectiles',
-      'enemyByTags',
-      'smartTargetByTag',
-      'smartTargetByBuff',
-      'fixed',
-      'characterTeam',
-      'exclude',
-      'intersection',
-      'limit',
-      'buffFilter',
-      'tagFilter',
-      'distanceFilter',
-      'mainTarget',
-      'abilitySystemSource',
-      'abilityEntityTarget',
-      'ownerSoul',
-      'partBuffSource',
-      'factionHitBox',
-      'fixedPoint',
-      'ownerSpawned',
-    ]),
-    path,
-    out,
-  );
-  if (query.kind === 'context') requireString(query, 'key', path, out);
-  if (query.kind === 'smartTargetByTag') validateTargetQuery(query.owner, `${path}.owner`, out);
-  if (query.kind === 'smartTargetByBuff') {
-    validateTargetQuery(query.owner, `${path}.owner`, out);
-    if (
-      !Array.isArray(query.buffIds) ||
-      query.buffIds.some(id => typeof id !== 'string' || id.length === 0)
-    )
-      push(out, `${path}.buffIds`, 'expected non-empty Buff identifiers');
-  }
-  if (query.kind === 'enemyByTags' || query.kind === 'smartTargetByTag') {
-    requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-    validateGameplayTags(query.tags, `${path}.tags`, out, query.kind === 'enemyByTags');
-  }
-  if (query.kind === 'enemyByTags' && query.scope !== undefined && query.scope !== 'global')
-    push(out, `${path}.scope`, 'expected global');
-  if (
-    query.kind === 'enemyByTags' &&
-    query.reverse !== undefined &&
-    typeof query.reverse !== 'boolean'
-  )
-    push(out, `${path}.reverse`, 'expected boolean');
-  if (query.kind === 'tagFilter') {
-    validateTargetQuery(query.targets, `${path}.targets`, out);
-    requireEnum(query, 'tagQueryType', TAG_QUERY_TYPES_SET, path, out);
-    validateGameplayTags(query.tags, `${path}.tags`, out);
-  }
-  if (query.kind === 'fixed') requireEnum(query, 'target', new Set(['enemy', 'caster']), path, out);
-  if (query.kind === 'limit') {
-    validateTargetQuery(query.targets, `${path}.targets`, out);
-    if (typeof query.count !== 'number' || !Number.isSafeInteger(query.count) || query.count < 0)
-      out.push({ path: `${path}.count`, message: 'expected a non-negative safe integer' });
-  }
-  if (query.kind === 'exclude') {
-    validateTargetQuery(query.targets, `${path}.targets`, out);
-    validateTargetQuery(query.excludeTargets, `${path}.excludeTargets`, out);
-  }
-  if (query.kind === 'intersection') {
-    validateTargetQuery(query.targets, `${path}.targets`, out);
-    validateTargetQuery(query.parentTargets, `${path}.parentTargets`, out);
-  }
-  if (query.kind === 'distanceFilter') {
-    validateTargetQuery(query.targets, `${path}.targets`, out);
-    validateTargetQuery(query.center, `${path}.center`, out);
-    requireEnum(query, 'operator', new Set(COMPARISON_OPERATORS), path, out);
-    validateActionValueOperand(query.threshold, `${path}.threshold`, out);
-    requireBoolean(query, 'clampToXZ', path, out);
-  }
-  if (query.kind === 'buffFilter') {
-    validateTargetQuery(query.targets, `${path}.targets`, out);
-    requireBoolean(query, 'requireBuff', path, out);
-    const lookup = asRecord(query.query, `${path}.query`, out);
-    if (lookup) {
-      requireEnum(lookup, 'kind', new Set(['id', 'tag']), `${path}.query`, out);
-      if (lookup.kind === 'id') {
-        if (!Array.isArray(lookup.buffIds) || lookup.buffIds.some(id => typeof id !== 'string'))
-          push(out, `${path}.query.buffIds`, 'expected string array');
-      } else if (lookup.kind === 'tag') {
-        requireEnum(lookup, 'tagQueryType', TAG_QUERY_TYPES_SET, `${path}.query`, out);
-        validateGameplayTags(lookup.buffTags, `${path}.query.buffTags`, out);
-      }
-    }
-  }
-  if (query.kind === 'partBuffSource') validateTargetQuery(query.targets, `${path}.targets`, out);
-  if (query.kind === 'characterTeam') {
-    requireBoolean(query, 'excludeOwner', path, out);
-    if (query.owner !== undefined) validateTargetQuery(query.owner, `${path}.owner`, out);
-  }
-  if (
-    query.kind === 'mainTarget' ||
-    query.kind === 'abilitySystemSource' ||
-    query.kind === 'abilityEntityTarget' ||
-    query.kind === 'ownerSoul' ||
-    query.kind === 'factionHitBox' ||
-    query.kind === 'ownerSpawned' ||
-    query.kind === 'fixedPoint'
-  )
-    validateTargetQuery(query.owner, `${path}.owner`, out);
-  if (query.kind === 'fixedPoint') {
-    validateTargetQuery(query.center, `${path}.center`, out);
-    validateTargetQuery(query.directionTarget, `${path}.directionTarget`, out);
-  }
-  if (query.kind === 'factionHitBox') {
-    if (
-      query.targetFactions !== undefined &&
-      (!Array.isArray(query.targetFactions) ||
-        query.targetFactions.some(
-          value => typeof value !== 'string' || !COMBAT_FACTIONS.some(faction => faction === value),
-        ))
-    )
-      push(out, `${path}.targetFactions`, 'expected an array of combat factions');
-    if (query.factionTarget !== 'ally' && query.factionTarget !== 'anti')
-      push(out, `${path}.factionTarget`, 'expected ally or anti');
-    requireBoolean(query, 'checkAlive', path, out);
-    requireBoolean(query, 'containsUnmarkable', path, out);
-    requireBoolean(query, 'replacePartsWithMainBodies', path, out);
-  }
-  if (query.kind === 'ownerSpawned') {
-    requireEnum(query, 'objectType', ['abilityEntity', 'all'], path, out);
-    requireBoolean(query, 'sameSourceSkillCast', path, out);
-  }
+  validateConditionFields(value, path, out);
 }

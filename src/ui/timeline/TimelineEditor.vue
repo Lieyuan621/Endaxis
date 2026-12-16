@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { swapTimelineTracks } from '../../application/editor/trackCommands';
+import { orderComboOperators, resolveBattleSettings } from '../../core/project/battleSettings';
+import { TRACK_GEAR_SLOTS, mapGearSlots } from '../../core/project/trackEquipment';
 import { createUuid } from '../../platform/uuid';
 import { resolveInitialUltimateEnergyPresetMode } from '../../application/editor/initialUltimateEnergy';
 import { createBattleSettingsEditor } from './interaction/battleSettingsEditor';
@@ -6,17 +9,15 @@ import {
   operatorOwner,
   controlSwitchInputs,
   hasOperatorOwner,
+  type InteractionMarker,
   type ScenarioMarkerDocument,
   resolveScenarioMarkerTrack,
-  dodgeInputs,
   enemyTargetInputs,
   markersOfKind,
   appendScenarioMarkers,
 } from '../../core/project/scenarioMarkers';
 
 import TimelineTrackMarkerPlacement from './interaction/TimelineTrackMarkerPlacement.vue';
-import TimelineReceiveHitIcon from './interaction/TimelineReceiveHitIcon.vue';
-import TimelinePickupIcon from './interaction/TimelinePickupIcon.vue';
 import { interactionMarkerLabel } from './interaction/interactionMarkerLabel';
 import { publicAssetUrl } from '../../utils/publicAssetUrl';
 import {
@@ -26,17 +27,11 @@ import {
 } from './interaction/enemyTrackClipboard';
 import TimelineEnemyEffectMarkers from './results/TimelineEnemyEffectMarkers.vue';
 import TimelineDamageHit from './results/TimelineDamageHit.vue';
+import TimelineFramedMarker from './results/TimelineFramedMarker.vue';
 import TimelineControlSwitchMarker from './results/TimelineControlSwitchMarker.vue';
-import { firstScenarioEnemy, levelEnemies } from '../../core/project/level';
+import { levelEnemies } from '../../core/project/level';
 import { roundHitDamage } from './results/hitDamageDisplay';
-import {
-  EaButton,
-  EaChevronIcon,
-  EaDialog,
-  EaNumberInput,
-  EaSelect,
-  type EaSelectValue,
-} from '@/design-system';
+import { EaButton, EaChevronIcon, EaDialog, EaSelect, type EaSelectValue } from '@/design-system';
 import { ElLoading, ElMessage, ElMessageBox } from 'element-plus';
 import {
   computed,
@@ -49,13 +44,13 @@ import {
   shallowRef,
   toRaw,
   watch,
-  type Component,
 } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useTimelineReadOnly } from './useTimelineReadOnly';
 import { provideTimelineEditorAccess } from './timelineEditorAccess';
 import { primaryModifier } from '../keyboard/primaryModifier';
 import {
+  activeScenario,
   ActiveScenarioEditorSession,
   ProjectEditorSession,
   isScenarioReadOnly,
@@ -65,24 +60,20 @@ import { replaceSkillCastDefinition } from '../../application/editor/skillGraphC
 import { WorkerScenarioSimulationService } from '../../application/simulation/workerScenarioSimulationService';
 import type { OperatorPanelContributionReceipt } from '../../core/compiler/resolveOperatorPanel';
 import type { SkillGraphPresentation } from '../../core/project/graphPresentation';
-import { projectPublishedEnemyCurves } from './results/publishedEnemyCurves';
 import {
-  projectControlSwitchMarkers,
-  projectControlSwitchWarnings,
+  projectOperatorMarkers,
+  type ProjectedControlSwitch,
   controlSwitchDiagnosticKey,
-} from './results/controlSwitchMarkers';
-import { projectEnemyCombatHudSnapshot } from '../../core/projection/combatHudSnapshot';
+} from './results/operatorMarkerProjection';
 import { sampleStepCurve } from '../../core/projection/curveSampling';
 import { projectDodgeMarkerDiagnostics } from '../../core/projection/dodgeMarkerDiagnostics';
 import { projectDodgeMarkerEffects } from '../../core/projection/dodgeMarkerEffects';
-import { projectTimelineEffects } from '../../core/projection/enemyEffectViz';
 import { elementalAttachments } from '../../data/buffs/elementalAttachments';
 import { contingencyContractSeasons } from '../../data/contingencyContract/contingencyContractCatalog';
 import { ALL_GAME_TEXT_FAMILIES, ensureEditorMessages, setLocale } from '../../i18n';
 import { useAppearance } from '../appearance/useAppearance';
 import { ELEMENT_COLORS } from '../gameColors';
 import {
-  getConsumableGameDescription,
   getConsumableGameName,
   getEnemyGameName,
   getGearPieceGameName,
@@ -115,29 +106,23 @@ import { useAsyncModalBoundary } from '../interaction/useAsyncModalBoundary';
 import { projectOperatorSkillOutcomes } from '../operators/skillOutcomeRegistry';
 import { useRuntimeEnvironment } from '../useRuntimeEnvironment';
 import ContingencyContractPanel from './components/ContingencyContractPanel.vue';
-import { removeScenarioEnemy } from '../../core/project/enemyTargeting';
-import {
-  placeScenarioEnemy,
-  updateEnemyInstance,
-  type StageEnemySelection,
-} from '../../application/editor/enemyEditorCommands';
 import EnemySettingsPanel from './components/EnemySettingsPanel.vue';
 import GlobalResourcePanel from './components/GlobalResourcePanel.vue';
-import TimelineAsyncDialogLoading from './components/TimelineAsyncDialogLoading.vue';
+import { defineLazyDialog } from './defineLazyDialog';
+import TimelineLoadoutDialog from './library/TimelineLoadoutDialog.vue';
 import TimelineCornerToolbar from './components/TimelineCornerToolbar.vue';
 import TimelineCursorGuide, {
   type TimelineCursorGaugeRow,
 } from './components/TimelineCursorGuide.vue';
 import TimelineCursorOverlay from './components/TimelineCursorOverlay.vue';
-import TimelineDodgeIcon from './interaction/TimelineDodgeIcon.vue';
 import TimelineBoundaryLine from './components/TimelineBoundaryLine.vue';
 import TimelineRecordingReplayPanel from './components/TimelineRecordingReplayPanel.vue';
-import TimelineRecordingReplayMenuGroup from './interaction/TimelineRecordingReplayMenuGroup.vue';
 import { useTimelineRecordingReplay } from './useTimelineRecordingReplay';
 import type { BattleInputRecording } from '../../core/input-recording/battleInputRecording';
 import type { RecordedButtonPress } from '../../core/input-recording/recordedButtonPresses';
 import { skillInputTiming } from '../../data/combat/skillSettings';
 import { recordedPressFrame, useRecordedControlName, type PlaybackRow } from './recordedKeycaps';
+import { useTimelineProjectMenu } from './useTimelineProjectMenu';
 import TimelineHeaderToolbar from './components/TimelineHeaderToolbar.vue';
 import TimelineRuler from './components/TimelineRuler.vue';
 import type { TimelineShareTrack } from './components/TimelineShareCard.vue';
@@ -152,16 +137,15 @@ import TimelineActionBlock from './interaction/TimelineActionBlock.vue';
 import {
   projectDurationBars,
   stableBlockItems,
-  type SkillDurationSegment,
+  skillTypeColor,
   type TimelineBlockDisplay,
 } from './results/timelineBlockDisplay';
-import TimelineActionContextMenu from './interaction/TimelineActionContextMenu.vue';
+import TimelineSelectionContextMenu from './interaction/TimelineSelectionContextMenu.vue';
 import TimelinePanelHeader from './components/TimelinePanelHeader.vue';
 import TimelineActionInspector from './interaction/TimelineActionInspector.vue';
 import TimelineConnectionContextMenu from './interaction/TimelineConnectionContextMenu.vue';
 import TimelineConnectionLayer from './interaction/TimelineConnectionLayer.vue';
 import { isInsideTimelineDropRegion } from './interaction/timelineDropRegion';
-import TimelineInteractionInspector from './interaction/TimelineInteractionInspector.vue';
 import TimelineGroupInsertPrompt from './interaction/TimelineGroupInsertPrompt.vue';
 import { resolveTimelineMarkerPointerFrame } from './interaction/timelineMarkerMoveGeometry';
 import {
@@ -169,7 +153,7 @@ import {
   createTimelineVerticalScrollSync,
 } from './interaction/timelineScrollSync';
 import TimelineSkillCastGroupMarker from './interaction/TimelineSkillCastGroupMarker.vue';
-import { projectActiveGearSetLabels } from './library/activeGearSetHint';
+import { activeGearSets, loadoutText } from './library/loadoutText';
 import { resolveOperatorPanelContributionSourceLabel } from './library/operatorPanelContributionPresentation';
 import SkillLibraryCard from './library/SkillLibraryCard.vue';
 import TimelineLibrarySkillInspector from './library/TimelineLibrarySkillInspector.vue';
@@ -186,18 +170,16 @@ import type { BuffDetailTarget } from './results/buffDetail';
 import { useTimelinePreferences } from './useTimelinePreferences';
 import SimulationPerformanceAudit from './results/SimulationPerformanceAudit.vue';
 import TimelineBuffBands from './results/TimelineBuffBands.vue';
+import { useBuffPresentation, attachmentBuffIds } from './results/useBuffPresentation';
 import TimelineComboWindowBands from './results/TimelineComboWindowBands.vue';
+import { useTimelineViewport } from './useTimelineViewport';
+import { provideMonitorScroll } from './results/monitorScroll';
 import TimelineEnemyEffects from './results/TimelineEnemyEffects.vue';
-import type {
-  EnemyDocument,
-  EnemyInstanceDocument,
-  EnemyLifecycleDocument,
-} from '../../core/project/schema';
+import type { EnemyDocument, EnemyInstanceDocument } from '../../core/project/schema';
 import {
   getEnemyRuntimeDefinitionId,
   getEnemySourceDefinitionId,
 } from '../../core/game-data/enemyDefinition';
-import { isMultiEnemyModeEnabled, requiresMultiEnemyMode } from '../../core/project/multiEnemyMode';
 import TimelineEnemyOverview from './results/TimelineEnemyOverview.vue';
 import TimelineEnemyStatusSections from './results/TimelineEnemyStatusSections.vue';
 import TimelineOperatorPassiveUiBands from './results/TimelineOperatorPassiveUiBands.vue';
@@ -221,7 +203,8 @@ import { useScenarioSimulation } from './useScenarioSimulation';
 
 import { operatorReferenceChoices } from '../../application/editor/operatorReferenceChoices';
 import {
-  layoutSkillGroupPlacement,
+  groupPlacedSkillSequence,
+  placeLibrarySkillGroup,
   resolveSkillGroupPlacementSkills,
   skillPlacementDisplayFrames,
 } from '../../application/editor/skillGroupPlacement';
@@ -229,22 +212,16 @@ import {
   loadOperatorBuildPresets,
   saveOperatorBuildPresets,
 } from '../../data/browserOperatorBuildPresets';
-import {
-  serializeOperatorPresets,
-  operatorPresetFilename,
-} from '../../application/editor/operatorBuildPresetFile';
 import type { OperatorBuildPreset } from '../../application/editor/operatorBuildPreset';
 import { openProject } from '../../application/openProject';
-import { captureScenarioSimulationGameData } from '../../application/simulation/scenarioSimulationGameData';
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import {
   resolveEffectiveSkillDefinition,
   resolveSkillExecutionDefinition,
-  resolveSkillTemplateDefinition,
 } from '../../core/compiler/resolveSkillDefinition';
 import { runtimeTargetFromEntityId } from '../../core/game-data/logicalAbilityEntity';
 import type { OperationType, SkillDefinition } from '../../core/game-data/operatorDefinition';
-import { listOperatorSkillDefinitionBindings } from '../../core/game-data/operatorSkillDefinitions';
+import { skillTypeLabelKey } from '../skillTypeLabelKey';
 import { createEmptyProject } from '../../core/project/createProject';
 import {
   getProjectDefinitionLibrary,
@@ -257,60 +234,35 @@ import {
   type ScenarioDocument,
   type TrackIndex,
 } from '../../core/project/schema';
-import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
+import { parseProjectDocument } from '../../core/project/serialization';
 import {
-  getSkillCastPlacementChains,
+  trackSkillCastChains,
   resolveSkillCastStartFrames,
 } from '../../core/project/skillCastPlacement';
-import {
-  layoutBuffTimelineSegments,
-  mergeOverlappingBuffTimelineSegments,
-  type BuffTimelineSegment,
-  type PositionedDisplayBuffTimelineSegment,
-} from '../../core/projection/buffTimelineViz';
-import { CombatObjectOrigins } from '../../core/projection/combatObjectOrigins';
-import { projectComboWindowTimelineViz } from '../../core/projection/comboWindowTimelineViz';
 import {
   hasHitOverride,
   projectHitDamageReceipts,
 } from '../../core/projection/hitEffectProjection';
-import {
-  layoutOperatorPassiveUiTimelineSegments,
-  projectOperatorPassiveUiTimelineViz,
-  type OperatorPassiveUiTimelineSegment,
-  type PositionedOperatorPassiveUiTimelineSegment,
-} from '../../core/projection/operatorPassiveUiTimelineViz';
-import {
-  poiseMaximumAt,
-  projectPoiseBrokenSegments,
-  projectPoiseKnotSegments,
-} from '../../core/projection/poiseCurves';
+import { type PositionedOperatorPassiveUiTimelineSegment } from '../../core/projection/operatorPassiveUiTimelineViz';
+import { poiseMaximumAt } from '../../core/projection/poiseCurves';
 import type { OperatorUltimateEnergyCurve } from '../../core/projection/resourceCurves';
-import { projectSkillCooldownTimelineViz } from '../../core/projection/skillCooldownTimelineViz';
-import { projectSkillEnhancementTimelineViz } from '../../core/projection/skillEnhancementTimelineViz';
-import { projectTimelineComboCooldowns } from '../../core/projection/timelineComboCooldowns';
 import {
   projectCastTimeDilationSegments,
   projectSkillCastTiming,
   type TimelineCastTiming,
-  projectTimelineTimeDilationBands,
 } from '../../core/projection/timelineDisplayTime';
 import type { ProjectGameDataRepository } from '../../data/projectGameDataRepository';
 import { sharedBuffAssetId } from '../asset-workspace/workspaceAssetDefinition';
 import { useProjectAssetWorkspace } from './definitions/useProjectAssetWorkspace';
 import type { ReferenceChoices } from '../definition-editor/fieldInputConfig';
-import { getOperatorAvatarPath, getWeaponActionIconPath } from '../gameAssetPaths';
+import { getOperatorAvatarPath } from '../gameAssetPaths';
 import {
   isKeyboardShortcutIsolationTarget,
   useKeyboardInputRegion,
   useKeyboardShortcutScope,
 } from '../keyboard/keyboardShortcutRouter';
 import { projectRossiComboSuccessCastIds } from '../operators/rossi/comboSuccessEvidence';
-import {
-  appendProjectScenarios,
-  type ExportScenarioScope,
-} from '../../application/editor/projectTransfer';
-import { groupPlacedSkillSequence, placeLibrarySkillGroup } from './interaction/placeSkillGroup';
+import { appendProjectScenarios } from '../../application/editor/projectTransfer';
 import {
   filterHideUiPlacementReceipts,
   projectHideUiPlacementIntervals,
@@ -319,7 +271,6 @@ import {
 import {
   findSkillCastGroupInsertion,
   matchPublishedSkillCasts,
-  projectCompatibleHitFrames,
   projectMovingSkillCastStartFrames,
   resolveSkillCastGroupSelection,
 } from './interaction/skillCastGroupInteraction';
@@ -330,28 +281,27 @@ import {
 } from './interaction/timeDilationDragPreview';
 import {
   createEmptyTimelineActionSelection,
-  selectTimelineAction,
   type TimelineActionSelection,
 } from './interaction/timelineActionSelection';
 import {
   resolveTimelineCastAlignmentFrame,
-  resolveTimelineCastAlignmentSpan,
+  projectTimelineCastSpans,
   type TimelineCastAlignmentMode,
 } from './interaction/timelineCastAlignment';
 import {
+  canCopyTimelineItems,
   copyTimelineItems,
   pasteTimelineActions,
   type TimelineActionClipboard,
 } from './interaction/timelineClipboard';
 import {
-  canCreateSkillCastConnection,
-  createSkillCastConnection,
+  connectionPort,
   removeTimelineConnection,
-  retargetSkillCastConnection,
   updateTimelineConnection,
   type TimelineConnectionPort,
   type UpdateTimelineConnectionInput,
 } from './interaction/timelineConnections';
+import { useTimelineConnectionDrag } from './interaction/useTimelineConnectionDrag';
 import {
   addControlSwitch,
   addCycleBoundary,
@@ -365,29 +315,22 @@ import {
   setBattleDurationFrames,
   setControlSwitchTrack,
   setSimulationRangeBoundary,
-  setSkillCastColor,
-  setSkillCastDisabled,
+  setSkillCastPresentation,
   setHitOverride,
   setHitWeaknessBreakStagger,
-  setSkillCastLocked,
+  type SkillCastPresentationChange,
   setSkillCastRandomSeed,
   setSkillCastInitialBlackboard,
   setTimelinePrepExpanded,
-  swapTimelineTracks,
   updateDodgeMarker,
-  type TrackGearSlot,
 } from './interaction/timelineDocumentCommands';
 import {
-  clearTimelineEditorSelection,
-  createTimelineEditorSelection,
+  type TimelineFocus,
   reconcileTimelineItems,
   selectedTimelineSkills,
-  selectTimelineActionsIdentity,
+  selectedCastItems,
   selectTimelineItem,
   selectTimelineItemRange,
-  selectTimelineMarkerIdentity,
-  selectTimelineTrackIdentity,
-  type TimelineMarkerKind,
 } from './interaction/timelineEditorSelection';
 import {
   collectTimelineItems,
@@ -396,10 +339,16 @@ import {
   planTimelineItemMove,
   removeTimelineItems,
   timelineItemKey,
+  inspectedMarker,
+  type TimelineMarker,
   type TimelineItemKind,
   type TimelineMovePlan,
 } from './interaction/timelineItems';
-import { handleTimelineEditorShortcut } from './interaction/timelineKeyboardShortcuts';
+import {
+  handleTimelineEditorShortcut,
+  type TimelineKeyboardCommands,
+  type SelectionCommand,
+} from './interaction/timelineKeyboardShortcuts';
 import { resolveTimelineLibraryDropFrame } from './interaction/timelineLibraryDropGeometry';
 import {
   COARSE_TIMELINE_SNAP_FRAMES,
@@ -417,17 +366,14 @@ import {
   resolveCompactSkillSelection,
 } from './library/compactSkillSelection';
 import {
+  operatorSkillPresentation,
   resolveOperatorPresentationFormKey,
   resolveOperatorSkillIcon,
 } from './library/operatorFormPresentation';
-import { useTimelineLoadoutEditor } from './library/useTimelineLoadoutEditor';
-import { embedProjectCodeInPng } from './pngProjectData';
-import { createProjectDocumentIdAllocator } from './projectDocumentIdAllocator';
-import {
-  downloadProjectJson,
-  selectProjectExportScope,
-  useProjectFileSession,
-} from './projectFileSession';
+import { type LoadoutDialog, useTimelineLoadoutEditor } from './library/useTimelineLoadoutEditor';
+import { useTimelineProjectExport } from './useTimelineProjectExport';
+import { createProjectDocumentIdAllocator } from '../../application/editor/projectDocumentIdAllocator';
+import { useProjectFileSession } from './projectFileSession';
 import { projectOpenFailureMessage } from './projectOpenFailureMessage';
 import BattleLogPanel from './results/BattleLogPanel.vue';
 import {
@@ -440,101 +386,72 @@ import {
   createCombatObjectNameResolver,
   type CombatObjectOwnName,
 } from './results/combatObjectNames';
-import { layoutEnemyDamageHits, layoutEnemyEffects } from './results/enemyDamageHitLayout';
-import { isEnemyTimelineBuffVisible, layoutEnemyOverviewStatuses } from './results/enemyStatusRows';
 import {
-  isPhysicalStatusRowBuff,
-  projectPhysicalStatusDisplay,
-} from './results/physicalStatusDisplay';
+  layoutTimelineStatuses,
+  layoutEnemyOverview,
+  layoutEnemyDetail,
+  laneCount,
+} from './results/timelineStatusLayout';
 import {
-  capturePublishedEquipmentSources,
-  resolvePublishedBuffSource,
+  capturePublishedEquipment,
+  createCombatSources,
   resolvePublishedEquipmentTrait,
   type PublishedBuffSource,
 } from './results/publishedBuffSource';
 import { capturePublishedOperatorMetadata } from './results/publishedOperatorMetadata';
+import { layoutTimelineHits } from './results/timelineHitLayout';
 import { projectPublishedHitDetail } from './results/publishedHitDetail';
 import {
   projectTimelineHitOccurrences,
-  projectTimelineHitReceipts,
   type TimelineHitEffectLabel,
 } from './results/timelineHitEffects';
-import {
-  projectTimelineHitMarkerLeftPx,
-  shouldDisplayTimelineHitMarker,
-  type TimelineHitMarkerView,
-} from './results/timelineHitProjection';
+import { type TimelineHitMarkerView } from './results/timelineHitProjection';
 import { usePublishedSimulationDisplay } from './results/usePublishedSimulationDisplay';
 import { useSimulationReceiptSelection } from './results/useSimulationReceiptSelection';
-import {
-  addProjectScenario,
-  deleteActiveScenario,
-  duplicateActiveScenario,
-  MAX_PROJECT_SCENARIOS,
-  renameActiveScenario,
-  resetProjectScenarios,
-  type TimelineResetMode,
-} from './scenarioProjectCommands';
+import { resetProjectScenarios, type TimelineResetMode } from './scenarioProjectCommands';
 import {
   projectTimelineTrack,
   type TimelineSkillCastViewModel,
+  type TimelineSkillBlockLayout,
+  libraryPlacementFrames,
   type TimelineSkillLibraryEntryViewModel,
   type TimelineTrackViewModel,
 } from './timelineEditorViewModel';
-import {
-  captureTimelineLongImage,
-  compressProjectCode,
-  downloadBlob,
-  imageFilename,
-} from './timelineExport';
+import { captureTimelineLongImage, downloadBlob } from './timelineExport';
 import { buildHudPlan } from './hud/hudPlan';
 import {
-  createHudPackage,
-  HudPackageIdentityError,
-  HudPackageSizeError,
-  hudPackageFilename,
-} from './hud/hudPackage';
-import {
+  createTimelineAxis,
   frameToTimelinePx,
   resolveTimelineCursorGuidePosition,
   type TimelineCursorGuidePosition,
   timelinePxToExactFrame,
-  timelinePxToFrame,
   timelineTotalWidth,
 } from './timelineGeometry';
 import {
   timelineOperationKeycapLabel,
   type TimelineOperationMarkerInput,
+  type TimelineOperation,
+  skillKeycapKind,
 } from './timelineOperationMarkers';
 import {
   indexSkillLibrarySegments,
   skillLibraryNameEntry,
-  skillLibrarySegmentLabel,
+  skillSegmentLabel,
   timelineSkillBlockLabel,
-  timelineSkillSegmentLabel,
   type TimelineSkillSegmentLabels,
 } from './timelineSkillLabels';
-import { timelineVisibleSkillEnds } from './timelineVisibleSkillEnds';
+import { projectTimelineSkillWindows } from './timelineSkillWindows';
 import { useTimelineEnemyEditor } from './useTimelineEnemyEditor';
 
 import ConsumableSelectionDialog from './components/ConsumableSelectionDialog.vue';
-import TimelineMarkerContextMenu from './interaction/TimelineMarkerContextMenu.vue';
+import TimelineTrackContextMenu, {
+  type TrackMenuCommand,
+} from './interaction/TimelineTrackContextMenu.vue';
 import { projectPublishedTimelineDamageAnalysis } from './results/timelineDamageAnalysis';
-import { TIMELINE_VIEW_LAYER_IDS } from './results/timelineViewLayers';
 import {
   ABILITY_ENTITY_SAMPLE_CAST_ID,
   ABILITY_ENTITY_SAMPLE_TRACK_INDEX,
 } from './timelineSampleScenario';
-
-// 定义编辑器只在用户明确打开时加载。它们会引入完整的行为编辑组件树，常驻在
-// 时间轴首页既浪费内存，也会让 Vite 在首次打开页面时转换大量不会使用的源码。
-function defineLazyDialog<T extends Component>(load: () => Promise<{ default: T }>) {
-  return defineAsyncComponent<T>({
-    loader: load,
-    loadingComponent: TimelineAsyncDialogLoading,
-    delay: 150,
-  });
-}
 
 const contractSeason = ref(1);
 const contractDecoUrl = computed(() =>
@@ -553,7 +470,6 @@ function selectContractSeason(value: EaSelectValue | EaSelectValue[]): void {
   if (typeof value === 'number' && contingencyContractSeasons.some(season => season.id === value))
     contractSeason.value = value;
 }
-const GearSelectionDialog = defineLazyDialog(() => import('./library/GearSelectionDialog.vue'));
 const SkillGraphEditorDialog = import.meta.env.DEV
   ? defineLazyDialog(() => import('../action-graph/SkillGraphEditorDialog.vue'))
   : undefined;
@@ -578,7 +494,7 @@ function openExecutionTrace() {
   const cast = selected.cast;
   const definition = selected.operator
     ? resolveSkillExecutionDefinition(
-        resolveEffectiveSkillDefinition(cast, toRaw(selected.operator)),
+        selected.model.resolved ?? resolveEffectiveSkillDefinition(cast, toRaw(selected.operator)),
         toRaw(selected.operator),
       )
     : (cast.customDefinition ?? toRaw(selected.currentDefinition));
@@ -593,57 +509,22 @@ function openExecutionTrace() {
     scenario: scenario.value,
     castId: selected.cast.id,
   };
-  contextMenuTarget.value = null;
+  timelineMenu.value = null;
 }
 const AssetWorkspace = import.meta.env.DEV
   ? defineLazyDialog(() => import('../asset-workspace/AssetWorkspace.vue'))
   : undefined;
-const GearLoadoutBuildDialog = defineLazyDialog(
-  () => import('./library/GearLoadoutBuildDialog.vue'),
-);
-const LoadoutBuildDialog = defineLazyDialog(() => import('./library/LoadoutBuildDialog.vue'));
-type LoadoutBuildTab = 'operator' | 'weapon' | 'gear';
-const showLoadoutBuildDialog = ref(false);
-const activeLoadoutBuildTab = ref<LoadoutBuildTab>('operator');
-const OperatorPanelDialog = defineLazyDialog(() => import('./library/OperatorPanelDialog.vue'));
 const OperatorPresetsDialog = defineLazyDialog(() => import('./library/OperatorPresetsDialog.vue'));
 const showOperatorPresets = ref(false);
 const OperatorPresetTransferDialog = defineLazyDialog(
   () => import('./library/OperatorPresetTransferDialog.vue'),
 );
-const exportTarget = ref<'project' | 'presets'>('project');
-const exportOperatorSlug = ref<string>();
-const exportPresetItems = shallowRef<OperatorBuildPreset[]>([]);
-const exportPresetsReady = ref(false);
-const exportPresetsError = ref('');
-async function preparePresetExport(): Promise<void> {
-  exportPresetsReady.value = false;
-  exportPresetsError.value = '';
+async function loadExportPresets() {
+  let presets: OperatorBuildPreset[] | undefined;
   await openAfterGameDataLoad(['operators', 'weapons', 'gears'], () => {
-    try {
-      exportPresetItems.value = loadOperatorBuildPresets();
-      exportPresetsReady.value = true;
-    } catch {
-      exportPresetsError.value = t('operatorPresets.loadError');
-    }
+    presets = loadOperatorBuildPresets();
   });
-  if (!exportPresetsReady.value && !exportPresetsError.value)
-    exportPresetsError.value = t('operatorPresets.loadError');
-}
-function openFileExport(target: 'project' | 'presets' = 'project', operatorSlug?: string): void {
-  exportTarget.value = target;
-  exportOperatorSlug.value = operatorSlug;
-  exportPresetsReady.value = false;
-  exportPresetsError.value = '';
-  showExportDialog.value = true;
-}
-function exportPresetFile(presets: OperatorBuildPreset[]): void {
-  try {
-    downloadProjectJson(serializeOperatorPresets(presets), operatorPresetFilename());
-    showExportDialog.value = false;
-  } catch {
-    ElMessage.error(t('operatorPresets.exportError'));
-  }
+  return presets;
 }
 function importPresetSelection(selected: OperatorBuildPreset[]): void {
   try {
@@ -656,19 +537,13 @@ function importPresetSelection(selected: OperatorBuildPreset[]): void {
   }
 }
 
-const OperatorBuildDialog = defineLazyDialog(() => import('./library/OperatorBuildDialog.vue'));
-const WeaponBuildDialog = defineLazyDialog(() => import('./library/WeaponBuildDialog.vue'));
-const OperatorSelectionDialog = defineLazyDialog(
-  () => import('./library/OperatorSelectionDialog.vue'),
-);
-const WeaponSelectionDialog = defineLazyDialog(() => import('./library/WeaponSelectionDialog.vue'));
 const TimelineResetDialog = defineLazyDialog(() => import('./components/TimelineResetDialog.vue'));
 const TimelineReceiveDialog = defineLazyDialog(
   () => import('./components/TimelineReceiveDialog.vue'),
 );
 // 标记详情包含来源图，只在选中标记时加载，避免布局库进入时间轴启动包。
-const TimelineDocumentMarkerInspector = defineAsyncComponent(
-  () => import('./interaction/TimelineDocumentMarkerInspector.vue'),
+const TimelineMarkerInspector = defineAsyncComponent(
+  () => import('./interaction/TimelineMarkerInspector.vue'),
 );
 const TimelineHitDetailDialog = defineLazyDialog(
   () => import('./results/TimelineHitDetailDialog.vue'),
@@ -700,9 +575,6 @@ const { t, te, locale } = useI18n({ useScope: 'global' });
 const { appearance, setAppearance } = useAppearance();
 const environment = useRuntimeEnvironment();
 const mobileLayout = computed(() => resolveTimelineLayout(environment.value) === 'mobile');
-watch(mobileLayout, isMobile => {
-  if (isMobile) showLoadoutBuildDialog.value = false;
-});
 const TIMELINE_TRACK_HEADER_WIDTH = 180;
 const TIMELINE_RULER_HEIGHT = 60;
 const TIMELINE_SCROLLBAR_SIZE = 12;
@@ -730,7 +602,6 @@ const {
   verticalPanEnabled: () => buffLayoutMode.value !== 'compact',
 });
 const boxSelectEnabled = ref(false);
-const connectionToolEnabled = ref(false);
 const leftPanelCollapsed = ref(false);
 watch(buffLayoutMode, mode => {
   if (mode !== 'compact') return;
@@ -747,20 +618,17 @@ async function selectTimelineLocale(next: 'zh-CN' | 'en'): Promise<void> {
     ElMessage.error(t('timeline.header.languageLoadFailed'));
   }
 }
-const timelineSelection = shallowRef(
-  createTimelineEditorSelection(ABILITY_ENTITY_SAMPLE_TRACK_INDEX, {
-    selectedIds: new Set([ABILITY_ENTITY_SAMPLE_CAST_ID]),
-    primaryId: ABILITY_ENTITY_SAMPLE_CAST_ID,
-  }),
-);
-const selectedTrack = computed<TrackIndex>({
-  get: () => timelineSelection.value.activeTrackIndex,
-  set: trackIndex => {
-    timelineSelection.value = selectTimelineTrackIdentity(timelineSelection.value, trackIndex);
-  },
+const selectedTrack = ref<TrackIndex>(ABILITY_ENTITY_SAMPLE_TRACK_INDEX);
+const timelineFocus = shallowRef<TimelineFocus>({
+  kind: 'items',
+  selection: selectedCastItems([ABILITY_ENTITY_SAMPLE_CAST_ID]),
 });
 const timelineItems = computed(() => collectTimelineItems(scenario.value));
-const itemSelection = computed(() => timelineSelection.value.items);
+const itemSelection = computed(() =>
+  timelineFocus.value?.kind === 'items'
+    ? timelineFocus.value.selection
+    : createEmptyTimelineActionSelection(),
+);
 const primaryItem = computed(() =>
   itemSelection.value.primaryId === null
     ? null
@@ -775,21 +643,17 @@ const selectedItems = computed(() =>
     return item ? [item] : [];
   }),
 );
-const canCopySelection = computed(
-  () =>
-    selectedItems.value.length > 0 &&
-    selectedItems.value.every(item => item.ref.kind === 'skill' || item.copy),
-);
+const canCopySelection = computed(() => canCopyTimelineItems(selectedItems.value));
 const onlySkillsSelected = computed(
   () =>
     selectedItems.value.length > 0 && selectedItems.value.every(item => item.ref.kind === 'skill'),
 );
 const selectedCastId = computed(() => actionSelection.value.primaryId);
 const showDamageAnalysis = ref(false);
-const showExportDialog = ref(false);
 const renderAllTimelineEffects = ref(false);
-const showSmallImageExport = ref(false);
-const smallImageExportInitial = ref({ filename: '', duration: 60 });
+const maxExportDuration = computed(() =>
+  Math.max(10, Math.round(scenario.value.battle.durationFrames / PROJECT_FPS)),
+);
 const showShortcutHelp = ref(false);
 const buffDetailTarget = ref<BuffDetailTarget | null>(null);
 const passiveUiDetailSegment = ref<PositionedOperatorPassiveUiTimelineSegment | null>(null);
@@ -811,8 +675,7 @@ const timelineScroll = ref<HTMLElement | null>(null);
 const timelineHorizontalScrollbar = ref<HTMLElement | null>(null);
 const timelineVerticalScrollbar = ref<HTMLElement | null>(null);
 const timelineScrollLeft = ref(0);
-// 把逐像素滚动更新留给小组件；父模板只依赖分桶后的可见窗口。
-const timelineScrollState = { left: timelineScrollLeft };
+provideMonitorScroll(timelineScrollLeft);
 const timelineScrollTop = ref(0);
 const cursorOverlay = {
   left: computed(() =>
@@ -822,21 +685,11 @@ const cursorOverlay = {
 };
 const timelineViewportWidth = ref(1200);
 const timelineViewportHeight = ref(0);
-const EFFECT_WINDOW_STEP_PX = 256;
-const effectViewportBucketPx = computed(
-  () =>
-    Math.floor(
-      Math.max(0, timelineScrollLeft.value - TIMELINE_TRACK_HEADER_WIDTH) / EFFECT_WINDOW_STEP_PX,
-    ) * EFFECT_WINDOW_STEP_PX,
-);
-const visibleEffectLeftPx = computed(() =>
-  Math.max(0, effectViewportBucketPx.value - EFFECT_WINDOW_STEP_PX),
-);
-const visibleEffectRightPx = computed(
-  () => effectViewportBucketPx.value + timelineViewportWidth.value + EFFECT_WINDOW_STEP_PX * 2,
-);
-const visibleEnemyEffectRightPx = computed(
-  () => effectViewportBucketPx.value + timelineViewportWidth.value + EFFECT_WINDOW_STEP_PX,
+const timelineViewport = useTimelineViewport(
+  timelineScrollLeft,
+  timelineViewportWidth,
+  TIMELINE_TRACK_HEADER_WIDTH,
+  renderAllTimelineEffects,
 );
 const displayedCompactTrackHeights = computed(() =>
   resolveCompactTrackHeights(
@@ -849,18 +702,8 @@ const timelineVerticalScrollRange = ref(0);
 const timelineVerticalScrollbarHeight = computed(() =>
   Math.max(0, timelineViewportHeight.value - TIMELINE_RULER_HEIGHT - TIMELINE_SCROLLBAR_SIZE),
 );
-const connectionDrag = ref<{
-  skillCastId: string;
-  existingConnectionId?: string;
-  port: TimelineConnectionPort;
-  pointer: { x: number; y: number };
-} | null>(null);
-const selectedConnectionId = ref<string | null>(null);
-const connectionContextTarget = ref<{ id: string; x: number; y: number } | null>(null);
-const contextConnection = computed(() =>
-  scenario.value.connections.find(
-    connection => connection.id === connectionContextTarget.value?.id,
-  ),
+const selectedConnectionId = computed(() =>
+  timelineFocus.value?.kind === 'connection' ? timelineFocus.value.id : null,
 );
 type TimelineDragPayload = { kind: 'trackOrder'; trackIndex: TrackIndex };
 
@@ -874,14 +717,6 @@ interface TimelineLibraryPlacement {
   readonly skillKey?: string;
 }
 const libraryPlacement = ref<TimelineLibraryPlacement | null>(null);
-const selectedConsumableUseId = computed<string | null>({
-  get: () => (primaryItem.value?.ref.kind === 'consumableUse' ? primaryItem.value.ref.id : null),
-  set: id => {
-    if (id === null) {
-      if (primaryItem.value?.ref.kind === 'consumableUse') clearTimelineSelection();
-    } else selectItem('consumableUse', id);
-  },
-});
 const consumableDialogTarget = ref<{ trackIndex: TrackIndex; frame: number } | null>(null);
 const workbenchInputRegion = useKeyboardInputRegion({
   label: 'timeline-workbench',
@@ -899,7 +734,9 @@ function registerTrackDropRegion(trackIndex: TrackIndex, element: unknown): void
 }
 let libraryPlacementLease: InteractionLease | null = null;
 let trackOrderLease: InteractionLease | null = null;
-const selectedLibrarySkill = ref<{ entryKey: string; skillKey?: string } | null>(null);
+const selectedLibrarySkill = computed(() =>
+  timelineFocus.value?.kind === 'library' ? timelineFocus.value : null,
+);
 let lastPlacementPointer: { x: number; y: number } | null = null;
 const alignmentGuide = ref<{
   readonly targetCastId: string;
@@ -916,33 +753,36 @@ interface TrackContextPoint {
   frame: number;
   trackIndex: TrackIndex;
 }
-const contextMenuTarget = ref<(TrackContextPoint & { skillCastId: string }) | null>(null);
 const groupInsertPrompt = ref<{
   x: number;
   y: number;
   skillCastId: string;
   insertBeforeCastId: string;
 } | null>(null);
-const selectedMarker = computed<{ kind: TimelineMarkerKind; id: string } | null>({
-  get: () => {
-    const ref = primaryItem.value?.ref;
-    return ref && ref.kind !== 'skill' && ref.kind !== 'consumableUse'
-      ? { kind: ref.kind, id: ref.id }
-      : null;
-  },
-  set: marker => {
-    timelineSelection.value =
-      marker === null
-        ? clearTimelineEditorSelection(timelineSelection.value)
-        : selectTimelineMarkerIdentity(timelineSelection.value, marker.kind, marker.id);
-  },
+const selectedMarker = computed(() => inspectedMarker(primaryItem.value));
+type TimelineMenu =
+  | ({ kind: 'track' } & TrackContextPoint)
+  | ({ kind: 'skill' } & TrackContextPoint)
+  | { kind: 'marker'; id: string; label: string; x: number; y: number }
+  | { kind: 'connection'; id: string; x: number; y: number };
+const timelineMenu = shallowRef<TimelineMenu | null>(null);
+const selectionMenu = computed(() => {
+  const menu = timelineMenu.value;
+  return menu?.kind === 'skill' || menu?.kind === 'marker' ? menu : null;
 });
-interface MarkerContextTarget extends TrackContextPoint {
-  existing?:
-    | { kind: TimelineMarkerKind; id: string; label: string }
-    | { kind: 'consumableUse'; id: string; label: string };
-}
-const markerContextTarget = ref<MarkerContextTarget | null>(null);
+const trackMenu = computed(() =>
+  timelineMenu.value?.kind === 'track' ? timelineMenu.value : null,
+);
+const connectionMenu = computed(() =>
+  timelineMenu.value?.kind === 'connection' ? timelineMenu.value : null,
+);
+const contextConnection = computed(() => {
+  const menu = connectionMenu.value;
+  return menu
+    ? scenario.value.connections.find(connection => connection.id === menu.id)
+    : undefined;
+});
+
 /** 初始方案只在挂载时读取；编辑会话不回写调用方传入的对象。 */
 const props = defineProps<{
   initialScenario?: ScenarioDocument;
@@ -995,15 +835,8 @@ const projectSession = new ProjectEditorSession(initialProject, { access });
 registerConsoleCommand(() => projectSession.snapshot.activeScenarioId);
 const projectDefinitionLibrary = shallowRef(getProjectDefinitionLibrary(initialProject));
 const scenarioSession = new ActiveScenarioEditorSession(projectSession);
-const projectRevision = ref(0);
-const projectScenarios = computed(() => {
-  projectRevision.value;
-  return projectSession.snapshot.project.scenarios;
-});
-const activeProjectScenarioId = computed(() => {
-  projectRevision.value;
-  return projectSession.snapshot.activeScenarioId;
-});
+const projectSnapshot = shallowRef(projectSession.snapshot);
+const activeProjectScenarioId = computed(() => projectSnapshot.value.activeScenarioId);
 const scenarioReadOnly = computed(() =>
   projectSession.isScenarioReadOnly(activeProjectScenarioId.value),
 );
@@ -1018,26 +851,21 @@ const damageAnalysis = computed(() =>
     publishedOperatorName,
     damageElementLabel,
     slug => {
-      const element = slug === null ? undefined : publishedOperators.value.get(slug)?.element;
+      const element =
+        slug === null ? undefined : publishedSources.value.operators.get(slug)?.element;
       return element === 'physical' ? '#c9c9c9' : (ELEMENT_COLORS[element ?? ''] ?? '#888888');
     },
     damageType =>
       damageType === 'physical' ? '#c9c9c9' : (ELEMENT_COLORS[damageType] ?? '#888888'),
   ),
 );
-const publishedRandomMode = computed(
-  () => publishedSimulation.value?.scenario.battle.random?.mode ?? 'expected',
-);
-const publishedGlobalRandomSeed = computed(
-  () => publishedSimulation.value?.scenario.battle.random?.globalSeed ?? 0,
+const publishedRandom = computed(
+  () => resolveBattleSettings(publishedSimulation.value?.scenario.battle).random,
 );
 const ids = createProjectDocumentIdAllocator(() => projectSession.snapshot.project);
-const { browserSaveError, projectFileReader, exportProjectFile } = useProjectFileSession(
-  projectSession,
-  {
-    persistToBrowser: props.browserPersistenceEnabled === true,
-  },
-);
+const { browserSaveError, projectFileReader } = useProjectFileSession(projectSession, {
+  persistToBrowser: props.browserPersistenceEnabled === true,
+});
 watch(browserSaveError, error => {
   if (error !== null) ElMessage.error(`浏览器自动保存失败：${error}`);
 });
@@ -1074,15 +902,14 @@ onMounted(() => {
   }
 });
 // 拖动只预览位置。构筑、技能定义和接续关系跟随编辑会话提交。
-const committedScenario = computed(() => {
-  projectRevision.value;
-  return scenarioSession.snapshot.scenario;
-});
+const committedScenario = computed(() =>
+  activeScenario(projectSnapshot.value.project, activeProjectScenarioId.value),
+);
 const committedTracks = computed(() => committedScenario.value.tracks);
 const scenario = shallowRef(committedScenario.value);
 const trackDocuments = computed(() => scenario.value.tracks);
 const battleSettings = computed(() => scenario.value.battle);
-const globalEffectReferences = computed(() => scenario.value.globalConfig.effects);
+const settings = computed(() => resolveBattleSettings(battleSettings.value));
 const hasPrepHistory = computed(() => battleSettings.value.prepFrames > 0);
 const canCollapsePrep = computed(() => canCollapseTimelinePrep(scenario.value));
 const previewPrepExpanded = ref(new Map<string, boolean>());
@@ -1099,11 +926,11 @@ const displayedTimelinePrepFrames = computed(
   () => timelinePrepPreviewFrames.value ?? battleSettings.value.prepFrames,
 );
 const canUndo = computed(() => {
-  void projectRevision.value;
+  void projectSnapshot.value;
   return scenarioSession.canUndo;
 });
 const canRedo = computed(() => {
-  void projectRevision.value;
+  void projectSnapshot.value;
   return scenarioSession.canRedo;
 });
 const unsubscribeProjectSession = projectSession.subscribe(snapshot => {
@@ -1122,12 +949,18 @@ const unsubscribeProjectSession = projectSession.subscribe(snapshot => {
   if (next.id !== scenario.value.id) resetTransientScenarioUi();
   scenario.value = next;
   if (refreshDefinitionsOnly) void simulateNow();
-  timelineSelection.value = reconcileTimelineItems(
-    timelineSelection.value,
-    collectTimelineItems(next),
-  );
+  const focus = timelineFocus.value;
+  if (focus?.kind === 'items') {
+    const selection = reconcileTimelineItems(focus.selection, timelineItems.value);
+    if (selection !== focus.selection) applyItemSelection(selection);
+  } else if (
+    focus?.kind === 'connection' &&
+    !next.connections.some(entry => entry.id === focus.id)
+  ) {
+    clearTimelineSelection();
+  }
   if (!projectReadOnly.value) emit('projectChange', snapshot.project);
-  projectRevision.value = snapshot.revision;
+  projectSnapshot.value = snapshot;
 });
 onScopeDispose(() => {
   unsubscribeProjectSession();
@@ -1178,10 +1011,23 @@ const {
   importRecording: importBattleInputRecording,
 });
 
+const {
+  exportDialog,
+  openFileExport,
+  exportProject,
+  exportingHud,
+  exportHud,
+  copyProjectCode,
+  exportPresetFile,
+  exportImage,
+} = useTimelineProjectExport(projectSession, { hud: prepareHudPlan, longImage: renderLongImage });
+
 // 文件面板期间保留预设筛选与草稿。
 const presetManagerSuspended = computed(
   () =>
-    showExportDialog.value || incomingPresets.value !== null || pendingProjectImport.value !== null,
+    exportDialog.value !== null ||
+    incomingPresets.value !== null ||
+    pendingProjectImport.value !== null,
 );
 
 async function acceptOpenedProject(
@@ -1200,14 +1046,17 @@ async function acceptOpenedProject(
     const checked = openProject(merged, { gameDataRepository });
     if (!checked.ok) throw new Error(projectOpenFailureMessage(checked));
     if (!projectSession.commit('importScenarios', () => merged)) return false;
-  } else if (!projectSession.replaceProject(preparedProject)) {
-    return false;
   } else {
+    const previousId = activeProjectScenarioId.value;
+    if (!projectSession.replaceProject(preparedProject)) return false;
+    // 导入同一项目的另一份存档时，方案 ID 可能不变，不能沿用原来的拖动预览与视口。
+    if (activeProjectScenarioId.value === previousId) resetTransientScenarioUi();
+    scenarioViewports.value = new Map();
+    previewPrepExpanded.value.clear();
     simulationService.clearCache();
   }
   resetSimulationPublication();
-  selectedTrack.value = 0;
-  clearTimelineSelection();
+  activateTrack(0, false);
   editorClipboard.value = null;
   await nextTick();
   void ensureCurrentSimulation();
@@ -1221,203 +1070,99 @@ async function acceptOpenedProject(
   return true;
 }
 
-function exportProject(options: { filename: string; scope: ExportScenarioScope }): void {
-  try {
-    exportProjectFile(options.filename, options.scope);
-    ElMessage.success(t('timeline.export.exportJson'));
-  } catch (error) {
-    ElMessage.error(
-      t('timeline.export.failed', {
-        msg: error instanceof Error ? error.message : String(error),
-      }),
-    );
-  }
-}
-
-const exportingHud = ref(false);
-async function exportHud({ filename }: { filename: string }): Promise<void> {
-  if (exportingHud.value) return;
-  exportingHud.value = true;
+async function prepareHudPlan() {
   const source = scenario.value;
-  const revision = projectRevision.value;
-  const unchanged = () => scenario.value === source && projectRevision.value === revision;
-  try {
-    const complete = await ensureCurrentSimulation();
-    const published = publishedSimulation.value;
-    if (!unchanged()) {
-      ElMessage.warning(t('timeline.export.hudChanged'));
-      return;
-    }
-    if (!complete || !published || !sameScenarioSimulationInputs(published.scenario, source)) {
-      throw new Error(simulationError.value ?? t('timeline.export.hudSimulationFailed'));
-    }
-    const documents = new Map(
-      source.tracks.flatMap(track => track?.skillCasts.map(cast => [cast.id, cast] as const) ?? []),
-    );
-    const panels = new Map(published.run.operatorPanels.map(panel => [panel.operatorId, panel]));
-    const plan = buildHudPlan(source, trackModels.value, published.run, {
-      track: track => ({
-        name: operatorName(track.operatorSlug),
-        avatar: track.operatorAssetSlug
-          ? getOperatorAvatarPath(track.operatorAssetSlug)
-          : undefined,
-      }),
-      action: (cast, track) => {
-        const operator =
-          track.operatorSlug === null
-            ? undefined
-            : editorGameDataRepository.getOperator(track.operatorSlug);
-        const element = operator?.element ?? 'physical';
-        if (cast.source.kind === 'custom') {
-          const name = cast.source.name;
-          return { name, actionLabel: name, element: cast.source.element ?? element };
-        }
-
-        const document = documents.get(cast.id);
-        const resolved =
-          operator && document && !cast.resolutionIssue
-            ? resolveEffectiveSkillDefinition(document, operator)
-            : null;
-        const attributes =
-          track.operatorInstanceId === null
-            ? undefined
-            : panels.get(track.operatorInstanceId)?.attributes;
-        const form =
-          operator && attributes ? resolveOperatorPresentationFormKey(operator, attributes) : null;
-        const skillKey = resolved?.definition.key ?? cast.source.skillKey;
-        const groupKey = resolved?.group.key ?? cast.source.skillGroupKey;
-        const entry = track.skillLibrary.find(
-          candidate =>
-            candidate.skillGroupKey === groupKey &&
-            candidate.variantKey === resolved?.variantKey &&
-            candidate.groupPlacementSkillKeys.includes(skillKey),
-        );
-        const fallback =
-          cast.operationType === null ? skillKey : skillTypeLabel(cast.operationType);
-        const actionLabel = entry
-          ? timelineSkillBlockLabel(entry, skillKey, skillSegmentLabels.value, fallback)
-          : fallback;
-        const slug = track.operatorAssetSlug ?? track.operatorSlug;
-        return {
-          name:
-            slug === null
-              ? actionLabel
-              : getOperatorCombatSkillName(
-                  slug,
-                  groupKey,
-                  locale.value,
-                  actionLabel,
-                  resolved?.variantKey ?? form,
-                ),
-          actionLabel,
-          element,
-          icon:
-            operator && resolved
-              ? resolveOperatorSkillIcon(
-                  {
-                    skill: resolved.definition,
-                    group: resolved.group,
-                    origin: resolved.variantKey === undefined ? 'base' : 'variant',
-                  },
-                  form,
-                  operator,
-                )
-              : undefined,
-        };
-      },
-      switchName: t('timeline.markerLabels.controlSwitch'),
-    });
-    const { blob, missingImages } = await createHudPackage(plan, document.baseURI);
-    if (!unchanged()) {
-      ElMessage.warning(t('timeline.export.hudChanged'));
-      return;
-    }
-    downloadBlob(blob, hudPackageFilename(filename));
-    if (missingImages) ElMessage.warning(t('timeline.export.hudExportedWithMissingImages'));
-    else ElMessage.success(t('timeline.export.hudExported'));
-  } catch (error) {
-    ElMessage.error(
-      t('timeline.export.failed', {
-        msg:
-          error instanceof HudPackageSizeError
-            ? t('timeline.export.hudSizeLimit')
-            : error instanceof HudPackageIdentityError
-              ? t('timeline.export.hudInvalidIdentity')
-              : error instanceof Error
-                ? error.message
-                : String(error),
-      }),
-    );
-  } finally {
-    exportingHud.value = false;
+  const complete = await ensureCurrentSimulation();
+  const published = publishedSimulation.value;
+  if (
+    !complete ||
+    !published ||
+    source !== scenario.value ||
+    !sameScenarioSimulationInputs(published.scenario, source)
+  ) {
+    throw new Error(simulationError.value ?? t('timeline.export.hudSimulationFailed'));
   }
-}
+  const panels = new Map(published.run.operatorPanels.map(panel => [panel.operatorId, panel]));
+  return buildHudPlan(source, trackModels.value, published.run, {
+    track: track => ({
+      name: operatorName(track.operatorSlug),
+      avatar: track.operatorAssetSlug ? getOperatorAvatarPath(track.operatorAssetSlug) : undefined,
+    }),
+    action: (cast, track) => {
+      const operator =
+        track.operatorSlug === null
+          ? undefined
+          : editorGameDataRepository.getOperator(track.operatorSlug);
+      const element = operator?.element ?? 'physical';
+      if (cast.source.kind === 'custom') {
+        const name = cast.source.name;
+        return { name, actionLabel: name, element: cast.source.element ?? element };
+      }
 
-async function copyProjectCode(options: { scope: ExportScenarioScope }): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(await createProjectShareCode(options.scope));
-    ElMessage.success(t('timeline.share.copied'));
-  } catch (error) {
-    ElMessage.error(
-      t('timeline.share.copyFailed', {
-        msg: error instanceof Error ? error.message : String(error),
-      }),
-    );
-  }
-}
-
-async function createProjectShareCode(scope: ExportScenarioScope): Promise<string> {
-  const json = serializeProjectDocument(
-    selectProjectExportScope(projectSession.viewedProject, scope),
-  );
-  return compressProjectCode(json);
-}
-
-function createCurrentScenarioShareCode(): Promise<string> {
-  return createProjectShareCode('current');
-}
-
-function openSmallImageExport(options: { filename: string; duration: number }): void {
-  smallImageExportInitial.value = options;
-  showExportDialog.value = false;
-  showSmallImageExport.value = true;
-}
-
-async function exportTimelineLongImage(options: {
-  filename: string;
-  duration: number;
-}): Promise<void> {
-  showExportDialog.value = false;
-  const loading = ElLoading.service({
-    lock: true,
-    text: t('timeline.export.rendering', { seconds: options.duration }),
-    background: 'rgba(0, 0, 0, 0.9)',
+      const resolved = cast.resolutionIssue ? undefined : cast.resolved;
+      const attributes =
+        track.operatorInstanceId === null
+          ? undefined
+          : panels.get(track.operatorInstanceId)?.attributes;
+      const form =
+        operator && attributes ? resolveOperatorPresentationFormKey(operator, attributes) : null;
+      const skillKey = resolved?.definition.key ?? cast.source.skillKey;
+      const groupKey = resolved?.group.key ?? cast.source.skillGroupKey;
+      const entry = track.skillLibrary.find(
+        candidate =>
+          candidate.skillGroupKey === groupKey &&
+          candidate.variantKey === resolved?.variantKey &&
+          candidate.skills.some(skill => skill.skillKey === skillKey),
+      );
+      const fallback = cast.operationType === null ? skillKey : skillTypeLabel(cast.operationType);
+      const actionLabel = entry
+        ? timelineSkillBlockLabel(entry, skillKey, skillSegmentLabels.value, fallback)
+        : fallback;
+      const slug = track.operatorAssetSlug ?? track.operatorSlug;
+      return {
+        name:
+          slug === null
+            ? actionLabel
+            : getOperatorCombatSkillName(
+                slug,
+                groupKey,
+                locale.value,
+                actionLabel,
+                resolved?.variantKey ?? form,
+              ),
+        actionLabel,
+        element,
+        icon:
+          operator && resolved
+            ? resolveOperatorSkillIcon(
+                {
+                  skill: resolved.definition,
+                  group: resolved.group,
+                },
+                form,
+                operator,
+              )
+            : undefined,
+      };
+    },
+    switchName: t('timeline.markerLabels.controlSwitch'),
   });
+}
+
+async function renderLongImage(duration: number) {
   try {
     renderAllTimelineEffects.value = true;
     await nextTick();
     const timelineMain = document.querySelector<HTMLElement>('.timeline-main');
     if (timelineMain === null) throw new Error('timeline workspace missing');
-    const prepWidth = timelineFramePx(0);
-    const filename = imageFilename(options.filename);
-    const blob = await captureTimelineLongImage(timelineMain, {
-      durationSeconds: options.duration,
+    return await captureTimelineLongImage(timelineMain, {
+      durationSeconds: duration,
       pxPerFrame: pxPerFrame.value,
-      prepWidth,
+      prepWidth: timelineFramePx(0),
       trackHeaderWidth: TIMELINE_TRACK_HEADER_WIDTH,
     });
-    const exportImage = await embedProjectCodeInPng(blob, await createCurrentScenarioShareCode());
-    downloadBlob(exportImage, filename);
-    ElMessage.success(t('timeline.export.imageExported', { filename }));
-  } catch (error) {
-    ElMessage.error(
-      t('timeline.export.failed', {
-        msg: error instanceof Error ? error.message : String(error),
-      }),
-    );
   } finally {
     renderAllTimelineEffects.value = false;
-    loading.close();
   }
 }
 
@@ -1435,76 +1180,64 @@ function globalEffectDisplayName(id: string): string | null {
   return definition.nameKey !== undefined && te(definition.nameKey) ? t(definition.nameKey) : id;
 }
 
-const operatorBuffDisplayNameKeys = computed(() => {
+const definitionBuffNames = computed(() => {
   operatorDefinitionRevision.value;
-  const names = new Map<string, BuffDisplayName>(
-    collectBuffDisplayNameKeys([
-      editorGameDataRepository.getCommonBuffDefinitions?.() ?? {},
-      ...[
-        ...editorGameDataRepository.getOperators(),
-        ...editorGameDataRepository.getWeapons(),
-        ...editorGameDataRepository.getGearSets(),
-      ].map(owner => owner.buffDefinitions ?? {}),
-    ]),
-  );
-  // 全局效果的 Buff 以效果 ID 编译；显示名沿用效果名。
-  for (const reference of globalEffectReferences.value ?? []) {
-    const name = globalEffectDisplayName(reference.effectId);
-    if (name !== null) names.set(`scenario:effect:${reference.effectId}`, { text: name });
+  return collectBuffDisplayNameKeys([
+    editorGameDataRepository.getCommonBuffDefinitions?.() ?? {},
+    ...[
+      ...editorGameDataRepository.getOperators(),
+      ...editorGameDataRepository.getWeapons(),
+      ...editorGameDataRepository.getGearSets(),
+    ].map(owner => owner.buffDefinitions ?? {}),
+  ]);
+});
+
+function captureBuffNames(published: ScenarioDocument) {
+  const names = new Map<string, BuffDisplayName>(definitionBuffNames.value);
+  for (const { effectId } of published.globalConfig.effects ?? []) {
+    const template = projectDefinitionLibrary.value.globalEffects?.[effectId];
+    const effect = gameDataRepository.getGlobalEffect(effectId);
+    if (template || effect)
+      names.set(
+        `scenario:effect:${effectId}`,
+        template ? { text: template.name } : (effect?.nameKey ?? { text: effectId }),
+      );
   }
   return names;
-});
+}
 
-const buildSourceOperators = computed(() => {
+const equipmentSources = computed(() => {
   operatorDefinitionRevision.value;
-  return capturePublishedOperatorMetadata(scenario.value, editorGameDataRepository);
+  return capturePublishedEquipment(editorGameDataRepository);
 });
+const buildSources = computed(() =>
+  createCombatSources(
+    scenario.value,
+    capturePublishedOperatorMetadata(scenario.value, editorGameDataRepository),
+    equipmentSources.value,
+  ),
+);
 
-const {
-  operatorDialogTrack,
-  weaponDialogTrack,
-  gearDialogTarget,
-  showOperatorBuildDialog,
-  showWeaponBuildDialog,
-  showGearBuildDialog,
-  panelDialogTrack,
-  loadoutModels,
-  selectedLoadoutModel,
-  selectedWeaponSlug,
-  selectableWeapons,
-  selectedGearSlug,
-  selectableGears,
-  selectedGearBuild,
-  panelResolution,
-  buildAttributes,
-  buildPreview,
-  selectedPanel,
-  openOperatorDialog: openOperatorDialogNow,
-  selectTrack,
-  selectOperator,
-  clearOperator,
-  openWeaponDialog: openWeaponDialogNow,
-  openPanelDialog,
-  selectWeapon,
-  clearWeapon,
-  openGearDialog: openGearDialogNow,
-  switchGearDialogSlot,
-  selectGear,
-  clearGear,
-  changeGearRefineTier,
-  updateWeaponBuild,
-  updateOperatorBuild,
-  updateGearBuild,
-  applyBuildPreset,
-} = useTimelineLoadoutEditor({
+const loadoutEditor = useTimelineLoadoutEditor({
   scenario: committedScenario,
   session: scenarioSession,
   selectedTrack,
-  clearTimelineSelection,
+  activateTrack,
   gameData: editorGameDataRepository,
   definitionRevision: operatorDefinitionRevision,
   ids,
 });
+
+const {
+  loadoutDialog,
+  openLoadoutDialog: showLoadoutDialog,
+  loadoutModels,
+  panelResolution,
+  buildAttributes,
+  buildPreview,
+  selectTrack,
+  applyBuildPreset,
+} = loadoutEditor;
 
 let fullGameDataRevisionApplied = false;
 async function ensureAllGameData(): Promise<void> {
@@ -1551,61 +1284,25 @@ function openTrackOperator(trackIndex: TrackIndex, event?: MouseEvent): void {
   if (event?.[primaryModifier().key]) {
     void openOperatorPresets(trackIndex);
   } else {
-    void openOperatorDialog(trackIndex);
+    openLoadoutDialog({ kind: 'operator', trackIndex });
   }
 }
 
-async function openOperatorDialog(trackIndex?: TrackIndex): Promise<void> {
-  if (scenarioReadOnly.value) return;
-  await openAfterGameDataLoad('operators', () => openOperatorDialogNow(trackIndex));
-}
-
-function openLoadoutBuildDialog(trackIndex: TrackIndex): void {
-  if (scenarioReadOnly.value || trackDocuments.value[trackIndex]?.operator == null) return;
-  selectTrack(trackIndex);
-  activeLoadoutBuildTab.value = 'operator';
-  showLoadoutBuildDialog.value = true;
-}
-
-async function openWeaponDialog(trackIndex?: TrackIndex): Promise<void> {
-  if (scenarioReadOnly.value) return;
-  await openAfterGameDataLoad('weapons', () => openWeaponDialogNow(trackIndex));
-}
-
-async function openGearDialog(trackIndex?: TrackIndex, slot?: TrackGearSlot): Promise<void> {
-  if (scenarioReadOnly.value) return;
-  await openAfterGameDataLoad('gears', () => openGearDialogNow(trackIndex, slot));
-}
-const monitoredEnemyId = ref(firstScenarioEnemy(scenario.value).id);
-const enemyDetailOpen = ref(false);
-const multiEnemyEnabled = computed(() => isMultiEnemyModeEnabled(scenario.value));
-const multiEnemyRequired = computed(() => requiresMultiEnemyMode(scenario.value));
-const showingEnemyOverview = computed(() => multiEnemyEnabled.value && !enemyDetailOpen.value);
-watch(multiEnemyEnabled, () => {
-  enemyDetailOpen.value = false;
-  monitoredEnemyId.value = firstScenarioEnemy(scenario.value).id;
+watch(mobileLayout, () => {
+  if (loadoutDialog.value?.kind === 'build') loadoutDialog.value = null;
 });
-function openEnemyDetail(id: string): void {
-  monitoredEnemyId.value = id;
-  enemyDetailOpen.value = true;
+
+function openLoadoutDialog(target: LoadoutDialog): void {
+  if (target.kind === 'panel') return showLoadoutDialog(target);
+  if (scenarioReadOnly.value) return;
+  if (target.kind === 'build') return showLoadoutDialog(target);
+  const group = { operator: 'operators', weapon: 'weapons', gear: 'gears' } as const;
+  const source = committedScenario.value;
+  void openAfterGameDataLoad(group[target.kind], () => {
+    if (!scenarioReadOnly.value && committedScenario.value === source) showLoadoutDialog(target);
+  });
 }
-function toggleMultiEnemy(): void {
-  if (multiEnemyRequired.value) return;
-  commitScenario('toggleMultiEnemy', current => ({
-    ...current,
-    level:
-      current.level.kind === 'singleEnemy'
-        ? { kind: 'multiEnemies', enemies: [current.level.enemy] }
-        : { kind: 'singleEnemy', enemy: firstScenarioEnemy(current) },
-    ...(isMultiEnemyModeEnabled(current)
-      ? { battle: { ...current.battle, enemyAutomaticDeath: false } }
-      : {}),
-  }));
-}
-watch(activeProjectScenarioId, () => {
-  enemyDetailOpen.value = false;
-  monitoredEnemyId.value = firstScenarioEnemy(scenario.value).id;
-});
+
 const {
   enemies,
   instances: enemyInstances,
@@ -1616,52 +1313,80 @@ const {
   selectStageEnemies,
   selectCustomEnemy,
   saveEnemyValues,
+  enemyDetailOpen,
+  showingEnemyOverview,
+  monitoredEnemyId,
+  multiEnemyEnabled,
+  multiEnemyRequired,
+  toggleMultiEnemy,
+  openEnemyDetail,
+  updateEnemyLifecycle,
+  renameEnemyInstance,
+  removeEnemyInstance,
+  reorderEnemyInstance,
+  setEnemyTarget,
+  removeEnemyTarget,
+  addEnemyInstance,
 } = useTimelineEnemyEditor({
-  enemyInstanceId: monitoredEnemyId,
   scenario,
-  session: scenarioSession,
+  commit: commitScenario,
+  ids,
   gameData: editorGameDataRepository,
-  fps: PROJECT_FPS,
-});
-watch(enemyInstances, () => {
-  if (monitoredEnemyIndex.value < 0) monitoredEnemyId.value = monitoredEnemyInstance.value.id;
 });
 
 const trackModels = useTrackProjections(committedScenario, (track, index) => {
   void operatorDefinitionRevision.value;
   return projectTimelineTrack(track, index, editorGameDataRepository);
 });
-const projectedControlSwitches = computed(() =>
-  projectControlSwitchMarkers(
+const operatorMarkers = computed(() =>
+  projectOperatorMarkers(
     publishedReceiptEntries.value,
     committedTracks.value,
-    battleSettings.value.automaticControlSwitches !== false,
+    settings.value.automaticControlSwitches,
   ),
 );
-const controlSwitchWarnings = computed(() =>
-  projectControlSwitchWarnings(publishedReceiptEntries.value, committedTracks.value),
-);
-function controlSwitchWarning(
-  trackIndex: number,
-  frame: number,
-  kind: 'manual' | 'automatic' | 'skill',
+
+function switchDisplay(
+  marker: ProjectedControlSwitch | Extract<ScenarioMarkerDocument, { kind: 'controlSwitch' }>,
+  trackIndex: TrackIndex,
 ) {
-  return (
-    controlSwitchWarnings.value.get(controlSwitchDiagnosticKey(trackIndex, frame, kind)) ?? []
-  )
-    .map(reason => t(`timeline.skillWarnings.${reason}`))
-    .join('\n');
+  const kind = marker.kind === 'controlSwitch' ? 'manual' : marker.kind;
+  const reasons =
+    operatorMarkers.value.warnings.get(
+      controlSwitchDiagnosticKey(trackIndex, marker.frame, kind),
+    ) ?? [];
+  const warning = reasons.map(reason => t(`timeline.skillWarnings.${reason}`)).join('\n');
+  if (marker.kind === 'controlSwitch')
+    return {
+      ...markerBindings(marker, t('timeline.markerLabels.controlSwitch')),
+      selected: isItemSelected(marker.kind, marker.id),
+      dragging: itemDragging(marker.kind, marker.id),
+      warning: !!warning,
+      title: warning,
+    };
+  const label = t(
+    marker.kind === 'skill'
+      ? 'timeline.markerLabels.skillControlSwitch'
+      : 'timeline.markerLabels.automaticControlSwitch',
+  );
+  const help = marker.kind === 'skill' ? label : t('timeline.header.automaticControlSwitchesHelp');
+  return {
+    projected: true,
+    label,
+    warning: !!warning,
+    title: [help, warning].filter(Boolean).join('\n'),
+  };
 }
-const skillCastDefinitionDurations = computed(
-  () =>
-    new Map(
-      trackModels.value.flatMap(track =>
-        track.skillCasts.map(
-          cast => [cast.id, skillPlacementDisplayFrames(cast.durationFrames)] as const,
-        ),
-      ),
-    ),
-);
+const castsById = computed(() => {
+  const index = new Map<
+    string,
+    { track: TimelineTrackViewModel; model: TimelineSkillCastViewModel }
+  >();
+  for (const track of trackModels.value) {
+    for (const model of track.skillCasts) index.set(model.id, { track, model });
+  }
+  return index;
+});
 const exportShareTracks = computed<readonly TimelineShareTrack[]>(() =>
   trackModels.value
     .filter(track => track.operatorInstanceId !== null)
@@ -1681,12 +1406,10 @@ const exportShareTracks = computed<readonly TimelineShareTrack[]>(() =>
         icon:
           track.operatorAssetSlug === null || cast.operationType === null
             ? null
-            : skillDisplayIcon(
+            : (trackSkillViews.value[track.trackIndex]?.icon(
                 cast.operationType,
-                track.operatorSlug,
-                track.trackIndex,
                 cast.source.kind === 'operatorSkill' ? cast.source.skillKey : undefined,
-              ),
+              ) ?? null),
       })),
     })),
 );
@@ -1710,17 +1433,10 @@ const battleEditor = createBattleSettingsEditor(commitScenario, () =>
 const selectedTrackModel = computed(() => trackModels.value[selectedTrack.value]!);
 const mobileStatuses = computed(() =>
   groupMobileStatuses({
-    casts: trackModels.value.flatMap(track =>
-      track.skillCasts.map(cast => ({
-        id: cast.id,
-        operatorId: track.operatorInstanceId,
-        startFrame: castActualStartFrame(cast.id, cast.startFrame),
-        endFrame: visibleSkillEndFrames.value.get(cast.id) ?? cast.startFrame + cast.durationFrames,
-      })),
-    ),
+    casts: skillWindows.value,
     enemyId: monitoredEnemyId.value,
     origins: publishedOrigins.value,
-    buffs: buffTimelineSegments.value,
+    buffs: timelineEffects.value.buffs,
     physical: physicalStatusSegments.value,
     attachments: attachmentBuffIds,
     iconOf: segment => buffIcon(segment) ?? resolveImage(segment.icon),
@@ -1741,41 +1457,28 @@ const mobileTracks = computed<MobileTrack[]>(() =>
         loadout?.weapon === null || loadout?.weapon === undefined
           ? null
           : {
-              name:
-                loadout.weapon.definition.displayName ??
-                getWeaponGameName(
-                  loadout.weapon.definition.assetSlug ?? loadout.weapon.weaponSlug,
-                  locale.value,
-                ),
+              name: loadoutNames.value.weapon(loadout.weapon.weaponSlug),
               icon: resolveImage(loadout.weapon.definition.icon) ?? null,
               level: loadout.weapon.level,
             },
-      gears: (['armor', 'gloves', 'accessory1', 'accessory2'] as const).map(slot => {
+      gears: TRACK_GEAR_SLOTS.map(slot => {
         const gear = loadout?.gears[slot];
         return {
           slot,
-          name:
-            gear === null || gear === undefined
-              ? ''
-              : (gear.definition.displayName ??
-                getGearPieceGameName(gear.definition.assetSlug ?? gear.gearSlug, locale.value)),
+          name: gear ? loadoutNames.value.gear(gear.gearSlug) : '',
           icon: resolveImage(gear?.definition.icon) ?? null,
         };
       }),
       casts: track.skillCasts.map(cast => {
-        const visualStartFrame = castActualStartFrame(cast.id, cast.startFrame);
+        const { startFrame: visualStartFrame, endFrame } = skillWindows.value.get(cast.id)!;
         const statuses = mobileStatuses.value.get(cast.id) ?? [];
         return {
           id: cast.id,
           label: timelineCastLabel(cast, track),
           startFrame: cast.startFrame,
           visualStartFrame,
-          durationFrames: Math.max(
-            0,
-            (visibleSkillEndFrames.value.get(cast.id) ?? cast.startFrame + cast.durationFrames) -
-              visualStartFrame,
-          ),
-          color: cast.color ?? skillAccentColor(cast.operationType, track.operatorSlug),
+          durationFrames: endFrame - visualStartFrame,
+          color: cast.color ?? skillAccentColor(cast.operationType, track.operatorElement),
           isAttack: cast.operationType === 'basicAttack',
           disabled: cast.disabled,
           locked: cast.locked,
@@ -1800,12 +1503,11 @@ const mobileTracks = computed<MobileTrack[]>(() =>
           durationBars: mobileDurationBars(
             statuses,
             attachmentBuffIds,
-            visualStartFrame,
-            projectDurationBars(
-              cast.operationType === 'ultimate',
-              cooldownsByCast.value.get(cast.id),
-              skillCastPlacementActualFrames.value.get(cast.id) ?? visualStartFrame,
-            ),
+            visualStartFrame -
+              (skillCastPlacementActualFrames.value.get(cast.id) ?? visualStartFrame),
+            compatibleSkillCastReceiptIds.value.has(cast.id)
+              ? cooldownsByCast.value.get(cast.id)
+              : undefined,
           ),
         };
       }),
@@ -1817,37 +1519,22 @@ const mobileLibrary = computed<MobileLibraryEntry[]>(() =>
     entryKey: entry.entryKey,
     label: skillLibraryEntryName(entry),
     operationType: skillLibraryTypeLabel(entry),
-    color: skillAccentColor(entry.operationType, selectedTrackModel.value.operatorSlug),
+    color: skillAccentColor(entry.operationType, selectedTrackModel.value.operatorElement),
     icon:
       entry.operationType === 'battleSkill' ||
       entry.operationType === 'comboSkill' ||
       entry.operationType === 'ultimate'
-        ? skillDisplayIcon(
-            entry.operationType,
-            selectedTrackModel.value.operatorSlug,
-            selectedTrack.value,
-            entry.skills[0]?.skillKey,
-          )
+        ? libraryIcon(entry)
         : '',
-    durationFrames: entry.skills.reduce((total, skill) => total + skill.timelineBlockFrames, 0),
+    durationFrames: libraryPlacementFrames(entry),
     skills: entry.skills.map(skill => ({
       skillKey: skill.skillKey,
       label:
-        timelineSkillSegmentLabel(entry, skill.skillKey, skillSegmentLabels.value) ??
+        skillSegmentLabel(entry, skill.skillKey, skillSegmentLabels.value, 'timeline') ??
         skill.skillKey,
     })),
   })),
 );
-const selectedConsumableUse = computed(() => {
-  const id = selectedConsumableUseId.value;
-  if (id === null) return null;
-  const use = scenario.value.markers.find(
-    marker => marker.kind === 'consumableUse' && marker.id === id,
-  );
-  return use?.kind === 'consumableUse'
-    ? { trackIndex: resolveScenarioMarkerTrack(trackDocuments.value, use.owner), use }
-    : null;
-});
 const selectedLibraryEntry = computed(() => {
   const selection = selectedLibrarySkill.value;
   if (selection === null) return null;
@@ -1865,19 +1552,15 @@ const placementLibraryEntry = computed(() => {
   );
 });
 function librarySkillPreview(entry: TimelineSkillLibraryEntryViewModel, skillKey?: string) {
-  const placedSkillKey = skillKey;
-  const segment = entry.skills.find(skill => skill.skillKey === placedSkillKey);
+  const frames = libraryPlacementFrames(entry, skillKey);
   return {
     name:
-      placedSkillKey === undefined
-        ? skillLibraryTypeLabel(entry)
-        : (timelineSkillSegmentLabel(entry, placedSkillKey, skillSegmentLabels.value) ??
-          skillLibraryTypeLabel(entry)),
-    duration:
-      segment === undefined
-        ? skillDurationSeconds(entry)
-        : skillPlacementDisplayFrames(segment.timelineBlockFrames) / PROJECT_FPS,
-    color: skillAccentColor(entry.operationType, selectedTrackModel.value.operatorSlug),
+      (skillKey === undefined
+        ? null
+        : skillSegmentLabel(entry, skillKey, skillSegmentLabels.value, 'timeline')) ??
+      skillLibraryTypeLabel(entry),
+    duration: skillKey === undefined ? libraryDurationSeconds(frames) : frames / PROJECT_FPS,
+    color: skillAccentColor(entry.operationType, selectedTrackModel.value.operatorElement),
     scale: pxPerFrame.value * PROJECT_FPS,
   };
 }
@@ -1945,7 +1628,6 @@ onScopeDispose(() => {
   window.removeEventListener('contextmenu', cancelPlacementFromContextMenu, true);
 });
 watch(selectedTrack, () => {
-  selectedLibrarySkill.value = null;
   const placement = libraryPlacement.value;
   if (placement === null) return;
   const replacement = selectedTrackModel.value.skillLibrary.find(
@@ -1969,13 +1651,13 @@ const simulationService = new WorkerScenarioSimulationService(
       type: 'module',
     },
   ),
-  currentScenario => captureScenarioSimulationGameData(currentScenario, editorGameDataRepository),
+  selection => selection.capture(editorGameDataRepository),
   buildPreview,
 );
 onScopeDispose(() => simulationService.dispose());
 const skillPlacementTransaction = new SkillPlacementTransaction(
   simulationService,
-  () => projectRevision.value,
+  () => projectSnapshot.value.revision,
 );
 onScopeDispose(() => skillPlacementTransaction.cancel());
 const {
@@ -2003,44 +1685,41 @@ watch(
 );
 const {
   battleLogSnapshot,
-  publishedOperators,
-  publishedWeaponSources,
-  publishedGearIcons,
-  publishedGearSources,
-  publishedGearSetIcons,
+  publishedSources,
   publishedReceiptEntries,
+  operatorStatuses,
+  publishedOrigins,
+  publishedEnemies,
+  enemyTimelines,
+  timelineEffects,
+  hitReceipts,
+  physicalStatusSegments,
+  operatorPassiveUiTimelineSegments,
+  comboWindowSegments,
+  controlledComboCooldownBands,
+  cooldownsByCast,
+  enhancementsByCast,
+  ultimateTimeDilationCastIds,
+  publishedTimeDilationBands,
 } = usePublishedSimulationDisplay(
   publishedSimulation,
   editorGameDataRepository,
-  () => editorGameDataRepository.getWeapons(),
+  equipmentSources,
   {
     skill: timelineCastLabel,
-    buffNameKeys: () =>
-      new Map(
-        [...operatorBuffDisplayNameKeys.value].flatMap(([id, name]) =>
-          typeof name === 'string' ? [[id, name] as const] : [],
-        ),
-      ),
+    buffNameKeys: captureBuffNames,
     operator: name =>
       name.displayName ??
       (name.assetSlug === null
         ? t('timeline.emptyTrack')
         : getOperatorGameName(name.assetSlug, locale.value)),
-    color: (cast, track) => skillAccentColor(cast.operationType, track.operatorSlug),
+    color: (cast, track) => skillAccentColor(cast.operationType, track.operatorElement),
   },
-  () => editorGameDataRepository.getGears(),
-  () => editorGameDataRepository.getGearSets(),
+  { scenario: committedScenario, tracks: trackModels },
 );
+const operatorBuffDisplayNameKeys = computed(() => battleLogSnapshot.value?.buffDisplayNameKeys);
 const dodgeMarkerResults = computed(() =>
   projectDodgeMarkerDiagnostics(publishedReceiptEntries.value),
-);
-const dodgeMarkerWarningIds = computed(
-  () =>
-    new Set(
-      [...dodgeMarkerResults.value]
-        .filter(([, result]) => result.status !== 'normal')
-        .map(([id]) => id),
-    ),
 );
 const dodgeMarkerDiagnosticsById = computed(
   () =>
@@ -2064,13 +1743,6 @@ const dodgeMarkerDiagnosticsById = computed(
       ]),
     ),
 );
-const selectedOperatorCustomDefinition = computed(() => {
-  const slug = selectedLoadoutModel.value.operator?.operatorSlug;
-  return slug === undefined
-    ? undefined
-    : projectDefinitionLibrary.value.operators[slug]?.definition;
-});
-
 const selectedLibraryInspectorModel = computed(() => {
   const entry = selectedLibraryEntry.value;
   if (entry === null) {
@@ -2083,61 +1755,54 @@ const selectedLibraryInspectorModel = computed(() => {
       segments: [] as readonly string[],
     };
   }
+  const skillKey = selectedLibrarySkill.value?.skillKey;
   return {
-    name: selectedLibrarySkillName(),
+    name:
+      skillKey === undefined
+        ? skillLibraryEntryName(entry)
+        : skillName(skillKey, selectedTrackModel.value.operatorSlug),
     operatorName: operatorName(selectedTrackModel.value.operatorSlug),
     typeLabel: skillLibraryTypeLabel(entry),
     skillGroupKey: entry.skillGroupKey,
-    durationFrames: selectedLibrarySkillDurationFrames(),
+    durationFrames: libraryPlacementFrames(entry, skillKey),
     segments: skillSegments(entry).map(segment => segment.label),
   };
 });
-const gearSetNames = computed<Readonly<Record<string, string>>>(() => {
-  // 装备目录按需加载后，仓库查询结果会变化，需要同步刷新套装名称。
+const loadoutNames = computed(() => {
   void operatorDefinitionRevision.value;
-  return Object.fromEntries(
-    editorGameDataRepository
-      .getGearSets()
-      .map(definition => [
-        definition.slug,
-        definition.displayName ?? getGearSetGameName(definition.slug, locale.value),
-      ]),
+  return loadoutText(
+    editorGameDataRepository,
+    locale.value,
+    projectDefinitionLibrary.value.gearSets,
   );
 });
-const gearSetTextSlugs = computed<Readonly<Record<string, string>>>(() =>
-  Object.fromEntries(
-    Object.values(projectDefinitionLibrary.value.gearSets).map(template => [
-      template.id,
-      template.origin?.templateId ?? template.id,
-    ]),
-  ),
-);
 const loadoutIcons = computed(() =>
   loadoutModels.value.map(loadout => ({
     weaponIcon: resolveImage(loadout?.weapon?.definition.icon) ?? null,
-    gearIcons: {
-      armor: resolveImage(loadout?.gears.armor?.definition.icon) ?? null,
-      gloves: resolveImage(loadout?.gears.gloves?.definition.icon) ?? null,
-      accessory1: resolveImage(loadout?.gears.accessory1?.definition.icon) ?? null,
-      accessory2: resolveImage(loadout?.gears.accessory2?.definition.icon) ?? null,
-    },
+    gearIcons: mapGearSlots(slot => resolveImage(loadout?.gears[slot]?.definition.icon) ?? null),
   })),
 );
 const activeGearSetLabelsByTrack = computed(() =>
   loadoutModels.value.map(loadout =>
-    projectActiveGearSetLabels(loadout, gearSetNames.value).join(' / '),
+    activeGearSets(Object.values(loadout.gears), loadoutNames.value.gearSet)
+      .map(set => set.name)
+      .join(' / '),
   ),
 );
-const operatorBuildPanel = computed(() => {
-  return panelResolution.value.panels.get(selectedTrack.value) ?? null;
-});
-const operatorFormNamesByTrack = computed<readonly (string | null)[]>(() =>
-  trackModels.value.map(track => {
-    const operator = loadoutModels.value[track.trackIndex]?.operator ?? null;
-    const panel = panelResolution.value.panels.get(track.trackIndex) ?? null;
-    if (operator === null || panel === null) return null;
-    const formKey = resolveOperatorPresentationFormKey(operator.definition, panel.attributes);
-    if (formKey === null) return null;
+const trackSkillViews = computed(() =>
+  loadoutModels.value.map(({ operator, trackIndex }) =>
+    operator
+      ? operatorSkillPresentation(
+          operator.definition,
+          panelResolution.value.panels.get(trackIndex)?.attributes,
+        )
+      : null,
+  ),
+);
+const operatorFormNamesByTrack = computed(() =>
+  loadoutModels.value.map(({ operator, trackIndex }) => {
+    const formKey = trackSkillViews.value[trackIndex]?.formKey;
+    if (!operator || formKey == null) return null;
     return getOperatorFormName(
       operator.definition.assetSlug ?? operator.operatorSlug,
       formKey,
@@ -2149,51 +1814,27 @@ const selectedOperatorFormName = computed(
   () => operatorFormNamesByTrack.value[selectedTrack.value] ?? null,
 );
 
-const panelDialogOperator = computed(() => {
-  const trackIndex = panelDialogTrack.value;
-  return trackIndex === null
-    ? null
-    : (loadoutModels.value[trackIndex]?.operator?.definition ?? null);
-});
-const panelDialogOperatorName = computed(() =>
-  operatorName(panelDialogOperator.value?.slug ?? null),
-);
 const selectedCastModel = computed(() => {
-  if (selectedCastId.value === null) return null;
-  for (const trackModel of trackModels.value) {
-    const castModel = trackModel.skillCasts.find(cast => cast.id === selectedCastId.value);
-    const cast = trackDocuments.value[trackModel.trackIndex]?.skillCasts.find(
-      candidate => candidate.id === selectedCastId.value,
-    );
-    if (castModel !== undefined && cast !== undefined) {
-      const operator = editorGameDataRepository.getOperator(trackModel.operatorSlug ?? '');
-      let template: SkillDefinition | null = null;
-      if (operator !== null) {
-        try {
-          template = resolveSkillTemplateDefinition(cast, operator).definition;
-        } catch {
-          // 模板内部 key 可自由编辑；失配由技能块原地诊断，不删除时间轴内容。
-        }
-      }
-      const currentDefinition = cast.customDefinition ?? template;
-      const levelSource = currentDefinition?.levelSource;
-      const skillLevel =
-        levelSource === undefined
-          ? 1
-          : (trackDocuments.value[trackModel.trackIndex]?.operator?.skillLevels[levelSource] ?? 1);
-      return {
-        trackIndex: trackModel.trackIndex,
-        cast,
-        model: castModel,
-        operationType: castModel.operationType,
-        label: timelineCastLabel(castModel, trackModel),
-        currentDefinition,
-        operator,
-        skillLevel,
-      };
-    }
-  }
-  return null;
+  const id = selectedCastId.value;
+  if (id === null) return null;
+  const entry = castsById.value.get(id);
+  if (!entry) return null;
+  const { track, model } = entry;
+  const document = trackDocuments.value[track.trackIndex];
+  const cast = document?.skillCasts.find(candidate => candidate.id === id);
+  if (!cast) return null;
+  const operator = editorGameDataRepository.getOperator(track.operatorSlug ?? '');
+  const currentDefinition = cast.customDefinition ?? model.resolved?.definition ?? null;
+  const source = currentDefinition?.levelSource;
+  return {
+    model,
+    trackIndex: track.trackIndex,
+    cast,
+    label: timelineCastLabel(model, track),
+    currentDefinition,
+    operator,
+    skillLevel: source === undefined ? 1 : (document?.operator?.skillLevels[source] ?? 1),
+  };
 });
 const skillGraphEditorTarget = shallowRef<{
   readonly operatorSlug?: string;
@@ -2290,54 +1931,100 @@ function saveSkillGraphDefinition(
     ),
   );
 }
-type MarkerOfKind<K extends ScenarioMarkerDocument['kind']> = Extract<
+type TrackActionMarker = Extract<
   ScenarioMarkerDocument,
-  { kind: K }
+  {
+    kind: 'consumableUse' | 'pickup' | 'operatorHit' | 'dodge';
+  }
 >;
+
+// 同帧重叠时，闪避覆盖交互标记，交互标记覆盖物品。
+const markerOrder = { consumableUse: 0, pickup: 1, operatorHit: 1, dodge: 2 };
 const markersByTrack = computed(() => {
   const groups = trackDocuments.value.map(() => ({
-    controlSwitch: [] as MarkerOfKind<'controlSwitch'>[],
-    dodge: [] as MarkerOfKind<'dodge'>[],
-    consumableUse: [] as MarkerOfKind<'consumableUse'>[],
-    interactions: [] as MarkerOfKind<'pickup' | 'operatorHit'>[],
+    controlSwitch: [] as Extract<ScenarioMarkerDocument, { kind: 'controlSwitch' }>[],
+    framed: [] as TrackActionMarker[],
   }));
-  for (const marker of scenario.value.markers) {
-    if (!hasOperatorOwner(marker)) continue;
-    const group = groups[resolveScenarioMarkerTrack(trackDocuments.value, marker.owner)]!;
-    switch (marker.kind) {
-      case 'controlSwitch':
-        group.controlSwitch.push(marker);
-        break;
-      case 'dodge':
-        group.dodge.push(marker);
-        break;
-      case 'consumableUse':
-        group.consumableUse.push(marker);
-        break;
-      default:
-        if (marker.owner.scope === 'operator') group.interactions.push(marker);
-    }
+  for (const { point, trackIndex } of timelineItems.value.values()) {
+    if (trackIndex === undefined || !point || !hasOperatorOwner(point)) continue;
+    const group = groups[trackIndex]!;
+    if (point.kind === 'controlSwitch') group.controlSwitch.push(point);
+    else if (
+      point.owner.scope === 'operator' ||
+      point.kind === 'dodge' ||
+      point.kind === 'consumableUse'
+    )
+      group.framed.push(point);
   }
+  for (const group of groups)
+    group.framed.sort((a, b) => markerOrder[a.kind] - markerOrder[b.kind]);
   return groups;
 });
-const selectedStoredMarker = computed(() => {
-  const selected = selectedMarker.value;
-  return (
-    selected &&
-    scenario.value.markers.find(
-      marker => marker.kind === selected.kind && marker.id === selected.id,
-    )
-  );
-});
-const selectedInteractionMarker = computed(() => {
-  const marker = selectedStoredMarker.value;
-  return marker?.kind === 'pickup' ||
-    marker?.kind === 'operatorHit' ||
-    marker?.kind === 'comboCooldownControl'
-    ? marker
-    : null;
-});
-function interactionMarkerTitle(marker: NonNullable<typeof selectedInteractionMarker.value>) {
+
+const controlSwitchRows = computed(() =>
+  markersByTrack.value.map(({ controlSwitch }, index) => [
+    ...controlSwitch,
+    ...(operatorMarkers.value.switches[index] ?? []),
+  ]),
+);
+
+function actionMarkerDisplay(marker: TrackActionMarker, trackIndex: TrackIndex) {
+  let label: string;
+  let title: string | undefined;
+  let warning: '!' | '?' | undefined;
+  let icon: string | undefined;
+  let successOffset: number | undefined;
+  const left = timelineFramePx(marker.frame);
+  switch (marker.kind) {
+    case 'consumableUse':
+      label = getConsumableGameName(marker.consumableId);
+      icon = resolveImage(gameDataRepository.getConsumable(marker.consumableId)?.icon);
+      break;
+    case 'dodge': {
+      label = t(`timeline.markerLabels.${marker.mode.kind}`);
+      title = dodgeMarkerDiagnosticsById.value.get(marker.id)?.join('\n');
+      const status = dodgeMarkerResults.value.get(marker.id)?.status;
+      if (status && status !== 'normal') warning = status === 'warning' ? '!' : '?';
+      if (
+        selectedMarker.value?.kind === 'dodge' &&
+        selectedMarker.value.id === marker.id &&
+        marker.mode.kind === 'perfectDodge' &&
+        marker.mode.successDelayFrames > 0
+      )
+        successOffset = timelineFramePx(marker.frame + marker.mode.successDelayFrames) - left;
+      break;
+    }
+    case 'operatorHit':
+    case 'pickup':
+      label = interactionMarkerTitle(marker);
+      if (marker.kind === 'pickup') {
+        const slug = trackDocuments.value[trackIndex]?.operator?.operatorSlug;
+        if (slug) icon = pickupGroupIcon(slug, marker.group);
+        if (
+          !settings.value.automaticPickup &&
+          marker.owner.scope === 'operator' &&
+          marker.frame <= (simulationRun.value?.frame ?? -1) &&
+          !operatorMarkers.value.hasPickup(marker.frame, marker.owner.trackId, marker.group)
+        ) {
+          title = t('timeline.markerInspector.pickupMissed');
+          warning = '!';
+        }
+      }
+      break;
+  }
+  return {
+    ...markerBindings(marker, label),
+    left,
+    title: title || label,
+    warning,
+    icon,
+    successOffset,
+    selected: isItemSelected(marker.kind, marker.id),
+    dragging: itemDragging(marker.kind, marker.id),
+  };
+}
+
+function interactionMarkerTitle(marker: InteractionMarker) {
   if (marker.kind === 'pickup' && marker.owner.scope === 'operator') {
     const slug =
       trackDocuments.value[resolveScenarioMarkerTrack(trackDocuments.value, marker.owner)]?.operator
@@ -2352,36 +2039,32 @@ function interactionMarkerTitle(marker: NonNullable<typeof selectedInteractionMa
 function pickupLabel(nameKey: string) {
   return t('timeline.markerContext.pickupChoice', { skill: t(nameKey) });
 }
-const selectedInteractionTargetLabel = computed(() => {
-  const marker = selectedInteractionMarker.value;
-  if (marker === null) return '';
-  if (marker.owner.scope === 'team') return t('timeline.markerInspector.teamTarget');
-  const track =
-    trackDocuments.value[resolveScenarioMarkerTrack(trackDocuments.value, marker.owner)];
-  return track === null || track.operator === null
-    ? t('timeline.emptyTrack')
-    : operatorName(track.operator.operatorSlug);
-});
-const selectedDocumentMarker = computed(() => {
-  const selection = selectedMarker.value;
-  const marker = selectedStoredMarker.value;
-  if (marker?.kind === 'cycleBoundary') return marker;
-  if (marker?.kind === 'controlSwitch' || marker?.kind === 'dodge')
-    return {
-      ...marker,
-      trackIndex: resolveScenarioMarkerTrack(trackDocuments.value, marker.owner),
-    };
-  if (selection?.kind !== 'simulationStart' && selection?.kind !== 'simulationEnd') return null;
-  const frame =
-    selection.kind === 'simulationStart'
-      ? battleSettings.value.simulationRange?.startFrame
-      : battleSettings.value.simulationRange?.endFrame;
-  return frame === undefined ? null : { id: selection.id, kind: selection.kind, frame };
+const selectedMarkerInteraction = computed(() => {
+  const marker = selectedMarker.value;
+  if (
+    marker?.kind !== 'pickup' &&
+    marker?.kind !== 'operatorHit' &&
+    marker?.kind !== 'comboCooldownControl'
+  )
+    return;
+  const index = primaryItem.value?.trackIndex;
+  const slug =
+    index === undefined ? undefined : trackDocuments.value[index]?.operator?.operatorSlug;
+  const event = t(`timeline.markerLabels.${interactionMarkerLabel(marker)}`);
+  const title = interactionMarkerTitle(marker);
+  const target =
+    marker.owner.scope === 'team'
+      ? t('timeline.markerInspector.teamTarget')
+      : slug
+        ? operatorName(slug)
+        : t('timeline.emptyTrack');
+  return { title, event, target };
 });
 const selectedDodgeEffects = computed(() => {
-  const marker = selectedDocumentMarker.value;
-  if (marker?.kind !== 'dodge') return [];
-  const operatorId = trackDocuments.value[marker.trackIndex]?.id;
+  const marker = selectedMarker.value;
+  const index = primaryItem.value?.trackIndex;
+  if (marker?.kind !== 'dodge' || index === undefined) return [];
+  const operatorId = trackDocuments.value[index]?.id;
   return operatorId === undefined
     ? []
     : projectDodgeMarkerEffects(publishedReceiptEntries.value, operatorId, marker.id);
@@ -2401,25 +2084,9 @@ const occupiedTrackOptions = computed(() =>
         ],
   ),
 );
-function connectionPort(value: string | undefined, fallback: TimelineConnectionPort) {
-  return value === 'top' ||
-    value === 'right' ||
-    value === 'bottom' ||
-    value === 'left' ||
-    value === 'top-left' ||
-    value === 'top-right' ||
-    value === 'bottom-left' ||
-    value === 'bottom-right'
-    ? value
-    : fallback;
-}
-
 function axisSkillBlockLabel(skillCastId: string): string | undefined {
-  for (const track of trackModels.value) {
-    const cast = track.skillCasts.find(candidate => candidate.id === skillCastId);
-    if (cast !== undefined) return timelineCastLabel(cast, track);
-  }
-  return undefined;
+  const entry = castsById.value.get(skillCastId);
+  return entry && timelineCastLabel(entry.model, entry.track);
 }
 
 function timelineCastLabelById(skillCastId: string): string {
@@ -2447,8 +2114,9 @@ const selectedCastConnections = computed(() => {
       } as const;
     });
 });
+const placementChains = useTrackProjections(committedScenario, trackSkillCastChains);
 const publishedCastMatch = computed(() =>
-  matchPublishedSkillCasts(committedTracks.value, publishedSimulation.value?.scenario.tracks),
+  matchPublishedSkillCasts(placementChains.value, publishedSimulation.value?.scenario.tracks),
 );
 const compatibleSkillCastReceiptIds = computed(() => publishedCastMatch.value.ids);
 const publishedCastTiming = computed(() => projectSkillCastTiming(publishedReceiptEntries.value));
@@ -2470,17 +2138,10 @@ const resolvedSkillCastStartFrames = computed(() => {
     const start = placements.get(id);
     if (start !== undefined) starts.set(id, start + offset);
   }
-  return new Map(
-    committedTracks.value.flatMap(track => [
-      ...resolveSkillCastStartFrames(
-        track?.skillCasts ?? [],
-        cast =>
-          skillCastActualDurationFrames.value.get(cast.id) ??
-          skillCastDefinitionDurations.value.get(cast.id) ??
-          0,
-        starts,
-      ),
-    ]),
+  return resolveSkillCastStartFrames(
+    placementChains.value.flat(),
+    cast => castActualDurationFrame(cast.id),
+    starts,
   );
 });
 const {
@@ -2524,17 +2185,12 @@ const displayedSkillCastStartFrames = computed(() =>
   projectMovingSkillCastStartFrames(resolvedSkillCastStartFrames.value, itemMoveGesture.value),
 );
 const skillCastGroupsByTrack = computed(() =>
-  committedTracks.value.map(track =>
-    getSkillCastPlacementChains(track?.skillCasts ?? []).filter(chain => chain.casts.length > 1),
+  placementChains.value.map(chains =>
+    chains.filter(chain => chain.casts.length > 1).map(chain => chain.casts.map(cast => cast.id)),
   ),
 );
-const groupedSkillCastIds = computed(
-  () =>
-    new Set(
-      skillCastGroupsByTrack.value.flatMap(groups =>
-        groups.flatMap(group => group.casts.map(cast => cast.id)),
-      ),
-    ),
+const castSpans = computed(() =>
+  projectTimelineCastSpans(skillWindows.value, skillCastGroupsByTrack.value),
 );
 const publishedPerfectComboCastIds = computed(() =>
   simulationRun.value === null
@@ -2553,24 +2209,15 @@ const rulerOperations = computed<TimelineOperationMarkerInput[]>(() => {
   const operations: TimelineOperationMarkerInput[] = [];
   for (const track of trackModels.value) {
     for (const cast of track.skillCasts) {
-      const kind =
-        cast.operationType === 'battleSkill'
-          ? 'skill'
-          : cast.operationType === 'comboSkill'
-            ? 'combo'
-            : cast.operationType === 'ultimate'
-              ? 'ultimate'
-              : null;
+      const kind = skillKeycapKind(cast.operationType);
       if (kind === null) continue;
       operations.push({
         id: `cast:${cast.id}`,
         kind,
         trackIndex: track.trackIndex,
-        frame: castActualStartFrame(cast.id, cast.startFrame),
+        frame: displayedSkillCastStartFrames.value.get(cast.id) ?? cast.startFrame,
         ...(kind === 'combo' && perfectComboCastIds.value.has(cast.id) ? { perfect: true } : {}),
-        ...(kind === 'ultimate'
-          ? { durationFrames: castActualDurationFrame(cast.id, cast.durationFrames) }
-          : {}),
+        ...(kind === 'ultimate' ? { durationFrames: castActualDurationFrame(cast.id) } : {}),
       });
     }
   }
@@ -2583,38 +2230,6 @@ const rulerOperations = computed<TimelineOperationMarkerInput[]>(() => {
     });
   }
   return operations;
-});
-const mobileOperationHints = computed(
-  () =>
-    recordedHints.value ??
-    rulerOperations.value.map(operation => ({
-      id: operation.id,
-      frame: operation.frame,
-      label: timelineOperationKeycapLabel(
-        operation.kind,
-        operation.trackIndex,
-        keycapMode.value,
-        true,
-      ),
-      kind: operation.kind,
-      perfect: operation.perfect === true,
-    })),
-);
-const ultimateTimeDilationCastIds = computed(
-  () =>
-    new Set(
-      trackModels.value.flatMap(track =>
-        track.skillCasts.filter(cast => cast.operationType === 'ultimate').map(cast => cast.id),
-      ),
-    ),
-);
-const publishedTimeDilationBands = computed(() => {
-  if (simulationRun.value === null) return [];
-  return projectTimelineTimeDilationBands(
-    publishedReceiptEntries.value,
-    simulationRun.value.frame,
-    ultimateTimeDilationCastIds.value,
-  );
 });
 const hideUiPlacementReceipts = computed(() =>
   filterHideUiPlacementReceipts(publishedReceiptEntries.value, compatibleSkillCastReceiptIds.value),
@@ -2688,6 +2303,9 @@ function isTimeDilationSourceHighlighted(castId: string): boolean {
     visibleEffectCastIds.value.has(castId)
   );
 }
+const timelineAxis = computed(() =>
+  createTimelineAxis(battleSettings.value.prepFrames, pxPerFrame.value, prepExpanded.value),
+);
 const timelineWidth = computed(() =>
   timelineTotalWidth(
     displayedTimelinePrepFrames.value,
@@ -2696,8 +2314,10 @@ const timelineWidth = computed(() =>
     prepExpanded.value,
   ),
 );
-function timelineFramePx(frame: number, prepFrames = battleSettings.value.prepFrames): number {
-  return frameToTimelinePx(frame, prepFrames, pxPerFrame.value, prepExpanded.value);
+function timelineFramePx(frame: number, prepFrames?: number): number {
+  return prepFrames === undefined
+    ? timelineAxis.value.x(frame)
+    : frameToTimelinePx(frame, prepFrames, pxPerFrame.value, prepExpanded.value);
 }
 const displayedPrepWidthPx = computed(() => timelineFramePx(0, displayedTimelinePrepFrames.value));
 const prepToggleLeftPx = computed(
@@ -2774,10 +2394,7 @@ const timeDilationSegmentsByCast = computed<Map<string, CastDilationBars>>(previ
   const segments = projectCastTimeDilationSegments(
     timeDilationBands.value,
     starts,
-    id =>
-      skillCastActualDurationFrames.value.get(id) ??
-      skillCastDefinitionDurations.value.get(id) ??
-      0,
+    castActualDurationFrame,
   );
   const result = new Map<string, CastDilationBars>();
   for (const [id, intervals] of segments) {
@@ -2850,8 +2467,8 @@ function updateAlignmentGuide(event: PointerEvent, targetCastId: string): void {
   const blockRect = block.getBoundingClientRect();
   const surfaceRect = surface.getBoundingClientRect();
   const useLeftEdge = mode === 'snapBefore' || mode === 'alignStart';
-  const source = castAlignmentSpan(sourceCastId);
-  const target = castAlignmentSpan(targetCastId);
+  const source = castSpans.value.span(sourceCastId);
+  const target = castSpans.value.span(targetCastId);
   if (source === undefined || target === undefined || source.anchorId === target.anchorId) {
     alignmentGuide.value = null;
     return;
@@ -2869,28 +2486,6 @@ function updateAlignmentGuide(event: PointerEvent, targetCastId: string): void {
   };
 }
 
-function castAlignmentSpan(castId: string) {
-  for (const track of trackModels.value) {
-    const span = resolveTimelineCastAlignmentSpan(
-      castId,
-      track.skillCasts.map(cast => ({
-        id: cast.id,
-        startFrame: castActualStartFrame(cast.id, cast.startFrame),
-        endFrame:
-          visibleSkillEndFrames.value.get(cast.id) ??
-          castActualStartFrame(cast.id, cast.startFrame) +
-            castActualDurationFrame(cast.id, cast.durationFrames),
-        locked: cast.locked,
-      })),
-      skillCastGroupsByTrack.value[track.trackIndex]!.map(group =>
-        group.casts.map(cast => cast.id),
-      ),
-    );
-    if (span !== undefined) return { ...span, trackIndex: track.trackIndex };
-  }
-  return undefined;
-}
-
 function alignSelectedCastToTarget(event: PointerEvent, targetCastId: string): boolean {
   if (!onlySkillsSelected.value) return false;
   const sourceCastId = actionSelection.value.primaryId;
@@ -2899,8 +2494,8 @@ function alignSelectedCastToTarget(event: PointerEvent, targetCastId: string): b
   event.stopPropagation();
   const block = event.currentTarget as HTMLElement;
   const mode = alignmentMode(event, block);
-  const source = castAlignmentSpan(sourceCastId);
-  const target = castAlignmentSpan(targetCastId);
+  const source = castSpans.value.span(sourceCastId);
+  const target = castSpans.value.span(targetCastId);
   if (source === undefined || target === undefined || source.locked) return true;
   if (source.anchorId === target.anchorId) return true;
   const frame = resolveTimelineCastAlignmentFrame({
@@ -2923,84 +2518,50 @@ function alignSelectedCastToTarget(event: PointerEvent, targetCastId: string): b
   return true;
 }
 
-function castActualStartFrame(castId: string, placementFrame: number): number {
-  return displayedSkillCastStartFrames.value.get(castId) ?? placementFrame;
-}
-
-function castActualDurationFrame(castId: string, definitionDurationFrames: number): number {
+function castActualDurationFrame(castId: string): number {
   return (
     skillCastActualDurationFrames.value.get(castId) ??
-    skillPlacementDisplayFrames(definitionDurationFrames)
+    skillPlacementDisplayFrames(castsById.value.get(castId)?.model.durationFrames ?? 0)
   );
 }
 
-const visibleSkillEndFrames = computed(() => {
-  const ends = new Map<string, number>();
-  const interruptions = skillCastInterruptions.value;
-  for (const track of trackModels.value) {
-    for (const [id, end] of timelineVisibleSkillEnds(
-      track.skillCasts.map(cast => ({
-        id: cast.id,
-        startFrame: castActualStartFrame(cast.id, cast.startFrame),
-        durationFrames: Math.min(
-          skillCastActualDurationFrames.value.get(cast.id) ??
-            (interruptions.has(cast.id)
-              ? Infinity
-              : skillPlacementDisplayFrames(cast.durationFrames)),
-          Math.max(
-            0,
-            (interruptions.get(cast.id) ?? Infinity) -
-              (skillCastActualStartFrames.value.get(cast.id) ?? cast.startFrame),
-          ),
-        ),
-      })),
-    ))
-      ends.set(id, end);
-  }
-  return ends;
-});
-
+const skillWindows = computed(() =>
+  projectTimelineSkillWindows(trackModels.value, {
+    starts: skillCastActualStartFrames.value,
+    placements: displayedSkillCastStartFrames.value,
+    durations: skillCastActualDurationFrames.value,
+    interruptions: skillCastInterruptions.value,
+  }),
+);
 const skillCastBlockLayout = computed(() => {
-  const layout = new Map<string, { left: number; width: number; stackOrder: number }>();
+  const layout = new Map<string, TimelineSkillBlockLayout>();
   for (const track of trackModels.value) {
     const blocks = track.skillCasts.map(cast => {
-      const start = castActualStartFrame(cast.id, cast.startFrame);
+      const { startFrame, endFrame } = skillWindows.value.get(cast.id)!;
       return {
         id: cast.id,
-        left: timelineFramePx(start),
-        width: Math.max(
-          2,
-          timelineFrameSpanPx(
-            (visibleSkillEndFrames.value.get(cast.id) ?? cast.startFrame) - start,
-          ),
-        ),
+        color: cast.color ?? skillAccentColor(cast.operationType, track.operatorElement),
+        left: timelineFramePx(startFrame),
+        width: Math.max(2, timelineFrameSpanPx(endFrame - startFrame)),
       };
     });
     // 按实际显示宽度从宽到窄叠放，同宽保留原顺序。
     blocks.sort((a, b) => b.width - a.width);
     blocks.forEach((block, stackOrder) => {
-      layout.set(block.id, { left: block.left, width: block.width, stackOrder });
+      layout.set(block.id, {
+        trackIndex: track.trackIndex,
+        color: block.color,
+        left: block.left,
+        width: block.width,
+        stackOrder,
+      });
     });
   }
   return layout;
 });
 
-function castActualDurationPending(castId: string, definitionDurationFrames: number): boolean {
-  return (
-    definitionDurationFrames > 0 &&
-    skillCastActualStartFrames.value.has(castId) &&
-    !skillCastInterruptions.value.has(castId) &&
-    !skillCastActualDurationFrames.value.has(castId)
-  );
-}
-
 function timelinePixelFrame(pointerPx: number): number {
-  return timelinePxToFrame(
-    pointerPx,
-    battleSettings.value.prepFrames,
-    pxPerFrame.value,
-    prepExpanded.value,
-  );
+  return timelineAxis.value.frame(pointerPx);
 }
 function timelinePointerActualFrame(pointerPx: number): number {
   return Math.max(minimumEditableInputFrame.value, timelinePixelFrame(pointerPx));
@@ -3056,39 +2617,6 @@ function castWarningTitle(
   });
 }
 
-// 同一发布回执只解析一次；不能每个技能、每次指针移动都重扫整份日志。
-const publishedOrigins = computed(() => new CombatObjectOrigins(publishedReceiptEntries.value));
-const timelineEffects = computed(() =>
-  projectTimelineEffects(
-    publishedReceiptEntries.value,
-    simulationRun.value?.frame ?? 0,
-    new Map(
-      [...publishedOperators.value.values()].flatMap(operator =>
-        Object.entries(operator.abilityEntityDamageBuffs ?? {}),
-      ),
-    ),
-    enemyInstances.value.map(enemy => enemy.id),
-    publishedOrigins.value,
-  ),
-);
-const hitReceipts = computed(() =>
-  projectTimelineHitReceipts(
-    publishedReceiptEntries.value,
-    publishedOrigins.value,
-    timelineEffects.value.skillDamages,
-  ),
-);
-const hitActualFrames = computed(() =>
-  projectCompatibleHitFrames(hitReceipts.value.damages, compatibleSkillCastReceiptIds.value),
-);
-
-/** 敌人瞬时效果标记；附着和法术异常的持续展示统一由可见 Buff 生命周期负责。 */
-const attachmentBuffIds = new Set(
-  elementalAttachments.buffs
-    .filter(buff => buff.role?.kind === 'elementalAttachment')
-    .map(buff => buff.id),
-);
-
 const monitoredEnemy = computed(() => monitoredEnemyInstance.value.enemy);
 const monitoredEnemyName = computed(() => enemyDisplayName(monitoredEnemyInstance.value));
 const enemySettingsProps = computed(() => ({
@@ -3099,235 +2627,22 @@ const enemySettingsProps = computed(() => ({
   buildAttributes: buildAttributes.value?.enemies.get(monitoredEnemyId.value),
   definition: selectedEnemyDefinition.value,
   enemies: enemies.value,
-  fps: PROJECT_FPS,
-  nameOf: enemyName,
-  onSelectStage: applyStageEnemies,
+  onSelectStage: selectStageEnemies,
   onSelectDefinition: selectDefinitionEnemy,
   onSelectCustom: selectCustomEnemy,
   onSave: saveEnemyValues,
 }));
-const monitoredCurves = computed(() =>
-  projectPublishedEnemyCurves(publishedSimulation.value, monitoredEnemyId.value),
-);
-const publishedEnemyTargetSelection = computed(() => {
-  const published = publishedSimulation.value;
-  return {
-    order: published ? levelEnemies(published.scenario.level).map(enemy => enemy.id) : [],
-    switches: published ? enemyTargetInputs(published.scenario) : [],
-  };
-});
-const publishedMonitoredEnemy = computed(() => {
-  const published = publishedSimulation.value;
-  return published === null
-    ? undefined
-    : levelEnemies(published.scenario.level).find(enemy => enemy.id === monitoredEnemyId.value)
-        ?.enemy;
-});
+const monitoredTimeline = computed(() => enemyTimelines.value?.get(monitoredEnemyId.value));
+const monitoredCurves = computed(() => monitoredTimeline.value?.curves);
 const monitoredHealthCurve = computed(() => monitoredCurves.value?.health ?? null);
 const monitoredPoiseCurve = computed(() => monitoredCurves.value?.poise ?? null);
 const enemyEffectViz = computed(
-  () => enemyOverviewEffects.value.get(monitoredEnemyId.value) ?? { markers: [] },
+  () => timelineEffects.value.enemies.get(monitoredEnemyId.value) ?? { markers: [] },
 );
 
-const poiseBrokenSegments = computed(() => {
-  const current = simulationRun.value;
-  return current === null
-    ? []
-    : projectPoiseBrokenSegments(
-        publishedReceiptEntries.value,
-        current.frame,
-        monitoredEnemyId.value,
-      );
-});
-const poiseKnotSegments = computed(() => {
-  const current = simulationRun.value;
-  if (current === null) return [];
-  const stagger = publishedMonitoredEnemy.value?.editable.stagger;
-  if (!stagger) return [];
-  return projectPoiseKnotSegments(
-    publishedReceiptEntries.value,
-    stagger.maximum,
-    stagger.knotThresholds,
-    stagger.knotBreakDurationFrames,
-    current.frame,
-    monitoredEnemyId.value,
-  );
-});
-
-/** 所有持续状态统一由原生可见 Buff 生命周期投影，Buff 实例就是稳定展示身份。 */
-const buffTimelineSegments = computed(() => timelineEffects.value.buffs);
-const physicalStatusSegments = computed(() => {
-  const published = publishedSimulation.value;
-  if (!published) return [];
-  const armor = new Map(
-    levelEnemies(published.scenario.level).map(({ id, enemy }) => [id, enemy.editable.superArmor]),
-  );
-  return projectPhysicalStatusDisplay(
-    publishedReceiptEntries.value,
-    published.run.frame,
-    id => armor.get(id),
-    publishedOrigins.value,
-  );
-});
-
-// 拖动尚未产生新回执时，状态条仍按已发布的队伍解释。
-const publishedOperatorTracks = computed(() => {
-  void operatorDefinitionRevision.value;
-  return (publishedSimulation.value?.scenario.tracks ?? []).flatMap(track =>
-    track?.operator ? [{ id: track.id, slug: track.operator.operatorSlug }] : [],
-  );
-});
-
-const operatorStatusTimelineSources = computed(() =>
-  publishedOperatorTracks.value.flatMap(track => {
-    const operator = editorGameDataRepository.getOperator(track.slug);
-    const definition = operator?.passiveUi;
-    const entities = Object.entries(operator?.abilityEntityDefinitions ?? {});
-    return [
-      ...(definition === undefined ? [] : [{ operatorId: track.id, definition }]),
-      ...Object.values(operator?.timelineInteractions ?? {}).map(rule => ({
-        operatorId: track.id,
-        groupedEntityIds: [...rule.entityIds],
-        definition: {
-          kind: 'abilityEntityCount' as const,
-          placement: 'operator' as const,
-          abilityEntityId: rule.entityIds[0]!,
-          icon: rule.icon,
-          nameKey: rule.nameKey,
-        },
-      })),
-      ...entities.flatMap(([abilityEntityId, entity]) =>
-        entity.presentation && !entity.presentation.damageDisplayBuffId
-          ? [
-              {
-                operatorId: track.id,
-                definition: {
-                  kind: 'abilityEntityCount' as const,
-                  abilityEntityId,
-                  ...entity.presentation,
-                },
-              },
-            ]
-          : [],
-      ),
-    ];
-  }),
-);
-
-const operatorPassiveUiTimelineSegments = computed(() => {
-  const current = simulationRun.value;
-  return current === null
-    ? []
-    : projectOperatorPassiveUiTimelineViz(
-        publishedReceiptEntries.value,
-        current.frame,
-        operatorStatusTimelineSources.value,
-      );
-});
-const enemyAbilityEntitySegments = computed(() =>
-  operatorPassiveUiTimelineSegments.value.filter(
-    segment => segment.kind === 'abilityEntityCount' && segment.placement === 'enemy',
-  ),
-);
-const enemyEffectLabels = computed(() => ({ burst: t('timeline.effect.burst') }));
-const enemyEffectHudLabels = computed(() => ({
-  status: t('resourceMonitor.modules.enemyStatus'),
-  compactStatus: t('resourceMonitor.modules.enemyStatusCompact'),
-  hp: t('timeline.simGuide.enemyHp'),
-  poise: t('timeline.simGuide.poise'),
-  recovering: t('timeline.simGuide.poiseRecovering'),
-  brokenEndWindow: t('timeline.simGuide.poiseBrokenEndWindow'),
-}));
-const enemyMonitorSectionLabels = computed(() => ({
-  affliction: showingEnemyOverview.value
-    ? t('timeline.enemies.title')
-    : t('resourceMonitor.modules.enemyStatus'),
-  poise: t('resourceMonitor.modules.stagger'),
-  sp: t('resourceMonitor.modules.sp'),
-}));
-
-// 敌人摘要固定取监控目标最后一次受伤的时刻。
 const collapsedMonitorSectionCount = ref(0);
-const enemyLastDamageFrame = computed(
-  () =>
-    monitoredHealthCurve.value?.points.findLast(point => point.sequence !== null)?.frame ?? null,
-);
-const enemyHudSnapshot = computed(() => {
-  const current = simulationRun.value;
-  if (current === null || !monitoredHealthCurve.value || !monitoredPoiseCurve.value) return null;
-  return projectEnemyCombatHudSnapshot({
-    frame: enemyLastDamageFrame.value ?? Math.min(0, current.frame),
-    endFrame: current.frame,
-    enemyTargetId: monitoredEnemyId.value,
-    enemyHealthCurve: monitoredHealthCurve.value,
-    poiseCurve: monitoredPoiseCurve.value,
-    receiptEntries: publishedReceiptEntries.value,
-  });
-});
-
-const comboWindowSegments = computed(() => {
-  const current = simulationRun.value;
-  return current === null
-    ? []
-    : projectComboWindowTimelineViz(publishedReceiptEntries.value, current.frame);
-});
-
-function indexDurationSegments(segments: readonly SkillDurationSegment[]) {
-  const byCast = new Map<string, SkillDurationSegment[]>();
-  for (const segment of segments) {
-    if (
-      segment.endFrame <= segment.startFrame ||
-      !compatibleSkillCastReceiptIds.value.has(segment.castId)
-    )
-      continue;
-    const list = byCast.get(segment.castId);
-    if (list) list.push(segment);
-    else byCast.set(segment.castId, [segment]);
-  }
-  return byCast;
-}
-
-const cooldownsByCast = computed(() => {
-  const current = simulationRun.value;
-  return indexDurationSegments(
-    current === null
-      ? []
-      : projectSkillCooldownTimelineViz(publishedReceiptEntries.value, current.frame),
-  );
-});
-const controlledComboCooldownBands = computed(() => {
-  const run = simulationRun.value;
-  return run === null
-    ? []
-    : projectTimelineComboCooldowns(publishedReceiptEntries.value, run.frame);
-});
-
-const enhancementsByCast = computed(() => {
-  const current = simulationRun.value;
-  if (current === null) return indexDurationSegments([]);
-  const segments = projectSkillEnhancementTimelineViz(
-    publishedReceiptEntries.value,
-    current.frame,
-    trackModels.value.flatMap(track =>
-      track.operatorInstanceId === null
-        ? []
-        : track.skillCasts.flatMap(cast =>
-            cast.enhancementStateBuffId === undefined
-              ? []
-              : [
-                  {
-                    castId: cast.id,
-                    targetId: track.operatorInstanceId!,
-                    buffId: cast.enhancementStateBuffId,
-                  },
-                ],
-          ),
-    ),
-  );
-  return indexDurationSegments(segments);
-});
-
 function durationBarsForCast(cast: TimelineSkillCastViewModel) {
+  if (!compatibleSkillCastReceiptIds.value.has(cast.id)) return [];
   const actualStart = skillCastPlacementActualFrames.value.get(cast.id);
   return projectDurationBars(
     cast.operationType === 'ultimate',
@@ -3338,183 +2653,40 @@ function durationBarsForCast(cast: TimelineSkillCastViewModel) {
   );
 }
 
-const positionedBuffsByTarget = computed(() => {
-  const grouped = new Map<string, BuffTimelineSegment[]>();
-  for (const segment of buffTimelineSegments.value) {
-    if (
-      runtimeTargetFromEntityId(segment.targetId).kind === 'enemy' &&
-      (isPhysicalStatusRowBuff(segment) || !isEnemyTimelineBuffVisible(segment))
-    )
-      continue;
-    const list = grouped.get(segment.targetId) ?? [];
-    list.push(segment);
-    grouped.set(segment.targetId, list);
-  }
-  const physical = physicalStatusSegments.value;
-  for (const segment of physical)
-    if (!grouped.has(segment.targetId)) grouped.set(segment.targetId, []);
-  const positioned = new Map<string, PositionedDisplayBuffTimelineSegment[]>();
-  for (const [targetId, segments] of grouped) {
-    const displaySegments = [
-      ...mergeOverlappingBuffTimelineSegments(segments),
-      ...physical.filter(segment => segment.targetId === targetId),
-    ];
-    positioned.set(
-      targetId,
-      runtimeTargetFromEntityId(targetId).kind === 'enemy'
-        ? [...layoutBuffTimelineSegments(displaySegments)]
-        : [
-            ...layoutBuffTimelineSegments(
-              displaySegments.filter(segment => segment.placement === 'upper'),
-            ),
-            ...layoutBuffTimelineSegments(
-              displaySegments.filter(segment => segment.placement === 'lower'),
-            ),
-          ],
-    );
-  }
-  return positioned;
-});
-
-const emptyPositionedBuffSegments: readonly PositionedDisplayBuffTimelineSegment[] = Object.freeze(
-  [],
-);
-const positionedBuffsByTargetAndPlacement = computed(() => {
-  const partitions = new Map<
-    string,
-    Record<BuffTimelineSegment['placement'], readonly PositionedDisplayBuffTimelineSegment[]>
-  >();
-  for (const [targetId, segments] of positionedBuffsByTarget.value) {
-    const upper: PositionedDisplayBuffTimelineSegment[] = [];
-    const lower: PositionedDisplayBuffTimelineSegment[] = [];
-    for (const segment of segments) (segment.placement === 'upper' ? upper : lower).push(segment);
-    partitions.set(targetId, { upper, lower });
-  }
-  return partitions;
-});
-
-const enemyOverviewEffects = computed(() => timelineEffects.value.enemies);
-const enemyOverviewStatuses = computed(
-  () =>
-    new Map(
-      enemyOverviewRows.value.map(enemy => [
-        enemy.id,
-        layoutEnemyOverviewStatuses(
-          buffSegmentsForTarget(enemy.id),
-          attachmentBuffIds,
-          enemyOverviewEffects.value.get(enemy.id)?.markers ?? [],
-        ),
-      ]),
-    ),
-);
-
-const enemyEffectRows = computed(() =>
-  layoutEnemyEffects(
-    enemyEffectViz.value,
-    buffSegmentsForTarget(monitoredEnemyId.value),
-    attachmentBuffIds,
-    enemyAbilityEntitySegments.value,
+const timelineStatuses = computed(() =>
+  layoutTimelineStatuses(
+    timelineEffects.value.buffs,
+    physicalStatusSegments.value,
+    operatorPassiveUiTimelineSegments.value,
   ),
 );
-
-const enemyOverviewDamageHits = computed(() => {
-  const entityIds = new Set(
-    operatorPassiveUiTimelineSegments.value.flatMap(segment =>
-      segment.kind === 'abilityEntityCount' && segment.placement === 'enemy'
-        ? segment.entities.map(entity => entity.instanceId)
-        : [],
-    ),
-  );
-  const hitsByEnemy = new Map(
-    enemyOverviewRows.value.map(({ id }) => {
-      const hits = enemyOverviewEffects.value.get(id)?.damageHits ?? [];
-      return [id, new Map(hits.map(entry => [entry.sequence, entry]))];
-    }),
-  );
-  if (entityIds.size) {
-    for (const entry of publishedReceiptEntries.value) {
-      if (
-        entry.event === 'DamageApplied' &&
-        entry.targetId !== undefined &&
-        entry.producedBy?.kind === 'abilityEntity' &&
-        entityIds.has(entry.producedBy.instanceId)
-      )
-        hitsByEnemy.get(entry.targetId)?.set(entry.sequence, entry);
-    }
-  }
-  return new Map(
-    [...hitsByEnemy].map(([id, entries]) => {
-      const viz = enemyOverviewEffects.value.get(id)!;
-      const status = enemyOverviewStatuses.value.get(id)!;
-      return [
-        id,
-        layoutEnemyDamageHits({ ...viz, damageHits: [...entries.values()] }, status.segments, {
-          laneOf: segment => segment.lane,
-          attachmentRow: status.attachmentRow,
-          standaloneRow: -1,
-        }),
-      ];
-    }),
-  );
-});
-
-const positionedOperatorPassiveUisByTarget = computed(() => {
-  const grouped = new Map<string, OperatorPassiveUiTimelineSegment[]>();
-  for (const segment of operatorPassiveUiTimelineSegments.value) {
-    if (segment.kind === 'abilityEntityCount' && segment.placement === 'enemy') continue;
-    const list = grouped.get(segment.operatorId) ?? [];
-    list.push(segment);
-    grouped.set(segment.operatorId, list);
-  }
-  const positioned = new Map<string, readonly PositionedOperatorPassiveUiTimelineSegment[]>();
-  for (const [operatorId, segments] of grouped) {
-    const upperBuffLaneCount = Math.max(
-      0,
-      ...(positionedBuffsByTarget.value.get(operatorId) ?? [])
-        .filter(segment => segment.placement === 'upper')
-        .map(segment => segment.lane + 1),
-    );
-    positioned.set(
-      operatorId,
-      layoutOperatorPassiveUiTimelineSegments(segments, upperBuffLaneCount),
-    );
-  }
-  return positioned;
-});
-
-function buffSegmentsForTarget(
-  targetId: string | null,
-  placement?: BuffTimelineSegment['placement'],
-): readonly PositionedDisplayBuffTimelineSegment[] {
-  if (targetId === null) return emptyPositionedBuffSegments;
-  return placement === undefined
-    ? (positionedBuffsByTarget.value.get(targetId) ?? emptyPositionedBuffSegments)
-    : (positionedBuffsByTargetAndPlacement.value.get(targetId)?.[placement] ??
-        emptyPositionedBuffSegments);
-}
-
-function operatorPassiveUiSegmentsForTarget(
-  targetId: string | null,
-): readonly PositionedOperatorPassiveUiTimelineSegment[] {
-  return targetId === null ? [] : (positionedOperatorPassiveUisByTarget.value.get(targetId) ?? []);
-}
+const enemyEffectRows = computed(() =>
+  layoutEnemyDetail(
+    enemyEffectViz.value,
+    monitoredEnemyId.value,
+    timelineStatuses.value,
+    attachmentBuffIds,
+  ),
+);
+const enemyOverviewStatuses = computed(() =>
+  layoutEnemyOverview(
+    timelineEffects.value.enemies,
+    timelineStatuses.value,
+    timelineEffects.value.skillDamages,
+    attachmentBuffIds,
+  ),
+);
 
 const operatorSkillOutcomes = computed(() =>
   projectOperatorSkillOutcomes(publishedReceiptEntries.value),
 );
-
-function laneCount(segments: readonly { readonly lane: number }[]): number {
-  return segments.reduce((count, segment) => Math.max(count, segment.lane + 1), 0);
-}
 
 // 同一条轨道的技能、状态和连线共用一份布局。
 const trackRows = computed(() =>
   trackModels.value.map(track => {
     const targetId = track.operatorInstanceId;
     const effectsVisible = isOperatorEffectsVisible(track.trackIndex);
-    const upper = buffSegmentsForTarget(targetId, 'upper');
-    const lower = buffSegmentsForTarget(targetId, 'lower');
-    const passives = operatorPassiveUiSegmentsForTarget(targetId);
+    const { upper, lower, passives } = timelineStatuses.value.forOperator(targetId);
     const outcomes = operatorSkillOutcomes.value.filter(outcome => outcome.operatorId === targetId);
     const outcomeLane = Math.max(laneCount(upper), laneCount(passives));
     const layout = projectTimelineTrackEffectLayout({
@@ -3594,13 +2766,8 @@ const GAUGE_ELEMENT_COLORS: Readonly<Record<string, string>> = {
   physical: '#a5a5a8',
 };
 
-function gaugeColorFor(trackIndex: TrackIndex): string {
-  const operatorSlug = trackModels.value[trackIndex]?.operatorSlug ?? null;
-  const element =
-    operatorSlug === null ? null : editorGameDataRepository.getOperator(operatorSlug)?.element;
-  return element === undefined || element === null
-    ? '#00e5ff'
-    : (GAUGE_ELEMENT_COLORS[element] ?? '#00e5ff');
+function gaugeColorFor(element: TimelineTrackViewModel['operatorElement']): string {
+  return GAUGE_ELEMENT_COLORS[element ?? ''] ?? '#00e5ff';
 }
 
 const operatorEffectsOptions = computed(() =>
@@ -3611,7 +2778,7 @@ const operatorEffectsOptions = computed(() =>
           {
             trackIndex: track.trackIndex,
             name: operatorName(track.operatorSlug),
-            color: gaugeColorFor(track.trackIndex),
+            color: gaugeColorFor(track.operatorElement),
             visible: isOperatorEffectsVisible(track.trackIndex),
           },
         ],
@@ -3638,7 +2805,7 @@ function hitMarkerTitle(label: TimelineHitEffectLabel | undefined): string {
   const parts: string[] = [];
   for (const damage of label.damage) {
     parts.push(
-      `${publishedEntityDisplayName(damage.targetId)}: ${roundHitDamage(damage.value)}${publishedRandomMode.value === 'sampled' && damage.isCritical ? '!' : ''} ${damageElementLabel(damage.damageType)}`,
+      `${publishedEntityDisplayName(damage.targetId)}: ${roundHitDamage(damage.value)}${publishedRandom.value.mode === 'sampled' && damage.isCritical ? '!' : ''} ${damageElementLabel(damage.damageType)}`,
     );
   }
   for (const infliction of label.infliction) {
@@ -3655,75 +2822,63 @@ const hitTargetFilter = computed(() =>
 const publishedHitOccurrences = computed(() =>
   projectTimelineHitOccurrences(hitReceipts.value, hitTargetFilter.value),
 );
-const hitOccurrences = computed(
-  () =>
-    new Map(
-      [...publishedHitOccurrences.value].filter(([id]) =>
-        compatibleSkillCastReceiptIds.value.has(id),
-      ),
-    ),
+const hitLayout = computed(() =>
+  layoutTimelineHits(
+    publishedHitOccurrences.value,
+    simulationRun.value === null ? null : compatibleSkillCastReceiptIds.value,
+    timelineStatuses.value.operatorPassives,
+    enemyEffectRows.value.entityLanes,
+    enemyEffectViz.value,
+    hitMarkerTitle,
+  ),
 );
-function visibleCastHits(castId: string) {
-  return (hitOccurrences.value.get(castId) ?? []).filter(
-    hit => !entityStatusHitKeys.value.has(JSON.stringify([castId, hit.hitId, hit.frame])),
-  );
-}
 const mobileStandaloneDamage = computed(() =>
   projectHitDamageReceipts(timelineEffects.value.standaloneDamages, publishedOrigins.value),
 );
 const mobileSelectedDamage = computed<MobileCastDamage>(() => {
   const cast = selectedCastModel.value?.model;
-  if (!cast || (simulationRun.value !== null && !compatibleSkillCastReceiptIds.value.has(cast.id)))
-    return { hitMarkers: [], effectHits: [] };
-  if (!simulationRun.value) {
+  const selection = cast && hitLayout.value.forCast(cast);
+  if (!cast || !selection) return { hitMarkers: [], effectHits: [] };
+  if (selection.kind === 'preview') {
     return {
-      hitMarkers: cast.hitMarkers
-        .filter(marker => shouldDisplayTimelineHitMarker(marker, false, hitActualFrames.value))
-        .map(marker => ({
-          hitId: marker.hitId,
-          frame: cast.startFrame + marker.frameOffset,
-          damage: 0,
-        })),
+      hitMarkers: selection.hits.map(marker => ({
+        hitId: marker.hitId,
+        frame: cast.startFrame + marker.frameOffset,
+        damage: 0,
+      })),
       effectHits: [],
     };
   }
   return mobileCastDamage(
     cast.id,
     hitTargetFilter.value,
-    visibleCastHits(cast.id),
+    selection.hits,
     hitReceipts.value.damages,
     mobileStandaloneDamage.value,
   );
 });
-function castHitMarkers(castModel: TimelineSkillCastViewModel): TimelineHitMarkerView[] {
-  const castId = castModel.id;
-  if (simulationRun.value !== null && !compatibleSkillCastReceiptIds.value.has(castId)) return [];
-  const publishedStartFrame = skillCastActualStartFrames.value.get(castId) ?? castModel.startFrame;
-  if (simulationRun.value !== null) {
-    return visibleCastHits(castId).map(hit => ({
-      stepKey: hit.stepKey,
-      hitId: hit.hitId,
-      executionFrame: hit.frame,
-      leftPx: (hit.frame - publishedStartFrame) * pxPerFrame.value,
-      triggered: hit.triggered,
-      stackIndex: hit.stackIndex,
-      linkBuffed: hit.linkBuffed,
-      hasOverride: hit.hasOverride,
-      title: hitMarkerTitle(hit.label),
+function castHitMarkers(cast: TimelineSkillCastViewModel): TimelineHitMarkerView[] {
+  const selection = hitLayout.value.forCast(cast);
+  if (!selection) return [];
+  if (selection.kind === 'preview') {
+    return selection.hits.map(({ stepKey, hitId, frameOffset }) => ({
+      stepKey,
+      hitId,
+      leftPx: frameOffset * pxPerFrame.value,
     }));
   }
-  return castModel.hitMarkers
-    .filter(marker =>
-      shouldDisplayTimelineHitMarker(marker, simulationRun.value !== null, hitActualFrames.value),
-    )
-    .map(marker => ({
-      stepKey: marker.stepKey,
-      hitId: marker.hitId,
-      leftPx:
-        ((hitActualFrames.value.get(marker.hitId) ?? publishedStartFrame + marker.frameOffset) -
-          publishedStartFrame) *
-        pxPerFrame.value,
-    }));
+  const publishedStartFrame = skillCastActualStartFrames.value.get(cast.id) ?? cast.startFrame;
+  return selection.hits.map(hit => ({
+    stepKey: hit.stepKey,
+    hitId: hit.hitId,
+    executionFrame: hit.frame,
+    leftPx: (hit.frame - publishedStartFrame) * pxPerFrame.value,
+    triggered: hit.triggered,
+    stackIndex: hit.stackIndex,
+    linkBuffed: hit.linkBuffed,
+    hasOverride: hit.hasOverride,
+    title: hitMarkerTitle(hit.label),
+  }));
 }
 
 // 悬停、框选和高亮只改变交互状态，保留各技能块已有的命中和持续条。
@@ -3733,29 +2888,10 @@ const actionBlockLabels = computed(() => ({
   editedText: t('actionItem.editedTitle'),
   warningFallbackText: t('common.warning'),
 }));
-function visibleBlockHits(id: string, hits: readonly TimelineHitMarkerView[]) {
-  return computed<readonly TimelineHitMarkerView[] | undefined>(previous => {
-    if (hits.length === 0) return undefined;
-    if (renderAllTimelineEffects.value) return hits;
-    const left = skillCastBlockLayout.value.get(id)!.left;
-    const start = visibleEffectLeftPx.value - left;
-    const end = visibleEffectRightPx.value - left;
-    const visible = hits.filter(hit => {
-      const offset = projectTimelineHitMarkerLeftPx(hit.leftPx);
-      return offset >= start && offset <= end;
-    });
-    if (visible.length === 0) return undefined;
-    // 拖动只改变块的位置。命中点没有进出视窗时，保留这一组标记。
-    return previous?.length === visible.length && visible.every((hit, i) => hit === previous[i])
-      ? previous
-      : visible;
-  });
-}
 
 interface SkillBlockModel {
   cast: TimelineSkillCastViewModel;
-  markers: readonly TimelineHitMarkerView[];
-  hits: ReturnType<typeof visibleBlockHits>;
+  hits: readonly TimelineHitMarkerView[];
   display: TimelineBlockDisplay;
 }
 
@@ -3767,12 +2903,10 @@ const skillBlocksByTrack = computed<SkillBlockModel[][]>(previous =>
     return track.skillCasts.map((cast, i) => {
       const prior = previous?.[trackIndex]?.[i];
       const old = prior?.cast.id === cast.id ? prior : undefined;
-      const markers = stableBlockItems(showHits ? castHitMarkers(cast) : [], old?.markers);
       const label = timelineCastLabel(cast, track);
       return {
         cast,
-        markers,
-        hits: markers === old?.markers ? old.hits : visibleBlockHits(cast.id, markers),
+        hits: stableBlockItems(showHits ? castHitMarkers(cast) : [], old?.hits),
         display: {
           label,
           showDecorations,
@@ -3786,74 +2920,33 @@ const skillBlocksByTrack = computed<SkillBlockModel[][]>(previous =>
   }),
 );
 
-/** 仅把直接由带状态展示的能力实体产生的命中移到对应状态；不向上追溯衍生 Buff。 */
-const entityStatusHits = computed(() =>
-  [...hitOccurrences.value].flatMap(([castId, hits]) =>
-    hits.flatMap(hit => {
-      if (hit.entityInstanceId === undefined) return [];
-      const segment = operatorPassiveUiTimelineSegments.value.find(
-        segment =>
-          segment.kind === 'abilityEntityCount' &&
-          segment.startFrame <= hit.frame &&
-          segment.endFrame >= hit.frame &&
-          segment.entities.some(entity => entity.instanceId === hit.entityInstanceId),
-      );
-      return segment
-        ? [
-            {
-              ...hit,
-              castId,
-              entityInstanceId: hit.entityInstanceId,
-              title: hitMarkerTitle(hit.label),
-            },
-          ]
-        : [];
-    }),
-  ),
-);
-const entityStatusHitKeys = computed(
-  () =>
-    new Set([
-      ...entityStatusHits.value.map(hit => JSON.stringify([hit.castId, hit.hitId, hit.frame])),
-      ...(enemyEffectViz.value.damageHits ?? [])
-        .filter(
-          entry =>
-            entry.producedBy?.kind === 'abilityEntity' &&
-            enemyEffectViz.value.damageDisplayOwners?.[entry.sequence],
-        )
-        .map(entry => JSON.stringify([entry.data?.castId, entry.data?.hitId, entry.frame])),
-    ]),
-);
-
-const hitDetailTarget = ref<{
-  trackIndex: TrackIndex;
-  castId: string;
-  hitId: string;
-  executionFrame?: number;
-} | null>(null);
-const enemyDamageDetailSequence = useSimulationReceiptSelection(simulationRun);
-const publishedHitDetail = computed(() =>
-  publishedSimulation.value && hitDetailTarget.value
-    ? projectPublishedHitDetail(
-        publishedSimulation.value.scenario,
-        hitReceipts.value,
-        hitDetailTarget.value,
-        hitTargetFilter.value,
-      )
-    : null,
-);
-const enemyDamageDetailEntries = computed(() => {
-  const sequence = enemyDamageDetailSequence.value;
-  if (sequence === null) return [];
-  if (mobileLayout.value) {
-    const entry = publishedOrigins.value.receipt(sequence);
-    return entry?.event === 'DamageApplied' ? [entry] : [];
+const hitDetailTarget = useSimulationReceiptSelection(publishedReceiptEntries);
+const hitDetail = computed(() => {
+  const target = hitDetailTarget.value;
+  const published = publishedSimulation.value;
+  if (target === null || !published) return null;
+  if (typeof target !== 'number') {
+    return projectPublishedHitDetail(
+      published.scenario,
+      hitReceipts.value,
+      target,
+      hitTargetFilter.value,
+    );
   }
+  const entry = publishedOrigins.value.receipt(target);
+  if (entry?.event !== 'DamageApplied') return null;
+  if (mobileLayout.value) return { entries: [entry] };
   const groups = showingEnemyOverview.value
-    ? [...enemyOverviewDamageHits.value.values()].flat()
+    ? entry.targetId === undefined
+      ? undefined
+      : enemyOverviewStatuses.value.get(entry.targetId)?.damageHits
     : enemyEffectRows.value.damageHits;
-  return groups.find(hit => hit.group.some(entry => entry.sequence === sequence))?.group ?? [];
+  return {
+    entries: groups?.find(hit => hit.group.some(damage => damage.sequence === target))?.group ?? [],
+  };
 });
+const hitDetailEntries = computed(() => hitDetail.value?.entries ?? []);
+
 function hitBuffStackLabel(kind: 'id' | 'tag', key: string) {
   const id =
     kind === 'id'
@@ -3861,35 +2954,20 @@ function hitBuffStackLabel(kind: 'id' | 'tag', key: string) {
       : elementalAttachments.buffs.find(
           buff => buff.role?.kind === 'elementalAttachment' && buff.applyTags?.includes(key),
         )?.id;
-  if (id === undefined) return undefined;
-  const name = resolveBuffDisplayName(
-    id,
-    { t, te },
-    undefined,
-    undefined,
-    operatorBuffDisplayNameKeys.value,
-  );
-  return name === id ? undefined : name;
+  return id === undefined ? undefined : explicitBuffName(id);
 }
 function damageSourceDescription(entry: CombatReceiptEntry) {
   const name = publishedObjectNames.value.sourceName({ kind: 'receipt', sequence: entry.sequence });
   if (typeof entry.data?.spellBurstType === 'string')
     return t(`timeline.skillEditing.spellBurstTypes.${entry.data.spellBurstType}`);
   if (entry.data?.reactionDamageKind !== undefined) return name;
-  const track = publishedSimulation.value?.scenario.tracks.find(
-    track => track?.id === entry.sourceId,
-  );
-  const slug = track?.operator?.operatorSlug;
-  return [slug ? publishedOperatorName(slug) : entry.sourceId, name].filter(Boolean).join(' · ');
+  return [entry.sourceId && publishedOperatorInstanceName(entry.sourceId), name]
+    .filter(Boolean)
+    .join(' · ');
 }
-const hitDetailEntries = computed(() =>
-  hitDetailTarget.value !== null
-    ? (publishedHitDetail.value?.entries ?? [])
-    : enemyDamageDetailEntries.value,
-);
+
 function hitWeaknessBreakOptions(targetId: string) {
-  const level = publishedSimulation.value?.scenario.level;
-  const enemy = level && levelEnemies(level).find(instance => instance.id === targetId)?.enemy;
+  const enemy = publishedEnemies.value.get(targetId)?.enemy;
   const definitionId = enemy && getEnemyRuntimeDefinitionId(enemy);
   return definitionId
     ? (editorGameDataRepository.getEnemy(definitionId)?.weaknessBreakOptions ?? [])
@@ -3921,22 +2999,14 @@ function hitDetailContributionSourceLabel(
   entry: Pick<OperatorPanelContributionReceipt, 'source'>,
   sequence?: number,
 ): string {
-  const target = hitDetailTarget.value;
-  const track =
-    target !== null
-      ? publishedHitDetail.value?.track
-      : publishedSimulation.value?.scenario.tracks.find(
-          track =>
-            track?.id ===
-            enemyDamageDetailEntries.value.find(hit => hit.sequence === sequence)?.sourceId,
-        );
-  const operatorSlug = track?.operator?.operatorSlug ?? null;
+  const detail = hitDetail.value;
+  const sourceId =
+    detail && 'track' in detail
+      ? detail.track.id
+      : detail?.entries.find(hit => hit.sequence === sequence)?.sourceId;
   return resolveOperatorPanelContributionSourceLabel(entry, {
-    operator:
-      operatorSlug === null || operatorSlug === undefined
-        ? null
-        : (publishedOperators.value.get(operatorSlug) ?? null),
-    weapons: publishedWeaponSources.value,
+    operator: sourceId === undefined ? null : (publishedSources.value.owners.get(sourceId) ?? null),
+    weapons: publishedSources.value.weapons,
     locale: locale.value,
     translate: t,
   });
@@ -3963,18 +3033,15 @@ const cursorGuideMetrics = computed(() => {
       poise = `${value}/${Math.floor(poiseMaximumAt(poiseCurve, frame))}`;
     }
     for (const curve of resources.ultimateEnergy) {
-      const trackIndex = trackModels.value.findIndex(
-        track => track.operatorInstanceId === curve.operatorId,
-      );
-      const track = trackIndex < 0 ? undefined : trackModels.value[trackIndex];
-      if (track === undefined) continue;
+      const operator = publishedSources.value.owners.get(curve.operatorId);
+      if (!operator) continue;
       const energy = sampleStepCurve(curve.points, frame).value;
       gauges.push({
         id: curve.operatorId,
-        name: operatorName(track.operatorSlug),
+        name: publishedOperatorName(operator.slug),
         current: formatGuideNumber(energy),
         max: formatGuideNumber(curve.maxValue),
-        color: gaugeColorFor(trackIndex as TrackIndex),
+        color: gaugeColorFor(operator.element),
         isFull: energy !== null && energy >= curve.maxValue,
       });
     }
@@ -3988,7 +3055,7 @@ const cursorEnemyEffects = computed(() => {
     string,
     { buffId: string; title: string; icon: string | null; layers: number }
   >();
-  for (const segment of buffSegmentsForTarget(monitoredEnemyId.value)) {
+  for (const segment of enemyEffectRows.value.segments) {
     if (segment.startFrame > frame || segment.endFrame <= frame) continue;
     const previous = byBuffId.get(segment.buffId);
     if (previous !== undefined && previous.layers >= segment.layers) continue;
@@ -4017,33 +3084,22 @@ const cursorEnemyEffects = computed(() => {
 
 function publishedOperatorName(slug: string | null): string {
   if (slug === null) return t('timeline.emptyTrack');
-  const metadata = publishedOperators.value.get(slug);
+  const metadata = publishedSources.value.operators.get(slug);
   return metadata?.displayName ?? getOperatorGameName(metadata?.assetSlug ?? slug, locale.value);
 }
 
 function publishedOperatorInstanceName(operatorId: string): string {
-  const track = publishedSimulation.value?.scenario.tracks.find(track => track?.id === operatorId);
-  const slug = track?.operator?.operatorSlug;
+  const slug = publishedSources.value.owners.get(operatorId)?.slug;
   return slug === undefined ? operatorId : publishedOperatorName(slug);
 }
 
 const publishedObjectIcon = computed(() =>
-  createCombatObjectIconResolver(
-    publishedReceiptEntries.value,
-    publishedSimulation.value?.scenario,
-    publishedOperators.value,
-    publishedWeaponSources.value,
-    publishedGearIcons.value,
-    publishedGearSetIcons.value,
-  ),
+  createCombatObjectIconResolver(publishedReceiptEntries.value, publishedSources.value),
 );
 
 function operatorName(slug: string | null): string {
   if (slug === null) return t('timeline.emptyTrack');
-  const definition = editorGameDataRepository.getOperator(slug);
-  return (
-    definition?.displayName ?? getOperatorGameName(definition?.assetSlug ?? slug, locale.value)
-  );
+  return loadoutNames.value.operator(slug);
 }
 
 function enemyName(enemyId: string): string {
@@ -4063,15 +3119,6 @@ type BuffPresentationSource = {
   readonly instanceId?: number;
   readonly buffId?: string;
 };
-
-const publishedEntityNameKeys = computed(
-  () =>
-    new Map(
-      [...publishedOperators.value.values()].flatMap(operator =>
-        Object.entries(operator.abilityEntityNameKeys ?? {}),
-      ),
-    ),
-);
 
 function contingencyContractBuffName(segment: BuffPresentationSource): string | undefined {
   const presentation = resolveContingencyContractBuffPresentation(
@@ -4096,36 +3143,30 @@ function explicitBuffName(id: string): string | undefined {
 
 const objectOwnName: CombatObjectOwnName = node => {
   if (node.ref.kind === 'enemy') {
-    const published = publishedSimulation.value?.scenario;
-    if (!published) return undefined;
-    const id = node.ref.enemyId;
-    const instance = levelEnemies(published.level).find(enemy => enemy.id === id);
-    const enemy = instance?.enemy;
-    const name = instance?.name;
-    if (name?.trim()) return name;
-    return enemy === undefined
-      ? undefined
-      : enemy.source.kind === 'custom'
-        ? t('resourceMonitor.enemy.custom')
-        : enemyName(enemy.source.enemyId.replaceAll('_', '-'));
+    const instance = publishedEnemies.value.get(node.ref.enemyId);
+    return instance && enemyDisplayName(instance);
   }
   if (node.ref.kind === 'buff' && typeof node.fact?.data?.buffId === 'string')
     return explicitBuffName(node.fact.data.buffId);
   if (node.ref.kind === 'abilityEntity' && typeof node.fact?.data?.abilityEntityId === 'string') {
-    const key = publishedEntityNameKeys.value.get(node.fact.data.abilityEntityId);
+    const key = operatorStatuses.value.entityNames.get(node.fact.data.abilityEntityId);
     return key === undefined ? undefined : t(key);
   }
   if (node.ref.kind === 'action')
     return buffSourceName({ sourceId: node.ref.ownerId, sourceActionId: node.ref.actionId });
   if (node.ref.kind === 'operator') {
-    const operatorId = node.ref.operatorId;
-    const track = publishedSimulation.value?.scenario.tracks.find(
-      track => track?.id === operatorId,
-    );
-    return track?.operator ? publishedOperatorName(track.operator.operatorSlug) : undefined;
+    const operator = publishedSources.value.owners.get(node.ref.operatorId);
+    return operator && publishedOperatorName(operator.slug);
   }
   return undefined;
 };
+const publishedObjects = computed(() => ({
+  origins: publishedOrigins.value,
+  operatorLabel: publishedEntityDisplayName,
+  objectIcon: publishedObjectIcon.value,
+  objectName: objectOwnName,
+  actionPresentation: publishedActionPresentation,
+}));
 const publishedObjectNames = computed(() =>
   createCombatObjectNameResolver(publishedOrigins.value, objectOwnName),
 );
@@ -4133,6 +3174,10 @@ const publishedObjectNames = computed(() =>
 function publishedEntityDisplayName(id: string): string {
   return publishedObjectNames.value.display(runtimeTargetFromEntityId(id)) ?? id;
 }
+
+const buffLabels = { displayName: buffDisplayName, icon: buffIcon, sourceName: buffSourceName };
+const trackBuffs = useBuffPresentation(buffLabels, { t, te }, 'track');
+const enemyBuffs = useBuffPresentation(buffLabels, { t, te }, 'enemy');
 
 function buffDisplayName(segment: BuffPresentationSource): string | undefined {
   const own = segment.buffId === undefined ? undefined : explicitBuffName(segment.buffId);
@@ -4149,17 +3194,9 @@ function buffDisplayName(segment: BuffPresentationSource): string | undefined {
 }
 
 function buffIcon(segment: BuffPresentationSource): string | undefined {
-  const source = resolvePublishedBuffSource(
-    segment,
-    publishedSimulation.value?.scenario,
-    publishedOperators.value,
-    publishedWeaponSources.value,
-  );
-  if (source?.kind === 'weapon') return source.iconPath;
-  if (source?.kind === 'gearSet') return publishedGearSetIcons.value.get(source.slug);
-  return undefined;
+  const sources = publishedSources.value;
+  return sources.buffIcon(sources.resolve(segment));
 }
-
 function buffSourceName(segment: BuffPresentationSource): string | undefined {
   if (segment.targetId !== undefined && segment.instanceId !== undefined) {
     const name = publishedObjectNames.value.sourceName({
@@ -4184,12 +3221,7 @@ function buffSourceName(segment: BuffPresentationSource): string | undefined {
       contractTagName,
     );
   }
-  const source = resolvePublishedBuffSource(
-    segment,
-    publishedSimulation.value?.scenario,
-    publishedOperators.value,
-    publishedWeaponSources.value,
-  );
+  const source = publishedSources.value.resolve(segment);
   return source === undefined ? undefined : publishedBuffSourceName(source);
 }
 
@@ -4197,13 +3229,7 @@ function buildModifierSourceName(source: {
   sourceId: string;
   sourceActionId: string;
 }): string | undefined {
-  const origin = resolvePublishedBuffSource(
-    source,
-    scenario.value,
-    buildSourceOperators.value,
-    capturePublishedEquipmentSources(editorGameDataRepository.getWeapons()),
-    capturePublishedEquipmentSources(editorGameDataRepository.getGears(), 'gear'),
-  );
+  const origin = buildSources.value.resolve(source);
   return origin === undefined ? undefined : publishedBuffSourceName(origin);
 }
 
@@ -4225,7 +3251,7 @@ function publishedBuffSourceName(source: PublishedBuffSource): string {
     case 'weapon':
       return source.name ?? getWeaponGameName(source.slug, locale.value);
     case 'gear':
-      return getGearPieceGameName(source.slug, locale.value);
+      return source.name ?? getGearPieceGameName(source.slug, locale.value);
     case 'gearSet':
       return getGearSetGameName(source.slug, locale.value);
     case 'talent':
@@ -4239,17 +3265,10 @@ function publishedActionPresentation(
   ownerId: string,
   actionId: string,
 ): { name: string; kind: string } | undefined {
-  const source = resolvePublishedBuffSource(
-    { sourceId: ownerId, sourceActionId: actionId },
-    publishedSimulation.value?.scenario,
-    publishedOperators.value,
-    publishedWeaponSources.value,
-    publishedGearSources.value,
-  );
-  if (!source) return undefined;
-  const sourceName = buffSourceName({ sourceId: ownerId, sourceActionId: actionId });
-  if (!sourceName) return undefined;
-  let name: string = sourceName;
+  const source = publishedSources.value.resolve({ sourceId: ownerId, sourceActionId: actionId });
+  if (!source) return;
+  let name = publishedBuffSourceName(source);
+  if (!name) return;
   if (source.kind === 'weapon') {
     const trait = resolvePublishedEquipmentTrait(source, actionId);
     if (trait)
@@ -4301,20 +3320,8 @@ function skillLibraryEntryName(entry: TimelineSkillLibraryEntryViewModel): strin
   );
 }
 
-function skillTypeLabel(skillType: string): string {
-  const displayType =
-    skillType === 'basicAttack'
-      ? 'attack'
-      : skillType === 'battleSkill'
-        ? 'skill'
-        : skillType === 'comboSkill'
-          ? 'link'
-          : skillType === 'finisher'
-            ? 'execution'
-            : skillType === 'plungingAttack'
-              ? 'dive'
-              : skillType;
-  return t(`skillType.${displayType}`);
+function skillTypeLabel(type: string): string {
+  return t(skillTypeLabelKey(type));
 }
 
 const skillSegmentLabels = computed<TimelineSkillSegmentLabels>(() => ({
@@ -4340,8 +3347,8 @@ function battleReceiptEventLabel(event: string): string {
 }
 
 function timelineCastLabel(
-  cast: TimelineSkillCastViewModel,
-  track: TimelineTrackViewModel,
+  cast: Pick<TimelineSkillCastViewModel, 'operationType' | 'source'>,
+  track: Pick<TimelineTrackViewModel, 'skillLibrary'>,
 ): string {
   const source = cast.source;
   if (source.kind === 'custom') return source.name;
@@ -4365,120 +3372,59 @@ const OPERATOR_ELEMENT_SKILL_COLORS: Readonly<Record<string, string>> = {
 };
 
 /**
- * 照录旧版技能块配色边界：普攻、连携、处决和下落攻击由技能类型定色，
+ * 普攻、连携、处决和下落攻击由技能类型定色，
  * 战技与终结技继承干员属性色。轮廓差异仍由 TimelineActionBlock 的技能类型样式负责。
  */
-function skillAccentColor(operationType: string | null, operatorSlug: string | null): string {
-  const typeColor =
-    operationType === 'basicAttack'
-      ? '#aaaaaa'
-      : operationType === 'comboSkill'
-        ? '#fdd900'
-        : operationType === 'finisher'
-          ? '#a61d24'
-          : operationType === 'plungingAttack'
-            ? '#69c0ff'
-            : null;
-  if (typeColor !== null) return typeColor;
-
-  const element =
-    operatorSlug === null ? null : editorGameDataRepository.getOperator(operatorSlug)?.element;
-  if (element !== null && element !== undefined) {
-    return OPERATOR_ELEMENT_SKILL_COLORS[element] ?? '#8c8c8c';
-  }
-  return operationType === 'ultimate'
-    ? '#00e5ff'
-    : operationType === 'battleSkill'
-      ? '#ffffff'
-      : '#8c8c8c';
-}
-
-function skillDisplayIcon(
-  skillType: string,
-  operatorSlug: string | null,
-  trackIndex = selectedTrack.value,
-  skillKey?: string,
+function skillAccentColor(
+  operationType: string | null,
+  element: TimelineTrackViewModel['operatorElement'],
 ): string {
-  if (operatorSlug === null) return '';
-  const operator = editorGameDataRepository.getOperator(operatorSlug);
-  const attributes = panelResolution.value.panels.get(trackIndex)?.attributes;
-  if (operator) {
-    const formKey = attributes ? resolveOperatorPresentationFormKey(operator, attributes) : null;
-    const binding = listOperatorSkillDefinitionBindings(operator).find(({ skill, group }) =>
-      skillKey ? skill.key === skillKey : group.operationType === skillType,
-    );
-    const icon = binding && resolveOperatorSkillIcon(binding, formKey, operator);
-    if (icon) return icon;
-  }
-  const weaponType = operator?.weaponType ?? 'sword';
-  return getWeaponActionIconPath(weaponType);
+  if (
+    operationType === 'basicAttack' ||
+    operationType === 'comboSkill' ||
+    operationType === 'finisher' ||
+    operationType === 'plungingAttack'
+  )
+    return skillTypeColor(operationType);
+  if (element !== undefined && element !== null)
+    return OPERATOR_ELEMENT_SKILL_COLORS[element] ?? '#8c8c8c';
+  return skillTypeColor(operationType);
 }
 
-function skillDurationSeconds(entry: TimelineSkillLibraryEntryViewModel): number {
-  const frames = layoutSkillGroupPlacement(
-    entry.skills.filter(skill => entry.groupPlacementSkillKeys.includes(skill.skillKey)),
-  ).durationFrames;
-  return Math.round((frames / 30) * 1000) / 1000;
-}
-
-function applyActionSelection(selection: TimelineActionSelection): void {
-  if (selection.primaryId !== null) selectedLibrarySkill.value = null;
-  let activeTrackIndex = timelineSelection.value.activeTrackIndex;
-  const primaryId = selection.primaryId;
-  if (primaryId !== null) {
-    const ownerIndex = trackDocuments.value.findIndex(track =>
-      track?.skillCasts.some(cast => cast.id === primaryId),
-    );
-    if (ownerIndex >= 0) activeTrackIndex = ownerIndex as TrackIndex;
-  }
-  timelineSelection.value = selectTimelineActionsIdentity(
-    timelineSelection.value,
-    selection,
-    activeTrackIndex,
+function libraryIcon(entry: TimelineSkillLibraryEntryViewModel): string {
+  return (
+    trackSkillViews.value[selectedTrack.value]?.icon(
+      entry.operationType,
+      entry.skills[0]?.skillKey,
+    ) ?? ''
   );
 }
 
+function libraryDurationSeconds(frames: number): number {
+  return Math.round((frames / PROJECT_FPS) * 1000) / 1000;
+}
+
+function activateTrack(trackIndex: TrackIndex, selectWholeTrack: boolean): void {
+  selectedTrack.value = trackIndex;
+  timelineFocus.value = selectWholeTrack ? { kind: 'track' } : null;
+  if (connectionMenu.value) timelineMenu.value = null;
+}
+
 function clearTimelineSelection(): void {
-  selectedLibrarySkill.value = null;
-  timelineSelection.value = clearTimelineEditorSelection(timelineSelection.value);
+  activateTrack(selectedTrack.value, false);
 }
 
 function selectLibrarySkill(entry: TimelineSkillLibraryEntryViewModel, skillKey?: string): void {
   cancelLibraryPlacement();
-  clearTimelineSelection();
-  selectedLibrarySkill.value = {
+  timelineFocus.value = {
+    kind: 'library',
     entryKey: entry.entryKey,
     ...(skillKey === undefined ? {} : { skillKey }),
   };
 }
 
-function selectedLibrarySkillName(): string {
-  const entry = selectedLibraryEntry.value;
-  const skillKey = selectedLibrarySkill.value?.skillKey;
-  if (entry === null || skillKey === undefined) {
-    return entry === null ? '' : skillLibraryEntryName(entry);
-  }
-  return skillName(skillKey, selectedTrackModel.value.operatorSlug);
-}
-
-function selectedLibrarySkillDurationFrames(): number {
-  const entry = selectedLibraryEntry.value;
-  if (entry === null) return 0;
-  const skillKey = selectedLibrarySkill.value?.skillKey;
-  if (skillKey !== undefined) {
-    return skillPlacementDisplayFrames(
-      entry.skills.find(skill => skill.skillKey === skillKey)?.timelineBlockFrames ?? 0,
-    );
-  }
-  return layoutSkillGroupPlacement(
-    entry.skills.filter(skill => entry.groupPlacementSkillKeys.includes(skill.skillKey)),
-  ).durationFrames;
-}
-
 function isTrackIdentitySelected(trackIndex: TrackIndex): boolean {
-  return (
-    timelineSelection.value.trackSelected && timelineSelection.value.activeTrackIndex === trackIndex
-  );
+  return timelineFocus.value?.kind === 'track' && selectedTrack.value === trackIndex;
 }
 
 function locateBattleLogEntry(frame: number, castId: string | null): void {
@@ -4487,16 +3433,7 @@ function locateBattleLogEntry(frame: number, castId: string | null): void {
     Math.min(battleSettings.value.durationFrames, frame),
   );
   cursorFrame.value = targetFrame;
-  if (castId !== null) {
-    for (const track of trackModels.value) {
-      if (!track.skillCasts.some(cast => cast.id === castId)) continue;
-      selectedTrack.value = track.trackIndex;
-      applyActionSelection(
-        selectTimelineAction(createEmptyTimelineActionSelection(), castId, false),
-      );
-      break;
-    }
-  }
+  if (castId !== null) selectItem('skill', castId);
   void nextTick(() => {
     const viewport = timelineScroll.value;
     if (viewport === null) return;
@@ -4506,178 +3443,53 @@ function locateBattleLogEntry(frame: number, castId: string | null): void {
   });
 }
 
-function pointerInTimelineSurface(event: PointerEvent): { x: number; y: number } | null {
-  const surface = timelineSurface.value;
-  if (surface === null) return null;
-  const rect = surface.getBoundingClientRect();
-  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
-}
+const {
+  enabled: connectionToolEnabled,
+  preview: connectionDrag,
+  start: beginConnectionDrag,
+  toggle: toggleConnectionTool,
+} = useTimelineConnectionDrag({
+  session: interactionSession,
+  surface: timelineSurface,
+  scenario,
+  readOnly: scenarioReadOnly,
+  commit: commitScenario,
+  allocateId: () => ids.allocate('connection'),
+});
 
-const { begin: startConnectionDrag, cancel: cancelConnectionDrag } = usePointerDrag(
-  'connection-drag',
-  interactionSession,
-);
-
-function updateConnectionDrag(event: PointerEvent): void {
-  const pointer = pointerInTimelineSurface(event);
-  if (pointer === null || connectionDrag.value === null) return;
-  connectionDrag.value = { ...connectionDrag.value, pointer };
-}
-
-function finishConnectionDrag(event?: PointerEvent): void {
-  const drag = connectionDrag.value;
-  connectionDrag.value = null;
-  if (!drag || !event) return;
-  const elements = document.elementsFromPoint(event.clientX, event.clientY);
-  const target = elements
-    .map(element =>
-      element.closest<HTMLElement>('[data-connection-action-id][data-connection-port]'),
-    )
-    .find((element): element is HTMLElement => element !== null);
-  const block = elements
-    .map(element => element.closest<HTMLElement>('[data-timeline-action-id]'))
-    .find((element): element is HTMLElement => element !== null);
-  const targetSkillCastId = target?.dataset.connectionActionId ?? block?.dataset.timelineActionId;
-  let targetPortValue = target?.dataset.connectionPort;
-  if (targetPortValue === undefined && block !== undefined) {
-    const rect = block.getBoundingClientRect();
-    const distances = [
-      ['left', event.clientX - rect.left],
-      ['right', rect.right - event.clientX],
-      ['top', event.clientY - rect.top],
-      ['bottom', rect.bottom - event.clientY],
-    ] as const;
-    targetPortValue = distances.reduce((nearest, current) =>
-      current[1] < nearest[1] ? current : nearest,
-    )[0];
-  }
-  if (targetSkillCastId === undefined || targetPortValue === undefined) return;
-  if (targetSkillCastId === drag.skillCastId) return;
-
-  if (drag.existingConnectionId !== undefined) {
-    commitScenario('retargetTimelineConnection', current =>
-      retargetSkillCastConnection(
-        current,
-        drag.existingConnectionId!,
-        targetSkillCastId,
-        targetPortValue as TimelineConnectionPort,
-      ),
-    );
-    return;
-  }
-
-  commitScenario('createTimelineConnection', current =>
-    createSkillCastConnection(current, {
-      id: ids.allocate('connection'),
-      fromSkillCastId: drag.skillCastId,
-      fromPort: drag.port,
-      toSkillCastId: targetSkillCastId,
-      toPort: targetPortValue as TimelineConnectionPort,
-    }),
-  );
-}
-
-function beginConnectionDrag(
-  event: PointerEvent,
-  skillCastId: string,
-  port: TimelineConnectionPort,
-): void {
-  if (scenarioReadOnly.value || !connectionToolEnabled.value || event.button !== 0) return;
-  const pointer = pointerInTimelineSurface(event);
-  if (pointer === null) return;
-  if (!startConnectionDrag(event, updateConnectionDrag, finishConnectionDrag)) return;
-  connectionDrag.value = { skillCastId, port, pointer };
-}
-
-function isConnectionTargetValid(targetSkillCastId: string): boolean {
-  const drag = connectionDrag.value;
-  return (
-    drag === null ||
-    canCreateSkillCastConnection(
-      scenario.value,
-      drag.skillCastId,
-      targetSkillCastId,
-      drag.existingConnectionId,
-    )
-  );
-}
-
-function toggleConnectionTool(): boolean {
-  if (scenarioReadOnly.value) return false;
-  connectionToolEnabled.value = !connectionToolEnabled.value;
-  if (!connectionToolEnabled.value) cancelConnectionDrag();
-  return true;
-}
-
-function deleteTimelineConnection(connectionId: string): void {
-  if (selectedConnectionId.value === connectionId) selectedConnectionId.value = null;
-  if (connectionContextTarget.value?.id === connectionId) connectionContextTarget.value = null;
-  commitScenario('removeTimelineConnection', current =>
+function deleteTimelineConnection(connectionId: string): boolean {
+  const deleted = commitScenario('removeTimelineConnection', current =>
     removeTimelineConnection(current, connectionId),
   );
+  if (deleted && connectionMenu.value?.id === connectionId) timelineMenu.value = null;
+  return deleted;
 }
 
 function selectTimelineConnection(connectionId: string): void {
-  selectedConnectionId.value = selectedConnectionId.value === connectionId ? null : connectionId;
-  clearTimelineSelection();
+  timelineFocus.value =
+    selectedConnectionId.value === connectionId ? null : { kind: 'connection', id: connectionId };
 }
 
 function openConnectionContextMenu(event: MouseEvent, connectionId: string): void {
   if (scenarioReadOnly.value) return;
-  selectedConnectionId.value = connectionId;
-  clearTimelineSelection();
-  connectionContextTarget.value = { id: connectionId, x: event.clientX, y: event.clientY };
+  timelineFocus.value = { kind: 'connection', id: connectionId };
+  timelineMenu.value = { kind: 'connection', id: connectionId, x: event.clientX, y: event.clientY };
 }
 
 function updateConnectionContextPort(side: 'from' | 'to', port: TimelineConnectionPort): void {
-  const target = connectionContextTarget.value;
+  const target = connectionMenu.value;
   if (target === null) return;
   updateSelectedCastConnection(target.id, side === 'from' ? { fromPort: port } : { toPort: port });
-  connectionContextTarget.value = null;
+  timelineMenu.value = null;
 }
 
 function beginConnectionRetarget(event: PointerEvent, connectionId: string): void {
-  if (scenarioReadOnly.value) return;
-  if (event.button !== 0) return;
-  const connection = scenario.value.connections.find(candidate => candidate.id === connectionId);
-  if (connection === undefined) return;
-  const pointer = pointerInTimelineSurface(event);
-  if (pointer === null) return;
-  if (!startConnectionDrag(event, updateConnectionDrag, finishConnectionDrag)) return;
-  selectedConnectionId.value = connectionId;
-  connectionDrag.value = {
-    skillCastId: connection.from.skillCastId,
-    port: connectionPort(connection.from.port, 'right'),
-    existingConnectionId: connectionId,
-    pointer,
-  };
-}
-
-function beginSelectedCastConnection(): void {
-  if (scenarioReadOnly.value) return;
-  const selected = selectedCastModel.value;
-  if (selected === null) return;
-  if (connectionDrag.value !== null) {
-    cancelConnectionDrag();
-    return;
-  }
-  const block = document.querySelector<HTMLElement>(
-    `[data-timeline-action-id="${CSS.escape(selected.cast.id)}"]`,
-  );
-  const surface = timelineSurface.value;
-  if (block === null || surface === null) return;
-  const blockRect = block.getBoundingClientRect();
-  const surfaceRect = surface.getBoundingClientRect();
-  if (!startConnectionDrag(null, updateConnectionDrag, finishConnectionDrag)) return;
-  connectionToolEnabled.value = true;
-  connectionDrag.value = {
-    skillCastId: selected.cast.id,
-    port: 'right',
-    pointer: {
-      x: blockRect.right - surfaceRect.left,
-      y: blockRect.top + blockRect.height / 2 - surfaceRect.top,
-    },
-  };
+  const from = scenario.value.connections.find(entry => entry.id === connectionId)?.from;
+  if (
+    from &&
+    beginConnectionDrag(event, from.skillCastId, connectionPort(from.port, 'right'), connectionId)
+  )
+    timelineFocus.value = { kind: 'connection', id: connectionId };
 }
 
 function updateSelectedCastConnection(
@@ -4692,24 +3504,18 @@ function updateSelectedCastConnection(
 function applyItemSelection(selection: TimelineActionSelection): void {
   const item =
     selection.primaryId === null ? undefined : timelineItems.value.get(selection.primaryId);
-  timelineSelection.value = {
-    activeTrackIndex: item?.trackIndex ?? selectedTrack.value,
-    items: selection,
-    trackSelected: false,
-  };
-  selectedLibrarySkill.value = null;
-  selectedConnectionId.value = null;
-  connectionContextTarget.value = null;
+  if (item?.trackIndex !== undefined) selectedTrack.value = item.trackIndex;
+  timelineFocus.value = selection.selectedIds.size ? { kind: 'items', selection } : null;
+  if (connectionMenu.value) timelineMenu.value = null;
 }
 function selectItem(kind: TimelineItemKind, id: string, additive = false, preserve = false): void {
   const item = timelineItems.value.get(timelineItemKey({ kind, id }));
   if (!item) return;
   const current =
-    selectedItems.value.some(selected => !selected.multiple) && additive
-      ? clearTimelineEditorSelection(timelineSelection.value)
-      : timelineSelection.value;
-  const next = selectTimelineItem(current, item, additive, preserve);
-  applyItemSelection(next.items);
+    additive && selectedItems.value.some(selected => !selected.multiple)
+      ? createEmptyTimelineActionSelection()
+      : itemSelection.value;
+  applyItemSelection(selectTimelineItem(current, item, additive, preserve));
 }
 function isItemSelected(kind: TimelineItemKind, id: string): boolean {
   return itemSelection.value.selectedIds.has(timelineItemKey({ kind, id }));
@@ -4764,7 +3570,7 @@ function handleItemSelection(event: MouseEvent, kind: TimelineItemKind, id: stri
 function handleActionSelection(event: MouseEvent, id: string): void {
   handleItemSelection(event, 'skill', id);
 }
-function beginCastMove(event: PointerEvent, _trackIndex: TrackIndex, id: string): void {
+function beginCastMove(event: PointerEvent, id: string): void {
   if (scenarioReadOnly.value || alignSelectedCastToTarget(event, id)) return;
   beginItemMove(event, timelineItemKey({ kind: 'skill', id }));
 }
@@ -4776,16 +3582,10 @@ const libraryCards = computed(() => {
       entry,
       display: {
         name: skillLibraryCardName(entry),
-        tooltip: typeLabel,
         typeLabel,
-        duration: skillDurationSeconds(entry),
-        icon: skillDisplayIcon(
-          entry.operationType,
-          track.operatorSlug,
-          selectedTrack.value,
-          entry.skills[0]?.skillKey,
-        ),
-        accentColor: skillAccentColor(entry.operationType, track.operatorSlug),
+        duration: libraryDurationSeconds(libraryPlacementFrames(entry)),
+        icon: libraryIcon(entry),
+        accentColor: skillAccentColor(entry.operationType, track.operatorElement),
         selected: libraryEntrySelected(entry),
         segments: skillSegments(entry),
       },
@@ -4797,14 +3597,13 @@ function skillSegments(entry: TimelineSkillLibraryEntryViewModel) {
   return entry.skills.map(skill => ({
     id: skill.skillKey,
     label:
-      skillLibrarySegmentLabel(entry, skill.skillKey, skillSegmentLabels.value) ??
+      skillSegmentLabel(entry, skill.skillKey, skillSegmentLabels.value, 'library') ??
       skillName(skill.skillKey, selectedTrackModel.value.operatorSlug),
     selected:
       (libraryPlacement.value?.entryKey === entry.entryKey &&
         libraryPlacement.value?.skillKey === skill.skillKey) ||
       (selectedLibrarySkill.value?.entryKey === entry.entryKey &&
         selectedLibrarySkill.value?.skillKey === skill.skillKey),
-    disabled: false,
   }));
 }
 
@@ -4818,14 +3617,11 @@ function selectTimelinePosition(event: MouseEvent): void {
     ),
   );
   clearTimelineSelection();
-  selectedConsumableUseId.value = null;
 }
 
 function seekTimeline(frame: number): void {
   cursorFrame.value = frame;
   clearTimelineSelection();
-  selectedConnectionId.value = null;
-  selectedConsumableUseId.value = null;
 }
 
 const { marqueeStyle, beginMarqueeGesture, consumeLaneClickSuppression } =
@@ -4877,30 +3673,24 @@ function addConsumableFromDialog(consumableId: string): void {
   )
     return;
   consumableDialogTarget.value = null;
-  selectedTrack.value = target.trackIndex;
-  selectedConsumableUseId.value = id;
+  selectItem('consumableUse', id);
 }
 
-function updateSelectedConsumableUse(patch: { frame?: number; consumableId?: string }): void {
-  const selected = selectedConsumableUse.value;
-  if (selected === null) return;
+function setSelectedConsumableId(value: string): void {
+  const selected = selectedMarker.value;
+  if (selected?.kind !== 'consumableUse' || selected.consumableId === value) return;
   commitScenario('updateConsumableUse', current => ({
     ...current,
     markers: current.markers.map(marker =>
-      marker.kind === 'consumableUse' && marker.id === selected.use.id
-        ? { ...marker, ...patch }
+      marker.kind === 'consumableUse' && marker.id === selected.id
+        ? { ...marker, consumableId: value }
         : marker,
     ),
   }));
 }
 
-function setSelectedConsumableId(value: EaSelectValue | EaSelectValue[]): void {
-  if (typeof value === 'string') updateSelectedConsumableUse({ consumableId: value });
-}
-
-function setItemFrame(kind: TimelineItemKind, id: string, frame: number): void {
+function setItemFrame(key: string, frame: number): void {
   if (!Number.isInteger(frame)) return;
-  const key = timelineItemKey({ kind, id });
   const item = timelineItems.value.get(key);
   const plan = planTimelineItemMove(timelineItems.value, new Set([key]));
   if (!item || !plan) {
@@ -4908,26 +3698,23 @@ function setItemFrame(kind: TimelineItemKind, id: string, frame: number): void {
     return;
   }
   const origin =
-    item.frame ?? (kind === 'skill' ? displayedSkillCastStartFrames.value.get(id) : undefined);
+    item.frame ??
+    (item.ref.kind === 'skill' ? displayedSkillCastStartFrames.value.get(item.ref.id) : undefined);
   if (origin === undefined) return;
   commitScenario('moveTimelineItems', current =>
     moveEditableTimelineItems(current, plan, frame - origin),
   );
 }
-function removeItem(kind: TimelineItemKind, id: string): boolean {
-  const item = timelineItems.value.get(timelineItemKey({ kind, id }));
-  return (
-    item !== undefined &&
-    commitScenario('removeTimelineItems', current => removeTimelineItems(current, [item]))
-  );
+
+function setSelectedItemFrame(frame: number): void {
+  const item = primaryItem.value;
+  if (item && item.moveAnchor === item.key) setItemFrame(item.key, frame);
 }
-function setSelectedConsumableFrame(value: number | undefined): void {
-  if (value !== undefined && selectedConsumableUseId.value !== null)
-    setItemFrame('consumableUse', selectedConsumableUseId.value, value);
-}
-function removeSelectedConsumableUse(): void {
-  if (selectedConsumableUseId.value !== null)
-    removeItem('consumableUse', selectedConsumableUseId.value);
+
+function removeSelectedMarker(): void {
+  const item = primaryItem.value;
+  if (item && item.ref.kind !== 'skill')
+    commitScenario('removeTimelineItems', current => removeTimelineItems(current, [item]));
 }
 
 function handleTimelineLaneClick(event: MouseEvent): void {
@@ -4961,7 +3748,7 @@ function trackContextPoint(event: MouseEvent, trackIndex: TrackIndex): TrackCont
   };
 }
 
-function openMarkerContextMenu(event: MouseEvent, trackIndex: TrackIndex): void {
+function openTrackContextMenu(event: MouseEvent, trackIndex: TrackIndex): void {
   if (scenarioReadOnly.value) return;
   if (libraryPlacement.value !== null) {
     event.preventDefault();
@@ -4971,32 +3758,7 @@ function openMarkerContextMenu(event: MouseEvent, trackIndex: TrackIndex): void 
   }
   if ((event.target as HTMLElement).closest('.timeline-action-block, .timeline-marker')) return;
   event.preventDefault();
-  markerContextTarget.value = trackContextPoint(event, trackIndex);
-  contextMenuTarget.value = null;
-}
-
-function openExistingConsumableContextMenu(
-  event: MouseEvent,
-  trackIndex: TrackIndex,
-  useId: string,
-  frame: number,
-  label: string,
-): void {
-  event.preventDefault();
-  event.stopPropagation();
-  selectItem('consumableUse', useId, false, true);
-  if (scenarioReadOnly.value && !canCopySelection.value) {
-    markerContextTarget.value = null;
-    return;
-  }
-  markerContextTarget.value = {
-    x: event.clientX,
-    y: event.clientY,
-    frame,
-    trackIndex,
-    existing: { kind: 'consumableUse', id: useId, label },
-  };
-  contextMenuTarget.value = null;
+  timelineMenu.value = { kind: 'track', ...trackContextPoint(event, trackIndex) };
 }
 
 function cancelPlacementFromContextMenu(event: MouseEvent): void {
@@ -5007,41 +3769,37 @@ function cancelPlacementFromContextMenu(event: MouseEvent): void {
   if (libraryPlacement.value === null) return;
   event.preventDefault();
   event.stopPropagation();
-  cancelLibraryPlacementWithFeedback();
+  editorShortcuts.cancelPlacement();
 }
 
-function openExistingMarkerContextMenu(
-  event: MouseEvent,
-  kind: TimelineMarkerKind,
-  id: string,
-  frame: number,
-  trackIndex: TrackIndex,
-  label: string,
-): void {
-  event.preventDefault();
-  event.stopPropagation();
-  selectItem(kind, id, false, true);
-  contextMenuTarget.value = null;
-  if (scenarioReadOnly.value && !canCopySelection.value) {
-    markerContextTarget.value = null;
-    return;
-  }
-  markerContextTarget.value = {
-    x: event.clientX,
-    y: event.clientY,
-    frame,
-    trackIndex,
-    existing: { kind, id, label },
+function markerBindings(marker: TimelineMarker, label: string) {
+  const { kind, id } = marker;
+  const key = timelineItemKey(marker);
+  return {
+    'data-timeline-item-key':
+      kind === 'simulationStart' || kind === 'simulationEnd' ? undefined : key,
+    onPointerdown: (event: PointerEvent) => beginItemMove(event, key),
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      handleItemSelection(event, kind, id);
+    },
+    onContextmenu: (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      selectItem(kind, id, false, true);
+      timelineMenu.value =
+        scenarioReadOnly.value && !canCopySelection.value
+          ? null
+          : { kind: 'marker', id, label, x: event.clientX, y: event.clientY };
+    },
   };
 }
 
-function addMarkerFromContext(
-  kind: 'cycle' | 'simulationStart' | 'simulationEnd' | 'comboCooldown' | 'comboReady',
-): void {
-  const target = markerContextTarget.value;
-  if (target === null || target.existing !== undefined) return;
+function addMarkerFromContext(kind: TrackMenuCommand): void {
+  const target = trackMenu.value;
+  if (!target) return;
   const battleFrame = Math.max(0, target.frame);
-  if (kind === 'cycle') {
+  if (kind === 'cycleBoundary') {
     commitScenario('addCycleBoundary', current =>
       addCycleBoundary(current, ids.allocate('cycleBoundary'), battleFrame),
     );
@@ -5066,7 +3824,7 @@ function addMarkerFromContext(
       }),
     );
   }
-  markerContextTarget.value = null;
+  timelineMenu.value = null;
 }
 
 function skillLibraryCardName(entry: TimelineSkillLibraryEntryViewModel): string {
@@ -5074,22 +3832,21 @@ function skillLibraryCardName(entry: TimelineSkillLibraryEntryViewModel): string
 }
 
 const trackPlacementTarget = computed(() => {
-  if (scenarioReadOnly.value || markerContextTarget.value?.existing) return null;
-  const cast = contextMenuTarget.value;
-  if (cast && (scenario.value.inputRecording || selectedItems.value.length !== 1)) return null;
-  return markerContextTarget.value ?? cast;
+  if (scenarioReadOnly.value) return null;
+  const menu = timelineMenu.value;
+  if (menu?.kind === 'track') return menu;
+  if (menu?.kind === 'skill' && !scenario.value.inputRecording && selectedItems.value.length === 1)
+    return menu;
+  return null;
 });
-function closeTrackPlacementMenu() {
-  markerContextTarget.value = null;
-  contextMenuTarget.value = null;
-}
+
 function pickupGroupIcon(slug: string, group: string) {
   return resolveImage(
     editorGameDataRepository.getOperator(slug)?.timelineInteractions?.[group]?.icon,
   );
 }
 const pickupChoices = computed(() => {
-  if (battleSettings.value.automaticPickup !== false) return [];
+  if (settings.value.automaticPickup) return [];
   const target = trackPlacementTarget.value;
   if (!target || target.frame < 0) return [];
   const operator = trackDocuments.value[target.trackIndex]?.operator;
@@ -5108,29 +3865,6 @@ const pickupChoices = computed(() => {
   });
 });
 
-const pickupWarnings = computed(() => {
-  const entries = publishedReceiptEntries.value;
-  const warnings = new Set<string>();
-  if (battleSettings.value.automaticPickup !== false) return warnings;
-  for (const marker of markersOfKind(scenario.value, 'pickup')) {
-    if (marker.owner.scope !== 'operator' || marker.frame > (simulationRun.value?.frame ?? -1))
-      continue;
-    const { group } = marker;
-    const owner =
-      trackDocuments.value[resolveScenarioMarkerTrack(trackDocuments.value, marker.owner)]?.id;
-    if (
-      !entries.some(
-        entry =>
-          entry.frame === marker.frame &&
-          entry.event === 'PickupEntered' &&
-          entry.data?.group === group &&
-          entry.data.owner === owner,
-      )
-    )
-      warnings.add(marker.id);
-  }
-  return warnings;
-});
 const trackPlacementMenu = computed(() => {
   const target = trackPlacementTarget.value;
   if (!target) return null;
@@ -5138,7 +3872,7 @@ const trackPlacementMenu = computed(() => {
   const canTargetTrack = !!trackDocuments.value[trackIndex]?.operator;
   function commit(name: string, command: (current: ScenarioDocument) => ScenarioDocument) {
     commitScenario(name, command);
-    closeTrackPlacementMenu();
+    timelineMenu.value = null;
   }
   return {
     canTargetTrack,
@@ -5189,53 +3923,24 @@ const trackPlacementMenu = computed(() => {
       ),
     onUseConsumable: () => {
       consumableDialogTarget.value = { trackIndex, frame };
-      closeTrackPlacementMenu();
+      timelineMenu.value = null;
     },
   };
 });
 
-function setDodgeMarkerMode(id: string, mode: 'dodge' | 'perfectDodge'): void {
-  const marker = dodgeInputs(scenario.value).find(item => item.id === id);
-  if (marker === undefined || marker.mode.kind === mode) return;
-  commitScenario('updateDodgeMarker', current =>
-    updateDodgeMarker(current, id, {
-      mode: mode === 'perfectDodge' ? { kind: mode, successDelayFrames: 0 } : { kind: mode },
-    }),
-  );
+function setSelectedDodgeMode(mode: 'dodge' | 'perfectDodge'): void {
+  const marker = selectedMarker.value;
+  if (marker?.kind !== 'dodge' || marker.mode.kind === mode) return;
+  updateSelectedDodgeMarker({
+    mode: mode === 'perfectDodge' ? { kind: mode, successDelayFrames: 0 } : { kind: mode },
+  });
 }
 
 function setDodgeMarkerModeFromContext(mode: 'dodge' | 'perfectDodge'): void {
-  const existing = markerContextTarget.value?.existing;
-  if (existing?.kind !== 'dodge') return;
-  setDodgeMarkerMode(existing.id, mode);
-  markerContextTarget.value = null;
-}
-
-function copyMarkerFromContext(): void {
-  copySelectedActions();
-  markerContextTarget.value = null;
-}
-
-function removeSelectedMarker(kind: TimelineMarkerKind, id: string): boolean {
-  return removeItem(kind, id);
-}
-
-function removeMarkerFromContext(): void {
-  deleteSelectedActions();
-  markerContextTarget.value = null;
-}
-
-function setSelectedInteractionFrame(frame: number): void {
-  const marker = selectedInteractionMarker.value;
-  if (marker !== null) setItemFrame(marker.kind, marker.id, frame);
-}
-function removeSelectedInteraction(): void {
-  const marker = selectedInteractionMarker.value;
-  if (marker !== null) removeItem(marker.kind, marker.id);
-}
-function setSelectedDocumentMarkerFrame(frame: number): void {
-  const marker = selectedDocumentMarker.value;
-  if (marker !== null) setItemFrame(marker.kind, marker.id, frame);
+  const target = selectionMenu.value;
+  if (target?.kind !== 'marker' || target.id !== selectedMarker.value?.id) return;
+  setSelectedDodgeMode(mode);
+  timelineMenu.value = null;
 }
 
 function setPrepExpanded(expanded: boolean): void {
@@ -5282,41 +3987,19 @@ function setTimelineDurationFrames(frames: number, minimum = PROJECT_FPS * 30): 
   commitScenario('setBattleDurationFrames', current => setBattleDurationFrames(current, bounded));
 }
 
-function setSelectedControlSwitchTrack(trackIndex: TrackIndex): void {
-  const marker = selectedDocumentMarker.value;
-  if (marker?.kind !== 'controlSwitch') return;
-  commitScenario('setControlSwitchTrack', current =>
-    setControlSwitchTrack(current, marker.id, trackIndex),
-  );
+function setSelectedMarkerTrack(trackIndex: TrackIndex): void {
+  const marker = selectedMarker.value;
+  if (marker?.kind === 'dodge') updateSelectedDodgeMarker({ trackIndex });
+  if (marker?.kind === 'controlSwitch')
+    commitScenario('setControlSwitchTrack', current =>
+      setControlSwitchTrack(current, marker.id, trackIndex),
+    );
 }
 
 function updateSelectedDodgeMarker(patch: Parameters<typeof updateDodgeMarker>[2]): void {
-  const marker = selectedDocumentMarker.value;
+  const marker = selectedMarker.value;
   if (marker?.kind !== 'dodge') return;
   commitScenario('updateDodgeMarker', current => updateDodgeMarker(current, marker.id, patch));
-}
-
-function setSelectedDodgeTrack(trackIndex: TrackIndex): void {
-  updateSelectedDodgeMarker({ trackIndex });
-}
-
-function setSelectedDodgeDirection(direction: 'forward' | 'backward'): void {
-  updateSelectedDodgeMarker({ direction });
-}
-
-function setSelectedDodgeMode(mode: 'dodge' | 'perfectDodge'): void {
-  const marker = selectedDocumentMarker.value;
-  if (marker?.kind !== 'dodge') return;
-  setDodgeMarkerMode(marker.id, mode);
-}
-
-function setSelectedDodgeSuccessDelayFrames(successDelayFrames: number): void {
-  updateSelectedDodgeMarker({ mode: { kind: 'perfectDodge', successDelayFrames } });
-}
-
-function removeSelectedDocumentMarker(): void {
-  const marker = selectedDocumentMarker.value;
-  if (marker !== null) removeSelectedMarker(marker.kind, marker.id);
 }
 
 function updateCursorGuide(event: MouseEvent): void {
@@ -5495,7 +4178,7 @@ async function placeGroup(
   if (!commitScenario('placeSkillGroup', () => placedScenario)) return;
   const lastPlacedId = placedIds.at(-1);
   if (lastPlacedId === undefined) clearTimelineSelection();
-  else applyActionSelection(selectTimelineAction(actionSelection.value, lastPlacedId, false));
+  else selectItem('skill', lastPlacedId);
   if (dropPoint && placedIds.length === 1 && lastPlacedId !== undefined) {
     offerJoinContinuousGroup({ clientX: dropPoint.x, clientY: dropPoint.y }, lastPlacedId);
   }
@@ -5512,33 +4195,23 @@ async function placeGroup(
   }
 }
 
-const LEGACY_SKILL_HOTKEY_TYPES: Readonly<Record<1 | 2 | 3 | 4 | 5 | 6, OperationType>> = {
-  1: 'basicAttack',
-  2: 'battleSkill',
-  3: 'comboSkill',
-  4: 'ultimate',
-  5: 'plungingAttack',
-  6: 'finisher',
-};
-
 function selectTrackByShortcut(trackIndex: TrackIndex): boolean {
   if (leftPanelCollapsed.value) return false;
   selectTrack(trackIndex);
   if (trackModels.value[trackIndex]?.operatorSlug === null) {
-    void openOperatorDialog(trackIndex);
+    openLoadoutDialog({ kind: 'operator', trackIndex });
   }
   return true;
 }
 
-function placeSkillByShortcut(slot: 1 | 2 | 3 | 4 | 5 | 6): boolean {
+function placeSkillByShortcut(skillType: OperationType): boolean {
   if (scenarioReadOnly.value) return false;
   if (leftPanelCollapsed.value) return false;
   if (selectedTrackModel.value.operatorSlug === null) {
     ElMessage.warning(t('timeline.shortcut.placeNeedsOperator'));
-    void openOperatorDialog(selectedTrack.value);
+    openLoadoutDialog({ kind: 'operator', trackIndex: selectedTrack.value });
     return true;
   }
-  const skillType = LEGACY_SKILL_HOTKEY_TYPES[slot];
   const entry =
     selectedTrackModel.value.skillLibrary.find(
       candidate => candidate.operationType === skillType && candidate.variantKey === undefined,
@@ -5637,8 +4310,8 @@ function finishTrackOrderDrag(): void {
 function swapTrackOrder(fromIndex: TrackIndex, toIndex: TrackIndex): void {
   if (fromIndex === toIndex) return;
   commitScenario('swapTimelineTracks', current => swapTimelineTracks(current, fromIndex, toIndex));
-  if (selectedTrack.value === fromIndex) selectedTrack.value = toIndex;
-  else if (selectedTrack.value === toIndex) selectedTrack.value = fromIndex;
+  if (selectedTrack.value === fromIndex) selectTrack(toIndex);
+  else if (selectedTrack.value === toIndex) selectTrack(fromIndex);
 }
 
 function dropTrackOrder(event: DragEvent, trackIndex: TrackIndex): void {
@@ -5652,6 +4325,19 @@ function dropTrackOrder(event: DragEvent, trackIndex: TrackIndex): void {
 }
 
 const resetDialogVisible = ref(false);
+const projectMenu = useTimelineProjectMenu(
+  projectSession,
+  () => projectSnapshot.value,
+  serviceModalBoundary,
+  {
+    open: requestOpenProject,
+    receive: requestReceiveProject,
+    export: () => openFileExport(),
+    reset: () => {
+      resetDialogVisible.value = true;
+    },
+  },
+);
 
 function resetScenario(mode: TimelineResetMode): void {
   const command = (project: EndaxisProjectDocument) =>
@@ -5675,33 +4361,21 @@ function resetTransientScenarioUi(): void {
   // 丢弃旧方案的拖动预览，不能让取消回调把旧草稿写回已切换的方案。
   discardItemMove();
   interactionSession.cancel();
-  selectedTrack.value = 0;
-  clearTimelineSelection();
+  activateTrack(0, false);
   cursorFrame.value = 30;
   cursorGuide.value = null;
   skillHover.castId = null;
   alignmentGuide.value = null;
-  contextMenuTarget.value = null;
-  markerContextTarget.value = null;
-  connectionContextTarget.value = null;
+  timelineMenu.value = null;
   connectionToolEnabled.value = false;
   cancelLibraryPlacement();
   hitDetailTarget.value = null;
-  enemyDamageDetailSequence.value = null;
   buffDetailTarget.value = null;
   passiveUiDetailSegment.value = null;
   passiveUiDetailTitle.value = '';
   showDamageAnalysis.value = false;
-  showExportDialog.value = false;
-  showSmallImageExport.value = false;
-  operatorDialogTrack.value = null;
-  weaponDialogTrack.value = null;
-  gearDialogTarget.value = null;
-  panelDialogTrack.value = null;
-  showOperatorBuildDialog.value = false;
-  showWeaponBuildDialog.value = false;
-  showGearBuildDialog.value = false;
-  showLoadoutBuildDialog.value = false;
+  exportDialog.value = null;
+  loadoutDialog.value = null;
   resetDialogVisible.value = false;
 }
 
@@ -5710,41 +4384,28 @@ watch(scenarioReadOnly, locked => {
   cancelItemMove();
   interactionSession.cancel();
   connectionToolEnabled.value = false;
-  connectionContextTarget.value = null;
-  markerContextTarget.value = null;
+  if (timelineMenu.value?.kind !== 'skill') timelineMenu.value = null;
   groupInsertPrompt.value = null;
-  operatorDialogTrack.value = null;
-  weaponDialogTrack.value = null;
-  gearDialogTarget.value = null;
+  if (loadoutDialog.value?.kind !== 'panel') loadoutDialog.value = null;
 });
 
-function renameScenario(name: string): void {
-  projectSession.commit('renameScenario', project => renameActiveScenario(project, name));
-}
-
-function selectScenario(scenarioId: string): void {
-  projectSession.selectScenario(scenarioId);
-}
-
 // 视图属于当前编辑会话，不进入方案文档、撤销历史或浏览器存档。
-const scenarioViewports = new Map<
-  string,
-  { zoom: number; scrollLeft: number; scrollTop: number }
->();
+const scenarioViewports = shallowRef(
+  new Map<string, { zoom: number; scrollLeft: number; scrollTop: number }>(),
+);
 let restoringScenarioViewport = false;
 watch(
-  [() => scenario.value.id, timelineScroll],
-  async ([id, viewport], previous, onCleanup) => {
-    const [previousId, previousViewport] = previous;
+  [activeProjectScenarioId, timelineScroll, scenarioViewports],
+  async ([id, viewport, views], [previousId, previousViewport, previousViews], onCleanup) => {
     // pre 阶段读取旧 DOM，避免新方案较短而导致浏览器先裁掉旧滚动位置。
-    if (previousId && previousViewport && !restoringScenarioViewport) {
-      scenarioViewports.set(previousId, {
+    if (views === previousViews && previousId && previousViewport && !restoringScenarioViewport) {
+      views.set(previousId, {
         zoom: timelineZoomPercent.value,
         scrollLeft: previousViewport.scrollLeft,
         scrollTop: previousViewport.scrollTop,
       });
     }
-    const saved = scenarioViewports.get(id);
+    const saved = views.get(id);
     restoringScenarioViewport = true;
     let cancelled = false;
     onCleanup(() => {
@@ -5762,20 +4423,6 @@ watch(
   },
   { immediate: true, flush: 'pre' },
 );
-
-function addScenario(): void {
-  const project = projectSession.snapshot.project;
-  if (project.scenarios.length >= MAX_PROJECT_SCENARIOS) {
-    ElMessage.warning(t('timeline.scenario.limit', { max: MAX_PROJECT_SCENARIOS }));
-    return;
-  }
-  projectSession.commit('addScenario', current =>
-    addProjectScenario(
-      current,
-      t('timeline.scenario.defaultName', { index: current.scenarios.length + 1 }),
-    ),
-  );
-}
 
 const documentBoundaryLines = computed(() => {
   const lines = [];
@@ -5862,8 +4509,8 @@ const playbackRows = computed<PlaybackRow[]>(() => {
     };
   });
 });
-const recordedHints = computed(() => {
-  if (!recordingReplay.value) return;
+const timelineKeycaps = computed<readonly TimelineOperation[]>(() => {
+  if (!recordingReplay.value) return rulerOperations.value;
   const context = document.createElement('canvas').getContext('2d')!;
   context.font = '700 9px Consolas, Monaco, monospace';
   const widths = new Map<string, number>();
@@ -5884,7 +4531,6 @@ const recordedHints = computed(() => {
       label,
       hold,
       textWidth,
-      perfect: false,
     };
   });
 });
@@ -5925,63 +4571,28 @@ async function importBattleInputRecording(
 
 const replayContextFrame = computed(() => {
   if (scenarioReadOnly.value || !recordingReplay.value || recordingBusy.value) return;
-  const target = markerContextTarget.value;
-  if (target && !target.existing && target.frame >= 0) return target.frame;
+  const target = trackMenu.value;
+  if (target && target.frame >= 0) return target.frame;
 });
 function replayFromContext(): void {
   const frame = replayContextFrame.value;
-  closeTrackPlacementMenu();
+  timelineMenu.value = null;
   if (frame === undefined) return;
   workbench.value?.showRight('recordingReplay');
   void rerunRecording(frame);
-}
-
-function duplicateScenario(): void {
-  const project = projectSession.snapshot.project;
-  if (project.scenarios.length >= MAX_PROJECT_SCENARIOS) {
-    ElMessage.warning(t('timeline.scenario.limit', { max: MAX_PROJECT_SCENARIOS }));
-    return;
-  }
-  const changed = projectSession.commit('duplicateScenario', current =>
-    duplicateActiveScenario(current, t('timeline.scenario.copySuffix')),
-  );
-  if (!changed) return;
-  ElMessage.success(t('timeline.scenario.duplicated'));
-}
-
-async function removeScenario(): Promise<void> {
-  try {
-    await serviceModalBoundary.run(() =>
-      ElMessageBox.confirm(
-        t('timeline.scenario.deleteConfirm'),
-        t('timeline.scenario.deleteTitle'),
-        {
-          confirmButtonText: t('common.delete'),
-          cancelButtonText: t('common.cancel'),
-          type: 'warning',
-        },
-      ),
-    );
-  } catch {
-    return;
-  }
-  const changed = projectSession.commit('deleteScenario', deleteActiveScenario);
-  if (!changed) return;
-  ElMessage.success(t('timeline.scenario.deleted'));
 }
 
 function restoreEditorHistory(direction: 'undo' | 'redo'): boolean {
   const restored = direction === 'undo' ? scenarioSession.undo() : scenarioSession.redo();
   if (!restored) return false;
   clearTimelineSelection();
-  contextMenuTarget.value = null;
+  timelineMenu.value = null;
   return true;
 }
 
 function openCastContextMenu(event: MouseEvent, trackIndex: TrackIndex, skillCastId: string): void {
   selectItem('skill', skillCastId, false, true);
-  markerContextTarget.value = null;
-  contextMenuTarget.value = { ...trackContextPoint(event, trackIndex), skillCastId };
+  timelineMenu.value = { kind: 'skill', ...trackContextPoint(event, trackIndex) };
 }
 
 function offerJoinContinuousGroup(
@@ -5995,8 +4606,8 @@ function offerJoinContinuousGroup(
     displayedSkillCastStartFrames.value,
   );
   if (insertBeforeCastId === undefined) return;
-  applyActionSelection(selectTimelineAction(actionSelection.value, skillCastId, false));
-  contextMenuTarget.value = null;
+  selectItem('skill', skillCastId);
+  timelineMenu.value = null;
   groupInsertPrompt.value = {
     x: point.clientX,
     y: point.clientY,
@@ -6014,30 +4625,19 @@ function joinDroppedSkillToGroup(): void {
   groupInsertPrompt.value = null;
 }
 
-function toggleContextCastField(field: 'locked' | 'disabled'): void {
-  const target = contextMenuTarget.value;
-  if (target === null || !onlySkillsSelected.value) return;
-  const cast = trackDocuments.value[target.trackIndex]?.skillCasts.find(
-    candidate => candidate.id === target.skillCastId,
-  );
-  if (cast === undefined) return;
-  const value = !(cast.presentation?.[field] ?? false);
-  const command = field === 'locked' ? setSkillCastLocked : setSkillCastDisabled;
-  const items = selectedItems.value;
+function setContextCastPresentation(change: SkillCastPresentationChange): void {
+  if (selectionMenu.value?.kind !== 'skill' || !onlySkillsSelected.value) return;
+  updateCastPresentation(actionSelection.value.selectedIds, change);
+  timelineMenu.value = null;
+}
+
+function updateCastPresentation(
+  ids: ReadonlySet<string>,
+  change: SkillCastPresentationChange,
+): void {
   commitScenario('setSkillCastPresentation', current =>
-    items.reduce((next, item) => command(next, item.trackIndex!, item.ref.id, value), current),
+    setSkillCastPresentation(current, ids, change),
   );
-  contextMenuTarget.value = null;
-}
-
-function deleteContextCast(): void {
-  deleteSelectedActions();
-  contextMenuTarget.value = null;
-}
-
-function copyContextSelection(): void {
-  copySelectedActions();
-  contextMenuTarget.value = null;
 }
 
 const compactSelection = computed(() =>
@@ -6051,10 +4651,19 @@ const continuousGroupSelection = computed(() =>
   ),
 );
 const selectionIncludesContinuousGroup = computed(() =>
-  skillCastGroupsByTrack.value.some(groups =>
-    groups.some(group => group.casts.some(cast => actionSelection.value.selectedIds.has(cast.id))),
-  ),
+  [...actionSelection.value.selectedIds].some(id => castSpans.value.byCast.has(id)),
 );
+const skillMenuOptions = computed(() => {
+  if (selectionMenu.value?.kind !== 'skill' || !onlySkillsSelected.value || scenarioReadOnly.value)
+    return;
+  const multi = actionSelection.value.selectedIds.size > 1;
+  return {
+    presentation: selectedCastModel.value?.cast.presentation,
+    compact: multi ? compactSelection.value : undefined,
+    group: multi ? continuousGroupSelection.value : undefined,
+    canDissolve: selectionIncludesContinuousGroup.value,
+  };
+});
 
 function createSelectedSkillCastGroup(): void {
   if (!onlySkillsSelected.value) return;
@@ -6064,7 +4673,7 @@ function createSelectedSkillCastGroup(): void {
   commitScenario('createSkillCastGroup', current =>
     createSkillCastGroup(current, selection.castIds, starts),
   );
-  contextMenuTarget.value = null;
+  timelineMenu.value = null;
 }
 
 function dissolveSelectedSkillCastGroups(): void {
@@ -6074,33 +4683,22 @@ function dissolveSelectedSkillCastGroups(): void {
   commitScenario('dissolveSkillCastGroups', current =>
     dissolveSkillCastGroups(current, selectedIds, starts),
   );
-  contextMenuTarget.value = null;
+  timelineMenu.value = null;
 }
 
 function selectSkillCastGroup(castIds: readonly string[]): void {
-  applyActionSelection({ selectedIds: new Set(castIds), primaryId: castIds[0] ?? null });
-}
-
-function skillCastGroupEndFrame(castIds: readonly string[]): number {
-  return Math.max(
-    ...castIds.map(id => {
-      const start = displayedSkillCastStartFrames.value.get(id)!;
-      return Math.max(start, visibleSkillEndFrames.value.get(id) ?? start);
-    }),
-  );
+  applyItemSelection(selectedCastItems(castIds));
 }
 
 async function compactSelectedSkills(): Promise<void> {
   if (!onlySkillsSelected.value) return;
   const selection = compactSelection.value;
-  contextMenuTarget.value = null;
+  timelineMenu.value = null;
   if (!selection.ok) return;
   const original = scenario.value;
   const widths = new Map(
     trackModels.value.flatMap(track =>
-      track.skillCasts.map(
-        cast => [cast.id, castActualDurationFrame(cast.id, cast.durationFrames)] as const,
-      ),
+      track.skillCasts.map(cast => [cast.id, castActualDurationFrame(cast.id)] as const),
     ),
   );
   const result = await skillPlacementTransaction.resolve(
@@ -6132,23 +4730,25 @@ async function compactSelectedSkills(): Promise<void> {
   commitScenario('compactSelectedSkills', () => compacted);
 }
 
-function pasteClipboardAtTimelinePosition(frame?: number): void {
-  if (scenarioReadOnly.value || editorClipboard.value?.kind !== 'actions') return;
-  const clipboard = editorClipboard.value.data;
+function pasteClipboardAtTimelinePosition(
+  clipboard: TimelineActionClipboard,
+  frame?: number,
+): void {
   const minimumFrame = minimumEditableInputFrame.value;
   const pasteFrame =
-    timelinePointerClientX.value === null
+    frame ??
+    (timelinePointerClientX.value === null
       ? snapTimelineFrame(
           cursorFrame.value,
           snapFrames.value,
           battleSettings.value.durationFrames,
           minimumFrame,
         )
-      : pointerMarkerFrame(timelinePointerClientX.value, 0, minimumFrame);
+      : pointerMarkerFrame(timelinePointerClientX.value, 0, minimumFrame));
   const result = pasteTimelineActions(
     scenarioSession.snapshot.scenario,
     clipboard,
-    frame ?? pasteFrame,
+    pasteFrame,
     ids.batch(),
   );
   if (result.rejection) {
@@ -6162,11 +4762,9 @@ function pasteClipboardAtTimelinePosition(frame?: number): void {
     return;
   }
   if (!result.itemRefs.length) return;
-  const pastedItems = collectTimelineItems(result.scenario);
-  const pastePlan = planTimelineItemMove(
-    pastedItems,
-    new Set(result.itemRefs.map(timelineItemKey)),
-  );
+  const keys = result.itemRefs.map(timelineItemKey);
+  const selectedIds = new Set(keys);
+  const pastePlan = planTimelineItemMove(collectTimelineItems(result.scenario), selectedIds);
   const pasteDelta = pastePlan === null ? 0 : resolveHideUiMoveDelta(pastePlan, 0);
   if (pasteDelta === null) return;
   const pastedScenario =
@@ -6177,63 +4775,53 @@ function pasteClipboardAtTimelinePosition(frame?: number): void {
   if (result.skippedHitOverrides)
     ElMessage.warning(t('timeline.hitMarks.pasteSkipped', { count: result.skippedHitOverrides }));
   else ElMessage.success({ message: t('timeline.shortcut.pasted'), duration: 800 });
-  const keys = result.itemRefs.map(timelineItemKey);
-  applyItemSelection({ selectedIds: new Set(keys), primaryId: keys.at(-1) ?? null });
+  applyItemSelection({ selectedIds, primaryId: keys.at(-1) ?? null });
 }
 
-function cutSelectedActions(): boolean {
-  if (scenarioReadOnly.value) return false;
+/** 返回是否消费本次输入。锁定提示已处理按键，但不代表删除成功。 */
+function editSelection(command: SelectionCommand, source: 'menu' | 'shortcut' | 'mobile'): boolean {
+  if (command !== 'copy' && scenarioReadOnly.value) return false;
+  if (command === 'paste') {
+    if (editorClipboard.value?.kind !== 'actions') return false;
+    pasteClipboardAtTimelinePosition(
+      editorClipboard.value.data,
+      source === 'menu' ? trackMenu.value?.frame : undefined,
+    );
+    return true;
+  }
   const items = selectedItems.value;
   if (!items.length) return false;
-  if (items.some(item => item.blocked)) {
+  if (command !== 'copy' && items.some(item => item.blocked)) {
     ElMessage.warning(t('timelineGrid.action.locked'));
     return true;
   }
-  const clipboard = copyTimelineItems(scenario.value, items, displayedSkillCastStartFrames.value);
-  if (!clipboard) return false;
-  // 删除提交成功后才替换剪贴板，失败时保留原选区和上一次复制内容。
-  if (!commitScenario('removeTimelineItems', current => removeTimelineItems(current, items)))
-    return false;
-  editorClipboard.value = { kind: 'actions', data: clipboard };
-  clearTimelineSelection();
-  return true;
-}
-
-function cutContextSelection(): void {
-  cutSelectedActions();
-  contextMenuTarget.value = null;
-  markerContextTarget.value = null;
-}
-
-function pasteContextSelection(): void {
-  const frame = markerContextTarget.value?.frame;
-  pasteClipboardAtTimelinePosition(frame);
-  markerContextTarget.value = null;
-}
-
-function copySelectedActions(): boolean {
-  const clipboard = copyTimelineItems(
-    scenario.value,
-    selectedItems.value,
-    displayedSkillCastStartFrames.value,
-  );
-  if (!clipboard) return false;
-  editorClipboard.value = { kind: 'actions', data: clipboard };
-  return true;
-}
-function deleteSelectedActions(): boolean {
-  if (!selectedItems.value.length) return false;
-  if (selectedItems.value.some(item => item.blocked)) {
-    ElMessage.warning(t('timelineGrid.action.locked'));
-    return true;
+  const clipboard =
+    command === 'delete'
+      ? null
+      : copyTimelineItems(scenario.value, items, displayedSkillCastStartFrames.value);
+  if (command !== 'delete' && !clipboard) return false;
+  if (command !== 'copy') {
+    if (!commitScenario('removeTimelineItems', current => removeTimelineItems(current, items)))
+      return false;
+    clearTimelineSelection();
   }
-  const items = selectedItems.value;
-  const deleted = commitScenario('removeTimelineItems', current =>
-    removeTimelineItems(current, items),
-  );
-  if (deleted) clearTimelineSelection();
-  return deleted;
+  // 剪切先提交删除，失败时保留选区和上一次复制内容。
+  if (clipboard) editorClipboard.value = { kind: 'actions', data: clipboard };
+  if (source === 'shortcut' && command !== 'cut')
+    ElMessage.success({
+      message: t(
+        command === 'copy' ? 'timeline.shortcut.copied' : 'timelineGrid.selection.deleted',
+      ),
+      duration: 800,
+    });
+  return true;
 }
+
+function editContextSelection(command: SelectionCommand) {
+  editSelection(command, 'menu');
+  timelineMenu.value = null;
+}
+
 function nudgeSelectedActions(direction: -1 | 1): boolean {
   if (scenarioReadOnly.value) return false;
   if (!selectedItems.value.length) return false;
@@ -6248,22 +4836,19 @@ function nudgeSelectedActions(direction: -1 | 1): boolean {
   return true;
 }
 
-function toggleSnapPrecision(): boolean {
+function toggleSnapPrecision(): void {
   snapFrames.value =
     snapFrames.value === PRECISE_TIMELINE_SNAP_FRAMES
       ? COARSE_TIMELINE_SNAP_FRAMES
       : PRECISE_TIMELINE_SNAP_FRAMES;
-  return true;
 }
 
-function toggleCursorGuide(): boolean {
+function toggleCursorGuide(): void {
   showCursorGuide.value = !showCursorGuide.value;
-  return true;
 }
 
-function toggleBoxSelect(): boolean {
+function toggleBoxSelect(): void {
   boxSelectEnabled.value = !boxSelectEnabled.value;
-  return true;
 }
 
 function cycleOccupiedTrack(direction: -1 | 1): boolean {
@@ -6276,110 +4861,85 @@ function cycleOccupiedTrack(direction: -1 | 1): boolean {
     ElMessage.warning(t('timeline.shortcut.cycleNeedsOperator'));
     return true;
   }
-  // 与 main 一致：只有一个已配置干员时，Tab 回绕到当前轨道也要重新应用选择，
-  // 这样会清理技能块选择并给出明确的轨道选中反馈，而不是看起来毫无反应。
+  // 只有一个已配置干员时，Tab 仍将技能选区切回整轨。
   selectTrack(nextTrackIndex);
   return true;
 }
 
-const hasTimelineContextMenu = computed(
-  () =>
-    contextMenuTarget.value !== null ||
-    markerContextTarget.value !== null ||
-    connectionContextTarget.value !== null,
-);
-
 function restoreEditorHistoryByShortcut(direction: 'undo' | 'redo'): boolean {
   const restored = restoreEditorHistory(direction);
-  if (restored) {
-    ElMessage.info({ message: t(`timeline.shortcut.${direction}`), duration: 800 });
-  }
+  if (restored) ElMessage.info({ message: t(`timeline.shortcut.${direction}`), duration: 800 });
   return restored;
 }
 
-function copySelectedActionsByShortcut(): boolean {
-  const copied = copySelectedActions();
-  if (copied) ElMessage.success({ message: t('timeline.shortcut.copied'), duration: 800 });
-  return copied;
-}
-
-function pasteSelectedActionsByShortcut(): boolean {
-  if (scenarioReadOnly.value || editorClipboard.value?.kind !== 'actions') return false;
-  pasteClipboardAtTimelinePosition();
-  return true;
-}
-
-function deleteSelectionByShortcut(): boolean {
-  if (scenarioReadOnly.value) return false;
-  const deleted =
-    selectedConnectionId.value === null
-      ? deleteSelectedActions()
-      : (deleteTimelineConnection(selectedConnectionId.value), true);
-  if (deleted) {
-    ElMessage.success({ message: t('timelineGrid.selection.deleted'), duration: 800 });
-  }
-  return deleted;
-}
-
-function toggleCursorGuideByShortcut(): boolean {
-  toggleCursorGuide();
-  ElMessage.info({
-    message: t(
-      showCursorGuide.value
-        ? 'timeline.shortcut.cursorGuideOn'
-        : 'timeline.shortcut.cursorGuideOff',
-    ),
-    duration: 1500,
-  });
-  return true;
-}
-
-function toggleBoxSelectByShortcut(): boolean {
-  toggleBoxSelect();
-  ElMessage.info({
-    message: t(
-      boxSelectEnabled.value ? 'timeline.shortcut.boxSelectOn' : 'timeline.shortcut.boxSelectOff',
-    ),
-    duration: 1500,
-  });
-  return true;
-}
-
-function toggleSnapPrecisionByShortcut(): boolean {
-  toggleSnapPrecision();
-  ElMessage.info({
-    message: t('timeline.shortcut.snapPrecision', {
-      mode: t(
-        snapFrames.value === PRECISE_TIMELINE_SNAP_FRAMES
-          ? 'timeline.shortcut.snapModeFrame'
-          : 'timeline.shortcut.snapMode01',
+const editorShortcuts: TimelineKeyboardCommands = {
+  undo: () => restoreEditorHistoryByShortcut('undo'),
+  redo: () => restoreEditorHistoryByShortcut('redo'),
+  copy: () => editSelection('copy', 'shortcut'),
+  cut: () => editSelection('cut', 'shortcut'),
+  paste: () => editSelection('paste', 'shortcut'),
+  delete() {
+    const connection = selectedConnectionId.value;
+    if (connection === null) return editSelection('delete', 'shortcut');
+    if (scenarioReadOnly.value) return false;
+    if (deleteTimelineConnection(connection))
+      ElMessage.success({ message: t('timelineGrid.selection.deleted'), duration: 800 });
+    return true;
+  },
+  selectAll: () => selectItemRange('all'),
+  selectTrackItems: () => selectItemRange('track'),
+  nudgeLeft: () => nudgeSelectedActions(-1),
+  nudgeRight: () => nudgeSelectedActions(1),
+  toggleSnapPrecision() {
+    toggleSnapPrecision();
+    const mode = t(
+      snapFrames.value === PRECISE_TIMELINE_SNAP_FRAMES
+        ? 'timeline.shortcut.snapModeFrame'
+        : 'timeline.shortcut.snapMode01',
+    );
+    ElMessage.info({ message: t('timeline.shortcut.snapPrecision', { mode }), duration: 1000 });
+    return true;
+  },
+  toggleCursorGuide() {
+    toggleCursorGuide();
+    ElMessage.info({
+      message: t(
+        showCursorGuide.value
+          ? 'timeline.shortcut.cursorGuideOn'
+          : 'timeline.shortcut.cursorGuideOff',
       ),
-    }),
-    duration: 1000,
-  });
-  return true;
-}
+      duration: 1500,
+    });
+    return true;
+  },
+  toggleBoxSelect() {
+    toggleBoxSelect();
+    ElMessage.info({
+      message: t(
+        boxSelectEnabled.value ? 'timeline.shortcut.boxSelectOn' : 'timeline.shortcut.boxSelectOff',
+      ),
+      duration: 1500,
+    });
+    return true;
+  },
+  toggleConnectionTool() {
+    if (!toggleConnectionTool()) return false;
+    const state = t(connectionToolEnabled.value ? 'common.on' : 'common.off');
+    ElMessage.info({ message: t('timeline.shortcut.connectionTool', { state }), duration: 1000 });
+    return true;
+  },
+  cycleTrack: cycleOccupiedTrack,
+  selectTrack: selectTrackByShortcut,
+  placeSkill: placeSkillByShortcut,
+  cancelPlacement() {
+    const cancelled = cancelLibraryPlacement();
+    if (cancelled)
+      ElMessage.info({ message: t('timeline.shortcut.placeCancelled'), duration: 800 });
+    return cancelled;
+  },
+};
 
-function toggleConnectionToolByShortcut(): boolean {
-  if (!toggleConnectionTool()) return false;
-  ElMessage.info({
-    message: t('timeline.shortcut.connectionTool', {
-      state: t(connectionToolEnabled.value ? 'common.on' : 'common.off'),
-    }),
-    duration: 1000,
-  });
-  return true;
-}
-
-function cancelLibraryPlacementWithFeedback(): boolean {
-  const cancelled = cancelLibraryPlacement();
-  if (cancelled) {
-    ElMessage.info({ message: t('timeline.shortcut.placeCancelled'), duration: 800 });
-  }
-  return cancelled;
-}
-
-useInteractionBarrier(interactionSession, () => hasTimelineContextMenu.value);
+useInteractionBarrier(interactionSession, () => timelineMenu.value !== null);
 
 useKeyboardShortcutScope({
   id: 'timeline-library-placement',
@@ -6389,72 +4949,30 @@ useKeyboardShortcutScope({
   handle: event => {
     if (event.key !== 'Escape' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
       return false;
-    return cancelLibraryPlacementWithFeedback();
+    return editorShortcuts.cancelPlacement();
   },
-});
-
-useKeyboardShortcutScope({
-  id: 'timeline-overlay',
-  region: workbenchInputRegion,
-  priority: 100,
-  active: () => hasTimelineContextMenu.value,
-  handle: () => false,
-  blockLowerScopes: true,
 });
 
 useKeyboardShortcutScope({
   id: 'timeline-editor',
   region: workbenchInputRegion,
   priority: 10,
-  active: () => !hasTimelineContextMenu.value,
+  active: () => timelineMenu.value === null,
   handleClipboard: event => {
     if (isKeyboardShortcutIsolationTarget(event.target)) return false;
-    if (event.type === 'copy') return copySelectedActionsByShortcut();
-    if (event.type === 'cut') return cutSelectedActions();
-    if (event.type !== 'paste') return false;
-    return pasteSelectedActionsByShortcut();
+    return event.type === 'copy' || event.type === 'cut' || event.type === 'paste'
+      ? editorShortcuts[event.type]()
+      : false;
   },
-  handle: event => {
-    if (isKeyboardShortcutIsolationTarget(event.target)) return false;
-    return handleTimelineEditorShortcut(event, {
-      undo: () => restoreEditorHistoryByShortcut('undo'),
-      redo: () => restoreEditorHistoryByShortcut('redo'),
-      copy: copySelectedActionsByShortcut,
-      cut: cutSelectedActions,
-      selectAll: () => selectItemRange('all'),
-      selectTrackItems: () => selectItemRange('track'),
-      paste: pasteSelectedActionsByShortcut,
-      delete: deleteSelectionByShortcut,
-      nudgeLeft: () => nudgeSelectedActions(-1),
-      nudgeRight: () => nudgeSelectedActions(1),
-      toggleSnapPrecision: toggleSnapPrecisionByShortcut,
-      toggleCursorGuide: toggleCursorGuideByShortcut,
-      toggleBoxSelect: toggleBoxSelectByShortcut,
-      toggleConnectionTool: toggleConnectionToolByShortcut,
-      cycleTrack: cycleOccupiedTrack,
-      selectTrack: selectTrackByShortcut,
-      placeSkill: placeSkillByShortcut,
-      cancelPlacement: cancelLibraryPlacementWithFeedback,
-    });
-  },
+  handle: event =>
+    !isKeyboardShortcutIsolationTarget(event.target) &&
+    handleTimelineEditorShortcut(event, editorShortcuts),
 });
 
 function moveTrack(trackIndex: TrackIndex, direction: -1 | 1): void {
   const targetIndex = (trackIndex + direction) as TrackIndex;
   if (targetIndex < 0 || targetIndex > 3) return;
   swapTrackOrder(trackIndex, targetIndex);
-}
-
-function setContextCastColor(color: string | null): void {
-  if (contextMenuTarget.value === null || !onlySkillsSelected.value) return;
-  const items = selectedItems.value;
-  commitScenario('setSkillCastColor', current =>
-    items.reduce(
-      (next, item) => setSkillCastColor(next, item.trackIndex!, item.ref.id, color),
-      current,
-    ),
-  );
-  contextMenuTarget.value = null;
 }
 
 function setSelectedCastInitialBlackboard(value: Readonly<Record<string, number>>): void {
@@ -6478,14 +4996,11 @@ function rollSelectedCastRandomSeed(): void {
 }
 
 const comboSkillPriorityOperators = computed(() => {
-  const tracks = trackModels.value;
-  const saved = battleSettings.value.comboSkillPriority?.operatorOrder ?? [];
-  const occupied = tracks.filter(track => track.operatorInstanceId !== null);
-  const ordered = [
-    ...saved.flatMap(id => occupied.filter(track => track.operatorInstanceId === id)),
-    ...occupied.filter(track => !saved.includes(track.operatorInstanceId!)),
-    ...tracks.filter(track => track.operatorInstanceId === null),
-  ];
+  const ordered = orderComboOperators(
+    trackModels.value,
+    battleSettings.value.comboSkillPriority?.operatorOrder,
+    track => track.operatorInstanceId,
+  );
   return ordered.map(track => ({
     id: track.operatorInstanceId,
     name: operatorName(track.operatorSlug),
@@ -6500,13 +5015,12 @@ function enemyOverviewIcon(enemy: EnemyDocument): string | undefined {
 }
 function enemyDisplayName(instance: EnemyInstanceDocument): string {
   const { source } = instance.enemy;
-  return (
-    instance.name ||
-    (source.kind === 'custom'
-      ? t('resourceMonitor.enemy.custom')
-      : enemyName(source.enemyId.replaceAll('_', '-')))
-  );
+  if (instance.name?.trim()) return instance.name;
+  return source.kind === 'custom'
+    ? t('resourceMonitor.enemy.custom')
+    : enemyName(source.enemyId.replaceAll('_', '-'));
 }
+
 const enemyOverviewRows = computed(() =>
   enemyInstances.value.map(instance => ({
     id: instance.id,
@@ -6516,65 +5030,6 @@ const enemyOverviewRows = computed(() =>
     lifecycle: instance.enemy.lifecycle,
   })),
 );
-function updateEnemyLifecycle(id: string, lifecycle: EnemyLifecycleDocument): void {
-  commitScenario('updateEnemyLifecycle', current =>
-    updateEnemyInstance(current, item => ({ ...item, enemy: { ...item.enemy, lifecycle } }), id),
-  );
-}
-function renameEnemyInstance(id: string, name: string): void {
-  const next = name.trim();
-  commitScenario('renameEnemy', current =>
-    updateEnemyInstance(
-      current,
-      item => {
-        if (next === (item.name ?? '')) return item;
-        const copy = { ...item };
-        if (next) copy.name = next;
-        else delete copy.name;
-        return copy;
-      },
-      id,
-    ),
-  );
-}
-function removeEnemyInstance(id: string): void {
-  commitScenario('removeEnemy', current => removeScenarioEnemy(current, id));
-}
-function reorderEnemyInstance(id: string, beforeId?: string): void {
-  commitScenario('reorderEnemies', current => {
-    const item = levelEnemies(current.level).find(enemy => enemy.id === id);
-    return item ? placeScenarioEnemy(current, item, beforeId) : current;
-  });
-}
-function setEnemyTarget(targetId: string, frame: number, id?: string): void {
-  commitScenario('setEnemyTarget', current => ({
-    ...current,
-    markers: [
-      ...current.markers.filter(
-        m => m.kind !== 'enemyTargetSwitch' || (m.id !== id && m.frame !== frame),
-      ),
-      {
-        kind: 'enemyTargetSwitch',
-        id: id ?? ids.allocate('enemyTarget'),
-        frame,
-        enemyId: targetId,
-      },
-    ],
-  }));
-}
-function removeEnemyTarget(id: string): void {
-  commitScenario('removeEnemyTarget', current => ({
-    ...current,
-    markers: current.markers.filter(m => m.kind !== 'enemyTargetSwitch' || m.id !== id),
-  }));
-}
-function applyStageEnemies(entries: StageEnemySelection[]): void {
-  if (scenarioReadOnly.value) return;
-  const batch = ids.batch();
-  selectStageEnemies(entries, () => batch.allocate('enemy'));
-  monitoredEnemyId.value = firstScenarioEnemy(scenario.value).id;
-  enemyDetailOpen.value = false;
-}
 function copyEnemyInstance(id: string): void {
   const current = scenarioSession.snapshot.scenario;
   const enemy = levelEnemies(current.level).find(instance => instance.id === id);
@@ -6597,58 +5052,17 @@ function pasteEnemyInstance(beforeId?: string): void {
   else ElMessage.success({ message: t('timeline.shortcut.pasted'), duration: 800 });
 }
 
-function addEnemyInstance(): void {
-  const id = ids.allocate('enemy');
-  if (
-    commitScenario('addEnemy', current => {
-      const enemy = structuredClone(firstScenarioEnemy(current).enemy);
-      delete enemy.lifecycle;
-      return placeScenarioEnemy(current, { id, enemy });
-    })
-  )
-    monitoredEnemyId.value = id;
-}
-
-function setSelectedCastStartFrame(frame: number): void {
+function setSelectedCastPresentation(change: SkillCastPresentationChange): void {
   const selected = selectedCastModel.value;
-  if (selected !== null && selected.cast.placement.afterCastId === undefined)
-    setItemFrame('skill', selected.cast.id, frame);
-}
-
-function setSelectedCastLocked(locked: boolean): void {
-  const selected = selectedCastModel.value;
-  if (selected === null) return;
-  commitScenario('setSkillCastLocked', current =>
-    setSkillCastLocked(current, selected.trackIndex, selected.cast.id, locked),
-  );
-}
-
-function setSelectedCastDisabled(disabled: boolean): void {
-  const selected = selectedCastModel.value;
-  if (selected === null) return;
-  commitScenario('setSkillCastDisabled', current =>
-    setSkillCastDisabled(current, selected.trackIndex, selected.cast.id, disabled),
-  );
-}
-
-function setSelectedCastColor(color: string | null): void {
-  const selected = selectedCastModel.value;
-  if (selected === null) return;
-  commitScenario('setSkillCastColor', current =>
-    setSkillCastColor(current, selected.trackIndex, selected.cast.id, color),
-  );
-}
-
-function setPanelDialogVisible(visible: boolean): void {
-  if (!visible) panelDialogTrack.value = null;
+  if (selected) updateCastPresentation(new Set([selected.cast.id]), change);
 }
 
 function selectMobileCast(skillCastId: string): void {
-  applyActionSelection(selectTimelineAction(actionSelection.value, skillCastId, false));
+  selectItem('skill', skillCastId);
 }
 
 function moveMobileCast(skillCastId: string, _trackIndex: TrackIndex, frame: number): void {
-  setItemFrame('skill', skillCastId, frame);
+  setItemFrame(timelineItemKey({ kind: 'skill', id: skillCastId }), frame);
 }
 
 function placeMobileSkill(
@@ -6665,23 +5079,8 @@ function placeMobileSkill(
   void placeGroup(entry.skillGroupKey, skillKey, frame, trackIndex, entry.variantKey);
 }
 
-function openEnemyDamageDetail(sequence: number): void {
-  hitDetailTarget.value = null;
-  enemyDamageDetailSequence.value = sequence;
-}
-function openSkillHitDetail(
-  trackIndex: TrackIndex,
-  castId: string,
-  hitId: string,
-  executionFrame?: number,
-): void {
-  enemyDamageDetailSequence.value = null;
-  hitDetailTarget.value = {
-    trackIndex,
-    castId,
-    hitId,
-    ...(executionFrame === undefined ? {} : { executionFrame }),
-  };
+function openSkillHitDetail(castId: string, hitId: string, executionFrame?: number): void {
+  hitDetailTarget.value = { castId, hitId, executionFrame };
 }
 
 function setMobileGuideFrame(frame: number | null): void {
@@ -6736,9 +5135,7 @@ function setMobileGuideFrame(frame: number | null): void {
     v-if="mobileLayout"
     ref="mobileWorkbench"
     :has-recording="!!recordingReplay"
-    :scenario-name="scenario.name"
-    :scenarios="projectScenarios"
-    :active-scenario-id="activeProjectScenarioId"
+    :menu="projectMenu"
     :tracks="mobileTracks"
     :selected-damage="mobileSelectedDamage"
     :library="mobileLibrary"
@@ -6754,42 +5151,32 @@ function setMobileGuideFrame(frame: number | null): void {
     :enemy-name="monitoredEnemyName"
     :analysis="damageAnalysis"
     :freeze-bands="timeDilationBands"
-    :stagger-bands="poiseBrokenSegments"
-    :operation-hints="mobileOperationHints"
+    :stagger-bands="monitoredTimeline?.broken ?? []"
+    :operation-hints="timelineKeycaps"
     :flash="pressFlash"
     :keycap-mode="keycapMode"
     :locale="locale === 'en' ? 'en' : 'zh-CN'"
     :appearance="appearance"
-    @select-scenario="selectScenario"
-    @rename-scenario="renameScenario"
-    @add-scenario="addScenario"
-    @duplicate-scenario="duplicateScenario"
-    @delete-scenario="removeScenario"
     @undo="restoreEditorHistory('undo')"
     @redo="restoreEditorHistory('redo')"
-    @open-project="requestOpenProject"
-    @receive-project="requestReceiveProject"
-    @export-project="openFileExport()"
-    @reset-project="resetDialogVisible = true"
     @select-track="selectTrack"
     @swap-tracks="swapTrackOrder"
-    @open-operator="openOperatorDialog"
-    @open-weapon="openWeaponDialog"
-    @open-gear="openGearDialog"
-    @open-operator-build="showOperatorBuildDialog = true"
-    @open-weapon-build="showWeaponBuildDialog = true"
-    @open-gear-build="showGearBuildDialog = true"
-    @open-stats="openPanelDialog"
+    @open-loadout="openLoadoutDialog"
     @select-cast="selectMobileCast"
     @move-cast="moveMobileCast"
     @place-skill="placeMobileSkill"
-    @delete-cast="deleteSelectedActions"
-    @toggle-cast-disabled="setSelectedCastDisabled(!selectedCastModel?.cast.presentation?.disabled)"
+    @delete-cast="editSelection('delete', 'mobile')"
+    @toggle-cast-disabled="
+      setSelectedCastPresentation({
+        field: 'disabled',
+        value: !selectedCastModel?.cast.presentation?.disabled,
+      })
+    "
     @set-prep-frames="battleEditor.setPrepFrames"
     @set-duration-frames="setTimelineDurationFrames($event, PROJECT_FPS)"
     @toggle-prep="setPrepExpanded(!prepExpanded)"
     @hit-detail="openSkillHitDetail"
-    @effect-detail="openEnemyDamageDetail"
+    @effect-detail="hitDetailTarget = $event"
     @guide-frame="setMobileGuideFrame"
     @replay-from="rerunRecording"
     @set-locale="selectTimelineLocale"
@@ -6849,11 +5236,9 @@ function setMobileGuideFrame(frame: number | null): void {
               v-for="{ entry, display } in libraryCards"
               :key="entry.entryKey"
               v-bind="display"
-              @dragstart="beginSkillDrag($event, entry)"
-              @dragstart-segment="beginSkillDrag($event.event, entry, $event.skillKey)"
+              @dragstart="(event, skillKey) => beginSkillDrag(event, entry, skillKey)"
               @touch-skill="(event, skillKey) => libraryTouchDrag.start(event, { entry, skillKey })"
-              @select="selectLibrarySkill(entry)"
-              @select-segment="selectLibrarySkill(entry, $event)"
+              @select="selectLibrarySkill(entry, $event)"
             />
           </div>
         </div>
@@ -6892,10 +5277,7 @@ function setMobileGuideFrame(frame: number | null): void {
 
     <template #header>
       <TimelineHeaderToolbar
-        :scenario-name="scenario.name"
-        :scenarios="projectScenarios"
-        :active-scenario-id="activeProjectScenarioId"
-        :max-scenarios="MAX_PROJECT_SCENARIOS"
+        :menu="projectMenu"
         :cursor-guide-enabled="showCursorGuide"
         :box-select-enabled="boxSelectEnabled"
         :connection-tool-enabled="connectionToolEnabled"
@@ -6906,45 +5288,23 @@ function setMobileGuideFrame(frame: number | null): void {
         @toggle-cursor-guide="toggleCursorGuide"
         @set-buff-layout="buffLayoutMode = $event"
         :view-layers="timelineViewLayers"
-        :view-layer-ids="TIMELINE_VIEW_LAYER_IDS"
         :operator-effects="operatorEffectsOptions"
         :locale="locale"
         :appearance="appearance"
-        :random-mode="scenario.battle.random?.mode ?? 'expected'"
-        :automatic-pickup="scenario.battle.automaticPickup !== false"
-        :automatic-control-switches="scenario.battle.automaticControlSwitches !== false"
+        :settings="settings"
+        :settings-commands="battleEditor.settings"
         :multi-enemy-enabled="multiEnemyEnabled"
         :multi-enemy-required="multiEnemyRequired"
-        :enemy-automatic-death="scenario.battle.enemyAutomaticDeath ?? false"
-        :combo-skill-priority-enabled="scenario.battle.comboSkillPriority?.enabled ?? false"
         :combo-skill-priority-operators="comboSkillPriorityOperators"
-        :global-random-seed="scenario.battle.random?.globalSeed ?? 0"
         @analysis="showDamageAnalysis = true"
         @shortcuts="showShortcutHelp = true"
-        @rename="renameScenario"
-        @duplicate="duplicateScenario"
-        @delete="removeScenario"
-        @add="addScenario"
-        @select="selectScenario"
-        @open="requestOpenProject"
-        @receive="requestReceiveProject"
         @asset-workspace="workspace?.open()"
-        @export="openFileExport()"
-        @reset="resetDialogVisible = true"
         @toggle-view-layer="toggleTimelineViewLayer"
         @toggle-operator-effects="toggleOperatorEffectsVisibility"
         @set-locale="selectTimelineLocale"
         @set-appearance="setAppearance"
         @set-keycap-mode="keycapMode = $event"
-        @set-random-mode="battleEditor.setRandomMode"
-        @toggle-automatic-pickup="battleEditor.toggleAutomaticPickup"
-        @toggle-automatic-control-switches="battleEditor.toggleAutomaticControlSwitches"
         @toggle-multi-enemy="toggleMultiEnemy"
-        @toggle-enemy-automatic-death="battleEditor.toggleEnemyAutomaticDeath"
-        @toggle-combo-skill-priority="battleEditor.toggleComboSkillPriority"
-        @set-combo-skill-priority-order="battleEditor.setComboSkillPriorityOrder"
-        @set-global-random-seed="battleEditor.setGlobalRandomSeed"
-        @roll-global-random-seed="battleEditor.rollGlobalRandomSeed"
         @clear-selection="clearTimelineSelection"
       />
     </template>
@@ -6995,14 +5355,12 @@ function setMobileGuideFrame(frame: number | null): void {
             :prep-frames="displayedTimelinePrepFrames"
             :prep-expanded="prepExpanded"
             :duration-frames="scenario.battle.durationFrames"
-            :cursor-frame="cursorFrame"
             :px-per-frame="pxPerFrame"
             :snap-frames="snapFrames"
-            :operations="recordedHints ?? rulerOperations"
+            :operations="timelineKeycaps"
             :flash="pressFlash"
             :keycap-mode="keycapMode"
-            :visible-left-px="effectViewportBucketPx"
-            :visible-width-px="timelineViewportWidth"
+            :viewport="timelineViewport"
             @seek="seekTimeline"
             @set-prep-frames="battleEditor.setPrepFrames"
             @set-duration-frames="setTimelineDurationFrames"
@@ -7056,14 +5414,12 @@ function setMobileGuideFrame(frame: number | null): void {
           <TimelineConnectionLayer
             v-if="timelineViewLayers.effectLinks || connectionDrag !== null"
             :scenario="scenario"
-            :tracks="trackModels"
             :prep-expanded="prepExpanded"
             :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
             :cast-layouts="skillCastBlockLayout"
-            :skill-accent-color="skillAccentColor"
             :selected-connection-id="selectedConnectionId"
+            :tool-enabled="connectionToolEnabled"
             :skill-hover="skillHover"
-            :dragging-connection="connectionDrag !== null"
             :visible-track-indices="visibleEffectTrackIndices"
             :ruler-height="TIMELINE_RULER_HEIGHT"
             :track-layouts="trackLayouts"
@@ -7097,9 +5453,7 @@ function setMobileGuideFrame(frame: number | null): void {
           <TimelineTimeDilationBands
             :bands="timeDilationBands"
             :is-source-highlighted="isTimeDilationSourceHighlighted"
-            :prep-frames="scenario.battle.prepFrames"
-            :prep-expanded="prepExpanded"
-            :px-per-frame="pxPerFrame"
+            :axis="timelineAxis"
             :horizontal-offset="TIMELINE_TRACK_HEADER_WIDTH"
           />
           <div
@@ -7124,22 +5478,10 @@ function setMobileGuideFrame(frame: number | null): void {
             :label="line.label"
             :frame="line.frame"
             :left-px="TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(line.frame)"
-            :viewport-end-px="timelineScrollLeft + timelineViewportWidth"
+            :viewport="timelineViewport"
             :selected="isItemSelected(line.kind, line.id)"
             :data-timeline-single-item="line.multiple ? undefined : ''"
-            :data-timeline-item-key="line.multiple ? line.key : undefined"
-            @click.stop="handleItemSelection($event, line.kind, line.id)"
-            @pointerdown="beginItemMove($event, line.key)"
-            @contextmenu="
-              openExistingMarkerContextMenu(
-                $event,
-                line.kind,
-                line.id,
-                line.frame,
-                selectedTrack,
-                line.label,
-              )
-            "
+            v-bind="markerBindings(line, line.label)"
           />
           <div
             v-for="marker in markersOfKind(scenario, 'comboCooldownControl')"
@@ -7153,21 +5495,7 @@ function setMobileGuideFrame(frame: number | null): void {
             :style="{
               left: `${TIMELINE_TRACK_HEADER_WIDTH + timelineFramePx(marker.frame)}px`,
             }"
-            :data-timeline-item-key="timelineItemKey({ kind: marker.kind, id: marker.id })"
-            @click.stop="handleItemSelection($event, marker.kind, marker.id)"
-            @pointerdown="
-              beginItemMove($event, timelineItemKey({ kind: marker.kind, id: marker.id }))
-            "
-            @contextmenu="
-              openExistingMarkerContextMenu(
-                $event,
-                marker.kind,
-                marker.id,
-                marker.frame,
-                selectedTrack,
-                interactionMarkerTitle(marker),
-              )
-            "
+            v-bind="markerBindings(marker, interactionMarkerTitle(marker))"
           >
             <span>{{ formatTimelineFrame(marker.frame) }}</span>
             <b>{{ t(`timeline.markerLabels.${interactionMarkerLabel(marker)}Short`) }}</b>
@@ -7218,11 +5546,13 @@ function setMobileGuideFrame(frame: number | null): void {
                     trackOrderDropTarget === track.trackIndex ? null : trackOrderDropTarget
                 "
                 @reorder-drop="dropTrackOrder($event, track.trackIndex)"
-                @stats="openPanelDialog(track.trackIndex)"
+                @stats="openLoadoutDialog({ kind: 'panel', trackIndex: track.trackIndex })"
                 @presets="openOperatorPresets(track.trackIndex)"
-                @adjust="openLoadoutBuildDialog(track.trackIndex)"
-                @weapon="openWeaponDialog(track.trackIndex)"
-                @gear="openGearDialog(track.trackIndex, $event)"
+                @adjust="openLoadoutDialog({ kind: 'build', trackIndex: track.trackIndex })"
+                @weapon="openLoadoutDialog({ kind: 'weapon', trackIndex: track.trackIndex })"
+                @gear="
+                  openLoadoutDialog({ kind: 'gear', trackIndex: track.trackIndex, slot: $event })
+                "
                 @update-initial-ultimate-energy="
                   battleEditor.setTrackEnergy(track.trackIndex, $event)
                 "
@@ -7241,7 +5571,7 @@ function setMobileGuideFrame(frame: number | null): void {
                 @pointerdown="handleTimelineLanePointerDown"
                 @pointerup.capture="placePendingLibrarySkill($event, track.trackIndex)"
                 @click="handleTimelineLaneClick"
-                @contextmenu="openMarkerContextMenu($event, track.trackIndex)"
+                @contextmenu="openTrackContextMenu($event, track.trackIndex)"
                 @dragover.prevent
                 @drop.prevent="dropTrackOrder($event, track.trackIndex)"
               >
@@ -7262,24 +5592,16 @@ function setMobileGuideFrame(frame: number | null): void {
                 <TimelineTrackGauge
                   v-if="timelineViewLayers.gauge && effects.visible"
                   :curve="gaugeCurveFor(track.trackIndex)"
-                  :color="gaugeColorFor(track.trackIndex)"
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
+                  :color="gaugeColorFor(track.operatorElement)"
+                  :axis="timelineAxis"
                   :duration-frames="scenario.battle.durationFrames"
-                  :px-per-frame="pxPerFrame"
                 />
                 <TimelineBuffBands
                   v-if="timelineViewLayers.upperEffects && effects.visible"
                   :segments="effects.upper"
-                  :visible-left-px="renderAllTimelineEffects ? undefined : visibleEffectLeftPx"
-                  :visible-right-px="renderAllTimelineEffects ? undefined : visibleEffectRightPx"
-                  :source-name="buffSourceName"
-                  :display-name="buffDisplayName"
-                  :operator-buff-name-keys="operatorBuffDisplayNameKeys"
-                  :icon="buffIcon"
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
-                  :px-per-frame="pxPerFrame"
+                  :viewport="timelineViewport"
+                  :presentation="trackBuffs"
+                  :axis="timelineAxis"
                   placement="upper"
                   :action-top="layout.actionTop"
                   @open-detail="openBuffDetail"
@@ -7294,37 +5616,24 @@ function setMobileGuideFrame(frame: number | null): void {
                 <TimelineOperatorPassiveUiBands
                   v-if="timelineViewLayers.upperEffects && effects.visible"
                   :segments="effects.passives"
-                  :visible-left-px="renderAllTimelineEffects ? undefined : visibleEffectLeftPx"
-                  :visible-right-px="renderAllTimelineEffects ? undefined : visibleEffectRightPx"
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
-                  :px-per-frame="pxPerFrame"
+                  :viewport="timelineViewport"
+                  :axis="timelineAxis"
                   :action-top="layout.actionTop"
                   :operator-name="operatorName(track.operatorSlug)"
                   @open-detail="openOperatorPassiveUiDetail"
-                  :hits="entityStatusHits"
-                  @hit-click="
-                    hit =>
-                      (hitDetailTarget = {
-                        trackIndex: track.trackIndex,
-                        castId: hit.castId,
-                        hitId: hit.hitId,
-                        executionFrame: hit.frame,
-                      })
+                  :hits="
+                    track.operatorInstanceId
+                      ? hitLayout.byOperator.get(track.operatorInstanceId)
+                      : undefined
                   "
+                  @hit-click="openSkillHitDetail($event.castId, $event.hitId, $event.frame)"
                 />
                 <TimelineBuffBands
                   v-if="timelineViewLayers.lowerBuffs && effects.visible"
                   :segments="effects.lower"
-                  :visible-left-px="renderAllTimelineEffects ? undefined : visibleEffectLeftPx"
-                  :visible-right-px="renderAllTimelineEffects ? undefined : visibleEffectRightPx"
-                  :source-name="buffSourceName"
-                  :display-name="buffDisplayName"
-                  :operator-buff-name-keys="operatorBuffDisplayNameKeys"
-                  :icon="buffIcon"
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
-                  :px-per-frame="pxPerFrame"
+                  :viewport="timelineViewport"
+                  :presentation="trackBuffs"
+                  :axis="timelineAxis"
                   placement="lower"
                   :action-top="layout.actionTop"
                   @open-detail="openBuffDetail"
@@ -7332,9 +5641,7 @@ function setMobileGuideFrame(frame: number | null): void {
                 <TimelineComboWindowBands
                   v-if="timelineViewLayers.comboWindows && effects.visible"
                   :segments="effects.comboWindows"
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
-                  :px-per-frame="pxPerFrame"
+                  :axis="timelineAxis"
                   :action-top="layout.actionTop"
                   :label="t('timeline.header.viewLayers.comboWindows')"
                   :locked-label="t('timeline.header.viewLayers.comboWindowsLocked')"
@@ -7354,55 +5661,11 @@ function setMobileGuideFrame(frame: number | null): void {
                     left: `${timelineFramePx(0, displayedTimelinePrepFrames)}px`,
                   }"
                 ></div>
-                <EaButton
-                  v-for="use in markersByTrack[track.trackIndex]!.consumableUse"
-                  :key="use.id"
-                  type="button"
-                  variant="ghost"
-                  icon-only
-                  class="timeline-marker framed-action-marker consumable-use-marker"
-                  :class="{
-                    dragging: itemDragging('consumableUse', use.id),
-                    selected: isItemSelected('consumableUse', use.id),
-                  }"
-                  :pressed="isItemSelected('consumableUse', use.id)"
-                  :data-timeline-item-key="timelineItemKey({ kind: 'consumableUse', id: use.id })"
-                  :style="{
-                    left: `${timelineFramePx(use.frame)}px`,
-                  }"
-                  :title="getConsumableGameName(use.consumableId)"
-                  @pointerdown="
-                    beginItemMove($event, timelineItemKey({ kind: 'consumableUse', id: use.id }))
-                  "
-                  @click.stop="handleItemSelection($event, 'consumableUse', use.id)"
-                  @contextmenu="
-                    openExistingConsumableContextMenu(
-                      $event,
-                      track.trackIndex,
-                      use.id,
-                      use.frame,
-                      getConsumableGameName(use.consumableId),
-                    )
-                  "
-                >
-                  <img
-                    :src="resolveImage(gameDataRepository.getConsumable(use.consumableId)?.icon)"
-                    alt=""
-                    aria-hidden="true"
-                  />
-                  <i class="framed-action-marker__pointer" aria-hidden="true"></i>
-                </EaButton>
                 <TimelineControlSwitchMarker
                   v-if="timelineViewLayers.switchMarkers && effects.visible"
-                  v-for="marker in markersByTrack[track.trackIndex]!.controlSwitch"
-                  :key="marker.id"
-                  :data-timeline-item-key="
-                    timelineItemKey({ kind: 'controlSwitch', id: marker.id })
-                  "
-                  :selected="isItemSelected('controlSwitch', marker.id)"
-                  :dragging="itemDragging('controlSwitch', marker.id)"
-                  :warning="!!controlSwitchWarning(track.trackIndex, marker.frame, 'manual')"
-                  :title="controlSwitchWarning(track.trackIndex, marker.frame, 'manual')"
+                  v-for="marker in controlSwitchRows[track.trackIndex]"
+                  :key="marker.kind + ':' + marker.id"
+                  v-bind="switchDisplay(marker, track.trackIndex)"
                   :left="timelineFramePx(marker.frame)"
                   :avatar="
                     track.operatorSlug
@@ -7410,172 +5673,25 @@ function setMobileGuideFrame(frame: number | null): void {
                       : undefined
                   "
                   :time-label="formatTimelineFrame(marker.frame)"
-                  @pointerdown="
-                    beginItemMove($event, timelineItemKey({ kind: 'controlSwitch', id: marker.id }))
-                  "
-                  @click.stop="handleItemSelection($event, 'controlSwitch', marker.id)"
-                  @contextmenu="
-                    openExistingMarkerContextMenu(
-                      $event,
-                      'controlSwitch',
-                      marker.id,
-                      marker.frame,
-                      track.trackIndex,
-                      t('timeline.markerLabels.controlSwitch'),
-                    )
-                  "
                 />
-                <TimelineControlSwitchMarker
-                  v-if="timelineViewLayers.switchMarkers && effects.visible"
-                  v-for="marker in projectedControlSwitches.filter(
-                    item => item.trackIndex === track.trackIndex,
-                  )"
-                  :key="marker.id"
-                  projected
-                  :warning="!!controlSwitchWarning(track.trackIndex, marker.frame, marker.kind)"
-                  :left="timelineFramePx(marker.frame)"
-                  :avatar="
-                    track.operatorSlug
-                      ? getOperatorAvatarPath(track.operatorAssetSlug ?? track.operatorSlug)
-                      : undefined
-                  "
-                  :time-label="formatTimelineFrame(marker.frame)"
-                  :title="
-                    [
-                      t(
-                        marker.kind === 'skill'
-                          ? 'timeline.markerLabels.skillControlSwitch'
-                          : 'timeline.header.automaticControlSwitchesHelp',
-                      ),
-                      controlSwitchWarning(track.trackIndex, marker.frame, marker.kind),
-                    ]
-                      .filter(Boolean)
-                      .join('\n')
-                  "
-                  :label="
-                    t(
-                      marker.kind === 'skill'
-                        ? 'timeline.markerLabels.skillControlSwitch'
-                        : 'timeline.markerLabels.automaticControlSwitch',
-                    )
-                  "
-                />
-                <div
-                  v-for="marker in markersByTrack[track.trackIndex]!.interactions"
+                <template
+                  v-for="marker in markersByTrack[track.trackIndex]!.framed"
                   :key="timelineItemKey(marker)"
-                  class="timeline-marker framed-action-marker"
-                  :class="{
-                    'pickup-marker': marker.kind === 'pickup',
-                    'receive-hit-marker': marker.kind === 'operatorHit',
-                    selected: isItemSelected(marker.kind, marker.id),
-                  }"
-                  :style="{ left: `${timelineFramePx(marker.frame)}px` }"
-                  :title="
-                    pickupWarnings.has(marker.id)
-                      ? t('timeline.markerInspector.pickupMissed')
-                      : interactionMarkerTitle(marker)
-                  "
-                  :data-timeline-item-key="timelineItemKey({ kind: marker.kind, id: marker.id })"
-                  @pointerdown="
-                    beginItemMove($event, timelineItemKey({ kind: marker.kind, id: marker.id }))
-                  "
-                  @click.stop="handleItemSelection($event, marker.kind, marker.id)"
-                  @contextmenu="
-                    openExistingMarkerContextMenu(
-                      $event,
-                      marker.kind,
-                      marker.id,
-                      marker.frame,
-                      track.trackIndex,
-                      interactionMarkerTitle(marker),
-                    )
-                  "
                 >
-                  <TimelinePickupIcon
-                    v-if="marker.kind === 'pickup'"
-                    :icon="
-                      track.operatorSlug
-                        ? pickupGroupIcon(track.operatorSlug, marker.group)
-                        : undefined
-                    "
+                  <TimelineFramedMarker
+                    v-if="marker.kind !== 'dodge' || timelineViewLayers.dodgeMarkers"
+                    :marker="marker"
+                    v-bind="actionMarkerDisplay(marker, track.trackIndex)"
                   />
-                  <TimelineReceiveHitIcon v-else-if="marker.kind === 'operatorHit'" />
-                  <span v-else>{{
-                    t(`timeline.markerLabels.${interactionMarkerLabel(marker)}Short`)
-                  }}</span>
-                  <i
-                    v-if="marker.kind === 'pickup' || marker.kind === 'operatorHit'"
-                    class="framed-action-marker__pointer"
-                    aria-hidden="true"
-                  ></i>
-                  <span v-if="pickupWarnings.has(marker.id)" class="dodge-marker__warning">!</span>
-                </div>
-                <div
-                  v-if="timelineViewLayers.dodgeMarkers"
-                  v-for="marker in markersByTrack[track.trackIndex]!.dodge"
-                  :key="marker.id"
-                  class="timeline-marker framed-action-marker"
-                  :data-timeline-item-key="timelineItemKey({ kind: 'dodge', id: marker.id })"
-                  :class="{
-                    'dodge-marker--perfect': marker.mode.kind === 'perfectDodge',
-                    'dodge-marker--warning': dodgeMarkerWarningIds.has(marker.id),
-                    selected: isItemSelected('dodge', marker.id),
-                    dragging: itemDragging('dodge', marker.id),
-                  }"
-                  :style="{
-                    left: `${timelineFramePx(marker.frame)}px`,
-                  }"
-                  :title="
-                    dodgeMarkerDiagnosticsById.get(marker.id)?.join('\n') ||
-                    t(`timeline.markerLabels.${marker.mode.kind}`)
-                  "
-                  @pointerdown="
-                    beginItemMove($event, timelineItemKey({ kind: 'dodge', id: marker.id }))
-                  "
-                  @click.stop="handleItemSelection($event, 'dodge', marker.id)"
-                  @contextmenu="
-                    openExistingMarkerContextMenu(
-                      $event,
-                      'dodge',
-                      marker.id,
-                      marker.frame,
-                      track.trackIndex,
-                      t(`timeline.markerLabels.${marker.mode.kind}`),
-                    )
-                  "
-                >
-                  <TimelineDodgeIcon class="dodge-marker__icon" :kind="marker.mode.kind" />
-                  <span v-if="dodgeMarkerWarningIds.has(marker.id)" class="dodge-marker__warning">{{
-                    dodgeMarkerResults.get(marker.id)?.status === 'warning' ? '!' : '?'
-                  }}</span>
-                  <span
-                    v-if="
-                      selectedMarker?.kind === 'dodge' &&
-                      selectedMarker.id === marker.id &&
-                      marker.mode.kind === 'perfectDodge' &&
-                      marker.mode.successDelayFrames > 0
-                    "
-                    class="dodge-marker__success-point"
-                    :style="{
-                      left: `calc(50% + ${timelineFramePx(marker.frame + marker.mode.successDelayFrames) - timelineFramePx(marker.frame)}px)`,
-                    }"
-                    aria-hidden="true"
-                  ></span>
-                  <i class="framed-action-marker__pointer"></i>
-                </div>
+                </template>
                 <TimelineSkillCastGroupMarker
-                  v-for="group in skillCastGroupsByTrack[track.trackIndex]"
-                  :key="group.anchor.id"
-                  :left="timelineFramePx(displayedSkillCastStartFrames.get(group.anchor.id)!)"
-                  :width="
-                    timelineFrameSpanPx(
-                      skillCastGroupEndFrame(group.casts.map(cast => cast.id)) -
-                        displayedSkillCastStartFrames.get(group.anchor.id)!,
-                    )
-                  "
-                  :label="t('timeline.continuousGroup.label', { count: group.casts.length })"
-                  :selected="group.casts.every(cast => actionSelection.selectedIds.has(cast.id))"
-                  @select="selectSkillCastGroup(group.casts.map(cast => cast.id))"
+                  v-for="group in castSpans.byTrack[track.trackIndex]"
+                  :key="group.anchorId"
+                  :left="timelineFramePx(group.startFrame)"
+                  :width="timelineFrameSpanPx(group.durationFrames)"
+                  :label="t('timeline.continuousGroup.label', { count: group.ids.length })"
+                  :selected="group.ids.every(id => actionSelection.selectedIds.has(id))"
+                  @select="selectSkillCastGroup(group.ids)"
                 />
                 <div
                   v-for="{ cast, display, hits } in skillBlocksByTrack[track.trackIndex]"
@@ -7585,15 +5701,18 @@ function setMobileGuideFrame(frame: number | null): void {
                 >
                   <TimelineActionBlock
                     :action-id="cast.id"
-                    :hits="hits.value"
-                    v-bind="display"
+                    :hits="hits"
+                    :viewport="timelineViewport"
+                    v-bind="{
+                      ...display,
+                      ...skillCastBlockLayout.get(cast.id)!,
+                      ...actionBlockLabels,
+                    }"
                     :time-dilation-segments="
                       display.showDecorations ? timeDilationSegmentsByCast.get(cast.id) : undefined
                     "
                     :operation-type="cast.operationType"
-                    :width="skillCastBlockLayout.get(cast.id)!.width"
-                    :stack-order="skillCastBlockLayout.get(cast.id)!.stackOrder"
-                    :duration-pending="castActualDurationPending(cast.id, cast.durationFrames)"
+                    :duration-pending="skillWindows.get(cast.id)!.durationPending"
                     :selected="actionSelection.selectedIds.has(cast.id)"
                     :perfect="perfectComboCastIds.has(cast.id)"
                     :moving="itemDragging('skill', cast.id)"
@@ -7601,34 +5720,22 @@ function setMobileGuideFrame(frame: number | null): void {
                     :disabled="cast.disabled"
                     :locked="cast.locked"
                     :edited="cast.edited"
-                    :locked-text="actionBlockLabels.lockedText"
-                    :disabled-text="actionBlockLabels.disabledText"
-                    :edited-text="actionBlockLabels.editedText"
-                    :color="cast.color ?? skillAccentColor(cast.operationType, track.operatorSlug)"
                     :connection-tool-enabled="connectionToolEnabled"
-                    :connection-dragging="connectionDrag !== null"
-                    :connection-source-action-id="connectionDrag?.skillCastId ?? null"
-                    :connection-target-valid="isConnectionTargetValid(cast.id)"
+                    :connection-drag="connectionDrag"
                     :warning="
                       timelineViewLayers.skillErrors &&
                       ((compatibleSkillCastReceiptIds.has(cast.id) &&
                         diagnosticsByCastId.has(cast.id)) ||
                         cast.resolutionIssue !== undefined)
                     "
-                    :warning-fallback-text="actionBlockLabels.warningFallbackText"
                     :px-per-frame="pxPerFrame"
-                    @select="handleActionSelection($event, cast.id)"
-                    @hit-click="
-                      (hitId, executionFrame) =>
-                        openSkillHitDetail(track.trackIndex, cast.id, hitId, executionFrame)
-                    "
-                    @connection-pointer-down="
-                      (event, port) => beginConnectionDrag(event, cast.id, port)
-                    "
-                    @move-pointer-down="beginCastMove($event, track.trackIndex, cast.id)"
+                    @select="handleActionSelection"
+                    @hit-click="openSkillHitDetail"
+                    @connection-pointer-down="beginConnectionDrag"
+                    @move-pointer-down="beginCastMove"
                     @pointermove="updateAlignmentGuide"
-                    @hover-change="setCastHovered(cast.id, $event)"
-                    @contextmenu="openCastContextMenu($event, track.trackIndex, cast.id)"
+                    @hover-change="setCastHovered"
+                    @contextmenu="openCastContextMenu"
                   />
                 </div>
               </div>
@@ -7695,9 +5802,6 @@ function setMobileGuideFrame(frame: number | null): void {
             :overview="showingEnemyOverview"
             @collapsed-count-change="collapsedMonitorSectionCount = $event"
             :expand-all-token="expandAllToken"
-            :labels="enemyMonitorSectionLabels"
-            :collapse-label="t('common.close')"
-            :expand-label="t('timelineGrid.prep.expand')"
             @collapse-panel="collapsePanel"
           >
             <template #affliction="{ compact }">
@@ -7705,35 +5809,21 @@ function setMobileGuideFrame(frame: number | null): void {
                 <TimelineEnemyOverview
                   :timeline-width="timelineWidth"
                   :duration-frames="scenario.battle.durationFrames"
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
-                  :px-per-frame="pxPerFrame"
-                  :px-frame="timelinePixelFrame"
+                  :axis="timelineAxis"
                   :snap-frames="snapFrames"
                   :key="activeProjectScenarioId"
                   :selected-id="monitoredEnemyId"
                   :health-curve="monitoredHealthCurve"
                   :target-switches="enemyTargetInputs(scenario)"
-                  :published-target-selection="publishedEnemyTargetSelection"
-                  :published-initial-frame="-(publishedSimulation?.scenario.battle.prepFrames ?? 0)"
-                  :published-end-frame="publishedSimulation?.run.frame ?? 0"
+                  :timelines="enemyTimelines"
                   @reorder="reorderEnemyInstance"
                   @set-target="setEnemyTarget"
                   @remove-target="removeEnemyTarget"
                   :enemies="enemyOverviewRows"
-                  :status-lanes="
-                    id =>
-                      Math.max(
-                        enemyOverviewStatuses.get(id)?.laneCount ?? 0,
-                        ...(enemyOverviewDamageHits.get(id) ?? []).map(hit => hit.row + 1),
-                      )
-                  "
-                  :entries="publishedReceiptEntries"
+                  :status-lanes="id => enemyOverviewStatuses.get(id)?.laneCount ?? 0"
                   :end-frame="
                     scenario.battle.simulationRange?.endFrame ?? scenario.battle.durationFrames
                   "
-                  :frame-px="timelineFramePx"
-                  :scroll-state="timelineScrollState"
                   :header-width="TIMELINE_TRACK_HEADER_WIDTH"
                   :initial-frame="-scenario.battle.prepFrames"
                   :minimum-editable-frame="minimumEditableInputFrame"
@@ -7750,16 +5840,15 @@ function setMobileGuideFrame(frame: number | null): void {
                 >
                   <template #hits="{ id, iconSize, statusTop }">
                     <TimelineEnemyEffectMarkers
-                      :markers="enemyOverviewEffects.get(id)?.markers ?? []"
+                      :markers="enemyOverviewStatuses.get(id)?.markers ?? []"
                       :positions="enemyOverviewStatuses.get(id)?.markerPositions ?? []"
                       :icon-size="iconSize"
                       :top="statusTop + 2"
                       :frame-px="timelineFramePx"
-                      :burst-label="t('timeline.effect.burst')"
-                      @open-damage-detail="openEnemyDamageDetail"
+                      @open-damage-detail="hitDetailTarget = $event"
                     />
                     <TimelineDamageHit
-                      v-for="hit in enemyOverviewDamageHits.get(id) ?? []"
+                      v-for="hit in enemyOverviewStatuses.get(id)?.damageHits ?? []"
                       :key="hit.group[0]!.sequence"
                       :x="timelineFramePx(hit.group[0]!.frame)"
                       :has-override="hit.group.some(hasHitOverride)"
@@ -7782,31 +5871,19 @@ function setMobileGuideFrame(frame: number | null): void {
                           )
                           .join('\n')
                       "
-                      @activate="
-                        hitDetailTarget = null;
-                        enemyDamageDetailSequence = hit.group[0]!.sequence;
-                      "
+                      @activate="hitDetailTarget = hit.group[0]!.sequence"
                     />
                   </template>
                   <template #states="{ id, iconSize }">
                     <TimelineBuffBands
                       :row-size="iconSize"
                       :segments="enemyOverviewStatuses.get(id)?.segments ?? []"
-                      :visible-left-px="renderAllTimelineEffects ? undefined : visibleEffectLeftPx"
-                      :visible-right-px="
-                        renderAllTimelineEffects ? undefined : visibleEffectRightPx
-                      "
-                      color-surface="enemy"
-                      :attachment-conversions="enemyOverviewEffects.get(id)?.attachmentConversions"
+                      :viewport="timelineViewport"
+                      placement="overview"
+                      :attachment-conversions="enemyOverviewStatuses.get(id)?.attachmentConversions"
                       :hidden-icons="enemyOverviewStatuses.get(id)?.hiddenIcons"
-                      :source-name="buffSourceName"
-                      :display-name="buffDisplayName"
-                      :operator-buff-name-keys="operatorBuffDisplayNameKeys"
-                      :icon="buffIcon"
-                      :prep-frames="scenario.battle.prepFrames"
-                      :prep-expanded="prepExpanded"
-                      :px-per-frame="pxPerFrame"
-                      placement="upper"
+                      :presentation="enemyBuffs"
+                      :axis="timelineAxis"
                       @open-detail="openBuffDetail"
                     />
                   </template>
@@ -7817,54 +5894,24 @@ function setMobileGuideFrame(frame: number | null): void {
                   :compact="compact"
                   :show-overview-return="multiEnemyEnabled"
                   @return-overview="enemyDetailOpen = false"
-                  @open-damage-detail="openEnemyDamageDetail"
+                  @open-damage-detail="hitDetailTarget = $event"
                   :duration-frames="scenario.battle.durationFrames"
-                  v-if="enemyHudSnapshot !== null"
+                  v-if="monitoredCurves"
                   :viz="enemyEffectViz"
                   :status-rows="enemyEffectRows"
-                  :entity-segments="enemyAbilityEntitySegments"
-                  :entity-hits="entityStatusHits"
+                  :entity-hits="hitLayout.onEnemy"
                   @open-entity-detail="openOperatorPassiveUiDetail"
-                  @open-entity-hit="
-                    hit => {
-                      const trackIndex = scenario.tracks.findIndex(track =>
-                        track?.skillCasts.some(cast => cast.id === hit.castId),
-                      );
-                      if (trackIndex >= 0)
-                        hitDetailTarget = {
-                          trackIndex: trackIndex as TrackIndex,
-                          castId: hit.castId,
-                          hitId: hit.hitId,
-                          executionFrame: hit.frame,
-                        };
-                    }
-                  "
-                  :attachment-buff-ids="attachmentBuffIds"
-                  :buffs="buffSegmentsForTarget(monitoredEnemyId)"
-                  :source-name="buffSourceName"
-                  :display-name="buffDisplayName"
-                  :operator-buff-name-keys="operatorBuffDisplayNameKeys"
-                  :icon="buffIcon"
+                  @open-entity-hit="openSkillHitDetail($event.castId, $event.hitId, $event.frame)"
+                  :presentation="enemyBuffs"
                   :timeline-width="timelineWidth"
-                  :visible-left-px="renderAllTimelineEffects ? undefined : effectViewportBucketPx"
-                  :visible-right-px="
-                    renderAllTimelineEffects ? undefined : visibleEnemyEffectRightPx
-                  "
-                  :prep-frames="scenario.battle.prepFrames"
-                  :prep-expanded="prepExpanded"
-                  :px-per-frame="pxPerFrame"
+                  :viewport="timelineViewport"
+                  :axis="timelineAxis"
                   :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
-                  :scroll-state="timelineScrollState"
-                  :snapshot-frame="enemyLastDamageFrame"
-                  :hud-snapshot="enemyHudSnapshot"
+                  :snapshot-frame="monitoredCurves.lastDamageFrame"
+                  :health="monitoredCurves.finalHealth"
                   :enemy-name="monitoredEnemyName"
                   :target-name="publishedEntityDisplayName"
                   :enemy-level="monitoredEnemy.source.level"
-                  :poise-knot-thresholds="
-                    publishedMonitoredEnemy?.editable.stagger.knotThresholds ?? []
-                  "
-                  :hud-labels="enemyEffectHudLabels"
-                  :labels="enemyEffectLabels"
                   @open-buff-detail="openBuffDetail"
                 />
               </template>
@@ -7872,53 +5919,27 @@ function setMobileGuideFrame(frame: number | null): void {
             <template #poise="{ compact }">
               <TimelineResourceCurves
                 :compact="compact"
-                :poise-broken-segments="poiseBrokenSegments"
-                :poise-knot-segments="poiseKnotSegments"
-                :poise-knot-thresholds="
-                  publishedMonitoredEnemy?.editable.stagger.knotThresholds ?? []
-                "
-                :poise-broken-label="t('resourceMonitor.stagger.weak')"
-                :sp-curve="simulationRun.resourceCurves.sp"
-                :poise-curve="monitoredPoiseCurve"
-                :visible-kinds="['poise']"
-                :poise-label="
-                  t(
-                    compact
-                      ? 'resourceMonitor.modules.staggerCompact'
-                      : 'resourceMonitor.modules.stagger',
-                  )
-                "
+                :poise-broken-segments="monitoredTimeline?.broken ?? []"
+                :poise-knot-segments="monitoredCurves?.knots ?? []"
+                :poise-knot-thresholds="monitoredCurves?.thresholds ?? []"
+                :curve="monitoredPoiseCurve"
                 :timeline-width="timelineWidth"
                 :duration-frames="scenario.battle.durationFrames"
                 :cursor-frame="simulationRun.frame"
-                :prep-frames="scenario.battle.prepFrames"
-                :prep-expanded="prepExpanded"
-                :px-per-frame="pxPerFrame"
+                :axis="timelineAxis"
                 :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
-                :scroll-state="timelineScrollState"
               />
             </template>
             <template #sp="{ compact }">
               <TimelineResourceCurves
                 :compact="compact"
-                :sp-curve="simulationRun.resourceCurves.sp"
-                :visible-kinds="['sp']"
+                :curve="simulationRun.resourceCurves.sp"
                 :timeline-width="timelineWidth"
                 :duration-frames="scenario.battle.durationFrames"
                 :cursor-frame="cursorFrame"
-                :sp-insufficient-label="t('resourceMonitor.sp.insufficient')"
-                :prep-frames="scenario.battle.prepFrames"
-                :prep-expanded="prepExpanded"
-                :px-per-frame="pxPerFrame"
+                :axis="timelineAxis"
                 :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
-                :scroll-state="timelineScrollState"
-                :sp-label="t('resourceMonitor.modules.sp')"
-                :initial-sp="scenario.battle.resourceRules.initialSp"
-                :max-sp="scenario.battle.resourceRules.maxSp"
-                :max-sp-label="t('resourceMonitor.labels.maxSp')"
-                :sp-recovery-per-second="scenario.battle.resourceRules.spRecoveryPerSecond"
-                :initial-sp-label="t('resourceMonitor.labels.initialSp')"
-                :sp-recovery-label="t('resourceMonitor.labels.spPerSecond')"
+                :resource-rules="scenario.battle.resourceRules"
                 @update-resource-rule="battleEditor.setResourceRule"
               />
             </template>
@@ -7953,54 +5974,19 @@ function setMobileGuideFrame(frame: number | null): void {
           }
         "
       />
-      <TimelineInteractionInspector
-        v-else-if="tool === 'inspector' && selectedInteractionMarker !== null"
-        :marker="selectedInteractionMarker"
-        :maximum-frame="scenario.battle.durationFrames"
-        :target-label="selectedInteractionTargetLabel"
-        :title="interactionMarkerTitle(selectedInteractionMarker)"
-        @set-frame="setSelectedInteractionFrame"
-        @remove="removeSelectedInteraction"
-      />
-      <TimelineDocumentMarkerInspector
-        v-else-if="tool === 'inspector' && selectedDocumentMarker !== null"
-        :kind="selectedDocumentMarker.kind"
-        :id="selectedDocumentMarker.id"
-        :frame="selectedDocumentMarker.frame"
-        :minimum-frame="
-          selectedDocumentMarker.kind === 'controlSwitch' || selectedDocumentMarker.kind === 'dodge'
-            ? -scenario.battle.prepFrames
-            : 0
-        "
-        :maximum-frame="scenario.battle.durationFrames"
-        :track-index="
-          selectedDocumentMarker.kind === 'controlSwitch' || selectedDocumentMarker.kind === 'dodge'
-            ? selectedDocumentMarker.trackIndex
-            : undefined
-        "
-        :direction="
-          selectedDocumentMarker.kind === 'dodge' ? selectedDocumentMarker.direction : undefined
-        "
-        :dodge-mode="
-          selectedDocumentMarker.kind === 'dodge' ? selectedDocumentMarker.mode.kind : undefined
-        "
-        :success-delay-frames="
-          selectedDocumentMarker.kind === 'dodge' &&
-          selectedDocumentMarker.mode.kind === 'perfectDodge'
-            ? selectedDocumentMarker.mode.successDelayFrames
-            : undefined
-        "
+      <TimelineMarkerInspector
+        v-else-if="tool === 'inspector' && selectedMarker && primaryItem"
+        :item="primaryItem"
+        :marker="selectedMarker"
+        :consumables="consumables"
+        :interaction="selectedMarkerInteraction"
         :dodge-diagnostics="
-          selectedDocumentMarker.kind === 'dodge'
-            ? (dodgeMarkerDiagnosticsById.get(selectedDocumentMarker.id) ?? [])
+          selectedMarker.kind === 'dodge'
+            ? (dodgeMarkerDiagnosticsById.get(selectedMarker.id) ?? [])
             : []
         "
         :dodge-effects="selectedDodgeEffects"
-        :origins="publishedOrigins"
-        :operator-label="publishedEntityDisplayName"
-        :object-icon="publishedObjectIcon"
-        :object-name="objectOwnName"
-        :action-presentation="publishedActionPresentation"
+        :objects="publishedObjects"
         :buff-label="
           buffId =>
             resolveBuffDisplayName(
@@ -8013,104 +5999,49 @@ function setMobileGuideFrame(frame: number | null): void {
         "
         :skill-cast-label="axisSkillBlockLabel"
         :track-options="occupiedTrackOptions"
-        @set-frame="setSelectedDocumentMarkerFrame"
-        @set-track-index="
-          selectedDocumentMarker.kind === 'dodge'
-            ? setSelectedDodgeTrack($event)
-            : setSelectedControlSwitchTrack($event)
-        "
-        @set-direction="setSelectedDodgeDirection"
+        @set-frame="setSelectedItemFrame"
+        @set-consumable="setSelectedConsumableId"
+        @set-track-index="setSelectedMarkerTrack"
+        @set-direction="updateSelectedDodgeMarker({ direction: $event })"
         @set-dodge-mode="setSelectedDodgeMode"
-        @set-success-delay-frames="setSelectedDodgeSuccessDelayFrames"
-        @remove="removeSelectedDocumentMarker"
+        @set-success-delay-frames="
+          updateSelectedDodgeMarker({ mode: { kind: 'perfectDodge', successDelayFrames: $event } })
+        "
+        @remove="removeSelectedMarker"
       />
       <TimelineActionInspector
-        v-else-if="
-          tool === 'inspector' && selectedLibraryEntry === null && selectedConsumableUse === null
-        "
+        v-else-if="tool === 'inspector' && selectedLibraryEntry === null && selectedMarker === null"
         :cast="selectedCastModel?.cast ?? null"
         :label="selectedCastModel?.label ?? ''"
         :current-definition="selectedCastModel?.currentDefinition ?? null"
-        :operator-definition="selectedCastModel?.operator ?? undefined"
         :actual-duration-frames="
           selectedCastId === null ? undefined : skillCastActualDurationFrames.get(selectedCastId)
         "
         :skill-level="selectedCastModel?.skillLevel ?? 1"
-        :minimum-frame="-scenario.battle.prepFrames"
-        :maximum-frame="scenario.battle.durationFrames"
+        :item="primaryItem"
         :connections="selectedCastConnections"
-        :connection-dragging="
-          connectionDrag !== null && connectionDrag.skillCastId === selectedCastId
-        "
+        :connection-dragging="connectionDrag?.skillCastId === selectedCastId"
         :actual-start-frame="
           selectedCastId === null ? undefined : skillCastPlacementActualFrames.get(selectedCastId)
         "
-        :grouped="selectedCastId !== null && groupedSkillCastIds.has(selectedCastId)"
+        :grouped="selectedCastId !== null && castSpans.byCast.has(selectedCastId)"
         @dissolve-group="dissolveSelectedSkillCastGroups"
         @edit-graph="openSkillGraphEditor"
         @execution-trace="openExecutionTrace"
         @set-random-seed="setSelectedCastRandomSeed"
         @set-initial-blackboard="setSelectedCastInitialBlackboard"
         @roll-random-seed="rollSelectedCastRandomSeed"
-        @set-start-frame="setSelectedCastStartFrame"
-        @set-locked="setSelectedCastLocked"
-        @set-disabled="setSelectedCastDisabled"
-        @set-color="setSelectedCastColor"
-        @begin-connection="beginSelectedCastConnection"
+        @set-frame="setSelectedItemFrame"
+        @set-presentation="setSelectedCastPresentation"
+        @begin-connection="
+          selectedCastModel && beginConnectionDrag(null, selectedCastModel.cast.id, 'right')
+        "
         @remove-connection="deleteTimelineConnection"
         @update-connection="updateSelectedCastConnection"
       />
-      <section
-        v-else-if="tool === 'inspector' && selectedConsumableUse !== null"
-        class="consumable-inspector"
-      >
-        <TimelinePanelHeader>{{
-          getConsumableGameName(selectedConsumableUse.use.consumableId)
-        }}</TimelinePanelHeader>
-        <label>
-          <span>{{ t('consumable.item') }}</span>
-          <EaSelect
-            size="sm"
-            :disabled="scenarioReadOnly"
-            :model-value="selectedConsumableUse.use.consumableId"
-            :options="
-              consumables.map(item => ({ label: getConsumableGameName(item.id), value: item.id }))
-            "
-            @change="setSelectedConsumableId"
-          />
-        </label>
-        <label>
-          <span>{{ t('consumable.frame') }}</span>
-          <EaNumberInput
-            size="sm"
-            controls-position="right"
-            :min="-scenario.battle.prepFrames"
-            :max="scenario.battle.durationFrames"
-            :disabled="scenarioReadOnly"
-            :model-value="selectedConsumableUse.use.frame"
-            @change="setSelectedConsumableFrame"
-          />
-        </label>
-        <p>
-          {{ getConsumableGameDescription(selectedConsumableUse.use.consumableId) }}
-        </p>
-        <EaButton
-          v-if="!scenarioReadOnly"
-          variant="ghost"
-          type="button"
-          @click="removeSelectedConsumableUse"
-        >
-          {{ t('common.delete') }}
-        </EaButton>
-      </section>
       <TimelineLibrarySkillInspector
         v-else-if="tool === 'inspector'"
-        :name="selectedLibraryInspectorModel.name"
-        :operator-name="selectedLibraryInspectorModel.operatorName"
-        :type-label="selectedLibraryInspectorModel.typeLabel"
-        :skill-group-key="selectedLibraryInspectorModel.skillGroupKey"
-        :duration-frames="selectedLibraryInspectorModel.durationFrames"
-        :segments="selectedLibraryInspectorModel.segments"
+        v-bind="selectedLibraryInspectorModel"
       />
       <SimulationPerformanceAudit
         v-else-if="tool === 'performance'"
@@ -8127,12 +6058,10 @@ function setMobileGuideFrame(frame: number | null): void {
     </template>
   </TimelineWorkbenchShell>
   <TimelineConnectionContextMenu
-    :visible="connectionContextTarget !== null && contextConnection !== undefined"
-    :x="connectionContextTarget?.x ?? 0"
-    :y="connectionContextTarget?.y ?? 0"
+    :position="contextConnection ? connectionMenu : null"
     :from-port="connectionPort(contextConnection?.from.port, 'right')"
     :to-port="connectionPort(contextConnection?.to.port, 'left')"
-    @close="connectionContextTarget = null"
+    @close="timelineMenu = null"
     @delete="contextConnection && deleteTimelineConnection(contextConnection.id)"
     @change-port="updateConnectionContextPort"
   />
@@ -8143,152 +6072,64 @@ function setMobileGuideFrame(frame: number | null): void {
     @join="joinDroppedSkillToGroup"
     @close="groupInsertPrompt = null"
   />
-  <TimelineActionContextMenu
-    @cut="cutContextSelection"
-    :delete-disabled="selectedItems.some(item => item.blocked)"
-    :skill-options="onlySkillsSelected"
-    :visible="contextMenuTarget !== null"
-    :x="contextMenuTarget?.x ?? 0"
-    :y="contextMenuTarget?.y ?? 0"
+  <TimelineSelectionContextMenu
+    :position="selectionMenu"
     :label="
       selectedItems.length > 1
         ? t('timelineGrid.selection.selectedCount', { count: selectedItems.length })
-        : (selectedCastModel?.label ?? '')
+        : selectionMenu?.kind === 'marker'
+          ? selectionMenu.label
+          : (selectedCastModel?.label ?? '')
     "
-    :locked="selectedCastModel?.cast.presentation?.locked ?? false"
-    :disabled="selectedCastModel?.cast.presentation?.disabled ?? false"
-    :color="selectedCastModel?.cast.presentation?.color ?? null"
-    :compact-visible="onlySkillsSelected && actionSelection.selectedIds.size > 1"
-    :create-group-visible="
-      onlySkillsSelected &&
-      actionSelection.selectedIds.size > 1 &&
-      !(continuousGroupSelection.ok && continuousGroupSelection.alreadyGrouped)
+    :can-copy="canCopySelection"
+    :delete-disabled="selectedItems.some(item => item.blocked)"
+    :dodge-mode="
+      selectedItems.length === 1 && selectedMarker?.kind === 'dodge'
+        ? selectedMarker.mode.kind
+        : undefined
     "
-    :create-group-disabled-reason="
-      continuousGroupSelection.ok
-        ? undefined
-        : t(`timeline.continuousGroup.${continuousGroupSelection.reason}`)
-    "
-    :dissolve-group-visible="onlySkillsSelected && selectionIncludesContinuousGroup"
-    :compact-disabled-reason="
-      compactSelection.ok ? undefined : t(`timeline.compactSelection.${compactSelection.reason}`)
-    "
+    :skills="skillMenuOptions"
+    @command="editContextSelection"
     @compact="compactSelectedSkills"
     @create-group="createSelectedSkillCastGroup"
     @dissolve-group="dissolveSelectedSkillCastGroups"
-    @close="contextMenuTarget = null"
-    @copy="copyContextSelection"
-    @delete="deleteContextCast"
-    @toggle-lock="toggleContextCastField('locked')"
-    @toggle-disabled="toggleContextCastField('disabled')"
-    @set-color="setContextCastColor"
-  >
-    <template #track-placement>
-      <TimelineTrackMarkerPlacement v-if="trackPlacementMenu" v-bind="trackPlacementMenu" />
-    </template>
-  </TimelineActionContextMenu>
-  <TimelineMarkerContextMenu
-    :can-paste="editorClipboard?.kind === 'actions'"
-    @cut="cutContextSelection"
-    @paste="pasteContextSelection"
-    :can-copy="canCopySelection"
-    :delete-disabled="selectedItems.some(item => item.blocked)"
-    :visible="markerContextTarget !== null"
-    :x="markerContextTarget?.x ?? 0"
-    :y="markerContextTarget?.y ?? 0"
-    :has-simulation-start="scenario.battle.simulationRange?.startFrame !== undefined"
-    :has-simulation-end="scenario.battle.simulationRange?.endFrame !== undefined"
-    :existing-label="
-      markerContextTarget?.existing
-        ? selectedItems.length > 1
-          ? t('timelineGrid.selection.selectedCount', { count: selectedItems.length })
-          : markerContextTarget.existing.label
-        : undefined
-    "
-    :existing-dodge-mode="
-      selectedItems.length === 1 && markerContextTarget?.existing?.kind === 'dodge'
-        ? dodgeInputs(scenario)?.find(marker => marker.id === markerContextTarget?.existing?.id)
-            ?.mode.kind
-        : undefined
-    "
-    @close="markerContextTarget = null"
-    @add-cycle="addMarkerFromContext('cycle')"
-    @toggle-simulation-start="addMarkerFromContext('simulationStart')"
-    @toggle-simulation-end="addMarkerFromContext('simulationEnd')"
+    @close="timelineMenu = null"
     @set-dodge-mode="setDodgeMarkerModeFromContext"
-    @copy-marker="copyMarkerFromContext"
-    @control-combo-cooldown="
-      addMarkerFromContext($event === 'ready' ? 'comboReady' : 'comboCooldown')
-    "
-    @delete="removeMarkerFromContext"
+    @presentation="setContextCastPresentation"
   >
-    <template #recording-replay>
-      <TimelineRecordingReplayMenuGroup
-        v-if="replayContextFrame !== undefined"
-        @infer="replayFromContext"
-      />
-    </template>
-    <template #track-placement>
-      <TimelineTrackMarkerPlacement v-if="trackPlacementMenu" v-bind="trackPlacementMenu" />
-    </template>
-  </TimelineMarkerContextMenu>
+    <TimelineTrackMarkerPlacement
+      v-if="selectionMenu && trackPlacementMenu"
+      v-bind="trackPlacementMenu"
+    />
+  </TimelineSelectionContextMenu>
+  <TimelineTrackContextMenu
+    :position="trackMenu"
+    :can-paste="editorClipboard?.kind === 'actions'"
+    :simulation-range="battleSettings.simulationRange"
+    :can-replay="replayContextFrame !== undefined"
+    @close="timelineMenu = null"
+    @add="addMarkerFromContext"
+    @paste="editContextSelection('paste')"
+    @replay="replayFromContext"
+  >
+    <TimelineTrackMarkerPlacement
+      v-if="trackMenu && trackPlacementMenu"
+      v-bind="trackPlacementMenu"
+    />
+  </TimelineTrackContextMenu>
   <ConsumableSelectionDialog
     :visible="consumableDialogTarget !== null"
     :consumables="consumables"
     @close="consumableDialogTarget = null"
     @select="addConsumableFromDialog"
   />
-  <OperatorSelectionDialog
-    v-if="operatorDialogTrack !== null"
-    :visible="operatorDialogTrack !== null"
-    :operators="editorGameDataRepository.getOperators()"
-    :selected-slug="trackModels[operatorDialogTrack]?.operatorSlug ?? null"
-    :selected-slugs="
-      trackModels.flatMap(track => (track.operatorSlug === null ? [] : [track.operatorSlug]))
-    "
-    @close="operatorDialogTrack = null"
-    @select="selectOperator"
-    @clear="clearOperator"
-  />
-  <WeaponSelectionDialog
-    v-if="weaponDialogTrack !== null"
-    :visible="weaponDialogTrack !== null"
-    :weapons="selectableWeapons"
-    :selected-slug="selectedWeaponSlug"
-    :labels="{
-      title: t('timeline.weaponDialog.title'),
-      searchPlaceholder: t('timelineGrid.weaponDialog.searchPlaceholder'),
-      unequip: t('common.unequip'),
-      close: t('common.close'),
-      empty: t('timeline.weaponDialog.empty'),
-    }"
-    @close="weaponDialogTrack = null"
-    @select="selectWeapon"
-    @clear="clearWeapon"
-  />
-  <GearSelectionDialog
-    v-if="gearDialogTarget !== null"
-    :visible="gearDialogTarget !== null"
-    :gears="selectableGears"
-    :selected-slug="selectedGearSlug"
-    :selected-artificing-levels="selectedGearBuild?.artificingLevels ?? []"
-    :active-slot-key="gearDialogTarget?.slot ?? 'armor'"
-    :operator-definition="selectedLoadoutModel.operator?.definition ?? null"
-    :gear-set-names="gearSetNames"
-    :labels="{
-      title: t('timelineGrid.equipmentDialog.title', {
-        slot: t(`timelineGrid.equipmentSlot.${gearDialogTarget?.slot ?? 'armor'}`),
-      }),
-      searchPlaceholder: t('timelineGrid.equipmentDialog.searchPlaceholder'),
-      unequip: t('common.unequip'),
-      empty: t('timelineGrid.equipmentDialog.empty'),
-      noSet: t('timeline.gearDialog.noSet'),
-    }"
-    @close="gearDialogTarget = null"
-    @select="selectGear"
-    @clear="clearGear"
-    @change-slot="switchGearDialogSlot"
-    @change-refine-tier="changeGearRefineTier"
+  <TimelineLoadoutDialog
+    v-if="loadoutDialog"
+    :editor="loadoutEditor"
+    :names="loadoutNames"
+    :selections="scenario.mechanics.selections"
+    :weapons="equipmentSources.weapons"
+    :modifier-source-name="buildModifierSourceName"
   />
   <ExecutionTraceDialog
     v-if="executionTraceRequest"
@@ -8313,54 +6154,6 @@ function setMobileGuideFrame(frame: number | null): void {
     :save-definition="saveSkillGraphDefinition"
     @close="skillGraphEditorTarget = null"
   />
-  <WeaponBuildDialog
-    v-if="showWeaponBuildDialog"
-    :visible="showWeaponBuildDialog"
-    :weapon="selectedLoadoutModel.weapon"
-    @update:visible="showWeaponBuildDialog = $event"
-    @change="updateWeaponBuild"
-  />
-  <LoadoutBuildDialog
-    v-if="showLoadoutBuildDialog && !mobileLayout"
-    :visible="showLoadoutBuildDialog"
-    :active-tab="activeLoadoutBuildTab"
-    :operator-name="operatorName(selectedTrackModel.operatorSlug)"
-    :has-weapon="selectedLoadoutModel.weapon !== null"
-    :has-gear="Object.values(selectedLoadoutModel.gears).some(Boolean)"
-    @update:visible="showLoadoutBuildDialog = $event"
-    @update:active-tab="activeLoadoutBuildTab = $event"
-  >
-    <template #operator>
-      <OperatorBuildDialog
-        embedded
-        :visible="showLoadoutBuildDialog"
-        :operator="selectedLoadoutModel.operator"
-        :custom-definition="selectedOperatorCustomDefinition"
-        :build-attributes="operatorBuildPanel?.attributes ?? null"
-        @change="updateOperatorBuild"
-      />
-    </template>
-    <template #weapon>
-      <WeaponBuildDialog
-        v-if="selectedLoadoutModel.weapon !== null"
-        embedded
-        :visible="showLoadoutBuildDialog"
-        :weapon="selectedLoadoutModel.weapon"
-        @change="updateWeaponBuild"
-      />
-    </template>
-    <template #gear>
-      <GearLoadoutBuildDialog
-        v-if="Object.values(selectedLoadoutModel.gears).some(Boolean)"
-        embedded
-        :visible="showLoadoutBuildDialog"
-        :gears="selectedLoadoutModel.gears"
-        :gear-set-names="gearSetNames"
-        :gear-set-text-slugs="gearSetTextSlugs"
-        @update="updateGearBuild"
-      />
-    </template>
-  </LoadoutBuildDialog>
   <OperatorPresetsDialog
     v-if="showOperatorPresets"
     :track="scenario.tracks[selectedTrack]"
@@ -8371,57 +6164,16 @@ function setMobileGuideFrame(frame: number | null): void {
     @export-presets="openFileExport('presets', $event)"
     @close="!presetManagerSuspended && (showOperatorPresets = false)"
   />
-  <OperatorBuildDialog
-    v-if="showOperatorBuildDialog"
-    :visible="showOperatorBuildDialog"
-    :operator="selectedLoadoutModel.operator"
-    :custom-definition="selectedOperatorCustomDefinition"
-    :build-attributes="operatorBuildPanel?.attributes ?? null"
-    @update:visible="showOperatorBuildDialog = $event"
-    @change="updateOperatorBuild"
-  />
   <AssetWorkspace
     v-if="AssetWorkspace && workspaceProps"
     v-bind="workspaceProps"
     :read-only="projectReadOnly"
     @close="workspace?.close()"
   />
-  <GearLoadoutBuildDialog
-    v-if="showGearBuildDialog"
-    :visible="showGearBuildDialog"
-    :gears="selectedLoadoutModel.gears"
-    :gear-set-names="gearSetNames"
-    :gear-set-text-slugs="gearSetTextSlugs"
-    @update:visible="showGearBuildDialog = $event"
-    @update="updateGearBuild"
-  />
-  <OperatorPanelDialog
-    v-if="panelDialogTrack !== null"
-    :visible="panelDialogTrack !== null"
-    :panel="selectedPanel"
-    :build-modifiers="
-      selectedPanel ? buildAttributes?.operatorModifiers.get(selectedPanel.operatorId) : undefined
-    "
-    :build-modifier-source-name="buildModifierSourceName"
-    :mechanic-selections="scenario.mechanics.selections"
-    :build-attributes="
-      selectedPanel ? buildAttributes?.operators.get(selectedPanel.operatorId) : undefined
-    "
-    :operator="panelDialogOperator"
-    :operator-name="panelDialogOperatorName"
-    :weapons="capturePublishedEquipmentSources(editorGameDataRepository.getWeapons())"
-    @update:visible="setPanelDialogVisible"
-  />
   <TimelineHitDetailDialog
-    :object-icon="publishedObjectIcon"
-    :object-name="objectOwnName"
-    :action-presentation="publishedActionPresentation"
-    :operator-label="publishedEntityDisplayName"
-    :origins="publishedOrigins"
-    :damage-zone-label="zone => t(`hitDetail.damageZones.${zone}`)"
-    v-if="hitDetailTarget !== null || enemyDamageDetailSequence !== null"
-    :random-mode="publishedRandomMode"
-    :source-label="t('timeline.buffDetail.source')"
+    :objects="publishedObjects"
+    v-if="hitDetailTarget !== null"
+    :random-mode="publishedRandom.mode"
     :buff-label="
       item =>
         item.buffId === undefined
@@ -8442,8 +6194,6 @@ function setMobileGuideFrame(frame: number | null): void {
             item.buffId)
     "
     :source-description="damageSourceDescription"
-    :target-label="t('timeline.hitDetail.target')"
-    :visible="hitDetailTarget !== null || enemyDamageDetailSequence !== null"
     :critical-overrides="scenario.battle.hitCriticalOverrides"
     :weakness-breaks="scenario.battle.hitWeaknessBreaks"
     :weakness-break-options="hitWeaknessBreakOptions"
@@ -8453,52 +6203,25 @@ function setMobileGuideFrame(frame: number | null): void {
     "
     @set-weakness-break-stagger="(key, value) => updateHitMark('hitWeaknessBreaks', key, value)"
     :entries="hitDetailEntries"
-    :initial-sequence="enemyDamageDetailSequence ?? undefined"
+    :initial-sequence="typeof hitDetailTarget === 'number' ? hitDetailTarget : undefined"
     :contribution-source-label="hitDetailContributionSourceLabel"
     :damage-type-label="damageElementLabel"
     :skill-type-label="skillTypeLabel"
     :buff-stack-source-label="hitBuffStackLabel"
-    @close="
-      hitDetailTarget = null;
-      enemyDamageDetailSequence = null;
-    "
+    @close="hitDetailTarget = null"
   />
   <TimelineBuffDetailDialog
-    :origins="publishedOrigins"
-    :operator-label="publishedEntityDisplayName"
-    :object-icon="publishedObjectIcon"
-    :object-name="objectOwnName"
-    :action-presentation="publishedActionPresentation"
+    :objects="publishedObjects"
     v-if="buffDetailTarget !== null"
-    :visible="buffDetailTarget !== null"
     :target="buffDetailTarget"
-    :fps="PROJECT_FPS"
-    :labels="{
-      title: t('timeline.buffDetail.title'),
-      source: t('timeline.buffDetail.source'),
-      effect: t('timeline.buffDetail.effect'),
-      start: t('timeline.buffDetail.start'),
-      startReason: t('timeline.buffDetail.startReason'),
-      end: t('timeline.buffDetail.end'),
-      endReason: t('timeline.buffDetail.endReason'),
-      duration: t('timeline.buffDetail.duration'),
-      frames: value => t('timeline.buffDetail.frames', { value }),
-      buffId: t('timeline.buffDetail.buffId'),
-    }"
-    @update:visible="buffDetailTarget = $event ? buffDetailTarget : null"
+    @close="buffDetailTarget = null"
   />
   <TimelineOperatorPassiveUiDetailDialog
-    :origins="publishedOrigins"
-    :operator-label="publishedEntityDisplayName"
-    :object-icon="publishedObjectIcon"
-    :object-name="objectOwnName"
-    :action-presentation="publishedActionPresentation"
+    :objects="publishedObjects"
     v-if="passiveUiDetailSegment !== null"
-    :visible="passiveUiDetailSegment !== null"
     :segment="passiveUiDetailSegment"
     :title="passiveUiDetailTitle"
-    :fps="PROJECT_FPS"
-    @update:visible="passiveUiDetailSegment = $event ? passiveUiDetailSegment : null"
+    @close="passiveUiDetailSegment = null"
   />
   <TimelineReceiveDialog
     v-if="showReceiveDialog"
@@ -8521,100 +6244,43 @@ function setMobileGuideFrame(frame: number | null): void {
     @confirm="finishProjectImport"
   />
   <TimelineExportDialog
-    v-if="showExportDialog"
-    :visible="showExportDialog"
-    :initial-target="exportTarget"
-    :preset-operator-slug="exportOperatorSlug"
-    :presets="exportPresetItems"
+    v-if="exportDialog && exportDialog.kind !== 'smallImage'"
+    :initial-target="exportDialog.kind"
+    :preset-operator-slug="exportDialog.operatorSlug"
     :game-data="editorGameDataRepository"
-    :presets-ready="exportPresetsReady"
-    :presets-error="exportPresetsError"
-    @request-presets="preparePresetExport"
+    :load-presets="loadExportPresets"
     @export-presets="exportPresetFile"
     :current-scenario-name="scenario.name"
-    :scenarios="projectScenarios"
-    :max-duration="Math.max(10, Math.round(scenario.battle.durationFrames / PROJECT_FPS))"
+    :scenarios="projectSnapshot.project.scenarios"
+    :max-duration="maxExportDuration"
     :allow-image-export="!mobileLayout"
     :exporting-hud="exportingHud"
-    @update:visible="showExportDialog = $event"
+    @close="exportDialog = null"
     @export-json="exportProject"
     @export-hud="exportHud"
     @copy-code="copyProjectCode"
-    @export-small-image="openSmallImageExport"
-    @export-image="exportTimelineLongImage"
+    @export-small-image="exportDialog = { kind: 'smallImage', ...$event }"
+    @export-image="exportImage"
   />
   <TimelineSmallImageExportDialog
-    v-if="showSmallImageExport"
-    :visible="showSmallImageExport"
-    :initial-filename="smallImageExportInitial.filename"
-    :initial-duration="smallImageExportInitial.duration"
-    :max-duration="Math.max(10, Math.round(scenario.battle.durationFrames / PROJECT_FPS))"
+    v-else-if="exportDialog?.kind === 'smallImage'"
+    :initial-filename="exportDialog.filename"
+    :initial-duration="exportDialog.duration"
+    :max-duration="maxExportDuration"
     :scenario-name="scenario.name"
     :tracks="exportShareTracks"
     :prep-frames="scenario.battle.prepFrames"
     :editor-appearance="appearance"
     :keycap-mode="keycapMode"
-    :create-share-code="createCurrentScenarioShareCode"
-    :labels="{
-      title: t('timeline.export.smallPreviewTitle'),
-      filename: t('timeline.export.filenameLabel'),
-      filenamePlaceholder: t('timeline.export.filenamePlaceholder'),
-      duration: t('timeline.export.durationLabel'),
-      durationHint: `${t('timeline.export.durationHintMax', {
-        max: Math.max(10, Math.round(scenario.battle.durationFrames / PROJECT_FPS)),
-      })} · ${t('timeline.export.smallDurationHint')}`,
-      cardAppearance: t('timeline.export.cardAppearanceLabel'),
-      light: t('common.appearanceLight'),
-      dark: t('common.appearanceDark'),
-      cardWidth: t('timeline.export.cardWidthLabel'),
-      blockHeight: t('timeline.export.blockHeightLabel'),
-      timeScale: t('timeline.export.timeScaleLabel'),
-      showCombatIcons: t('timeline.export.showCombatIcons'),
-      showDurationBars: t('timeline.export.showDurationBars'),
-      showKeycaps: t('timeline.export.showKeycaps'),
-      showPrep: t('timeline.export.showPrep'),
-      showTimeTicks: t('timeline.export.showTimeTicks'),
-      cancel: t('common.cancel'),
-      save: t('timeline.export.saveSmallImage'),
-      rendering: t('timeline.export.smallRendering'),
-      exported: filename => t('timeline.export.smallImageExported', { filename }),
-      failed: msg => t('timeline.export.failed', { msg }),
-    }"
-    @update:visible="showSmallImageExport = $event"
+    @save="exportImage"
+    @close="exportDialog = null"
   />
   <DamageAnalysisDialog
     v-if="showDamageAnalysis"
-    :visible="showDamageAnalysis"
     :analysis="damageAnalysis"
-    :locale="locale"
-    :random-mode="publishedRandomMode"
-    :global-random-seed="publishedGlobalRandomSeed"
-    :labels="{
-      title: t('timeline.analysis.dialogTitle'),
-      warning: t('timeline.analysis.warning'),
-      noData: t('timeline.analysis.noData'),
-      damageByOperator: t('timeline.analysis.damageByOperator'),
-      contributionByOperator: t('timeline.analysis.contributionByOperator'),
-      damageByElement: t('timeline.analysis.damageByElement'),
-      totalDamage: t('timeline.analysis.totalDamage'),
-      expectedTotalDamage: t('timeline.analysis.expectedTotalDamage'),
-      sampledTotalDamage: t('timeline.analysis.sampledTotalDamage'),
-      sampledModeDescription: (seed: string) =>
-        t('timeline.analysis.sampledModeDescription', { seed }),
-      rotationTime: t('timeline.analysis.rotationTime'),
-      dps: t('timeline.analysis.dps'),
-      unattributedDamage: (value: string) => t('timeline.analysis.unattributedDamage', { value }),
-      damage: t('timeline.analysis.damage'),
-      faqTitle: t('timeline.analysis.faqTitle'),
-      faq: [
-        [t('timeline.analysis.faq1Q'), t('timeline.analysis.faq1A')],
-        [t('timeline.analysis.faq2Q'), t('timeline.analysis.faq2A')],
-        [t('timeline.analysis.faq3Q'), t('timeline.analysis.faq3A')],
-        [t('timeline.analysis.faq4Q'), t('timeline.analysis.faq4A')],
-        [t('timeline.analysis.faq6Q'), t('timeline.analysis.faq6A')],
-      ],
-    }"
-    @update:visible="showDamageAnalysis = $event"
+    :random-mode="publishedRandom.mode"
+    :global-random-seed="publishedRandom.globalSeed"
+    @close="showDamageAnalysis = false"
   />
   <TimelineSimulationErrorNotice :error="simulationError" />
   <TimelineShortcutHelpDialog
@@ -8748,12 +6414,6 @@ button:disabled {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 12px;
-}
-
-.consumable-use-marker img {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
 }
 
 .timeline-workspace,
@@ -9035,17 +6695,6 @@ button:disabled {
   cursor: ew-resize;
 }
 
-.consumable-inspector {
-  display: grid;
-  gap: 12px;
-  padding: var(--ea-space-4);
-}
-
-.consumable-inspector label {
-  display: grid;
-  gap: 5px;
-}
-
 .simulation-range-dim {
   position: absolute;
   z-index: 7;
@@ -9106,104 +6755,6 @@ button:disabled {
   top: 28px;
   color: var(--combo-control-color);
   text-shadow: 0 0 2px color-mix(in srgb, var(--combo-control-color) 50%, transparent);
-}
-
-.framed-action-marker {
-  top: calc(var(--timeline-action-top, 55px) - 34px);
-  width: 24px;
-  height: 24px;
-  z-index: 31;
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
-  padding: 0;
-  border: 1px solid #67e8f9;
-  border-radius: 3px;
-  background: rgb(9 35 43 / 94%);
-  color: #a5f3fc;
-  transform: translateX(-50%);
-  cursor: grab;
-}
-
-.framed-action-marker.receive-hit-marker {
-  border-color: #df8585;
-  background: rgb(50 28 31 / 95%);
-  color: #efaaaa;
-}
-
-.framed-action-marker.pickup-marker {
-  border-color: #b99be8;
-  background: rgb(41 29 55 / 95%);
-  color: #d7bdf7;
-}
-
-.framed-action-marker.consumable-use-marker {
-  border-color: #83c6a2;
-  background: rgb(24 43 34 / 95%);
-  color: #abe4c2;
-}
-
-.framed-action-marker.dragging {
-  cursor: grabbing;
-}
-
-.dodge-marker--perfect {
-  border-color: #f6d365;
-  background: rgb(58 44 8 / 95%);
-  color: #ffe69a;
-}
-
-.dodge-marker__icon {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  pointer-events: none;
-}
-
-.framed-action-marker__pointer {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0;
-  height: 0;
-  border-top: 6px solid currentColor;
-  border-right: 4px solid transparent;
-  border-left: 4px solid transparent;
-}
-
-.dodge-marker__success-point {
-  position: absolute;
-  top: 26px;
-  width: 7px;
-  height: 7px;
-  border: 1px solid #ffe69a;
-  background: #3a2c08;
-  box-shadow: 0 0 5px #f6d365;
-  transform: translateX(-50%) rotate(45deg);
-  pointer-events: none;
-}
-
-.dodge-marker__warning {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  display: grid;
-  width: 12px;
-  height: 12px;
-  place-items: center;
-  border: 1px solid #151515;
-  border-radius: 50%;
-  background: #f1c40f;
-  color: #171717;
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.framed-action-marker.selected {
-  border-color: #fff;
-  box-shadow: 0 0 7px currentColor;
 }
 
 .timeline-marker.selected:not(.boundary-line):not(.track-switch-marker):not(.team-event-marker) {

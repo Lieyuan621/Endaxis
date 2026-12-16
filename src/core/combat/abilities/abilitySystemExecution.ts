@@ -6,91 +6,11 @@ import type {
 } from '../state/abilityState';
 import type { CombatSkillCastInfo, PostSkillCastRequest } from '../state/foundationState';
 
-/** 执行时才绑定当前分支的槽位、冷却账本与回执，不保存这些函数。 */
-export interface SkillSlotReplacementHost {
-  currentSkillKey(group: string): string;
-  changeSkillSlot(
-    group: string,
-    skill: string,
-    inheritCooldown: boolean,
-    reverting?: boolean,
-  ): void;
-}
-
-/** 先撤销同槽旧替换，再读取还原目标；不把旧替换层层压栈。 */
-export function replaceAbilitySkillSlot(
-  state: AbilitySystemState,
-  parameters: {
-    readonly skillSlotKey: string;
-    readonly targetSkillKey: string;
-    readonly revertedSkillKey?: string;
-    readonly durationSeconds?: number;
-    readonly inheritOriginSkillCooldownProgress: boolean;
-  },
-  host: SkillSlotReplacementHost,
-): number {
-  const previous = state.skillSlotReplacements.get(parameters.skillSlotKey);
-  if (previous !== undefined)
-    finishAbilitySkillSlotReplacement(
-      state,
-      parameters.skillSlotKey,
-      previous.registrationId,
-      host,
-    );
-  const revertedSkillKey =
-    parameters.revertedSkillKey ?? host.currentSkillKey(parameters.skillSlotKey);
-  host.changeSkillSlot(
-    parameters.skillSlotKey,
-    parameters.targetSkillKey,
-    parameters.inheritOriginSkillCooldownProgress,
-  );
-  const registrationId = state.nextSkillSlotReplacementId++;
-  state.skillSlotReplacements.set(parameters.skillSlotKey, {
-    registrationId,
-    revertedSkillKey,
-    inheritOriginSkillCooldownProgress: parameters.inheritOriginSkillCooldownProgress,
-    ...(parameters.durationSeconds === undefined
-      ? {}
-      : { remainingSeconds: Math.fround(parameters.durationSeconds) }),
-  });
-  return registrationId;
-}
-
-/** ComboController 使用 TimeManager delta，非正初始时长不会自行撤销。 */
-export function advanceAbilitySkillSlotReplacements(
-  state: AbilitySystemState,
-  deltaSeconds: number,
-  host: SkillSlotReplacementHost,
-): void {
-  if (state.skillSlotReplacements.size === 0) return;
-  const epsilon = Math.fround(1e-5);
-  for (const [slot, replacement] of [...state.skillSlotReplacements].reverse()) {
-    if (replacement.remainingSeconds === undefined || replacement.remainingSeconds <= epsilon)
-      continue;
-    replacement.remainingSeconds = Math.fround(
-      replacement.remainingSeconds - Math.fround(deltaSeconds),
-    );
-    if (replacement.remainingSeconds <= epsilon)
-      finishAbilitySkillSlotReplacement(state, slot, replacement.registrationId, host);
-  }
-}
-
-/** 先解除登记再还原；已经被替代的编号不能撤销新替换。 */
-export function finishAbilitySkillSlotReplacement(
-  state: AbilitySystemState,
-  group: string,
-  registrationId: number,
-  host: SkillSlotReplacementHost,
-): void {
-  const replacement = state.skillSlotReplacements.get(group);
-  if (replacement?.registrationId !== registrationId) return;
-  state.skillSlotReplacements.delete(group);
-  host.changeSkillSlot(
-    group,
-    replacement.revertedSkillKey,
-    replacement.inheritOriginSkillCooldownProgress,
-    true,
-  );
+export function requireNativeSkillType(state: AbilitySystemState, skillId: string) {
+  const type = state.nativeSkillTypeBySkillId.get(skillId);
+  if (type === undefined)
+    throw new Error(`unknown ability skill '${skillId}' for native SkillType query`);
+  return type;
 }
 
 /** 同为原生 Buff 优先级，按登记顺序稳定排列，最早仍有效的映射优先。 */

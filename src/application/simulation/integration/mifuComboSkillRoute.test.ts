@@ -2,7 +2,7 @@ import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { mifu } from '../../../data/operators/mifu.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it.each([

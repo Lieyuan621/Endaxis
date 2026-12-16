@@ -23,7 +23,6 @@ export function createModifierConditionRuntime<Input>(
   const context: { -readonly [K in keyof CombatOperationContext]: CombatOperationContext[K] } =
     inheritCombatOperationContext(runtime.context, {
       event: undefined,
-      eventSkillCastInfo: undefined,
       actionInputTargets: [],
       currentTarget: undefined,
       modifierContext: undefined,

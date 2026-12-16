@@ -1,8 +1,5 @@
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills.ts';
-import type {
-  PlayerActionRouteDefinition,
-  PlayerSkillInput,
-} from '../game-data/operatorDefinition';
+import { PLAYER_SKILL_INPUTS } from '../game-data/operatorDefinition';
 import type {
   ActionGraphDefinitionRepository,
   ActionGraphImports,
@@ -19,7 +16,7 @@ import type { SkillInputGroup } from '../combat/runtime/combatInputRuntime';
 import type {
   CombatOperatorProgram,
   CombatSkillCastProgram,
-} from '../combat/runtime/combatRuntimeAssembly';
+} from '../combat/runtime/combatRuntimeProgram';
 import type { ScheduledSkillInput } from '../combat/state/environmentState';
 import type { CommonDefinitionSource } from '../game-data/gameDataRepository';
 import type {
@@ -27,13 +24,8 @@ import type {
   OperatorDefinition,
   SkillType,
 } from '../game-data/operatorDefinition';
-import { resolveUniquePlayerActionForSkill } from '../game-data/resolvePlayerActionRoute';
-import type {
-  OperatorInstanceDocument,
-  ScenarioDocument,
-  SkillCastDocument,
-} from '../project/schema';
-import { getSkillCastPlacementChains } from '../project/skillCastPlacement';
+import type { OperatorInstanceDocument, SkillCastDocument } from '../project/schema';
+import { compileScenarioSkillInputs } from './compileScenarioInputs';
 import type { CompiledSkillProgram, CompiledSkillSlotGroup } from './combatProgram';
 import { createIndependentAbilityEntityImportResolver } from './compileCommonAbilityEntityImports';
 import type { compileCommonDefinitionSources } from './compileCommonDefinitionSources';
@@ -46,7 +38,7 @@ import {
   resolveActiveOperatorUpgrades,
 } from './compileOperatorUpgrades';
 import { compileIndependentBuffResource, compileSkill } from './compileSkill';
-import { resolveOperatorPanel } from './resolveOperatorPanel';
+import type { ResolvedOperatorPanel } from './resolveOperatorPanel';
 import type { ResolvedScenarioBuild } from './resolveScenarioBuilds';
 import {
   resolveEffectiveSkillDefinition,
@@ -54,64 +46,14 @@ import {
   type ResolvedSkillDefinition,
 } from './resolveSkillDefinition';
 
-function createOperatorSkillCompiler(
-  definitions: Pick<OperatorDefinition, 'abilityEntityDefinitions'>,
-  programs: ActionGraphDefinitionRepository,
-  importsForLevel?: (level: number) => ActionGraphImports,
-  localEntitiesForLevelOverride?: (level: number) => ActionGraphImports,
-) {
-  const localEntitiesForLevel =
-    localEntitiesForLevelOverride ??
-    createIndependentAbilityEntityImportResolver(
-      definitions.abilityEntityDefinitions,
-      programs,
-      importsForLevel,
-    );
-  const resolveSkillImports = (level: number): ActionGraphImports => {
-    return programs.mergeResourceImports(importsForLevel?.(level), localEntitiesForLevel(level));
-  };
-  return (input: {
-    operatorId: string;
-    skillGroupKey: string;
-    skillType: SkillType;
-    skillLevel: number;
-    skill: SkillDefinition;
-  }): CompiledSkillProgram =>
-    compileSkill({
-      ...input,
-      programs,
-      resourceImports: programs.requiresResourceImports(input.skill.actionGraph)
-        ? resolveSkillImports(input.skillLevel)
-        : importsForLevel?.(input.skillLevel),
-    });
-}
-
-/** 只解析本次操作身份及参数；固定技能定义的编译与输入帧无关。 */
-export function compileSkillCastPlayerInput(
-  operatorId: string,
-  cast: SkillCastDocument,
-  operator: OperatorDefinition,
-  frame: number,
-): ScheduledSkillInput {
-  if (cast.source.kind === 'custom') {
-    throw new Error(
-      `skill cast '${cast.id}' is a presentation-only custom action without a SkillDefinition`,
-    );
-  }
-  const resolved = resolveEffectiveSkillDefinition(cast, operator);
-  const action =
-    cast.source.action ?? resolveUniquePlayerActionForSkill(operator, resolved.definition.key);
-  return {
-    frame,
-    operatorId,
-    skillId: resolved.definition.key,
-    operationType: resolved.group.operationType,
-    ...(action === undefined ? {} : { action }),
-    castId: cast.id,
-    ...(cast.simulationInputs === undefined
-      ? {}
-      : { simulationInputs: structuredClone(cast.simulationInputs) }),
-  };
+interface OperatorSkillSource {
+  readonly operatorId: string;
+  readonly build: OperatorInstanceDocument;
+  readonly operator: OperatorDefinition;
+  readonly buildAttributes?: Readonly<Record<OperatorAttribute, number>>;
+  readonly programs: ActionGraphDefinitionRepository;
+  readonly commonAbilityEntityDefinitions?: OperatorDefinition['abilityEntityDefinitions'];
+  readonly importsForLevel?: (level: number) => ActionGraphImports;
 }
 
 /** 场景时间轴进入运行时装配前的纯编译结果，不包含任何可变战斗状态。 */
@@ -151,22 +93,22 @@ function requireDefinitionLevelSource(
 
 /** 路由包装器保留施放与支付身份，动作入口统一来自执行体；自定义图优先。 */
 function compileResolvedSkillProgram(
-  trackId: string,
-  resolved: Pick<ResolvedSkillDefinition, 'definition' | 'custom'> & {
-    readonly group?: ResolvedSkillDefinition['group'];
-  },
-  build: OperatorInstanceDocument,
-  operator: OperatorDefinition,
-  compileDefinition: ReturnType<typeof createOperatorSkillCompiler>,
+  { operatorId, build, operator, programs, importsForLevel }: OperatorSkillSource,
+  imports: (level: number) => ActionGraphImports,
+  resolved: Pick<ResolvedSkillDefinition, 'definition' | 'custom'>,
 ): CompiledSkillProgram {
   const definition = resolved.definition;
   const route = operator.routedReplacementSkills?.find(
     replacement => replacement.skillId === definition.key,
   );
   const compile = (skill: SkillDefinition, level: number) =>
-    compileDefinition({
-      operatorId: trackId,
-      skillGroupKey: resolved.group?.key ?? '',
+    compileSkill({
+      operatorId,
+      programs,
+      resourceImports: programs.requiresResourceImports(skill.actionGraph)
+        ? imports(level)
+        : importsForLevel?.(level),
+      skillGroupKey: '',
       skillType: requireDefinitionSkillType(
         skill,
         `operator '${operator.slug}' skill '${skill.key}'`,
@@ -199,70 +141,68 @@ function compileResolvedSkillProgram(
   };
 }
 
-function compileCastBindings(
-  trackId: string,
-  casts: readonly SkillCastDocument[],
-  build: OperatorInstanceDocument,
-  operator: OperatorDefinition,
-  abilityEntityDefinitions: OperatorDefinition['abilityEntityDefinitions'],
-  buildAttributes: Readonly<Record<OperatorAttribute, number>> | undefined,
-  programs: ActionGraphDefinitionRepository,
-  importsForLevel?: (level: number) => ActionGraphImports,
-  localEntitiesForLevel?: (level: number) => ActionGraphImports,
-): readonly CombatSkillCastProgram[] {
-  const compileDefinition = createOperatorSkillCompiler(
-    { abilityEntityDefinitions },
+/**
+ * 同一构筑的模板只编译一次。施放沿用模板程序和养成修正，只补上技能组与施放身份。
+ * 自定义块拥有独立的图和黑板。逐帧输入可指定只编译本次提交的块。
+ */
+export function compileOperatorSkills(
+  source: OperatorSkillSource,
+  casts: readonly SkillCastDocument[] = [],
+  scope: 'all' | 'casts' = 'all',
+) {
+  const {
+    operator,
+    build,
     programs,
     importsForLevel,
-    localEntitiesForLevel,
+    commonAbilityEntityDefinitions,
+    buildAttributes,
+  } = source;
+  rejectDuplicateEntities(operator, commonAbilityEntityDefinitions);
+  const localEntities = createIndependentAbilityEntityImportResolver(
+    operator.abilityEntityDefinitions,
+    programs,
+    importsForLevel,
   );
-  const bindings = casts.flatMap(cast => {
+  const imports = (level: number) =>
+    programs.mergeResourceImports(importsForLevel?.(level), localEntities(level));
+  const active = resolveActiveOperatorUpgrades(build, operator);
+  const compiled: CompiledSkillProgram[] = [];
+  const templates = new Map<SkillDefinition, number>();
+  const select = (resolved: Pick<ResolvedSkillDefinition, 'definition' | 'custom'>) => {
+    if (!resolved.custom) {
+      const existing = templates.get(resolved.definition);
+      if (existing !== undefined) return existing;
+      templates.set(resolved.definition, compiled.length);
+    }
+    return compiled.push(compileResolvedSkillProgram(source, imports, resolved)) - 1;
+  };
+  if (scope === 'all') for (const definition of operator.skills) select({ definition });
+  const definitionCount = compiled.length;
+  const placed = casts.flatMap(cast => {
     if (cast.presentation?.disabled) return [];
-    if (cast.source.kind === 'custom') {
+    if (cast.source.kind === 'custom')
       throw new Error(
         `skill cast '${cast.id}' is a presentation-only custom action without a SkillDefinition`,
       );
-    }
     const resolved = resolveEffectiveSkillDefinition(cast, operator);
-    return [
-      {
-        castId: cast.id,
-        program: compileResolvedSkillProgram(trackId, resolved, build, operator, compileDefinition),
-      },
-    ];
+    return [{ castId: cast.id, index: select(resolved), skillGroupKey: resolved.group.key }];
   });
-  const patched = applyOperatorUpgradeSkillPatches(
-    bindings.map(binding => binding.program),
-    resolveActiveOperatorUpgrades(build, operator),
-    { skipUncompiledSkills: true, buildAttributes },
-  );
-  return bindings.map((binding, index) => ({ ...binding, program: patched[index]! }));
-}
-
-/**
- * 为逐帧会话单独编译指定技能块的程序绑定。调用方可只传自定义块，避免重编译整条时间轴。
- */
-export function compileOperatorSkillCastPrograms(
-  trackId: string,
-  casts: readonly SkillCastDocument[],
-  build: OperatorInstanceDocument,
-  operator: OperatorDefinition,
-  commonAbilityEntityDefinitions: OperatorDefinition['abilityEntityDefinitions'],
-  buildAttributes: Readonly<Record<OperatorAttribute, number>> | undefined,
-  programs: ActionGraphDefinitionRepository,
-  imports?: ActionGraphImports | ((level: number) => ActionGraphImports),
-): readonly CombatSkillCastProgram[] {
-  rejectDuplicateEntities(operator, commonAbilityEntityDefinitions);
-  return compileCastBindings(
-    trackId,
-    casts,
-    build,
-    operator,
-    operator.abilityEntityDefinitions,
+  const patched = applyOperatorUpgradeSkillPatches(compiled, active, {
+    skipUncompiledSkills: scope === 'casts',
     buildAttributes,
-    programs,
-    typeof imports === 'function' ? imports : imports === undefined ? undefined : () => imports,
-  );
+  });
+  const skillCasts = placed.map(({ castId, index, skillGroupKey }): CombatSkillCastProgram => ({
+    castId,
+    program: { ...patched[index]!, skillGroupKey },
+  }));
+  return {
+    definitionSkillPrograms: patched.slice(0, definitionCount),
+    skillCasts,
+    imports,
+    localEntities,
+    active,
+  };
 }
 
 function rejectDuplicateEntities(
@@ -287,65 +227,20 @@ function compileSkillSlotGroups(
     );
   const routes = operator.playerActionRoutes;
   return operator.skillSlots.map(slot => {
-    const matching = Object.entries(routes).filter(
-      (
-        entry,
-      ): entry is [
-        PlayerSkillInput,
-        Extract<PlayerActionRouteDefinition, { readonly kind: 'skillSlot' }>,
-      ] => entry[1]?.kind === 'skillSlot' && entry[1].skillSlotKey === slot.key,
-    );
+    const matching = PLAYER_SKILL_INPUTS.filter(input => {
+      const route = routes[input];
+      return route?.kind === 'skillSlot' && route.skillSlotKey === slot.key;
+    });
     if (matching.length !== 1)
       throw new Error(
         `operator '${operator.slug}' skill slot '${slot.key}' must have exactly one player action route`,
       );
-    return {
-      skillSlotKey: slot.key,
-      input: matching[0]![0],
-      baseSkillKey: slot.baseSkillKey,
-      ...(slot.stableSkillKeys === undefined ? {} : { stableInputSkillKeys: slot.stableSkillKeys }),
-      replacementSkillKeys: slot.replacementSkillKeys,
-    };
+    return { ...slot, input: matching[0]! };
   });
 }
 
-/** Compile every owned skill once; placement identities are attached separately. */
-export function compileOperatorDefinitionSkills(
-  trackId: string,
-  build: OperatorInstanceDocument,
-  operator: OperatorDefinition,
-  commonAbilityEntityDefinitions: OperatorDefinition['abilityEntityDefinitions'],
-  buildAttributes: Readonly<Record<OperatorAttribute, number>> | undefined,
-  programs: ActionGraphDefinitionRepository,
-  imports?: ActionGraphImports | ((level: number) => ActionGraphImports),
-): readonly CompiledSkillProgram[] {
-  rejectDuplicateEntities(operator, commonAbilityEntityDefinitions);
-  const compile = createOperatorSkillCompiler(
-    operator,
-    programs,
-    typeof imports === 'function' ? imports : imports === undefined ? undefined : () => imports,
-  );
-  const skills = operator.skills.map(skill =>
-    compileResolvedSkillProgram(
-      trackId,
-      {
-        definition: skill,
-      },
-      build,
-      operator,
-      compile,
-    ),
-  );
-  return applyOperatorUpgradeSkillPatches(skills, resolveActiveOperatorUpgrades(build, operator), {
-    buildAttributes,
-  });
-}
-
-interface ResolvedTimelineTrack {
-  readonly track: NonNullable<ScenarioDocument['tracks'][number]>;
-  readonly operatorInstance: OperatorInstanceDocument;
-  readonly operator: OperatorDefinition;
-  readonly buildAttributes?: Readonly<Record<OperatorAttribute, number>>;
+interface ResolvedTimelineTrack extends ResolvedScenarioBuild {
+  readonly panel: ResolvedOperatorPanel;
 }
 
 export interface GraphScenarioContext {
@@ -355,7 +250,7 @@ export interface GraphScenarioContext {
   readonly importsForLevel?: (level: number) => ActionGraphImports;
 }
 
-function compileResolvedTimelineTracks(
+export function compileResolvedScenarioTimeline(
   tracks: readonly ResolvedTimelineTrack[],
   commonAbilityEntityDefinitions: OperatorDefinition['abilityEntityDefinitions'],
   context: GraphScenarioContext,
@@ -365,50 +260,20 @@ function compileResolvedTimelineTracks(
     context.programs.compileCommonDefinitions(context.commonDefinitionSources);
   const importsForLevel = context.importsForLevel ?? common.importsForLevel;
   const operators: CombatOperatorProgram[] = [];
-  const pendingInputs: (ScheduledSkillInput & { readonly order: number })[] = [];
-  const skillInputGroups: SkillInputGroup[] = [];
-  let order = 0;
-  for (const { track, operatorInstance, operator, buildAttributes } of tracks) {
-    rejectDuplicateEntities(operator, commonAbilityEntityDefinitions);
-    const localEntities = createIndependentAbilityEntityImportResolver(
-      operator.abilityEntityDefinitions,
-      context.programs,
-      importsForLevel,
-    );
-    const imports = (level: number) =>
-      context.programs.mergeResourceImports(importsForLevel(level), localEntities(level));
-    const skillCasts = compileCastBindings(
-      track.id,
-      track.skillCasts,
-      operatorInstance,
-      operator,
-      operator.abilityEntityDefinitions,
-      buildAttributes,
-      context.programs,
-      importsForLevel,
-      localEntities,
-    );
-    const anchors = new Map<string, number>();
-    for (const chain of getSkillCastPlacementChains(track.skillCasts)) {
-      const frame = chain.anchor.placement.startFrame;
-      if (frame === undefined)
-        throw new Error(`skill input chain '${chain.anchor.id}' has no anchor frame`);
-      chain.casts.forEach(cast => anchors.set(cast.id, frame));
-      const enabled = chain.casts.filter(cast => !cast.presentation?.disabled);
-      if (chain.casts.length > 1 && enabled.length)
-        skillInputGroups.push({
-          anchorCastId: chain.anchor.id,
-          castIds: enabled.map(cast => cast.id),
-        });
-    }
-    for (const cast of track.skillCasts) {
-      const declarationOrder = order++;
-      if (cast.presentation?.disabled) continue;
-      pendingInputs.push({
-        ...compileSkillCastPlayerInput(track.id, cast, operator, anchors.get(cast.id)!),
-        order: declarationOrder,
-      });
-    }
+  for (const { track, operatorInstance, operator, panel } of tracks) {
+    const { skillCasts, definitionSkillPrograms, imports, localEntities, active } =
+      compileOperatorSkills(
+        {
+          operatorId: track.id,
+          build: operatorInstance,
+          operator,
+          buildAttributes: panel.attributes,
+          programs: context.programs,
+          importsForLevel,
+          commonAbilityEntityDefinitions,
+        },
+        track.skillCasts,
+      );
     const ownedBuffs = Object.fromEntries(
       Object.entries(operator.buffDefinitions ?? {}).map(([id, definition]) => [
         id,
@@ -422,7 +287,6 @@ function compileResolvedTimelineTracks(
       throw new Error(
         `operator '${operator.slug}' duplicates shared Buff definitions: ${duplicateBuffs.join(', ')}`,
       );
-    const active = resolveActiveOperatorUpgrades(operatorInstance, operator);
     const compileUpgrade: CompileUpgradeEntry = (entry, level, path, owner) => {
       if (owner.actionGraph === undefined)
         throw new Error(`${path}: upgrade program requires its owning action graph`);
@@ -496,33 +360,16 @@ function compileResolvedTimelineTracks(
       ),
       upgradeEventPrograms: compileOperatorUpgradeEventPrograms(active, compileUpgrade),
       skills: [],
+      definitionSkillPrograms,
       ...(skillCasts.length ? { skillCasts } : {}),
     });
   }
-  pendingInputs.sort((a, b) => a.frame - b.frame || a.order - b.order);
+  const { inputs, groups: skillInputGroups } = compileScenarioSkillInputs(tracks);
   return {
     operators,
-    inputs: pendingInputs.map(({ order, ...input }) => ({
-      ...input,
-      ...(skillInputGroups.length ? { declarationOrder: order } : {}),
-    })),
+    inputs: skillInputGroups.length
+      ? inputs
+      : inputs.map(({ declarationOrder: _, ...input }) => input),
     ...(skillInputGroups.length ? { skillInputGroups } : {}),
   };
-}
-
-export function compileResolvedScenarioTimeline(
-  builds: readonly ResolvedScenarioBuild[],
-  commonAbilityEntityDefinitions: OperatorDefinition['abilityEntityDefinitions'],
-  context: GraphScenarioContext,
-): CompiledScenarioTimeline {
-  return compileResolvedTimelineTracks(
-    builds.map(build => ({
-      track: build.track,
-      operatorInstance: build.operatorInstance,
-      operator: build.operator,
-      buildAttributes: resolveOperatorPanel(build).attributes,
-    })),
-    commonAbilityEntityDefinitions,
-    context,
-  );
 }

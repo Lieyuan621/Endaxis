@@ -1,7 +1,23 @@
+import { computed, reactive } from 'vue';
 import { describe, expect, it } from 'vitest';
 import { canvasView, createWorkspaceDocumentViews, resourceView } from './workspaceViews';
 
 describe('资产内部资源的浏览状态', () => {
+  it('首次打开资源和画布即可响应选择与视口变化，重访仍是同一个视图', () => {
+    const views = reactive(createWorkspaceDocumentViews());
+    const active = computed(() => resourceView(views, 'skills/attack'));
+    const graph = canvasView(active.value, 'main');
+    const selected = computed(() => active.value.selection);
+    const zoom = computed(() => graph.camera.zoom);
+    expect(selected.value).toBeNull();
+    expect(zoom.value).toBe(1);
+    active.value.selection = { kind: 'action', id: 'a' };
+    graph.camera.zoom = 1.5;
+    expect(selected.value).toEqual({ kind: 'action', id: 'a' });
+    expect(zoom.value).toBe(1.5);
+    expect(resourceView(views, 'skills/attack')).toBe(active.value);
+    expect(canvasView(active.value, 'main')).toBe(graph);
+  });
   it('离开资源后保留页面与工具标签，其他资源和派生文档互不影响', () => {
     const source = createWorkspaceDocumentViews();
     const skill = resourceView(source, 'skills/attack');

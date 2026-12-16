@@ -5,7 +5,7 @@ import { resolveScenarioBuilds } from '../../../core/compiler/resolveScenarioBui
 import { resolveScenarioOperatorPanels } from '../../../core/compiler/resolveOperatorPanel';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { perlica } from '../../../data/operators/perlica.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it('佩丽卡潜能的攻击 Buff 与武器攻击词条按同槽加算，而非在成品面板上相乘', async () => {

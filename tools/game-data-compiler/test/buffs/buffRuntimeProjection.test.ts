@@ -3630,7 +3630,7 @@ describe('公共 Buff 运行时投影', () => {
                         action: {
                           kind: 'originSkillType' as const,
                           sourceType: 'CheckOriginSkillType',
-                          skillTypes: ['Attack', 'NormalSkill'],
+                          skillTypes: ['Attack', 'NormalSkill'] as const,
                           attackTypeMask: 'All',
                         },
                       },
@@ -3699,7 +3699,7 @@ describe('公共 Buff 运行时投影', () => {
                         action: {
                           kind: 'originSkillType' as const,
                           sourceType: 'CheckOriginSkillType',
-                          skillTypes: ['Attack'],
+                          skillTypes: ['Attack'] as const,
                           attackTypeMask,
                         },
                       },

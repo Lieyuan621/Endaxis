@@ -15,9 +15,14 @@ import { endChanneling, tickChanneling } from './channelingActionExecution';
 import type { ActionGraphReference } from '../../../../packages/game-data-contract/src/actionGraph';
 import type {
   CompiledActionGraph,
+  CompiledActionGraphNode,
   CompiledGraphOperation,
 } from '../../compiler/compileActionGraph';
-import type { RuntimeTargetGroup, RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
+import type {
+  EntityTargetRef,
+  RuntimeTargetGroup,
+  RuntimeTargetRef,
+} from '../../game-data/logicalAbilityEntity';
 import { includesRuntimeTarget, sameRuntimeTarget } from '../abilities/runtimeTargetContext';
 import { deriveAnonymousDamageStepKey } from '../timeline/deriveHitId';
 import type { EventResponseExecution } from './combatActionEventListener';
@@ -48,7 +53,7 @@ import {
 import { executeTimelineJump, resetTimelineJump, tickTimelineJump } from './sequenceControl';
 
 export interface ActionGraphExecutionHost {
-  readonly channelingCountTarget?: (target: RuntimeTargetRef) => RuntimeTargetRef;
+  readonly channelingCountTarget?: (target: EntityTargetRef) => EntityTargetRef;
   observeOwnerTags?(changed: () => void): () => void;
   ownerTagsMatch?(parameters: CompiledGraphStepForKind<'listenForTagQuery'>['parameters']): boolean;
   /** 只观察已经取得的结果，不参与求值或执行策略。 */
@@ -146,12 +151,49 @@ function bindMacroParameters(args: Readonly<Record<string, CompiledValueInput>>)
   return substitute;
 }
 
+/** 已执行的子图立即重绑已有登记。新子图等到首次执行或重置才创建。 */
+function bindChildBody(
+  state: { body: ActionGraphExecutionState | null },
+  create: (saved?: ActionGraphExecutionState) => ActionGraphExecution,
+) {
+  let current = state.body === null ? undefined : create(state.body);
+  return {
+    get() {
+      if (!current) {
+        current = create(state.body ?? undefined);
+        state.body = current.runtimeState;
+      }
+      return current;
+    },
+    peek: () => current,
+    // 输入目标可能已改变。下次绑定沿用这次调用的子图状态。
+    detach() {
+      current = undefined;
+    },
+  };
+}
+
+function listenerBinding(
+  executionData: ActionGraphNodeData,
+  listener: ReturnType<ActionGraphExecutionHost['listener']>,
+): GraphNodeBinding {
+  return {
+    executionData,
+    tryExecute: () => {
+      listener.execute();
+      return true;
+    },
+    end: () => listener.end(),
+    reset: () => listener.reset(),
+  };
+}
 /** 图程序保持共享，子调用按执行、重置或恢复的需要绑定。 */
 export class ActionGraphExecution {
   readonly runtimeState: ActionGraphExecutionState;
   // 程序按 ID 索引，实例只绑定沿 next 到达的前缀。运行和恢复使用同一顺序。
   readonly #bindings: GraphNodeBinding[] = [];
   #next: string | null;
+  #idleAfterTick = false;
   #evaluations?: Map<string, ActionGraphExecution>;
 
   constructor(
@@ -229,6 +271,22 @@ export class ActionGraphExecution {
     );
   }
 
+  #callbackBody(
+    id: string,
+    entry: string | null,
+    state: { target: RuntimeTargetRef | null; body: ActionGraphExecutionState | null },
+  ) {
+    const body = bindChildBody(state, saved =>
+      this.#child(id, 0, entry, saved, this.host.withSavedInput(state.target)),
+    );
+    return {
+      get: body.get,
+      capture: () => {
+        state.target = this.host.inputTarget === undefined ? null : { ...this.host.inputTarget };
+        body.detach();
+      },
+    };
+  }
   /** 循环体只有一份动作状态。连续处理同一目标时复用绑定，切换目标或退出时换回对应宿主。 */
   #targetBody(id: string, entry: string | null, state: { body: ActionGraphExecutionState | null }) {
     let bound: ActionGraphExecution | undefined;
@@ -429,11 +487,11 @@ export class ActionGraphExecution {
     };
   }
 
-  #bind(id: string, node?: ActionGraphNodeState): GraphNodeBinding {
-    const { action: definition, next } = this.program.nodes.get(id)!;
-    const action = this.macro?.substitute?.(definition) ?? definition;
-    const saved = node?.data;
-    let binding: GraphNodeBinding;
+  #createBinding(
+    id: string,
+    action: CompiledActionGraphNode['action'],
+    saved?: ActionGraphNodeData,
+  ): GraphNodeBinding {
     if (action.kind === 'callMacro' || action.kind === 'callResource') {
       if (saved && saved.kind !== 'graphMacro') throw new Error(`expected macro state: ${id}`);
       const data = saved ?? { kind: 'graphMacro' as const, body: null };
@@ -467,32 +525,25 @@ export class ActionGraphExecution {
               this.runtimeState.callSite,
               scope,
             );
-      let body = data.body === null ? undefined : createBody(data.body);
-      const getBody = () => {
-        if (!body) {
-          body = createBody();
-          data.body = body.runtimeState;
-        }
-        return body;
-      };
-      binding =
-        identities === undefined
-          ? {
-              executionData: data,
-              tryExecute: () => getBody().tryExecute(),
-              reset: reason => getBody().reset(reason),
-              tick: delta => body?.tick(delta),
-              end: () => body?.end(),
-            }
-          : {
-              executionData: data,
-              tryExecute: () => true,
-              inlineOnly: true,
-              inline: create => (create ? getBody() : body),
-            };
-    } else if (action.kind === 'anyCondition') {
+      const body = bindChildBody(data, createBody);
+      return identities === undefined
+        ? {
+            executionData: data,
+            tryExecute: () => body.get().tryExecute(),
+            reset: reason => body.get().reset(reason),
+            tick: delta => body.peek()?.tick(delta),
+            end: () => body.peek()?.end(),
+          }
+        : {
+            executionData: data,
+            tryExecute: () => true,
+            inlineOnly: true,
+            inline: create => (create ? body.get() : body.peek()),
+          };
+    }
+    if (action.kind === 'anyCondition') {
       if (saved && saved.kind !== 'stateless') throw new Error(`expected condition state: ${id}`);
-      binding = {
+      return {
         executionData: STATELESS_ACTION_DATA,
         tryExecute: () =>
           action.conditions.some((input, index) =>
@@ -503,9 +554,10 @@ export class ActionGraphExecution {
             this.#resetEvaluation(input, id, reason, `conditions/${index}`),
           ),
       };
-    } else if (action.kind === 'checkCondition' || action.kind === 'invertNextResult') {
+    }
+    if (action.kind === 'checkCondition' || action.kind === 'invertNextResult') {
       if (saved && saved.kind !== 'stateless') throw new Error(`expected check state: ${id}`);
-      binding = {
+      return {
         executionData: STATELESS_ACTION_DATA,
         tryExecute: () => {
           if (action.kind === 'checkCondition')
@@ -518,35 +570,33 @@ export class ActionGraphExecution {
             this.#resetEvaluation(action.parameters.condition, id, reason);
         },
       };
-    } else if (
+    }
+    if (
       action.kind === 'conditional' &&
       action.whenFalse === undefined &&
       action.parameters.alwaysNext !== true
     ) {
       if (saved && saved.kind !== 'graphGuard') throw new Error(`expected guard state: ${id}`);
       const data = saved ?? { kind: 'graphGuard' as const, body: null };
-      let body =
-        data.body === null ? undefined : this.#child(id, 0, action.whenTrue.$sequence, data.body);
-      binding = {
+      const body = bindChildBody(data, state =>
+        this.#child(id, 0, action.whenTrue.$sequence, state),
+      );
+      return {
         executionData: data,
         tryExecute: () => this.#evaluate(action.parameters.condition, id),
         reset: reason => this.#resetEvaluation(action.parameters.condition, id, reason),
-        inline: create => {
-          if (!body && create) {
-            body = this.#child(id, 0, action.whenTrue.$sequence);
-            data.body = body.runtimeState;
-          }
-          return body;
-        },
+        inline: create => (create ? body.get() : body.peek()),
       };
-    } else if (
+    }
+    if (
       action.kind === 'conditional' ||
       action.kind === 'switch' ||
       action.kind === 'ifElse' ||
       action.kind === 'physicsCast'
     ) {
-      binding = this.#bindBranch(id, action, saved);
-    } else if (action.kind === 'listenForTagQuery') {
+      return this.#bindBranch(id, action, saved);
+    }
+    if (action.kind === 'listenForTagQuery') {
       if (saved && saved.kind !== 'graphTagListener')
         throw new Error(`expected tag listener state: ${id}`);
       const data = saved ?? {
@@ -571,16 +621,9 @@ export class ActionGraphExecution {
             host.withSavedInput(data.target),
           ),
       );
-      binding = {
-        executionData: data,
-        tryExecute: () => {
-          listener.execute();
-          return true;
-        },
-        end: () => listener.end(),
-        reset: () => listener.reset(),
-      };
-    } else if (action.kind === 'listenForCombatEvents') {
+      return listenerBinding(data, listener);
+    }
+    if (action.kind === 'listenForCombatEvents') {
       if (saved && saved.kind !== 'graphListener')
         throw new Error(`expected graph listener state: ${id}`);
       const data = saved ?? { kind: 'graphListener' as const, listener: { responses: [] } };
@@ -589,16 +632,9 @@ export class ActionGraphExecution {
         data.listener,
         (reference, index, host, state) => this.#child(id, index, reference.$sequence, state, host),
       );
-      binding = {
-        executionData: data,
-        tryExecute: () => {
-          listener.execute();
-          return true;
-        },
-        end: () => listener.end(),
-        reset: () => listener.reset(),
-      };
-    } else if (action.kind === 'playAnimation') {
+      return listenerBinding(data, listener);
+    }
+    if (action.kind === 'playAnimation') {
       if (saved && saved.kind !== 'graphAnimation')
         throw new Error(`expected animation state: ${id}`);
       const data = saved ?? {
@@ -608,29 +644,15 @@ export class ActionGraphExecution {
         target: null,
         body: null,
       };
-      let child: ActionGraphExecution | undefined;
-      const body = () => {
-        if (!child) {
-          child = this.#child(
-            id,
-            0,
-            action.onEnd.$sequence,
-            data.body ?? undefined,
-            this.host.withSavedInput(data.target),
-          );
-          data.body = child.runtimeState;
-        }
-        return child;
-      };
-      if (data.body !== null) body();
+      const body = this.#callbackBody(id, action.onEnd.$sequence, data);
       const finish = () => {
         if (!data.active) return;
         data.active = false;
         if (data.remainingSeconds <= 0 || !action.parameters.executeOnNormalEndOnly)
-          body().executeInstant();
+          body.get().executeInstant();
         data.target = null;
       };
-      binding = {
+      return {
         executionData: data,
         tryExecute: () => {
           data.active = true;
@@ -638,8 +660,7 @@ export class ActionGraphExecution {
             Math.fround(action.parameters.durationSeconds) -
               Math.fround(action.parameters.blendOutSeconds),
           );
-          data.target = this.host.inputTarget === undefined ? null : { ...this.host.inputTarget };
-          child = undefined;
+          body.capture();
           return true;
         },
         tick: delta => {
@@ -648,9 +669,10 @@ export class ActionGraphExecution {
           if (data.remainingSeconds <= 0) finish();
         },
         end: finish,
-        reset: reason => body().reset(reason),
+        reset: reason => body.get().reset(reason),
       };
-    } else if (action.kind === 'showComboRingQte') {
+    }
+    if (action.kind === 'showComboRingQte') {
       if (saved && saved.kind !== 'graphComboQte') throw new Error(`expected QTE state: ${id}`);
       const data = saved ?? {
         kind: 'graphComboQte' as const,
@@ -660,31 +682,17 @@ export class ActionGraphExecution {
       };
       const qte = this.host.comboQte;
       if (!qte) throw new Error('QTE runtime is not configured');
-      let child: ActionGraphExecution | undefined;
-      const body = () => {
-        if (!child) {
-          child = this.#child(
-            id,
-            0,
-            action.triggeredAction.$sequence,
-            data.body ?? undefined,
-            this.host.withSavedInput(data.target),
-          );
-          data.body = child.runtimeState;
-        }
-        return child;
-      };
+      const body = this.#callbackBody(id, action.triggeredAction.$sequence, data);
       const bind = () => {
-        if (data.registration !== null) qte.bind(data.registration, () => body().executeInstant());
+        if (data.registration !== null)
+          qte.bind(data.registration, () => body.get().executeInstant());
       };
-      if (data.body !== null) body();
       bind();
-      binding = {
+      return {
         executionData: data,
         tryExecute: () => {
           if (data.registration !== null) qte.end(data.registration);
-          data.target = this.host.inputTarget === undefined ? null : { ...this.host.inputTarget };
-          child = undefined;
+          body.capture();
           data.registration = qte.register(
             this.host.value(action.parameters.earlyDurationSeconds),
             this.host.value(action.parameters.activeDurationSeconds),
@@ -692,15 +700,16 @@ export class ActionGraphExecution {
           bind();
           return true;
         },
-        reset: reason => body().reset(reason),
+        reset: reason => body.get().reset(reason),
         end: () => {
           if (data.registration !== null) qte.end(data.registration);
           data.registration = null;
-          body().end();
+          body.get().end();
           data.target = null;
         },
       };
-    } else if (action.kind === 'aura') {
+    }
+    if (action.kind === 'aura') {
       if (saved && saved.kind !== 'graphAura') throw new Error(`expected Aura state: ${id}`);
       const data = saved ?? {
         kind: 'graphAura' as const,
@@ -788,7 +797,7 @@ export class ActionGraphExecution {
           bind(index)?.enter?.executeInstant();
         }
       };
-      binding = {
+      return {
         executionData: data,
         tryExecute: () => {
           influenceCounts.length = 0;
@@ -819,7 +828,8 @@ export class ActionGraphExecution {
           influences.length = 0;
         },
       };
-    } else if (action.kind === 'jumpTimeline') {
+    }
+    if (action.kind === 'jumpTimeline') {
       if (saved && saved.kind !== 'graphJump') throw new Error(`expected jump state: ${id}`);
       const data = saved ?? {
         kind: 'graphJump' as const,
@@ -833,7 +843,7 @@ export class ActionGraphExecution {
           return () => request(action.parameters.destinationFrame);
         },
       };
-      binding = {
+      return {
         executionData: data,
         tryExecute: () => {
           executeTimelineJump(data.jump, jumpHost);
@@ -846,12 +856,13 @@ export class ActionGraphExecution {
           this.#resetEvaluation(action.condition, id, reason);
         },
       };
-    } else if (action.kind === 'forEachContextTarget') {
+    }
+    if (action.kind === 'forEachContextTarget') {
       if (saved && saved.kind !== 'graphTargets')
         throw new Error(`expected target loop state: ${id}`);
       const data = saved ?? { kind: 'graphTargets' as const, body: null };
       const body = this.#targetBody(id, action.body.$sequence, data);
-      binding = {
+      return {
         executionData: data,
         tryExecute: () => {
           // 原生先复制目标列表，循环体复用同一实例和变量环境。
@@ -866,10 +877,8 @@ export class ActionGraphExecution {
           if (data.body) body().reset(reason);
         },
       };
-    } else if (
-      action.kind === 'repeatEachTick' &&
-      action.parameters.nativeChanneling !== undefined
-    ) {
+    }
+    if (action.kind === 'repeatEachTick' && action.parameters.nativeChanneling !== undefined) {
       if (saved && saved.kind !== 'channeling') throw new Error(`expected channeling state: ${id}`);
       const data = saved ?? {
         kind: 'channeling' as const,
@@ -891,7 +900,7 @@ export class ActionGraphExecution {
           this.host.channelingCountTarget,
         );
       };
-      binding = {
+      return {
         executionData: data,
         tryExecute: () => {
           endChanneling(state);
@@ -907,120 +916,112 @@ export class ActionGraphExecution {
         },
         reset: reason => body().reset(reason),
       };
-    } else if (action.kind === 'once' || action.kind === 'repeatEachTick') {
-      if (action.kind === 'once') {
-        if (saved && saved.kind !== 'graphOnce') throw new Error(`expected once state: ${id}`);
-        const data = saved ?? { kind: 'graphOnce' as const, executed: false, body: null };
-        const inputKey = action.parameters.delayedTriggerInputKey;
-        const childHost =
-          inputKey === undefined
-            ? this.host
-            : this.host.withSavedInput(
-                this.host.targets({ targets: { kind: 'context', key: inputKey } })[0] ?? null,
-              );
-        const body = this.#child(id, 0, action.body.$sequence, data.body ?? undefined, childHost);
-        data.body = body.runtimeState;
-        binding = {
-          executionData: data,
-          tryExecute: () => {
-            if (inputKey !== undefined) {
-              if (data.executed) return false;
-              data.executed = true;
-              return body.executeInstant();
-            }
-            if (!data.executed) {
-              body.executeInstant();
-              data.executed = true;
-            }
-            return true;
-          },
-          reset: reason => {
-            if (reason !== 'afterInstant') data.executed = false;
-            body.reset(reason);
-          },
-          end: () => body.end(),
-        };
-      } else {
-        if (saved && saved.kind !== 'repeat') throw new Error(`expected repeat state: ${id}`);
-        const data = saved ?? { kind: 'repeat' as const, repetition: createRepeatedActionState() };
-        // 周期之间复用子动作实例；恢复不重放已执行的动作。
-        let persistentBody: ActionGraphExecution | null = null;
-        const bodyHost = () =>
+    } else if (action.kind === 'once') {
+      if (saved && saved.kind !== 'graphOnce') throw new Error(`expected once state: ${id}`);
+      const data = saved ?? { kind: 'graphOnce' as const, executed: false, body: null };
+      const inputKey = action.parameters.delayedTriggerInputKey;
+      const childHost =
+        inputKey === undefined
+          ? this.host
+          : this.host.withSavedInput(
+              this.host.targets({ targets: { kind: 'context', key: inputKey } })[0] ?? null,
+            );
+      const body = this.#child(id, 0, action.body.$sequence, data.body ?? undefined, childHost);
+      data.body = body.runtimeState;
+      return {
+        executionData: data,
+        tryExecute: () => {
+          if (inputKey !== undefined) {
+            if (data.executed) return false;
+            data.executed = true;
+            return body.executeInstant();
+          }
+          if (!data.executed) {
+            body.executeInstant();
+            data.executed = true;
+          }
+          return true;
+        },
+        reset: reason => {
+          if (reason !== 'afterInstant') data.executed = false;
+          body.reset(reason);
+        },
+        end: () => body.end(),
+      };
+    } else if (action.kind === 'repeatEachTick') {
+      if (saved && saved.kind !== 'repeat') throw new Error(`expected repeat state: ${id}`);
+      const data = saved ?? { kind: 'repeat' as const, repetition: createRepeatedActionState() };
+      const body = bindChildBody(data.repetition, state =>
+        this.#child(
+          id,
+          0,
+          action.body.$sequence,
+          state,
           action.parameters.nativeTickIntervalV2
             ? this.host.withSavedInput(data.repetition.inputTarget)
-            : this.host;
-        if (data.repetition.body !== null)
-          persistentBody = this.#child(
-            id,
-            0,
-            action.body.$sequence,
-            data.repetition.body,
-            bodyHost(),
+            : this.host,
+        ),
+      );
+      const run = () => {
+        const existingBody = body.peek();
+        const persistentBody = body.get();
+        if (action.parameters.nativeExecuteInterval !== undefined) {
+          existingBody?.end();
+          persistentBody.reset();
+          persistentBody.tryExecute();
+          return;
+        }
+        if (
+          !persistentBody.executeInstant() &&
+          action.parameters.nativeTickInterval === undefined &&
+          action.parameters.nativeTickIntervalV2 === undefined
+        )
+          throw new Error(
+            'repeatEachTick body returned false; repeated short-circuit is not modeled',
           );
-        const run = () => {
-          const existingBody = persistentBody;
-          if (persistentBody === null) {
-            persistentBody = this.#child(
-              id,
-              0,
-              action.body.$sequence,
-              data.repetition.body ?? undefined,
-              bodyHost(),
-            );
-            data.repetition.body = persistentBody.runtimeState;
+      };
+      return {
+        executionData: data,
+        tryExecute: () => {
+          if (action.parameters.nativeTickIntervalV2) {
+            data.repetition.inputTarget =
+              this.host.inputTarget == null ? null : { ...this.host.inputTarget };
+            body.detach();
           }
-          if (action.parameters.nativeExecuteInterval !== undefined) {
-            existingBody?.end();
-            persistentBody.reset();
-            persistentBody.tryExecute();
-            return;
-          }
-          if (
-            !persistentBody.executeInstant() &&
-            action.parameters.nativeTickInterval === undefined &&
-            action.parameters.nativeTickIntervalV2 === undefined
-          )
-            throw new Error(
-              'repeatEachTick body returned false; repeated short-circuit is not modeled',
-            );
-        };
-        binding = {
-          executionData: data,
-          tryExecute: () => {
-            if (action.parameters.nativeTickIntervalV2) {
-              data.repetition.inputTarget =
-                this.host.inputTarget == null ? null : { ...this.host.inputTarget };
-              persistentBody = null;
-            }
-            executeRepeatedAction(data.repetition, action.parameters, run);
-            return true;
-          },
-          tick: delta =>
-            tickRepeatedAction(data.repetition, action.parameters, delta, run, this.host.frame?.()),
-          reset: reason => {
-            persistentBody?.reset(reason);
-            if (!action.parameters.nativeTickIntervalV2) resetRepeatedAction(data.repetition);
-          },
-          end: () => {
-            finishRepeatedAction(data.repetition, action.parameters, run);
-            persistentBody?.end();
-            data.repetition.inputTarget = null;
-          },
-        };
-      }
-    } else {
-      // 宏保留提取前的命中预览键。登记及结束数据由本次调用的节点持有。
-      const keyed =
-        action.kind === 'dealDamage' && action.key === undefined
-          ? {
-              ...action,
-              key: deriveAnonymousDamageStepKey(this.runtimeState.callSite, this.#identity(id)),
-            }
-          : action;
-      const operation = this.host.bindOperation(keyed);
-      if (saved) operation.bindExecutionData(saved);
-      binding = operation;
+          executeRepeatedAction(data.repetition, action.parameters, run);
+          return true;
+        },
+        tick: delta =>
+          tickRepeatedAction(data.repetition, action.parameters, delta, run, this.host.frame?.()),
+        reset: reason => {
+          body.peek()?.reset(reason);
+          if (!action.parameters.nativeTickIntervalV2) resetRepeatedAction(data.repetition);
+        },
+        end: () => {
+          finishRepeatedAction(data.repetition, action.parameters, run);
+          body.peek()?.end();
+          data.repetition.inputTarget = null;
+        },
+      };
     }
+    // 宏保留提取前的命中预览键。登记及结束数据由本次调用的节点持有。
+    const keyed =
+      action.kind === 'dealDamage' && action.key === undefined
+        ? {
+            ...action,
+            key: deriveAnonymousDamageStepKey(this.runtimeState.callSite, this.#identity(id)),
+          }
+        : action;
+    const operation = this.host.bindOperation(keyed);
+    if (saved) operation.bindExecutionData(saved);
+    return operation;
+  }
+
+  #bind(id: string, node?: ActionGraphNodeState): GraphNodeBinding {
+    const { action: definition, next } = this.program.nodes.get(id)!;
+    const action = this.macro?.substitute?.(definition) ?? definition;
+    let binding = this.#createBinding(id, action, node?.data);
+
     const executionData = binding.executionData;
     if (this.host.trace) {
       const original = binding;
@@ -1058,6 +1059,10 @@ export class ActionGraphExecution {
     reason?: ActionResetReason,
     root: ActionGraphExecution = this,
   ): boolean {
+    // 首次 Tick 仍需推进节点生命周期。只有没有逐帧动作且没有等待放行的节点，才可跳过后续 Tick。
+    let idle = phase === 'tick';
+    if (idle && this.#idleAfterTick) return true;
+    if (!idle) this.#idleAfterTick = false;
     const executing = phase === 'execute' || phase === 'instant';
     const create = executing || phase === 'reset';
     for (let index = 0; ; index++) {
@@ -1079,11 +1084,19 @@ export class ActionGraphExecution {
         )
       )
         return false;
+      if (
+        idle &&
+        (binding.tick ||
+          binding.inline ||
+          this.runtimeState.nodes[index]!.state === COMBAT_STEP_STATE.started)
+      )
+        idle = false;
       if (!binding.inline) continue;
       if (executing && (root.runtimeState.closed || this.runtimeState.closed)) break;
       const body = binding.inline(create);
       if (body && !body.#run(phase, deltaTime, reason, root)) return false;
     }
+    this.#idleAfterTick = idle;
     return true;
   }
 

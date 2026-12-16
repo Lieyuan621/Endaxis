@@ -1818,29 +1818,29 @@ export type CombatEventTrigger =
       /** 允许直接订阅的能力事件。 */
       event: (typeof DIRECT_COMBAT_EVENT_TRIGGER_EVENTS)[number];
     }
-  /** 任意干员命中敌人。 */
+  /** 监听该事件的干员受到命中。 */
   | {
       /** 触发器种类判别值。 */
       kind: 'operatorHit';
     }
-  /** 干员成功治疗；可限制监听治疗来源或受治疗者。 */
+  /** 干员施加或接受治疗。 */
   | {
       /** 触发器种类判别值。 */
       kind: 'operatorHealed';
-      /** 只监听治疗来源或受治疗者；省略时两者都可触发。 */
+      /** source 监听施加治疗，target 监听接受治疗。省略时按 target 处理。 */
       role?: 'source' | 'target';
     }
-  /** 任意 Buff 成功加入目标。 */
+  /** 监听该事件的干员获得 Buff。 */
   | {
       /** 触发器种类判别值。 */
       kind: 'buffApplied';
     }
-  /** 任意来源成功输出 Buff。 */
+  /** 监听该事件的干员成功施加 Buff。 */
   | {
       /** 触发器种类判别值。 */
       kind: 'buffOutput';
     }
-  /** Buff 被消费；可按 Buff ID 筛选。 */
+  /** 干员消耗 Buff 时触发，可按 Buff ID 筛选。 */
   | {
       /** 触发器种类判别值。 */
       kind: 'buffConsumed';

@@ -3,7 +3,6 @@ import { computed, reactive, ref, shallowRef } from 'vue';
 import type { ActionGraphStep } from '../../../packages/game-data-contract/src/actionGraph';
 import type { ActionValueOperand } from '../../../packages/game-data-contract/src/conditions';
 import { DefinitionDraftSession } from '../../../src/application/editor/definitionDraftSession';
-import { replaceResourceNodeAction } from '../../../src/application/editor/actionGraphResourceEditing';
 import ActionNodeInspector from '../../../src/ui/action-graph/ActionNodeInspector.vue';
 import { useResourceGraphEditor } from '../../../src/ui/action-graph/useResourceGraphEditor';
 import { createResourceEditorView } from '../../../src/ui/editor/resourceEditorView';
@@ -120,7 +119,7 @@ view.selection = { kind: 'action', id: 'damage' };
 const editor = useResourceGraphEditor({
   view: () => view,
   owner: () => current.value,
-  readonly: () => readonly.value,
+  editable: () => !readonly.value,
   presentation: () => undefined,
   identity: () => props.field,
   label: () => props.field,
@@ -131,9 +130,6 @@ const editor = useResourceGraphEditor({
   },
 });
 const graph = computed(() => current.value.actionGraph.main);
-function applyAction(action: unknown) {
-  return editor.edit(owner => replaceResourceNodeAction(owner, { kind: 'main' }, 'damage', action));
-}
 function travel(direction: 'undo' | 'redo') {
   if (!editor.canLeaveFields()) return;
   history[direction]();
@@ -155,9 +151,9 @@ function travel(direction: 'undo' | 'redo') {
       :graph="graph"
       :readonly="readonly"
       :blackboard-context="editor.blackboardContext.value"
-      :apply-action="applyAction"
+      :apply-action="editor.applyAction"
       :reference-choices="referenceChoices"
-      @pending="editor.pending.value = $event"
+      @pending="editor.nodePending.value = $event"
       @change-data="
         (path, source, constant) => editor.connectData('action', 'damage', path, source, constant)
       "

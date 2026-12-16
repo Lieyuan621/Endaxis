@@ -49,7 +49,7 @@ export function resolveDirectActionTargets(
   if (query.kind === 'fixed') {
     if (query.target === 'enemy') return undefined;
     if (casterId === undefined) throw new Error('caster target requires an operator');
-    return [{ kind: 'operator', operatorId: casterId }];
+    return [runtimeTargetFromEntityId(casterId)];
   }
   return undefined;
 }
@@ -666,7 +666,7 @@ export class TargetContextOperationExecutor {
         const target = this.#mainTarget();
         return target === undefined ? [] : [target];
       }
-      const ownerId = runtimeTargetEntityId(owner)!;
+      const ownerId = runtimeTargetEntityId(owner);
       const sourceSkillCastId = query.sameSourceSkillCast
         ? context.skillCastInfo?.skillCastId
         : undefined;

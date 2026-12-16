@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { renameWithRetry } from '../../io.ts';
-import { cleanupPublicationWorkspace } from './publicationWorkspace.ts';
+import { renameWithRetry, cleanupPublicationWorkspace } from '../../io.ts';
 
 export interface PublishGameDataCandidateArguments {
   readonly projectRoot: string;

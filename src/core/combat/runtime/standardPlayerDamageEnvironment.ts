@@ -1,24 +1,23 @@
+import type { AbilityEvent } from '../../../../packages/game-data-contract/src/abilityEvents';
 import { equipmentEventActionId } from '../abilities/equipmentEventRuntime';
-import { isPhysicalInflictionDamage } from '../damage/damageDecorationGroups';
-import type { CombatSemanticEventRuntime } from '../events/combatSemanticEventRuntime';
+import type {
+  CombatEventSubscription,
+  RegisterCombatAbilityEvent,
+  CombatSemanticEventRuntime,
+} from '../events/combatSemanticEventRuntime';
 import type { EnemyLifecycle } from '../enemies/enemyLifecycle';
 import { bindOperatorResistanceDerivation } from '../attributes/operatorAttackAttributes';
 import type { BeforeBuffImmunityEvents } from '../buffs/buffApplicationEvents';
-import { ABILITY_EVENTS } from '../../../../packages/game-data-contract/src/abilityEvents';
-import type { CombatBuffDefinitionEntry } from '../../../../packages/game-data-contract/src/buffs';
+import type { RegisterAbilityEventAction } from '../events/abilityEventResponseContext';
+import type { TrackedAbilityEventRegistration } from '../events/abilityEventDispatcher';
 import type { ResolvedCombatStepForKind } from '../../compiler/combatProgram';
-import type { BuffAppliedEvent } from '../buffs/buffOperationExecutor';
 import type { CombatBuffDefinitionCompilerPorts } from '../buffs/combatBuffDefinitions';
 import type { CombatBuffDefinition } from '../buffs/combatBuffs';
 import type { AbilityEventRuntimeActionContext } from '../events/abilityEventActionContext';
 import type { AbilityEventPayloadMap, CombatAbilityEvent } from '../events/combatAbilityEvent';
 import { submitSimulationCastSeed } from '../random/simulationRandom';
-import type {
-  BuffAttributeEffect,
-  BuffDamageEffect,
-  CombatObjectRef,
-  CombatReceiptEntry,
-} from '../receipt/combatReceipt';
+import { createBuffReceipts } from '../receipt/buffReceipts';
+import type { CombatReceiptEntry } from '../receipt/combatReceipt';
 import {
   registerPostSkillRequestListener,
   requirePostSkillRequestListener,
@@ -32,11 +31,7 @@ import {
   type EnemyEnvironmentState,
   type StandardCombatEnvironmentState,
 } from '../state/environmentState';
-import type {
-  AbilityEventSubscriptionReference,
-  AbilityResponseEventName,
-  CombatSkillCastInfo,
-} from '../state/foundationState';
+import type { CombatSkillCastInfo } from '../state/foundationState';
 import type { BuffContainerState } from '../state/instanceState';
 /**
  * 标准战斗环境：一场模拟里敌人的元素附着、反应和 Buff 都由它管；
@@ -55,24 +50,22 @@ import {
 } from '../../game-data/battleConstants';
 import {
   runtimeTargetFromEntityId,
+  isEnemyInstanceId,
   runtimeTargetEntityId,
+  type RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
 import type { MultiplyAttributeCalculationAttribute } from '../../game-data/operatorDefinition';
 import { ActionBlackboard } from '../actions/actionBlackboard';
 import {
-  ATTRIBUTE_MODIFIER_IDENTITY,
-  ATTRIBUTE_MODIFIER_SLOTS,
   CombatAttributeSet,
   createCombatAttributeModifier,
-  type AttributeModifierValues,
+  type SourceAttributeRequest,
 } from '../attributes/combatAttributes';
 import {
   ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE,
   createOperatorAttackAttributes,
 } from '../attributes/operatorAttackAttributes';
 import { BuffDefinitionOperationTarget } from '../buffs/buffDefinitionOperationTarget';
-import type { RegisterBuffAbilityEventAction } from '../buffs/buffLifecycleSequenceRuntime';
-import { resolveBuffModifierNumber } from '../buffs/buffModifierNumberSource';
 import {
   compileCombatBuffDefinitions,
   CompiledCombatBuffDefinitions,
@@ -89,7 +82,6 @@ import {
 } from '../buffs/poiseBreakBuffRuntime';
 import type { HealthDamageEventPayload } from '../damage/healthDamage';
 import type { PlayerDamageNonRandomRuntimeSnapshot } from '../damage/playerActiveDamageInput';
-import type { DamageModifierSide } from '../damage/playerDamageContext';
 import {
   PlayerDamageOperationExecutor,
   type PlayerDamageOperationDependencies,
@@ -97,7 +89,6 @@ import {
 import type { PoiseDamageModifier } from '../damage/poiseDamage';
 import {
   initializeEnemyCombatAttributes,
-  captureDamageDefender,
   resolveStaticPlayerDamageSnapshots,
 } from '../damage/staticPlayerDamageSnapshots';
 import { resolveAbilityEventActionContextBinding } from '../events/abilityEventActionContext';
@@ -109,7 +100,6 @@ import {
 import { RecoveryOperationExecutor } from '../heal/recoveryOperationExecutor';
 import type { CompoundStatusFactoriesDocument } from '../infliction/compoundStatusFactories';
 import { executeCompoundStatusFactory } from '../infliction/compoundStatusFactory';
-import type { ElementalInflictionOperation } from '../infliction/elementalInfliction';
 import type { ElementalInflictionStartedPayload } from '../infliction/elementalInflictionBuffAdapter';
 import { ElementalInflictionBuffAdapter } from '../infliction/elementalInflictionBuffAdapter';
 import {
@@ -129,9 +119,19 @@ import type { SimulationRandomMode } from '../random/simulationRandom';
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
 import type { CombatResources } from '../resources/combatResources';
 import { CombatVitals } from '../resources/combatVitals';
+import { createEnemyCombatVitals } from '../resources/combatVitalsFactory';
+import {
+  firstCombatEnemy,
+  type EnemyPrograms,
+  type CombatEnemyProgram,
+} from './combatRuntimeProgram';
 import { CombatVitalsRuntime } from '../resources/combatVitalsRuntime';
 import { ComboSkillConditionRuntime } from '../skills/comboSkillConditionRuntime';
-import { unavailableAction, type CombatEffectHandlers } from '../actions/combatOperationDispatch';
+import {
+  DeferredCombatAction,
+  unavailableAction,
+  type CombatEffectHandlers,
+} from '../actions/combatOperationDispatch';
 import type { ProjectileRuntimeDependencies } from '../skills/skillRuntime';
 import type { AbilityEventState } from '../state/foundationState';
 import { ATTRIBUTE_MODIFIER_SOURCES, type BuffFinishReason } from '../state/foundationState';
@@ -145,160 +145,13 @@ import type { GameplayTagPredefine } from '../tags/gameplayTagPredefine';
 import type { CombatClock } from '../time/combatClock';
 import type {
   CombatBattleRuntimeContext,
+  CombatRuntimeBindings,
   CombatEffectContext,
   OperatorEffectContext,
-  CombatRuntimeAssemblyOptions,
-} from './combatRuntimeAssembly';
+} from './combatRuntimeEnvironment';
 import type { FrameRuntime } from './combatFramePipeline';
 
-function damageEffects(buff: CombatBuff<string>): BuffDamageEffect[] {
-  return buff.damageModifiers.flatMap(modifier => {
-    const damageTypes = modifier.condition?.damageTypes;
-    if (damageTypes?.length === 0) return [];
-    const applicability = {
-      ...(damageTypes === undefined ? {} : { damageTypes: [...damageTypes] }),
-      conditional: damageTypes === undefined && modifier.condition !== undefined,
-      ...(modifier.condition?.summary ? { conditionSummary: modifier.condition.summary } : {}),
-    };
-    return modifier.definition.processors.flatMap((processor): BuffDamageEffect[] => {
-      if (processor.kind === 'multiplyValue')
-        return [
-          {
-            ...applicability,
-            conditional: true,
-            side: modifier.definition.enabledSide,
-            zone: 'product',
-            addition: 0,
-            multiplier: processor.scale,
-          },
-        ];
-      if (processor.kind === 'instantAttribute') {
-        const effects =
-          'slot' in processor.values
-            ? [
-                {
-                  attribute: processor.attribute,
-                  slot: processor.values.slot,
-                  value: resolveBuffModifierNumber(
-                    modifier.numberSource,
-                    processor.values.value,
-                    'damage',
-                  ),
-                },
-              ]
-            : collectAttributeEffects(processor.attribute, processor.values);
-        return effects.map(attributeEffect => ({
-          ...applicability,
-          side: processor.targetSide,
-          zone: 'normal',
-          addition: 0,
-          attributeEffect,
-        }));
-      }
-      const addition = resolveBuffModifierNumber(
-        modifier.numberSource,
-        processor.addition,
-        'damage',
-        0,
-      );
-      if (!Number.isFinite(addition) || addition === 0) return [];
-      return [
-        {
-          side: processor.side,
-          zone: processor.zone,
-          addition,
-          ...applicability,
-        },
-      ];
-    });
-  });
-}
-
 type DamageStep = ResolvedCombatStepForKind<'dealDamage'>;
-
-function collectAttributeEffects(
-  attribute: string,
-  values: AttributeModifierValues,
-  effects: BuffAttributeEffect[] = [],
-  tolerance = 0,
-) {
-  for (const slot of ATTRIBUTE_MODIFIER_SLOTS) {
-    const value = values[slot];
-    if (Math.abs(value - ATTRIBUTE_MODIFIER_IDENTITY[slot]) > tolerance)
-      effects.push({ attribute, slot, value });
-  }
-  return effects;
-}
-
-function attributeEffects(modifiers: CombatBuff<string>['attributeModifiers']) {
-  const effects: BuffAttributeEffect[] = [];
-  for (const modifier of modifiers)
-    collectAttributeEffects(modifier.attribute, modifier.values, effects, 1e-7);
-  return effects;
-}
-
-/**
- * 只有“一项属性修正、一个非单位槽位”才可自动摘要。
- * 这里记录原始事实，不在战斗回执中写本地化名称或猜测复杂 Buff 的总效果。
- */
-function simpleAttributeModifierFact(
-  modifiers: CombatBuff<string>['attributeModifiers'],
-  effects: ReturnType<typeof attributeEffects>,
-) {
-  if (modifiers.length !== 1 || effects.length !== 1) return undefined;
-  const { attribute, slot, value } = effects[0]!;
-  return {
-    simpleModifierAttribute: attribute,
-    simpleModifierSlot: slot,
-    simpleModifierValue: value,
-  };
-}
-
-/** 空修正不写入切面。返回值供刷新时判断上次发布的展示值是否仍然有效。 */
-function updateDamageEffectSignature(
-  buff: CombatBuff<string>,
-  effects: BuffDamageEffect[],
-): boolean {
-  const signature = effects.length ? JSON.stringify(effects) : undefined;
-  const state = buff.runtimeState;
-  if (state.lastDamageEffectSignature === signature) return false;
-  if (signature === undefined) delete state.lastDamageEffectSignature;
-  else state.lastDamageEffectSignature = signature;
-  return true;
-}
-
-type EnvironmentOptions = Pick<
-  CombatRuntimeAssemblyOptions,
-  | 'enemyBuffRuntime'
-  | 'submitCastRandomSeed'
-  | 'bindBattleRuntime'
-  | 'registerCombatAbilityEvent'
-  | 'enemyVitalsRuntime'
-  | 'bindEnemyHealthChanged'
-  | 'readEnemyLifecycleState'
-  | 'enemyInstances'
-  | 'readEnemyProgram'
-  | 'createOperatorBuffRuntime'
-  | 'createAbilityEntityBuffRuntime'
-  | 'resolveUltimateEnergyGainMultiplier'
-  | 'resolveMaxUltimateEnergy'
-  | 'createBirthRecovery'
-  | 'createOperatorEffects'
-  | 'emitAbilityEvent'
-  | 'onPostSkillCastRequest'
-  | 'createEquipmentEffects'
-  | 'registerEquipmentAbilityEventAction'
-  | 'registerPassiveAbilityEventAction'
-  | 'registerComboSkillCondition'
-  | 'comboConditionEligibility'
-  | 'resolveVitals'
-  | 'resolveOperatorVitals'
-  | 'probabilitySamples'
-  | 'readSourceAttributeValue'
-  | 'emitOperatorEnterFight'
-  | 'clearPendingAbilityEvents'
-  | 'emitBuffLifecycleAbilityEvent'
->;
 
 type BindableCombatRuntimeContext = Pick<
   CombatBattleRuntimeContext,
@@ -326,24 +179,10 @@ export interface StandardPlayerDamagePayloadMap
   poiseRecovered: Readonly<Record<string, never>>;
 }
 
-export interface StandardPlayerDamageEnvironmentOptions {
-  readonly primaryEnemyId: string;
-  readonly weaknessBreakStagger?: ReadonlyMap<string, number>;
-  readonly hitCriticalOverrides?: Readonly<Record<string, boolean>>;
-  /** 暴击样本和命中特殊倍率必须由具有证据的上层策略提供。 */
-  readonly criticalSamples: CriticalSampleSource;
-  /** RandomUtil.Dice 的独立样本源，不与暴击随机流混用。 */
-  readonly probabilitySamples?: ProbabilitySampleSource;
-  readonly randomMode?: SimulationRandomMode;
-  /** 必须与两个样本端口实际消费的状态一致；自定义源不能用空状态冒充。 */
-  readonly randomState?: SimulationRandomState;
-  /** 已复制的环境数据；提供时构造过程只绑定数据，不重新初始化其中的账本。 */
-  readonly restoredState?: StandardCombatEnvironmentState;
-  /** 与 restoredState 同一切面中的原生事件目录；处理函数由各来源宿主随后按编号重绑。 */
-  readonly restoredEventStates?: NonNullable<CombatStateGraph['events']['native']>;
-  /** 与整场候选图共享的实体 Buff 数据；实例对象和生命周期关系由装配层随后统一绑定。 */
-  readonly restoredOperatorBuffs?: ReadonlyMap<string, BuffContainerState<string>>;
-  readonly resolveNonRandomRuntimeSnapshot: (
+/** 场景装配和恢复共用的规则，不能捕获单次模拟的随机状态。 */
+export interface PlayerDamageRules {
+  /** 有施法上下文时可补充额外倍率和分类，伤害标签仍参与判定。 */
+  readonly resolveNonRandomRuntimeSnapshot?: (
     context: CombatEffectContext,
     step: DamageStep,
   ) => PlayerDamageNonRandomRuntimeSnapshot;
@@ -353,19 +192,27 @@ export interface StandardPlayerDamageEnvironmentOptions {
   readonly spellInflictionSettings?: SkillSettingsDocument;
   /** 异类附着按元素方向读取的原生短生命周期工厂。 */
   readonly compoundStatusFactories?: CompoundStatusFactoriesDocument;
-  /**
-   * 本次模拟唯一的敌人生命账本，由场景装配层创建并注入。
-   * 伤害写入、生命条件求值和失衡恢复推进都引用这一实例，环境不再自行构造或回退到静态生命值。
-   */
-  readonly enemyVitals: CombatVitals;
-  readonly enemyAutomaticDeath?: boolean;
-  readonly additionalEnemies?: ReadonlyMap<
-    string,
-    {
-      readonly program: OperatorEffectContext['enemy'];
-      readonly vitals: CombatVitals;
-    }
-  >;
+}
+
+export interface PlayerDamageOptions extends PlayerDamageRules {
+  readonly criticalSamples: CriticalSampleSource;
+  /** RandomUtil.Dice 的独立样本源，不与暴击随机流混用。 */
+  readonly probabilitySamples?: ProbabilitySampleSource;
+  readonly randomMode?: SimulationRandomMode;
+  /** 必须与两个样本端口实际消费的状态一致；自定义源不能用空状态冒充。 */
+  readonly randomState?: SimulationRandomState;
+}
+
+export interface StandardPlayerDamageEnvironmentOptions extends PlayerDamageOptions {
+  readonly enemyPrograms: EnemyPrograms;
+  readonly weaknessBreakStagger?: ReadonlyMap<string, number>;
+  readonly hitCriticalOverrides?: Readonly<Record<string, boolean>>;
+  /** 已复制的环境数据；提供时构造过程只绑定数据，不重新初始化其中的账本。 */
+  readonly restoredState?: StandardCombatEnvironmentState;
+  /** 与 restoredState 同一切面中的原生事件目录；处理函数由各来源宿主随后按编号重绑。 */
+  readonly restoredEventStates?: NonNullable<CombatStateGraph['events']['native']>;
+  /** 与整场候选图共享的实体 Buff 数据；实例对象和生命周期关系由装配层随后统一绑定。 */
+  readonly restoredOperatorBuffs?: ReadonlyMap<string, BuffContainerState<string>>;
   /** 当前帧主控身份由场景控制时间线提供；仅在伤害修正使用该条件时需要。 */
   readonly isOperatorControlled?: (operatorId: string, frame: number) => boolean;
   /**
@@ -379,7 +226,6 @@ export interface StandardPlayerDamageEnvironmentOptions {
   };
 }
 
-/** 一场模拟独占的标准生命/失衡伤害环境；敌人生命账本由场景装配层注入并共享。 */
 function panelAttackDetail(panel: ResolvedOperatorPanel) {
   if (panel.attackDetail === undefined) return undefined;
   return {
@@ -398,6 +244,7 @@ function panelAttackDetail(panel: ResolvedOperatorPanel) {
   };
 }
 interface EnemyCombatRuntime {
+  readonly program: CombatEnemyProgram;
   readonly ownerId: string;
   readonly vitals: CombatVitals;
   readonly attributes: CombatAttributeSet<string>;
@@ -417,7 +264,7 @@ export class StandardPlayerDamageEnvironment {
   };
 
   readonly runtimeState: StandardCombatEnvironmentState;
-  readonly runtimeOptions: EnvironmentOptions;
+  readonly runtimeOptions: CombatRuntimeBindings;
   readonly #events = new Map<
     string,
     AbilityEventDispatcher<StandardPlayerDamageEvent, StandardPlayerDamagePayloadMap>
@@ -446,10 +293,7 @@ export class StandardPlayerDamageEnvironment {
     string,
     Readonly<Record<string, ResolvedSkillBuffDefinition>>
   >();
-  get #primaryEnemyId(): string {
-    return this.options.primaryEnemyId;
-  }
-  #enemyIdentity: OperatorEffectContext['enemy'] | null = null;
+  readonly #primaryEnemyId: string;
   #resources: CombatResources | null = null;
   #boundByAssembly = false;
   readonly #eventStates: NonNullable<CombatStateGraph['events']['native']>;
@@ -464,10 +308,13 @@ export class StandardPlayerDamageEnvironment {
 
   #createEnemyRuntime(
     ownerId: string,
-    vitals: CombatVitals,
-    restoredEnemyBuffs?: BuffContainerState<string>,
-    restored?: Pick<EnemyEnvironmentState, 'knockDown' | 'poiseBreakBuffs'>,
+    program: CombatEnemyProgram,
+    restored?: EnemyEnvironmentState,
   ): EnemyCombatRuntime {
+    const restoredEnemyBuffs = restored?.buffs;
+    const vitals = restored
+      ? CombatVitals.bindRuntimeState(restored.vitals)
+      : createEnemyCombatVitals(program);
     this.#bindHealthChangeEvent(ownerId, vitals);
     const options = this.options;
     const enemyAttributes = new CombatAttributeSet<string>(restoredEnemyBuffs?.attributes);
@@ -490,7 +337,11 @@ export class StandardPlayerDamageEnvironment {
     enemyAttributes.bindChangeObserver('PoiseRecTimeScalar', value => {
       vitals.runtimeState.poiseRecoveryTimeMultiplier = value;
     });
-    if (restoredEnemyBuffs === undefined) enemyAttributes.define('MaxPoise', vitals.maxPoise, {});
+    if (!restored) {
+      enemyAttributes.define('MaxPoise', vitals.maxPoise, {});
+      enemyAttributes.define('Level', program.source.level, {});
+      initializeEnemyCombatAttributes(enemyAttributes, program.defenderAttributes);
+    }
     enemyAttributes.bindChangeObserver('MaxPoise', (value, previous) => {
       const previousPoise = vitals.poise;
       vitals.synchronizeMaxPoise(value, previous);
@@ -515,35 +366,10 @@ export class StandardPlayerDamageEnvironment {
     const buffs = new CombatBuffContainer(ownerId, enemyAttributes, {
       ...this.#buffHooks(ownerId),
       entityBlackboard: enemyBlackboard,
-      onBuffReleased: buff => this.#recordBuffRemoval(ownerId, buff, 'other', 'BuffReleased'),
+      onBuffReleased: buff => this.#buffReceipts.removed(buff, 'other', 'BuffReleased'),
       restoredState: restoredEnemyBuffs,
     });
-    const buffRuntime = new BuffDefinitionOperationTarget(
-      buffs,
-      {
-        get: id => this.#resolveEnvironmentBuffDefinition(id),
-        compile: entry => this.#compileInlineBuffDefinition(entry),
-      },
-      undefined,
-      this.#buffAbilityEventRegistrar(ownerId),
-      (event, buff) => {
-        this.#recordOwnedBuffApplied(ownerId, event, buff);
-        this.#emit(ownerId, 'addedBuff', event);
-      },
-      event => this.#emit(event.sourceId, 'beforeOutputBuff', event),
-      event => this.#emit(event.sourceId, 'outputBuff', event),
-      event => this.#emit(ownerId, 'beforeAddedBuff', event),
-      (event, handle, subscriptions) =>
-        subscriptions === undefined
-          ? this.eventsFor(ownerId).registerCallback(event, handle)
-          : this.#bindSingleBuffSubscription(ownerId, event, subscriptions, handle),
-      (handle, restoredRegistrationId) =>
-        this.#registerPostSkillRequest(ownerId, handle, restoredRegistrationId),
-      definitionOperatorId => this.#requireProjectileRuntimeDependencies(definitionOperatorId),
-      undefined,
-      () => this.#resolveCombatSemanticEvents?.(),
-    );
-    buffRuntime.configureBeforeImmunityEvents(this.#beforeBuffImmunityEvents);
+    const buffRuntime = this.#createBuffRuntime(buffs);
     const knockDown =
       options.knockDown === undefined
         ? null
@@ -556,6 +382,7 @@ export class StandardPlayerDamageEnvironment {
     const poiseBreakBuffs = new PoiseBreakBuffRuntime(buffRuntime, restored?.poiseBreakBuffs);
     return {
       ownerId,
+      program,
       vitals,
       attributes: enemyAttributes,
       buffs,
@@ -568,20 +395,9 @@ export class StandardPlayerDamageEnvironment {
 
   constructor(readonly options: StandardPlayerDamageEnvironmentOptions) {
     const restored = options.restoredState;
-    const primary = restored?.enemies.get(this.#primaryEnemyId);
-    if (restored && !primary)
-      throw new Error(`restored enemy '${this.#primaryEnemyId}' is missing its state`);
-    if (primary && options.enemyVitals.runtimeState !== primary.vitals) {
-      throw new Error('restored enemy vitals must use the environment state ledger');
-    }
+    this.#primaryEnemyId = firstCombatEnemy(options.enemyPrograms)[0];
     if (restored?.shared.random != null && restored.shared.random !== options.randomState) {
       throw new Error('restored random source must use the environment state ledger');
-    }
-    if (
-      restored !== undefined &&
-      (primary?.knockDown === null) !== (options.knockDown === undefined)
-    ) {
-      throw new Error('restored knock-down state does not match the environment program');
     }
     this.#eventStates = options.restoredEventStates ?? new Map();
     this.#postSkillRequestListenerState =
@@ -591,10 +407,6 @@ export class StandardPlayerDamageEnvironment {
       this.#bindHealthChangeEvent(operatorId, vitals);
       this.#operatorVitals.set(operatorId, vitals);
     }
-    this.#enemies.set(
-      this.#primaryEnemyId,
-      this.#createEnemyRuntime(this.#primaryEnemyId, options.enemyVitals, primary?.buffs, primary),
-    );
     this.runtimeState = restored ?? {
       enemies: new Map(),
       shared: {
@@ -604,28 +416,21 @@ export class StandardPlayerDamageEnvironment {
         postSkillRequestListeners: this.#postSkillRequestListenerState,
       },
     };
-    for (const [id, input] of options.additionalEnemies ?? []) {
-      if (id !== 'enemy' && (!id.startsWith('enemy:') || id.length === 'enemy:'.length))
-        throw new Error(`invalid enemy instance identity '${id}'`);
+    const ledgers = new Set<CombatVitals['runtimeState']>();
+    for (const [id, program] of options.enemyPrograms) {
+      if (!isEnemyInstanceId(id)) throw new Error(`invalid enemy instance identity '${id}'`);
+      if (program.id !== undefined && program.id !== id)
+        throw new Error(`enemy '${id}' has an inconsistent program identity`);
       const state = restored?.enemies.get(id);
-      if (
-        restored === undefined &&
-        [...this.#enemies.values()].some(
-          enemy => enemy.vitals.runtimeState === input.vitals.runtimeState,
-        )
-      )
-        throw new Error(`enemy '${id}' shares another enemy's health ledger`);
-      if (restored !== undefined && state === undefined)
-        throw new Error(`restored enemy '${id}' is missing its state`);
-      const runtime = this.#createEnemyRuntime(
-        id,
-        state === undefined ? input.vitals : CombatVitals.bindRuntimeState(state.vitals),
-        state?.buffs,
-        state,
-      );
-      if (state === undefined)
-        initializeEnemyCombatAttributes(runtime.attributes, input.program.defenderAttributes);
-      this.#enemies.set(id, runtime);
+      if (restored && !state) throw new Error(`restored enemy '${id}' is missing its state`);
+      if (state) {
+        if ((state.knockDown === null) !== (options.knockDown === undefined))
+          throw new Error('restored knock-down state does not match the environment program');
+        if (ledgers.has(state.vitals))
+          throw new Error(`enemy '${id}' shares another enemy's health ledger`);
+        ledgers.add(state.vitals);
+      }
+      this.#enemies.set(id, this.#createEnemyRuntime(id, program, state));
     }
     for (const id of restored?.enemies.keys() ?? []) {
       if (!this.#enemies.has(id)) throw new Error(`restored enemy '${id}' is missing its program`);
@@ -647,83 +452,33 @@ export class StandardPlayerDamageEnvironment {
           poiseBreakBuffs: enemy.poiseBreakBuffs.runtimeState,
         });
     }
-    // 对象字面量中的 getter 会把自己的 this 绑定为字面量本身，因此用箭头闭包引用环境实例。
-    const vitalsRuntimeOf = (): FrameRuntime | null => this.#primaryEnemy.vitalsRuntime;
     this.runtimeOptions = {
       enemyInstances: this.#enemies,
-      readEnemyProgram: id => options.additionalEnemies?.get(id)?.program,
-      readEnemyLifecycleState: id => this.runtimeState.enemies.get(id)?.lifecycle,
       bindEnemyHealthChanged: (id, listener, lifecycle) => {
         const enemy = this.#enemies.get(id);
-        const saved = this.runtimeState.enemies.get(id);
-        if (!enemy || !saved) throw new Error(`enemy '${id}' has no environment state`);
+        if (!enemy) throw new Error(`enemy '${id}' has no environment state`);
         enemy.lifecycle = lifecycle;
         enemy.healthChanged = listener;
-        saved.lifecycle = lifecycle.runtimeState;
       },
       ...(options.probabilitySamples === undefined
         ? {}
         : { probabilitySamples: options.probabilitySamples }),
-      enemyBuffRuntime: this.#primaryEnemy.buffRuntime,
       submitCastRandomSeed: (castId, seed) => {
         const state = this.runtimeState.shared.random;
         if (state !== null) submitSimulationCastSeed(state, castId, seed);
         else if (seed !== undefined)
           throw new Error('cast seed requires stateful simulation random');
       },
-      registerCombatAbilityEvent: (ownerId, scope, name, phase, priority, handle) => {
-        const owners = scope === 'team' ? [...this.#operatorBuffRuntimes.keys()] : [ownerId];
-        const registrations = owners.map(id => {
-          const dispatcher = this.eventsFor(id);
-          const receive = (event: CombatAbilityEvent<typeof name>) =>
-            handle(event, this.#resolveAbilityEventRuntimeActionContext(event));
-          if (phase === 'callback') return dispatcher.registerCallback(name, receive);
-          if (phase === 'dataAction') return dispatcher.registerAction(name, priority, receive);
-          return dispatcher.registerListener(name, phase, receive);
-        });
-        return {
-          subscriptions: registrations.flatMap(registration => registration.subscriptions),
-          dispose: () => registrations.forEach(registration => registration.dispose()),
-        };
-      },
+      registerCombatAbilityEvent: this.#registerCombatEvent,
       bindBattleRuntime: context => {
         this.#bindBattleRuntime(context);
         const { enemies, shared: environmentState } = this.runtimeState;
         return {
-          additionalEnemies: [...this.#enemies.values()]
-            .filter(enemy => enemy.ownerId !== this.#primaryEnemyId)
-            .map(enemy => ({
-              ownerId: enemy.ownerId,
-              buffs: enemy.buffRuntime,
-              control: enemy.knockDown,
-              vitals: enemy.vitalsRuntime,
-            })),
           eventStates: this.#eventStates,
           environmentState,
           enemyStates: enemies,
           frameEndEvents: { advanceFrame: () => this.#flushBuffFrameEndEvents() },
-          bindNativeEventSubscription: (reference, receive) => {
-            const owner = [...this.#eventStates].find(([, state]) => state === reference.state);
-            if (owner === undefined) {
-              throw new Error('native event subscription belongs to another battle state');
-            }
-            const eventName = ABILITY_EVENTS.find(name => name === reference.event);
-            if (eventName === undefined) {
-              throw new Error(`unsupported restored ability event '${String(reference.event)}'`);
-            }
-            return this.eventsFor(owner[0]).bindSubscriptionFor(eventName, reference, event =>
-              receive({
-                event,
-                actionContext: this.#resolveAbilityEventRuntimeActionContext(event),
-              }),
-            );
-          },
-          enemyVitalsRuntime: this.#primaryEnemy.vitalsRuntime,
-          enemyControlRuntime: this.#primaryEnemy.knockDown,
         };
-      },
-      get enemyVitalsRuntime() {
-        return vitalsRuntimeOf();
       },
       createOperatorBuffRuntime: (operatorId, panel, restoredState) => {
         if (!this.#boundByAssembly) this.#bindOperator(operatorId, panel);
@@ -746,36 +501,12 @@ export class StandardPlayerDamageEnvironment {
           {
             ...this.#buffHooks(entityId),
             entityBlackboard,
-            onBuffReleased: buff =>
-              this.#recordBuffRemoval(entityId, buff, 'other', 'BuffReleased'),
+            onBuffReleased: buff => this.#buffReceipts.removed(buff, 'other', 'BuffReleased'),
             restoredState,
           },
         );
         if (restoredState === undefined) container.addEntityTags(bornTags);
-        const runtime = new BuffDefinitionOperationTarget(
-          container,
-          {
-            get: id => this.#resolveEnvironmentBuffDefinition(id),
-            compile: entry => this.#compileInlineBuffDefinition(entry),
-          },
-          target,
-          this.#buffAbilityEventRegistrar(entityId),
-          event => this.#emit(entityId, 'addedBuff', event),
-          event => this.#emit(event.sourceId, 'beforeOutputBuff', event),
-          event => this.#emit(event.sourceId, 'outputBuff', event),
-          event => this.#emit(entityId, 'beforeAddedBuff', event),
-          (event, handle, subscriptions) =>
-            subscriptions === undefined
-              ? this.eventsFor(entityId).registerCallback(event, handle)
-              : this.#bindSingleBuffSubscription(entityId, event, subscriptions, handle),
-          (handle, restoredRegistrationId) =>
-            this.#registerPostSkillRequest(entityId, handle, restoredRegistrationId),
-          definitionOperatorId => this.#requireProjectileRuntimeDependencies(definitionOperatorId),
-          undefined,
-          () => this.#resolveCombatSemanticEvents?.(),
-        );
-        runtime.configureBeforeImmunityEvents(this.#beforeBuffImmunityEvents);
-        return runtime;
+        return this.#createBuffRuntime(container, target);
       },
       createBirthRecovery: context => this.#createRecovery(context),
       createOperatorEffects: context => this.#bindEffects(context),
@@ -794,38 +525,16 @@ export class StandardPlayerDamageEnvironment {
         });
         for (const handle of handlers) handle(info);
       },
-      emitOperatorEnterFight: operatorId =>
-        this.#emit(operatorId, 'enterFight', {
-          sourceId: operatorId,
-          targetId: operatorId,
-        }),
-      emitBuffLifecycleAbilityEvent: (event, payload) =>
-        this.#emit(payload.sourceId, event, payload),
       clearPendingAbilityEvents: entityId => {
         this.runtimeState.shared.buffFrameEndEvents.delete(entityId);
       },
       createEquipmentEffects: context => this.#bindEffects(context),
-      registerEquipmentAbilityEventAction: (operatorId, event, priority, handle, subscriptions) => {
-        const receive = (context: CombatAbilityEvent<typeof event>) =>
-          handle(context, this.#resolveAbilityEventRuntimeActionContext(context));
-        return subscriptions === undefined
-          ? this.eventsFor(operatorId).registerAction(event, priority, receive)
-          : this.#bindSingleBuffSubscription(operatorId, event, subscriptions, receive);
-      },
-      registerPassiveAbilityEventAction: (operatorId, event, priority, handle, subscriptions) => {
-        const receive = (context: CombatAbilityEvent<typeof event>) =>
-          handle(context, this.#resolveAbilityEventRuntimeActionContext(context));
-        return subscriptions === undefined
-          ? this.eventsFor(operatorId).registerAction(event, priority, receive)
-          : this.#bindSingleBuffSubscription(operatorId, event, subscriptions, receive);
-      },
+      registerAbilityEventAction: this.#registerAbilityAction,
       registerComboSkillCondition: registration =>
         this.comboConditions.registerPendingCondition(registration),
       // 固定木桩投影：没有干员死亡或敌方沉默状态；不把 HP=0 当 markDie，也不猜查询 Tag。
       // 未来若引入这两类外部事实，调用方必须覆盖该资格端口。
       comboConditionEligibility: { isAlive: () => true, isSilenced: () => false },
-      resolveVitals: (target, operatorId) =>
-        target === 'enemy' ? this.enemyVitals : this.#requireOperatorVitals(operatorId),
       resolveOperatorVitals: operatorId => this.#requireOperatorVitals(operatorId),
     };
   }
@@ -924,48 +633,6 @@ export class StandardPlayerDamageEnvironment {
     return dispatcher;
   }
 
-  #damagePreparationPorts(
-    operatorId: string,
-    operatorBuffs: CombatBuffContainer<string>,
-    defenderBuffs: CombatBuffContainer<string> = this.#primaryEnemy.buffs,
-  ): Pick<
-    PlayerDamageOperationDependencies,
-    | 'damageAttributes'
-    | 'applyDamageModifiers'
-    | 'addInstantAttributeModifier'
-    | 'clearInstantAttributeModifiers'
-    | 'emitPreparationEvent'
-  > {
-    return {
-      damageAttributes: { attacker: operatorBuffs.attributes, defender: defenderBuffs.attributes },
-      applyDamageModifiers: (timing, side, damageContext) =>
-        (side === 'attacker' ? operatorBuffs : defenderBuffs).applyDamageModifiers(
-          timing,
-          side,
-          damageContext,
-        ),
-      addInstantAttributeModifier: (side, request) => {
-        const attributes = (side === 'attacker' ? operatorBuffs : defenderBuffs).attributes;
-        if (!attributes.has(request.attribute)) {
-          throw new Error(
-            `instant attribute '${request.attribute}' is not available on the ${side} side`,
-          );
-        }
-        attributes.addModifier(
-          createCombatAttributeModifier(
-            request.attribute,
-            request.values,
-            ATTRIBUTE_MODIFIER_SOURCES.instant,
-            request.timing,
-          ),
-        );
-      },
-      clearInstantAttributeModifiers: side =>
-        (side === 'attacker' ? operatorBuffs : defenderBuffs).attributes.clearInstantModifiers(),
-      emitPreparationEvent: (event, payload) => this.#emit(operatorId, event, payload),
-    };
-  }
-
   #bindOperator(
     operatorId: string,
     panel: ResolvedOperatorPanel | undefined,
@@ -987,22 +654,27 @@ export class StandardPlayerDamageEnvironment {
     this.#bindBattleRuntime(context);
     if (!this.#boundByAssembly)
       this.#bindOperator(operatorId, context.panel, context.buffDefinitions);
-    const damage = new PlayerDamageOperationExecutor(
-      this.#damageDependencies(operatorId, { context }),
-    );
-    // 配装事件没有技能宿主，未提供独立的附着和击倒规则。
+    // 宿主属性在注册时就应可用，即使第一个动作只施加 Buff 而不造成伤害。
+    this.#operatorBuffRuntime(operatorId, context.panel);
     return {
-      damage,
+      damage: new DeferredCombatAction(
+        () => new PlayerDamageOperationExecutor(this.#damageDependencies(operatorId, { context })),
+      ),
       infliction:
-        'program' in context ? this.#createInflictionExecutor(context) : unavailableAction,
-      knockDown: 'program' in context ? this.#createKnockDownExecutor(context) : unavailableAction,
-      recovery: this.#createRecovery(context),
+        'program' in context
+          ? new DeferredCombatAction(() => this.#createInflictionExecutor(context))
+          : unavailableAction,
+      knockDown:
+        'program' in context
+          ? new DeferredCombatAction(() => this.#createKnockDownExecutor(context))
+          : unavailableAction,
+      recovery: new DeferredCombatAction(() => this.#createRecovery(context)),
     };
   }
 
   #createKnockDownExecutor(context: OperatorEffectContext): CombatEffectHandlers['knockDown'] {
-    const control = this.#primaryEnemy.knockDown;
-    if (control === null) return unavailableAction;
+    const control = this.options.knockDown;
+    if (!control) return unavailableAction;
 
     const record = (event: string, payload: KnockDownEventPayload) =>
       context.receipt.record({
@@ -1027,7 +699,7 @@ export class StandardPlayerDamageEnvironment {
         const target = context.resolveInflictionTarget?.(selected) ?? selected;
         if (target.kind !== 'enemy')
           throw new Error('knock-down receiver requires a supported control binding');
-        const receiver = this.#enemies.get(runtimeTargetEntityId(target)!);
+        const receiver = this.#enemies.get(runtimeTargetEntityId(target));
         if (receiver?.knockDown == null)
           throw new Error('knock-down target has no control runtime');
         return {
@@ -1096,6 +768,7 @@ export class StandardPlayerDamageEnvironment {
     if (this.options.elementalInflictionDocument === undefined) return unavailableAction;
     return new ElementalInflictionOperationExecutor({
       resolveDefaultTarget: context.resolveDefaultDamageTarget,
+      hasEnemy: id => this.#enemies.has(id),
       queryTargets: context.queryTargets,
       resolveInflictionTarget: context.resolveInflictionTarget,
       sourceOperatorId: context.program.operatorId,
@@ -1104,17 +777,9 @@ export class StandardPlayerDamageEnvironment {
       skillId: context.program.skillId,
       clock: context.clock,
       receipt: context.receipt,
-      getExistingAttachment: (
-        sourceId = context.program.operatorId,
-        targetId = this.#primaryEnemyId,
-      ) => this.#inflictionAdapter(sourceId, targetId).getExistingAttachment(),
-      applyOperation: (
-        operation: ElementalInflictionOperation,
-        skillCastInfo,
-        producedBy,
-        sourceId = context.program.operatorId,
-        targetId = this.#primaryEnemyId,
-      ) => {
+      getExistingAttachment: (sourceId, targetId) =>
+        this.#inflictionAdapter(sourceId, targetId).getExistingAttachment(),
+      applyOperation: (operation, skillCastInfo, producedBy, sourceId, targetId) => {
         if (operation.kind === 'triggerBurst') {
           // 元素目录只提供系统身份；已生成的完整定义必须独占执行，不能再叠加旧聚合回调。
           const buffId = this.#ensureElementalDefinitions().getBurst(operation.element).id;
@@ -1158,7 +823,7 @@ export class StandardPlayerDamageEnvironment {
         'standard player damage environment cannot be shared across battle resources',
       );
     }
-    if (this.#enemyIdentity !== null && this.#enemyIdentity !== context.enemy) {
+    if (this.#primaryEnemy.program !== context.enemy) {
       throw new Error('standard player damage environment cannot be shared across enemies');
     }
     if (this.#boundByAssembly) return;
@@ -1176,9 +841,6 @@ export class StandardPlayerDamageEnvironment {
       this.options.isOperatorControlled;
     this.#receipt = context.receipt;
     this.#resources = context.resources;
-    this.#enemyIdentity = context.enemy;
-    if (!this.#primaryEnemy.attributes.has('Level'))
-      this.#primaryEnemy.attributes.define('Level', context.enemy.source.level, {});
     if (context.resolveProjectileRuntimeDependencies !== undefined) {
       this.#resolveProjectileRuntimeDependencies = context.resolveProjectileRuntimeDependencies;
     }
@@ -1187,14 +849,8 @@ export class StandardPlayerDamageEnvironment {
         this.#bindOperator(operator.operatorId, operator.panel, operator.buffDefinitions);
       this.#boundByAssembly = true;
     }
-    if (!this.#primaryEnemy.attributes.has('FireResistance')) {
-      initializeEnemyCombatAttributes(
-        this.#primaryEnemy.attributes,
-        context.enemy.defenderAttributes,
-      );
-    }
     for (const enemy of this.#enemies.values()) {
-      if (enemy.ownerId === this.#primaryEnemyId || enemy.vitalsRuntime !== null) continue;
+      if (enemy.vitalsRuntime !== null) continue;
       enemy.vitalsRuntime = new CombatVitalsRuntime({
         ownerId: enemy.ownerId,
         clock: context.clock,
@@ -1204,16 +860,6 @@ export class StandardPlayerDamageEnvironment {
         beforePoiseRecovered: () => enemy.poiseBreakBuffs.recover(),
       });
     }
-    if (this.#primaryEnemy.vitalsRuntime !== null) return;
-    // 生命账本在场景装配层创建；这里只按本场时钟与回执把它的逐帧推进器接入运行时。
-    this.#primaryEnemy.vitalsRuntime = new CombatVitalsRuntime({
-      ownerId: this.#primaryEnemyId,
-      clock: context.clock,
-      vitals: this.#primaryEnemy.vitals,
-      receipt: context.receipt,
-      emitOwnerEvent: event => this.#emit(this.#primaryEnemyId, event, {}),
-      beforePoiseRecovered: () => this.#primaryEnemy.poiseBreakBuffs.recover(),
-    });
   }
 
   #ensureOperatorVitals(operatorId: string, panel: ResolvedOperatorPanel): CombatVitals {
@@ -1342,57 +988,93 @@ export class StandardPlayerDamageEnvironment {
         },
         restoredState: configuredState,
       });
-      runtime = new BuffDefinitionOperationTarget(
-        container,
-        {
-          get: id => this.#resolveEnvironmentBuffDefinition(id),
-          compile: entry => this.#compileInlineBuffDefinition(entry),
-        },
-        undefined,
-        this.#buffAbilityEventRegistrar(operatorId),
-        (event, buff) => {
-          this.#recordOwnedBuffApplied(operatorId, event, buff);
-          this.#emit(operatorId, 'addedBuff', event);
-        },
-        event => this.#emit(event.sourceId, 'beforeOutputBuff', event),
-        event => this.#emit(event.sourceId, 'outputBuff', event),
-        event => this.#emit(operatorId, 'beforeAddedBuff', event),
-        (event, handle, subscriptions) =>
-          subscriptions === undefined
-            ? this.eventsFor(operatorId).registerCallback(event, handle)
-            : this.#bindSingleBuffSubscription(operatorId, event, subscriptions, handle),
-        (handle, restoredRegistrationId) =>
-          this.#registerPostSkillRequest(operatorId, handle, restoredRegistrationId),
-        definitionOperatorId => this.#requireProjectileRuntimeDependencies(definitionOperatorId),
-        undefined,
-        () => this.#resolveCombatSemanticEvents?.(),
-      );
-      runtime.configureBeforeImmunityEvents(this.#beforeBuffImmunityEvents);
+      runtime = this.#createBuffRuntime(container);
       this.#operatorBuffRuntimes.set(operatorId, runtime);
     }
     return runtime;
   }
 
-  #buffAbilityEventRegistrar(entityId: string): RegisterBuffAbilityEventAction {
-    return (event, priority: number, handle, subscriptions) => {
-      const receive = (context: CombatAbilityEvent<typeof event>) => {
-        handle(context, this.#resolveAbilityEventRuntimeActionContext(context));
-      };
-      return subscriptions === undefined
-        ? this.eventsFor(entityId).registerAction(event, priority, receive)
-        : this.#bindSingleBuffSubscription(entityId, event, subscriptions, receive);
-    };
+  /** 能力实体携带自己的目标上下文。只有干员和敌人需要把施加事实投到状态栏。 */
+  #createBuffRuntime(container: CombatBuffContainer<string>, currentTarget?: RuntimeTargetRef) {
+    const { ownerId } = container;
+    return new BuffDefinitionOperationTarget(
+      container,
+      {
+        get: id => this.#resolveEnvironmentBuffDefinition(id),
+      },
+      {
+        currentTarget,
+        beforeImmunityEvents: this.#beforeBuffImmunityEvents,
+        onBuffApplied: (event, buff) => {
+          if (currentTarget === undefined) this.#buffReceipts.applied(event, buff);
+          this.#emit(ownerId, 'addedBuff', event);
+        },
+        onBeforeBuffApplied: event => this.#emit(event.sourceId, 'beforeOutputBuff', event),
+        onOutputBuff: event => this.#emit(event.sourceId, 'outputBuff', event),
+        onBeforeBuffAdded: event => this.#emit(ownerId, 'beforeAddedBuff', event),
+        registerAbilityEventAction: (...args) => this.#registerAbilityAction(ownerId, ...args),
+        registerAbilityEventCallback: (event, handle, subscriptions) =>
+          this.#subscribe(
+            { ownerId, scope: 'operator', event, phase: 'callback', priority: 0, subscriptions },
+            handle,
+          ),
+        registerPostSkillCastRequest: (handle, id) =>
+          this.#registerPostSkillRequest(ownerId, handle, id),
+        resolveProjectileRuntimeDependencies: id => this.#requireProjectileRuntimeDependencies(id),
+        resolveCombatSemanticEvents: () => this.#resolveCombatSemanticEvents?.(),
+      },
+    );
   }
 
-  #bindSingleBuffSubscription<Event extends AbilityResponseEventName>(
-    entityId: string,
-    event: Event,
-    subscriptions: readonly AbilityEventSubscriptionReference[],
-    handle: (event: CombatAbilityEvent<Event>) => void,
-  ) {
-    if (subscriptions.length !== 1)
-      throw new Error(`Buff event binding for '${entityId}' requires exactly one subscription`);
-    return this.eventsFor(entityId).bindSubscriptionFor(event, subscriptions[0]!, handle);
+  readonly #registerAbilityAction: RegisterAbilityEventAction = (
+    ownerId,
+    event,
+    priority,
+    handle,
+    subscriptions,
+  ) =>
+    this.#registerCombatEvent(
+      { ownerId, scope: 'operator', event, phase: 'action', priority, subscriptions },
+      handle,
+    );
+
+  readonly #registerCombatEvent: RegisterCombatAbilityEvent = (request, handle) =>
+    this.#subscribe(request, context =>
+      handle(context, this.#resolveAbilityEventRuntimeActionContext(context)),
+    );
+
+  #subscribe<Name extends AbilityEvent>(
+    request: CombatEventSubscription<Name>,
+    receive: (event: CombatAbilityEvent<Name>) => void,
+  ): TrackedAbilityEventRegistration {
+    const { ownerId, scope, subscriptions } = request;
+    const count = scope === 'team' ? this.#operatorBuffRuntimes.size : 1;
+    if (subscriptions && subscriptions.length !== count)
+      throw new Error(
+        `saved '${request.event}' subscription count does not match '${scope}' scope`,
+      );
+
+    // 只在本次订阅的发布者中匹配已有引用。全队订阅按目录身份恢复，允许队伍顺序变化。
+    const attach = (id: string) => {
+      const saved = subscriptions?.find(reference => reference.state === this.#eventStates.get(id));
+      if (subscriptions && !saved)
+        throw new Error(`saved '${request.event}' subscription does not belong to '${id}'`);
+      return this.eventsFor(id).subscribe(request, receive, saved);
+    };
+    if (scope === 'operator') return attach(ownerId);
+
+    const bindings: TrackedAbilityEventRegistration[] = [];
+    const dispose = () => bindings.forEach(binding => binding.dispose());
+    try {
+      for (const id of this.#operatorBuffRuntimes.keys()) bindings.push(attach(id));
+      return {
+        subscriptions: subscriptions ?? bindings.flatMap(binding => binding.subscriptions),
+        dispose,
+      };
+    } catch (error) {
+      dispose();
+      throw error;
+    }
   }
 
   #requireProjectileRuntimeDependencies(
@@ -1416,20 +1098,7 @@ export class StandardPlayerDamageEnvironment {
     };
   }
 
-  #compileInlineBuffDefinition(entry: CombatBuffDefinitionEntry): CombatBuffDefinition<string> {
-    const definitions = new CompiledCombatBuffDefinitions(`inline:${entry.id}`, [entry], {
-      emitElementalInflictionStarted: (payload, buff) =>
-        this.#emit(buff.owner.ownerId, 'elementalInflictionStarted', payload),
-      onSpellBurstTriggered: payload => this.#onSpellBurstTriggered(payload),
-      onAttackScaledDamageTriggered: payload => this.#onBuffDamageTriggered(payload),
-      readAttribute: (request, buff) => this.#readSourceAttributeValue(buff.sourceId, request),
-    });
-    return definitions.get(entry.id)!;
-  }
-  #inflictionAdapter(
-    operatorId: string,
-    targetId = this.#primaryEnemyId,
-  ): ElementalInflictionBuffAdapter<string> {
+  #inflictionAdapter(operatorId: string, targetId: string): ElementalInflictionBuffAdapter<string> {
     const key = JSON.stringify([operatorId, targetId]);
     const enemy = this.#enemies.get(targetId);
     if (!enemy) throw new Error(`unknown infliction target '${targetId}'`);
@@ -1482,7 +1151,7 @@ export class StandardPlayerDamageEnvironment {
         this.#ensureElementalDefinitions(),
         undefined,
         (event, buff) => {
-          this.#recordOwnedBuffApplied(targetId, event, buff);
+          this.#buffReceipts.applied(event, buff);
           this.#emit(targetId, 'addedBuff', event);
         },
         resolveCompoundStatusBlackboard,
@@ -1523,74 +1192,36 @@ export class StandardPlayerDamageEnvironment {
       : this.#ensureElementalDefinitions().get(id);
   }
 
-  #readSourceAttributeValue(
-    sourceId: string,
-    request: {
-      readonly attribute:
-        | { readonly kind: 'specific'; readonly key: string }
-        | { readonly kind: 'main' | 'secondary' | 'all' };
-      readonly stage: 'armedNonConverted' | 'finalNonConverted';
-    },
-  ): number {
+  #readSourceAttributeValue(sourceId: string, request: SourceAttributeRequest): number {
     sourceId = this.#resolveAbilitySystemSourceId(sourceId);
+    const { attribute, stage } = request;
     const enemy = this.#enemies.get(sourceId);
-    if (enemy !== undefined) {
-      if (request.attribute.kind !== 'specific') {
-        throw new Error(
-          `combat attribute source enemy has no '${request.attribute.kind}' attribute`,
-        );
-      }
-      const key =
-        request.attribute.key === 'maxHealth'
-          ? 'MaxHp'
-          : request.attribute.key === 'level'
-            ? 'Level'
-            : request.attribute.key;
-      if (!enemy.attributes.has(key)) {
-        throw new Error(
-          `combat attribute source 'enemy' has no attribute '${request.attribute.key}'`,
-        );
-      }
-      return request.stage === 'armedNonConverted'
-        ? enemy.attributes.getArmed(key, ATTRIBUTE_MODIFIER_SOURCES.nonConverted)
-        : enemy.attributes.get(key, ATTRIBUTE_MODIFIER_SOURCES.nonConverted);
+    const specific = attribute.kind === 'specific' ? attribute.key : undefined;
+    const key = specific === 'maxHealth' ? 'MaxHp' : specific === 'level' ? 'Level' : specific;
+    if (enemy) {
+      if (key === undefined)
+        throw new Error(`combat attribute source enemy has no '${attribute.kind}' attribute`);
+      if (!enemy.attributes.has(key))
+        throw new Error(`combat attribute source 'enemy' has no attribute '${specific}'`);
+      return readNonConvertedAttribute(enemy.attributes, key, stage);
     }
-    if (request.attribute.kind === 'specific' && request.attribute.key === 'maxUltimateEnergy') {
-      if (this.#resources === null) {
-        throw new Error('combat resource ledger is not bound');
-      }
+    if (key === 'maxUltimateEnergy') {
+      if (!this.#resources) throw new Error('combat resource ledger is not bound');
       return this.#resources.getMaxUltimateEnergy(sourceId);
     }
     const panel = this.#operatorPanels.get(sourceId);
-    if (panel === undefined) {
+    if (panel === undefined)
       throw new Error(`combat attribute source operator '${sourceId}' has no resolved panel`);
-    }
     const attributes = this.#operatorBuffRuntime(sourceId, panel).container.attributes;
-    const keys =
-      request.attribute.kind === 'specific'
-        ? [
-            request.attribute.key === 'maxHealth'
-              ? 'MaxHp'
-              : request.attribute.key === 'level'
-                ? 'Level'
-                : request.attribute.key,
-          ]
-        : request.attribute.kind === 'main'
-          ? [panel.mainAttribute]
-          : request.attribute.kind === 'secondary'
-            ? [panel.secondaryAttribute]
-            : (['strength', 'agility', 'intellect', 'will'] as const);
-    return keys.reduce((total, key) => {
-      if (!attributes.has(key)) {
-        throw new Error(`combat attribute source '${sourceId}' has no attribute '${key}'`);
-      }
-      return (
-        total +
-        (request.stage === 'armedNonConverted'
-          ? attributes.getArmed(key, ATTRIBUTE_MODIFIER_SOURCES.nonConverted)
-          : attributes.get(key, ATTRIBUTE_MODIFIER_SOURCES.nonConverted))
-      );
-    }, 0);
+    const read = (name: string) => {
+      if (!attributes.has(name))
+        throw new Error(`combat attribute source '${sourceId}' has no attribute '${name}'`);
+      return readNonConvertedAttribute(attributes, name, stage);
+    };
+    if (key !== undefined) return read(key);
+    if (attribute.kind === 'main') return read(panel.mainAttribute);
+    if (attribute.kind === 'secondary') return read(panel.secondaryAttribute);
+    return read('strength') + read('agility') + read('intellect') + read('will');
   }
 
   /** 原生事件动作按来源、目标顺序发布，不读取倍率、不抽随机数、不造成伤害。 */
@@ -1650,19 +1281,35 @@ export class StandardPlayerDamageEnvironment {
   /** 技能、配装事件和独立伤害共用结算接线。只有技能宿主能提供程序类型与专属属性。 */
   #damageDependencies(
     operatorId: string,
-    source: { context: CombatEffectContext } | { skillCastInfo?: CombatSkillCastInfo } = {},
+    source:
+      | { context: CombatEffectContext }
+      | { skillCastInfo?: CombatSkillCastInfo; targetId?: string; canCritical?: boolean } = {},
   ): PlayerDamageOperationDependencies {
     const context = 'context' in source ? source.context : undefined;
-    const skillCastInfo = 'skillCastInfo' in source ? source.skillCastInfo : undefined;
+    const {
+      skillCastInfo,
+      targetId = this.#primaryEnemyId,
+      canCritical,
+    } = 'context' in source ? {} : source;
     const panel = context ? context.panel : this.#operatorPanels.get(operatorId);
     if (!context && !panel)
       throw new Error(`damage source operator '${operatorId}' has no resolved panel`);
+    const extra = this.options.resolveNonRandomRuntimeSnapshot;
     const program = context && 'program' in context ? context.program : undefined;
-    const operatorBuffs = this.#operatorBuffRuntime(operatorId, panel).container;
+    const attacker = {
+      operatorId,
+      panel,
+      program,
+      canCritical,
+      buffs: this.#operatorBuffRuntime(operatorId, panel).container,
+    };
     return {
+      ...this.#damageTargetPorts(attacker, targetId),
       resolveAttackerDependencies: id => this.#damageDependencies(id),
-      resolveTargetDependencies: (targetId, current, step) =>
-        this.#bindDamageTarget(targetId, current, step),
+      resolveTargetDependencies: (id, current, step) => ({
+        ...current,
+        ...this.#damageTargetPorts(attacker, id, step),
+      }),
       lifeDrain: this.#lifeDrainPorts,
       queryTargets: context?.queryTargets,
       sourceOperatorId: operatorId,
@@ -1680,135 +1327,119 @@ export class StandardPlayerDamageEnvironment {
       skillId: program?.skillId,
       executingSkillId: program?.executionSkillId ?? program?.skillId,
       skillType: program?.skillType,
-      targetId: this.#primaryEnemyId,
-      targetVitals: this.enemyVitals,
+      canCritical,
       isTargetAlive: id => this.#enemies.get(id)?.lifecycle?.alive ?? true,
       canTargetDie: id => this.#enemies.get(id)?.lifecycle?.automaticDeath ?? true,
       clock: context?.clock ?? this.#requireClock(),
       receipt: context?.receipt ?? this.#requireReceipt(),
       attackDetail: panel?.attackDetail === undefined ? undefined : panelAttackDetail(panel),
-      captureAttributeSnapshots: (step, defender) =>
-        resolveStaticPlayerDamageSnapshots(
-          context ?? { operatorId, panel, enemy: this.#requireEnemyIdentity() },
-          step,
-          operatorBuffs.attributes,
-          this.#primaryEnemy.attributes,
-          {
-            attacker: operatorBuffs.captureAttributeModifierDetails('attacker'),
-            defender:
-              defender === undefined
-                ? this.#primaryEnemy.buffs.captureAttributeModifierDetails('defender')
-                : [],
-          },
-          defender,
-        ),
       criticalSamples: this.options.criticalSamples,
       randomMode: this.options.randomMode,
       resolveHitMarks: this.#resolveHitMarks,
       emitWeaknessBreak: this.#emitWeaknessBreak,
-      resolveNonRandomRuntimeSnapshot: context
-        ? step => this.options.resolveNonRandomRuntimeSnapshot(context, step)
-        : step => ({
-            runtimeExtensionMultiplier: 1,
-            appliesIgniteDamageMultiplier: step.parameters.tags.includes('fireAbnormal'),
-            appliesPhysicalInflictionDamageMultiplier: isPhysicalInflictionDamage(
-              step.parameters.tags,
-            ),
-          }),
-      ...this.#damagePreparationPorts(operatorId, operatorBuffs),
-      ...this.#damagePoisePorts(operatorId, panel, operatorBuffs),
+      resolveNonRandomRuntimeSnapshot: context && extra ? step => extra(context, step) : undefined,
+      isSourceControlled: () =>
+        this.#clock !== null &&
+        (this.#isOperatorControlled?.(operatorId, this.#clock.frame) ?? false),
       emitHealthSourceEvent: (event, payload) => this.#emit(operatorId, event, payload),
-      emitHealthTargetEvent: (event, payload) => this.#emit(this.#primaryEnemyId, event, payload),
-      absorbHealthDamage: (damageType, value) =>
-        this.#primaryEnemy.buffs.absorbDamage(damageType, value),
       emitPoiseSourceEvent: (event, modifier) => this.#emit(operatorId, event, modifier),
-      emitPoiseTargetEvent: (event, modifier) => this.#emit(this.#primaryEnemyId, event, modifier),
-      beforePoiseZero: modifier => this.#beginPoiseBreak(modifier.sourceId),
-      consumeFinisherEligibility: () => this.#primaryEnemy.poiseBreakBuffs.consumeFinisher(),
     };
   }
 
-  #bindDamageTarget(
+  /** 抗性、伤害、护盾和失衡必须来自同一个实际接收者。 */
+  #damageTargetPorts(
+    attacker: {
+      operatorId: string;
+      panel?: ResolvedOperatorPanel;
+      program?: OperatorEffectContext['program'];
+      buffs: CombatBuffContainer<string>;
+      canCritical?: boolean;
+    },
     targetId: string,
-    current: PlayerDamageOperationDependencies,
-    step: ResolvedCombatStepForKind<'dealDamage' | 'dealStagger'>,
-  ): PlayerDamageOperationDependencies {
-    // 切换接收者时不能沿用主敌人的失衡与处决端口；未绑定的路径明确拒绝。
+    step?: ResolvedCombatStepForKind<'dealDamage' | 'dealStagger'>,
+  ) {
     const receiver = this.#enemies.get(targetId);
     if (
       receiver === undefined &&
+      step !== undefined &&
       (step.kind === 'dealStagger' ||
         step.parameters.stagger !== undefined ||
         step.parameters.calculation === 'breakingAttack')
     )
       throw new Error(`unsupported damage route for '${targetId}'`);
-    const enemyDefender =
-      this.options.additionalEnemies?.get(targetId)?.program.defenderAttributes ??
-      (targetId === this.#primaryEnemyId ? this.#enemyIdentity?.defenderAttributes : undefined);
-    const sourceBuffs = this.#entityBuffContainer(current.sourceOperatorId);
-    const targetBuffs = this.#entityBuffContainer(targetId);
-    const attributes = targetBuffs.attributes;
+    const { operatorId, panel, program, buffs: operatorBuffs } = attacker;
+    const defenderBuffs = receiver?.buffs ?? this.#entityBuffContainer(targetId);
+    const context = {
+      panel,
+      enemy: receiver?.program,
+      ...(program ? { program } : { operatorId }),
+    };
     return {
-      ...current,
       targetId,
-      targetVitals: this.#entityVitals(targetId),
-      consumeFinisherEligibility:
-        receiver === undefined ? undefined : () => receiver.poiseBreakBuffs.consumeFinisher(),
-      beforePoiseZero:
-        receiver === undefined
-          ? undefined
-          : payload => this.#beginPoiseBreak(payload.sourceId, receiver),
-      emitPoiseTargetEvent: (event, payload) => this.#emit(targetId, event, payload),
-      resolvePoiseMultipliers: step => ({
-        ...current.resolvePoiseMultipliers(step),
-        attributes: { output: sourceBuffs.attributes, taken: attributes },
-      }),
-      applyPoiseModifiers: (timing, side, context) =>
-        (side === 'attacker' ? sourceBuffs : targetBuffs).applyPoiseModifiers(
+      targetVitals: receiver?.vitals ?? this.#requireOperatorVitals(targetId),
+      captureAttributeSnapshots: damageStep => {
+        const snapshots = resolveStaticPlayerDamageSnapshots(
+          context,
+          damageStep,
+          operatorBuffs.attributes,
+          defenderBuffs.attributes,
+          {
+            attacker: operatorBuffs.captureAttributeModifierDetails('attacker'),
+            defender: defenderBuffs.captureAttributeModifierDetails('defender'),
+          },
+        );
+        // 禁暴击的 Buff 对应即时暴击率覆盖，禁止推进随机流。
+        return attacker.canCritical === false
+          ? { ...snapshots, attacker: { ...snapshots.attacker, criticalRate: 0 } }
+          : snapshots;
+      },
+      damageAttributes: { attacker: operatorBuffs.attributes, defender: defenderBuffs.attributes },
+      applyDamageModifiers: (timing, side, damageContext) =>
+        (side === 'attacker' ? operatorBuffs : defenderBuffs).applyDamageModifiers(
           timing,
           side,
-          context,
+          damageContext,
         ),
-      ...this.#damagePreparationPorts(current.sourceOperatorId, sourceBuffs, targetBuffs),
-      captureAttributeSnapshots: damageStep =>
-        current.captureAttributeSnapshots(
-          damageStep,
-          captureDamageDefender(
-            damageStep,
-            enemyDefender,
-            attributes,
-            targetBuffs.captureAttributeModifierDetails('defender'),
+      addInstantAttributeModifier: (side, request) => {
+        const attributes = (side === 'attacker' ? operatorBuffs : defenderBuffs).attributes;
+        if (!attributes.has(request.attribute)) {
+          throw new Error(
+            `instant attribute '${request.attribute}' is not available on the ${side} side`,
+          );
+        }
+        attributes.addModifier(
+          createCombatAttributeModifier(
+            request.attribute,
+            request.values,
+            ATTRIBUTE_MODIFIER_SOURCES.instant,
+            request.timing,
           ),
-        ),
+        );
+      },
+      clearInstantAttributeModifiers: side =>
+        (side === 'attacker' ? operatorBuffs : defenderBuffs).attributes.clearInstantModifiers(),
+      emitPreparationEvent: (event, payload) => this.#emit(operatorId, event, payload),
       emitHealthTargetEvent: (event, payload) => this.#emit(targetId, event, payload),
-      absorbHealthDamage: (type, value) => targetBuffs.absorbDamage(type, value),
-    };
-  }
-
-  #damagePoisePorts(
-    sourceId: string,
-    panel: ResolvedOperatorPanel | undefined,
-    sourceBuffs: CombatBuffContainer<string>,
-  ): Pick<
-    PlayerDamageOperationDependencies,
-    'resolvePoiseMultipliers' | 'applyPoiseModifiers' | 'isSourceControlled'
-  > {
-    return {
+      absorbHealthDamage: (type, value) => defenderBuffs.absorbDamage(type, value),
+      consumeFinisherEligibility: receiver && (() => receiver.poiseBreakBuffs.consumeFinisher()),
+      beforePoiseZero: receiver && (payload => this.#beginPoiseBreak(payload.sourceId, receiver)),
+      emitPoiseTargetEvent: (event, payload) => this.#emit(targetId, event, payload),
       // PoiseDamageOutputScalar 基值为 1，构筑面板保存 BaseAddition 增量。
       resolvePoiseMultipliers: () => ({
         output: 1 + (panel?.staggerDamagePercent ?? 0),
         taken: 1,
-        attributes: { output: sourceBuffs.attributes, taken: this.#primaryEnemy.attributes },
+        attributes: { output: operatorBuffs.attributes, taken: defenderBuffs.attributes },
       }),
       applyPoiseModifiers: (timing, side, context) =>
-        this.#buffContainer(side, sourceBuffs).applyPoiseModifiers(timing, side, context),
-      isSourceControlled: () =>
-        this.#clock !== null &&
-        (this.#isOperatorControlled?.(sourceId, this.#clock.frame) ?? false),
-    };
+        (side === 'attacker' ? operatorBuffs : defenderBuffs).applyPoiseModifiers(
+          timing,
+          side,
+          context,
+        ),
+    } satisfies Partial<PlayerDamageOperationDependencies>;
   }
 
-  #beginPoiseBreak(sourceId: string, enemy: EnemyCombatRuntime = this.#primaryEnemy): void {
+  #beginPoiseBreak(sourceId: string, enemy: EnemyCombatRuntime): void {
     const definitions = this.#poiseBreakDefinitions.get(sourceId);
     enemy.poiseBreakBuffs.begin(sourceId, definitions?.[POISE_BREAK_BUFF_ID]);
     enemy.poiseBreakBuffs.begin(
@@ -1839,9 +1470,6 @@ export class StandardPlayerDamageEnvironment {
       NonNullable<CombatBuffDefinitionCompilerPorts<string>['onAttackScaledDamageTriggered']>
     >[0],
   ): void {
-    const dependencies = this.#damageDependencies(payload.sourceId, {
-      skillCastInfo: payload.skillCastInfo,
-    });
     const buffIdentity = {
       buffId: payload.buffId,
       buffInstanceId: payload.buffInstanceId,
@@ -1852,10 +1480,12 @@ export class StandardPlayerDamageEnvironment {
     let applied: CombatReceiptEntry['data'];
     // 仅补充本次 Buff 身份；结算数值与事件仍由公共执行器产生。
     const damage = new PlayerDamageOperationExecutor({
-      ...dependencies,
+      ...this.#damageDependencies(payload.sourceId, {
+        skillCastInfo: payload.skillCastInfo,
+        canCritical: payload.canCritical,
+      }),
       resolveDefaultDamageTarget: () => runtimeTargetFromEntityId(payload.buffOwnerId),
       sourceActionId: payload.sourceActionId,
-      canCritical: payload.canCritical,
       resolveHitMarks: (_producer, ownerId, targetId, supportsWeakness) =>
         this.#resolveHitMarks(
           { kind: 'buff', ownerId: payload.buffOwnerId, instanceId: payload.buffInstanceId },
@@ -1878,16 +1508,6 @@ export class StandardPlayerDamageEnvironment {
             });
           } else receipt.record(entry);
         },
-      },
-      captureAttributeSnapshots: (step, defender) => {
-        const snapshots = dependencies.captureAttributeSnapshots(step, defender);
-        // 目录中的 canCritical=false 来自原生 unit 即时暴击率覆盖；不推进随机流。
-        return payload.canCritical
-          ? snapshots
-          : {
-              ...snapshots,
-              attacker: { ...snapshots.attacker, criticalRate: 0 },
-            };
       },
     });
     damage.execute({
@@ -1925,13 +1545,6 @@ export class StandardPlayerDamageEnvironment {
       this.#skillSettings = createSkillSettingSource(document);
     }
     return this.#skillSettings;
-  }
-
-  #requireEnemyIdentity(): NonNullable<OperatorEffectContext['enemy']> {
-    if (this.#enemyIdentity === null) {
-      throw new Error('standard player damage environment has not been bound to an enemy');
-    }
-    return this.#enemyIdentity;
   }
 
   #requireClock(): CombatClock {
@@ -1973,7 +1586,7 @@ export class StandardPlayerDamageEnvironment {
         kind: 'dealStagger',
         parameters: { value: stagger },
       };
-      const ports = this.#bindDamageTarget(targetId, this.#damageDependencies(sourceId), step);
+      const ports = this.#damageDependencies(sourceId, { targetId });
       new PlayerDamageOperationExecutor(ports).execute(step);
     }
     this.#emit(sourceId, 'afterOutputWeaknessTriggered', { sourceId, targetId });
@@ -1987,10 +1600,18 @@ export class StandardPlayerDamageEnvironment {
     return receipt;
   }
 
+  readonly #buffReceipts = createBuffReceipts(entry => {
+    const { frame, time } = this.#requireClock();
+    this.#requireReceipt().record({ frame, time, ...entry }, 'take');
+  });
+
   #buffHooks(ownerId: string): CombatBuffContainerOptions<string> {
     return {
-      onBuffFinished: (buff, reason, skillCastInfo) =>
-        this.#recordOwnedBuffFinished(ownerId, buff, reason, skillCastInfo),
+      ...this.#buffReceipts.hooks,
+      onBuffFinished: (buff, reason, skillCastInfo) => {
+        this.#buffReceipts.removed(buff, reason);
+        this.#emitBuffFinished(ownerId, buff, reason, skillCastInfo);
+      },
       onBuffEnhanceChanged: (buff, layerCount, reason, skillCastInfo) =>
         this.#emitBuffEnhanceChanged(ownerId, buff, layerCount, reason, skillCastInfo),
       onShieldsAdded: (gainedValue, currentValue) =>
@@ -2009,286 +1630,8 @@ export class StandardPlayerDamageEnvironment {
           modifiedKeys,
           skillCastInfo,
         ),
-      onBuffCreated: (buff, producedBy) => this.#recordBuffCreated(buff, producedBy),
-      onBuffStackChanged: (buff, previousLayers, sourceId, skillCastInfo, producedBy) =>
-        this.#recordBuffStackChanged(buff, previousLayers, sourceId, skillCastInfo, producedBy),
-      onBuffAttributeModifiersRefreshed: (buff, previous) =>
-        this.#recordBuffModifierChanged(buff, previous),
-      onBuffEnabledChanged: buff => this.#recordBuffEnabledChanged(buff),
       tagPredefine: this.options.tagPredefine,
     };
-  }
-
-  /** 分配完成后、Start/Enable 前记录身份；刷新和恢复不重新产生出生事实。 */
-  #recordBuffCreated(buff: CombatBuff<string>, producedBy?: CombatObjectRef): void {
-    if (this.#clock === null || this.#receipt === null) {
-      throw new Error('Buff created before the environment was bound to a battle');
-    }
-    this.#receipt.record({
-      frame: this.#clock.frame,
-      time: this.#clock.time,
-      event: 'BuffCreated',
-      subject: { kind: 'buff', ...buff.reference },
-      producedBy,
-      ...(buff.sourceId === 'battle'
-        ? {}
-        : { runtimeSource: runtimeTargetFromEntityId(buff.sourceId) }),
-      sourceId: buff.sourceId,
-      targetId: buff.owner.ownerId,
-      data: {
-        buffId: buff.definition.id,
-        sourceActionId: buff.sourceActionId,
-        ...(buff.skillCastInfo?.originCastId === undefined
-          ? {}
-          : { castId: buff.skillCastInfo.originCastId }),
-      },
-    });
-  }
-
-  #recordBuffStackChanged(
-    buff: CombatBuff<string>,
-    previousLayers: number,
-    sourceId?: string,
-    skillCastInfo?: CombatSkillCastInfo | null,
-    producedBy?: CombatObjectRef,
-  ): void {
-    this.#requireReceipt().record({
-      frame: this.#clock!.frame,
-      time: this.#clock!.time,
-      event: 'BuffStackChanged',
-      ...(producedBy === undefined ? {} : { producedBy }),
-      targetId: buff.owner.ownerId,
-      ...(sourceId === undefined ? {} : { sourceId }),
-      data: {
-        buffId: buff.definition.id,
-        instanceId: buff.instanceId,
-        previousLayers,
-        layers: buff.enhanceCount,
-        delta: buff.enhanceCount - previousLayers,
-        ...(skillCastInfo?.originCastId === undefined
-          ? {}
-          : { castId: skillCastInfo.originCastId }),
-      },
-    });
-  }
-
-  /** 候选实例的启用状态由叠层执行器决定；只观察边界，不在展示端重算优先级或上限。 */
-  #recordBuffEnabledChanged(buff: CombatBuff<string>): void {
-    // 没有图标或展示子项的内部 Buff 不产生额外展示回执。
-    const presentations = [
-      buff.definition.presentation,
-      ...(buff.definition.childPresentations ?? []).map(child => child.presentation),
-    ];
-    if (
-      !presentations.some(
-        presentation =>
-          presentation !== undefined &&
-          presentation.visible !== false &&
-          (presentation.visible === true ||
-            presentation.icon !== undefined ||
-            presentation.showInSquadIcon === true ||
-            presentation.showInHeadBarCommon === true ||
-            presentation.showInHeadBarAttached === true),
-      )
-    )
-      return;
-    this.#requireReceipt().record({
-      frame: this.#requireClock().frame,
-      time: this.#requireClock().time,
-      event: 'BuffEnabledChanged',
-      sourceId: buff.sourceId,
-      targetId: buff.owner.ownerId,
-      data: {
-        buffId: buff.definition.id,
-        instanceId: buff.instanceId,
-        enabled: buff.isEnabled,
-      },
-    });
-  }
-
-  /** 值刷新不等于重施加；只记录变化后的修正事实，避免静态刷新产生重复回执。 */
-  #recordBuffModifierChanged(
-    buff: CombatBuff<string>,
-    previous: CombatBuff<string>['attributeModifiers'],
-  ): void {
-    const effects = attributeEffects(buff.attributeModifiers);
-    const after = simpleAttributeModifierFact(buff.attributeModifiers, effects);
-    const damage = damageEffects(buff);
-    if (!updateDamageEffectSignature(buff, damage)) {
-      const prior = attributeEffects(previous);
-      if (
-        Boolean(simpleAttributeModifierFact(previous, prior)) === Boolean(after) &&
-        prior.length === effects.length &&
-        prior.every(({ attribute, slot, value }, i) => {
-          const next = effects[i]!;
-          return attribute === next.attribute && slot === next.slot && value === next.value;
-        })
-      )
-        return;
-    }
-    this.#requireReceipt().record({
-      frame: this.#requireClock().frame,
-      time: this.#requireClock().time,
-      event: 'BuffModifierChanged',
-      buffAttributeEffects: effects,
-      buffDamageEffects: damage,
-      sourceId: buff.sourceId,
-      targetId: buff.owner.ownerId,
-      data: {
-        buffId: buff.definition.id,
-        instanceId: buff.instanceId,
-        ...(after ?? {}),
-      },
-    });
-  }
-
-  /** Buff 施加成功后记录实例身份与原生展示数据，供时间轴还原生命周期和图标。 */
-  #recordOwnedBuffApplied(
-    ownerId: string,
-    event: BuffAppliedEvent,
-    buff: CombatBuff<string>,
-  ): void {
-    if (this.#clock === null || this.#receipt === null) {
-      throw new Error(
-        `Buff on '${ownerId}' was applied before the environment was bound to a battle`,
-      );
-    }
-    const clock = this.#clock;
-    const receipt = this.#receipt;
-    const presentation = buff.definition.presentation;
-    const attributes = attributeEffects(buff.attributeModifiers);
-    const simpleModifier = simpleAttributeModifierFact(buff.attributeModifiers, attributes);
-    const damage = damageEffects(buff);
-    updateDamageEffectSignature(buff, damage);
-    const recordPresentation = (
-      eventName: 'BuffApplied' | 'BuffPresentationStarted',
-      buffId: string,
-      currentPresentation:
-        NonNullable<CombatBuff<string>['definition']['presentation']> | undefined,
-      parentBuffId?: string,
-    ): void => {
-      // SpellAbnormal 的等级存于实例黑板 count；enhanceCount 仍只表示 Buff 叠层。
-      // 普通 Buff 即使有同名计数也不能把它当成显示等级；缺少等级的图标沿用叠层显示。
-      const level =
-        currentPresentation?.iconStyleInSquad === 'SpellAbnormal'
-          ? buff.blackboard.getNumber('count')
-          : undefined;
-      const displayCount =
-        level !== undefined && Number.isSafeInteger(level) && level > 0 ? level : undefined;
-      receipt.record({
-        frame: clock.frame,
-        time: clock.time,
-        event: eventName,
-        buffAttributeEffects: attributes,
-        buffDamageEffects: damage,
-        ...(eventName === 'BuffApplied' && event.producedBy !== undefined
-          ? { producedBy: event.producedBy }
-          : {}),
-        sourceId: event.sourceId,
-        targetId: ownerId,
-        data: {
-          buffId,
-          instanceId: buff.instanceId,
-          ...(event.physicalInflictionType === undefined
-            ? {}
-            : { physicalInflictionType: event.physicalInflictionType }),
-          layers: buff.enhanceCount,
-          enabled: buff.isEnabled,
-          ...(displayCount === undefined ? {} : { displayCount }),
-          stackingType: buff.definition.stackingType,
-          ...(typeof buff.definition.maxStackCount === 'number'
-            ? { maxStackCount: buff.definition.maxStackCount }
-            : {}),
-          hasFiniteLifetime: buff.remainingDuration !== null,
-          sourceActionId: buff.sourceActionId,
-          ...(event.skillCastInfo?.originCastId === undefined
-            ? {}
-            : { castId: event.skillCastInfo.originCastId }),
-          ...(event.iconDurationSourceTargetId === undefined
-            ? {}
-            : { iconDurationSourceTargetId: event.iconDurationSourceTargetId }),
-          ...(simpleModifier ?? {}),
-          ...(parentBuffId === undefined ? {} : { parentBuffId }),
-          ...(currentPresentation?.icon === undefined ? {} : { icon: currentPresentation.icon }),
-          ...(currentPresentation?.visible === undefined
-            ? {}
-            : { visible: currentPresentation.visible }),
-          ...(currentPresentation?.showInHeadBarCommon === undefined
-            ? {}
-            : { showInHeadBarCommon: currentPresentation.showInHeadBarCommon }),
-          ...(currentPresentation?.showInHeadBarAttached === undefined
-            ? {}
-            : { showInHeadBarAttached: currentPresentation.showInHeadBarAttached }),
-          ...(currentPresentation?.showInSquadIcon === undefined
-            ? {}
-            : { showInSquadIcon: currentPresentation.showInSquadIcon }),
-          ...(currentPresentation?.iconStyleInSquad === undefined
-            ? {}
-            : { iconStyleInSquad: currentPresentation.iconStyleInSquad }),
-          ...(currentPresentation?.abnormalColorType === undefined
-            ? {}
-            : { abnormalColorType: currentPresentation.abnormalColorType }),
-        },
-      });
-    };
-    recordPresentation('BuffApplied', buff.definition.id, presentation);
-    for (const child of buff.definition.childPresentations ?? []) {
-      recordPresentation(
-        'BuffPresentationStarted',
-        child.buffId,
-        child.presentation,
-        buff.definition.id,
-      );
-    }
-  }
-
-  #recordOwnedBuffFinished(
-    ownerId: string,
-    buff: CombatBuff<string>,
-    reason: BuffFinishReason,
-    skillCastInfo?: CombatSkillCastInfo | null,
-  ): void {
-    this.#recordBuffRemoval(ownerId, buff, reason);
-    this.#emitBuffFinished(ownerId, buff, reason, skillCastInfo);
-  }
-
-  /** 表现/回执投影与 AbilityEvent 发布分开，释放不可复用后者。 */
-  #recordBuffRemoval(
-    ownerId: string,
-    buff: CombatBuff<string>,
-    reason: BuffFinishReason,
-    event: 'BuffFinished' | 'BuffReleased' = 'BuffFinished',
-  ): void {
-    if (this.#clock === null || this.#receipt === null) {
-      throw new Error(`Buff on '${ownerId}' finished before the environment was bound to a battle`);
-    }
-    this.#receipt.record({
-      frame: this.#clock.frame,
-      time: this.#clock.time,
-      event,
-      targetId: ownerId,
-      data: {
-        buffId: buff.definition.id,
-        instanceId: buff.instanceId,
-        reason,
-        layers: buff.enhanceCount,
-      },
-    });
-    for (const child of buff.definition.childPresentations ?? []) {
-      this.#receipt.record({
-        frame: this.#clock.frame,
-        time: this.#clock.time,
-        event: 'BuffPresentationFinished',
-        targetId: ownerId,
-        data: {
-          buffId: child.buffId,
-          parentBuffId: buff.definition.id,
-          instanceId: buff.instanceId,
-          reason,
-          layers: buff.enhanceCount,
-        },
-      });
-    }
   }
 
   #emitBuffFinished(
@@ -2297,7 +1640,7 @@ export class StandardPlayerDamageEnvironment {
     reason: BuffFinishReason,
     skillCastInfo?: CombatSkillCastInfo | null,
   ): void {
-    this.#emit(ownerId, 'finishedBuff', {
+    const payload = {
       buff,
       ...(skillCastInfo === undefined ? {} : { skillCastInfo }),
       sourceId: ownerId,
@@ -2305,20 +1648,10 @@ export class StandardPlayerDamageEnvironment {
       buffId: buff.definition.id,
       buffTags: buff.definition.applyTags ?? [],
       reason,
-    });
-    if (reason === 'early' || reason === 'ignite') {
-      // ConsumeBuffSingle 提前消费在 OnFinishedBuff 之后同步广播
-      // OnBuffEndsEarly，并携带同一 FinishBuffEventData。
-      this.#emit(ownerId, 'buffEndsEarly', {
-        buff,
-        ...(skillCastInfo === undefined ? {} : { skillCastInfo }),
-        sourceId: ownerId,
-        targetId: ownerId,
-        buffId: buff.definition.id,
-        buffTags: buff.definition.applyTags ?? [],
-        reason,
-      });
-    }
+    };
+    this.#emit(ownerId, 'finishedBuff', payload);
+    // 提前消费先发 finishedBuff，再用同一份结束信息同步通知 buffEndsEarly。
+    if (reason === 'early' || reason === 'ignite') this.#emit(ownerId, 'buffEndsEarly', payload);
   }
 
   #emitBuffEnhanceChanged(
@@ -2328,22 +1661,7 @@ export class StandardPlayerDamageEnvironment {
     reason?: BuffFinishReason,
     skillCastInfo?: CombatSkillCastInfo | null,
   ): void {
-    if (layerCount > 0)
-      this.#requireReceipt().record({
-        frame: this.#clock!.frame,
-        time: this.#clock!.time,
-        event: 'BuffEnhanceAttempted',
-        targetId: ownerId,
-        data: {
-          buffId: buff.definition.id,
-          instanceId: buff.instanceId,
-          layers: buff.enhanceCount,
-          attemptedLayers: layerCount,
-          ...(skillCastInfo?.originCastId === undefined
-            ? {}
-            : { castId: skillCastInfo.originCastId }),
-        },
-      });
+    if (layerCount > 0) this.#buffReceipts.enhanceAttempted(buff, layerCount, skillCastInfo);
     this.#emit(ownerId, 'buffEnhanceChanged', {
       // DoesEventHaveTarget(209)=false：只保留发布者，不补造自身目标。
       sourceId: ownerId,
@@ -2354,13 +1672,6 @@ export class StandardPlayerDamageEnvironment {
       ...(skillCastInfo === undefined ? {} : { skillCastInfo }),
       ...(reason === undefined ? {} : { reason }),
     });
-  }
-
-  #buffContainer(
-    side: DamageModifierSide,
-    operatorBuffs: CombatBuffContainer<string>,
-  ): CombatBuffContainer<string> {
-    return side === 'attacker' ? operatorBuffs : this.#primaryEnemy.buffs;
   }
 
   #healBuffContainer(
@@ -2565,4 +1876,14 @@ function isCriticalDamagePayload(
 ): payload is AbilityEventPayloadMap['takeCriticalDamage'] {
   if ('external' in payload) return false;
   return (payload.triggersCriticalEffects ?? payload.result.isCritical) === true;
+}
+
+function readNonConvertedAttribute(
+  attributes: CombatAttributeSet<string>,
+  key: string,
+  stage: SourceAttributeRequest['stage'],
+): number {
+  return stage === 'armedNonConverted'
+    ? attributes.getArmed(key, ATTRIBUTE_MODIFIER_SOURCES.nonConverted)
+    : attributes.get(key, ATTRIBUTE_MODIFIER_SOURCES.nonConverted);
 }

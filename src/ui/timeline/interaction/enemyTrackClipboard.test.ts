@@ -6,7 +6,7 @@ import {
   parseProjectDocument,
   serializeProjectDocument,
 } from '../../../core/project/serialization';
-import { createProjectDocumentIdAllocator } from '../projectDocumentIdAllocator';
+import { createProjectDocumentIdAllocator } from '../../../application/editor/projectDocumentIdAllocator';
 import { copyEnemyTrack, pasteEnemyTrack } from './enemyTrackClipboard';
 
 it('跨方案粘贴保留绝对时间，重复粘贴不覆盖已有主目标，保存后能重新载入', () => {

@@ -15,7 +15,7 @@ import { generatedWeaponDefinitions } from '../../../data/equipment/generated-we
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { skillSettings } from '../../../data/combat/skillSettings';
 import { daPan } from '../../../data/operators/da-pan.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 
 function findSkill(operator: OperatorDefinition, key: string): SkillDefinition {

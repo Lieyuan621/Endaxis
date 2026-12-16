@@ -6,357 +6,351 @@ import {
   OPERATOR_ROLES,
   OPERATOR_WEAPON_TYPES,
   OPERATION_TYPES,
-  type OperatorDefinition,
-  type OperatorPassiveSkillDefinition,
+  PLAYER_SKILL_INPUTS,
 } from './operatorDefinition';
 import { validateComboSkillConditions } from './validateComboSkillConditions';
 import { OPERATOR_PROGRESSION_SLOTS } from './operatorProgressionSlots';
 import { isOperatorPassiveAbilityEvent } from './definitionGuards.ts';
-
-import {
-  validateLevelValuesDefinition,
-  validateSkillDefinition,
-  type SkillDefinitionValidationIssue,
-} from './validateSkillDefinition';
+import { validateSkillDefinition } from './validateSkillDefinition';
 import {
   validateAbilityEntityDefinition,
   validateActionGraphActions,
-  validateActionGraphReferenceDefinition,
 } from './validation/actionPrograms';
+import { validateActionGraphReference, validateOwnedGraphs } from './validation/actionGraphEntries';
+import { validateOwnedBuffs } from './validation/buffDefinition';
+import {
+  validateNonEmptyStringArray,
+  validateLevelValues,
+  levelBlackboard,
+} from './validation/definitionValues';
+import {
+  arrayOf,
+  booleanValue,
+  asRecord,
+  RecordFields,
+  dictionaryOf,
+  finiteNumber,
+  fieldsByKind,
+  integerValue,
+  nonNegativeInteger,
+  objectFields,
+  oneOf,
+  optional,
+  positiveInteger,
+  push,
+  recordOf,
+  stringValue,
+  uniqueString,
+  type FieldValidator,
+  type ValidationIssue,
+} from '../validationFields';
 
-function push(issues: SkillDefinitionValidationIssue[], path: string, message: string): void {
-  issues.push({ path, message });
-}
+const blackboard = dictionaryOf(validateLevelValues);
 
-function validatePassiveSkill(
-  passive: OperatorPassiveSkillDefinition,
-  path: string,
-  issues: SkillDefinitionValidationIssue[],
-): void {
-  if ('buffDefinitions' in passive)
-    push(
-      issues,
-      `${path}.buffDefinitions`,
-      'skills may reference Buffs but cannot own their definitions',
-    );
-  if (passive.key.length === 0) push(issues, `${path}.key`, 'expected a non-empty string');
-  if (passive.actionGraph !== undefined)
-    issues.push(...validateActionGraphActions(passive.actionGraph, `${path}.actionGraph`));
-  for (const [key, values] of Object.entries(passive.blackboard ?? {})) {
-    if (key.length === 0) push(issues, `${path}.blackboard`, 'expected a non-empty blackboard key');
-    issues.push(
-      ...validateLevelValuesDefinition(values, `${path}.blackboard.${JSON.stringify(key)}`),
-    );
+const graphActions: FieldValidator = (value, path, out) => {
+  out.push(...validateActionGraphActions(value, path));
+};
+
+const passiveSkills = arrayOf(
+  objectFields({
+    key: stringValue,
+    buffDefinitions(value, path, out) {
+      if (value !== undefined)
+        push(out, path, 'skills may reference Buffs but cannot own their definitions');
+    },
+    actionGraph: graphActions,
+    blackboard: optional(blackboard),
+    enableSequence: validateActionGraphReference,
+    abilityEventResponses: optional(
+      arrayOf(
+        objectFields({
+          event(value, path, out) {
+            if (!isOperatorPassiveAbilityEvent(value))
+              push(out, path, 'unsupported passive ability event');
+          },
+          priority: integerValue,
+          sequence: validateActionGraphReference,
+        }),
+      ),
+    ),
+  }),
+);
+
+const upgradeModifier: FieldValidator = (value, path, out) => {
+  const modifier = asRecord(value, path, out);
+  if (
+    !modifier ||
+    (modifier.kind !== 'patchSkillBlackboard' && modifier.kind !== 'patchPassiveBlackboard')
+  )
+    return;
+  // 允许引入新的黑板键，不要求该键已经存在。
+  if (typeof modifier.blackboardKey !== 'string' || !modifier.blackboardKey.trim())
+    push(out, `${path}.blackboardKey`, 'expected a non-empty blackboard key');
+  validateLevelValues(modifier.value, `${path}.value`, out);
+};
+
+const upgrade: FieldValidator = (value, path, out) => {
+  const item = asRecord(value, path, out);
+  if (!item) return;
+  const levels = positiveInteger(item.levels, `${path}.levels`, out);
+  if (
+    item.initializationSequence !== undefined &&
+    Array.isArray(item.attachedBuffs) &&
+    item.attachedBuffs.length
+  )
+    push(out, path, 'cannot mix initializationSequence with attachedBuffs');
+  new RecordFields(item, path, out).validate({
+    modifiers: optional(arrayOf(upgradeModifier)),
+    actionGraph: optional(graphActions),
+    initializationSequence: optional(validateActionGraphReference),
+    passiveSkills: optional(passiveSkills),
+    eventHandlers: optional(
+      arrayOf(
+        objectFields({
+          blackboard: optional(blackboard),
+          sequence: validateActionGraphReference,
+        }),
+      ),
+    ),
+    attachedBuffs: optional(
+      arrayOf(
+        objectFields({
+          buffId: stringValue,
+          enabledLevels: optional((enabled, path, out) => {
+            if (
+              levels !== null &&
+              (!Array.isArray(enabled) ||
+                !enabled.length ||
+                new Set(enabled).size !== enabled.length ||
+                enabled.some(n => !Number.isInteger(n) || n < 1 || n > levels))
+            )
+              push(out, path, `expected unique levels within 1..${levels}`);
+          }),
+          blackboardAssignments: optional(levelBlackboard(levels)),
+        }),
+      ),
+    ),
+  });
+};
+
+const attributes: FieldValidator = (value, path, out) => {
+  const curves = asRecord(value, path, out);
+  if (!curves) return;
+  let count: number | undefined;
+  for (const key of [...OPERATOR_ATTRIBUTES, 'baseAttack', 'baseHealth']) {
+    const levels = curves[key],
+      field = `${path}.${key}`;
+    arrayOf(finiteNumber, 'nonEmpty', 'expected a non-empty level array')(levels, field, out);
+    if (!Array.isArray(levels) || levels.length === 0) continue;
+    count ??= levels.length;
+    if (levels.length !== count) push(out, field, `expected ${count} level values`);
   }
-  issues.push(
-    ...validateActionGraphReferenceDefinition(passive.enableSequence, `${path}.enableSequence`),
+};
+
+const attribute = oneOf(OPERATOR_ATTRIBUTES, 'expected a known operator attribute');
+const entityBlackboard = dictionaryOf((item, field, out) => {
+  if (typeof item !== 'string') finiteNumber(item, field, out);
+});
+const pickup = objectFields({
+  kind: oneOf(['pickup']),
+  nameKey: stringValue,
+  icon: stringValue,
+  entityIds: validateNonEmptyStringArray,
+  auraNode: stringValue,
+});
+const baseFields = objectFields({
+  slug: stringValue,
+  gameId: stringValue,
+  characterTypeId: optional(stringValue),
+  displayName: optional(stringValue),
+  assetSlug: optional(stringValue),
+  rarity(value, path, out) {
+    if (!(OPERATOR_RARITIES as readonly unknown[]).includes(value))
+      push(out, path, 'expected a known operator rarity');
+  },
+  weaponType: oneOf(OPERATOR_WEAPON_TYPES, 'expected a known weapon type'),
+  element: oneOf(DAMAGE_ELEMENTS, 'expected a known damage element'),
+  role: oneOf(OPERATOR_ROLES, 'expected a known operator role'),
+  mainAttribute: attribute,
+  secondaryAttribute: attribute,
+  defaultPotential: optional(nonNegativeInteger),
+  attributes,
+  trustAttributeBonus: optional(
+    objectFields({
+      values: arrayOf(finiteNumber),
+      attributes: arrayOf(
+        oneOf(
+          [...OPERATOR_ATTRIBUTES, 'main', 'secondary'],
+          'expected a known operator attribute selector',
+        ),
+      ),
+    }),
+  ),
+  comboSkillPriority: optional(oneOf(COMBO_SKILL_PRIORITIES, 'expected a native combo priority')),
+  passiveSkills: optional(passiveSkills),
+  eventHandlers: optional(
+    arrayOf(objectFields({ key: stringValue, sequence: validateActionGraphReference })),
+  ),
+  entityBlackboard: optional(entityBlackboard),
+  dashBuffs: optional(arrayOf(objectFields({ buffId: stringValue, blackboard: entityBlackboard }))),
+  timelineInteractions: optional(dictionaryOf(pickup)),
+  abilityEntityDefinitions: optional((value, path, out) => {
+    const entities = asRecord(value, path, out);
+    for (const [id, entity] of Object.entries(entities ?? {}))
+      out.push(...validateAbilityEntityDefinition(entity, `${path}.${JSON.stringify(id)}`));
+  }),
+});
+
+function validateSkillLibrary(fields: RecordFields) {
+  const skills = new Map<string, Record<string, unknown>>();
+  fields.check(
+    'skills',
+    arrayOf((value, path, out) => {
+      out.push(...validateSkillDefinition(value, path));
+      const skill = recordOf(value);
+      if (!skill || typeof skill.key !== 'string') return;
+      if (skills.has(skill.key)) push(out, path, `duplicate skill '${skill.key}'`);
+      skills.set(skill.key, skill);
+    }),
   );
-  if (passive.abilityEventResponses !== undefined) {
-    if (!Array.isArray(passive.abilityEventResponses))
-      push(issues, `${path}.abilityEventResponses`, 'expected an array');
-    else
-      passive.abilityEventResponses.forEach((response, index) => {
-        const responsePath = `${path}.abilityEventResponses[${index}]`;
-        if (!response || typeof response !== 'object') {
-          push(issues, responsePath, 'expected an object');
-          return;
-        }
-        if (!isOperatorPassiveAbilityEvent(response.event))
-          push(issues, `${responsePath}.event`, 'unsupported passive ability event');
-        if (!Number.isInteger(response.priority))
-          push(issues, `${responsePath}.priority`, 'expected an integer');
-        issues.push(
-          ...validateActionGraphReferenceDefinition(response.sequence, `${responsePath}.sequence`),
-        );
-      });
-  }
+  const reference: FieldValidator = (id, path, out) => {
+    const key = stringValue(id, path, out);
+    if (key !== null && !skills.has(key)) push(out, path, `unknown skill '${id}'`);
+  };
+  const skillIds = arrayOf(reference);
+  const slots = new Set<string>();
+  fields.optional(
+    'skillSlots',
+    arrayOf(
+      objectFields({
+        key: uniqueString(slots, key => `duplicate slot key '${key}'`),
+        baseSkillKey: reference,
+        replacementSkillKeys: skillIds,
+        stableSkillKeys: optional(skillIds),
+      }),
+    ),
+  );
+  fields.optional(
+    'playerActionModes',
+    arrayOf(
+      objectFields({
+        modeId: stringValue,
+        modeLayer: stringValue,
+        defaultEnabled: booleanValue,
+        normalAttackSkillKeys: optional(skillIds),
+        commandMappings: optional(dictionaryOf(objectFields({ skillId: stringValue }))),
+      }),
+    ),
+  );
+  const route = fieldsByKind(
+    {
+      skillSlot: {
+        skillSlotKey(value, path, out) {
+          const key = stringValue(value, path, out);
+          if (key !== null && !slots.has(key)) push(out, path, `unknown skill slot '${key}'`);
+        },
+      },
+      basicAttack: {
+        skillKeys: skillIds,
+        normalAttackSkillKeys: optional(skillIds),
+        defaultSkillKey: optional(reference),
+      },
+    },
+    'unknown player action route',
+  );
+  fields.optional('playerActionRoutes', (value, path, out) => {
+    const routes = asRecord(value, path, out);
+    if (!routes) return;
+    const inputs = new RecordFields(routes, path, out);
+    for (const key of PLAYER_SKILL_INPUTS) inputs.optional(key, route);
+  });
+  fields.check(
+    'skillGroups',
+    arrayOf(
+      objectFields({
+        key: uniqueString(new Set(), key => `duplicate group key '${key}'`),
+        operationType: oneOf(OPERATION_TYPES, 'expected a player operation type'),
+        skillIds,
+        variants: optional(arrayOf(objectFields({ key: stringValue, skillIds }))),
+      }),
+    ),
+  );
+  fields.optional(
+    'routedReplacementSkills',
+    arrayOf(objectFields({ skillId: reference, executionSkillKey: reference })),
+  );
+  fields.optional('dodgeSkillId', (value, path, out) => {
+    reference(value, path, out);
+    const skill = typeof value === 'string' && skills.get(value);
+    if (skill && (skill.skillType !== 'dodge' || skill.nativeSkillType !== 'dodge'))
+      push(out, path, 'expected a dodge skill');
+  });
+  fields.optional('plungingAttack', (value, path, out) => {
+    const plunge = asRecord(value, path, out);
+    if (!plunge) return;
+    reference(plunge.startSkillId, `${path}.startSkillId`, out);
+    reference(plunge.endSkillId, `${path}.endSkillId`, out);
+    for (const key of ['startDurationSeconds', 'endDurationSeconds', 'downSpeed']) {
+      const n = plunge[key];
+      if (key === 'downSpeed' && n === undefined) continue;
+      if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || (key === 'downSpeed' && n === 0))
+        push(out, `${path}.${key}`, 'invalid movement parameter');
+    }
+  });
+  fields.optional('comboSkillConditions', (value, path, out) => {
+    out.push(...validateComboSkillConditions(value, path));
+    if (!Array.isArray(value)) return;
+    value.forEach((condition, index) => {
+      const key = recordOf(condition)?.skillKey;
+      if (typeof key === 'string' && skills.get(key)?.skillType !== 'comboSkill')
+        push(out, `${path}[${index}].skillKey`, `unknown combo skill '${key}'`);
+    });
+  });
 }
 
-/**
- * 校验一份已进入公共 TypeScript 契约的完整干员定义。
- *
- * 不可信 JSON 的形状仍由项目加载校验负责；这里检查跨根集合、全部技能执行定义以及根级行为程序，
- * 供项目模板命令和编辑器共同调用，避免两处各维护一份“看起来像”的干员校验。
- * 程序一律按图形态校验：入口必须是所属资源图内的引用，节点动作在各自图内逐一检查。
- */
-export function validateOperatorDefinition(
-  definition: OperatorDefinition,
-  path = '$',
-): SkillDefinitionValidationIssue[] {
-  const issues: SkillDefinitionValidationIssue[] = [];
-  const presentation = definition.passiveUi;
-  if (presentation?.kind === 'abilityEntityCount') {
-    for (const field of ['abilityEntityId', 'icon', 'nameKey'] as const) {
-      if (typeof presentation[field] !== 'string' || presentation[field].trim() === '')
-        push(issues, `${path}.passiveUi.${field}`, 'expected a non-empty string');
-    }
-    if (!definition.abilityEntityDefinitions?.[presentation.abilityEntityId])
-      push(issues, `${path}.passiveUi.abilityEntityId`, 'unknown ability entity');
+/** 编辑和载入使用同一份校验。先从技能定义收集身份，再校验技能组、转发、连携等引用。 */
+export function validateOperatorDefinition(input: unknown, path = '$'): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const definition = asRecord(input, path, issues);
+  if (!definition) return issues;
+  baseFields(definition, path, issues);
+  const fields = new RecordFields(definition, path, issues);
+  validateSkillLibrary(fields);
+  for (const collection of ['talents', 'potentials'] as const) {
+    const items = definition[collection];
+    const count = OPERATOR_PROGRESSION_SLOTS[collection];
+    if (Array.isArray(items) && items.length !== count)
+      fields.reject(collection, `expected exactly ${count} ${collection}`);
+    fields.check(collection, arrayOf(upgrade));
   }
-  if (presentation !== undefined) {
-    // These are structural display inputs, not inferred combat restrictions.
+  fields.optional('passiveUi', (input, path, out) => {
+    const presentation = asRecord(input, path, out);
+    if (!presentation) return;
+    if (presentation.kind === 'abilityEntityCount') {
+      for (const key of ['abilityEntityId', 'icon', 'nameKey']) {
+        const value = presentation[key];
+        if (typeof value !== 'string' || !value.trim())
+          push(out, `${path}.${key}`, 'expected a non-empty string');
+      }
+      const id = presentation.abilityEntityId;
+      if (
+        typeof id === 'string' &&
+        !Object.hasOwn(recordOf(definition.abilityEntityDefinitions) ?? {}, id)
+      )
+        push(out, `${path}.abilityEntityId`, 'unknown ability entity');
+    }
     for (const [field, value] of Object.entries(presentation)) {
-      if (field.endsWith('BuffId') && (typeof value !== 'string' || value.trim() === ''))
-        push(issues, `${path}.passiveUi.${field}`, 'expected a non-empty Buff ID');
+      if (field.endsWith('BuffId') && (typeof value !== 'string' || !value.trim()))
+        push(out, `${path}.${field}`, 'expected a non-empty Buff ID');
       if (
         ['maximum', 'activeAt', 'maximumArrows', 'maximumPoints'].includes(field) &&
         value !== undefined &&
         (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
       )
-        push(issues, `${path}.passiveUi.${field}`, 'expected a finite non-negative number');
+        push(out, `${path}.${field}`, 'expected a finite non-negative number');
     }
-  }
-  for (const [field, value] of [
-    ['slug', definition.slug],
-    ['gameId', definition.gameId],
-  ] as const) {
-    if (value.length === 0) push(issues, `${path}.${field}`, 'expected a non-empty string');
-  }
-  if (definition.displayName !== undefined && definition.displayName.length === 0)
-    push(issues, `${path}.displayName`, 'expected a non-empty string');
-  if (definition.assetSlug !== undefined && definition.assetSlug.length === 0)
-    push(issues, `${path}.assetSlug`, 'expected a non-empty string');
-  if (!(OPERATOR_RARITIES as readonly unknown[]).includes(definition.rarity))
-    push(issues, `${path}.rarity`, 'expected a known operator rarity');
-  if (!(OPERATOR_WEAPON_TYPES as readonly unknown[]).includes(definition.weaponType))
-    push(issues, `${path}.weaponType`, 'expected a known weapon type');
-  if (!(DAMAGE_ELEMENTS as readonly unknown[]).includes(definition.element))
-    push(issues, `${path}.element`, 'expected a known damage element');
-  if (!(OPERATOR_ROLES as readonly unknown[]).includes(definition.role))
-    push(issues, `${path}.role`, 'expected a known operator role');
-  for (const [field, value] of [
-    ['mainAttribute', definition.mainAttribute],
-    ['secondaryAttribute', definition.secondaryAttribute],
-  ] as const) {
-    if (!(OPERATOR_ATTRIBUTES as readonly unknown[]).includes(value))
-      push(issues, `${path}.${field}`, 'expected a known operator attribute');
-  }
-  if (
-    definition.defaultPotential !== undefined &&
-    (!Number.isInteger(definition.defaultPotential) || definition.defaultPotential < 0)
-  )
-    push(issues, `${path}.defaultPotential`, 'expected a non-negative integer');
-
-  const attributeFields = [...OPERATOR_ATTRIBUTES, 'baseAttack', 'baseHealth'] as const;
-  let attributeLevelCount: number | null = null;
-  for (const field of attributeFields) {
-    const values = definition.attributes[field];
-    if (values.length === 0)
-      push(issues, `${path}.attributes.${field}`, 'expected a non-empty level array');
-    values.forEach((value, index) => {
-      if (!Number.isFinite(value))
-        push(issues, `${path}.attributes.${field}[${index}]`, 'expected a finite number');
-    });
-    attributeLevelCount ??= values.length;
-    if (values.length !== attributeLevelCount)
-      push(issues, `${path}.attributes.${field}`, `expected ${attributeLevelCount} level values`);
-  }
-  if (definition.trustAttributeBonus !== undefined) {
-    definition.trustAttributeBonus.values.forEach((value, index) => {
-      if (!Number.isFinite(value))
-        push(issues, `${path}.trustAttributeBonus.values[${index}]`, 'expected a finite number');
-    });
-    definition.trustAttributeBonus.attributes.forEach((attribute, index) => {
-      if (
-        attribute !== 'main' &&
-        attribute !== 'secondary' &&
-        !(OPERATOR_ATTRIBUTES as readonly unknown[]).includes(attribute)
-      )
-        push(
-          issues,
-          `${path}.trustAttributeBonus.attributes[${index}]`,
-          'expected a known operator attribute selector',
-        );
-    });
-  }
-
-  const groupKeys = new Set<string>();
-  const skillIdentities = new Set<string>();
-  definition.skills.forEach((skill, index) => {
-    const skillPath = `${path}.skills[${index}]`;
-    if (skillIdentities.has(skill.key)) push(issues, skillPath, `duplicate skill '${skill.key}'`);
-    skillIdentities.add(skill.key);
-    issues.push(...validateSkillDefinition(skill, skillPath));
   });
-  const checkSkillReference = (id: string, referencePath: string) => {
-    if (!skillIdentities.has(id)) push(issues, referencePath, `unknown skill '${id}'`);
-  };
-  for (const group of definition.skillGroups) {
-    const groupPath = `${path}.skillGroups[${definition.skillGroups.indexOf(group)}]`;
-    if (!(OPERATION_TYPES as readonly unknown[]).includes(group.operationType))
-      push(issues, `${groupPath}.operationType`, 'expected a player operation type');
-    if (group.key.length === 0) push(issues, `${groupPath}.key`, 'expected a non-empty string');
-    if (groupKeys.has(group.key))
-      push(issues, `${groupPath}.key`, `duplicate group key '${group.key}'`);
-    groupKeys.add(group.key);
-    group.skillIds.forEach((id, index) =>
-      checkSkillReference(id, `${groupPath}.skillIds[${index}]`),
-    );
-    group.variants?.forEach((variant, index) =>
-      variant.skillIds.forEach((id, skillIndex) =>
-        checkSkillReference(id, `${groupPath}.variants[${index}].skillIds[${skillIndex}]`),
-      ),
-    );
-  }
-  definition.routedReplacementSkills?.forEach((route, index) => {
-    checkSkillReference(route.skillId, `${path}.routedReplacementSkills[${index}].skillId`);
-    checkSkillReference(
-      route.executionSkillKey,
-      `${path}.routedReplacementSkills[${index}].executionSkillKey`,
-    );
-  });
-  if (definition.dodgeSkillId !== undefined) {
-    checkSkillReference(definition.dodgeSkillId, `${path}.dodgeSkillId`);
-    const dodge = definition.skills.find(skill => skill.key === definition.dodgeSkillId);
-    if (dodge && (dodge.skillType !== 'dodge' || dodge.nativeSkillType !== 'dodge'))
-      push(issues, `${path}.dodgeSkillId`, 'expected a dodge skill');
-  }
-  if (definition.plungingAttack !== undefined) {
-    const plunge = definition.plungingAttack;
-    checkSkillReference(plunge.startSkillId, `${path}.plungingAttack.startSkillId`);
-    checkSkillReference(plunge.endSkillId, `${path}.plungingAttack.endSkillId`);
-    for (const key of ['startDurationSeconds', 'endDurationSeconds', 'downSpeed'] as const) {
-      const value = plunge[key];
-      if (key === 'downSpeed' && value === undefined) continue;
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        value < 0 ||
-        (key === 'downSpeed' && value === 0)
-      )
-        push(issues, `${path}.plungingAttack.${key}`, 'invalid movement parameter');
-    }
-  }
-
-  issues.push(
-    ...validateComboSkillConditions(
-      definition.comboSkillConditions,
-      `${path}.comboSkillConditions`,
-      validateActionGraphReferenceDefinition,
-    ),
-  );
-  const comboSkillKeys = new Set(
-    definition.skills.filter(skill => skill.skillType === 'comboSkill').map(skill => skill.key),
-  );
-  for (const [index, condition] of (definition.comboSkillConditions ?? []).entries()) {
-    if (!comboSkillKeys.has(condition.skillKey))
-      push(
-        issues,
-        `${path}.comboSkillConditions[${index}].skillKey`,
-        `unknown combo skill '${condition.skillKey}'`,
-      );
-  }
-
-  for (const [id, entity] of Object.entries(definition.abilityEntityDefinitions ?? {}))
-    issues.push(
-      ...validateAbilityEntityDefinition(
-        entity,
-        `${path}.abilityEntityDefinitions[${JSON.stringify(id)}]`,
-      ),
-    );
-
-  (definition.passiveSkills ?? []).forEach((passive, index) =>
-    validatePassiveSkill(passive, `${path}.passiveSkills[${index}]`, issues),
-  );
-  (definition.eventHandlers ?? []).forEach((handler, index) => {
-    const handlerPath = `${path}.eventHandlers[${index}]`;
-    if (handler.key.length === 0) push(issues, `${handlerPath}.key`, 'expected a non-empty string');
-    issues.push(
-      ...validateActionGraphReferenceDefinition(handler.sequence, `${handlerPath}.sequence`),
-    );
-  });
-  for (const collection of ['talents', 'potentials'] as const) {
-    const count = OPERATOR_PROGRESSION_SLOTS[collection];
-    if (definition[collection].length !== count)
-      push(issues, `${path}.${collection}`, `expected exactly ${count} ${collection}`);
-    definition[collection].forEach((upgrade, index) => {
-      const upgradePath = `${path}.${collection}[${index}]`;
-      if (!Number.isInteger(upgrade.levels) || upgrade.levels < 1)
-        push(issues, `${upgradePath}.levels`, 'expected a positive integer');
-      (upgrade.modifiers ?? []).forEach((modifier, modifierIndex) => {
-        if (modifier.kind !== 'patchSkillBlackboard' && modifier.kind !== 'patchPassiveBlackboard')
-          return;
-        const modifierPath = `${upgradePath}.modifiers[${modifierIndex}]`;
-        // Skills may intentionally introduce a new key; do not require it to already exist.
-        if (modifier.blackboardKey.trim().length === 0)
-          push(issues, `${modifierPath}.blackboardKey`, 'expected a non-empty blackboard key');
-        issues.push(...validateLevelValuesDefinition(modifier.value, `${modifierPath}.value`));
-      });
-      if (upgrade.actionGraph !== undefined)
-        issues.push(
-          ...validateActionGraphActions(upgrade.actionGraph, `${upgradePath}.actionGraph`),
-        );
-      if (upgrade.initializationSequence !== undefined)
-        issues.push(
-          ...validateActionGraphReferenceDefinition(
-            upgrade.initializationSequence,
-            `${upgradePath}.initializationSequence`,
-          ),
-        );
-      if (upgrade.initializationSequence !== undefined && (upgrade.attachedBuffs?.length ?? 0) > 0)
-        push(issues, upgradePath, 'cannot mix initializationSequence with attachedBuffs');
-      if (upgrade.attachedBuffs !== undefined && !Array.isArray(upgrade.attachedBuffs)) {
-        push(issues, `${upgradePath}.attachedBuffs`, 'expected an array');
-      } else {
-        (upgrade.attachedBuffs ?? []).forEach((installation, installationIndex) => {
-          const installationPath = `${upgradePath}.attachedBuffs[${installationIndex}]`;
-          if (typeof installation.buffId !== 'string' || !installation.buffId)
-            push(issues, `${installationPath}.buffId`, 'expected a non-empty Buff ID');
-          if (
-            installation.enabledLevels !== undefined &&
-            (!Array.isArray(installation.enabledLevels) ||
-              installation.enabledLevels.length === 0 ||
-              installation.enabledLevels.some(
-                (level: unknown) =>
-                  typeof level !== 'number' ||
-                  !Number.isInteger(level) ||
-                  level < 1 ||
-                  level > upgrade.levels,
-              ) ||
-              new Set(installation.enabledLevels).size !== installation.enabledLevels.length)
-          )
-            push(
-              issues,
-              `${installationPath}.enabledLevels`,
-              `expected unique levels within 1..${upgrade.levels}`,
-            );
-          for (const [key, value] of Object.entries(installation.blackboardAssignments ?? {})) {
-            const valuePath = `${installationPath}.blackboardAssignments.${key}`;
-            issues.push(...validateLevelValuesDefinition(value, valuePath));
-            if (Array.isArray(value) && value.length !== upgrade.levels)
-              push(issues, valuePath, `expected ${upgrade.levels} level values`);
-          }
-        });
-      }
-      (upgrade.passiveSkills ?? []).forEach((passive, passiveIndex) =>
-        validatePassiveSkill(passive, `${upgradePath}.passiveSkills[${passiveIndex}]`, issues),
-      );
-      (upgrade.eventHandlers ?? []).forEach((handler, handlerIndex) => {
-        const handlerPath = `${upgradePath}.eventHandlers[${handlerIndex}]`;
-        for (const [key, values] of Object.entries(handler.blackboard ?? {}))
-          issues.push(
-            ...validateLevelValuesDefinition(
-              values,
-              `${handlerPath}.blackboard.${JSON.stringify(key)}`,
-            ),
-          );
-        issues.push(
-          ...validateActionGraphReferenceDefinition(handler.sequence, `${handlerPath}.sequence`),
-        );
-      });
-    });
-  }
-
-  for (const [key, value] of Object.entries(definition.entityBlackboard ?? {})) {
-    if (key.length === 0) push(issues, `${path}.entityBlackboard`, 'expected a non-empty key');
-    if (typeof value === 'number' && !Number.isFinite(value))
-      push(issues, `${path}.entityBlackboard.${JSON.stringify(key)}`, 'expected a finite number');
-  }
-  if (
-    definition.comboSkillPriority !== undefined &&
-    !(COMBO_SKILL_PRIORITIES as readonly unknown[]).includes(definition.comboSkillPriority)
-  )
-    push(issues, `${path}.comboSkillPriority`, 'expected a native combo priority');
-
+  validateOwnedBuffs(definition, path, issues);
+  validateOwnedGraphs(definition, path, issues);
   return issues;
 }

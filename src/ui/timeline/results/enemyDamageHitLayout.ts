@@ -1,9 +1,13 @@
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
+import {
+  indexBuffSegments,
+  type BuffTimelineSegment,
+  type PositionedBuffTimelineSegment,
+} from '../../../core/projection/buffTimelineViz';
 import type { EnemyEffectViz } from '../../../core/projection/enemyEffectViz';
 import { groupEnemyBurstDamageHits } from './enemyBurstDamageGroups';
 import { findBuffDamageSegment, groupEnemyBuffDamageHits } from './enemyBuffDamageHits';
-import { layoutEnemyStatusRows } from './enemyStatusRows';
+import { layoutEnemyStatusRows, positionEnemyStatuses } from './enemyStatusRows';
 
 /** 状态图标、伤害入口与点击详情使用同一次分行结果。 */
 export function layoutEnemyEffects<
@@ -16,23 +20,31 @@ export function layoutEnemyEffects<
   entities: readonly E[] = [],
 ) {
   const rows = layoutEnemyStatusRows(buffs, viz.markers, attachmentIds, entities);
-  const damageHits = layoutEnemyDamageHits(viz, buffs, {
-    laneOf: buff => rows.lanes.get(buff),
+  const display = positionEnemyStatuses(buffs, rows);
+  const damageHits = layoutEnemyDamageHits(viz, display.segments, {
     attachmentRow: rows.attachmentRow,
     standaloneRow: rows.rowCount,
   });
-  return { ...rows, damageHits };
+  return {
+    ...display,
+    entityLanes: rows.entityLanes,
+    markerPositions: rows.markerPositions,
+    rowCount: rows.rowCount,
+    attachmentRow: rows.attachmentRow,
+    damageHits,
+  };
 }
 
 /** 同目标、同帧、同行的回执共用入口，保留各自的原始身份与顺序。 */
-export function layoutEnemyDamageHits<T extends BuffTimelineSegment>(
+export function layoutEnemyDamageHits<T extends PositionedBuffTimelineSegment>(
   viz: Pick<EnemyEffectViz, 'damageHits' | 'damageBuffs' | 'damageDisplayOwners'>,
   buffs: readonly T[],
-  rows: { laneOf: (buff: T) => number | undefined; attachmentRow: number; standaloneRow: number },
+  rows: { attachmentRow: number; standaloneRow: number },
 ) {
   const entries = viz.damageHits ?? [];
   if (!entries.length) return [];
   const displayOwners = viz.damageDisplayOwners ?? {};
+  const byInstance = indexBuffSegments(buffs);
   const candidates = [
     ...groupEnemyBurstDamageHits(entries).map(group => ({
       group,
@@ -52,15 +64,17 @@ export function layoutEnemyDamageHits<T extends BuffTimelineSegment>(
         buff.endFrame >= owner.endFrame;
       const displaySegment =
         owner === undefined
-          ? findBuffDamageSegment(entry, buffs)
-          : buffs.find(
-              buff =>
-                containsOwner(buff) ||
-                ('windows' in buff &&
-                  Array.isArray(buff.windows) &&
-                  (buff.windows as readonly BuffTimelineSegment[]).some(containsOwner)),
-            );
-      const row = displaySegment === undefined ? undefined : rows.laneOf(displaySegment);
+          ? findBuffDamageSegment(entry, byInstance.forDamage(entry))
+          : byInstance
+              .get(owner.targetId, owner.instanceId)
+              .find(
+                buff =>
+                  containsOwner(buff) ||
+                  ('windows' in buff &&
+                    Array.isArray(buff.windows) &&
+                    (buff.windows as readonly BuffTimelineSegment[]).some(containsOwner)),
+              );
+      const row = displaySegment?.lane;
       // 没有可见持续条的伤害仍有独立入口，不受 Buff 图标和头顶栏开关影响。
       return { group, row: row ?? rows.standaloneRow, standalone: row === undefined };
     }),

@@ -47,26 +47,30 @@ export interface OperatorControlRuntimeOptions {
 
 export class OperatorControlRuntime implements FrameRuntime {
   readonly runtimeState: Map<string, boolean>;
-  readonly #scheduledSwitches: ReadonlyMap<number, string | null>;
 
   constructor(private readonly options: OperatorControlRuntimeOptions) {
     this.runtimeState = options.state;
-    this.#scheduledSwitches = new Map(
-      options.configuration?.scheduledSwitches.map(input => [input.frame, input.operatorId]),
-    );
+  }
+
+  get currentOperatorId(): string | undefined {
+    for (const [id, controlled] of this.runtimeState) if (controlled) return id;
+  }
+
+  isControlled(operatorId: string): boolean {
+    return this.runtimeState.get(operatorId) === true;
   }
 
   nextLivingOperator(order: readonly string[], alive: (id: string) => boolean): string | undefined {
-    const current = order.findIndex(id => this.runtimeState.get(id));
+    const current = order.findIndex(id => this.isControlled(id));
     for (let step = 1; step <= order.length; step++) {
       const candidate = order[(current + step) % order.length]!;
       if (candidate !== order[current] && alive(candidate)) return candidate;
     }
   }
 
-  advanceFrame(): void {
+  advanceFrame(controlledOperatorId?: string | null): void {
     if (this.options.configuration !== undefined) {
-      this.applyInput(this.#scheduledSwitches.get(this.options.clock.frame));
+      this.applyInput(controlledOperatorId);
     } else if (this.options.readControl !== undefined) {
       this.#apply(id => this.options.readControl!(id, this.options.clock.frame));
     }
@@ -86,7 +90,7 @@ export class OperatorControlRuntime implements FrameRuntime {
       if (action !== 'basicAttack' && skillType !== 'finisher' && skillType !== 'plungingAttack')
         return;
     }
-    if (this.runtimeState.get(operatorId) === true) return;
+    if (this.isControlled(operatorId)) return;
     this.#select(operatorId, {
       kind: switchToCenterBeforeCast ? 'skill' : 'automatic',
       castId,

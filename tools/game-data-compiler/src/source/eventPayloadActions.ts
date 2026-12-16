@@ -1,21 +1,10 @@
+import { defineActionParser } from './actionParser.ts';
 import { requireActionRecord, requireString } from './primitives.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 
-export interface SaveAtbObtainValueActionSource {
-  readonly kind: 'saveAtbObtainValue';
-  /** OnObtainAtb.Value：效率结算后、共享技力上限截断前的值。 */
-  readonly valueKey: string;
-  /** OnObtainAtb.RealDelta：共享技力实际变化量。 */
-  readonly realDeltaKey: string;
-}
+export type SaveAtbObtainValueActionSource = ReturnType<typeof parseSaveAtbObtainValueActionSource>;
 
-export interface SaveHealValueActionSource {
-  readonly kind: 'saveHealValue';
-  /** HealEventData.FinalHealValue：修正后的请求治疗量。 */
-  readonly finalHealKey: string;
-  /** HealEventData.RealHealValue：生命上限截断后的实际治疗量。 */
-  readonly realHealKey: string;
-}
+export type SaveHealValueActionSource = ReturnType<typeof parseSaveHealValueActionSource>;
 
 export interface SaveShieldValueActionSource {
   readonly kind: 'saveShieldValue';
@@ -41,27 +30,17 @@ export function parseSaveShieldValueActionSource(
   };
 }
 
-export function parseSaveHealValueActionSource(
-  value: unknown,
-  path: string,
-): SaveHealValueActionSource {
-  const action = requireActionRecord(value, ['finalHealKey', 'realHealKey'], path);
-  return {
-    kind: 'saveHealValue',
-    finalHealKey: requireString(action.finalHealKey, `${path}.finalHealKey`),
-    realHealKey: requireString(action.realHealKey, `${path}.realHealKey`),
-  };
-}
+export const parseSaveHealValueActionSource = defineActionParser('saveHealValue', {
+  /** HealEventData.FinalHealValue：修正后的请求治疗量。 */
+  finalHealKey: requireString,
+  /** HealEventData.RealHealValue：生命上限截断后的实际治疗量。 */
+  realHealKey: requireString,
+});
 
 /** 严格读取原生 SaveAtbObtainValue；空键表示不写入相应字段。 */
-export function parseSaveAtbObtainValueActionSource(
-  value: unknown,
-  path: string,
-): SaveAtbObtainValueActionSource {
-  const action = requireActionRecord(value, ['valueKey', 'realDeltaKey'], path);
-  return {
-    kind: 'saveAtbObtainValue',
-    valueKey: requireString(action.valueKey, `${path}.valueKey`),
-    realDeltaKey: requireString(action.realDeltaKey, `${path}.realDeltaKey`),
-  };
-}
+export const parseSaveAtbObtainValueActionSource = defineActionParser('saveAtbObtainValue', {
+  /** OnObtainAtb.Value：效率结算后、共享技力上限截断前的值。 */
+  valueKey: requireString,
+  /** OnObtainAtb.RealDelta：共享技力实际变化量。 */
+  realDeltaKey: requireString,
+});

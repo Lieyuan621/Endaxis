@@ -1,9 +1,9 @@
 import type { EnemyLifecycleProgram } from '../combat/enemies/enemyLifecycle';
 import type { EnemyLifecycleDocument } from '../project/schema';
 import { validateEnemyLifecycle } from '../project/enemyLifecycleValidation';
-import type { ValidationIssue } from '../project/validationHelpers';
+import type { ValidationIssue } from '../validationFields';
 
-/** 编译实例时间线；旧存档在实际模拟起点出生，而不是把准备阶段误判为未入场。 */
+/** 未指定出生帧的敌人随模拟开始入场，包括实际执行的战前准备阶段。 */
 export function compileEnemyLifecycle(
   lifecycle: EnemyLifecycleDocument | undefined,
   initialFrame: number,

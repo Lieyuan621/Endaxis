@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { formatFrameSeconds } from '../timeFormatting';
 import { useI18n } from 'vue-i18n';
-import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { EaButton, EaChevronIcon, EaDialog } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import {
@@ -9,40 +9,18 @@ import {
   type BuffDetailInstance,
   type BuffDetailTarget,
 } from './buffDetail';
-import type { CombatObjectIconResolver } from './combatObjectIcons';
-import type { CombatObjectOwnName } from './combatObjectNames';
+import type { CombatObjectView } from './combatObjectView';
 import CombatObjectOriginGraph from './CombatObjectOriginGraph.vue';
 
 const { t } = useI18n({ useScope: 'global' });
 
 const props = defineProps<{
-  visible: boolean;
-  target: BuffDetailTarget | null;
-  fps: number;
-  origins: CombatObjectOrigins;
-  operatorLabel?: (operatorId: string) => string;
-  objectName?: CombatObjectOwnName;
-  objectIcon?: CombatObjectIconResolver;
-  actionPresentation?: (
-    ownerId: string,
-    actionId: string,
-  ) => { name: string; kind: string } | undefined;
-  labels: {
-    title: string;
-    source: string;
-    effect: string;
-    start: string;
-    startReason: string;
-    end: string;
-    endReason: string;
-    duration: string;
-    frames: (value: number) => string;
-    buffId: string;
-  };
+  target: BuffDetailTarget;
+  objects: CombatObjectView;
 }>();
 
 const emit = defineEmits<{
-  'update:visible': [visible: boolean];
+  close: [];
 }>();
 
 const instanceIndex = ref(0);
@@ -53,41 +31,14 @@ watch(
   },
   { immediate: true },
 );
-const activeInstance = computed<BuffDetailInstance | null>(() => {
-  if (props.target === null) return null;
-  return (
-    props.target.instances?.[instanceIndex.value] ?? {
-      instanceId: props.target.instanceId,
-      startSequence: props.target.startSequence,
-      ...(props.target.sourceName === undefined ? {} : { sourceName: props.target.sourceName }),
-      startFrame: props.target.startFrame,
-      endFrame: props.target.endFrame,
-      enabled: props.target.enabled,
-      enhanceCount: props.target.enhanceCount,
-      displayCount: props.target.displayCount,
-      layers: props.target.layers,
-      ...(props.target.startReason === undefined ? {} : { startReason: props.target.startReason }),
-      ...(props.target.endReason === undefined ? {} : { endReason: props.target.endReason }),
-      ...(props.target.stackingType === undefined
-        ? {}
-        : { stackingType: props.target.stackingType }),
-      ...(props.target.parentBuffId === undefined
-        ? {}
-        : { parentBuffId: props.target.parentBuffId }),
-      icon: props.target.icon,
-      ...(props.target.modifierSummary === undefined
-        ? {}
-        : { modifierSummary: props.target.modifierSummary }),
-    }
-  );
-});
+const activeInstance = computed<BuffDetailInstance>(
+  () => props.target.instances?.[instanceIndex.value] ?? props.target,
+);
 const durationFrames = computed(() =>
-  activeInstance.value === null
-    ? 0
-    : Math.max(0, activeInstance.value.endFrame - activeInstance.value.startFrame),
+  Math.max(0, activeInstance.value.endFrame - activeInstance.value.startFrame),
 );
 const originRoot = computed(() =>
-  activeInstance.value?.instanceId === undefined || !props.target
+  activeInstance.value.instanceId === undefined
     ? undefined
     : {
         kind: 'buff' as const,
@@ -96,12 +47,7 @@ const originRoot = computed(() =>
       },
 );
 // 精确截到所选窗口形成时；缺少序号不能退回整次模拟结束，以免泄漏未来状态。
-const originSequence = computed(() => activeInstance.value?.startSequence);
-
-function seconds(frames: number): string {
-  if (!Number.isFinite(props.fps) || props.fps <= 0) return '—';
-  return `${(frames / props.fps).toFixed(2).replace(/\.00$/, '')}s`;
-}
+const originSequence = computed(() => activeInstance.value.startSequence);
 
 function startReasonText(instance: BuffDetailInstance): string {
   if (
@@ -146,119 +92,120 @@ function endReasonText(instance: BuffDetailInstance): string {
 </script>
 
 <template>
-  <InputRegionBoundary label="TimelineBuffDetailDialog" :active="visible" modal>
+  <InputRegionBoundary label="TimelineBuffDetailDialog" active modal>
     <EaDialog
       scroll-mode="body"
-      :model-value="visible"
-      :title="labels.title"
+      model-value
+      :title="t('timeline.buffDetail.title')"
       width="440px"
       class="timeline-buff-detail-dialog"
       :close-on-click-modal="true"
-      @update:model-value="emit('update:visible', $event)"
+      @update:model-value="!$event && emit('close')"
     >
-      <template v-if="target !== null && activeInstance !== null">
-        <header class="buff-detail__header">
-          <span class="buff-detail__icon" :class="{ 'is-suppressed': !activeInstance.enabled }">
-            <img v-if="activeInstance.icon" :src="activeInstance.icon" alt="" />
-            <span v-else>+</span>
-            <span class="buff-detail__count">{{ activeInstance.layers }}</span>
-          </span>
-          <strong>{{ activeInstance.title ?? target.title }}</strong>
-          <span v-if="(target.instances?.length ?? 0) > 1" class="buff-detail__pager">
-            <EaButton
-              size="sm"
-              icon-only
-              :aria-label="t('timeline.buffDetail.previousWindow')"
-              :disabled="instanceIndex === 0"
-              @click="instanceIndex--"
-            >
-              <EaChevronIcon direction="left" :size="14" />
-            </EaButton>
-            <span>{{ instanceIndex + 1 }} / {{ target.instances!.length }}</span>
-            <EaButton
-              size="sm"
-              icon-only
-              :aria-label="t('timeline.buffDetail.nextWindow')"
-              :disabled="instanceIndex >= target.instances!.length - 1"
-              @click="instanceIndex++"
-            >
-              <EaChevronIcon :size="14" />
-            </EaButton>
-          </span>
-        </header>
+      <header class="buff-detail__header">
+        <span class="buff-detail__icon" :class="{ 'is-suppressed': !activeInstance.enabled }">
+          <img v-if="activeInstance.icon" :src="activeInstance.icon" alt="" />
+          <span v-else>+</span>
+          <span class="buff-detail__count">{{ activeInstance.layers }}</span>
+        </span>
+        <strong>{{ activeInstance.title ?? target.title }}</strong>
+        <span v-if="(target.instances?.length ?? 0) > 1" class="buff-detail__pager">
+          <EaButton
+            size="sm"
+            icon-only
+            :aria-label="t('timeline.buffDetail.previousWindow')"
+            :disabled="instanceIndex === 0"
+            @click="instanceIndex--"
+          >
+            <EaChevronIcon direction="left" :size="14" />
+          </EaButton>
+          <span>{{ instanceIndex + 1 }} / {{ target.instances!.length }}</span>
+          <EaButton
+            size="sm"
+            icon-only
+            :aria-label="t('timeline.buffDetail.nextWindow')"
+            :disabled="instanceIndex >= target.instances!.length - 1"
+            @click="instanceIndex++"
+          >
+            <EaChevronIcon :size="14" />
+          </EaButton>
+        </span>
+      </header>
 
-        <dl class="buff-detail__facts buff-detail__summary">
-          <dt>{{ t('timeline.buffDetail.host') }}</dt>
-          <dd>{{ operatorLabel?.(target.targetId) ?? target.targetId }}</dd>
-          <dt>{{ t('timeline.buffDetail.selectedPhase') }}</dt>
-          <dd>{{ labels.frames(target.startFrame) }} – {{ labels.frames(target.endFrame) }}</dd>
-          <dt>{{ t('timeline.buffDetail.effectiveCount') }}</dt>
-          <dd>{{ target.enabled ? target.enhanceCount : 0 }}</dd>
-          <template v-if="target.displayCount !== undefined">
-            <dt>{{ t('timeline.buffDetail.effectiveDisplayCount') }}</dt>
-            <dd>{{ target.enabled ? target.displayCount : 0 }}</dd>
-          </template>
-        </dl>
-        <dl class="buff-detail__facts">
-          <dt>{{ t('timeline.buffDetail.state') }}</dt>
-          <dd>
-            {{
-              t(
-                activeInstance.enabled
-                  ? 'timeline.buffDetail.states.effective'
-                  : 'timeline.buffDetail.states.suppressed',
-              )
-            }}
-          </dd>
-          <template v-if="activeInstance.sourceName">
-            <dt>{{ labels.source }}</dt>
-            <dd>{{ activeInstance.sourceName }}</dd>
-          </template>
-          <template v-if="activeInstance.enabled && activeInstance.modifierSummary">
-            <dt>{{ labels.effect }}</dt>
-            <dd style="white-space: pre-line">{{ activeInstance.modifierSummary }}</dd>
-          </template>
-          <dt>{{ t('timeline.buffDetail.enhanceCount') }}</dt>
-          <dd>{{ activeInstance.enhanceCount }}</dd>
-          <template v-if="activeInstance.displayCount !== undefined">
-            <dt>{{ t('timeline.buffDetail.displayCount') }}</dt>
-            <dd>{{ activeInstance.displayCount }}</dd>
-          </template>
-          <dt>{{ labels.start }}</dt>
-          <dd>
-            {{ seconds(activeInstance.startFrame) }} ·
-            {{ labels.frames(activeInstance.startFrame) }}
-          </dd>
-          <dt>{{ labels.startReason }}</dt>
-          <dd>{{ startReasonText(activeInstance) }}</dd>
-          <dt>{{ labels.end }}</dt>
-          <dd>
-            {{ seconds(activeInstance.endFrame) }} · {{ labels.frames(activeInstance.endFrame) }}
-          </dd>
-          <dt>{{ labels.endReason }}</dt>
-          <dd>{{ endReasonText(activeInstance) }}</dd>
-          <dt>{{ labels.duration }}</dt>
-          <dd>{{ seconds(durationFrames) }} · {{ labels.frames(durationFrames) }}</dd>
-          <dt>{{ labels.buffId }}</dt>
-          <dd>
-            <code>{{ activeInstance.buffId ?? target.buffId }}</code>
-          </dd>
-        </dl>
-        <p v-if="!activeInstance.enabled" class="buff-detail__suppressed-hint">
-          {{ t('timeline.buffDetail.suppressedHint') }}
-        </p>
-        <CombatObjectOriginGraph
-          :object-name="objectName"
-          v-if="originRoot && originSequence !== undefined && origins.receipt(originSequence)"
-          :key="`${originRoot.ownerId}:${originRoot.instanceId}:${originSequence}`"
-          :origins="origins"
-          :root="originRoot"
-          :sequence="originSequence"
-          :operator-label="operatorLabel"
-          :object-icon="objectIcon"
-          :action-presentation="actionPresentation"
-        />
-      </template>
+      <dl class="buff-detail__facts buff-detail__summary">
+        <dt>{{ t('timeline.buffDetail.host') }}</dt>
+        <dd>{{ objects.operatorLabel(target.targetId) }}</dd>
+        <dt>{{ t('timeline.buffDetail.selectedPhase') }}</dt>
+        <dd>
+          {{ t('timeline.buffDetail.frames', { value: target.startFrame }) }} –
+          {{ t('timeline.buffDetail.frames', { value: target.endFrame }) }}
+        </dd>
+        <dt>{{ t('timeline.buffDetail.effectiveCount') }}</dt>
+        <dd>{{ target.enabled ? target.enhanceCount : 0 }}</dd>
+        <template v-if="target.displayCount !== undefined">
+          <dt>{{ t('timeline.buffDetail.effectiveDisplayCount') }}</dt>
+          <dd>{{ target.enabled ? target.displayCount : 0 }}</dd>
+        </template>
+      </dl>
+      <dl class="buff-detail__facts">
+        <dt>{{ t('timeline.buffDetail.state') }}</dt>
+        <dd>
+          {{
+            t(
+              activeInstance.enabled
+                ? 'timeline.buffDetail.states.effective'
+                : 'timeline.buffDetail.states.suppressed',
+            )
+          }}
+        </dd>
+        <template v-if="activeInstance.sourceName">
+          <dt>{{ t('timeline.buffDetail.source') }}</dt>
+          <dd>{{ activeInstance.sourceName }}</dd>
+        </template>
+        <template v-if="activeInstance.enabled && activeInstance.modifierSummary">
+          <dt>{{ t('timeline.buffDetail.effect') }}</dt>
+          <dd style="white-space: pre-line">{{ activeInstance.modifierSummary }}</dd>
+        </template>
+        <dt>{{ t('timeline.buffDetail.enhanceCount') }}</dt>
+        <dd>{{ activeInstance.enhanceCount }}</dd>
+        <template v-if="activeInstance.displayCount !== undefined">
+          <dt>{{ t('timeline.buffDetail.displayCount') }}</dt>
+          <dd>{{ activeInstance.displayCount }}</dd>
+        </template>
+        <dt>{{ t('timeline.buffDetail.start') }}</dt>
+        <dd>
+          {{ formatFrameSeconds(activeInstance.startFrame) }} ·
+          {{ t('timeline.buffDetail.frames', { value: activeInstance.startFrame }) }}
+        </dd>
+        <dt>{{ t('timeline.buffDetail.startReason') }}</dt>
+        <dd>{{ startReasonText(activeInstance) }}</dd>
+        <dt>{{ t('timeline.buffDetail.end') }}</dt>
+        <dd>
+          {{ formatFrameSeconds(activeInstance.endFrame) }} ·
+          {{ t('timeline.buffDetail.frames', { value: activeInstance.endFrame }) }}
+        </dd>
+        <dt>{{ t('timeline.buffDetail.endReason') }}</dt>
+        <dd>{{ endReasonText(activeInstance) }}</dd>
+        <dt>{{ t('timeline.buffDetail.duration') }}</dt>
+        <dd>
+          {{ formatFrameSeconds(durationFrames) }} ·
+          {{ t('timeline.buffDetail.frames', { value: durationFrames }) }}
+        </dd>
+        <dt>{{ t('timeline.buffDetail.buffId') }}</dt>
+        <dd>
+          <code>{{ activeInstance.buffId ?? target.buffId }}</code>
+        </dd>
+      </dl>
+      <p v-if="!activeInstance.enabled" class="buff-detail__suppressed-hint">
+        {{ t('timeline.buffDetail.suppressedHint') }}
+      </p>
+      <CombatObjectOriginGraph
+        v-bind="objects"
+        v-if="originRoot && originSequence !== undefined && objects.origins.receipt(originSequence)"
+        :key="`${originRoot.ownerId}:${originRoot.instanceId}:${originSequence}`"
+        :root="originRoot"
+        :sequence="originSequence"
+      />
     </EaDialog>
   </InputRegionBoundary>
 </template>

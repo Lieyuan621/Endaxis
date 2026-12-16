@@ -17,7 +17,6 @@ import {
   hasAbilityEventActionContextBinding,
   resolveAbilityEventActionContextBinding,
 } from '../events/abilityEventActionContext';
-import { abilityEventSkillCastInfo } from '../events/combatAbilityEvent';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
 import type { CombatOperationExecutor } from './skillRuntime';
 import type { ComboCastParameters } from '../state/environmentState';
@@ -116,7 +115,6 @@ export class ComboSkillConditionRuntime {
         binding.triggerTargetId === null
           ? null
           : Object.freeze({ ...options.resolveTarget(binding.triggerTargetId) });
-      const eventSkillCastInfo = abilityEventSkillCastInfo(event);
       // 每次检查重新建立动作状态，但绝不重置该注册的 direct/entity 黑板。
       const runtime = new CombatActionSequenceRuntime(options.operations, {
         blackboard,
@@ -125,7 +123,6 @@ export class ComboSkillConditionRuntime {
         actionOwnerId: options.ownerId,
         actionSourceId: options.sourceId,
         event,
-        ...(eventSkillCastInfo === undefined ? {} : { eventSkillCastInfo }),
       });
       const executeAndConsume = () => {
         const passed = targets.withTrigger(triggerTarget, () =>

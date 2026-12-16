@@ -1,85 +1,51 @@
-import { readBuffPresentation } from '../definitionGuards';
-import { BUFF_ABILITY_EVENTS } from '../../../../packages/game-data-contract/src/buffs';
-import { parseCombatBuffDefinitionEntry } from '../../combat/buffs/combatBuffDefinitions';
 import { validateTargetQuery } from './combatConditions';
-import type { ActionGraphContextEntry } from './actionPrograms';
-import { validateActionGraphResource } from '../../action-graph/actionGraphValidation';
-import type { ActionGraphResourceDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
 import {
-  type SkillDefinitionValidationIssue,
-  push,
-  asRecord,
-  requireString,
-  requireBoolean,
-  requireEnum,
-  validateBlackboardAssignments,
-  validateStringAssignments,
-  validateNonEmptyStringArray,
-  validateLevelValuesOrActionValueOperand,
-  validateActionValueOperand,
   validateActionStringOperand,
-  requireInteger,
+  validateActionValueOperand,
+  blackboardAssignmentFields,
+  validateLevelValuesOrActionValueOperand,
+  validateNonEmptyStringArray,
+  validateStringAssignments,
 } from './definitionValues';
-const buffAbilityEvents: ReadonlySet<string> = new Set(BUFF_ABILITY_EVENTS);
+import {
+  asRecord,
+  push,
+  RecordFields,
+  arrayOf,
+  objectFields,
+  stringValue,
+  oneOf,
+  optional,
+  type ValidationIssue,
+} from '../../validationFields';
 
-interface BuffSequenceValidators {
-  readonly action: (value: unknown, path: string, out: SkillDefinitionValidationIssue[]) => void;
-  readonly scheduled: (value: unknown, path: string, out: SkillDefinitionValidationIssue[]) => void;
-  /** 校验 Buff 自己的动作图；由调用方提供图动作校验，避免本模块反向依赖序列校验。 */
-  readonly graph: (value: unknown, path: string, out: SkillDefinitionValidationIssue[]) => void;
-  /** 从 Buff 的实际入口沿图校验实体上下文与监听器寿命。 */
-  readonly contexts: (
-    graph: unknown,
-    path: string,
-    entries: readonly ActionGraphContextEntry[],
-    out: SkillDefinitionValidationIssue[],
-  ) => void;
-}
+const buffEntry = objectFields({
+  buffId: validateActionStringOperand,
+  ...blackboardAssignmentFields(validateLevelValuesOrActionValueOperand),
+  copiedBlackboardAssignments: optional(validateStringAssignments),
+  keywordEnhancements: optional(
+    arrayOf(
+      objectFields({
+        triggerBuffIds: validateNonEmptyStringArray,
+        operation: oneOf(['assign', 'add', 'multiply']),
+        value: validateActionValueOperand,
+      }),
+    ),
+  ),
+});
+
 /** 安装动作只引用所属对象的 Buff 目录，不持有蓝图。 */
 export function validateBuffApplication(
   parameters: Record<string, unknown>,
   path: string,
-  out: SkillDefinitionValidationIssue[],
+  out: ValidationIssue[],
   host: 'applyBuff' | 'aura' = 'applyBuff',
 ): void {
-  if (!Array.isArray(parameters.buffs) || (host === 'applyBuff' && parameters.buffs.length === 0)) {
-    push(out, `${path}.parameters.buffs`, 'expected a non-empty Buff list');
-  } else {
-    parameters.buffs.forEach((value, index) => {
-      const itemPath = `${path}.parameters.buffs[${index}]`;
-      const entry = asRecord(value, itemPath, out);
-      if (entry === null) return;
-      validateActionStringOperand(entry.buffId, `${itemPath}.buffId`, out);
-
-      validateBlackboardAssignments(entry, itemPath, out, validateLevelValuesOrActionValueOperand);
-      if (entry.copiedBlackboardAssignments !== undefined)
-        validateStringAssignments(
-          entry.copiedBlackboardAssignments,
-          `${itemPath}.copiedBlackboardAssignments`,
-          out,
-        );
-      if (entry.keywordEnhancements !== undefined) {
-        const enhancementsPath = `${itemPath}.keywordEnhancements`;
-        if (!Array.isArray(entry.keywordEnhancements))
-          push(out, enhancementsPath, 'expected an array');
-        else
-          entry.keywordEnhancements.forEach((value, index) => {
-            const path = `${enhancementsPath}[${index}]`;
-            const enhancement = asRecord(value, path, out);
-            if (!enhancement) return;
-            validateNonEmptyStringArray(enhancement.triggerBuffIds, `${path}.triggerBuffIds`, out);
-            requireEnum(
-              enhancement,
-              'operation',
-              new Set(['assign', 'add', 'multiply']),
-              path,
-              out,
-            );
-            validateActionValueOperand(enhancement.value, `${path}.value`, out);
-          });
-      }
-    });
-  }
+  const fields = new RecordFields(parameters, `${path}.parameters`, out);
+  fields.check(
+    'buffs',
+    arrayOf(buffEntry, host === 'applyBuff' ? 'nonEmpty' : 'any', 'expected a non-empty Buff list'),
+  );
   if (parameters.iconDurationSource !== undefined) {
     const sourcePath = `${path}.parameters.iconDurationSource`;
     const source = asRecord(parameters.iconDurationSource, sourcePath, out);
@@ -102,317 +68,25 @@ export function validateBuffApplication(
     }
   }
   if ('definition' in parameters)
-    push(out, `${path}.parameters.definition`, 'applyBuff must reference an owner Buff definition');
-  validateTargetQuery(parameters.targets, `${path}.parameters.targets`, out);
-  if (parameters.source !== undefined)
-    validateTargetQuery(parameters.source, `${path}.parameters.source`, out);
-  for (const removed of ['target', 'sourceContextKey']) {
-    if (removed in parameters)
-      push(out, `${path}.parameters.${removed}`, 'use action target queries');
-  }
-  if (parameters.count !== undefined) {
-    validateActionValueOperand(parameters.count, `${path}.parameters.count`, out);
-  }
-  if (parameters.inheritSourceSkillCastInfo !== undefined) {
-    requireBoolean(parameters, 'inheritSourceSkillCastInfo', `${path}.parameters`, out);
-  }
-  if (parameters.passTargetGroupsToBuff !== undefined) {
-    requireBoolean(parameters, 'passTargetGroupsToBuff', `${path}.parameters`, out);
-  }
-  if (parameters.delayedTriggerInputKey !== undefined) {
-    requireString(parameters, 'delayedTriggerInputKey', `${path}.parameters`, out);
-  }
-  if (parameters.isExtra !== undefined) {
-    requireBoolean(parameters, 'isExtra', `${path}.parameters`, out);
-  }
-  if (parameters.finishByAction !== undefined) {
-    requireBoolean(parameters, 'finishByAction', `${path}.parameters`, out);
-  }
+    fields.reject('definition', 'applyBuff must reference an owner Buff definition');
+  fields.check('targets', validateTargetQuery);
+  fields.optional('source', validateTargetQuery);
+  for (const key of ['target', 'sourceContextKey'])
+    if (key in parameters) fields.reject(key, 'use action target queries');
+  fields.optional('count', validateActionValueOperand);
+  fields.optionalBooleans('inheritSourceSkillCastInfo', 'passTargetGroupsToBuff');
+  fields.optional('delayedTriggerInputKey', stringValue);
+  fields.optionalBooleans('isExtra', 'finishByAction');
   if (parameters.inheritToNextSkillIds !== undefined) {
-    const inheritPath = `${path}.parameters.inheritToNextSkillIds`;
-    if (!Array.isArray(parameters.inheritToNextSkillIds)) {
-      push(out, inheritPath, 'expected an array');
-    } else {
-      if (parameters.inheritToNextSkillIds.length === 0)
-        push(out, inheritPath, 'expected at least one skill ID');
-      parameters.inheritToNextSkillIds.forEach((skillId, index) => {
-        if (typeof skillId !== 'string' || skillId.length === 0)
-          push(out, `${inheritPath}[${index}]`, 'expected a non-empty string');
-      });
-    }
-    if (parameters.finishByAction !== true) {
-      push(out, inheritPath, 'requires finishByAction=true');
-    }
+    const key = 'inheritToNextSkillIds';
+    fields.each(key, stringValue);
+    if (Array.isArray(parameters[key]) && !parameters[key].length)
+      fields.reject(key, 'expected at least one skill ID');
+    if (parameters.finishByAction !== true) fields.reject(key, 'requires finishByAction=true');
   }
-  if (parameters.asChildBuff !== undefined) {
-    requireBoolean(parameters, 'asChildBuff', `${path}.parameters`, out);
-  }
-  if (parameters.lifetimeOwner !== undefined) {
-    requireEnum(
-      parameters,
-      'lifetimeOwner',
-      new Set(['currentCastSkill']),
-      `${path}.parameters`,
-      out,
-    );
-  }
-  for (const field of ['durationSeconds', 'effectiveness']) {
-    if (parameters[field] !== undefined)
-      push(
-        out,
-        `${path}.parameters.${field}`,
-        'use the Buff definition and blackboard assignments',
-      );
-  }
-}
-
-/** 独立 Buff 定义的校验，不通过伪造 applyBuff 动作进入。 */
-export function validateBuffDefinition(
-  value: unknown,
-  buffId: string,
-  path: string,
-  out: SkillDefinitionValidationIssue[],
-  sequences: BuffSequenceValidators,
-): void {
-  const definition = asRecord(value, path, out);
-  if (definition !== null) {
-    try {
-      const {
-        presentation,
-        scheduledSequences,
-        lifecycleSequences,
-        abilityEventResponses,
-        igniteEventResponses,
-        skillSlotReplacements,
-        actions,
-        maxStackCount,
-        actionGraph,
-        ...runtimeDefinition
-      } = definition;
-      for (const kind of ['damageModifiers', 'healModifiers', 'poiseModifiers'] as const) {
-        const modifiers = runtimeDefinition[kind];
-        if (!Array.isArray(modifiers)) continue;
-        modifiers.forEach((value, index) => {
-          const modifierPath = `${path}.${kind}[${index}]`;
-          const modifier = asRecord(value, modifierPath, out);
-          if (modifier?.condition !== undefined)
-            sequences.action(modifier.condition, `${modifierPath}.condition`, out);
-        });
-      }
-      parseCombatBuffDefinitionEntry(
-        {
-          id: buffId,
-          ...runtimeDefinition,
-          ...(typeof maxStackCount === 'number' ? { maxStackCount } : {}),
-        },
-        `${path}`,
-      );
-      if (maxStackCount !== undefined && typeof maxStackCount !== 'number') {
-        const maxStackPath = `${path}.maxStackCount`;
-        const operand = asRecord(maxStackCount, maxStackPath, out);
-        if (operand !== null) {
-          requireString(operand, 'blackboardKey', maxStackPath, out);
-          for (const key of Object.keys(operand)) {
-            if (key !== 'blackboardKey') {
-              push(out, `${maxStackPath}.${key}`, 'unexpected field');
-            }
-          }
-        }
-      }
-      if (actions !== undefined) {
-        push(out, `${path}.actions`, 'Buff definitions must use lifecycleSequences');
-      }
-      if (actionGraph !== undefined) {
-        // 图与运行时属性分开校验：动作细节走序列校验器，入口/宏引用走契约校验器。
-        sequences.graph(actionGraph, `${path}.actionGraph`, out);
-        validateActionGraphResource(actionGraph as ActionGraphResourceDefinition);
-        const entries: ActionGraphContextEntry[] = [];
-        const recordOf = (value: unknown): Record<string, unknown> | null =>
-          value !== null && typeof value === 'object' && !Array.isArray(value)
-            ? (value as Record<string, unknown>)
-            : null;
-        const lifecycle = recordOf(lifecycleSequences);
-        if (lifecycle !== null)
-          for (const [key, list] of Object.entries(lifecycle))
-            if (Array.isArray(list))
-              list.forEach((sequence, index) =>
-                entries.push({
-                  reference: sequence,
-                  path: `${path}.lifecycleSequences.${key}[${index}]`,
-                  currentTargetAvailable: false,
-                }),
-              );
-        if (Array.isArray(scheduledSequences))
-          scheduledSequences.forEach((sequence, index) => {
-            const sequencePath = `${path}.scheduledSequences[${index}]`;
-            const row = recordOf(sequence);
-            entries.push({
-              reference: row === null ? undefined : row.sequence,
-              path: sequencePath,
-              currentTargetAvailable: false,
-              ...(row !== null && row.endFrame === undefined
-                ? { missingListenerEndFramePath: `${sequencePath}.endFrame` }
-                : {}),
-            });
-          });
-        for (const [field, responses] of [
-          ['abilityEventResponses', abilityEventResponses],
-          ['igniteEventResponses', igniteEventResponses],
-        ] as const) {
-          if (!Array.isArray(responses)) continue;
-          responses.forEach((value, index) => {
-            const response = recordOf(value);
-            if (response === null) return;
-            const references =
-              field === 'abilityEventResponses'
-                ? [{ reference: response.sequence, path: `${path}.${field}[${index}].sequence` }]
-                : Array.isArray(response.sequences)
-                  ? response.sequences.map((reference, sequenceIndex) => ({
-                      reference,
-                      path: `${path}.${field}[${index}].sequences[${sequenceIndex}]`,
-                    }))
-                  : [];
-            entries.push(...references.map(entry => ({ ...entry, currentTargetAvailable: false })));
-          });
-        }
-        sequences.contexts(actionGraph, `${path}.actionGraph`, entries, out);
-      }
-      if (scheduledSequences !== undefined) {
-        const scheduledPath = `${path}.scheduledSequences`;
-        if (!Array.isArray(scheduledSequences)) {
-          push(out, scheduledPath, 'expected an array');
-        } else {
-          scheduledSequences.forEach((sequence, index) =>
-            sequences.scheduled(sequence, `${scheduledPath}[${index}]`, out),
-          );
-        }
-      }
-      if (lifecycleSequences !== undefined) {
-        const lifecyclePath = `${path}.lifecycleSequences`;
-        const lifecycle = asRecord(lifecycleSequences, lifecyclePath, out);
-        if (lifecycle !== null) {
-          const supported = new Set([
-            'start',
-            'enable',
-            'disable',
-            'dispelled',
-            'release',
-            'beforeEnhance',
-            'trigger',
-            'enhanceChanged',
-            'afterEnhance',
-            'finish',
-          ]);
-          for (const [key, sequence] of Object.entries(lifecycle)) {
-            if (!supported.has(key)) {
-              push(out, `${lifecyclePath}.${key}`, 'unknown Buff lifecycle sequence');
-              continue;
-            }
-            if (!Array.isArray(sequence)) push(out, `${lifecyclePath}.${key}`, 'expected an array');
-            else
-              sequence.forEach((entry, index) =>
-                sequences.action(entry, `${lifecyclePath}.${key}[${index}]`, out),
-              );
-          }
-        }
-      }
-      if (abilityEventResponses !== undefined) {
-        const responsesPath = `${path}.abilityEventResponses`;
-        if (!Array.isArray(abilityEventResponses)) {
-          push(out, responsesPath, 'expected an array');
-        } else {
-          for (const [index, value] of abilityEventResponses.entries()) {
-            const responsePath = `${responsesPath}[${index}]`;
-            const response = asRecord(value, responsePath, out);
-            if (response === null) continue;
-            for (const key of Object.keys(response)) {
-              if (!['event', 'priority', 'sequence'].includes(key)) {
-                push(out, `${responsePath}.${key}`, 'unknown Buff ability event field');
-              }
-            }
-            requireEnum(response, 'event', buffAbilityEvents, responsePath, out);
-            requireInteger(response, 'priority', responsePath, out);
-            sequences.action(response.sequence, `${responsePath}.sequence`, out);
-          }
-        }
-      }
-      if (igniteEventResponses !== undefined) {
-        const responsesPath = `${path}.igniteEventResponses`;
-        if (!Array.isArray(igniteEventResponses)) {
-          push(out, responsesPath, 'expected an array');
-        } else {
-          for (const [index, value] of igniteEventResponses.entries()) {
-            const responsePath = `${responsesPath}[${index}]`;
-            const response = asRecord(value, responsePath, out);
-            if (response === null) continue;
-            for (const key of Object.keys(response)) {
-              if (!['igniteType', 'finishAfterIgnited', 'sequences'].includes(key)) {
-                push(out, `${responsePath}.${key}`, 'unknown Buff ignite event field');
-              }
-            }
-            requireString(response, 'igniteType', responsePath, out);
-            if (typeof response.finishAfterIgnited !== 'boolean') {
-              push(out, `${responsePath}.finishAfterIgnited`, 'expected boolean');
-            }
-            if (!Array.isArray(response.sequences))
-              push(out, `${responsePath}.sequences`, 'expected an array');
-            else
-              response.sequences.forEach((entry, sequenceIndex) =>
-                sequences.action(entry, `${responsePath}.sequences[${sequenceIndex}]`, out),
-              );
-          }
-        }
-      }
-      if (skillSlotReplacements !== undefined) {
-        const replacementsPath = `${path}.skillSlotReplacements`;
-        if (!Array.isArray(skillSlotReplacements)) {
-          push(out, replacementsPath, 'expected an array');
-        } else {
-          for (const [index, value] of skillSlotReplacements.entries()) {
-            const replacementPath = `${replacementsPath}[${index}]`;
-            const replacement = asRecord(value, replacementPath, out);
-            if (replacement === null) continue;
-            for (const key of Object.keys(replacement)) {
-              if (
-                ![
-                  'skillSlotKey',
-                  'targetSkillKey',
-                  'revertedSkillKey',
-                  'inheritOriginSkillCooldownProgress',
-                  'cacheTimeSeconds',
-                ].includes(key)
-              ) {
-                push(out, `${replacementPath}.${key}`, 'unknown skill slot replacement field');
-              }
-            }
-            requireString(replacement, 'skillSlotKey', replacementPath, out);
-            requireString(replacement, 'targetSkillKey', replacementPath, out);
-            const cacheTime = replacement.cacheTimeSeconds;
-            if (
-              cacheTime !== undefined &&
-              (typeof cacheTime !== 'number' || !Number.isFinite(cacheTime) || cacheTime < 0)
-            )
-              push(out, `${replacementPath}.cacheTimeSeconds`, 'expected non-negative seconds');
-            requireString(replacement, 'revertedSkillKey', replacementPath, out);
-            if (typeof replacement.inheritOriginSkillCooldownProgress !== 'boolean') {
-              push(
-                out,
-                `${replacementPath}.inheritOriginSkillCooldownProgress`,
-                'expected a boolean',
-              );
-            }
-          }
-        }
-      }
-      if (presentation !== undefined) {
-        const presentationRecord = asRecord(presentation, `${path}.presentation`, out);
-        if (presentationRecord !== null)
-          readBuffPresentation(presentationRecord, `${path}.presentation`, (field, message) =>
-            push(out, field, message),
-          );
-      }
-    } catch (error) {
-      push(out, `${path}`, error instanceof Error ? error.message : 'invalid Buff definition');
-    }
-  }
+  fields.optionalBooleans('asChildBuff');
+  fields.optional('lifetimeOwner', oneOf(['currentCastSkill']));
+  for (const key of ['durationSeconds', 'effectiveness'])
+    if (parameters[key] !== undefined)
+      fields.reject(key, 'use the Buff definition and blackboard assignments');
 }

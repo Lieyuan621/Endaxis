@@ -1005,7 +1005,7 @@ const schema_00c954c71749 = {
     description: '同一稳定技能组的 UI 变体，不会产生独立的释放身份。',
   },
 } as const;
-const schema_f26a8de7d3f7 = [
+const schema_863066e7aef9 = [
   {
     kind: 'object',
     fields: {
@@ -1039,7 +1039,7 @@ const schema_f26a8de7d3f7 = [
         options: ['source', 'target'],
         semantics: schema_a4c41ed6f378,
         optional: true,
-        description: '只监听治疗来源或受治疗者；省略时两者都可触发。',
+        description: 'source 监听施加治疗，target 监听接受治疗。省略时按 target 处理。',
       },
     },
   },
@@ -1775,7 +1775,7 @@ const schema_a5af08cb3292 = {
   optional: true,
   description: 'Buff 启用时创建的护盾；护盾的数值、吸收范围、次数和销毁行为由条目配置。',
 } as const;
-const schema_cd63b86fdb1b = {
+const schema_3901284200e6 = {
   kind: 'array',
   element: {
     kind: 'object',
@@ -1783,7 +1783,7 @@ const schema_cd63b86fdb1b = {
       key: { kind: 'string', description: '事件响应在当前技能中的唯一名称。' },
       event: {
         kind: 'union',
-        variants: schema_f26a8de7d3f7,
+        variants: schema_863066e7aef9,
         semantics: { unionVariants: [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}] },
         description: '要监听的战斗事件及其筛选参数。',
       },
@@ -1898,7 +1898,7 @@ const schema_68e0682e1a9f = {
   semantics: { arrayElement: schema_a4c41ed6f378 },
   description: '条件成立时按顺序执行的伤害处理器。',
 } as const;
-const schema_4516d6212e95 = {
+const schema_20f400571e08 = {
   kind: 'array',
   element: {
     kind: 'union',
@@ -1916,7 +1916,7 @@ const schema_4516d6212e95 = {
           sequence: schema_0164b02b9dc4,
           event: {
             kind: 'union',
-            variants: schema_f26a8de7d3f7,
+            variants: schema_863066e7aef9,
             semantics: { unionVariants: [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}] },
             description: '监听一项语义战斗事件。',
           },
@@ -2707,7 +2707,7 @@ export const definitionSchemas = {
       },
       actionGraph: schema_a20dbc08091b,
       modifiers: schema_ddc6c7823daa,
-      eventHandlers: schema_4516d6212e95,
+      eventHandlers: schema_20f400571e08,
       blackboard: schema_04ac62f53921,
       enableSequence: schema_78022e2596fd,
       initializationSequence: schema_b983f675c8a2,
@@ -2915,7 +2915,7 @@ export const definitionSchemas = {
           costs: schema_558c826756dd,
           costFrame: schema_df06170b65b5,
           switchToBuffCast: schema_dda7b9bafc89,
-          eventHandlers: schema_cd63b86fdb1b,
+          eventHandlers: schema_3901284200e6,
           skillTags: schema_54f3a28a51c4,
           blackboard: schema_338b4f4fde4d,
           scheduledSequences: schema_f6b9a1dd719e,
@@ -2985,7 +2985,7 @@ export const definitionSchemas = {
           costs: schema_558c826756dd,
           costFrame: schema_df06170b65b5,
           switchToBuffCast: schema_dda7b9bafc89,
-          eventHandlers: schema_cd63b86fdb1b,
+          eventHandlers: schema_3901284200e6,
           skillTags: schema_54f3a28a51c4,
           blackboard: schema_338b4f4fde4d,
           scheduledSequences: schema_f6b9a1dd719e,
@@ -4034,7 +4034,7 @@ export const definitionSchemas = {
       levelCount: { kind: 'number', description: '这条词条可以解析的等级数量。' },
       actionGraph: schema_a20dbc08091b,
       modifiers: schema_ddc6c7823daa,
-      eventHandlers: schema_4516d6212e95,
+      eventHandlers: schema_20f400571e08,
       blackboard: schema_04ac62f53921,
       enableSequence: schema_78022e2596fd,
       initializationSequence: schema_b983f675c8a2,

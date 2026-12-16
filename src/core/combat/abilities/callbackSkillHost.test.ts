@@ -249,6 +249,15 @@ it('恢复回调宿主后逐帧状态和回执一致，绑定不分配编号或�
     allocateSkillCastId: allocate,
   });
   const bindRestored = vi.fn(restore);
+  const bindings = vi.fn(() => ({
+    operations: { execute: nextExecute, evaluate: () => true },
+    projectiles: {
+      createCallbackSkillHost: bindRestored,
+      launchProjectile: () => {
+        throw new Error('no nested projectile in fixture');
+      },
+    },
+  }));
   const pending = restoreProjectileCallback(
     {
       programId: programs.register(program),
@@ -261,15 +270,10 @@ it('恢复回调宿主后逐帧状态和回执一致，绑定不分配编号或�
     },
     13,
     programs,
-    { execute: nextExecute, evaluate: () => true },
-    {
-      createCallbackSkillHost: bindRestored,
-      launchProjectile: () => {
-        throw new Error('no nested projectile in fixture');
-      },
-    },
+    bindings,
     () => undefined,
   );
+  expect(bindings).toHaveBeenCalledExactlyOnceWith(pending.runtimeState);
   pending.advance(COMBAT_FRAME_INTERVAL);
   pending.beforeReset();
   expect(bindRestored).not.toHaveBeenCalled();
@@ -285,13 +289,7 @@ it('恢复回调宿主后逐帧状态和回执一致，绑定不分配编号或�
     },
     12,
     programs,
-    { execute: nextExecute, evaluate: () => true },
-    {
-      createCallbackSkillHost: bindRestored,
-      launchProjectile: () => {
-        throw new Error('no nested projectile in fixture');
-      },
-    },
+    bindings,
     () => undefined,
   );
   expect(bindRestored).toHaveBeenCalledOnce();

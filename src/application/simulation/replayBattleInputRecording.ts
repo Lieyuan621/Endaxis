@@ -1,3 +1,4 @@
+import { mapSkillCasts } from '../../core/project/scenarioTracks';
 import {
   projectBattleInputFrames,
   type BattleInputFrame,
@@ -8,7 +9,7 @@ import type { RecordedAttackButtonChange } from '../../core/combat/skills/record
 import { COMBAT_FRAMES_PER_SECOND } from '../../core/combat/time/combatClock';
 import { MAX_BATTLE_DURATION_FRAMES, type ScenarioDocument } from '../../core/project/schema';
 import { resolveScenarioInitialFrame } from '../../core/project/skillCastPlacement';
-import { CombatInputSchedule, type ScheduledCombatFrameInput } from './combatInputSchedule';
+import type { ScheduledCombatFrameInput } from './combatInputSchedule';
 import { assertScenarioSimulationEndFrame } from './runStandardPlayerDamageScenarioSimulation';
 import type { ScenarioSimulationService } from './scenarioSimulationService';
 import {
@@ -81,18 +82,12 @@ export function replayBattleInputRecording(
   let consumed: readonly RecordedSkillAction[] = [];
   const pairedJumps = new Set<number>();
   if (plungeAnchors.size) {
-    const probeTracks = scenario.tracks.map(
-      track =>
-        track && {
-          ...track,
-          skillCasts: track.skillCasts.map(cast =>
-            probeCastIds.has(cast.id)
-              ? { ...cast, presentation: { ...cast.presentation, disabled: true } }
-              : cast,
-          ),
-        },
-    ) as ScenarioDocument['tracks'];
-    const probe = run({ ...scenario, tracks: probeTracks }, { probe: plungeAnchors });
+    const probeScenario = mapSkillCasts(scenario, cast =>
+      probeCastIds.has(cast.id)
+        ? { ...cast, presentation: { ...cast.presentation, disabled: true } }
+        : cast,
+    );
+    const probe = run(probeScenario, { probe: plungeAnchors });
     for (const entry of probe.session.runtime.readHistory().entries()) {
       if (
         entry.event === 'PlayerJumpAccepted' &&
@@ -296,8 +291,13 @@ function runRecording(
   }
   const inputs = [...frames.values()].sort((a, b) => a.frame - b.frame);
   const firstFrame = Math.min(resolveScenarioInitialFrame(scenario), inputs[0]?.frame ?? 0);
-  const session = service.createInputCombatSession(scenario, firstFrame, endFrame);
-  const schedule = new CombatInputSchedule(session, inputs, plan.groups, plan.customSkillPrograms);
+  const schedule = service.createScheduledCombat(
+    scenario,
+    { ...plan, inputs },
+    firstFrame,
+    endFrame,
+  );
+  const { session } = schedule;
   if (fromFrame > firstFrame)
     schedule.advanceToFrame(Math.min(endFrame, fromFrame - 1), probe ? 'airAttackProbe' : true);
   if (probe) {

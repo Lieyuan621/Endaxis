@@ -89,6 +89,33 @@ test('多敌人右键菜单与主时间轴使用同一套外观', async ({ page 
   ).toEqual(surfaceStyle);
 });
 
+test('横向滚动后监控网格与敌人同步移动，右键切出落在所点位置', async ({ page }) => {
+  const project = multiEnemyProject('首敌');
+  project.scenarios[0]!.battle.prepFrames = 0;
+  await openProject(page, project);
+  const lane = page.locator('.enemy-life-track').first();
+  const avatar = lane.locator('.life-avatar');
+  const grid = page.locator('.enemy-overview .monitor-grid__line').nth(1);
+  await expect(avatar).toBeVisible();
+  const start = (await box(avatar)).x;
+  const gridStart = await grid.evaluate(line => line.getBoundingClientRect().left);
+  const delta = await page.locator('.timeline-scroll').evaluate(view => {
+    const start = view.scrollLeft;
+    view.scrollLeft += 183;
+    return view.scrollLeft - start;
+  });
+  expect(delta).toBeGreaterThan(0);
+  await expect.poll(async () => Math.round((await box(avatar)).x - start)).toBe(-delta);
+  const gridX = await grid.evaluate(line => line.getBoundingClientRect().left);
+  expect(gridX - gridStart).toBeCloseTo(-delta, 0);
+  const bounds = await box(lane);
+  const x = bounds.x + bounds.width / 2;
+  await page.mouse.click(x, bounds.y + 6, { button: 'right' });
+  await page.locator('.enemy-life-menu').getByRole('button', { name: '切出', exact: true }).click();
+  const marker = await box(lane.getByRole('button', { name: '切出', exact: true }));
+  expect(Math.abs(marker.x + marker.width / 2 - x)).toBeLessThan(4);
+});
+
 test('敌人生命周期拖动可取消，正常提交只需一次撤销', async ({ page }) => {
   await openProject(page, multiEnemyProject('首敌'));
   const marker = page.locator('.life-avatar').first();

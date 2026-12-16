@@ -1,4 +1,16 @@
 <script setup lang="ts">
+import { frameToCondensedTimelinePx, condensedTimelinePxToExactFrame } from '../timelineGeometry';
+import {
+  operationKeycap,
+  type TimelineOperation,
+  type OperationKeycapMode,
+} from '../timelineOperationMarkers';
+import TimelineProjectFiles from '../components/TimelineProjectFiles.vue';
+import TimelineScenarioButtons from '../components/TimelineScenarioButtons.vue';
+import { useScenarioRename, type TimelineProjectMenu } from '../useTimelineProjectMenu';
+
+import type { LoadoutDialog, LoadoutDialogContent } from '../library/useTimelineLoadoutEditor';
+import TimelineToggleRow from '../components/TimelineToggleRow.vue';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { VideoPlay } from '@element-plus/icons-vue';
 import { roundHitDamage } from '../results/hitDamageDisplay';
@@ -20,11 +32,7 @@ import { useI18n } from 'vue-i18n';
 import {
   EaButton,
   EaCloseButton,
-  EaCopyIcon,
-  EaDeleteIcon,
   EaDrawer,
-  EaExportIcon,
-  EaImportIcon,
   EaNumberInput,
   EaPlusIcon,
   EaPopover,
@@ -63,20 +71,8 @@ export interface MobileLibraryEntry {
   skills: readonly { skillKey: string; label: string }[];
 }
 
-export interface MobileOperationHint {
-  textWidth?: number;
-  durationFrames?: number;
-  id: string;
-  frame: number;
-  label: string;
-  kind: 'skill' | 'combo' | 'ultimate' | 'switch' | 'recorded';
-  perfect: boolean;
-}
-
 const props = defineProps<{
-  scenarioName: string;
-  scenarios: readonly { id: string; name: string }[];
-  activeScenarioId: string;
+  menu: TimelineProjectMenu;
   hasRecording?: boolean;
   tracks: readonly MobileTrack[];
   library: readonly MobileLibraryEntry[];
@@ -94,33 +90,19 @@ const props = defineProps<{
   analysis: TimelineDamageAnalysis;
   freezeBands: readonly { startFrame: number; endFrame: number; sourceCastId?: string }[];
   staggerBands: readonly { startFrame: number; endFrame: number }[];
-  operationHints: readonly MobileOperationHint[];
+  operationHints: readonly TimelineOperation[];
   flash?: { id: string; sequence: number };
-  keycapMode: 'keyboard' | 'gamepad';
+  keycapMode: OperationKeycapMode;
   locale: 'zh-CN' | 'en';
   appearance: 'light' | 'dark';
 }>();
 
 const emit = defineEmits<{
-  selectScenario: [id: string];
-  renameScenario: [name: string];
-  addScenario: [];
-  duplicateScenario: [];
-  deleteScenario: [];
   undo: [];
   redo: [];
-  openProject: [];
-  exportProject: [];
-  resetProject: [];
   selectTrack: [index: TrackIndex];
   swapTracks: [from: TrackIndex, to: TrackIndex];
-  openOperator: [index: TrackIndex];
-  openWeapon: [index: TrackIndex];
-  openGear: [index: TrackIndex, slot: 'armor' | 'gloves' | 'accessory1' | 'accessory2'];
-  openOperatorBuild: [];
-  openWeaponBuild: [];
-  openGearBuild: [];
-  openStats: [index: TrackIndex];
+  openLoadout: [target: LoadoutDialog];
   selectCast: [id: string];
   moveCast: [id: string, index: TrackIndex, frame: number];
   placeSkill: [entryKey: string, skillKey: string | undefined, index: TrackIndex, frame: number];
@@ -130,13 +112,12 @@ const emit = defineEmits<{
   setDurationFrames: [frames: number];
   togglePrep: [];
   effectDetail: [sequence: number];
-  hitDetail: [index: TrackIndex, castId: string, hitId: string, executionFrame?: number];
+  hitDetail: [castId: string, hitId: string, executionFrame?: number];
   guideFrame: [frame: number | null];
   replayFrom: [frame: number];
   setLocale: [locale: 'zh-CN' | 'en'];
   setAppearance: [appearance: 'light' | 'dark'];
   setKeycapMode: [mode: 'keyboard' | 'gamepad'];
-  receiveProject: [];
 }>();
 
 const { projectReadOnly, scenarioReadOnly } = useTimelineEditorAccess();
@@ -174,6 +155,13 @@ function locateRecordingPress(frame: number) {
 }
 defineExpose({ openRecordingReplay });
 
+const displayOptions = [
+  'showDurationBars',
+  'showFreezeEffects',
+  'showStaggerBreaks',
+  'showAnomalies',
+  'showOperationHints',
+] as const;
 const displayPrefs = useDisplayPreference('endaxis:mobile-timeline-prefs:v1', value => {
   const stored = preferenceFields(value);
   return {
@@ -194,8 +182,9 @@ const {
   showAnomalies,
 } = toRefs(displayPrefs.value);
 
-const renameActive = ref(false);
-const renameDraft = ref(props.scenarioName);
+const { renaming, renameDraft, beginRename, finishRename, cancelRename } = useScenarioRename(
+  () => props.menu,
+);
 const placement = ref<{ entryKey: string; skillKey?: string; label: string } | null>(null);
 type LibrarySelection = NonNullable<typeof placement.value>;
 const libraryDrag = ref<{ label: string; x: number; y: number; frame: number | null } | null>(null);
@@ -227,10 +216,6 @@ const trackDrag = ref<{
 let suppressTrackClickUntil = 0;
 
 watch(
-  () => props.scenarioName,
-  name => (renameDraft.value = name),
-);
-watch(
   () => props.selectedCastId,
   id => {
     if (id === null) inspectorOpen.value = false;
@@ -241,10 +226,9 @@ watch(scenarioReadOnly, locked => {
   timelineDrag.cancel();
   libraryTouch.cancel();
   placement.value = null;
-  renameActive.value = false;
 });
 watch(
-  () => props.activeScenarioId,
+  () => props.menu.activeId,
   () => {
     timelineDrag.cancel();
     libraryTouch.cancel();
@@ -280,30 +264,13 @@ function setAxisSeconds(field: 'prep' | 'duration', seconds: number | undefined)
   else emit('setDurationFrames', frames);
 }
 
-const COLLAPSED_PREP_PX = 18;
 const startFrame = computed(() => (props.prepExpanded ? -props.prepFrames : 0));
-const prepHeight = computed(() =>
-  props.prepExpanded
-    ? props.prepFrames * PX_PER_FRAME
-    : props.prepFrames > 0
-      ? COLLAPSED_PREP_PX
-      : 0,
-);
-
+const prepHeight = computed(() => frameY(0));
 function frameY(frame: number): number {
-  if (props.prepExpanded) return (frame + props.prepFrames) * PX_PER_FRAME;
-  if (frame < 0)
-    return props.prepFrames > 0
-      ? ((frame + props.prepFrames) / props.prepFrames) * COLLAPSED_PREP_PX
-      : 0;
-  return prepHeight.value + frame * PX_PER_FRAME;
+  return frameToCondensedTimelinePx(frame, props.prepFrames, PX_PER_FRAME, props.prepExpanded);
 }
-
 function yFrame(y: number): number {
-  if (props.prepExpanded) return y / PX_PER_FRAME - props.prepFrames;
-  if (y < prepHeight.value)
-    return props.prepFrames > 0 ? (y / COLLAPSED_PREP_PX - 1) * props.prepFrames : 0;
-  return (y - prepHeight.value) / PX_PER_FRAME;
+  return condensedTimelinePxToExactFrame(y, props.prepFrames, PX_PER_FRAME, props.prepExpanded);
 }
 
 function snapFrame(frame: number): number {
@@ -344,16 +311,13 @@ const operationLayout = computed(() => {
       const top = frameY(hint.frame);
       const recorded = hint.kind === 'recorded';
       const height = recorded
-        ? Math.max(hint.textWidth ?? 14, frameY(hint.frame + (hint.durationFrames ?? 0)) - top)
+        ? Math.max(hint.textWidth, frameY(hint.frame + hint.durationFrames) - top)
         : 14;
       const start = recorded ? top : top - 7;
-      let lane = laneBottoms.findIndex(bottom => start >= bottom + 2);
-      if (lane < 0) {
-        lane = laneBottoms.length;
-        laneBottoms.push(-Infinity);
-      }
+      const available = laneBottoms.findIndex(bottom => start >= bottom + 2);
+      const lane = available < 0 ? laneBottoms.length : available;
       laneBottoms[lane] = start + height;
-      return { ...hint, top, lane, height };
+      return { ...operationKeycap(hint, props.keycapMode, true), top, lane, height };
     });
   const laneCount = Math.min(4, Math.max(1, laneBottoms.length));
   const capGap = 2;
@@ -519,9 +483,9 @@ function handleCastClick(id: string): void {
   openCast(id);
 }
 
-function openLoadoutDialog(action: () => void): void {
+function openLoadoutDialog(content: LoadoutDialogContent): void {
   loadoutOpen.value = false;
-  action();
+  emit('openLoadout', { ...content, trackIndex: props.selectedTrack });
 }
 
 function beginCastDrag(event: PointerEvent, cast: MobileCast, index: TrackIndex): void {
@@ -764,13 +728,6 @@ function clearGuide(): void {
   emit('guideFrame', null);
 }
 
-function commitRename(): void {
-  renameActive.value = false;
-  const name = renameDraft.value.trim();
-  if (!scenarioReadOnly.value && name && name !== props.scenarioName) emit('renameScenario', name);
-  else renameDraft.value = props.scenarioName;
-}
-
 const DEFAULT_ICON = `${import.meta.env.BASE_URL}icons/default_icon.webp`;
 
 const formatDamage = computed(
@@ -778,7 +735,7 @@ const formatDamage = computed(
 );
 
 function setScenario(value: EaSelectValue | EaSelectValue[]): void {
-  if (typeof value === 'string') emit('selectScenario', value);
+  if (typeof value === 'string') props.menu.select(value);
 }
 </script>
 
@@ -787,66 +744,34 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
     <div v-if="view === 'timeline'" class="mobile-topbar">
       <div class="mobile-topbar-actions">
         <div v-if="!projectReadOnly" class="mobile-scenario-tools">
-          <EaButton
-            :disabled="scenarioReadOnly"
-            variant="ghost"
-            size="sm"
-            icon-only
-            class="mobile-scenario-tool"
-            :aria-label="t('timeline.scenario.renameTooltip')"
-            @click="renameActive = true"
-            ><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-              <path
-                d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"
-              /></svg
-          ></EaButton>
-          <EaButton
-            variant="ghost"
-            size="sm"
-            icon-only
-            class="mobile-scenario-tool"
-            :aria-label="t('timeline.scenario.duplicateTooltip')"
-            @click="emit('duplicateScenario')"
-          >
-            <EaCopyIcon />
-          </EaButton>
-          <EaButton
-            :disabled="scenarioReadOnly"
-            v-if="scenarios.length > 1"
-            size="sm"
-            icon-only
-            class="mobile-scenario-tool"
-            variant="danger"
-            :aria-label="t('timeline.scenario.deleteTooltip')"
-            @click="emit('deleteScenario')"
-            ><EaDeleteIcon
-          /></EaButton>
+          <TimelineScenarioButtons :menu="menu" mobile @rename="beginRename" />
           <EaButton
             variant="ghost"
             size="sm"
             icon-only
             class="mobile-scenario-tool"
             :aria-label="t('timeline.scenario.addTooltip')"
-            @click="emit('addScenario')"
+            @click="menu.add()"
             ><EaPlusIcon
           /></EaButton>
         </div>
         <div class="mobile-topbar-secondary">
           <input
-            v-if="renameActive"
+            v-if="renaming"
+            ref="renameInput"
             v-model="renameDraft"
             class="mobile-rename"
             :aria-label="t('timeline.scenario.renameTooltip')"
-            @blur="commitRename"
-            @keydown.enter="commitRename"
-            @keydown.esc="renameActive = false"
+            @blur="finishRename"
+            @keydown.enter="finishRename"
+            @keydown.esc.prevent="cancelRename"
           />
           <EaSelect
             v-else
             class="mobile-scenario-select"
             size="sm"
-            :model-value="activeScenarioId"
-            :options="scenarios.map(item => ({ label: item.name, value: item.id }))"
+            :model-value="menu.activeId"
+            :options="menu.scenarios.map(item => ({ label: item.name, value: item.id }))"
             @change="setScenario"
           />
           <EaPopover
@@ -888,46 +813,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                   {{ t('timeline.header.sectionProject') }}
                 </h4>
                 <div class="mobile-project-actions">
-                  <EaButton
-                    :disabled="projectReadOnly"
-                    size="sm"
-                    class="mobile-project-action"
-                    @click="
-                      moreOpen = false;
-                      emit('openProject');
-                    "
-                    ><EaImportIcon :size="14" /><span>{{ t('common.load') }}</span></EaButton
-                  ><EaButton
-                    :disabled="projectReadOnly"
-                    size="sm"
-                    class="mobile-project-action"
-                    @click="
-                      moreOpen = false;
-                      emit('receiveProject');
-                    "
-                    ><svg
-                      viewBox="0 0 24 24"
-                      width="14"
-                      height="14"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <polyline points="9 11 12 14 22 4" />
-                      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg
-                    ><span>{{ t('timeline.mobile.import') }}</span></EaButton
-                  ><EaButton
-                    size="sm"
-                    class="mobile-project-action mobile-project-action--wide"
-                    @click="
-                      moreOpen = false;
-                      emit('exportProject');
-                    "
-                    ><EaExportIcon :size="14" /><span>{{ t('common.export') }}</span></EaButton
-                  >
+                  <TimelineProjectFiles :menu="menu" mobile @close="moreOpen = false" />
                   <EaButton
                     size="sm"
                     class="mobile-project-action mobile-project-action--wide"
@@ -953,107 +839,14 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
               <section class="mobile-more-section">
                 <h4 class="mobile-more-section__title">{{ t('timeline.mobile.display.title') }}</h4>
                 <div class="header-more-checklist header-more-checklist--grid">
-                  <EaButton
-                    class="header-more-check-row header-more-check-row--compact"
-                    :pressed="showDurationBars"
-                    @click="showDurationBars = !showDurationBars"
-                    ><svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      fill="none"
-                      stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                      stroke-width="1.5"
-                      aria-hidden="true"
-                    >
-                      <rect x="1" y="1" width="14" height="14" rx="2" />
-                      <polyline
-                        v-if="showDurationBars"
-                        points="3,8 6.5,11.5 13,4.5"
-                        stroke-width="2"
-                      /></svg
-                    ><span>{{ t('timeline.mobile.display.showDurationBars') }}</span></EaButton
-                  ><EaButton
-                    class="header-more-check-row header-more-check-row--compact"
-                    :pressed="showFreezeEffects"
-                    @click="showFreezeEffects = !showFreezeEffects"
-                    ><svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      fill="none"
-                      stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                      stroke-width="1.5"
-                      aria-hidden="true"
-                    >
-                      <rect x="1" y="1" width="14" height="14" rx="2" />
-                      <polyline
-                        v-if="showFreezeEffects"
-                        points="3,8 6.5,11.5 13,4.5"
-                        stroke-width="2"
-                      /></svg
-                    ><span>{{ t('timeline.mobile.display.showFreezeEffects') }}</span></EaButton
-                  ><EaButton
-                    class="header-more-check-row header-more-check-row--compact"
-                    :pressed="showStaggerBreaks"
-                    @click="showStaggerBreaks = !showStaggerBreaks"
-                    ><svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      fill="none"
-                      stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                      stroke-width="1.5"
-                      aria-hidden="true"
-                    >
-                      <rect x="1" y="1" width="14" height="14" rx="2" />
-                      <polyline
-                        v-if="showStaggerBreaks"
-                        points="3,8 6.5,11.5 13,4.5"
-                        stroke-width="2"
-                      /></svg
-                    ><span>{{ t('timeline.mobile.display.showStaggerBreaks') }}</span></EaButton
-                  ><EaButton
-                    class="header-more-check-row header-more-check-row--compact"
-                    :pressed="showAnomalies"
-                    @click="showAnomalies = !showAnomalies"
-                    ><svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      fill="none"
-                      stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                      stroke-width="1.5"
-                      aria-hidden="true"
-                    >
-                      <rect x="1" y="1" width="14" height="14" rx="2" />
-                      <polyline
-                        v-if="showAnomalies"
-                        points="3,8 6.5,11.5 13,4.5"
-                        stroke-width="2"
-                      /></svg
-                    ><span>{{ t('timeline.mobile.display.showAnomalies') }}</span></EaButton
-                  ><EaButton
-                    class="header-more-check-row header-more-check-row--compact"
-                    :pressed="showOperationHints"
-                    @click="showOperationHints = !showOperationHints"
-                    ><svg
-                      viewBox="0 0 16 16"
-                      width="12"
-                      height="12"
-                      fill="none"
-                      stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                      stroke-width="1.5"
-                      aria-hidden="true"
-                    >
-                      <rect x="1" y="1" width="14" height="14" rx="2" />
-                      <polyline
-                        v-if="showOperationHints"
-                        points="3,8 6.5,11.5 13,4.5"
-                        stroke-width="2"
-                      /></svg
-                    ><span>{{ t('timeline.mobile.display.showOperationHints') }}</span></EaButton
-                  >
+                  <TimelineToggleRow
+                    v-for="option in displayOptions"
+                    :key="option"
+                    :checked="displayPrefs[option]"
+                    :label="t(`timeline.mobile.display.${option}`)"
+                    :tick-width="2"
+                    @click="displayPrefs[option] = !displayPrefs[option]"
+                  />
                 </div>
               </section>
               <section class="mobile-more-section">
@@ -1092,28 +885,15 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ></label
                   >
                 </div>
-                <EaButton
+
+                <TimelineToggleRow
                   v-if="canCollapsePrep"
-                  class="header-more-check-row header-more-check-row--compact mobile-prep-setting"
-                  :pressed="prepExpanded"
+                  class="mobile-prep-setting"
+                  :checked="prepExpanded"
                   @click="emit('togglePrep')"
-                  ><svg
-                    viewBox="0 0 16 16"
-                    width="12"
-                    height="12"
-                    fill="none"
-                    stroke="color-mix(in srgb, var(--ea-gold) 85%, transparent)"
-                    stroke-width="1.5"
-                    aria-hidden="true"
-                  >
-                    <rect x="1" y="1" width="14" height="14" rx="2" />
-                    <polyline
-                      v-if="prepExpanded"
-                      points="3,8 6.5,11.5 13,4.5"
-                      stroke-width="2"
-                    /></svg
-                  ><span>{{ t('timeline.mobile.timeSettings.expandPrep') }}</span></EaButton
-                >
+                  :tick-width="2"
+                  :label="t('timeline.mobile.timeSettings.expandPrep')"
+                />
               </section>
               <section class="mobile-more-section">
                 <h4 class="mobile-more-section__title">{{ t('timeline.header.sectionPrefs') }}</h4>
@@ -1186,7 +966,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     class="mobile-project-action"
                     @click="
                       moreOpen = false;
-                      emit('resetProject');
+                      menu.reset();
                     "
                     ><svg
                       viewBox="0 0 24 24"
@@ -1584,7 +1364,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
           <EaButton
             :disabled="scenarioReadOnly"
             class="loadout-header loadout-editable tech-style"
-            @click="openLoadoutDialog(() => emit('openOperator', selectedTrack))"
+            @click="openLoadoutDialog({ kind: 'operator' })"
           >
             <span class="loadout-operator"
               ><span class="loadout-operator__avatar"
@@ -1610,19 +1390,19 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             <EaButton
               size="sm"
               :disabled="!selectedTrackModel?.avatar"
-              @click="openLoadoutDialog(() => emit('openOperatorBuild'))"
+              @click="openLoadoutDialog({ kind: 'build', section: 'operator' })"
               >{{ t('timeline.mobile.loadout.operatorStatus') }}</EaButton
             >
             <EaButton
               size="sm"
               :disabled="!selectedTrackModel?.weapon"
-              @click="openLoadoutDialog(() => emit('openWeaponBuild'))"
+              @click="openLoadoutDialog({ kind: 'build', section: 'weapon' })"
               >{{ t('timeline.mobile.loadout.weapon') }}</EaButton
             >
             <EaButton
               size="sm"
               :disabled="!selectedTrackModel?.gears.some(gear => gear.name)"
-              @click="openLoadoutDialog(() => emit('openGearBuild'))"
+              @click="openLoadoutDialog({ kind: 'build', section: 'gear' })"
               >{{ t('timeline.mobile.loadout.equipment') }}</EaButton
             >
           </div>
@@ -1631,7 +1411,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             size="sm"
             class="loadout-stat-action"
             :disabled="!selectedTrackModel?.avatar"
-            @click="openLoadoutDialog(() => emit('openStats', selectedTrack))"
+            @click="openLoadoutDialog({ kind: 'panel' })"
             >{{ t('statDetail.button') }}</EaButton
           >
           <EaButton
@@ -1652,10 +1432,8 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
               :disabled="scenarioReadOnly"
               class="loadout-item loadout-editable tech-style"
               @click="
-                openLoadoutDialog(() =>
-                  selectedTrackModel?.avatar
-                    ? emit('openWeapon', selectedTrack)
-                    : emit('openOperator', selectedTrack),
+                openLoadoutDialog(
+                  selectedTrackModel?.avatar ? { kind: 'weapon' } : { kind: 'operator' },
                 )
               "
               ><span class="loadout-item__icon"
@@ -1680,10 +1458,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 class="loadout-item loadout-editable tech-style border-gear"
                 :class="{ 'is-empty': !gear.name }"
                 @click="
-                  openLoadoutDialog(() =>
+                  openLoadoutDialog(
                     selectedTrackModel?.avatar
-                      ? emit('openGear', selectedTrack, gear.slot)
-                      : emit('openOperator', selectedTrack),
+                      ? { kind: 'gear', slot: gear.slot }
+                      : { kind: 'operator' },
                   )
                 "
                 ><span class="loadout-item__icon"
@@ -1781,15 +1559,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     v-for="(hit, index) in selectedDamage.hitMarkers"
                     :key="`${hit.hitId}-${hit.frame}`"
                     class="actioninfo-damage-hit"
-                    @click="
-                      emit(
-                        'hitDetail',
-                        selectedCastTrack!.index,
-                        selectedCast.id,
-                        hit.hitId,
-                        hit.executionFrame,
-                      )
-                    "
+                    @click="emit('hitDetail', selectedCast.id, hit.hitId, hit.executionFrame)"
                     ><span class="actioninfo-damage-hit__label"
                       >{{ t('timeline.mobile.actionInfo.damageHit', { index: index + 1 })
                       }}<small
@@ -2104,10 +1874,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .mobile-project-actions--danger {
   grid-template-columns: minmax(0, 1fr);
 }
-.mobile-project-action--wide {
+:deep(.mobile-project-action--wide) {
   grid-column: 1 / -1;
 }
-.mobile-project-action.ea-button {
+:deep(.mobile-project-action.ea-button) {
   width: 100%;
   min-width: 0;
   justify-content: flex-start;

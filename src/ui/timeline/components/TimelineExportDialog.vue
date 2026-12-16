@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 导出面板收集项目导出选项或预设选择；文件生成由编辑器执行。 */
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   EaButton,
@@ -19,13 +19,10 @@ import type { GameDataRepository } from '../../../core/game-data/gameDataReposit
 import type { ExportScenarioScope } from '../../../application/editor/projectTransfer';
 
 const props = defineProps<{
-  visible: boolean;
   initialTarget?: 'project' | 'presets';
   presetOperatorSlug?: string;
-  presets: readonly OperatorBuildPreset[];
+  loadPresets: () => Promise<readonly OperatorBuildPreset[] | undefined>;
   gameData: GameDataRepository;
-  presetsReady: boolean;
-  presetsError?: string;
   currentScenarioName: string;
   scenarios: readonly { id: string; name: string }[];
   maxDuration: number;
@@ -34,8 +31,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  'update:visible': [visible: boolean];
-  requestPresets: [];
+  close: [];
   exportPresets: [presets: OperatorBuildPreset[]];
   exportJson: [options: { filename: string; scope: ExportScenarioScope }];
   exportHud: [options: { filename: string }];
@@ -47,11 +43,24 @@ const emit = defineEmits<{
 const { t } = useI18n({ useScope: 'global' });
 const target = ref<'project' | 'presets'>(props.initialTarget ?? 'project');
 const chosenPresets = ref<OperatorBuildPreset[]>([]);
-watch(target, value => {
-  if (value === 'presets') emit('requestPresets');
-});
+const presets = shallowRef<readonly OperatorBuildPreset[] | 'error'>();
+watch(
+  target,
+  async (value, _, onCleanup) => {
+    if (value !== 'presets') return;
+    let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+    });
+    chosenPresets.value = [];
+    presets.value = undefined;
+    const result = await props.loadPresets().catch(() => undefined);
+    if (!cancelled) presets.value = result ?? 'error';
+  },
+  { immediate: true },
+);
 const scope = ref<'all' | 'current' | 'selected'>('all');
-const selectedIds = ref<string[]>([]);
+const selectedIds = ref(props.scenarios.map(scenario => scenario.id));
 const exportScope = computed<ExportScenarioScope>(() =>
   scope.value === 'selected' ? { scenarioIds: selectedIds.value } : scope.value,
 );
@@ -61,12 +70,8 @@ function toggleScenario(id: string, checked: boolean) {
     ? [...selectedIds.value, id]
     : selectedIds.value.filter(value => value !== id);
 }
-const filename = ref('');
-const duration = ref(60);
-const dialogVisible = computed({
-  get: () => props.visible,
-  set: value => emit('update:visible', value),
-});
+const filename = ref(`Endaxis_Timeline_${new Date().toISOString().slice(0, 10)}`);
+const duration = ref(props.maxDuration);
 const currentScenarioSummary = computed(() =>
   t('timeline.export.currentScenarioName', { name: props.currentScenarioName }),
 );
@@ -83,20 +88,6 @@ const dataScopeSummary = computed(() =>
       ),
 );
 
-watch(
-  () => props.visible,
-  visible => {
-    if (!visible) return;
-    target.value = props.initialTarget ?? 'project';
-    if (target.value === 'presets') emit('requestPresets');
-    scope.value = 'all';
-    selectedIds.value = props.scenarios.map(scenario => scenario.id);
-    filename.value = `Endaxis_Timeline_${new Date().toISOString().slice(0, 10)}`;
-    duration.value = Math.max(10, Math.round(props.maxDuration || 120));
-  },
-  { immediate: true },
-);
-
 function imageOptions() {
   return {
     filename: filename.value,
@@ -107,7 +98,8 @@ function imageOptions() {
 
 <template>
   <EaDialog
-    v-model="dialogVisible"
+    model-value
+    @update:model-value="!$event && emit('close')"
     :title="t('fileTransfer.exportTitle')"
     width="680px"
     align-center
@@ -123,8 +115,8 @@ function imageOptions() {
       @update:model-value="target = $event as 'project' | 'presets'"
     />
     <div v-if="target === 'presets'" class="export-dialog-content">
-      <p v-if="presetsError" role="alert">{{ presetsError }}</p>
-      <p v-else-if="!presetsReady">{{ t('fileTransfer.loading') }}</p>
+      <p v-if="presets === 'error'" role="alert">{{ t('operatorPresets.loadError') }}</p>
+      <p v-else-if="presets === undefined">{{ t('fileTransfer.loading') }}</p>
       <template v-else>
         <OperatorPresetSelection
           :presets="presets"

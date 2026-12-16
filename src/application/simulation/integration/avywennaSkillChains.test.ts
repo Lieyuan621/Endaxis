@@ -6,7 +6,7 @@ import { avywenna } from '../../../data/operators/avywenna.generated';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 import { createEmptyScenario } from '../../../core/project/createProject';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { skillSettings } from '../../../data/combat/skillSettings';
 
 describe('艾维文娜技能召回与实体回收', () => {

@@ -39,6 +39,7 @@ import {
   type EaSelectValue,
 } from '@/design-system';
 import EditorHelp from '../editor/EditorHelp.vue';
+import EditorFieldLabel from '../editor/EditorFieldLabel.vue';
 import ReferenceField from '../field-editor/ReferenceField.vue';
 import { resolveFieldEditor } from '../field-editor/fieldEditorDispatch';
 import type { ReferenceChoices } from '../definition-editor/fieldInputConfig';
@@ -75,7 +76,20 @@ const curveCatalog = useTimeScaleCurveCatalog();
 const inputs = ref<Record<string, string>>({});
 const typedDrafts = shallowRef<Record<string, unknown>>({});
 const hasTypedDrafts = computed(() => Object.keys(typedDrafts.value).length > 0);
-function displayedValue(field: NodeFieldSchema): unknown {
+function describeField(field: NodeFieldSchema) {
+  const editor = resolveFieldEditor(field, { nodeKind: props.kind });
+  const original = readNodeField(props.value, field.path);
+  const key = field.path.join('.');
+  const label = fieldName(field.path, props.kind);
+  const help = fieldHelp(field.path, props.kind) || field.description;
+  const staged = editor.control === 'structuredValue' || editor.control === 'timeScaleCurve';
+  const committed = staged ? '' : formatNodeField(original, field);
+  return { field, key, label, help, editor, staged, committed, original };
+}
+type FieldRow = ReturnType<typeof describeField>;
+const rows = computed(() => props.fields.map(describeField));
+
+function displayedValue(field: NodeFieldSchema) {
   const key = field.path.join('.');
   return Object.hasOwn(typedDrafts.value, key)
     ? typedDrafts.value[key]
@@ -88,12 +102,9 @@ function stageStructured(field: NodeFieldSchema, value: unknown) {
   if (sameStructuredValue(value, readNodeField(props.value, field.path))) delete drafts[key];
   else drafts[key] = value;
   typedDrafts.value = drafts;
-  refreshPending();
-}
-function refreshPending() {
   pending.value =
     hasTypedDrafts.value ||
-    props.fields.some(item => inputs.value[item.path.join('.')] !== committedText(item));
+    rows.value.some(({ key, committed }) => inputs.value[key] !== committed);
   emit('pending', pending.value);
 }
 function applyImmediate() {
@@ -102,15 +113,6 @@ function applyImmediate() {
 const pending = ref(false);
 const resetSerial = ref(0);
 const error = ref('');
-function fieldEditor(field: NodeFieldSchema) {
-  return resolveFieldEditor(field, { nodeKind: props.kind });
-}
-function committedText(field: NodeFieldSchema): string {
-  return ['structuredValue', 'timeScaleCurve'].includes(fieldEditor(field).control)
-    ? ''
-    : formatNodeField(readNodeField(props.value, field.path), field);
-}
-
 function collectionChoices(field: NodeFieldSchema) {
   const descriptor = stringCollectionDescriptor(field);
   if (
@@ -157,28 +159,34 @@ function fieldContext(field: NodeFieldSchema) {
   );
 }
 function discardStructured(field: NodeFieldSchema) {
-  inputs.value[field.path.join('.')] = committedText(field);
-  const drafts = { ...typedDrafts.value };
-  delete drafts[field.path.join('.')];
-  typedDrafts.value = drafts;
-  refreshPending();
+  const { key, committed, original } = describeField(field);
+  inputs.value[key] = committed;
+  stageStructured(field, original);
   error.value = '';
-  emit('pending', pending.value);
 }
 function changeStructured(field: NodeFieldSchema, value: unknown) {
-  if (hasTypedDrafts.value) {
-    stageStructured(field, value);
-    return;
-  }
+  if (hasTypedDrafts.value) return stageStructured(field, value);
   change(field.path.join('.'), formatNodeField(value, field));
   applyImmediate();
 }
+const controls = computed(() =>
+  rows.value.map(row => {
+    const { field, key, label, staged } = row;
+    const structured = {
+      key: `${key}:${resetSerial.value}`,
+      value: displayedValue(field),
+      label,
+      editable: !props.readonly,
+      onChange: (next: unknown) => (staged ? stageStructured : changeStructured)(field, next),
+      onDiscard: () => discardStructured(field),
+    };
+    return { ...row, request: blackboardRequest(field), structured };
+  }),
+);
 function reset() {
   resetSerial.value++;
   typedDrafts.value = {};
-  inputs.value = Object.fromEntries(
-    props.fields.map(field => [field.path.join('.'), committedText(field)]),
-  );
+  inputs.value = Object.fromEntries(rows.value.map(({ key, committed }) => [key, committed]));
   pending.value = false;
   error.value = '';
   emit('pending', false);
@@ -214,170 +222,114 @@ function toggleOption(field: NodeFieldSchema, option: string | number | boolean,
   change(field.path.join('.'), JSON.stringify(values));
   applyImmediate();
 }
-function proposalValue(): unknown {
+// 预览与提交使用同一份候选值。结构化字段的引用需要在所有同级修改合并后校验。
+const proposal = computed(() => {
   let value = props.value;
-  for (const field of props.fields) {
-    const key = field.path.join('.');
-    const typed = Object.hasOwn(typedDrafts.value, key);
-    const text = inputs.value[key] ?? '';
-    if (
-      !typed &&
-      (['structuredValue', 'timeScaleCurve'].includes(fieldEditor(field).control) ||
-        text === committedText(field))
-    )
-      continue;
-    value = writeNodeField(
-      value,
-      field.path,
-      typed
-        ? typedDrafts.value[key]
-        : parseNodeField(text, field, fieldName(field.path, props.kind)),
-    );
-  }
-  return value;
-}
-const previewValue = computed(() => {
+  const edits: { row: FieldRow; parsed: unknown; typed: boolean }[] = [];
   try {
-    return proposalValue();
-  } catch {
-    return undefined;
+    for (const row of rows.value) {
+      const { field, key, committed, label, staged } = row;
+      const typed = Object.hasOwn(typedDrafts.value, key);
+      const text = inputs.value[key] ?? '';
+      if (!typed && (staged || text === committed)) continue;
+      const parsed = typed ? typedDrafts.value[key] : parseNodeField(text, field, label);
+      value = writeNodeField(value, field.path, parsed);
+      edits.push({ row, parsed, typed });
+    }
+    return { value, edits };
+  } catch (cause) {
+    return { error: cause };
   }
 });
+
+function validateEdit(
+  { field, original, editor }: FieldRow,
+  parsed: unknown,
+  typed: boolean,
+  value: unknown,
+) {
+  const { control, referenceKind } = editor;
+  const { valueSchema, path } = field;
+  const structured = typed && control === 'structuredValue';
+  if (structured) {
+    validateStructuredValue(valueSchema, original, parsed, {
+      actionValue: value,
+      globalBuff: globalBuffDraftContext(value),
+      graph: props.graph,
+      choices: collectionChoices(field),
+      blackboard: fieldContext(field),
+      kind: props.kind,
+      path,
+    });
+  }
+  if (typed && control === 'timeScaleCurve')
+    assertTimeScaleCurveSelection(original, parsed, curveCatalog.value);
+  if (control === 'stringOperand' && isStringNodeReference(original))
+    return 'actionGraphEditor.invalid';
+  if (parsed === undefined && valueSchema.optional) return;
+
+  const collection = stringCollectionDescriptor(field);
+  if (
+    collection &&
+    !validStringCollection(
+      parsed,
+      original,
+      collection.kind,
+      collection.referenceKind,
+      collectionChoices(field),
+    )
+  )
+    return 'stringCollection.invalid';
+  if (control === 'gameplayTag' && !validCollectionEntry(parsed, 'gameplayTag'))
+    return 'stringCollection.invalidTag';
+  const mapping = resolveBlackboardMapping(field);
+  if (mapping && !validMappingDraft(parsed, original, mapping, fieldContext(field)))
+    return 'actionGraphEditor.invalid';
+  const request = blackboardRequest(field);
+  if (
+    request &&
+    (typeof parsed !== 'string' ||
+      !resolveBlackboardKey(fieldContext(field), parsed, request).valid)
+  )
+    return 'actionGraphEditor.invalid';
+  if (
+    control === 'stringOperand' &&
+    !validStringOperandDraft(parsed, referenceKind, props.referenceChoices)
+  )
+    return 'fieldReference.invalid';
+  if (
+    control === 'reference' &&
+    !(
+      typeof parsed === 'string' &&
+      canSelectReference(referenceKind ?? '', parsed, props.referenceChoices?.[referenceKind ?? ''])
+    )
+  )
+    return 'fieldReference.invalid';
+
+  const ownsGraph = structured && spawnDefinitionResources(valueSchema, props.kind, path);
+  if (
+    !ownsGraph &&
+    (containsActionGraph(parsed) ||
+      (containsGraphReference(parsed) &&
+        !(structured && graphSequenceBoundaries(valueSchema, props.kind, path))))
+  )
+    return 'actionGraphEditor.invalid';
+}
+
 function apply(): boolean {
   if (props.readonly || !pending.value) return true;
   try {
-    const proposal = proposalValue();
-    let value = props.value;
-    for (const field of props.fields) {
-      const text = inputs.value[field.path.join('.')] ?? '';
-      const typed = Object.hasOwn(typedDrafts.value, field.path.join('.'));
-      if (
-        !typed &&
-        (['structuredValue', 'timeScaleCurve'].includes(fieldEditor(field).control) ||
-          text === committedText(field))
-      )
-        continue;
-      const parsed = typed
-        ? typedDrafts.value[field.path.join('.')]
-        : parseNodeField(text, field, fieldName(field.path, props.kind));
-      if (typed && fieldEditor(field).control === 'structuredValue') {
-        if (!field.valueSchema) throw new Error('missing structured value schema');
-        validateStructuredValue(field.valueSchema, readNodeField(props.value, field.path), parsed, {
-          actionValue: proposal,
-          globalBuff: globalBuffDraftContext(proposal),
-          graph: props.graph,
-          choices: collectionChoices(field),
-          blackboard: fieldContext(field),
-          kind: props.kind,
-          path: field.path,
-        });
-      }
-      if (typed && fieldEditor(field).control === 'timeScaleCurve')
-        assertTimeScaleCurveSelection(
-          readNodeField(props.value, field.path),
-          parsed,
-          curveCatalog.value,
-        );
-      const editor = fieldEditor(field);
-      if (
-        editor.control === 'stringOperand' &&
-        isStringNodeReference(readNodeField(props.value, field.path))
-      ) {
-        error.value = t('actionGraphEditor.invalid');
+    const candidate = proposal.value;
+    if ('error' in candidate) throw candidate.error;
+    const { value, edits } = candidate;
+    for (const { row, parsed, typed } of edits) {
+      const problem = validateEdit(row, parsed, typed, value);
+      if (problem) {
+        error.value = t(problem);
         return false;
       }
-      const collection = stringCollectionDescriptor(field);
-      if (
-        collection &&
-        !(parsed === undefined && field.valueSchema.optional) &&
-        !validStringCollection(
-          parsed,
-          readNodeField(props.value, field.path),
-          collection.kind,
-          collection.referenceKind,
-          collectionChoices(field),
-        )
-      ) {
-        error.value = t('stringCollection.invalid');
-        return false;
-      }
-      if (
-        editor.control === 'gameplayTag' &&
-        !(parsed === undefined && field.valueSchema.optional) &&
-        !validCollectionEntry(parsed, 'gameplayTag')
-      ) {
-        error.value = t('stringCollection.invalidTag');
-        return false;
-      }
-      const mapping = resolveBlackboardMapping(field);
-      if (
-        mapping &&
-        !(parsed === undefined && field.valueSchema.optional) &&
-        !validMappingDraft(
-          parsed,
-          readNodeField(props.value, field.path),
-          mapping,
-          fieldContext(field),
-        )
-      ) {
-        error.value = t('actionGraphEditor.invalid');
-        return false;
-      }
-      const request = blackboardRequest(field);
-      if (
-        request &&
-        !(parsed === undefined && field.valueSchema.optional) &&
-        (typeof parsed !== 'string' ||
-          !resolveBlackboardKey(fieldContext(field), parsed, request).valid)
-      ) {
-        error.value = t('actionGraphEditor.invalid');
-        return false;
-      }
-      if (
-        editor.control === 'stringOperand' &&
-        !(parsed === undefined && field.valueSchema.optional) &&
-        !validStringOperandDraft(parsed, editor.referenceKind, props.referenceChoices)
-      ) {
-        error.value = t('fieldReference.invalid');
-        return false;
-      }
-      if (
-        editor.control === 'reference' &&
-        !(parsed === undefined && field.valueSchema.optional) &&
-        !(
-          typeof parsed === 'string' &&
-          canSelectReference(
-            editor.referenceKind ?? '',
-            parsed,
-            props.referenceChoices?.[editor.referenceKind ?? ''],
-          )
-        )
-      ) {
-        error.value = t('fieldReference.invalid');
-        return false;
-      }
-      if (
-        (containsActionGraph(parsed) &&
-          !(
-            typed &&
-            editor.control === 'structuredValue' &&
-            spawnDefinitionResources(field.valueSchema, props.kind, field.path)
-          )) ||
-        (containsGraphReference(parsed) &&
-          !(
-            typed &&
-            editor.control === 'structuredValue' &&
-            (graphSequenceBoundaries(field.valueSchema, props.kind, field.path) ||
-              spawnDefinitionResources(field.valueSchema, props.kind, field.path))
-          ))
-      ) {
-        error.value = t('actionGraphEditor.invalid');
-        return false;
-      }
-      value = writeNodeField(value, field.path, parsed);
     }
-    // Creation overrides can invalidate an unchanged inner read. Recheck the complete
-    // local definition after every sibling proposal, not only when its own field staged.
+    // 改动创建参数也会影响未修改的内层黑板读取。
     if (props.kind === 'createGlobalBuff') {
       const definition = props.fields.find(
         field => field.path.join('.') === 'parameters.definition',
@@ -414,127 +366,82 @@ defineExpose({ apply });
 <template>
   <form @submit.prevent="apply" @keydown.esc.prevent.stop="reset">
     <div
-      v-for="field in fields"
-      :key="field.path.join('.')"
+      v-for="{ field, key, label, help, editor, request, structured } in controls"
+      :key="key"
       class="node-field"
-      :data-field-semantic="fieldEditor(field).semantic"
-      :data-field-control="fieldEditor(field).control"
-      :data-field-fallback="fieldEditor(field).fallback"
+      :data-field-semantic="editor.semantic"
+      :data-field-control="editor.control"
+      :data-field-fallback="editor.fallback"
     >
       <span>
-        <span class="field-name"
-          >{{ fieldName(field.path, kind)
-          }}<EditorHelp
-            v-if="fieldHelp(field.path, kind) || field.description"
-            :text="fieldHelp(field.path, kind) || field.description"
-        /></span>
-        <EditorHelp
-          v-if="fieldEditor(field).fallback"
-          :text="t(`fieldFallback.${fieldEditor(field).fallback}`)"
-        />
+        <EditorFieldLabel class="field-name" :label="label" :help="help" />
+        <EditorHelp v-if="editor.fallback" :text="t(`fieldFallback.${editor.fallback}`)" />
         <small v-if="field.valueSchema.optional">{{ t('actionGraphEditor.optional') }}</small>
       </span>
-      <TimeScaleCurveField
-        v-if="fieldEditor(field).control === 'timeScaleCurve'"
-        :key="`${field.path.join('.')}:${resetSerial}`"
-        :value="displayedValue(field)"
-        :editable="!readonly"
-        :label="fieldName(field.path, kind)"
-        staged
-        @change="stageStructured(field, $event)"
-        @discard="discardStructured(field)"
-      />
+      <TimeScaleCurveField v-if="editor.control === 'timeScaleCurve'" staged v-bind="structured" />
       <StructuredValueField
-        v-else-if="fieldEditor(field).control === 'structuredValue'"
-        :key="`${field.path.join('.')}:${resetSerial}`"
-        :schema="field.valueSchema!"
-        :action-value="previewValue"
+        v-else-if="editor.control === 'structuredValue'"
+        :schema="field.valueSchema"
+        :action-value="proposal.value"
         :graph="graph"
-        :value="displayedValue(field)"
-        :editable="!readonly"
-        :label="fieldName(field.path, kind)"
         :kind="kind"
         :path="field.path"
         :reference-choices="collectionChoices(field)"
-        @change="stageStructured(field, $event)"
-        @discard="discardStructured(field)"
+        v-bind="structured"
       />
       <StringCollectionField
-        v-else-if="fieldEditor(field).control === 'stringCollection'"
-        :key="`${field.path.join('.')}:${resetSerial}`"
-        :value="displayedValue(field)"
-        :editable="!readonly"
+        v-else-if="editor.control === 'stringCollection'"
         :required="!field.valueSchema.optional"
-        :label="fieldName(field.path, kind)"
         :kind="stringCollectionDescriptor(field)!.kind"
         :reference-kind="stringCollectionDescriptor(field)!.referenceKind"
         :reference-choices="collectionChoices(field)"
-        @change="changeStructured(field, $event)"
-        @discard="discardStructured(field)"
+        v-bind="structured"
       />
       <ImageReferenceField
-        v-else-if="fieldEditor(field).control === 'image'"
-        :value="displayedValue(field)"
+        v-else-if="editor.control === 'image'"
+        :value="structured.value"
         :readonly="readonly"
         :optional="field.valueSchema.optional"
-        :label="fieldName(field.path, kind)"
-        @change="changeStructured(field, $event)"
+        :label="label"
+        @change="structured.onChange"
       />
       <GameplayTagField
-        v-else-if="fieldEditor(field).control === 'gameplayTag'"
-        :key="`${field.path.join('.')}:${resetSerial}`"
+        v-else-if="editor.control === 'gameplayTag'"
+        :key="structured.key"
         :allow-unset="field.valueSchema.optional"
-        :value="inputs[field.path.join('.')]"
+        :value="inputs[key]"
         :disabled="readonly"
-        :label="fieldName(field.path, kind)"
-        @change="selectValue(field.path.join('.'), $event)"
+        :label="label"
+        @change="selectValue(key, $event)"
       />
-      <ConditionListField
-        v-else-if="fieldEditor(field).control === 'conditionList'"
-        :value="displayedValue(field)"
-        :key="`${field.path.join('.')}:${resetSerial}`"
-        :editable="!readonly"
-        :label="fieldName(field.path, kind)"
-        @change="changeStructured(field, $event)"
-        @discard="discardStructured(field)"
-      />
+      <ConditionListField v-else-if="editor.control === 'conditionList'" v-bind="structured" />
       <BlackboardMappingField
-        v-else-if="fieldEditor(field).control === 'blackboardMapping'"
-        :value="displayedValue(field)"
-        :key="`${field.path.join('.')}:${resetSerial}`"
+        v-else-if="editor.control === 'blackboardMapping'"
         :descriptor="resolveBlackboardMapping(field)!"
         :required="!field.valueSchema.optional"
-        :editable="!readonly"
-        :label="fieldName(field.path, kind)"
-        @change="changeStructured(field, $event)"
-        @discard="discardStructured(field)"
+        v-bind="structured"
       />
       <BlackboardKeyField
-        v-else-if="blackboardRequest(field)"
-        :value="inputs[field.path.join('.')] ?? ''"
-        :label="fieldName(field.path, kind)"
+        v-else-if="request"
+        :value="inputs[key] ?? ''"
+        :label="label"
         :editable="!readonly"
         :context="fieldContext(field)"
-        :mode="blackboardRequest(field)!.mode"
-        :value-type="blackboardRequest(field)!.valueType"
-        :fallback="blackboardRequest(field)!.fallback"
-        @draft-change="change(field.path.join('.'), $event)"
-        @change="selectValue(field.path.join('.'), $event)"
+        :mode="request.mode"
+        :value-type="request.valueType"
+        :fallback="request.fallback"
+        @draft-change="change(key, $event)"
+        @change="selectValue(key, $event)"
       />
       <StringOperandField
-        v-else-if="fieldEditor(field).control === 'stringOperand'"
-        :value="displayedValue(field)"
-        :key="`${field.path.join('.')}:${resetSerial}`"
-        :label="fieldName(field.path, kind)"
-        :editable="!readonly"
+        v-else-if="editor.control === 'stringOperand'"
         :required="!field.valueSchema.optional"
-        :reference-kind="fieldEditor(field).referenceKind"
+        :reference-kind="editor.referenceKind"
         :reference-choices="referenceChoices"
-        @change="changeStructured(field, $event)"
-        @discard="discardStructured(field)"
+        v-bind="structured"
       />
       <fieldset
-        v-else-if="fieldEditor(field).control === 'levelValues'"
+        v-else-if="editor.control === 'levelValues'"
         :disabled="readonly"
         class="node-field__group"
       >
@@ -542,14 +449,14 @@ defineExpose({ apply });
           :text="levelText(field)"
           :readonly="readonly"
           :required="!field.valueSchema.optional"
-          :label="fieldName(field.path, kind)"
+          :label="label"
           @change="
-            change(field.path.join('.'), $event);
+            change(key, $event);
             applyImmediate();
           "
         />
       </fieldset>
-      <div v-else-if="fieldEditor(field).control === 'multiselect'" class="field-options">
+      <div v-else-if="editor.control === 'multiselect'" class="field-options">
         <EaCheckbox
           :disabled="readonly"
           v-for="option in field.options"
@@ -562,10 +469,10 @@ defineExpose({ apply });
         </EaCheckbox>
         <EaButton
           :disabled="readonly"
-          v-if="field.valueSchema.optional && inputs[field.path.join('.')]"
+          v-if="field.valueSchema.optional && inputs[key]"
           size="sm"
           @click="
-            change(field.path.join('.'), '');
+            change(key, '');
             applyImmediate();
           "
           >{{ t('actionGraphEditor.unset') }}</EaButton
@@ -573,71 +480,65 @@ defineExpose({ apply });
       </div>
       <ReferenceField
         :disabled="readonly"
-        v-else-if="fieldEditor(field).control === 'reference'"
-        :value="inputs[field.path.join('.')]"
-        :label="fieldName(field.path, kind)"
-        :reference-kind="fieldEditor(field).referenceKind!"
-        :choices="referenceChoices?.[fieldEditor(field).referenceKind ?? '']"
+        v-else-if="editor.control === 'reference'"
+        :value="inputs[key]"
+        :label="label"
+        :reference-kind="editor.referenceKind!"
+        :choices="referenceChoices?.[editor.referenceKind ?? '']"
         :allow-unset="field.valueSchema.optional"
-        @change="selectValue(field.path.join('.'), $event)"
+        @change="selectValue(key, $event)"
       />
       <EaSelect
         :disabled="readonly"
-        v-else-if="choices?.[field.path.join('.')]"
+        v-else-if="choices?.[key]"
         class="node-field__control"
-        :aria-label="fieldName(field.path, kind)"
+        :aria-label="label"
         size="sm"
-        :model-value="inputs[field.path.join('.')]"
-        :options="(choices?.[field.path.join('.')] ?? []).map(value => ({ value, label: value }))"
-        @change="selectValue(field.path.join('.'), $event)"
+        :model-value="inputs[key]"
+        :options="(choices?.[key] ?? []).map(value => ({ value, label: value }))"
+        @change="selectValue(key, $event)"
       />
       <EaSelect
         :disabled="readonly"
-        v-else-if="
-          fieldEditor(field).control === 'select' || fieldEditor(field).control === 'boolean'
-        "
+        v-else-if="editor.control === 'select' || editor.control === 'boolean'"
         class="node-field__control"
-        :aria-label="fieldName(field.path, kind)"
+        :aria-label="label"
         size="sm"
-        :model-value="inputs[field.path.join('.')]"
+        :model-value="inputs[key]"
         :options="[
           ...(field.valueSchema.optional
             ? [{ value: '', label: t('actionGraphEditor.unset') }]
             : []),
-          ...(fieldEditor(field).control === 'boolean' ? [true, false] : (field.options ?? [])).map(
-            option => ({
-              value: JSON.stringify(option),
-              label: optionName(option, field.optionLabels),
-            }),
-          ),
+          ...(editor.control === 'boolean' ? [true, false] : (field.options ?? [])).map(option => ({
+            value: JSON.stringify(option),
+            label: optionName(option, field.optionLabels),
+          })),
         ]"
-        @change="selectValue(field.path.join('.'), $event)"
+        @change="selectValue(key, $event)"
       />
       <EaInput
         :disabled="readonly"
-        v-else-if="
-          fieldEditor(field).control === 'number' || fieldEditor(field).control === 'string'
-        "
+        v-else-if="editor.control === 'number' || editor.control === 'string'"
         class="node-field__control"
-        :aria-label="fieldName(field.path, kind)"
+        :aria-label="label"
         size="sm"
-        :type="fieldEditor(field).control === 'number' ? 'number' : 'text'"
+        :type="editor.control === 'number' ? 'number' : 'text'"
         step="any"
-        :model-value="inputs[field.path.join('.')]"
-        @input="change(field.path.join('.'), $event)"
+        :model-value="inputs[key]"
+        @input="change(key, $event)"
         @blur="applyImmediate"
       />
       <EaTextarea
         :disabled="readonly"
         v-else
         class="node-field__control node-field__textarea"
-        :aria-label="fieldName(field.path, kind)"
+        :aria-label="label"
         size="sm"
         variant="code"
         spellcheck="false"
-        :rows="Math.min(8, Math.max(2, (inputs[field.path.join('.')] ?? '').split('\n').length))"
-        :model-value="inputs[field.path.join('.')]"
-        @input="change(field.path.join('.'), $event)"
+        :rows="Math.min(8, Math.max(2, (inputs[key] ?? '').split('\n').length))"
+        :model-value="inputs[key]"
+        @input="change(key, $event)"
         @blur="applyImmediate"
         @keydown.ctrl.enter.prevent="apply"
         @keydown.meta.enter.prevent="apply"

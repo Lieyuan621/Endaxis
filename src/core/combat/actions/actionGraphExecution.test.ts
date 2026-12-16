@@ -15,7 +15,7 @@ import { ActionBlackboard, resolveActionValueOperand } from './actionBlackboard'
 import { CombatActionSequenceRuntime } from './combatActionSequenceRuntime';
 import type { CombatOperationExecutor } from '../skills/skillRuntime';
 import { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
-import { SkillSlotOperationExecutor } from '../skills/skillSlotOperationExecutor';
+import { createSkillSlotExecutor } from '../skills/skillSlotTestFixture';
 import { ActionBlackboardOperationExecutor } from './actionBlackboardOperationExecutor';
 import { RuntimeTargetContext } from '../abilities/runtimeTargetContext';
 import { createNativeEventFixture } from '../events/nativeEventTestFixture';
@@ -988,7 +988,10 @@ describe('直接图执行', () => {
     const definition: ActionGraphDefinition = {
       nodes: {
         skill: {
-          action: { kind: 'disableNormalSkill', parameters: { normalOnly: true } },
+          action: {
+            kind: 'overrideBasicAttackMapping',
+            parameters: { skillIds: ['base'] },
+          },
           next: null,
         },
       },
@@ -997,7 +1000,7 @@ describe('直接图执行', () => {
     const program = compile();
     let next = 1;
     const initial = fixture((_action, _context, data) => {
-      if (data?.kind !== 'disableNormalSkill') throw new Error('missing registration');
+      if (data?.kind !== 'overrideBasicAttackMapping') throw new Error('missing registration');
       data.registrationIds.push(next++);
       return true;
     });
@@ -1390,6 +1393,29 @@ describe('直接图执行', () => {
     expect(running.runtimeState.nodes.find(node => node.id === 'damage')!.state).toBe('pending');
   });
 
+  it('无持续动作的图等待首次许可，重置后仍能再次推进到 ticking', () => {
+    const { runtime } = fixture();
+    const program = createActionGraphCompilation(graph, 1, 'revision-1').compileAll();
+    let allowed = true;
+    const running = runtime.createGraphSequence(program, 'damage', 'interval', {
+      blackboard: new ActionBlackboard(),
+      canExecuteAction: () => allowed,
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      running.tick(1 / 30);
+      expect(running.tryExecute()).toBe(true);
+      allowed = false;
+      running.tick(1 / 30);
+      expect(running.runtimeState.nodes[0]!.state).toBe('started');
+      allowed = true;
+      running.tick(1 / 30);
+      running.tick(1 / 30);
+      expect(running.runtimeState.nodes[0]!.state).toBe('ticking');
+      running.end();
+      running.reset();
+    }
+  });
+
   it('逐节点读取许可，未获许可的节点不执行 End，短路不创建尾部', () => {
     const { runtime, operations } = fixture(() => false);
     const program = createActionGraphCompilation(graph, 1, 'revision-1').compileAll();
@@ -1461,13 +1487,12 @@ describe('直接图执行', () => {
       ],
     };
     const bind = (ability: AbilitySystemRuntime) => {
-      const activate = vi.fn((id: string) => ability.activatePlayerActionMode(id).registrationId);
+      const activate = vi.fn((id: string) => ability.activatePlayerActionMode(id));
       const runtime = new CombatActionSequenceRuntime(
         testCombatOperations({
-          skillSlots: new SkillSlotOperationExecutor({
-            changeSkillSlot: vi.fn(),
+          skillSlots: createSkillSlotExecutor({
             activatePlayerActionMode: activate,
-            finishPlayerActionMode: id => ability.finishPlayerActionModeActivation(id),
+            finishPlayerActionModeActivation: id => ability.finishPlayerActionModeActivation(id),
           }),
         }),
         { blackboard: new ActionBlackboard() },

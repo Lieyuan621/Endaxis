@@ -1,3 +1,4 @@
+import { numberData, stringData } from '../../../core/projection/receiptFields';
 import { resolveImage } from '../../imageResources';
 import type { ImageRef } from '../../../../packages/game-data-contract/src/primitives';
 /**
@@ -54,16 +55,6 @@ function instanceKey(targetId: string, instanceId: number): string {
   return `${targetId}\u0000${instanceId}`;
 }
 
-function receiptString(entry: CombatReceiptEntry, key: string): string | undefined {
-  const value = entry.data?.[key];
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
-}
-
-function receiptNumber(entry: CombatReceiptEntry, key: string): number | undefined {
-  const value = entry.data?.[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
 function sameOptionalIdentity(left: string | undefined, right: string | undefined): boolean {
   return left === undefined || right === undefined || left === right;
 }
@@ -73,7 +64,10 @@ function belongsToPhysicalInput(consumed: ConsumedGuard, input: CombatReceiptEnt
     consumed.entry.frame === input.frame &&
     consumed.entry.targetId === input.targetId &&
     sameOptionalIdentity(consumed.entry.sourceId, input.sourceId) &&
-    sameOptionalIdentity(receiptString(consumed.entry, 'castId'), receiptString(input, 'castId'))
+    sameOptionalIdentity(
+      stringData(consumed.entry.data, 'castId'),
+      stringData(input.data, 'castId'),
+    )
   );
 }
 
@@ -163,8 +157,8 @@ export function projectPhysicalStatusDisplay(
       .reduce((sum, [, layers]) => sum + layers, 0);
 
   for (const entry of physicalEntries) {
-    const buffId = receiptString(entry, 'buffId');
-    const instanceId = receiptNumber(entry, 'instanceId');
+    const buffId = stringData(entry.data, 'buffId');
+    const instanceId = numberData(entry.data, 'instanceId');
     const targetId = entry.targetId;
     if (buffId === undefined || instanceId === undefined || targetId === undefined) continue;
     const superArmor = superArmorFor(targetId);
@@ -173,14 +167,14 @@ export function projectPhysicalStatusDisplay(
     if (buffId === NO_GUARD) {
       const key = instanceKey(targetId, instanceId);
       if (entry.event === 'BuffApplied' || entry.event === 'BuffStackChanged') {
-        guardLayers.set(key, Math.max(0, receiptNumber(entry, 'layers') ?? 0));
+        guardLayers.set(key, Math.max(0, numberData(entry.data, 'layers') ?? 0));
       } else if (entry.event === 'BuffFinished' || entry.event === 'BuffReleased') {
         guardLayers.delete(key);
       } else if (entry.event === 'BuffConsumed') {
         guardLayers.delete(key);
         pendingConsumedGuards.push({
           entry,
-          layers: Math.max(0, receiptNumber(entry, 'layers') ?? 0),
+          layers: Math.max(0, numberData(entry.data, 'layers') ?? 0),
         });
       }
       // 同一技能可以先施加击飞/倒地，再在同帧额外叠加破防。
@@ -190,7 +184,10 @@ export function projectPhysicalStatusDisplay(
     }
 
     let inputEntry = entry;
-    if (buffId === 'buff_physical_do_fracture' && !receiptString(entry, 'physicalInflictionType')) {
+    if (
+      buffId === 'buff_physical_do_fracture' &&
+      !stringData(entry.data, 'physicalInflictionType')
+    ) {
       origins.findAncestor(
         origins.get({ kind: 'buff', ownerId: targetId, instanceId }),
         node => {
@@ -203,7 +200,7 @@ export function projectPhysicalStatusDisplay(
         { throughSequence: Infinity },
       );
     }
-    const inputType = receiptString(inputEntry, 'physicalInflictionType') as
+    const inputType = stringData(inputEntry.data, 'physicalInflictionType') as
       PhysicalInflictionType | undefined;
     const directGuard = buffId === NO_GUARD && entry.producedBy?.kind === 'action';
     if (entry.event !== 'BuffApplied' || (inputType === undefined && !directGuard)) continue;
@@ -221,7 +218,7 @@ export function projectPhysicalStatusDisplay(
     }
 
     const rawLayers = isGuardOnly
-      ? (receiptNumber(entry, 'layers') ?? currentGuardLayers(targetId))
+      ? (numberData(entry.data, 'layers') ?? currentGuardLayers(targetId))
       : inputType !== undefined && consumingActions.has(inputType)
         ? consumed.reduce((sum, candidate) => sum + candidate.layers, 0)
         : currentGuardLayers(targetId);

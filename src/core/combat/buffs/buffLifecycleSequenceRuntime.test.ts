@@ -1,3 +1,6 @@
+import type { AbilityEvent } from '../../../../packages/game-data-contract/src/abilityEvents';
+import { CombatBuffContainer } from './combatBuffs';
+import { TestBuffTarget } from './buffTestFixtures';
 import { testCombatOperations } from '../../../test/combatOperations';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -21,11 +24,7 @@ import { CombatActionSequenceRuntime } from '../actions/combatActionSequenceRunt
 import { CombatAttributeSet } from '../attributes/combatAttributes';
 import { AbilityEventDispatcher } from '../events/abilityEventDispatcher';
 import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
-import type {
-  AbilityEventPayloadMap,
-  NativeKillEvent,
-  SpGainAbilityEvent,
-} from '../events/combatAbilityEvent';
+import type { AbilityEventPayloadMap, CombatAbilityEvent } from '../events/combatAbilityEvent';
 import { abilityEventSkillCastInfo } from '../events/combatAbilityEvent';
 import { EventContextConditionExecutor } from '../events/eventContextConditionExecutor';
 import { createKillEvent } from '../events/killEventTestFixture';
@@ -39,13 +38,13 @@ import {
   createPostSkillRequestListenerState,
   type PostSkillRequestListenerState,
 } from '../state/environmentState';
-import type { AbilityResponseEventName, CombatSkillCastInfo } from '../state/foundationState';
+import type { CombatSkillCastInfo } from '../state/foundationState';
 import { BuffDefinitionOperationTarget } from './buffDefinitionOperationTarget';
-import type { RegisterBuffAbilityEventAction } from './buffLifecycleSequenceRuntime';
+import type { RegisterAbilityResponse } from '../events/abilityEventResponseContext';
 import { attachBuffLifecycleSequences } from './buffLifecycleSequenceRuntime';
 import { BuffOperationExecutor } from './buffOperationExecutor';
 import type { CombatBuff } from './combatBuffs';
-import { CombatBuffContainer, type CombatBuffDefinition } from './combatBuffs';
+import { type CombatBuffDefinition } from './combatBuffs';
 
 const compileGraphEntry = (
   revision: string,
@@ -106,10 +105,18 @@ describe('attachBuffLifecycleSequences', () => {
         {
           id: 'restored-enable-parent',
           stackingType: 'unlimited',
-          damageModifiers: [{ enabledSide: 'attacker', processors: [] }],
         },
         {
-          enable: [{ graph, entry: 'apply', callSite: 'enable' }],
+          lifecycleSequences: {
+            enable: [{ graph, entry: 'apply', callSite: 'enable' }],
+          },
+          damageModifiers: [
+            {
+              enabledSide: 'attacker',
+              processors: [],
+              condition: { graph, entry: null, callSite: 'damageModifier.condition' },
+            },
+          ],
         },
         () =>
           testCombatOperations({
@@ -119,16 +126,9 @@ describe('attachBuffLifecycleSequences', () => {
                 resolveDirectActionTargets(query, context, 'owner')!,
               resolveTarget: () => target,
               resolveEventTarget: () => target,
-              resolveBuffReference: reference => target.resolveHandle(reference),
+              resolveBuffReference: reference => target.container.resolveHandle(reference),
             }),
           }),
-        undefined,
-        [],
-        undefined,
-        [],
-        [],
-        [],
-        { damage: [{ graph, entry: null, callSite: 'damageModifier.condition' }] },
       );
     };
     const original = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
@@ -190,12 +190,20 @@ describe('attachBuffLifecycleSequences', () => {
       },
     });
     const createDefinition = (
-      dispatcher: AbilityEventDispatcher<AbilityResponseEventName, AbilityEventPayloadMap>,
+      dispatcher: AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>,
       reached: string[],
     ) =>
       attachBuffLifecycleSequences<never>(
         { id: 'restored-event-response', stackingType: 'unique' },
-        {},
+        {
+          abilityEventResponses: [
+            {
+              event: 'addedBuff',
+              priority: 3,
+              sequence: responseSequence,
+            },
+          ],
+        },
         () => ({
           execute: step => {
             if (step.kind !== 'triggerCustomAbilityEvent')
@@ -205,20 +213,14 @@ describe('attachBuffLifecycleSequences', () => {
           },
           evaluate: () => true,
         }),
-        undefined,
-        [
-          {
-            event: 'addedBuff',
-            priority: 3,
-            sequence: responseSequence,
-          },
-        ],
-        (event, priority, handle, subscriptions) =>
-          subscriptions === undefined
-            ? dispatcher.registerAction(event, priority, published => handle(published))
-            : dispatcher.bindSubscriptionFor(event, subscriptions[0]!, published =>
-                handle(published),
-              ),
+        {
+          registerAbilityEventAction: (event, priority, handle, subscriptions) =>
+            subscriptions === undefined
+              ? dispatcher.registerAction(event, priority, published => handle(published))
+              : dispatcher.bindSubscriptionFor(event, subscriptions[0]!, published =>
+                  handle(published),
+                ),
+        },
       );
     const event = {
       event: 'addedBuff' as const,
@@ -230,10 +232,7 @@ describe('attachBuffLifecycleSequences', () => {
       },
     };
     const originalReached: string[] = [];
-    const originalDispatcher = new AbilityEventDispatcher<
-      AbilityResponseEventName,
-      AbilityEventPayloadMap
-    >();
+    const originalDispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>();
     const original = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
     const originalDefinition = createDefinition(originalDispatcher, originalReached);
     original.add(originalDefinition, 'source');
@@ -245,10 +244,9 @@ describe('attachBuffLifecycleSequences', () => {
       events: originalDispatcher.runtimeState,
     });
     const restoredReached: string[] = [];
-    const restoredDispatcher = new AbilityEventDispatcher<
-      AbilityResponseEventName,
-      AbilityEventPayloadMap
-    >(saved.events);
+    const restoredDispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>(
+      saved.events,
+    );
     const restored = new CombatBuffContainer<never>(
       'owner',
       new CombatAttributeSet(saved.container.attributes),
@@ -273,17 +271,16 @@ describe('attachBuffLifecycleSequences', () => {
   it.each(['matching', 'other'] as const)(
     'SkillAffix 将唯一请求引用在 %s 施法时转交或释放',
     mode => {
-      const dispatcher = new AbilityEventDispatcher<
-        AbilityResponseEventName,
-        AbilityEventPayloadMap
-      >();
-      const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
+      const dispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>();
+      const container = new TestBuffTarget<never>('owner', new CombatAttributeSet<never>());
       let request: ((info: CombatSkillCastInfo | null) => void) | undefined;
       const dispose = vi.fn();
       const definition = attachBuffLifecycleSequences<never>(
         { id: 'affix', stackingType: 'unique' },
         {
-          enable: [chainEntry('affix-enable', [{ kind: 'skillAffix', parameters: {} }])],
+          lifecycleSequences: {
+            enable: [chainEntry('affix-enable', [{ kind: 'skillAffix', parameters: {} }])],
+          },
         },
         () =>
           testCombatOperations({
@@ -293,17 +290,13 @@ describe('attachBuffLifecycleSequences', () => {
               readProcessingSkillCastId: () => 42,
             }),
           }),
-        undefined,
-        [],
-        undefined,
-        [],
-        [],
-        [],
-        {},
-        (event, callback) => dispatcher.registerCallback(event, callback),
-        callback => {
-          request = callback;
-          return { dispose };
+        {
+          registerAbilityEventCallback: (event, callback) =>
+            dispatcher.registerCallback(event, callback),
+          registerPostSkillCastRequest: callback => {
+            request = callback;
+            return { dispose };
+          },
         },
       );
       const buff = container.add(definition, 'owner')!;
@@ -376,15 +369,15 @@ describe('attachBuffLifecycleSequences', () => {
       { kind: 'skillAffix', parameters: {} },
     ]);
     const createDefinition = (
-      container: CombatBuffContainer<never>,
-      dispatcher: AbilityEventDispatcher<AbilityResponseEventName, AbilityEventPayloadMap>,
+      container: TestBuffTarget<never>,
+      dispatcher: AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>,
       requestState: PostSkillRequestListenerState,
       requestHandlers: Map<number, (info: CombatSkillCastInfo | null) => void>,
       restoredProjectiles?: ProjectileLifecycleRuntime,
     ) =>
       attachBuffLifecycleSequences<never>(
         { id: 'restored-affix', stackingType: 'unique' },
-        { enable: [enableSequence] },
+        { lifecycleSequences: { enable: [enableSequence] } },
         () =>
           testCombatOperations({
             buffs: new BuffOperationExecutor({
@@ -393,45 +386,36 @@ describe('attachBuffLifecycleSequences', () => {
               readProcessingSkillCastId: () => 42,
             }),
           }),
-        undefined,
-        [],
-        undefined,
-        [],
-        [],
-        [],
-        {},
-        (event, callback, subscriptions) =>
-          subscriptions === undefined
-            ? dispatcher.registerCallback(event, callback)
-            : dispatcher.bindSubscriptionFor(event, subscriptions[0]!, callback),
-        createPostRegistrar(requestState, requestHandlers),
-        undefined,
-        (reference, release) => {
-          if (reference.kind === 'entity') {
-            if (restoredProjectiles === undefined) {
-              throw new Error('restored projectile directory is missing');
+        {
+          registerAbilityEventCallback: (event, callback, subscriptions) =>
+            subscriptions === undefined
+              ? dispatcher.registerCallback(event, callback)
+              : dispatcher.bindSubscriptionFor(event, subscriptions[0]!, callback),
+          registerPostSkillCastRequest: createPostRegistrar(requestState, requestHandlers),
+          bindRestoredSkillAffixObjectReference: (reference, release) => {
+            if (reference.kind === 'entity') {
+              if (restoredProjectiles === undefined) {
+                throw new Error('restored projectile directory is missing');
+              }
+              return restoredProjectiles.bindRestoredResetCallback(
+                reference.target.instanceId,
+                reference.resetRegistrationId,
+                release,
+              );
             }
-            return restoredProjectiles.bindRestoredResetCallback(
-              reference.target.instanceId,
-              reference.resetRegistrationId,
-              release,
-            );
-          }
-          if (reference.reference.ownerId !== container.ownerId) {
-            throw new Error('unexpected Buff owner');
-          }
-          const child = container.getInstance(reference.reference.instanceId);
-          if (child === undefined) throw new Error('restored SkillAffix child is missing');
-          return child.bindRecycledCallback(reference.recycleRegistrationId, release);
+            if (reference.reference.ownerId !== container.ownerId) {
+              throw new Error('unexpected Buff owner');
+            }
+            const child = container.getInstance(reference.reference.instanceId);
+            if (child === undefined) throw new Error('restored SkillAffix child is missing');
+            return child.bindRecycledCallback(reference.recycleRegistrationId, release);
+          },
         },
       );
-    const originalDispatcher = new AbilityEventDispatcher<
-      AbilityResponseEventName,
-      AbilityEventPayloadMap
-    >();
+    const originalDispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>();
     const originalRequestState = createPostSkillRequestListenerState();
     const originalRequestHandlers = new Map<number, (info: CombatSkillCastInfo | null) => void>();
-    const original = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
+    const original = new TestBuffTarget<never>('owner', new CombatAttributeSet<never>());
     const originalDefinition = createDefinition(
       original,
       originalDispatcher,
@@ -486,15 +470,14 @@ describe('attachBuffLifecycleSequences', () => {
       requests: originalRequestState,
       projectiles: originalProjectiles.runtimeState,
     });
-    const restoredDispatcher = new AbilityEventDispatcher<
-      AbilityResponseEventName,
-      AbilityEventPayloadMap
-    >(saved.events);
+    const restoredDispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>(
+      saved.events,
+    );
     const restoredRequestHandlers = new Map<number, (info: CombatSkillCastInfo | null) => void>();
     const restoredProjectiles = new ProjectileLifecycleRuntime(() => 2, {
       state: saved.projectiles,
     });
-    const restored = new CombatBuffContainer<never>(
+    const restored = new TestBuffTarget<never>(
       'owner',
       new CombatAttributeSet(saved.container.attributes),
       {
@@ -592,22 +575,24 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'parent', stackingType: 'unlimited' },
       {
-        enable: [
-          chainEntry('parent-enable', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'start', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
-        ],
-        finish: [
-          chainEntry('parent-finish', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'finish', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
-        ],
+        lifecycleSequences: {
+          enable: [
+            chainEntry('parent-enable', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'start', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          ],
+          finish: [
+            chainEntry('parent-finish', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'finish', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          ],
+        },
       },
       () => ({
         execute: (step, context) => {
@@ -675,19 +660,18 @@ describe('attachBuffLifecycleSequences', () => {
   )(
     'SkillAffix独立编号与投射物引用 processing=$processing hasSource=$hasSource lifetime=$name',
     ({ processing, hasSource, finishTicks, recycleDelay, recycleTicks }) => {
-      const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
-      const dispatcher = new AbilityEventDispatcher<
-        AbilityResponseEventName,
-        AbilityEventPayloadMap
-      >();
+      const container = new TestBuffTarget<never>('owner', new CombatAttributeSet<never>());
+      const dispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>();
       const observedInActionPhase: boolean[] = [];
       // 先注册动作，仍必须在后来注册的原生回调之后执行。
       dispatcher.registerAction('skillEnd', 0, () => observedInActionPhase.push(buff.isFinished));
-      const callbacks = new Set<Parameters<RegisterBuffAbilityEventAction>[2]>();
+      const callbacks = new Set<Parameters<RegisterAbilityResponse>[2]>();
       const definition = attachBuffLifecycleSequences<never>(
         { id: 'affix', stackingType: 'unique' },
         {
-          enable: [chainEntry('affix-lifetime-enable', [{ kind: 'skillAffix', parameters: {} }])],
+          lifecycleSequences: {
+            enable: [chainEntry('affix-lifetime-enable', [{ kind: 'skillAffix', parameters: {} }])],
+          },
         },
         () =>
           testCombatOperations({
@@ -700,31 +684,27 @@ describe('attachBuffLifecycleSequences', () => {
               },
             }),
           }),
-        undefined,
-        [],
-        () => {
-          throw new Error('SkillAffix must not register a sequence action');
-        },
-        [],
-        [],
-        [],
-        {},
-        (event, callback) => {
-          expect([
-            'beforeCastSkill',
-            'skillEnd',
-            'outputBuff',
-            'abilityEntitySpawned',
-            'projectileLaunched',
-          ]).toContain(event);
-          callbacks.add(callback);
-          const registration = dispatcher.registerCallback(event, callback);
-          return {
-            dispose: () => {
-              callbacks.delete(callback);
-              registration.dispose();
-            },
-          };
+        {
+          registerAbilityEventAction: () => {
+            throw new Error('SkillAffix must not register a sequence action');
+          },
+          registerAbilityEventCallback: (event, callback) => {
+            expect([
+              'beforeCastSkill',
+              'skillEnd',
+              'outputBuff',
+              'abilityEntitySpawned',
+              'projectileLaunched',
+            ]).toContain(event);
+            callbacks.add(callback);
+            const registration = dispatcher.registerCallback(event, callback);
+            return {
+              dispose: () => {
+                callbacks.delete(callback);
+                registration.dispose();
+              },
+            };
+          },
         },
       );
       const ordinary = {
@@ -886,19 +866,21 @@ describe('attachBuffLifecycleSequences', () => {
   );
 
   it('前序动作失败不提前执行SkillAffix或注册监听', () => {
-    const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
+    const container = new TestBuffTarget<never>('owner', new CombatAttributeSet<never>());
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'blocked-affix', stackingType: 'unique' },
       {
-        enable: [
-          chainEntry('blocked-affix-enable', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'failure', eventParam: 0, target: 'caster' as const },
-            },
-            { kind: 'skillAffix', parameters: {} },
-          ]),
-        ],
+        lifecycleSequences: {
+          enable: [
+            chainEntry('blocked-affix-enable', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'failure', eventParam: 0, target: 'caster' as const },
+              },
+              { kind: 'skillAffix', parameters: {} },
+            ]),
+          ],
+        },
       },
       () =>
         testCombatOperations(
@@ -918,7 +900,7 @@ describe('attachBuffLifecycleSequences', () => {
   });
 
   it('limited counts in Buff events retain Buff provenance, not event or candidate affix identity', () => {
-    const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
+    const container = new TestBuffTarget<never>('operator', new CombatAttributeSet<never>());
     const cast = (id: number) => ({
       skillCastId: id,
       originSkillId: 'skill',
@@ -930,11 +912,55 @@ describe('attachBuffLifecycleSequences', () => {
     matching.recordBuffAffixSkillCastId(99);
     container.add(seal, 'operator', { skillCastInfo: cast(99) })!.recordBuffAffixSkillCastId(42);
     container.add(seal, 'operator', { skillCastInfo: cast(42) })!.finish('other');
-    let handle: Parameters<RegisterBuffAbilityEventAction>[2] | undefined;
+    let handle: Parameters<RegisterAbilityResponse>[2] | undefined;
     let reached = 0;
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'listener', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'beforeCastSkill',
+            priority: 0,
+            sequence: compileGraphEntry(
+              'limited-provenance',
+              'guard',
+              {
+                guard: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: {
+                      condition: { kind: 'conditionNode', nodeId: 'input_1' },
+                    },
+                    whenTrue: { $sequence: 'matched' },
+                  },
+                  next: null,
+                },
+                matched: {
+                  action: {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: { eventName: 'matched', eventParam: 0, target: 'caster' as const },
+                  },
+                  next: null,
+                },
+              },
+              {
+                input_1: {
+                  type: 'boolean',
+                  expression: {
+                    kind: 'buffIdStackCompare',
+                    target: { kind: 'owner' },
+                    compareZeroWhenTargetMissing: false,
+                    buffIds: ['seal'],
+                    sameSourceSkillCast: true,
+                    operator: 'equal',
+                    value: { kind: 'constant', value: 1 },
+                  },
+                },
+              },
+            ),
+          },
+        ],
+      },
       () =>
         testCombatOperations(
           {
@@ -954,53 +980,11 @@ describe('attachBuffLifecycleSequences', () => {
             evaluate: () => false,
           },
         ),
-      undefined,
-      [
-        {
-          event: 'beforeCastSkill',
-          priority: 0,
-          sequence: compileGraphEntry(
-            'limited-provenance',
-            'guard',
-            {
-              guard: {
-                action: {
-                  kind: 'conditional',
-                  parameters: {
-                    condition: { kind: 'conditionNode', nodeId: 'input_1' },
-                  },
-                  whenTrue: { $sequence: 'matched' },
-                },
-                next: null,
-              },
-              matched: {
-                action: {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: { eventName: 'matched', eventParam: 0, target: 'caster' as const },
-                },
-                next: null,
-              },
-            },
-            {
-              input_1: {
-                type: 'boolean',
-                expression: {
-                  kind: 'buffIdStackCompare',
-                  target: { kind: 'owner' },
-                  compareZeroWhenTargetMissing: false,
-                  buffIds: ['seal'],
-                  sameSourceSkillCast: true,
-                  operator: 'equal',
-                  value: { kind: 'constant', value: 1 },
-                },
-              },
-            },
-          ),
+      {
+        registerAbilityEventAction: (_event, _priority, callback) => {
+          handle = callback;
+          return { dispose: () => undefined };
         },
-      ],
-      (_event, _priority, callback) => {
-        handle = callback;
-        return { dispose: () => undefined };
       },
     );
     container.add(definition, 'operator', { skillCastInfo: cast(42) });
@@ -1020,10 +1004,24 @@ describe('attachBuffLifecycleSequences', () => {
 
   it('同一个事件响应切换来源后，后续动作绑定当次施法', () => {
     const castIds: (number | undefined)[] = [];
-    let dispatch!: Parameters<RegisterBuffAbilityEventAction>[2];
+    let dispatch!: Parameters<RegisterAbilityResponse>[2];
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'follow-cast', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'afterSkillApplyCost',
+            priority: 0,
+            sequence: chainEntry('follow-event-cast', [
+              { kind: 'changeOriginSkillToEventContextSkill', parameters: {} },
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'after', eventParam: 0, target: 'caster' },
+              },
+            ]),
+          },
+        ],
+      },
       (buff, _source, cast = buff.skillCastInfo) =>
         testCombatOperations(
           { events: new EventContextConditionExecutor() },
@@ -1035,23 +1033,11 @@ describe('attachBuffLifecycleSequences', () => {
             evaluate: () => false,
           },
         ),
-      undefined,
-      [
-        {
-          event: 'afterSkillApplyCost',
-          priority: 0,
-          sequence: chainEntry('follow-event-cast', [
-            { kind: 'changeOriginSkillToEventContextSkill', parameters: {} },
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'after', eventParam: 0, target: 'caster' },
-            },
-          ]),
+      {
+        registerAbilityEventAction: (_event, _priority, handler) => {
+          dispatch = handler;
+          return { dispose() {} };
         },
-      ],
-      (_event, _priority, handler) => {
-        dispatch = handler;
-        return { dispose() {} };
       },
     );
     const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
@@ -1084,7 +1070,7 @@ describe('attachBuffLifecycleSequences', () => {
     const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeUndefined();
+      expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     });
   });
 
@@ -1101,7 +1087,7 @@ describe('attachBuffLifecycleSequences', () => {
     const context: CombatOperationContext = { blackboard: new ActionBlackboard() };
     withAbilityEventResponseContext(context, published, undefined, () => {
       expect(context.event).toBe(published);
-      expect(context.eventSkillCastInfo).toBeUndefined();
+      expect(abilityEventSkillCastInfo(context.event)).toBeUndefined();
     });
   });
 
@@ -1153,22 +1139,18 @@ describe('attachBuffLifecycleSequences', () => {
     const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'ultimate-form', stackingType: 'unique' },
-      {},
+      {
+        skillSlotReplacements: [
+          {
+            skillSlotKey: 'battleSkill',
+            targetSkillKey: 'battleSkillDuringUltimate',
+            revertedSkillKey: 'battleSkill',
+            cacheTimeSeconds: 0.5,
+            inheritOriginSkillCooldownProgress: true,
+          },
+        ],
+      },
       () => operations,
-      undefined,
-      [],
-      undefined,
-      [],
-      [],
-      [
-        {
-          skillSlotKey: 'battleSkill',
-          targetSkillKey: 'battleSkillDuringUltimate',
-          revertedSkillKey: 'battleSkill',
-          cacheTimeSeconds: 0.5,
-          inheritOriginSkillCooldownProgress: true,
-        },
-      ],
     );
 
     const buff = container.add(definition, 'operator')!;
@@ -1187,7 +1169,16 @@ describe('attachBuffLifecycleSequences', () => {
     const createDefinition = (changes: string[]) =>
       attachBuffLifecycleSequences<never>(
         { id: 'restored-skill-slot', stackingType: 'unique' },
-        {},
+        {
+          skillSlotReplacements: [
+            {
+              skillSlotKey: 'battleSkill',
+              targetSkillKey: 'ultimate-form',
+              revertedSkillKey: 'normal-form',
+              inheritOriginSkillCooldownProgress: true,
+            },
+          ],
+        },
         () => ({
           execute: step => {
             if (step.kind !== 'changeSkillSlot') throw new Error(`unexpected step '${step.kind}'`);
@@ -1196,19 +1187,6 @@ describe('attachBuffLifecycleSequences', () => {
           },
           evaluate: () => true,
         }),
-        undefined,
-        [],
-        undefined,
-        [],
-        [],
-        [
-          {
-            skillSlotKey: 'battleSkill',
-            targetSkillKey: 'ultimate-form',
-            revertedSkillKey: 'normal-form',
-            inheritOriginSkillCooldownProgress: true,
-          },
-        ],
       );
     const originalChanges: string[] = [];
     const original = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
@@ -1287,7 +1265,11 @@ describe('attachBuffLifecycleSequences', () => {
       blackboard: { instance: 0 },
     };
     const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
-    const definition = attachBuffLifecycleSequences(base, sequences, () => operations);
+    const definition = attachBuffLifecycleSequences(
+      base,
+      { lifecycleSequences: sequences },
+      () => operations,
+    );
 
     const first = container.add(definition, 'source', { blackboardValues: { instance: 1 } })!;
     const second = container.add(definition, 'source', { blackboardValues: { instance: 2 } })!;
@@ -1326,14 +1308,16 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'shared', stackingType: 'unlimited' },
       {
-        start: [
-          chainEntry('shared-start', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'started', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
-        ],
+        lifecycleSequences: {
+          start: [
+            chainEntry('shared-start', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'started', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          ],
+        },
       },
       buff => executor(buff.sourceId),
     );
@@ -1368,35 +1352,37 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'target-context', stackingType: 'unique' },
       {
-        enable: [
-          compileGraphEntry('target-context-enable', 'find', {
-            find: {
-              action: {
-                kind: 'findOwnerSpawnedAbilityEntities',
-                parameters: {
-                  owner: { kind: 'source' },
-                  saveToContextKey: 'seals',
+        lifecycleSequences: {
+          enable: [
+            compileGraphEntry('target-context-enable', 'find', {
+              find: {
+                action: {
+                  kind: 'findOwnerSpawnedAbilityEntities',
+                  parameters: {
+                    owner: { kind: 'source' },
+                    saveToContextKey: 'seals',
+                  },
                 },
+                next: 'loop',
               },
-              next: 'loop',
-            },
-            loop: {
-              action: {
-                kind: 'forEachContextTarget',
-                parameters: { targets: { kind: 'context', key: 'seals' } },
-                body: { $sequence: 'visit' },
+              loop: {
+                action: {
+                  kind: 'forEachContextTarget',
+                  parameters: { targets: { kind: 'context', key: 'seals' } },
+                  body: { $sequence: 'visit' },
+                },
+                next: null,
               },
-              next: null,
-            },
-            visit: {
-              action: {
-                kind: 'triggerCustomAbilityEvent',
-                parameters: { eventName: 'visited', eventParam: 0, target: 'caster' as const },
+              visit: {
+                action: {
+                  kind: 'triggerCustomAbilityEvent',
+                  parameters: { eventName: 'visited', eventParam: 0, target: 'caster' as const },
+                },
+                next: null,
               },
-              next: null,
-            },
-          }),
-        ],
+            }),
+          ],
+        },
       },
       () => operations,
     );
@@ -1429,22 +1415,20 @@ describe('attachBuffLifecycleSequences', () => {
         stackingType: 'unlimited',
         blackboard: { instance: 0 },
       },
-      {},
+      {
+        scheduledSequences: [
+          {
+            startFrame: 2,
+            sequence: chainEntry('scheduled-reached', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'reached', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          },
+        ],
+      },
       () => operations,
-      undefined,
-      [],
-      undefined,
-      [
-        {
-          startFrame: 2,
-          sequence: chainEntry('scheduled-reached', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'reached', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
-        },
-      ],
     );
     const first = container.add(definition, 'source', { blackboardValues: { instance: 1 } })!;
     container.add(definition, 'source', { blackboardValues: { instance: 2 } });
@@ -1481,7 +1465,22 @@ describe('attachBuffLifecycleSequences', () => {
     const createDefinition = (reached: string[]) =>
       attachBuffLifecycleSequences<never>(
         { id: 'restored-scheduled', stackingType: 'unique' },
-        {},
+        {
+          scheduledSequences: [
+            {
+              startFrame: 4,
+              sequence: futureSequence,
+            },
+            {
+              startFrame: 3,
+              sequence: earlierFutureSequence,
+            },
+            {
+              startFrame: 1,
+              sequence: pastSequence,
+            },
+          ],
+        },
         () => ({
           execute: step => {
             if (step.kind !== 'triggerCustomAbilityEvent')
@@ -1491,23 +1490,6 @@ describe('attachBuffLifecycleSequences', () => {
           },
           evaluate: () => true,
         }),
-        undefined,
-        [],
-        undefined,
-        [
-          {
-            startFrame: 4,
-            sequence: futureSequence,
-          },
-          {
-            startFrame: 3,
-            sequence: earlierFutureSequence,
-          },
-          {
-            startFrame: 1,
-            sequence: pastSequence,
-          },
-        ],
       );
     const originalReached: string[] = [];
     const original = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
@@ -1549,18 +1531,20 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'persistent-aura', stackingType: 'unlimited' },
       {
-        enable: [
-          chainEntry('persistent-aura-enable', [
-            {
-              kind: 'applyBuff',
-              parameters: {
-                buffs: [{ buffId: 'aura-child' }],
-                targets: { kind: 'fixed', target: 'enemy' },
-                finishByAction: true,
+        lifecycleSequences: {
+          enable: [
+            chainEntry('persistent-aura-enable', [
+              {
+                kind: 'applyBuff',
+                parameters: {
+                  buffs: [{ buffId: 'aura-child' }],
+                  targets: { kind: 'fixed', target: 'enemy' },
+                  finishByAction: true,
+                },
               },
-            },
-          ]),
-        ],
+            ]),
+          ],
+        },
       },
       () => operations,
     );
@@ -1581,7 +1565,7 @@ describe('attachBuffLifecycleSequences', () => {
     const reached: string[] = [];
     const terminal: CombatOperationExecutor = {
       execute: (_step, context) => {
-        reached.push(context!.event!.kind ?? 'native');
+        reached.push(context!.event!.event);
         return true;
       },
       evaluate: condition => {
@@ -1591,7 +1575,63 @@ describe('attachBuffLifecycleSequences', () => {
     const dispatcher = new AbilityEventDispatcher<'beforeTakeDamage', AbilityEventPayloadMap>();
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'damage-listener', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'beforeTakeDamage',
+            priority: 7,
+            sequence: compileGraphEntry(
+              'damage-listener-response',
+              'tags',
+              {
+                tags: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: {
+                      condition: { kind: 'conditionNode', nodeId: 'input_1' },
+                    },
+                    whenTrue: { $sequence: 'source' },
+                  },
+                  next: null,
+                },
+                source: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: { condition: { kind: 'conditionNode', nodeId: 'input_2' } },
+                    whenTrue: { $sequence: 'matched' },
+                  },
+                  next: null,
+                },
+                matched: {
+                  action: {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: { eventName: 'matched', eventParam: 0, target: 'caster' as const },
+                  },
+                  next: null,
+                },
+              },
+              {
+                input_1: {
+                  type: 'boolean',
+                  expression: {
+                    kind: 'eventDamageTagsMatch',
+                    match: 'hasAll',
+                    tags: ['normalSkill'],
+                  },
+                },
+                input_2: {
+                  type: 'boolean',
+                  expression: {
+                    kind: 'targetsEqual',
+                    first: { kind: 'inputTarget' },
+                    second: { kind: 'source' },
+                  },
+                },
+              },
+            ),
+          },
+        ],
+      },
       () =>
         testCombatOperations(
           {
@@ -1600,70 +1640,16 @@ describe('attachBuffLifecycleSequences', () => {
           },
           terminal,
         ),
-      undefined,
-      [
-        {
-          event: 'beforeTakeDamage',
-          priority: 7,
-          sequence: compileGraphEntry(
-            'damage-listener-response',
-            'tags',
-            {
-              tags: {
-                action: {
-                  kind: 'conditional',
-                  parameters: {
-                    condition: { kind: 'conditionNode', nodeId: 'input_1' },
-                  },
-                  whenTrue: { $sequence: 'source' },
-                },
-                next: null,
-              },
-              source: {
-                action: {
-                  kind: 'conditional',
-                  parameters: { condition: { kind: 'conditionNode', nodeId: 'input_2' } },
-                  whenTrue: { $sequence: 'matched' },
-                },
-                next: null,
-              },
-              matched: {
-                action: {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: { eventName: 'matched', eventParam: 0, target: 'caster' as const },
-                },
-                next: null,
-              },
-            },
-            {
-              input_1: {
-                type: 'boolean',
-                expression: {
-                  kind: 'eventDamageTagsMatch',
-                  match: 'hasAll',
-                  tags: ['normalSkill'],
-                },
-              },
-              input_2: {
-                type: 'boolean',
-                expression: {
-                  kind: 'targetsEqual',
-                  first: { kind: 'inputTarget' },
-                  second: { kind: 'source' },
-                },
-              },
-            },
-          ),
+      {
+        registerAbilityEventAction: (event, priority, handle) => {
+          if (event !== 'beforeTakeDamage') throw new Error(`unexpected event '${event}'`);
+          return dispatcher.registerAction(event, priority, context =>
+            handle(context, {
+              inputTarget: { kind: 'operator', operatorId: context.payload.sourceId! },
+              triggerTarget: { kind: 'enemy', enemyId: 'enemy' },
+            }),
+          );
         },
-      ],
-      (event, priority, handle) => {
-        if (event !== 'beforeTakeDamage') throw new Error(`unexpected event '${event}'`);
-        return dispatcher.registerAction(event, priority, context =>
-          handle(context, {
-            inputTarget: { kind: 'operator', operatorId: context.payload.sourceId! },
-            triggerTarget: { kind: 'enemy', enemyId: 'enemy' },
-          }),
-        );
       },
     );
     const container = new CombatBuffContainer<never>('enemy', new CombatAttributeSet<never>());
@@ -1697,7 +1683,7 @@ describe('attachBuffLifecycleSequences', () => {
     buff.finish();
     dispatch(['normalSkill']);
 
-    expect(reached).toEqual(['native', 'native']);
+    expect(reached).toEqual(['beforeTakeDamage', 'beforeTakeDamage']);
   });
 
   it('把失衡归零事件保留为带来源身份的 Ability 事件', () => {
@@ -1714,7 +1700,23 @@ describe('attachBuffLifecycleSequences', () => {
     const dispatcher = new AbilityEventDispatcher<'poiseZero', AbilityEventPayloadMap>();
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'poise-listener', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'poiseZero',
+            priority: 0,
+            sequence: compileGraphEntry('poise-listener-response', 'broken', {
+              broken: {
+                action: {
+                  kind: 'triggerCustomAbilityEvent',
+                  parameters: { eventName: 'broken', eventParam: 0, target: 'caster' as const },
+                },
+                next: null,
+              },
+            }),
+          },
+        ],
+      },
       () =>
         testCombatOperations(
           {
@@ -1722,25 +1724,11 @@ describe('attachBuffLifecycleSequences', () => {
           },
           terminal,
         ),
-      undefined,
-      [
-        {
-          event: 'poiseZero',
-          priority: 0,
-          sequence: compileGraphEntry('poise-listener-response', 'broken', {
-            broken: {
-              action: {
-                kind: 'triggerCustomAbilityEvent',
-                parameters: { eventName: 'broken', eventParam: 0, target: 'caster' as const },
-              },
-              next: null,
-            },
-          }),
+      {
+        registerAbilityEventAction: (event, priority, handle) => {
+          if (event !== 'poiseZero') throw new Error(`unexpected event '${event}'`);
+          return dispatcher.registerAction(event, priority, context => handle(context));
         },
-      ],
-      (event, priority, handle) => {
-        if (event !== 'poiseZero') throw new Error(`unexpected event '${event}'`);
-        return dispatcher.registerAction(event, priority, context => handle(context));
       },
     );
     const container = new CombatBuffContainer<never>('enemy', new CombatAttributeSet<never>());
@@ -1765,10 +1753,23 @@ describe('attachBuffLifecycleSequences', () => {
   it('只在 Buff 启用期间订阅原生击杀事件', () => {
     const reached: string[] = [];
     const received: unknown[] = [];
-    let handler: ((event: NativeKillEvent) => void) | undefined;
+    let handler: ((event: CombatAbilityEvent<'afterKillEntity'>) => void) | undefined;
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'kill-listener', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'afterKillEntity',
+            priority: 3,
+            sequence: chainEntry('kill-listener-extended', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'extended', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          },
+        ],
+      },
       () => ({
         execute: (_step, context) => {
           const event = context!.event!;
@@ -1778,22 +1779,11 @@ describe('attachBuffLifecycleSequences', () => {
         },
         evaluate: () => true,
       }),
-      undefined,
-      [
-        {
-          event: 'afterKillEntity',
-          priority: 3,
-          sequence: chainEntry('kill-listener-extended', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'extended', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
+      {
+        registerAbilityEventAction: (_event, _priority, callback) => {
+          handler = callback;
+          return { dispose: () => (handler = undefined) };
         },
-      ],
-      (_event, _priority, callback) => {
-        handler = callback;
-        return { dispose: () => (handler = undefined) };
       },
     );
     const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
@@ -1819,33 +1809,35 @@ describe('attachBuffLifecycleSequences', () => {
     ['skill', 'refund'],
   ] as const)('Buff OnObtainAtb 不提前过滤 %s/%s', (source, gainKind) => {
     const reached: string[] = [];
-    let handler: ((event: SpGainAbilityEvent) => void) | undefined;
+    let handler: ((event: CombatAbilityEvent<'skillSpGained'>) => void) | undefined;
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'skill-sp-listener', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'skillSpGained',
+            priority: 0,
+            sequence: chainEntry('skill-sp-listener-reached', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'reached', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          },
+        ],
+      },
       () => ({
         execute: (_step, context) => {
-          reached.push(context!.event!.kind ?? 'native');
+          reached.push(context!.event!.event);
           return true;
         },
         evaluate: () => true,
       }),
-      undefined,
-      [
-        {
-          event: 'skillSpGained',
-          priority: 0,
-          sequence: chainEntry('skill-sp-listener-reached', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'reached', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
+      {
+        registerAbilityEventAction: (_event, _priority, callback) => {
+          handler = callback;
+          return { dispose: () => (handler = undefined) };
         },
-      ],
-      (_event, _priority, callback) => {
-        handler = callback;
-        return { dispose: () => (handler = undefined) };
       },
     );
     const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
@@ -1861,7 +1853,7 @@ describe('attachBuffLifecycleSequences', () => {
         amount: 0,
       },
     });
-    expect(reached).toEqual(['native']);
+    expect(reached).toEqual(['skillSpGained']);
   });
 
   it('事件响应可以结束正在执行响应的 Buff 并立即注销自身订阅', () => {
@@ -1885,24 +1877,26 @@ describe('attachBuffLifecycleSequences', () => {
     const dispatcher = new AbilityEventDispatcher<'beforeTakeDamage', AbilityEventPayloadMap>();
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'self-finishing-listener', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'beforeTakeDamage',
+            priority: 0,
+            sequence: chainEntry('self-finishing-listener', [
+              {
+                kind: 'finishCurrentBuff',
+                parameters: { reason: 'early', finishSource: 'actionSource' },
+              },
+            ]),
+          },
+        ],
+      },
       () => terminal,
-      undefined,
-      [
-        {
-          event: 'beforeTakeDamage',
-          priority: 0,
-          sequence: chainEntry('self-finishing-listener', [
-            {
-              kind: 'finishCurrentBuff',
-              parameters: { reason: 'early', finishSource: 'actionSource' },
-            },
-          ]),
+      {
+        registerAbilityEventAction: (event, priority, handle) => {
+          if (event !== 'beforeTakeDamage') throw new Error(`unexpected event '${event}'`);
+          return dispatcher.registerAction(event, priority, context => handle(context));
         },
-      ],
-      (event, priority, handle) => {
-        if (event !== 'beforeTakeDamage') throw new Error(`unexpected event '${event}'`);
-        return dispatcher.registerAction(event, priority, context => handle(context));
       },
     );
     const container = new CombatBuffContainer<never>('enemy', new CombatAttributeSet<never>());
@@ -1953,76 +1947,78 @@ describe('attachBuffLifecycleSequences', () => {
     >();
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'combo-timer', stackingType: 'unique', durationSeconds: 1 },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'beforeCastSkill',
+            priority: 0,
+            sequence: compileGraphEntry(
+              'combo-timer-pause',
+              'guard',
+              {
+                guard: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: {
+                      condition: { kind: 'conditionNode', nodeId: 'input_1' },
+                    },
+                    whenTrue: { $sequence: 'pause' },
+                  },
+                  next: null,
+                },
+                pause: {
+                  action: { kind: 'setCurrentBuffTimePaused', parameters: { paused: true } },
+                  next: null,
+                },
+              },
+              {
+                input_1: {
+                  type: 'boolean',
+                  expression: { kind: 'eventSkillIdIn', skillIds: ['native-power-attack'] },
+                },
+              },
+            ),
+          },
+          {
+            event: 'finishedBuff',
+            priority: 0,
+            sequence: compileGraphEntry(
+              'combo-timer-resume',
+              'guard',
+              {
+                guard: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: {
+                      condition: { kind: 'conditionNode', nodeId: 'input_1' },
+                    },
+                    whenTrue: { $sequence: 'resume' },
+                  },
+                  next: null,
+                },
+                resume: {
+                  action: { kind: 'setCurrentBuffTimePaused', parameters: { paused: false } },
+                  next: null,
+                },
+              },
+              {
+                input_1: {
+                  type: 'boolean',
+                  expression: { kind: 'eventBuffIdMatch', buffIds: ['resume-marker'] },
+                },
+              },
+            ),
+          },
+        ],
+      },
       () => testCombatOperations({ events: new EventContextConditionExecutor() }, terminal),
-      undefined,
-      [
-        {
-          event: 'beforeCastSkill',
-          priority: 0,
-          sequence: compileGraphEntry(
-            'combo-timer-pause',
-            'guard',
-            {
-              guard: {
-                action: {
-                  kind: 'conditional',
-                  parameters: {
-                    condition: { kind: 'conditionNode', nodeId: 'input_1' },
-                  },
-                  whenTrue: { $sequence: 'pause' },
-                },
-                next: null,
-              },
-              pause: {
-                action: { kind: 'setCurrentBuffTimePaused', parameters: { paused: true } },
-                next: null,
-              },
-            },
-            {
-              input_1: {
-                type: 'boolean',
-                expression: { kind: 'eventSkillIdIn', skillIds: ['native-power-attack'] },
-              },
-            },
-          ),
+      {
+        registerAbilityEventAction: (event, priority, handle) => {
+          if (event !== 'beforeCastSkill' && event !== 'finishedBuff') {
+            throw new Error(`unexpected event '${event}'`);
+          }
+          return dispatcher.registerAction(event, priority, context => handle(context));
         },
-        {
-          event: 'finishedBuff',
-          priority: 0,
-          sequence: compileGraphEntry(
-            'combo-timer-resume',
-            'guard',
-            {
-              guard: {
-                action: {
-                  kind: 'conditional',
-                  parameters: {
-                    condition: { kind: 'conditionNode', nodeId: 'input_1' },
-                  },
-                  whenTrue: { $sequence: 'resume' },
-                },
-                next: null,
-              },
-              resume: {
-                action: { kind: 'setCurrentBuffTimePaused', parameters: { paused: false } },
-                next: null,
-              },
-            },
-            {
-              input_1: {
-                type: 'boolean',
-                expression: { kind: 'eventBuffIdMatch', buffIds: ['resume-marker'] },
-              },
-            },
-          ),
-        },
-      ],
-      (event, priority, handle) => {
-        if (event !== 'beforeCastSkill' && event !== 'finishedBuff') {
-          throw new Error(`unexpected event '${event}'`);
-        }
-        return dispatcher.registerAction(event, priority, context => handle(context));
       },
     );
     const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
@@ -2066,11 +2062,55 @@ describe('attachBuffLifecycleSequences', () => {
     const createSequence = vi.spyOn(CombatActionSequenceRuntime.prototype, 'createSequence');
     let registered = 0;
     let disposed = 0;
-    const handles: Array<Parameters<RegisterBuffAbilityEventAction>[2]> = [];
+    const handles: Array<Parameters<RegisterAbilityResponse>[2]> = [];
     let reached = 0;
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'same-priority', stackingType: 'unique' },
-      {},
+      {
+        abilityEventResponses: [
+          {
+            event: 'addedBuff',
+            priority: 0,
+            sequence: compileGraphEntry(
+              'same-priority-first',
+              'guard',
+              {
+                guard: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: { condition: { kind: 'conditionNode', nodeId: 'input_1' } },
+                    whenTrue: { $sequence: 'flag' },
+                  },
+                  next: null,
+                },
+                flag: {
+                  action: {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: { eventName: 'first', eventParam: 0, target: 'caster' as const },
+                  },
+                  next: null,
+                },
+              },
+              {
+                input_1: {
+                  type: 'boolean',
+                  expression: { kind: 'checkMainCharacter', target: { kind: 'owner' } },
+                },
+              },
+            ),
+          },
+          {
+            event: 'addedBuff',
+            priority: 0,
+            sequence: chainEntry('same-priority-second', [
+              {
+                kind: 'triggerCustomAbilityEvent',
+                parameters: { eventName: 'second', eventParam: 0, target: 'caster' as const },
+              },
+            ]),
+          },
+        ],
+      },
       () => ({
         execute: () => {
           reached += 1;
@@ -2078,59 +2118,17 @@ describe('attachBuffLifecycleSequences', () => {
         },
         evaluate: () => false,
       }),
-      undefined,
-      [
-        {
-          event: 'addedBuff',
-          priority: 0,
-          sequence: compileGraphEntry(
-            'same-priority-first',
-            'guard',
-            {
-              guard: {
-                action: {
-                  kind: 'conditional',
-                  parameters: { condition: { kind: 'conditionNode', nodeId: 'input_1' } },
-                  whenTrue: { $sequence: 'flag' },
-                },
-                next: null,
-              },
-              flag: {
-                action: {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: { eventName: 'first', eventParam: 0, target: 'caster' as const },
-                },
-                next: null,
-              },
+      {
+        registerAbilityEventAction: (_event, _priority, handle) => {
+          registered += 1;
+          if (failSecond && registered === 2) throw new Error('second registration failed');
+          handles.push(handle);
+          return {
+            dispose: () => {
+              disposed += 1;
             },
-            {
-              input_1: {
-                type: 'boolean',
-                expression: { kind: 'checkMainCharacter', target: { kind: 'owner' } },
-              },
-            },
-          ),
+          };
         },
-        {
-          event: 'addedBuff',
-          priority: 0,
-          sequence: chainEntry('same-priority-second', [
-            {
-              kind: 'triggerCustomAbilityEvent',
-              parameters: { eventName: 'second', eventParam: 0, target: 'caster' as const },
-            },
-          ]),
-        },
-      ],
-      (_event, _priority, handle) => {
-        registered += 1;
-        if (failSecond && registered === 2) throw new Error('second registration failed');
-        handles.push(handle);
-        return {
-          dispose: () => {
-            disposed += 1;
-          },
-        };
       },
     );
     const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
@@ -2171,15 +2169,60 @@ describe('attachBuffLifecycleSequences', () => {
   it.each(['finish', 'disable'] as const)(
     '同次分发前序%s后，同序列及快照中后续动作均不执行',
     mode => {
-      const dispatcher = new AbilityEventDispatcher<
-        AbilityResponseEventName,
-        AbilityEventPayloadMap
-      >();
+      const dispatcher = new AbilityEventDispatcher<AbilityEvent, AbilityEventPayloadMap>();
       const reached: string[] = [];
       let finishOwner = () => {};
       const definition = attachBuffLifecycleSequences<never>(
         { id: 'finish-during-dispatch', stackingType: 'unique' },
-        {},
+        {
+          abilityEventResponses: ['first', 'second'].map(flag => ({
+            event: 'addedBuff' as const,
+            priority: 0,
+            sequence: compileGraphEntry(
+              `finish-during-dispatch-${flag}`,
+              'set',
+              {
+                set: {
+                  action: {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: { eventName: flag, eventParam: 0, target: 'caster' as const },
+                  },
+                  next: 'guard',
+                },
+                guard: {
+                  action: {
+                    kind: 'conditional',
+                    parameters: {
+                      condition: { kind: 'conditionNode', nodeId: 'input_1' },
+                    },
+                    whenTrue: { $sequence: 'nested' },
+                  },
+                  next: null,
+                },
+                nested: {
+                  action: {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: {
+                      eventName: 'nested-later',
+                      eventParam: 0,
+                      target: 'caster' as const,
+                    },
+                  },
+                  next: null,
+                },
+              },
+              {
+                input_1: {
+                  type: 'boolean',
+                  expression: {
+                    kind: 'probability',
+                    probability: { kind: 'constant', value: 1 },
+                  },
+                },
+              },
+            ),
+          })),
+        },
         () => ({
           execute: step => {
             if (step.kind !== 'triggerCustomAbilityEvent') throw new Error('unexpected step');
@@ -2189,56 +2232,10 @@ describe('attachBuffLifecycleSequences', () => {
           },
           evaluate: () => true,
         }),
-        undefined,
-        ['first', 'second'].map(flag => ({
-          event: 'addedBuff' as const,
-          priority: 0,
-          sequence: compileGraphEntry(
-            `finish-during-dispatch-${flag}`,
-            'set',
-            {
-              set: {
-                action: {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: { eventName: flag, eventParam: 0, target: 'caster' as const },
-                },
-                next: 'guard',
-              },
-              guard: {
-                action: {
-                  kind: 'conditional',
-                  parameters: {
-                    condition: { kind: 'conditionNode', nodeId: 'input_1' },
-                  },
-                  whenTrue: { $sequence: 'nested' },
-                },
-                next: null,
-              },
-              nested: {
-                action: {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: {
-                    eventName: 'nested-later',
-                    eventParam: 0,
-                    target: 'caster' as const,
-                  },
-                },
-                next: null,
-              },
-            },
-            {
-              input_1: {
-                type: 'boolean',
-                expression: {
-                  kind: 'probability',
-                  probability: { kind: 'constant', value: 1 },
-                },
-              },
-            },
-          ),
-        })),
-        (event, priority, handle) =>
-          dispatcher.registerAction(event, priority, published => handle(published)),
+        {
+          registerAbilityEventAction: (event, priority, handle) =>
+            dispatcher.registerAction(event, priority, published => handle(published)),
+        },
       );
       const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());
       const buff = container.add(definition, 'source')!;
@@ -2284,7 +2281,7 @@ describe('attachBuffLifecycleSequences', () => {
     });
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'cold', stackingType: 'unlimited', dispelLevel: 0 },
-      { dispelled: [entry] },
+      { lifecycleSequences: { dispelled: [entry] } },
       () => ({
         execute: (step, context) => {
           if (step.kind !== 'triggerCustomAbilityEvent') throw new Error('unexpected action');
@@ -2329,32 +2326,34 @@ describe('attachBuffLifecycleSequences', () => {
     const definition = attachBuffLifecycleSequences<never>(
       { id: 'layer', stackingType: 'enhanceAndRefresh', maxStackCount: 2 },
       {
-        afterEnhance: [
-          compileGraphEntry('layer-after-enhance', 'callback', {
-            callback: {
-              action: {
-                kind: 'triggerCustomAbilityEvent',
-                parameters: { eventName: 'callback', eventParam: 0, target: 'caster' as const },
+        lifecycleSequences: {
+          afterEnhance: [
+            compileGraphEntry('layer-after-enhance', 'callback', {
+              callback: {
+                action: {
+                  kind: 'triggerCustomAbilityEvent',
+                  parameters: { eventName: 'callback', eventParam: 0, target: 'caster' as const },
+                },
+                next: 'once',
               },
-              next: 'once',
-            },
-            once: {
-              action: {
-                kind: 'once',
-                parameters: {},
-                body: { $sequence: 'body' },
+              once: {
+                action: {
+                  kind: 'once',
+                  parameters: {},
+                  body: { $sequence: 'body' },
+                },
+                next: null,
               },
-              next: null,
-            },
-            body: {
-              action: {
-                kind: 'triggerCustomAbilityEvent',
-                parameters: { eventName: 'callback', eventParam: 0, target: 'caster' as const },
+              body: {
+                action: {
+                  kind: 'triggerCustomAbilityEvent',
+                  parameters: { eventName: 'callback', eventParam: 0, target: 'caster' as const },
+                },
+                next: null,
               },
-              next: null,
-            },
-          }),
-        ],
+            }),
+          ],
+        },
       },
       (buff, sourceId = buff.sourceId) => ({
         execute: (_step, context) => {
@@ -2440,38 +2439,39 @@ describe('attachBuffLifecycleSequences', () => {
       };
       const definition = attachBuffLifecycleSequences<never>(
         { id: 'frozen', stackingType: 'unique' },
-        {},
+        {
+          igniteEventResponses: [
+            {
+              igniteType: 'EndminUlt',
+              finishAfterIgnited: true,
+              sequences: [
+                chainEntry('ignite-reached', [
+                  {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: { eventName: 'reached', eventParam: 0, target: 'caster' as const },
+                  },
+                ]),
+              ],
+            },
+            {
+              igniteType: 'EndminUlt',
+              finishAfterIgnited: false,
+              sequences: [
+                chainEntry('ignite-second-map', [
+                  {
+                    kind: 'triggerCustomAbilityEvent',
+                    parameters: {
+                      eventName: 'second-map',
+                      eventParam: 0,
+                      target: 'caster' as const,
+                    },
+                  },
+                ]),
+              ],
+            },
+          ],
+        },
         () => terminal,
-        undefined,
-        [],
-        undefined,
-        [],
-        [
-          {
-            igniteType: 'EndminUlt',
-            finishAfterIgnited: true,
-            sequences: [
-              chainEntry('ignite-reached', [
-                {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: { eventName: 'reached', eventParam: 0, target: 'caster' as const },
-                },
-              ]),
-            ],
-          },
-          {
-            igniteType: 'EndminUlt',
-            finishAfterIgnited: false,
-            sequences: [
-              chainEntry('ignite-second-map', [
-                {
-                  kind: 'triggerCustomAbilityEvent',
-                  parameters: { eventName: 'second-map', eventParam: 0, target: 'caster' as const },
-                },
-              ]),
-            ],
-          },
-        ],
       );
       const container = new CombatBuffContainer<never>('enemy', new CombatAttributeSet<never>());
       const originalCast = { ...cast, skillCastId: 12, originSkillId: 'original-skill' };
@@ -2517,7 +2517,20 @@ it('物理后置 Buff 监听使用原始注册口并随启停注销，保留挂�
   const received: unknown[] = [];
   const definition = attachBuffLifecycleSequences<never>(
     { id: 'physical-listener', stackingType: 'unique' },
-    {},
+    {
+      abilityEventResponses: [
+        {
+          event: 'afterOutputPhysicalInfliction',
+          priority: 3,
+          sequence: chainEntry('physical-listener-seen', [
+            {
+              kind: 'triggerCustomAbilityEvent',
+              parameters: { eventName: 'seen', eventParam: 0, target: 'caster' as const },
+            },
+          ]),
+        },
+      ],
+    },
     () => ({
       execute: (_step, context) => {
         received.push(context!.event);
@@ -2525,22 +2538,11 @@ it('物理后置 Buff 监听使用原始注册口并随启停注销，保留挂�
       },
       evaluate: () => true,
     }),
-    undefined,
-    [
-      {
-        event: 'afterOutputPhysicalInfliction',
-        priority: 3,
-        sequence: chainEntry('physical-listener-seen', [
-          {
-            kind: 'triggerCustomAbilityEvent',
-            parameters: { eventName: 'seen', eventParam: 0, target: 'caster' as const },
-          },
-        ]),
+    {
+      registerAbilityEventAction: (event, priority, handle) => {
+        if (event !== 'afterOutputPhysicalInfliction') throw new Error('unexpected event');
+        return dispatcher.registerAction(event, priority, published => handle(published));
       },
-    ],
-    (event, priority, handle) => {
-      if (event !== 'afterOutputPhysicalInfliction') throw new Error('unexpected event');
-      return dispatcher.registerAction(event, priority, published => handle(published));
     },
   );
   const container = new CombatBuffContainer<never>('operator', new CombatAttributeSet<never>());

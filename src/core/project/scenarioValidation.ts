@@ -1,75 +1,83 @@
+import { isEnemyInstanceId } from '../game-data/logicalAbilityEntity';
 import { isHitIdentity } from '../derivedObjectIdentity';
 /**
  * 顶层项目校验器使用的场景内部一致性规则。
  * 这里只检查持久化结构和引用关系，不应调用游戏数据或执行战斗规则。
  */
-import { type JsonObject } from './schema';
+import { TRACK_GEAR_SLOTS } from './trackEquipment';
 import { HIT_OVERRIDE_FIELDS } from './hitOverrides';
 import { validateScenarioBuff } from '../game-data/validateGlobalEffectDefinition';
 import { ENEMY_RANKS } from '../game-data/enemyRank';
 import { validateEnemyLifecycle } from './enemyLifecycleValidation';
 import {
   isObject,
-  requireBoolean,
-  requireFiniteNumber,
-  requireNonNegativeInteger,
-  requirePositiveInteger,
-  requireString,
-  validateFiniteNumberRecord,
-  type ValidationIssue,
+  nonNegativeSafeInteger,
+  positiveSafeInteger,
+  randomSeed,
 } from './validationHelpers';
+import {
+  type ValidationIssue,
+  type FieldValidator,
+  arrayOf,
+  listWithUniqueIds,
+  RecordFields,
+  booleanValue,
+  dictionaryOf,
+  finiteNumber,
+  objectFields,
+  oneOf,
+  optional,
+  push,
+  requireString,
+  stringValue,
+} from '../validationFields';
 
 const enemyRanks = new Set<string>(ENEMY_RANKS);
+const validateFiniteNumberRecord = dictionaryOf(finiteNumber, 'any');
 
-export function validateOperatorInstance(
-  value: JsonObject,
-  path: string,
-  issues: ValidationIssue[],
-): void {
-  requireString(value, 'operatorSlug', path, issues);
-  requirePositiveInteger(value.level, `${path}.level`, issues);
-  requireBoolean(value.promoted, `${path}.promoted`, issues);
-  requireNonNegativeInteger(value.potential, `${path}.potential`, issues);
-  requireNonNegativeInteger(value.trustLevel, `${path}.trustLevel`, issues);
-  validateFiniteNumberRecord(value.skillLevels, `${path}.skillLevels`, issues);
-  validateFiniteNumberRecord(value.talentStates, `${path}.talentStates`, issues);
-  if (value.baseStatOverrides !== undefined) {
-    validateFiniteNumberRecord(value.baseStatOverrides, `${path}.baseStatOverrides`, issues);
-  }
+function slot(validate: FieldValidator, missing: string): FieldValidator {
+  return (value, path, out) => {
+    if (value === null) return;
+    if (value === undefined) return push(out, path, missing);
+    if (!isObject(value)) return push(out, path, 'expected an object or null');
+    validate(value, path, out);
+  };
 }
 
-export function validateWeaponInstance(
-  value: JsonObject,
-  path: string,
-  issues: ValidationIssue[],
-): void {
-  requireString(value, 'weaponSlug', path, issues);
-  requirePositiveInteger(value.level, `${path}.level`, issues);
-  requireBoolean(value.tuned, `${path}.tuned`, issues);
-  requireNonNegativeInteger(value.potential, `${path}.potential`, issues);
-  if (!Array.isArray(value.traitLevels)) {
-    issues.push({ path: `${path}.traitLevels`, message: 'expected an array' });
-  } else {
-    value.traitLevels.forEach((level, index) =>
-      requirePositiveInteger(level, `${path}.traitLevels[${index}]`, issues),
-    );
-  }
-}
+const validateGearSlot = slot(
+  objectFields({
+    gearSlug: stringValue,
+    artificingLevels: arrayOf(nonNegativeSafeInteger),
+  }),
+  'missing gear slot',
+);
 
-export function validateGearInstance(
-  value: JsonObject,
-  path: string,
-  issues: ValidationIssue[],
-): void {
-  requireString(value, 'gearSlug', path, issues);
-  if (!Array.isArray(value.artificingLevels)) {
-    issues.push({ path: `${path}.artificingLevels`, message: 'expected an array' });
-  } else {
-    value.artificingLevels.forEach((level, index) =>
-      requireNonNegativeInteger(level, `${path}.artificingLevels[${index}]`, issues),
-    );
-  }
-}
+export const validateTrackLoadout = objectFields({
+  operator: slot(
+    objectFields({
+      operatorSlug: stringValue,
+      level: positiveSafeInteger,
+      promoted: booleanValue,
+      potential: nonNegativeSafeInteger,
+      trustLevel: nonNegativeSafeInteger,
+      skillLevels: validateFiniteNumberRecord,
+      talentStates: validateFiniteNumberRecord,
+      baseStatOverrides: optional(validateFiniteNumberRecord),
+    }),
+    'missing operator instance',
+  ),
+  weapon: slot(
+    objectFields({
+      weaponSlug: stringValue,
+      level: positiveSafeInteger,
+      tuned: booleanValue,
+      potential: nonNegativeSafeInteger,
+      traitLevels: arrayOf(positiveSafeInteger),
+    }),
+    'missing weapon instance',
+  ),
+  gears: objectFields(Object.fromEntries(TRACK_GEAR_SLOTS.map(key => [key, validateGearSlot]))),
+});
 
 export function validateEnemy(value: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isObject(value)) {
@@ -98,15 +106,15 @@ export function validateEnemy(value: unknown, path: string, issues: ValidationIs
     issues.push({ path: `${path}.source`, message: 'expected an object' });
   } else if (value.source.kind === 'prefab') {
     requireString(value.source, 'enemyId', `${path}.source`, issues);
-    requirePositiveInteger(value.source.level, `${path}.source.level`, issues);
+    positiveSafeInteger(value.source.level, `${path}.source.level`, issues);
   } else if (value.source.kind === 'stage') {
     if (value.source.spawnId !== undefined)
       requireString(value.source, 'spawnId', `${path}.source`, issues);
     for (const key of ['stageId', 'enemyId', 'templateId'])
       requireString(value.source, key, `${path}.source`, issues);
-    requirePositiveInteger(value.source.level, `${path}.source.level`, issues);
+    positiveSafeInteger(value.source.level, `${path}.source.level`, issues);
   } else if (value.source.kind === 'custom') {
-    requirePositiveInteger(value.source.level, `${path}.source.level`, issues);
+    positiveSafeInteger(value.source.level, `${path}.source.level`, issues);
   } else {
     issues.push({ path: `${path}.source.kind`, message: 'unknown enemy source kind' });
   }
@@ -118,17 +126,13 @@ export function validateEnemy(value: unknown, path: string, issues: ValidationIs
     issues.push({ path: `${path}.editable`, message: 'expected an object' });
   } else {
     for (const field of ['hp', 'defense', 'superArmor', 'finisherMultiplier']) {
-      requireFiniteNumber(value.editable[field], `${path}.editable.${field}`, issues);
+      finiteNumber(value.editable[field], `${path}.editable.${field}`, issues);
     }
     validateFiniteNumberRecord(value.editable.resistances, `${path}.editable.resistances`, issues);
     if (!isObject(value.editable.stagger)) {
       issues.push({ path: `${path}.editable.stagger`, message: 'expected an object' });
     } else {
-      requireFiniteNumber(
-        value.editable.stagger.maximum,
-        `${path}.editable.stagger.maximum`,
-        issues,
-      );
+      finiteNumber(value.editable.stagger.maximum, `${path}.editable.stagger.maximum`, issues);
       if (!Array.isArray(value.editable.stagger.knotThresholds)) {
         issues.push({
           path: `${path}.editable.stagger.knotThresholds`,
@@ -137,11 +141,7 @@ export function validateEnemy(value: unknown, path: string, issues: ValidationIs
       } else {
         let previous = 0;
         value.editable.stagger.knotThresholds.forEach((threshold, index) => {
-          requireFiniteNumber(
-            threshold,
-            `${path}.editable.stagger.knotThresholds[${index}]`,
-            issues,
-          );
+          finiteNumber(threshold, `${path}.editable.stagger.knotThresholds[${index}]`, issues);
           if (typeof threshold === 'number' && (threshold <= previous || threshold >= 1)) {
             issues.push({
               path: `${path}.editable.stagger.knotThresholds[${index}]`,
@@ -152,13 +152,13 @@ export function validateEnemy(value: unknown, path: string, issues: ValidationIs
         });
       }
       for (const field of ['knotBreakDurationFrames', 'brokenDurationFrames']) {
-        requireNonNegativeInteger(
+        nonNegativeSafeInteger(
           value.editable.stagger[field],
           `${path}.editable.stagger.${field}`,
           issues,
         );
       }
-      requireFiniteNumber(
+      finiteNumber(
         value.editable.stagger.finisherSpRecovery,
         `${path}.editable.stagger.finisherSpRecovery`,
         issues,
@@ -181,10 +181,7 @@ export function validateEnemyInstances(
     }
     if (typeof instance.id !== 'string' || !instance.id.trim())
       issues.push({ path: `${itemPath}.id`, message: 'expected a non-empty enemy instance id' });
-    else if (
-      instance.id !== 'enemy' &&
-      (!instance.id.startsWith('enemy:') || !instance.id.slice(6).trim())
-    )
+    else if (!isEnemyInstanceId(instance.id))
       issues.push({ path: `${itemPath}.id`, message: 'expected enemy or enemy:<instance id>' });
     else if (identities.has(instance.id))
       issues.push({ path: `${itemPath}.id`, message: 'duplicate enemy instance id' });
@@ -195,15 +192,40 @@ export function validateEnemyInstances(
   });
 }
 
+const battleOptions = {
+  random: optional(
+    objectFields({
+      mode: oneOf(['expected', 'sampled'], 'expected expected or sampled'),
+      globalSeed: randomSeed,
+    }),
+  ),
+  automaticControlSwitches: optional(booleanValue),
+  automaticPickup: optional(booleanValue),
+  comboSkillPriority: optional(
+    objectFields({
+      enabled: booleanValue,
+      operatorOrder(value, path, out) {
+        if (
+          !Array.isArray(value) ||
+          value.length > 4 ||
+          value.some(id => typeof id !== 'string' || !id) ||
+          new Set(value).size !== value.length
+        )
+          push(out, path, 'expected up to four distinct operator IDs');
+      },
+    }),
+  ),
+};
+
 export function validateBattle(value: unknown, path: string, issues: ValidationIssue[]): void {
   if (!isObject(value)) {
     issues.push({ path, message: 'expected an object' });
     return;
   }
   if (value.enemyAutomaticDeath !== undefined)
-    requireBoolean(value.enemyAutomaticDeath, `${path}.enemyAutomaticDeath`, issues);
-  requireNonNegativeInteger(value.prepFrames, `${path}.prepFrames`, issues);
-  requirePositiveInteger(value.durationFrames, `${path}.durationFrames`, issues);
+    booleanValue(value.enemyAutomaticDeath, `${path}.enemyAutomaticDeath`, issues);
+  nonNegativeSafeInteger(value.prepFrames, `${path}.prepFrames`, issues);
+  positiveSafeInteger(value.durationFrames, `${path}.durationFrames`, issues);
   for (const field of HIT_OVERRIDE_FIELDS) {
     const overrides = value[field];
     if (overrides === undefined) continue;
@@ -220,51 +242,10 @@ export function validateBattle(value: unknown, path: string, issues: ValidationI
             path: `${markPath}.stagger`,
             message: 'expected a finite non-negative number',
           });
-      } else requireBoolean(mark, markPath, issues);
+      } else booleanValue(mark, markPath, issues);
     }
   }
-  if (value.random !== undefined) {
-    const randomPath = `${path}.random`;
-    if (!isObject(value.random)) {
-      issues.push({ path: randomPath, message: 'expected an object' });
-    } else {
-      if (value.random.mode !== 'expected' && value.random.mode !== 'sampled') {
-        issues.push({ path: `${randomPath}.mode`, message: 'expected expected or sampled' });
-      }
-      const seed = value.random.globalSeed;
-      if (!Number.isInteger(seed) || (seed as number) < 0 || (seed as number) > 0xffffffff) {
-        issues.push({
-          path: `${randomPath}.globalSeed`,
-          message: 'expected a 32-bit unsigned integer',
-        });
-      }
-    }
-  }
-
-  for (const key of ['automaticControlSwitches', 'automaticPickup'] as const) {
-    if (value[key] !== undefined && typeof value[key] !== 'boolean')
-      issues.push({ path: `${path}.${key}`, message: 'expected a boolean' });
-  }
-
-  if (value.comboSkillPriority !== undefined) {
-    const priorityPath = `${path}.comboSkillPriority`;
-    const priority = value.comboSkillPriority;
-    if (!isObject(priority)) issues.push({ path: priorityPath, message: 'expected an object' });
-    else {
-      requireBoolean(priority.enabled, `${priorityPath}.enabled`, issues);
-      const order = priority.operatorOrder;
-      if (
-        !Array.isArray(order) ||
-        order.length > 4 ||
-        order.some(id => typeof id !== 'string' || id.length === 0) ||
-        new Set(order).size !== order.length
-      )
-        issues.push({
-          path: `${priorityPath}.operatorOrder`,
-          message: 'expected up to four distinct operator IDs',
-        });
-    }
-  }
+  new RecordFields(value, path, issues).validate(battleOptions);
 
   if (value.simulationRange !== undefined) {
     const rangePath = `${path}.simulationRange`;
@@ -275,7 +256,7 @@ export function validateBattle(value: unknown, path: string, issues: ValidationI
         const frame = value.simulationRange[field];
         if (frame === undefined) continue;
         const framePath = `${rangePath}.${field}`;
-        requireNonNegativeInteger(frame, framePath, issues);
+        nonNegativeSafeInteger(frame, framePath, issues);
         if (
           typeof frame === 'number' &&
           typeof value.durationFrames === 'number' &&
@@ -298,7 +279,7 @@ export function validateBattle(value: unknown, path: string, issues: ValidationI
     issues.push({ path: `${path}.resourceRules`, message: 'expected an object' });
   } else {
     for (const field of ['maxSp', 'initialSp', 'spRecoveryPerSecond']) {
-      requireFiniteNumber(value.resourceRules[field], `${path}.resourceRules.${field}`, issues);
+      finiteNumber(value.resourceRules[field], `${path}.resourceRules.${field}`, issues);
     }
     if (
       typeof value.resourceRules.maxSp === 'number' &&
@@ -313,121 +294,35 @@ export function validateBattle(value: unknown, path: string, issues: ValidationI
   }
 }
 
-export function validateGlobalConfig(
-  value: unknown,
-  path: string,
-  issues: ValidationIssue[],
-): void {
-  if (!isObject(value)) {
-    issues.push({ path, message: 'expected an object' });
-    return;
-  }
-  if (value.effects !== undefined) {
-    if (!Array.isArray(value.effects)) {
-      issues.push({ path: `${path}.effects`, message: 'expected an array' });
-    } else {
-      const seen = new Set<string>();
-      value.effects.forEach((effect, index) => {
-        const effectPath = `${path}.effects[${index}]`;
-        if (!isObject(effect)) {
-          issues.push({ path: effectPath, message: 'expected an object' });
-          return;
-        }
-        const effectId = requireString(effect, 'effectId', effectPath, issues);
-        if (effectId !== null) {
-          if (seen.has(effectId)) {
-            issues.push({
-              path: `${effectPath}.effectId`,
-              message: 'duplicate global effect reference',
-            });
-          }
-          seen.add(effectId);
-        }
-        requireBoolean(effect.enabled, `${effectPath}.enabled`, issues);
-      });
-    }
-  }
+export const validateGlobalConfig = objectFields({
+  effects: optional(
+    listWithUniqueIds('effectId', 'duplicate global effect reference', { enabled: booleanValue }),
+  ),
+  customBuff: optional(validateScenarioBuff),
+});
 
-  if (value.customBuff !== undefined) {
-    validateScenarioBuff(value.customBuff, `${path}.customBuff`, issues);
-  }
-}
-
-export function validateMechanics(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (!isObject(value)) {
-    issues.push({ path, message: 'expected an object' });
-    return;
-  }
-  if (!Array.isArray(value.selections)) {
-    issues.push({ path: `${path}.selections`, message: 'expected an array' });
-    return;
-  }
-
-  const ids = new Set<string>();
-  value.selections.forEach((selection, index) => {
-    const selectionPath = `${path}.selections[${index}]`;
-    if (!isObject(selection)) {
-      issues.push({ path: selectionPath, message: 'expected an object' });
-      return;
-    }
-    const id = requireString(selection, 'id', selectionPath, issues);
-    if (id !== null && ids.has(id)) {
-      issues.push({ path: `${selectionPath}.id`, message: 'duplicate mechanic selection id' });
-    }
-    if (id !== null) ids.add(id);
-    requireString(selection, 'mechanicId', selectionPath, issues);
-    requireBoolean(selection.enabled, `${selectionPath}.enabled`, issues);
-
-    if (!isObject(selection.parameters)) {
-      issues.push({ path: `${selectionPath}.parameters`, message: 'expected an object' });
-      return;
-    }
-    for (const [key, parameter] of Object.entries(selection.parameters)) {
-      if (
-        typeof parameter !== 'boolean' &&
-        typeof parameter !== 'number' &&
-        typeof parameter !== 'string'
-      ) {
-        issues.push({
-          path: `${selectionPath}.parameters.${key}`,
-          message: 'expected a boolean, finite number, or string',
-        });
-      } else if (typeof parameter === 'number' && !Number.isFinite(parameter)) {
-        issues.push({
-          path: `${selectionPath}.parameters.${key}`,
-          message: 'expected a boolean, finite number, or string',
-        });
-      }
-    }
-  });
-}
-
-export function validateEditor(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (!isObject(value)) {
-    issues.push({ path, message: 'expected an object' });
-    return;
-  }
-  if (!Array.isArray(value.trackHeightWeights) || value.trackHeightWeights.length !== 4) {
-    issues.push({ path: `${path}.trackHeightWeights`, message: 'expected exactly four weights' });
-  } else {
-    value.trackHeightWeights.forEach((weight, index) =>
-      requireFiniteNumber(weight, `${path}.trackHeightWeights[${index}]`, issues),
-    );
-  }
-  requireBoolean(value.prepExpanded, `${path}.prepExpanded`, issues);
-  if (value.initialUltimateEnergyPreset !== undefined) {
-    const presetPath = `${path}.initialUltimateEnergyPreset`;
-    if (!isObject(value.initialUltimateEnergyPreset)) {
-      issues.push({ path: presetPath, message: 'expected an object' });
-    } else {
-      if (!['empty', 'full', 'custom'].includes(String(value.initialUltimateEnergyPreset.mode))) {
-        issues.push({ path: `${presetPath}.mode`, message: 'expected empty, full, or custom' });
-      }
-      validateFiniteNumberRecord(
-        value.initialUltimateEnergyPreset.customByTrackId,
-        `${presetPath}.customByTrackId`,
-        issues,
-      );
-    }
-  }
-}
+const mechanicParameters = dictionaryOf((value, path, out) => {
+  if (typeof value !== 'boolean' && typeof value !== 'string' && !Number.isFinite(value))
+    push(out, path, 'expected a boolean, finite number, or string');
+}, 'any');
+export const validateMechanics = objectFields({
+  selections: listWithUniqueIds('id', 'duplicate mechanic selection id', {
+    mechanicId: stringValue,
+    enabled: booleanValue,
+    parameters: mechanicParameters,
+  }),
+});
+export const validateEditor = objectFields({
+  trackHeightWeights(value, path, out) {
+    if (!Array.isArray(value) || value.length !== 4)
+      return push(out, path, 'expected exactly four weights');
+    value.forEach((weight, index) => finiteNumber(weight, `${path}[${index}]`, out));
+  },
+  prepExpanded: booleanValue,
+  initialUltimateEnergyPreset: optional(
+    objectFields({
+      mode: oneOf(['empty', 'full', 'custom'], 'expected empty, full, or custom'),
+      customByTrackId: validateFiniteNumberRecord,
+    }),
+  ),
+});

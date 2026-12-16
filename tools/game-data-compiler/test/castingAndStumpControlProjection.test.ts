@@ -3070,7 +3070,7 @@ it('反弹原生排除与限数保留顺序，已有 tar 静态证明不能覆�
   ]);
 });
 
-it.each(['Always', 'BothSuccessAndInterrupted', 'OnlySuccess', 'OnlyInterrupted'])(
+it.each(['Always', 'BothSuccessAndInterrupted', 'OnlySuccess', 'OnlyInterrupted'] as const)(
   'TakeDown 只在返回策略为 Always 时允许省略控制表现：%s',
   returnTrueWhen => {
     const source = parseTargetReferenceSource(targetFixture('Source'), 'source');

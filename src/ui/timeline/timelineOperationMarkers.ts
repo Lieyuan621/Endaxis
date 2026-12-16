@@ -12,12 +12,24 @@ export interface TimelineOperationMarkerInput {
   readonly perfect?: boolean;
 }
 
+export type TimelineOperation =
+  | TimelineOperationMarkerInput
+  | {
+      readonly id: string;
+      readonly kind: 'recorded';
+      readonly frame: number;
+      readonly label: string;
+      readonly hold: boolean;
+      readonly textWidth: number;
+      readonly durationFrames: number;
+    };
+
 export interface TimelineOperationMarkerLayout {
   readonly id: string;
   readonly kind: TimelineOperationMarkerKind | 'recorded';
   readonly label: string;
   readonly left: number;
-  /** 旧版 Hold 按键帽由文字自然撑开，不把技能持续时间画成提示条。 */
+  /** 推定的长按键帽按文字自适应，录制的按键至少覆盖实际按住时间。 */
   readonly width: number | null;
   readonly top: number;
   readonly height: number;
@@ -26,12 +38,11 @@ export interface TimelineOperationMarkerLayout {
   readonly perfect: boolean;
 }
 
-interface MutableMarker extends Omit<TimelineOperationMarkerLayout, 'top' | 'height' | 'fontSize'> {
-  right: number;
-  rowIndex: number;
-  top: number;
-  height: number;
-  fontSize: number;
+export function skillKeycapKind(operation: string | null) {
+  if (operation === 'battleSkill') return 'skill';
+  if (operation === 'comboSkill') return 'combo';
+  if (operation === 'ultimate') return 'ultimate';
+  return null;
 }
 
 export function timelineOperationKeycapLabel(
@@ -56,112 +67,88 @@ export function timelineOperationKeycapLabel(
   return `F${key}`;
 }
 
-/** 复刻旧版按键帽的重叠分层；输入只使用 Next 的现实帧投影，不读写场景。 */
+export function operationKeycap(
+  input: TimelineOperation,
+  mode: OperationKeycapMode,
+  compact = false,
+) {
+  const { id, kind } = input;
+  if (input.kind === 'recorded')
+    return { id, kind, label: input.label, hold: input.hold, perfect: false };
+  return {
+    id,
+    kind,
+    label: timelineOperationKeycapLabel(input.kind, input.trackIndex, mode, compact),
+    hold: kind === 'ultimate',
+    perfect: kind === 'combo' && input.perfect === true,
+  };
+}
+
+/** 推定终结技只用持续时间避让其他键帽。实际录制则直接按住多久就画多长。 */
+function keycapSize(input: TimelineOperation, mode: OperationKeycapMode, durationPx: number) {
+  if (input.kind === 'recorded') {
+    const width = Math.max(input.textWidth, durationPx);
+    return { width, span: width };
+  }
+  const pad = mode === 'gamepad';
+  if (input.kind === 'ultimate') return { width: null, span: Math.max(pad ? 78 : 42, durationPx) };
+  if (input.kind === 'switch') {
+    const width = pad ? 40 : 28;
+    return { width, span: width };
+  }
+  if (!pad) return { width: 20, span: 24 };
+  const width = input.kind === 'combo' ? 24 : 40;
+  return { width, span: width };
+}
+
 export function projectTimelineOperationMarkers(
-  inputs: readonly (
-    | TimelineOperationMarkerInput
-    | {
-        id: string;
-        kind: 'recorded';
-        frame: number;
-        label: string;
-        hold: boolean;
-        textWidth: number;
-        durationFrames: number;
-      }
-  )[],
+  inputs: readonly TimelineOperation[],
   prepFrames: number,
   pxPerFrame: number,
   prepExpanded = true,
   keycapMode: OperationKeycapMode = 'keyboard',
 ): readonly TimelineOperationMarkerLayout[] {
-  const markers: MutableMarker[] = inputs
+  // 同帧保留轨道输入顺序。每组相交的键帽按最拥挤处的行数决定高度。
+  const x = (frame: number) => frameToTimelinePx(frame, prepFrames, pxPerFrame, prepExpanded);
+  const markers = inputs
     .map(input => {
-      const left = frameToTimelinePx(input.frame, prepFrames, pxPerFrame, prepExpanded);
-      const hold = input.kind === 'recorded' ? input.hold : input.kind === 'ultimate';
-      const width =
-        input.kind === 'recorded'
-          ? Math.max(input.textWidth, input.durationFrames * pxPerFrame)
-          : hold
-            ? null
-            : keycapMode === 'gamepad'
-              ? input.kind === 'combo'
-                ? 24
-                : 40
-              : input.kind === 'switch'
-                ? 28
-                : 20;
-      // 旧版只用技能持续区间做按键提示的分层避让；按键帽本身仍是自适应文字宽度。
-      const projectedDurationWidth =
-        frameToTimelinePx(
-          input.frame + (input.durationFrames ?? 0),
-          prepFrames,
-          pxPerFrame,
-          prepExpanded,
-        ) - left;
-      const collisionWidth =
-        input.kind === 'recorded'
-          ? width!
-          : hold
-            ? Math.max(keycapMode === 'gamepad' ? 78 : 42, projectedDurationWidth)
-            : input.kind === 'switch'
-              ? (width ?? 28)
-              : Math.max(24, width ?? 20);
-      return {
-        id: input.id,
-        kind: input.kind,
-        label:
-          input.kind === 'recorded'
-            ? input.label
-            : timelineOperationKeycapLabel(input.kind, input.trackIndex, keycapMode),
-        left,
-        width,
-        right: left + collisionWidth,
-        rowIndex: 0,
-        top: 0,
-        height: 14,
-        fontSize: 9,
-        hold,
-        perfect: input.kind === 'combo' && input.perfect === true,
-      };
+      const left = x(input.frame);
+      // 技能首尾与相邻键帽使用相同的坐标换算，避免非整数缩放下边界误判为重叠。
+      const duration = input.durationFrames ?? 0;
+      const durationPx =
+        input.kind === 'ultimate' ? x(input.frame + duration) - left : duration * pxPerFrame;
+      const { width, span } = keycapSize(input, keycapMode, durationPx);
+      return { input, left, width, right: left + span, row: 0 };
     })
-    // 同时操作按输入顺序（轨道/动作顺序）排层，不能让生成 ID 改变可见顺序。
-    .sort((left, right) => left.left - right.left);
-
-  const result: MutableMarker[] = [];
-  let cluster: MutableMarker[] = [];
-  let clusterRight = -1;
-  const flush = () => {
-    if (cluster.length === 0) return;
-    const rowRights: number[] = [];
-    for (const marker of cluster) {
-      const reusableRow = rowRights.findIndex(right => right + 1 <= marker.left);
-      marker.rowIndex = reusableRow < 0 ? rowRights.length : reusableRow;
-      rowRights[marker.rowIndex] = marker.right;
-    }
-    const depth = rowRights.length;
+    .sort((a, b) => a.left - b.left);
+  const result: TimelineOperationMarkerLayout[] = [];
+  let start = 0;
+  while (start < markers.length) {
+    const ends: number[] = [];
+    // 折叠时视口左边的准备期键帽沿用首组行高，跨过左边界的键帽也归入同组。
+    let right = Math.max(-1, markers[start]!.right);
+    let end = start;
+    do {
+      const marker = markers[end++]!;
+      const free = ends.findIndex(x => x + 1 <= marker.left);
+      marker.row = free < 0 ? ends.length : free;
+      ends[marker.row] = marker.right;
+      right = Math.max(right, marker.right);
+    } while (end < markers.length && markers[end]!.left < right);
+    const depth = ends.length;
     const height = depth <= 2 ? 14 : depth === 3 ? 12 : 10;
     const step = depth <= 2 ? 16 : depth === 3 ? 13 : 10;
-    const fontSize = depth <= 3 ? 9 : 8;
-    for (const marker of cluster) {
-      marker.top = marker.rowIndex * step;
-      marker.height = height;
-      marker.fontSize = marker.kind === 'recorded' ? 9 : fontSize;
-      result.push(marker);
-    }
-    cluster = [];
-  };
-
-  for (const marker of markers) {
-    if (cluster.length === 0 || marker.left < clusterRight) {
-      cluster.push(marker);
-      clusterRight = Math.max(clusterRight, marker.right);
-    } else {
-      flush();
-      cluster = [marker];
-      clusterRight = marker.right;
+    for (; start < end; start++) {
+      const { input, left, width, row } = markers[start]!;
+      result.push({
+        ...operationKeycap(input, keycapMode),
+        left,
+        width,
+        top: row * step,
+        height,
+        fontSize: input.kind === 'recorded' || depth <= 3 ? 9 : 8,
+      });
     }
   }
-  flush();
-  return result.map(({ right: _right, rowIndex: _rowIndex, ...marker }) => marker);
+  return result;
 }

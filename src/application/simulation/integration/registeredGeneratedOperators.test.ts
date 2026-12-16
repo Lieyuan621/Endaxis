@@ -12,7 +12,7 @@ import { ExplicitCriticalSampleSource } from '../../../core/combat/random/critic
 import { ExplicitProbabilitySampleSource } from '../../../core/combat/random/probabilitySampleSource';
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
 import { compileOperatorEntityBlackboardInitialValues } from '../../../core/compiler/compileScenarioRuntimeAssembly';
-import { compileOperatorDefinitionSkills } from '../../../core/compiler/compileScenarioTimeline';
+import { compileOperatorSkills } from '../../../core/compiler/compileScenarioTimeline';
 import { resolveOperatorPanel } from '../../../core/compiler/resolveOperatorPanel';
 import { resolveScenarioBuilds } from '../../../core/compiler/resolveScenarioBuilds';
 import { createEmptyScenario } from '../../../core/project/createProject';
@@ -46,7 +46,7 @@ import {
   xaihi,
   zhuangFangyi,
 } from '../../../data/operators';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import type {
   ActionGraphNode,
   ActionGraphStep,
@@ -998,14 +998,12 @@ describe('registered generated operators', () => {
       scenario.tracks[0] = createTestTrack('track:ardelia', ardelia.slug, {
         operator: { potential, talentStates: { 0: 2, 1: 0 } },
       });
-      const program = compileOperatorDefinitionSkills(
-        'track:ardelia',
-        scenario.tracks[0]!.operator!,
-        ardelia,
-        undefined,
-        undefined,
-        gameDataRepository.actionPrograms,
-      ).find(
+      const program = compileOperatorSkills({
+        operatorId: 'track:ardelia',
+        build: scenario.tracks[0]!.operator!,
+        operator: ardelia,
+        programs: gameDataRepository.actionPrograms,
+      }).definitionSkillPrograms.find(
         candidate =>
           candidate.skillId ===
           ardelia.skillGroups.find(group => group.key === 'battleSkill')!.skillIds[0],
@@ -1467,14 +1465,15 @@ describe('registered generated operators', () => {
     const [build] = resolveScenarioBuilds(placed, gameDataRepository);
     if (build === undefined) throw new Error('missing Arcane resolved build');
     const panel = resolveOperatorPanel(build);
-    const allSkills = compileOperatorDefinitionSkills(
-      build.track.id,
-      build.operatorInstance,
-      build.operator,
-      gameDataRepository.getCommonAbilityEntityDefinitions?.() ?? {},
-      panel.attributes,
-      gameDataRepository.actionPrograms,
-    );
+    const allSkills = compileOperatorSkills({
+      operatorId: build.track.id,
+      build: build.operatorInstance,
+      operator: build.operator,
+      commonAbilityEntityDefinitions:
+        gameDataRepository.getCommonAbilityEntityDefinitions?.() ?? {},
+      buildAttributes: panel.attributes,
+      programs: gameDataRepository.actionPrograms,
+    }).definitionSkillPrograms;
     expect(
       allSkills.find(skill => skill.skillId === 'chr_0032_lizhiyan_combo_skill')?.cooldownFrames,
     ).toBe(360);

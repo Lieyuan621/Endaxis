@@ -13,12 +13,13 @@ export function resolveControlTimeline(
   tracks: TrackListDocument,
   switches: readonly ControlSwitchInput[],
   initialFrame = 0,
+  initialOperatorId: string | null = tracks.find(track => track?.operator != null)?.id ?? null,
 ): OperatorControlTimeline {
   if (!Number.isInteger(initialFrame) || initialFrame > 0) {
     throw new RangeError('initial control frame must be a non-positive integer');
   }
   const operatorByFrame = new Map<number, string | null>();
-  operatorByFrame.set(initialFrame, tracks.find(track => track?.operator != null)?.id ?? null);
+  operatorByFrame.set(initialFrame, initialOperatorId);
 
   for (const controlSwitch of switches) {
     operatorByFrame.set(controlSwitch.frame, tracks[controlSwitch.trackIndex]?.id ?? null);

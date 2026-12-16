@@ -13,7 +13,6 @@ describe('原生槽位按住手势', () => {
       isPaused: () => false,
       mode: () => 'ultimate' as const,
       castCombo: () => {},
-      castUltimate: () => {},
       castSlot: (...args: [string, string, number]) => events.push(args),
     };
     advanceRecordedSkillButtons(
@@ -35,6 +34,37 @@ describe('原生槽位按住手势', () => {
     expect(held.size).toBe(0);
   });
 
+  it('长按跨过阈值时终结技失效会回退战技，专用终结技键仍只发起终结技请求', () => {
+    const held = new Map<string, HeldSlotButton>();
+    const events: unknown[][] = [];
+    let mode: HeldSlotButton['mode'] = 'ultimate';
+    const host = {
+      timing,
+      isPaused: () => false,
+      mode: () => mode,
+      castCombo: () => {},
+      castSlot: (...args: [string, string, number]) => events.push(args),
+    };
+    advanceRecordedSkillButtons(
+      held,
+      [{ operatorId: 'a', kind: 'press', pressIndex: 1, timeUs: 0 }],
+      100000,
+      host,
+    );
+    mode = 'normal';
+    advanceRecordedSkillButtons(
+      held,
+      [{ operatorId: 'a', kind: 'ultimate', pressIndex: 2, timeUs: 300000 }],
+      350000,
+      host,
+    );
+    expect(events).toEqual([
+      ['a', 'battleSkill', 1],
+      ['a', 'ultimate', 2],
+    ]);
+    expect(held.size).toBe(0);
+  });
+
   it('终结技演出冻结手势计时，演出结束后继续累计未缩放时间', () => {
     const held = new Map<string, HeldSlotButton>();
     const events: unknown[][] = [];
@@ -44,7 +74,6 @@ describe('原生槽位按住手势', () => {
       isPaused: () => paused,
       mode: () => 'ultimate' as const,
       castCombo: () => {},
-      castUltimate: () => {},
       castSlot: (...args: [string, string, number]) => events.push(args),
     };
     advanceRecordedSkillButtons(

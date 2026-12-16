@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { renderEquipmentSuitDefinitionFiles } from '../src/index.ts';
 import { createActionGraphBuilder } from '../src/compiler/actions/actionGraphBuilder.ts';
 import {
-  createRenderContext,
   renderGraphValue,
   renderValue,
 } from '../src/compiler/optimization/actionGraphSourceRenderer.ts';
@@ -25,10 +24,7 @@ describe('装备套装运行时定义渲染', () => {
       },
     ];
     for (const definition of definitions) {
-      for (const rendered of [
-        renderGraphValue(definition),
-        renderValue(definition, createRenderContext()),
-      ]) {
+      for (const rendered of [renderGraphValue(definition), renderValue(definition)]) {
         expect(JSON.stringify(JSON.parse(rendered))).toBe(JSON.stringify(definition));
       }
     }

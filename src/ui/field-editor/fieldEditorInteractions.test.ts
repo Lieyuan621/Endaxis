@@ -45,10 +45,10 @@ it.each([
   try {
     f.state.recordKey.value = 'slot';
     f.state.newItemValue.value = 'unlisted';
-    (schema.kind === 'array' ? f.state.addArrayEntry : f.state.addRecordEntry)();
+    f.state.addEntry();
     expect(changes).toEqual([]);
     f.state.newItemValue.value = 'known';
-    (schema.kind === 'array' ? f.state.addArrayEntry : f.state.addRecordEntry)();
+    f.state.addEntry();
     expect(changes).toEqual([schema.kind === 'array' ? ['known'] : { slot: 'known' }]);
   } finally {
     f.stop();
@@ -935,8 +935,11 @@ it('keeps focused subtree paths and permissions, pages rows, and clears stale br
   });
   try {
     host.state.page.value = 1;
-    expect(host.state.arrayEntries.value[0].index).toBe(50);
-    expect(host.state.arrayEntries.value).toHaveLength(50);
+    expect(host.state.pageRows.value[0]).toMatchObject({
+      key: 50,
+      field: { path: ['rows', 50], name: '51', value: value[50] },
+    });
+    expect(host.state.pageRows.value).toHaveLength(50);
     host.state.window.focus({
       path: ['rows', 51],
       schema: first,

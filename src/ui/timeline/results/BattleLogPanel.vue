@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PROJECT_FPS } from '../../../core/project/schema';
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -11,13 +12,11 @@ import {
   EaSelect,
   type EaSelectValue,
 } from '@/design-system';
-import type {
-  CombatReceiptEntry,
-  CombatReceiptValue,
-} from '../../../core/combat/receipt/combatReceipt';
+import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import {
   projectTimelineBattleLogGroups,
-  type TimelineBattleLogCastOwner,
+  indexTimelineBattleLog,
+  indexTimelineBattleLogSources,
   type TimelineBattleLogGroup,
   type TimelineBattleLogSnapshot,
 } from './timelineBattleLogProjection';
@@ -27,6 +26,7 @@ import {
   TIMELINE_BATTLE_LOG_PRESETS,
   type TimelineBattleLogPresetId,
 } from './timelineBattleLogFilterPresets';
+import { numberData, stringData } from '../../../core/projection/receiptFields';
 import { summarizeTimelineBattleLogEntry } from './timelineBattleLogEntrySummary';
 import { createTimelineBattleLogNumberFormat } from './timelineBattleLogNumberFormat';
 import { resolveBuffDisplayName } from './buffDisplayName';
@@ -46,20 +46,21 @@ const numberFormat = computed(() => createTimelineBattleLogNumberFormat(locale.v
 
 const snapshot = shallowRef<TimelineBattleLogSnapshot | null>(null);
 // 日志面板显式打开或刷新时才物化固定视图；模拟发布本身不再为本面板复制整份数组。
-const entries = computed(() =>
-  snapshot.value === null ? [] : [...snapshot.value.history.entries()],
+const entries = computed(() => snapshot.value?.history.toArray() ?? []);
+const index = computed(() => indexTimelineBattleLog(entries.value));
+const sources = computed(() =>
+  indexTimelineBattleLogSources(snapshot.value?.resolveCastOwners() ?? []),
 );
-const castOwners = computed(() => snapshot.value?.resolveCastOwners() ?? []);
 const buffDisplayNameKeys = computed(
   () => snapshot.value?.buffDisplayNameKeys ?? new Map<string, string>(),
 );
 const dirty = computed(() => props.log !== snapshot.value);
 const keyword = ref('');
-const selectedEvents = ref<ReadonlySet<string>>(new Set());
+const selectedEvents = shallowRef<ReadonlySet<string>>(new Set());
 const limit = ref<200 | 500 | 'all'>(200);
 const showDebugEvents = ref(false);
 const typesOpen = ref(false);
-const expandedRawSequences = ref<ReadonlySet<number>>(new Set());
+const expandedRawSequences = shallowRef<ReadonlySet<number>>(new Set());
 
 function setLimit(value: EaSelectValue | EaSelectValue[]): void {
   if (value === 'all' || value === 200 || value === 500) limit.value = value;
@@ -67,30 +68,13 @@ function setLimit(value: EaSelectValue | EaSelectValue[]): void {
 const openGroupKey = ref<string | null>(null);
 const groupElements = new Map<string, HTMLElement>();
 
-const availableEvents = computed(() =>
-  [...new Set(entries.value.map(entry => entry.event))].sort(),
+const availableEvents = computed(() => index.value.availableEvents);
+const hiddenAutoRecoveryCount = computed(() => index.value.hiddenAutoRecoveryCount);
+const filteredEntries = computed(() =>
+  index.value.filter(selectedEvents.value, keyword.value, showDebugEvents.value, limit.value),
 );
-function isAutoRecovery(entry: CombatReceiptEntry): boolean {
-  return entry.event === 'SpChanged' && entry.data?.source === 'autoRecovery';
-}
-const hiddenAutoRecoveryCount = computed(() =>
-  entries.value.reduce((count, entry) => count + Number(isAutoRecovery(entry)), 0),
-);
-const normalizedKeyword = computed(() => keyword.value.trim().toLocaleLowerCase());
-const filteredEntries = computed(() => {
-  const allowed = selectedEvents.value;
-  const query = normalizedKeyword.value;
-  if (availableEvents.value.length > 0 && allowed.size === 0) return [];
-  const matched = entries.value.filter(entry => {
-    if (!showDebugEvents.value && isAutoRecovery(entry)) return false;
-    if (!allowed.has(entry.event)) return false;
-    if (query.length === 0) return true;
-    return JSON.stringify(entry).toLocaleLowerCase().includes(query);
-  });
-  return limit.value === 'all' ? matched : matched.slice(-limit.value);
-});
 const groupedEntries = computed(() =>
-  projectTimelineBattleLogGroups(filteredEntries.value, castOwners.value),
+  projectTimelineBattleLogGroups(filteredEntries.value, sources.value),
 );
 const activePreset = computed(() =>
   matchTimelineBattleLogPreset(selectedEvents.value, availableEvents.value),
@@ -103,16 +87,12 @@ function setGroupElement(key: string, element: unknown): void {
 
 function syncSelectedCastGroup(): void {
   const castId = props.selectedCastId;
-  if (castId === null) {
-    openGroupKey.value = null;
-    return;
-  }
-  const group = groupedEntries.value.find(candidate => candidate.castId === castId);
-  if (group === undefined) {
-    openGroupKey.value = null;
-    return;
-  }
-  openGroupKey.value = group.key;
+  const group =
+    castId === null
+      ? undefined
+      : groupedEntries.value.find(candidate => candidate.castId === castId);
+  openGroupKey.value = group?.key ?? null;
+  if (!group) return;
   void nextTick(() => {
     groupElements.get(group.key)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
@@ -123,25 +103,28 @@ watch(
   log => {
     if (log === null) {
       snapshot.value = null;
+      expandedRawSequences.value = new Set();
       selectedEvents.value = new Set();
       return;
     }
-    if (snapshot.value === null && log !== null) {
+    if (snapshot.value === null) {
       snapshot.value = log;
-      selectedEvents.value = new Set(Array.from(log.history.entries(), entry => entry.event));
+      selectedEvents.value = new Set(availableEvents.value);
     }
   },
   { immediate: true },
 );
 
-watch(() => props.selectedCastId, syncSelectedCastGroup, { flush: 'post', immediate: true });
-watch(groupedEntries, syncSelectedCastGroup, { flush: 'post' });
+watch([() => props.selectedCastId, groupedEntries], syncSelectedCastGroup, {
+  flush: 'post',
+  immediate: true,
+});
 
 function refresh(): void {
   const previous = selectedEvents.value;
   snapshot.value = props.log;
   expandedRawSequences.value = new Set();
-  const events = new Set(entries.value.map(entry => entry.event));
+  const events = new Set(availableEvents.value);
   selectedEvents.value = new Set([...previous].filter(event => events.has(event)));
   if (selectedEvents.value.size === 0) selectedEvents.value = events;
 }
@@ -175,41 +158,25 @@ function toggleRawReceipt(sequence: number): void {
 function formatTime(frame: number): string {
   const sign = frame < 0 ? '-' : '';
   const absolute = Math.abs(frame);
-  return `${sign}${Math.floor(absolute / 30)}.${String(absolute % 30).padStart(2, '0')}`;
+  return `${sign}${Math.floor(absolute / PROJECT_FPS)}.${String(absolute % PROJECT_FPS).padStart(2, '0')}`;
 }
 
-function formatValue(value: CombatReceiptValue): string {
-  return numberFormat.value.value(value);
-}
-
-function formatDamage(value: number): string {
-  return numberFormat.value.damage(value);
-}
-
-function isDamageEntry(entry: CombatReceiptEntry): boolean {
-  return entry.event === 'DamageApplied' || entry.event === 'BuffDamageApplied';
-}
-
-function isEffectDamage(entry: CombatReceiptEntry): boolean {
-  return entry.event === 'BuffDamageApplied' || entry.producedBy?.kind === 'buff';
-}
-
-function damageAmount(entry: CombatReceiptEntry): string | null {
-  const value = entry.data?.value;
-  return typeof value === 'number' && Number.isFinite(value) ? formatDamage(value) : null;
-}
-
-function damageElement(entry: CombatReceiptEntry): string | null {
-  const value = entry.data?.damageType;
-  return typeof value === 'string' && value.length > 0 ? props.damageTypeLabel(value) : null;
-}
-
-function formatDamageField(field: 'damage' | 'element', value: string): string {
-  return `${t(`battleLog.fields.${field}`)}=${value}`;
-}
-
-function entrySummary(entry: CombatReceiptEntry): string {
-  return summarizeTimelineBattleLogEntry(entry, {
+function presentEntry(entry: CombatReceiptEntry) {
+  const { value: formatValue, damage: formatDamage } = numberFormat.value;
+  if (entry.event === 'DamageApplied' || entry.event === 'BuffDamageApplied') {
+    const amount = numberData(entry.data, 'value');
+    const element = stringData(entry.data, 'damageType');
+    const effect = entry.event === 'BuffDamageApplied' || entry.producedBy?.kind === 'buff';
+    return {
+      entry,
+      damage: {
+        effect,
+        amount: amount === undefined ? null : formatDamage(amount),
+        element: element === undefined ? null : props.damageTypeLabel(element),
+      },
+    };
+  }
+  const summary = summarizeTimelineBattleLogEntry(entry, {
     damageTypeLabel: props.damageTypeLabel,
     formatValue,
     formatDamage,
@@ -219,61 +186,13 @@ function entrySummary(entry: CombatReceiptEntry): string {
       const translated = t(key);
       return translated === key ? '' : translated;
     },
-    identityLabel: (kind, id, receipt) => {
-      if (kind === 'skill') return skillIdentityLabel(id, receipt);
-      if (kind === 'buff')
-        return resolveBuffDisplayName(
-          id,
-          { t, te },
-          undefined,
-          undefined,
-          buffDisplayNameKeys.value,
-        );
-      const key = `effects.name.${id}`;
-      return te(key) ? t(key) : null;
-    },
+    identityLabel: (kind, id, receipt) =>
+      kind === 'skill'
+        ? sources.value.skillLabel(id, receipt)
+        : (resolveBuffDisplayName(id, { t, te }, undefined, undefined, buffDisplayNameKeys.value) ??
+          null),
   });
-}
-
-const ownerByCastId = computed(() => new Map(castOwners.value.map(owner => [owner.castId, owner])));
-const ownerBySourceId = computed(() => {
-  const result = new Map<string, TimelineBattleLogCastOwner>();
-  for (const owner of castOwners.value) {
-    if (owner.sourceId !== null && !result.has(owner.sourceId)) result.set(owner.sourceId, owner);
-  }
-  return result;
-});
-
-function skillIdentityLabel(id: string, entry: CombatReceiptEntry): string | null {
-  const castId = entry.data?.castId;
-  const castOwner = typeof castId === 'string' ? ownerByCastId.value.get(castId) : undefined;
-  if (castOwner?.skillId === id) return castOwner.label;
-  const candidates = castOwners.value.filter(
-    owner =>
-      owner.skillId === id && (entry.sourceId === undefined || owner.sourceId === entry.sourceId),
-  );
-  const labels = new Set(candidates.map(owner => owner.label));
-  return labels.size === 1 ? [...labels][0]! : null;
-}
-
-function sourceLabel(entry: CombatReceiptEntry): string | null {
-  const castId = entry.data?.castId;
-  if (typeof castId === 'string') {
-    const owner = ownerByCastId.value.get(castId);
-    if (owner !== undefined) return `${owner.operatorLabel} · ${owner.label}`;
-  }
-  if (entry.sourceId !== undefined) {
-    return ownerBySourceId.value.get(entry.sourceId)?.operatorLabel ?? null;
-  }
-  return null;
-}
-
-function entrySourceLabel(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): string | null {
-  const label = sourceLabel(entry);
-  if (label === null) return null;
-  if (group.kind === 'cast' && label === `${group.secondaryLabel} · ${group.label}`) return null;
-  if (group.kind === 'operator' && label === group.label) return null;
-  return label;
+  return { entry, summary };
 }
 
 function groupActorLabel(group: TimelineBattleLogGroup): string {
@@ -286,52 +205,32 @@ function groupActionLabel(group: TimelineBattleLogGroup): string {
   return group.kind === 'runtime' ? props.eventLabel(group.label) : group.label;
 }
 
-type BattleLogSectionKind = 'damage' | 'effects' | 'sp' | 'gauge' | 'stagger' | 'other';
-
-interface BattleLogSection {
-  readonly kind: BattleLogSectionKind;
-  readonly entries: readonly CombatReceiptEntry[];
-}
-
-const SECTION_ORDER: readonly BattleLogSectionKind[] = [
-  'damage',
-  'effects',
-  'sp',
-  'gauge',
-  'stagger',
-  'other',
-];
+const SECTION_ORDER = ['damage', 'effects', 'sp', 'gauge', 'stagger', 'other'] as const;
+type BattleLogSectionKind = (typeof SECTION_ORDER)[number];
 
 function sectionKind(event: string): BattleLogSectionKind {
   if (event.includes('Damage') || event.includes('Healing')) return 'damage';
   if (event === 'SpChanged') return 'sp';
   if (event === 'UltimateEnergyChanged') return 'gauge';
   if (event.includes('Poise')) return 'stagger';
-  if (
-    event.startsWith('Buff') ||
-    event.startsWith('Status') ||
-    event.startsWith('Elemental') ||
-    event.startsWith('SpellBurst') ||
-    event.startsWith('AbilityEntity') ||
-    event.startsWith('TimeDilation') ||
-    event.startsWith('ComboWindow')
-  ) {
+  if (/^(Buff|Status|Elemental|SpellBurst|AbilityEntity|TimeDilation|ComboWindow)/.test(event))
     return 'effects';
-  }
   return 'other';
 }
 
-function groupSections(entries: readonly CombatReceiptEntry[]): readonly BattleLogSection[] {
-  const sections = new Map<BattleLogSectionKind, CombatReceiptEntry[]>();
+// 每次只展开一组，按已发布的归属信息显示整体来源，明细只列事件本身。
+function groupSections(entries: readonly CombatReceiptEntry[]) {
+  const sections = new Map<BattleLogSectionKind, ReturnType<typeof presentEntry>[]>();
   for (const entry of entries) {
     const kind = sectionKind(entry.event);
-    const bucket = sections.get(kind) ?? [];
-    bucket.push(entry);
-    sections.set(kind, bucket);
+    const bucket = sections.get(kind);
+    const row = presentEntry(entry);
+    if (bucket) bucket.push(row);
+    else sections.set(kind, [row]);
   }
   return SECTION_ORDER.flatMap(kind => {
-    const bucket = sections.get(kind);
-    return bucket === undefined ? [] : [{ kind, entries: bucket }];
+    const rows = sections.get(kind);
+    return rows ? [{ kind, rows }] : [];
   });
 }
 
@@ -497,7 +396,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
                 <span v-if="group.damage > 0" class="group__stat">
                   <span class="group__stat-label">{{ $t('battleLog.summary.damage') }}</span>
                   <span class="group__stat-sep">:</span>
-                  <span class="group__stat-value">{{ formatDamage(group.damage) }}</span>
+                  <span class="group__stat-value">{{ numberFormat.damage(group.damage) }}</span>
                 </span>
                 <span class="group__stat">
                   <span class="group__stat-label">{{ $t('battleLog.ui.lines') }}</span>
@@ -520,10 +419,14 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
                   <span class="group-section__title">{{
                     $t(`battleLog.ui.sections.${section.kind}`)
                   }}</span>
-                  <span class="group-section__count">{{ section.entries.length }}</span>
+                  <span class="group-section__count">{{ section.rows.length }}</span>
                 </div>
                 <div class="group-section__list">
-                  <div v-for="entry in section.entries" :key="entry.sequence" class="event-item">
+                  <div
+                    v-for="{ entry, damage, summary } in section.rows"
+                    :key="entry.sequence"
+                    class="event-item"
+                  >
                     <EaButton
                       variant="ghost"
                       size="sm"
@@ -531,7 +434,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
                       class="event-row"
                       :class="{
                         'is-jumpable': group.castId !== null,
-                        'event-row--damage': isDamageEntry(entry),
+                        'event-row--damage': !!damage,
                       }"
                       :disabled="group.castId === null"
                       :title="
@@ -541,39 +444,32 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
                       "
                       @click="locateEntry(group, entry)"
                     >
-                      <span v-if="isDamageEntry(entry)" class="event-row__main">
+                      <span v-if="damage" class="event-row__main">
                         <time class="event-row__time">{{ formatTime(entry.frame) }}</time>
                         <span
                           class="event-pill"
-                          :class="
-                            isEffectDamage(entry) ? 'event-pill--effect' : 'event-pill--skill'
-                          "
+                          :class="damage.effect ? 'event-pill--effect' : 'event-pill--skill'"
                         >
                           {{
                             $t(
-                              isEffectDamage(entry)
+                              damage.effect
                                 ? 'battleLog.ui.effectDamage'
                                 : 'battleLog.ui.skillDamage',
                             )
                           }}
                         </span>
-                        <span v-if="damageAmount(entry) !== null" class="event-value">
-                          {{ formatDamageField('damage', damageAmount(entry)!) }}
-                        </span>
-                        <span v-if="damageElement(entry) !== null" class="event-value">
-                          {{ formatDamageField('element', damageElement(entry)!) }}
-                        </span>
+                        <span v-if="damage.amount !== null" class="event-value"
+                          >{{ $t('battleLog.fields.damage') }}={{ damage.amount }}</span
+                        >
+                        <span v-if="damage.element !== null" class="event-value"
+                          >{{ $t('battleLog.fields.element') }}={{ damage.element }}</span
+                        >
                       </span>
                       <template v-else>
                         <time class="event-row__time">{{ formatTime(entry.frame) }}</time>
                         <span class="event-pill">{{ eventLabel(entry.event) }}</span>
-                        <span v-if="entrySummary(entry)" class="event-text">{{
-                          entrySummary(entry)
-                        }}</span>
+                        <span v-if="summary" class="event-text">{{ summary }}</span>
                       </template>
-                      <span v-if="entrySourceLabel(group, entry)" class="event-muted">
-                        {{ entrySourceLabel(group, entry) }}
-                      </span>
                     </EaButton>
                     <div v-if="showDebugEvents" class="event-raw">
                       <button
@@ -935,8 +831,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
 .event-row:disabled {
   opacity: 1;
 }
-.event-row__time,
-.event-muted {
+.event-row__time {
   color: var(--ea-fg-muted, #777);
   font:
     11px 'Roboto Mono',
@@ -992,11 +887,6 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
   min-width: 0;
   color: var(--ea-fg, rgba(255, 255, 255, 0.9));
   font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.event-muted {
-  flex-basis: 100%;
-  min-width: 0;
   overflow-wrap: anywhere;
 }
 .event-raw {

@@ -7,55 +7,44 @@ const progressRatio = computed(() => Math.max(0, Math.min(1, props.ratio ?? 1)))
 const progressClip = computed(() => `inset(${(1 - progressRatio.value) * 100}% 0 0 0)`);
 </script>
 <template>
-  <span class="passive-ui-skin">
-    <span class="liino-ring" />
-    <img class="liino-deco" :src="publicAssetUrl('/next/passive-ui/liino-deco.webp')" alt="" />
-    <img
-      class="liino-note-bg"
-      :src="
-        mode === 'ultimate'
-          ? publicAssetUrl('/next/passive-ui/liino-ultimate-bg.webp')
-          : publicAssetUrl('/next/passive-ui/liino-normal-bg.webp')
-      "
-      alt=""
-    />
-    <img
-      class="liino-note-bar"
-      :src="
-        mode === 'ultimate'
-          ? publicAssetUrl('/next/passive-ui/liino-ultimate-bar.webp')
-          : publicAssetUrl('/next/passive-ui/liino-normal-bar.webp')
-      "
-      :style="{ clipPath: progressClip }"
-      alt=""
-    />
-    <img
-      v-if="ratio !== null"
-      class="liino-star liino-star--big"
-      :src="publicAssetUrl('/next/passive-ui/liino-big-star.webp')"
-      alt=""
-    />
-    <img
-      v-if="ratio !== null"
-      class="liino-star liino-star--small"
-      :src="publicAssetUrl('/next/passive-ui/liino-small-star.webp')"
-      alt=""
-    />
-  </span>
+  <span class="liino-ring" />
+  <img class="liino-deco" :src="publicAssetUrl('/next/passive-ui/liino-deco.webp')" alt="" />
+  <img
+    class="liino-note-bg"
+    :src="
+      mode === 'ultimate'
+        ? publicAssetUrl('/next/passive-ui/liino-ultimate-bg.webp')
+        : publicAssetUrl('/next/passive-ui/liino-normal-bg.webp')
+    "
+    alt=""
+  />
+  <img
+    class="liino-note-bar"
+    :src="
+      mode === 'ultimate'
+        ? publicAssetUrl('/next/passive-ui/liino-ultimate-bar.webp')
+        : publicAssetUrl('/next/passive-ui/liino-normal-bar.webp')
+    "
+    :style="{ clipPath: progressClip }"
+    alt=""
+  />
+  <img
+    v-if="ratio !== null"
+    class="liino-star liino-star--big"
+    :src="publicAssetUrl('/next/passive-ui/liino-big-star.webp')"
+    alt=""
+  />
+  <img
+    v-if="ratio !== null"
+    class="liino-star liino-star--small"
+    :src="publicAssetUrl('/next/passive-ui/liino-small-star.webp')"
+    alt=""
+  />
 </template>
 <style scoped>
-.passive-ui-skin {
-  display: contents;
-}
 img {
   position: absolute;
   display: block;
-}
-.native-fill {
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
 }
 .liino-ring {
   position: absolute;

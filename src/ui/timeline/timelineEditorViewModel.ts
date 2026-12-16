@@ -2,10 +2,13 @@
  * 将新版存档和只读干员定义投影为时间轴 UI 的稳定读取模型。
  * 这里不保存编辑状态、不翻译文本，也不调用战斗模拟；组件只能把身份交给 i18n 和命令层处理。
  */
-import type { OperatorDefinition, OperationType } from '../../core/game-data/operatorDefinition';
+import type {
+  OperatorDefinition,
+  OperationType,
+  SkillDefinition,
+} from '../../core/game-data/operatorDefinition';
 
 import type {
-  DefinitionActionSource,
   ScenarioDocument,
   SkillCastDocument,
   TrackIndex,
@@ -22,14 +25,23 @@ import {
 import {
   projectCastGraphHitMarkers,
   type TimelineHitMarker,
+  type TimelineHitPreview,
 } from './results/timelineHitProjection';
-import { listSkillGroupLibraryPlacements } from '../../application/editor/skillGroupPlacement';
+import {
+  layoutSkillGroupPlacement,
+  listSkillGroupLibraryPlacements,
+  skillPlacementDisplayFrames,
+  type SkillGroupLibraryPlacement,
+} from '../../application/editor/skillGroupPlacement';
 import { orderTimelineSkillLibrary } from './library/skillLibraryOrder';
-import { resolveSkillCastStartFrames } from '../../core/project/skillCastPlacement';
+import {
+  resolveSkillCastStartFrames,
+  trackSkillCastChains,
+} from '../../core/project/skillCastPlacement';
 import { resolveOperatorMaxUltimateEnergy } from '../../core/compiler/resolveScenarioResourceRules';
 import { estimatePlungingAttackLandingFrames } from '../../core/combat/skills/plungingAttackMotion';
 import { MOVEMENT_SETTING_DEFAULT } from '../../data/combat/movementSettingCatalog.generated';
-import { PROJECT_FPS } from '../../core/project/schema';
+import { PROJECT_FPS, TRACK_INDICES } from '../../core/project/schema';
 
 /** UI 投影读取干员定义的最小端口。 */
 export interface TimelineOperatorIndex {
@@ -37,22 +49,30 @@ export interface TimelineOperatorIndex {
 }
 
 /** 技能库中一次拖放所代表的单个技能或有序技能链。 */
-export interface TimelineSkillLibraryEntryViewModel {
-  /** UI 内唯一身份；同组的基础链、变体和强化技能必须能彼此区分。 */
-  readonly entryKey: string;
+export interface TimelineSkillLibraryEntryViewModel extends SkillGroupLibraryPlacement<{
+  readonly skillKey: string;
+  readonly timelineBlockFrames: number;
+}> {
   readonly skillGroupKey: string;
-  /** 省略表示基础链；存在时表示同一组下的具名形态链。 */
-  readonly variantKey?: string;
-  readonly operationType: OperationType;
-  /** 放置入口继承或覆盖后的 i18n 模板键；不从技能身份推断名称。 */
-  readonly nameKey?: string;
-  /** 拖动整张卡片时按顺序放置的技能。 */
-  readonly groupPlacementSkillKeys: readonly string[];
-  readonly skills: readonly {
-    readonly skillKey: string;
-    readonly timelineBlockFrames: number;
-    readonly source: Extract<DefinitionActionSource, { kind: 'operatorSkill' }>;
-  }[];
+}
+
+/** 与放置命令共用输入边界。单段的时长也包含该段的起手帧。 */
+export function libraryPlacementFrames(
+  entry: TimelineSkillLibraryEntryViewModel,
+  skillKey?: string,
+): number {
+  if (skillKey === undefined) return layoutSkillGroupPlacement(entry.skills).durationFrames;
+  const skill = entry.skills.find(segment => segment.skillKey === skillKey);
+  return skill ? skillPlacementDisplayFrames(skill.timelineBlockFrames) : 0;
+}
+
+/** 技能块、连线共用的显示位置和底色。 */
+export interface TimelineSkillBlockLayout {
+  readonly trackIndex: TrackIndex;
+  readonly left: number;
+  readonly width: number;
+  readonly stackOrder: number;
+  readonly color: string;
 }
 
 /** 已放置技能块的稳定身份与几何输入。 */
@@ -61,6 +81,8 @@ export interface TimelineSkillCastViewModel {
   readonly startFrame: number;
   readonly durationFrames: number;
   readonly source: SkillCastDocument['source'];
+  /** 与预览同一次解析的只读引用。定义缺失时仍保留原始来源供修复。 */
+  readonly resolved?: ResolvedSkillDefinition;
   readonly operationType: OperationType | null;
   /** 定义显式声明的强化状态；省略时 UI 不从普通自身 Buff 猜测。 */
   readonly enhancementStateBuffId?: string;
@@ -79,6 +101,7 @@ export interface TimelineTrackViewModel {
   readonly trackIndex: TrackIndex;
   readonly operatorInstanceId: string | null;
   readonly operatorSlug: string | null;
+  readonly operatorElement?: OperatorDefinition['element'];
   /** 静态资源目录仍沿用来源干员 slug，不与项目模板的稳定 ID 混用。 */
   readonly operatorAssetSlug: string | null;
   readonly operatorSupport: OperatorSupportViewModel | null;
@@ -111,6 +134,7 @@ function projectSkillCast(
     startFrame: skillCast.placement.startFrame ?? 0,
     durationFrames: resolved !== null ? resolved.definition.timelineBlockFrames : 0,
     source: skillCast.source,
+    ...(resolved ? { resolved } : {}),
     operationType,
     ...(resolved?.definition.enhancementStateBuffId === undefined
       ? {}
@@ -159,39 +183,31 @@ export function projectTimelineTrack(
     operator === null || operatorInstance === null
       ? []
       : operator.skillGroups.flatMap(group => {
+          const landingFrames =
+            group.operationType === 'plungingAttack' && operator.plungingAttack
+              ? estimatePlungingAttackLandingFrames(
+                  {
+                    ...MOVEMENT_SETTING_DEFAULT,
+                    startDurationSeconds: operator.plungingAttack.startDurationSeconds,
+                    downSpeed:
+                      operator.plungingAttack.downSpeed ??
+                      MOVEMENT_SETTING_DEFAULT.plungingAttackDownSpeed,
+                  },
+                  PROJECT_FPS,
+                )
+              : 0;
           return listSkillGroupLibraryPlacements(group, operator).map(entry => ({
-            entryKey: entry.entryKey,
+            ...entry,
             skillGroupKey: group.key,
-            ...(entry.variantKey === undefined ? {} : { variantKey: entry.variantKey }),
-            operationType: entry.operationType,
-            ...(entry.nameKey === undefined ? {} : { nameKey: entry.nameKey }),
-            groupPlacementSkillKeys: entry.skills.map(skill => skill.key),
             skills: entry.skills.map(skill => ({
               skillKey: skill.key,
-              timelineBlockFrames:
-                skill.timelineBlockFrames +
-                (group.operationType === 'plungingAttack' && operator.plungingAttack !== undefined
-                  ? estimatePlungingAttackLandingFrames(
-                      {
-                        ...MOVEMENT_SETTING_DEFAULT,
-                        startDurationSeconds: operator.plungingAttack.startDurationSeconds,
-                        downSpeed:
-                          operator.plungingAttack.downSpeed ??
-                          MOVEMENT_SETTING_DEFAULT.plungingAttackDownSpeed,
-                      },
-                      PROJECT_FPS,
-                    )
-                  : 0),
-              source: {
-                kind: 'operatorSkill' as const,
-                skillGroupKey: group.key,
-                skillKey: skill.key,
-              },
+              timelineBlockFrames: skill.timelineBlockFrames + landingFrames,
             })),
           }));
         }),
   );
 
+  const previews = new Map<SkillDefinition, readonly TimelineHitPreview[]>();
   const skillCasts = track.skillCasts.map(skillCast => {
     let resolved: ResolvedSkillDefinition | null = null;
     let hitMarkers: readonly TimelineHitMarker[] = [];
@@ -199,7 +215,7 @@ export function projectTimelineTrack(
     if (operator !== null && operatorInstance !== null) {
       try {
         resolved = resolveEffectiveSkillDefinition(skillCast, operator);
-        hitMarkers = projectCastGraphHitMarkers(skillCast, resolved.definition, operator);
+        hitMarkers = projectCastGraphHitMarkers(skillCast, resolved.definition, operator, previews);
       } catch (error) {
         resolutionIssue = error instanceof Error ? error.message : String(error);
         issues.push(`cast '${skillCast.id}': ${resolutionIssue}`);
@@ -209,7 +225,7 @@ export function projectTimelineTrack(
   });
   const durations = new Map(skillCasts.map(cast => [cast.id, cast.durationFrames]));
   const startFrames = resolveSkillCastStartFrames(
-    track.skillCasts,
+    trackSkillCastChains(track),
     cast => durations.get(cast.id) ?? 0,
   );
   let maxUltimateEnergy = track.initialState.maxUltimateEnergyOverride ?? null;
@@ -225,6 +241,7 @@ export function projectTimelineTrack(
     trackIndex,
     operatorInstanceId: track.id,
     operatorSlug: operatorInstance?.operatorSlug ?? null,
+    operatorElement: operator?.element,
     operatorAssetSlug: operator?.assetSlug ?? operator?.slug ?? null,
     operatorSupport: operator === null ? null : projectOperatorSupport(operator),
     initialUltimateEnergy: track.initialState.ultimateEnergy,
@@ -245,7 +262,7 @@ export function projectTimelineEditor(
     scenarioName: scenario.name,
     prepFrames: scenario.battle.prepFrames,
     durationFrames: scenario.battle.durationFrames,
-    tracks: ([0, 1, 2, 3] as const).map(trackIndex =>
+    tracks: TRACK_INDICES.map(trackIndex =>
       projectTimelineTrack(scenario.tracks[trackIndex], trackIndex, index),
     ),
   };

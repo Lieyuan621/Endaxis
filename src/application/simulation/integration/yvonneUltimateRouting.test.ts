@@ -6,7 +6,7 @@ import { ExplicitProbabilitySampleSource } from '../../../core/combat/random/pro
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { yvonne } from '../../../data/operators/yvonne.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
 
 function simulate(attacks: readonly { key: string; frame: number }[] = []) {

@@ -247,3 +247,27 @@ describe('validateOperatorDefinition', () => {
     });
   });
 });
+
+it('reports malformed slots and player inputs against the owning operator', () => {
+  const invalid = {
+    ...graphOperator(),
+    skillSlots: [null, { key: 'one', baseSkillKey: 'unavailable', replacementSkillKeys: null }],
+    playerActionRoutes: {
+      basicAttack: { kind: 'basicAttack', skillKeys: 12 },
+      comboSkill: { kind: 'skillSlot', skillSlotKey: 'two' },
+    },
+    dashBuffs: [{}],
+    timelineInteractions: { test: { kind: 'pickup', entityIds: null } },
+  };
+  expect(validateOperatorDefinition(invalid).map(issue => issue.path)).toEqual(
+    expect.arrayContaining([
+      '$.skillSlots[0]',
+      '$.skillSlots[1].baseSkillKey',
+      '$.skillSlots[1].replacementSkillKeys',
+      '$.playerActionRoutes.basicAttack.skillKeys',
+      '$.playerActionRoutes.comboSkill.skillSlotKey',
+      '$.dashBuffs[0].buffId',
+      '$.timelineInteractions.test.entityIds',
+    ]),
+  );
+});

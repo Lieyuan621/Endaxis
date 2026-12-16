@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaInput, EaSelect, type EaSelectValue } from '@/design-system';
 import type {
@@ -12,23 +12,40 @@ import {
   newTimeScaleCurveKey,
   switchTimeScaleCurveBranch,
 } from './timeScaleCurveValue';
-import { sameStructuredValue } from './structuredValue';
+import { useStructuredDraft } from './useStructuredDraft';
 import { timeScaleCurvePreview, TIME_SCALE_CURVE_PREVIEW_MAX_KEYS } from './timeScaleCurvePreview';
 
 const props = defineProps<{ value: unknown; editable: boolean; label: string; staged?: boolean }>();
 const emit = defineEmits<{ change: [value: TimeScaleCurveDefinition]; discard: [] }>();
 const { t, te } = useI18n();
 const catalog = useTimeScaleCurveCatalog();
-const editing = ref(false);
 const draft = shallowRef<unknown>();
-const error = ref('');
-const awaitingAcceptance = ref(false);
 const page = ref(0);
 const search = ref('');
 const rawInputs = ref<Record<string, string>>({});
 const tangentNumbers = new Map<string, number>();
-let session = 0;
 const PAGE_SIZE = 12;
+const branchDrafts = new Map<'named' | 'inline', unknown>();
+const { editing, error, awaitingAcceptance, reset, begin, discard, revise, apply } =
+  useStructuredDraft(props, emit, {
+    begin: () => {
+      draft.value = props.value;
+    },
+    clear() {
+      draft.value = undefined;
+      branchDrafts.clear();
+      rawInputs.value = {};
+      tangentNumbers.clear();
+      page.value = 0;
+      search.value = '';
+    },
+    rejected: 'timeScaleCurve.rejected',
+    proposal() {
+      const next = draft.value;
+      assertTimeScaleCurveSelection(props.value, next, catalog.value);
+      return next;
+    },
+  });
 const shown = computed(() => (editing.value ? draft.value : props.value));
 function asCurve(value: unknown): TimeScaleCurveDefinition | undefined {
   if (!value || typeof value !== 'object') return;
@@ -89,36 +106,9 @@ function py(value: number) {
 function displayError(message: string) {
   return te(message) ? t(message) : message;
 }
-function reset() {
-  session++;
-  branchDrafts.clear();
-  editing.value = false;
-  draft.value = undefined;
-  error.value = '';
-  awaitingAcceptance.value = false;
-  rawInputs.value = {};
-  tangentNumbers.clear();
-  page.value = 0;
-  search.value = '';
-}
-function begin() {
-  if (!props.editable || editing.value) return;
-  session++;
-  draft.value = props.value;
-  editing.value = true;
-  error.value = '';
-}
-function discard() {
-  reset();
-  emit('discard');
-}
 function change(next: unknown) {
-  if (!props.editable || !editing.value || awaitingAcceptance.value) return;
-  if (error.value === 'timeScaleCurve.rejected') emit('discard');
-  error.value = '';
-  draft.value = next;
+  if (revise()) draft.value = next;
 }
-const branchDrafts = new Map<'named' | 'inline', unknown>();
 function chooseBranch(value: EaSelectValue | EaSelectValue[]) {
   if (
     !props.editable ||
@@ -188,37 +178,7 @@ function removeKey(index: number) {
   tangentNumbers.clear();
   page.value = Math.min(page.value, Math.max(0, Math.ceil(keys.value.length / PAGE_SIZE) - 1));
 }
-async function apply() {
-  if (!props.editable || !editing.value || awaitingAcceptance.value) return;
-  try {
-    assertTimeScaleCurveSelection(props.value, draft.value, catalog.value);
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause);
-    return;
-  }
-  if (sameStructuredValue(props.value, draft.value)) {
-    reset();
-    return;
-  }
-  const applying = session;
-  const next = draft.value;
-  awaitingAcceptance.value = true;
-  emit('change', next);
-  await nextTick();
-  if (!editing.value || applying !== session) return;
-  if (sameStructuredValue(props.value, next)) reset();
-  else {
-    awaitingAcceptance.value = false;
-    error.value = 'timeScaleCurve.rejected';
-  }
-}
-watch(
-  () => [props.value, props.editable],
-  () => {
-    branchDrafts.clear();
-    reset();
-  },
-);
+watch(() => [props.value, props.editable], reset);
 </script>
 
 <template>

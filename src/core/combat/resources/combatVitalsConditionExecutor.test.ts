@@ -32,7 +32,6 @@ describe('CombatVitalsConditionExecutor', () => {
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget: () => vitals,
       resolveVitals: () => vitals,
     });
     const context = { blackboard: new ActionBlackboard({ threshold: 0.5 }) };
@@ -74,14 +73,13 @@ describe('CombatVitalsConditionExecutor', () => {
       poiseBrokenEndTime: 0,
       poiseImmune: false,
     });
-    const resolveTarget = vi.fn(() => vitals);
+    const resolveVitals = vi.fn(() => vitals);
     const executor = new CombatVitalsConditionExecutor({
       queryTargets: (query, context) =>
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget,
-      resolveVitals: resolveTarget,
+      resolveVitals,
     });
 
     expect(
@@ -96,7 +94,7 @@ describe('CombatVitalsConditionExecutor', () => {
         { blackboard: new ActionBlackboard(), actionSourceId: 'operator:source' },
       ),
     ).toBe(true);
-    expect(resolveTarget).toHaveBeenCalledWith(
+    expect(resolveVitals).toHaveBeenCalledWith(
       { kind: 'operator', operatorId: 'operator:source' },
       'currentHealth',
     );
@@ -119,7 +117,6 @@ describe('CombatVitalsConditionExecutor', () => {
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget: vi.fn(),
       resolveVitals: resolveContextTarget,
     });
     const targetContext = new RuntimeTargetContext();
@@ -178,14 +175,13 @@ describe('CombatVitalsConditionExecutor', () => {
       poiseBrokenEndTime: 0,
       poiseImmune: false,
     });
-    const resolveTarget = vi.fn(() => enemyVitals);
+    const resolveVitals = vi.fn(() => enemyVitals);
     const executor = new CombatVitalsConditionExecutor({
       queryTargets: (query, context) =>
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget,
-      resolveVitals: resolveTarget,
+      resolveVitals,
     });
     const targetContext = new RuntimeTargetContext();
     targetContext.setSingle('smart_target', { kind: 'enemy', enemyId: 'enemy' });
@@ -202,7 +198,7 @@ describe('CombatVitalsConditionExecutor', () => {
         { blackboard: new ActionBlackboard(), targetContext },
       ),
     ).toBe(false);
-    expect(resolveTarget).toHaveBeenCalledWith(
+    expect(resolveVitals).toHaveBeenCalledWith(
       { kind: 'enemy', enemyId: 'enemy' },
       'currentHealth',
     );
@@ -246,7 +242,6 @@ describe('CombatVitalsConditionExecutor', () => {
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget: vi.fn(),
       resolveVitals: resolveContextTarget,
     });
 
@@ -298,7 +293,6 @@ describe('CombatVitalsConditionExecutor', () => {
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget: () => current,
       resolveVitals: target => (target.kind === 'enemy' ? current : withoutPoise),
     });
     const condition = {
@@ -356,6 +350,29 @@ describe('CombatVitalsConditionExecutor', () => {
     ).toBe(true);
   });
 
+  it('已失衡条件跟随目标查询的当前结果，空场景不沿用上次命中的敌人', () => {
+    const { vitals } = zeroHealthFixture();
+    const context = { blackboard: new ActionBlackboard() };
+    const first = { kind: 'enemy', enemyId: 'enemy:1' } as const;
+    const second = { kind: 'enemy', enemyId: 'enemy:2' } as const;
+    const targets: RuntimeTargetRef[] = [first, second];
+    const read = vi.fn(() => vitals);
+    const executor = new CombatVitalsConditionExecutor({
+      queryTargets: query => (query.kind === 'fixed' && query.target === 'enemy' ? targets : []),
+      resolveVitals: read,
+    });
+    const condition = { kind: 'targetStaggered', target: 'enemy' } as const;
+    executor.evaluate(condition, context);
+    targets.shift();
+    executor.evaluate(condition, context);
+    targets.shift();
+    expect(executor.evaluate(condition, context)).toBe(false);
+    expect(read.mock.calls).toEqual([
+      [first, 'currentPoise'],
+      [second, 'currentPoise'],
+    ]);
+  });
+
   it('reads the staggered window from the shared enemy vitals ledger', () => {
     const vitals = new CombatVitals({
       health: 1000,
@@ -372,7 +389,6 @@ describe('CombatVitalsConditionExecutor', () => {
         query.kind === 'fixed' && query.target === 'enemy'
           ? [{ kind: 'enemy', enemyId: 'enemy' }]
           : (resolveDirectActionTargets(query, context) ?? []),
-      resolveTarget: () => vitals,
       resolveVitals: () => vitals,
     });
     const condition = { kind: 'targetStaggered' as const, target: 'enemy' as const };
@@ -403,7 +419,6 @@ function zeroHealthFixture(health = 0) {
       query.kind === 'fixed' && query.target === 'enemy'
         ? [{ kind: 'enemy', enemyId: 'enemy' }]
         : (resolveDirectActionTargets(query, context) ?? []),
-    resolveTarget: () => vitals,
     resolveVitals,
   });
   const targetContext = new RuntimeTargetContext();

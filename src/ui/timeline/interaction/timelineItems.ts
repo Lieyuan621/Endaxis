@@ -14,20 +14,16 @@ import {
   setSimulationRangeBoundary,
 } from './timelineDocumentCommands';
 
-export type TimelineMarkerKind =
-  | 'cycleBoundary'
-  | 'controlSwitch'
-  | 'pickup'
-  | 'operatorHit'
-  | 'comboCooldownControl'
-  | 'dodge'
-  | 'simulationStart'
-  | 'simulationEnd';
-export type TimelineItemKind = 'skill' | 'consumableUse' | TimelineMarkerKind;
-export type TimelinePointKind = Exclude<
-  TimelineItemKind,
-  'skill' | 'simulationStart' | 'simulationEnd'
->;
+type TimelinePoint = Exclude<ScenarioMarkerDocument, { kind: 'enemyTargetSwitch' }>;
+export type TimelineMarker =
+  | TimelinePoint
+  | {
+      readonly kind: 'simulationStart' | 'simulationEnd';
+      readonly id: string;
+      readonly frame: number;
+    };
+export type TimelineMarkerKind = TimelineMarker['kind'];
+export type TimelineItemKind = 'skill' | TimelineMarkerKind;
 export interface TimelineItemRef {
   readonly kind: TimelineItemKind;
   readonly id: string;
@@ -51,15 +47,22 @@ export interface TimelineItem {
   readonly blocked: boolean;
   /** 接续成员与组首共用移动锚点，不把接续位置物化为绝对帧。 */
   readonly moveAnchor: string;
-  readonly copy?: () => TimelinePointCopy;
+  /** 直接引用当前方案的标记，复制到剪贴板时才制作快照。 */
+  readonly point?: TimelinePoint;
 }
 
-type TimelinePoint = Extract<ScenarioMarkerDocument, { kind: TimelinePointKind }>;
+export function inspectedMarker(item: TimelineItem | null): TimelineMarker | null {
+  if (!item) return null;
+  const { ref, frame } = item;
+  if (ref.kind === 'simulationStart' || ref.kind === 'simulationEnd') {
+    return frame === undefined ? null : { kind: ref.kind, id: ref.id, frame };
+  }
+  return item.point ?? null;
+}
 
 export interface TimelinePointCopy {
   readonly marker: TimelinePoint;
   readonly trackIndex?: TrackIndex;
-  readonly minimumFrame: number;
 }
 
 export function cloneTimelineDocument<T>(value: T): T {
@@ -90,11 +93,7 @@ function pointItem(scenario: ScenarioDocument, marker: TimelinePoint): TimelineI
     maximumFrame: scenario.battle.durationFrames,
     blocked: false,
     moveAnchor: key,
-    copy: () => ({
-      marker: cloneTimelineDocument(marker),
-      trackIndex,
-      minimumFrame: preparation ? -Infinity : 0,
-    }),
+    point: marker,
   };
 }
 
@@ -117,18 +116,22 @@ export function collectTimelineItems(
   scenario: ScenarioDocument,
   starts: ReadonlyMap<string, number> = new Map(),
 ): ReadonlyMap<string, TimelineItem> {
-  const items: TimelineItem[] = scenario.markers.flatMap(marker =>
-    marker.kind === 'enemyTargetSwitch' ? [] : [pointItem(scenario, marker)],
-  );
+  const items = new Map<string, TimelineItem>();
+  for (const marker of scenario.markers) {
+    if (marker.kind === 'enemyTargetSwitch') continue;
+    const item = pointItem(scenario, marker);
+    items.set(item.key, item);
+  }
   scenario.tracks.forEach((track, index) => {
     if (track === null) return;
     for (const chain of getSkillCastPlacementChains(track.skillCasts)) {
       const moveAnchor = timelineItemKey({ kind: 'skill', id: chain.anchor.id });
       for (const cast of chain.casts) {
         const ref = { kind: 'skill', id: cast.id } as const;
-        items.push({
+        const key = timelineItemKey(ref);
+        items.set(key, {
           ref,
-          key: timelineItemKey(ref),
+          key,
           trackIndex: index as TrackIndex,
           frame: cast.placement.startFrame ?? starts.get(cast.id),
           multiple: true,
@@ -146,7 +149,7 @@ export function collectTimelineItems(
     const kind = boundary === 'start' ? 'simulationStart' : 'simulationEnd';
     const ref = { kind, id: kind } as const;
     const key = timelineItemKey(ref);
-    items.push({
+    items.set(key, {
       ref,
       key,
       frame,
@@ -160,7 +163,7 @@ export function collectTimelineItems(
       moveAnchor: key,
     });
   }
-  return new Map(items.map(item => [item.key, item]));
+  return items;
 }
 
 export interface TimelineMovePlan {

@@ -1,6 +1,6 @@
+import { isMain } from './cli.ts';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
-import { join, dirname, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join, dirname } from 'node:path';
 import type { ContingencyContractShareLayout } from '../../../packages/game-data-contract/src/mechanics.ts';
 import { requireInteger, requireRecord, requireNonEmptyString } from '../src/source/primitives.ts';
 import { formatGeneratedSource } from '../src/compiler/publication/formatGeneratedSource.ts';
@@ -72,7 +72,7 @@ export async function generateContingencyContractShareLayouts(
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   if (!process.argv[2]) throw new Error('Expected TableCfg directory');
   await generateContingencyContractShareLayouts(
     process.argv[2],

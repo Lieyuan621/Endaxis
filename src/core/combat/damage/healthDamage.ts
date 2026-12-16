@@ -34,8 +34,8 @@ export type HealthDamageSourceEvent = Extract<
 /** 生命伤害结算中由承伤目标接收的事件。 */
 export type HealthDamageTargetEvent = Extract<HealthDamageEvent, 'beforeTakeDamage' | 'takeDamage'>;
 
-/** 生命伤害事件共享的伤害包、请求值和实际值。 */
-export interface HealthDamageEventPayload {
+/** 伤害公式结算完成时已确定的命中信息。 */
+interface HealthDamageHit {
   /** 本次主体伤害由哪个部位转移；不改变攻击来源或回执目标身份。 */
   readonly partTransferInfo?: EnemyPartTransferInfo;
   /** 当前执行技能身份；仅输出方携带，不以展示分组匹配事件。 */
@@ -48,10 +48,13 @@ export interface HealthDamageEventPayload {
   readonly tags: readonly DamageTag[];
   readonly gameplayTags?: readonly GameplayTag[];
   readonly result: PlayerActiveDamageResult;
-  /** 结算后 Take/OutputDamageContext 的实际扣血值；结算前事件尚无此值。 */
-  readonly actualDamage?: number;
-  /** 本次伤害是否派发暴击后续事件；期望模式可为 true，而显示结果仍不是一次实际暴击。 */
+  /** 期望模式可触发暴击后续事件，缺省沿用实际暴击结果。 */
   readonly triggersCriticalEffects?: boolean;
+}
+
+export interface HealthDamageEventPayload extends HealthDamageHit {
+  /** 结算后 Take/OutputDamageContext 的实际扣血值，结算前事件尚无此值。 */
+  readonly actualDamage?: number;
 }
 
 type DamageFactorField =
@@ -137,22 +140,11 @@ export interface HealthDamageReceiptDetail extends Readonly<
 }
 
 /** 在正确事件边界写入一次生命伤害所需的状态和端口。 */
-export interface ExecuteHealthDamageInput {
+export interface ExecuteHealthDamageInput extends HealthDamageHit {
   readonly targetCanDie?: boolean;
-  readonly partTransferInfo?: EnemyPartTransferInfo;
   /** 原生 HP/Minus 的 PowerAttack 清理先于 BeforeTakeDamage。 */
   readonly consumeFinisherEligibility?: () => void;
   readonly producedBy?: CombatObjectRef;
-  readonly executingSkillId?: HealthDamageEventPayload['executingSkillId'];
-  readonly skillCastInfo?: CombatSkillCastInfo | null;
-  readonly sourceId: string;
-  readonly targetId: string;
-  readonly damageType: DamageType;
-  readonly tags: readonly DamageTag[];
-  readonly gameplayTags?: readonly GameplayTag[];
-  readonly result: PlayerActiveDamageResult;
-  /** 缺省沿用实际暴击结果；期望模式由伤害执行器显式给出确定性的后续效果策略。 */
-  readonly triggersCriticalEffects?: boolean;
   /** 伤害详情使用的公式冻结值；只记录已参与本次结算的标量，不在投影层重算规则。 */
   readonly detail?: HealthDamageReceiptDetail;
   readonly skillMultiplierCalculation?: ActionValueCalculation;

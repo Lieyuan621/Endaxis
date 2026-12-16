@@ -27,6 +27,11 @@ export function requireArray(value: unknown, path: string): unknown[] {
   return value;
 }
 
+export function listOf<T>(read: (value: unknown, path: string) => T) {
+  return (value: unknown, path: string): readonly T[] =>
+    requireArray(value, path).map((item, index) => read(item, `${path}[${index}]`));
+}
+
 export function requireNumber(value: unknown, path: string): number {
   if (typeof value !== 'number') {
     throw new Error(`${path}: expected number`);
@@ -54,6 +59,17 @@ export function requireNonEmptyString(value: unknown, path: string): string {
     throw new Error(`${path}: expected non-empty string`);
   }
   return result;
+}
+
+/** 只接受列出的非空名称。允许数值编码的字段另用 requireNativeEnum。 */
+export function stringChoice<const T extends string>(names: readonly T[], label = 'value') {
+  return (value: unknown, path: string): T => {
+    const text = requireNonEmptyString(value, path);
+    const result = names.find(name => name === text);
+    if (result === undefined)
+      throw new Error(`${path}: unsupported ${label} ${JSON.stringify(text)}`);
+    return result;
+  };
 }
 
 /** 仅用于以 null/空串表示“未配置引用”的键字段；不适用于字符串值或必填身份。 */

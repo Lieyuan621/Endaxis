@@ -2,22 +2,50 @@ import { snapTimelineFrame } from './timelineSnap';
 
 export type TimelineCastAlignmentMode = 'snapBefore' | 'snapAfter' | 'alignStart' | 'alignEnd';
 
-/** 连续组以组首移动、以整组可见范围对齐，组内选中哪一段不影响结果。 */
-export function resolveTimelineCastAlignmentSpan(
-  castId: string,
-  blocks: readonly { id: string; startFrame: number; endFrame: number; locked: boolean }[],
-  groups: readonly (readonly string[])[],
+type GroupMembers = readonly string[];
+interface CastSpan {
+  readonly ids: readonly string[];
+  readonly anchorId: string;
+  readonly startFrame: number;
+  readonly durationFrames: number;
+  readonly locked: boolean;
+}
+
+/** 组标记绘制和吸附到前后边缘使用同一范围。任一成员被锁定时，整组不得移动。 */
+export function projectTimelineCastSpans(
+  blocks: ReadonlyMap<string, { startFrame: number; endFrame: number; locked: boolean }>,
+  groups: readonly (readonly GroupMembers[])[],
 ) {
-  const ids = groups.find(group => group.includes(castId)) ?? [castId];
-  const members = ids.map(id => blocks.find(block => block.id === id));
-  if (members.some(member => member === undefined)) return undefined;
-  const startFrame = members[0]!.startFrame;
-  return {
-    anchorId: ids[0]!,
-    startFrame,
-    durationFrames: Math.max(startFrame, ...members.map(member => member!.endFrame)) - startFrame,
-    locked: members.some(member => member!.locked),
-  };
+  const byCast = new Map<string, CastSpan>();
+  const byTrack = groups.map(row =>
+    row.map(ids => {
+      const anchorId = ids[0]!;
+      const startFrame = blocks.get(anchorId)!.startFrame;
+      let end = startFrame;
+      let locked = false;
+      for (const id of ids) {
+        const block = blocks.get(id)!;
+        end = Math.max(end, block.endFrame);
+        locked ||= block.locked;
+      }
+      const group = { ids, anchorId, startFrame, durationFrames: end - startFrame, locked };
+      for (const id of ids) byCast.set(id, group);
+      return group;
+    }),
+  );
+  function span(id: string) {
+    const group = byCast.get(id);
+    if (group) return group;
+    const block = blocks.get(id);
+    if (!block) return;
+    return {
+      anchorId: id,
+      startFrame: block.startFrame,
+      durationFrames: block.endFrame - block.startFrame,
+      locked: block.locked,
+    };
+  }
+  return { byTrack, byCast, span };
 }
 
 /**

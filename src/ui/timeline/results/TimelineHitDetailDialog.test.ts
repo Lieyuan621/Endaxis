@@ -14,12 +14,14 @@ const sources: HitDamageSources = {
   contributionSourceLabel: () => '',
   damageTypeLabel: String,
   skillTypeLabel: String,
+};
+const labels = {
+  ...hitDetailLabels(
+    key => key,
+    () => false,
+  ),
   damageZoneLabel: String,
 };
-const labels = hitDetailLabels(
-  key => key,
-  () => false,
-);
 
 it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次', () => {
   const entry: CombatReceiptEntry = {
@@ -95,11 +97,11 @@ it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次'
     entry,
     {
       ...sources,
-      targetLabel: '伤害对象',
-      operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id),
+      objects: { operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id) },
     },
     {
       ...labels,
+      targetLabel: '伤害对象',
       damageBonus: 'bonus',
       criticalExpectation: 'critical',
       directMultiplier: 'direct',
@@ -319,6 +321,10 @@ it('projects the full attack breakdown from the frozen hit receipt instead of a 
     'strength',
   ]);
   expect(detail.formula).toContain('≈ 716.474');
+  for (const attackDetailIntellect of [null, NaN, Infinity, '11']) {
+    const data = { ...entry.data, attackDetailIntellect };
+    expect(projectHitDamageDetail({ ...entry, data }, sources, labels).attackDetail).toBeNull();
+  }
 });
 
 it('projects expandable crit rows from the frozen hit facts', () => {
@@ -755,7 +761,6 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
     second = hit(7, 'second', true);
   const props = reactive({
     entries: [second, first],
-    visible: true,
     initialSequence: 5,
     randomMode: 'expected' as HitDamageSources['randomMode'],
     criticalOverrides: { second: false },
@@ -853,7 +858,6 @@ it('打断失衡值与命中绑定，参考招式取自当前目标，选用后�
   });
   const skillId = 'eny_0018_lbtough_skill02';
   const props = reactive({
-    visible: true,
     entries: [hit(1, 'enemy:a'), hit(2, 'enemy:b')],
     weaknessBreaks: { 'hit-1': true, 'hit-2': { stagger: 8 } },
     weaknessBreakOptions: (targetId: string) =>

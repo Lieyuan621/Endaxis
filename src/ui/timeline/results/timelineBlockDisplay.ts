@@ -66,3 +66,23 @@ export function stableBlockItems<T extends object>(items: readonly T[], previous
   }
   return previous;
 }
+
+export function skillTypeColor(operation: string | null) {
+  switch (operation) {
+    case 'basicAttack':
+      return '#aaaaaa';
+    case 'battleSkill':
+      return '#ffffff';
+    case 'comboSkill':
+      return '#fdd900';
+    case 'finisher':
+      return '#a61d24';
+    case 'plungingAttack':
+    case 'dodge':
+      return '#69c0ff';
+    case 'ultimate':
+      return '#00e5ff';
+    default:
+      return '#8c8c8c';
+  }
+}

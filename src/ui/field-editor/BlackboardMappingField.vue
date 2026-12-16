@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { preserveDefinitionExtensions } from '../definition-editor/definitionFieldRuntime';
 import type { DefinitionFieldSchema } from '../definition-editor/fieldSchema';
+import { useStructuredDraft } from './useStructuredDraft';
 import { useI18n } from 'vue-i18n';
 import { EaButton } from '@/design-system';
 import { unknownBlackboardContext } from '@/application/editor/blackboardFieldContext';
@@ -31,18 +32,52 @@ const props = defineProps<{
 const emit = defineEmits<{ change: [value: unknown]; discard: [] }>();
 const { t } = useI18n();
 const context = useBlackboardFieldContext();
-const editing = ref(false);
+
 const rows = shallowRef<BlackboardMappingRow[]>([]);
-const error = ref('');
+
 const original = shallowRef<unknown>();
-const awaitingAcceptance = ref(false);
-const expectedNext = ref<unknown>();
-const hasExpected = ref(false);
 const unsetRequested = ref(false);
 const draftValue = computed(() => (unsetRequested.value ? undefined : mappingFromRows(rows.value)));
-const conflict = computed(
-  () => editing.value && JSON.stringify(props.value) !== JSON.stringify(original.value),
-);
+// 映射保留行顺序；切换宿主时仍要识别并提示未提交的冲突。
+function sameMapping(a: unknown, b: unknown) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+const {
+  editing,
+  error,
+  awaitingAcceptance,
+  reset: cancel,
+  begin,
+  discard,
+  revise,
+  apply,
+} = useStructuredDraft(props, emit, {
+  rejected: 'applyRejected',
+  equals: sameMapping,
+  begin() {
+    original.value = props.value;
+    rows.value = createMappingRows(props.value);
+  },
+  clear() {
+    original.value = undefined;
+    rows.value = [];
+    unsetRequested.value = false;
+  },
+  proposal() {
+    if (conflict.value) throw new Error('staleDraft');
+    if (unsetRequested.value) {
+      if (props.required !== false) throw new Error('staleDraft');
+      return undefined;
+    }
+    const kind = props.descriptor.value;
+    const invalid = mappingValidationError(rows.value, original.value, kind);
+    if (invalid) throw new Error(invalid);
+    if (!validMappingSources(rows.value, original.value, kind, context.value))
+      throw new Error('incompatibleSource');
+    return draftValue.value;
+  },
+});
+const conflict = computed(() => editing.value && !sameMapping(props.value, original.value));
 const displayedRows = computed(() => createMappingRows(props.value));
 const destination = computed(() =>
   unknownBlackboardContext(
@@ -57,63 +92,33 @@ const destinationType = computed(() =>
       : 'number',
 );
 
-function begin() {
-  if (!props.editable) return;
-  original.value = props.value;
-  rows.value = createMappingRows(props.value);
-  error.value = '';
-  unsetRequested.value = false;
-  editing.value = true;
-}
-function cancel() {
-  editing.value = false;
-  rows.value = [];
-  error.value = '';
-  awaitingAcceptance.value = false;
-  expectedNext.value = undefined;
-  hasExpected.value = false;
-  unsetRequested.value = false;
-}
 function requestUnset() {
-  if (!props.editable || props.required !== false) return;
+  if (props.required !== false) return;
   if (!editing.value) begin();
-  unsetRequested.value = true;
-}
-function discard() {
-  cancel();
-  emit('discard');
+  if (revise()) unsetRequested.value = true;
 }
 function add() {
-  if (!editing.value || !props.editable || awaitingAcceptance.value) return;
+  if (!revise()) return;
   unsetRequested.value = false;
   rows.value = [...rows.value, { key: '', value: defaultMappingValue(props.descriptor.value) }];
 }
 function remove(index: number) {
-  if (!editing.value || !props.editable || awaitingAcceptance.value) return;
-  if (connected(rows.value[index]?.value)) return;
+  if (!canChangeRow(index)) return;
   rows.value = rows.value.filter((_, current) => current !== index);
+}
+function canChangeRow(index: number) {
+  const row = rows.value[index];
+  return row !== undefined && !connected(row.value) && revise();
 }
 function connected(value: unknown): boolean {
   return !!props.preserveConnections && isMappingRecord(value) && value.kind === 'valueNode';
 }
 function changeKey(index: number, key: string) {
-  if (
-    !props.editable ||
-    !editing.value ||
-    awaitingAcceptance.value ||
-    connected(rows.value[index]?.value)
-  )
-    return;
+  if (!canChangeRow(index)) return;
   rows.value = rows.value.map((row, current) => (current === index ? { ...row, key } : row));
 }
 function changeValue(index: number, value: unknown) {
-  if (
-    !props.editable ||
-    !editing.value ||
-    awaitingAcceptance.value ||
-    connected(rows.value[index]?.value)
-  )
-    return;
+  if (!canChangeRow(index)) return;
   rows.value = rows.value.map((row, current) =>
     current === index
       ? {
@@ -125,67 +130,21 @@ function changeValue(index: number, value: unknown) {
       : row,
   );
 }
-async function apply() {
-  if (!editing.value || !props.editable || awaitingAcceptance.value) return;
-  if (conflict.value) {
-    error.value = 'staleDraft';
-    return;
-  }
-  const invalid = unsetRequested.value
-    ? undefined
-    : mappingValidationError(rows.value, original.value, props.descriptor.value);
-  if (invalid) {
-    error.value = invalid;
-    return;
-  }
-  if (
-    !unsetRequested.value &&
-    !validMappingSources(rows.value, original.value, props.descriptor.value, context.value)
-  ) {
-    error.value = 'incompatibleSource';
-    return;
-  }
-  if (unsetRequested.value && props.required !== false) return;
-  const next = draftValue.value;
-  if (JSON.stringify(next) === JSON.stringify(props.value)) {
-    cancel();
-    return;
-  }
-  awaitingAcceptance.value = true;
-  expectedNext.value = next;
-  hasExpected.value = true;
-  emit('change', next);
-  await nextTick();
-  if (!editing.value) return;
-  if (JSON.stringify(props.value) === JSON.stringify(next)) cancel();
-  else {
-    awaitingAcceptance.value = false;
-    error.value = 'applyRejected';
-  }
-}
+// 宿主可以延后接受同一份提案。其他外部更新保留草稿，由 conflict 提示。
 watch(
   () => props.value,
   value => {
-    if (
-      editing.value &&
-      hasExpected.value &&
-      JSON.stringify(value) === JSON.stringify(expectedNext.value) &&
-      JSON.stringify(draftValue.value) === JSON.stringify(expectedNext.value)
-    )
-      cancel();
+    if (error.value === 'applyRejected' && sameMapping(value, draftValue.value)) cancel();
   },
 );
 watch(
-  () => props.editable,
-  editable => {
-    if (!editable) cancel();
-  },
-);
-watch(
-  () => props.descriptor,
-  (value, previous) => {
-    if (value.value !== previous.value || value.destination !== previous.destination) cancel();
-  },
+  [
+    () => props.editable,
+    () => props.descriptor.value,
+    () => props.descriptor.destination,
+    () => props.required,
+  ],
+  cancel,
 );
 function valueLabel(value: unknown): string {
   if (typeof value === 'string') return JSON.stringify(value);
@@ -284,10 +243,16 @@ function valueLabel(value: unknown): string {
         >
       </div>
       <small v-if="unsetRequested" role="status">{{ t('blackboardMapping.unsetPending') }}</small>
-      <EaButton size="sm" @click="add">{{ t('blackboardMapping.add') }}</EaButton>
-      <EaButton v-if="required === false && !unsetRequested" size="sm" @click="requestUnset">{{
-        t('blackboardMapping.unset')
+      <EaButton size="sm" :disabled="awaitingAcceptance" @click="add">{{
+        t('blackboardMapping.add')
       }}</EaButton>
+      <EaButton
+        v-if="required === false && !unsetRequested"
+        size="sm"
+        :disabled="awaitingAcceptance"
+        @click="requestUnset"
+        >{{ t('blackboardMapping.unset') }}</EaButton
+      >
       <small v-if="error || conflict" role="alert">{{
         t(`blackboardMapping.${conflict ? 'staleDraft' : error}`)
       }}</small>

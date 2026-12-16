@@ -1,18 +1,21 @@
-import { nextTick, ref, shallowRef } from 'vue';
-import { writeNodeField } from '../action-graph/nodeFieldValues';
+import { nextTick, ref } from 'vue';
 import { sameStructuredValue } from './structuredValue';
 
 /** 整值草稿只在宿主接受后关闭；取消或重开会使旧的异步确认失效。 */
-export function useStructuredDraft(
+export function useStructuredDraft<T>(
   props: { readonly value: unknown; readonly editable: boolean },
-  callbacks: {
-    validate: (next: unknown) => void;
-    change: (next: unknown) => void;
-    discard: () => void;
+  emit: { (event: 'change', value: T): void; (event: 'discard'): void },
+  field: {
+    begin: () => void;
+    clear: () => void;
+    proposal: () => T;
+    rejected?: string;
+    equals?: (left: unknown, right: unknown) => boolean;
   },
 ) {
+  const rejected = field.rejected ?? 'rejected';
+  const equals = field.equals ?? sameStructuredValue;
   const editing = ref(false);
-  const draft = shallowRef<unknown>();
   const error = ref('');
   const awaitingAcceptance = ref(false);
   const session = ref(0);
@@ -20,61 +23,55 @@ export function useStructuredDraft(
   function reset() {
     session.value++;
     editing.value = false;
-    draft.value = undefined;
+    field.clear();
     error.value = '';
     awaitingAcceptance.value = false;
   }
   function begin() {
     if (!props.editable || editing.value) return;
-    session.value++;
-    draft.value = props.value;
-    editing.value = true;
-    error.value = '';
+    try {
+      field.begin();
+      session.value++;
+      editing.value = true;
+      error.value = '';
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : String(cause);
+    }
   }
   function discard() {
     reset();
-    callbacks.discard();
+    emit('discard');
   }
-  function change(path: readonly (string | number)[], value: unknown) {
-    if (!props.editable || !editing.value || awaitingAcceptance.value) return;
-    if (error.value === 'structuredValue.rejected') callbacks.discard();
+  function revise() {
+    if (!props.editable || !editing.value || awaitingAcceptance.value) return false;
+    // 上次被拒绝的提案可能还留在父级，修改草稿时一并撤回。
+    if (error.value === rejected) emit('discard');
     error.value = '';
-    draft.value = writeNodeField(draft.value, path.map(String), value);
+    return true;
   }
-  async function stage() {
+  async function apply() {
     if (!props.editable || !editing.value || awaitingAcceptance.value) return;
+    let next: T;
     try {
-      callbacks.validate(draft.value);
+      next = field.proposal();
+      if (equals(props.value, next)) {
+        reset();
+        return;
+      }
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause);
       return;
     }
-    if (sameStructuredValue(props.value, draft.value)) {
-      reset();
-      return;
-    }
     const applying = session.value;
-    const next = draft.value;
     awaitingAcceptance.value = true;
-    callbacks.change(next);
+    emit('change', next);
     await nextTick();
     if (!editing.value || applying !== session.value) return;
-    if (sameStructuredValue(props.value, next)) reset();
+    if (equals(props.value, next)) reset();
     else {
       awaitingAcceptance.value = false;
-      error.value = 'structuredValue.rejected';
+      error.value = rejected;
     }
   }
-  return {
-    editing,
-    draft,
-    error,
-    awaitingAcceptance,
-    session,
-    reset,
-    begin,
-    discard,
-    change,
-    stage,
-  };
+  return { editing, error, awaitingAcceptance, session, reset, begin, discard, revise, apply };
 }

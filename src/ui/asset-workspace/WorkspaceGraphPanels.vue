@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ReferenceChoices } from '../definition-editor/fieldInputConfig';
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaInput } from '@/design-system';
 import BlackboardPanel from '../action-graph/BlackboardPanel.vue';
@@ -24,12 +24,13 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ page: [page: string] }>();
 const { t } = useI18n();
-const query = ref('');
 const nodes = computed(() =>
   Object.entries(props.editor.resource.graph.nodes)
     .map(([id, node]) => ({ id, name: nodeName(node.action.kind) }))
     .filter(node =>
-      `${node.id} ${node.name}`.toLowerCase().includes(query.value.trim().toLowerCase()),
+      `${node.id} ${node.name}`
+        .toLowerCase()
+        .includes(props.editor.resource.query.trim().toLowerCase()),
     ),
 );
 </script>
@@ -97,7 +98,7 @@ const nodes = computed(() =>
     <template v-else-if="toolTab === 'find'">
       <EaInput
         class="rw-resource-search"
-        v-model="query"
+        v-model="editor.resource.query"
         :placeholder="t('assetWorkspace.workspace.findPlaceholder')"
       />
       <EaButton
@@ -125,7 +126,7 @@ const nodes = computed(() =>
     <template v-else>
       <ResourceGraphPanels
         area="canvas"
-        :resource-graph-editor="editor.resource"
+        :editor="editor.resource"
         :readonly="readonly"
         :resource-key="resourceKey"
         :label="label"
@@ -145,7 +146,7 @@ const nodes = computed(() =>
       v-else
       area="inspector"
       :reference-choices="referenceChoices"
-      :resource-graph-editor="editor.resource"
+      :editor="editor.resource"
       :readonly="readonly"
       :resource-key="resourceKey"
       :label="label"

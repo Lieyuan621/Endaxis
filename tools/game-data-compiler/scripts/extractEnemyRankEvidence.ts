@@ -1,7 +1,7 @@
+import { isMain } from './cli.ts';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { findEnemyIconPath, loadLocalImageSources } from './localImageSources.ts';
 import { localResource, parseJson } from './gameDataProviders.ts';
 
@@ -234,7 +234,7 @@ function parseArguments(values: readonly string[]): Arguments {
   };
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   console.log(
     JSON.stringify(await extractEnemyRankEvidence(parseArguments(process.argv.slice(2)))),
   );

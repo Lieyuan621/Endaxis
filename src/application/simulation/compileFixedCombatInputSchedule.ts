@@ -1,20 +1,11 @@
-import { consumableInputs, controlSwitchInputs } from '../../core/project/scenarioMarkers';
 import type { SkillInputGroup } from '../../core/combat/runtime/combatInputRuntime';
-import type {
-  CombatSkillInput,
-  ConsumableUseInput,
-  DodgeInput,
-  ExternalCombatEventInput,
-} from '../../core/combat/state/environmentState';
+import { indexFrameInputs } from '../../core/combat/runtime/scheduledMarkerInputs';
 import {
-  compileScenarioDodgeInputs,
-  compileScenarioExternalEventInputs,
-} from '../../core/compiler/compileScenarioRuntimeAssembly';
-import { compileSkillCastPlayerInput } from '../../core/compiler/compileScenarioTimeline';
+  compileScenarioSkillInputs,
+  compileScenarioMarkerInputs,
+} from '../../core/compiler/compileScenarioInputs';
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
-
 import type { ScenarioDocument } from '../../core/project/schema';
-import { getSkillCastPlacementChains } from '../../core/project/skillCastPlacement';
 import type { ScheduledCombatFrameInput } from './combatInputSchedule';
 
 /**
@@ -46,80 +37,24 @@ export function compileCombatInputSchedule(
   index: Pick<GameDataRepository, 'getOperator'> &
     Partial<Pick<GameDataRepository, 'getConsumable'>>,
 ): { inputs: readonly ScheduledCombatFrameInput[]; groups: readonly SkillInputGroup[] } {
-  const groups: SkillInputGroup[] = [];
-  let declarationOrder = 0;
-  const frames = new Map<
-    number,
-    {
-      frame: number;
-      controlledOperatorId?: string | null;
-      consumableUses: ConsumableUseInput[];
-      dodges?: DodgeInput[];
-      skills: (CombatSkillInput & { declarationOrder: number })[];
-      externalEvents: ExternalCombatEventInput[];
-    }
-  >();
-  const at = (frame: number) => {
-    if (!Number.isSafeInteger(frame)) throw new RangeError('input frame must be a safe integer');
-    let input = frames.get(frame);
-    if (input === undefined) {
-      input = { frame, consumableUses: [], skills: [], externalEvents: [] };
-      frames.set(frame, input);
-    }
-    return input;
-  };
-  for (const track of scenario.tracks) {
-    if (track === null) continue;
-    const consumables = consumableInputs(scenario, track.id);
-    if (consumables.length > 0 && track.operator === null) {
-      throw new Error(`track '${track.id}' cannot use a consumable without an operator`);
-    }
-    for (const use of consumables) {
-      if (index.getConsumable === undefined) {
-        throw new Error('consumable game data is required by the input schedule');
-      }
-      if (index.getConsumable(use.consumableId) === null) {
-        throw new Error(`unknown consumable '${use.consumableId}'`);
-      }
-      at(use.frame).consumableUses.push({
-        useId: use.id,
-        operatorId: track.id,
-        consumableId: use.consumableId,
-      });
-    }
-    const anchors = new Map<string, number>();
-    for (const chain of getSkillCastPlacementChains(track.skillCasts)) {
-      for (const cast of chain.casts) anchors.set(cast.id, chain.anchor.placement.startFrame!);
-      const enabled = chain.casts.filter(cast => !cast.presentation?.disabled);
-      if (chain.casts.length > 1 && enabled.length > 0) {
-        groups.push({ anchorCastId: chain.anchor.id, castIds: enabled.map(cast => cast.id) });
-      }
-    }
-    for (const cast of track.skillCasts) {
-      const order = declarationOrder++;
-      if (cast.presentation?.disabled) continue;
-      const operator =
-        track.operator === null ? null : index.getOperator(track.operator.operatorSlug);
-      if (operator === null) throw new Error(`track '${track.id}' has no operator definition`);
-      const { frame, ...input } = compileSkillCastPlayerInput(
-        track.id,
-        cast,
-        operator,
-        anchors.get(cast.id)!,
-      );
-      at(frame).skills.push({ ...input, declarationOrder: order });
-    }
+  const { inputs, groups } = compileScenarioSkillInputs(
+    scenario.tracks
+      .filter(track => track !== null)
+      .map(track => ({
+        track,
+        operator:
+          track.operator && track.skillCasts.some(cast => !cast.presentation?.disabled)
+            ? index.getOperator(track.operator.operatorSlug)
+            : null,
+      })),
+  );
+  const markers = compileScenarioMarkerInputs(scenario);
+  for (const use of markers.consumableUses) {
+    if (!index.getConsumable)
+      throw new Error('consumable game data is required by the input schedule');
+    if (!index.getConsumable(use.consumableId))
+      throw new Error(`unknown consumable '${use.consumableId}'`);
   }
-  // 与 resolveControlTimeline 一致：同帧只采用存档数组的最后一次切换。
-  for (const control of controlSwitchInputs(scenario)) {
-    at(control.frame).controlledOperatorId = scenario.tracks[control.trackIndex]?.id ?? null;
-  }
-  for (const { frame, ...event } of compileScenarioExternalEventInputs(scenario)) {
-    at(frame).externalEvents.push(event);
-  }
-  for (const { frame, ...dodge } of compileScenarioDodgeInputs(scenario)) {
-    const input = at(frame);
-    (input.dodges ??= []).push(dodge);
-  }
+  const frames = indexFrameInputs(markers, inputs);
   return { inputs: [...frames.values()].sort((left, right) => left.frame - right.frame), groups };
 }

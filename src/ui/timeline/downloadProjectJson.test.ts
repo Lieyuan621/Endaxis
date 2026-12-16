@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { downloadProjectJson } from './projectFileSession';
+import { downloadProjectJson } from './timelineExport';
 
 afterEach(() => {
   vi.useRealTimers();

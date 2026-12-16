@@ -47,6 +47,7 @@ export type AbilityEventHandler<
  * 原生 EventListenerAction 会在结束或中断时释放对应句柄；调用方也必须在所属作用域结束时释放。
  */
 export interface AbilityEventRegistration {
+  readonly subscriptions?: readonly AbilityEventSubscriptionReference[];
   dispose(): void;
 }
 
@@ -89,7 +90,7 @@ export class AbilityEventDispatcher<
     event: Name,
     callback: AbilityEventHandler<Name, Payloads>,
   ): TrackedAbilityEventRegistration {
-    return this.#register(event, 'callback', callback as AbilityEventHandler<Event, Payloads>);
+    return this.subscribe({ event, phase: 'callback' }, callback);
   }
 
   registerAction<Name extends Event>(
@@ -97,12 +98,7 @@ export class AbilityEventDispatcher<
     priority: number,
     execute: AbilityEventHandler<Name, Payloads>,
   ): TrackedAbilityEventRegistration {
-    return this.#register(
-      event,
-      'action',
-      execute as AbilityEventHandler<Event, Payloads>,
-      priority,
-    );
+    return this.subscribe({ event, phase: 'action', priority }, execute);
   }
 
   /** 持续监听器也进入同一次分发的原生阶段，不另开一轮事件循环。 */
@@ -111,7 +107,7 @@ export class AbilityEventDispatcher<
     phase: 'skill' | 'combo',
     callback: AbilityEventHandler<Name, Payloads>,
   ): TrackedAbilityEventRegistration {
-    return this.#register(event, phase, callback as AbilityEventHandler<Event, Payloads>);
+    return this.subscribe({ event, phase }, callback);
   }
 
   dispatch(
@@ -128,15 +124,26 @@ export class AbilityEventDispatcher<
     return handler;
   };
 
-  #register(
-    event: Event,
-    phase: AbilityEventPhase,
-    handler: AbilityEventHandler<Event, Payloads>,
-    priority = 0,
+  /** 新订阅分配编号，已有订阅按事件、阶段和所属目录校验后原位绑定。 */
+  subscribe<Name extends Event>(
+    {
+      event,
+      phase,
+      priority = 0,
+    }: { readonly event: Name; readonly phase: AbilityEventPhase; readonly priority?: number },
+    handler: AbilityEventHandler<Name, Payloads>,
+    saved?: AbilityEventSubscriptionReference,
   ): TrackedAbilityEventRegistration {
+    if (saved) {
+      if (saved.phase !== phase)
+        throw new Error(
+          `saved event subscription phase '${saved.phase}' does not match '${phase}'`,
+        );
+      return this.bindSubscriptionFor(event, saved, handler);
+    }
     const handlerId = this.#state.nextRegistrationId;
     const id = registerAbilityEvent(this.#state, event, phase, handlerId, priority);
-    return this.bindSubscription({ state: this.#state, event, phase, id }, handler);
+    return this.bindSubscriptionFor(event, { state: this.#state, event, phase, id }, handler);
   }
 
   /**

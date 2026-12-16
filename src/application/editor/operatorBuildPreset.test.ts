@@ -10,6 +10,12 @@ import {
   sameOperatorBuild,
 } from './operatorBuildPreset';
 
+const sameTrackIds = {
+  allocate(): never {
+    throw new Error('应用同一干员的预设应当复用轨道身份');
+  },
+};
+
 function source() {
   const scenario = createEmptyScenario('preset-test', 'Preset test');
   scenario.tracks[0] = {
@@ -31,7 +37,7 @@ describe('干员预设应用', () => {
     const preset = { id: 'one', name: 'One', build };
     const session = createScenarioEditorSession(initial);
     session.commit('preset', current =>
-      applyOperatorBuildPreset(current, 0, preset, gameDataRepository),
+      applyOperatorBuildPreset(current, 0, preset, gameDataRepository, sameTrackIds),
     );
     const applied = session.snapshot.scenario.tracks[0]!;
     expect(applied.operator?.potential).toBe(4);
@@ -52,7 +58,13 @@ describe('干员预设应用', () => {
     const session = createScenarioEditorSession(initial);
     expect(() =>
       session.commit('preset', current =>
-        applyOperatorBuildPreset(current, 0, { id: 'bad', name: 'Bad', build }, gameDataRepository),
+        applyOperatorBuildPreset(
+          current,
+          0,
+          { id: 'bad', name: 'Bad', build },
+          gameDataRepository,
+          sameTrackIds,
+        ),
       ),
     ).toThrow('missing-gear');
     expect(session.snapshot.scenario).toEqual(initial);

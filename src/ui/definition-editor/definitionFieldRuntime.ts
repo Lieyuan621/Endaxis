@@ -231,8 +231,7 @@ export function assertEditableDefinitionField(
         !Object.is(fieldValueAt(root, path), next)
       )
         throw new Error('this field cannot be changed in a field control');
-      const child = schema.fields[key]!;
-      schema = child;
+      schema = schema.fields[key]!;
       value =
         value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
     } else if (schema.kind === 'record') {
@@ -240,21 +239,19 @@ export function assertEditableDefinitionField(
       schema = schema.value;
       value =
         value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
-    } else if (schema.kind === 'tuple') {
+    } else if (schema.kind === 'tuple' || schema.kind === 'array') {
       if (
         typeof key !== 'number' ||
+        !Number.isInteger(key) ||
         !Array.isArray(value) ||
         key < 0 ||
         key >= value.length ||
-        !schema.elements[key]
+        (schema.kind === 'tuple' && !schema.elements[key])
       )
-        throw new Error('tuple slot does not exist');
-      schema = schema.elements[key]!;
-      value = value[key];
-    } else if (schema.kind === 'array') {
-      if (typeof key !== 'number' || !Array.isArray(value) || key < 0 || key >= value.length)
-        throw new Error('array item does not exist');
-      schema = schema.element;
+        throw new Error(
+          schema.kind === 'tuple' ? 'tuple slot does not exist' : 'array item does not exist',
+        );
+      schema = schema.kind === 'tuple' ? schema.elements[key]! : schema.element;
       value = value[key];
     } else throw new Error(`field path crosses unsupported value at ${index}`);
   }
@@ -273,7 +270,7 @@ export function assertEditableDefinitionField(
       return;
     throw new Error('condition input must reference a boolean node in its resource main graph');
   }
-  assertValue(schema, value, next, context, references, work);
+  assertValue(schema, value, next, { context, references, work });
 }
 
 export function assertEditableValue(
@@ -287,28 +284,30 @@ export function assertEditableValue(
 ): void {
   assertFiniteFieldValue(previous);
   assertFiniteFieldValue(next);
-  assertValue(
-    schema,
-    previous,
-    next,
+  assertValue(schema, previous, next, {
     context,
     references,
-    createFieldTraversalWork(),
+    work: createFieldTraversalWork(),
     graphOperands,
     graphBoundaries,
-  );
+  });
+}
+
+interface FieldChecks {
+  readonly context: DefinitionEditingContext;
+  readonly references: DefinitionSchemaReferences;
+  readonly work: FieldTraversalWork;
+  readonly graphOperands?: ReadonlySet<DefinitionFieldSchema>;
+  readonly graphBoundaries?: GraphContainerBoundaries;
 }
 
 function assertValue(
   schema: DefinitionFieldSchema,
   previous: unknown,
   next: unknown,
-  context: DefinitionEditingContext,
-  references: DefinitionSchemaReferences,
-  work: FieldTraversalWork,
-  graphOperands?: ReadonlySet<DefinitionFieldSchema>,
-  graphBoundaries?: GraphContainerBoundaries,
-): void {
+  checks: FieldChecks,
+) {
+  const { context, references, work, graphOperands, graphBoundaries } = checks;
   work.visit();
   schema = resolveDefinitionSchema(schema, references);
   if (previous !== undefined && Object.is(previous, next)) return;
@@ -332,7 +331,7 @@ function assertValue(
   )
     throw new Error('unmatched or ambiguous value cannot be changed in a field control');
   if (next === undefined && schema.optional) {
-    assertNoBoundaryRemoval(schema, previous, references, work, graphBoundaries);
+    assertNoBoundaryRemoval(schema, previous, checks);
     return;
   }
   const shape = selectDefinitionSchema(schema, next, references, work);
@@ -364,101 +363,22 @@ function assertValue(
         next.length > shape.elements.length
       )
         throw new Error('expected fixed tuple slots');
-      if (Array.isArray(previous))
-        previous
-          .slice(next.length)
-          .forEach((entry, offset) =>
-            assertNoBoundaryRemoval(
-              shape.elements[next.length + offset]!,
-              entry,
-              references,
-              work,
-              graphBoundaries,
-            ),
-          );
+
+      for (let i = next.length; Array.isArray(previous) && i < previous.length; i++)
+        assertNoBoundaryRemoval(shape.elements[i]!, previous[i], checks);
       next.forEach((entry, index) =>
         assertValue(
           shape.elements[index]!,
           Array.isArray(previous) ? previous[index] : undefined,
           entry,
-          context,
-          references,
-          work,
-          graphOperands,
-          graphBoundaries,
+          checks,
         ),
       );
       return;
-    case 'array': {
+    case 'array':
       if (!Array.isArray(next)) throw new Error('expected a list');
-      const before = Array.isArray(previous) ? previous : [];
-      const beforeTokens = before.flatMap(value =>
-        boundaryValues(shape.element, value, references, work, graphBoundaries),
-      );
-      const afterTokens = next.flatMap(value =>
-        boundaryValues(shape.element, value, references, work, graphBoundaries),
-      );
-      if (!sameIdentityMultiset(beforeTokens, afterTokens, work))
-        throw new Error('this field cannot be changed in a field control');
-      const used = new Set<number>();
-      for (const [index, entry] of next.entries()) {
-        let original = before.findIndex((value, i) => {
-          work.visit();
-          return !used.has(i) && Object.is(value, entry);
-        });
-        if (original < 0) {
-          const tokens = boundaryValues(shape.element, entry, references, work, graphBoundaries);
-          if (tokens.length) {
-            const candidates = before.flatMap((value, i) =>
-              !used.has(i) &&
-              sameIdentityMultiset(
-                tokens,
-                boundaryValues(shape.element, value, references, work, graphBoundaries),
-                work,
-              )
-                ? [i]
-                : [],
-            );
-            if (candidates.length !== 1) throw new Error('ambiguous protected list item');
-            original = candidates[0]!;
-          } else if (graphBoundaries) {
-            const conditions = graphRowValues(
-              shape.element,
-              entry,
-              references,
-              work,
-              graphBoundaries,
-            );
-            const candidates = before.flatMap((value, i) =>
-              !used.has(i) &&
-              boundaryValues(shape.element, value, references, work, graphBoundaries).length ===
-                0 &&
-              sameIdentityMultiset(
-                conditions,
-                graphRowValues(shape.element, value, references, work, graphBoundaries),
-                work,
-              )
-                ? [i]
-                : [],
-            );
-            if (candidates.length === 1) original = candidates[0]!;
-            else if (candidates.includes(index)) original = index;
-          } else if (!used.has(index)) original = index;
-        }
-        if (original >= 0) used.add(original);
-        assertValue(
-          shape.element,
-          original >= 0 ? before[original] : undefined,
-          entry,
-          context,
-          references,
-          work,
-          graphOperands,
-          graphBoundaries,
-        );
-      }
+      assertRows(shape.element, Array.isArray(previous) ? previous : [], next, checks);
       return;
-    }
     case 'record':
     case 'object': {
       if (next === null || typeof next !== 'object' || Array.isArray(next))
@@ -484,7 +404,7 @@ function assertValue(
               ? previousShape.value
               : undefined;
         if (!child) throw new Error(`unknown definition field '${key}' must be preserved`);
-        assertNoBoundaryRemoval(child, old, references, work, graphBoundaries);
+        assertNoBoundaryRemoval(child, old, checks);
       }
       for (const [key, entry] of entries) {
         if (shape.kind === 'object' && !Object.hasOwn(shape.fields, key)) {
@@ -513,22 +433,21 @@ function assertValue(
           !Object.is(before[key], entry)
         )
           throw new Error('this field cannot be changed in a field control');
-        const prior = before[key];
         assertValue(
           shape.kind === 'object' ? shape.fields[key]! : shape.value,
-          prior,
+          before[key],
           entry,
-          context,
-          references,
-          work,
-          graphOperands,
-          graphBoundaries,
+          checks,
         );
       }
       return;
     }
+    case 'condition':
+    case 'opaque':
+    case 'union':
     case 'graph':
       if (
+        shape.kind === 'graph' &&
         context === 'definition' &&
         previous === undefined &&
         schema.optional &&
@@ -537,116 +456,177 @@ function assertValue(
         return;
       if (Object.is(previous, next)) return;
       throw new Error('this field cannot be changed in a field control');
-    case 'condition':
-    case 'opaque':
-    case 'union':
-      if (Object.is(previous, next)) return;
-      throw new Error('this field cannot be changed in a field control');
   }
 }
 
-/** Omitting an optional container cannot remove a graph/resource/unsupported subtree. */
+/** 重排时优先按原值匹配。旧行只允许使用一次，含连线的行还必须保留每个引用的出现次数。 */
+function assertRows(
+  element: DefinitionFieldSchema,
+  before: readonly unknown[],
+  next: readonly unknown[],
+  checks: FieldChecks,
+) {
+  const { work, graphBoundaries } = checks;
+  const identities = new Map<unknown, number>();
+  const negativeZero = Symbol();
+  function identity(value: unknown) {
+    work.visit();
+    const key = Object.is(value, -0) ? negativeZero : value;
+    if (!identities.has(key)) identities.set(key, identities.size);
+    return identities.get(key)!;
+  }
+  // 此处只对本次检查中的身份编号排序，保留重复项，不比较对象内容。
+  const signature = (values: readonly unknown[]) =>
+    values
+      .map(identity)
+      .sort((a, b) => a - b)
+      .join(',');
+  const inspect = (value: unknown) => boundaryValues(element, value, checks);
+  const oldTokens = Array.from(before, inspect);
+  const newTokens = Array.from(next, inspect);
+  if (signature(oldTokens.flat()) !== signature(newTokens.flat()))
+    throw new Error('this field cannot be changed in a field control');
+
+  const rowGroup = (row: unknown, tokens: unknown[]) => {
+    if (tokens.length) return 'protected:' + signature(tokens);
+    if (graphBoundaries)
+      return 'inputs:' + signature(graphRowValues(element, row, checks, graphBoundaries));
+    return '';
+  };
+  const rows = new Map<string | number, Set<number>>();
+  function register(key: string | number, index: number) {
+    let indices = rows.get(key);
+    if (!indices) {
+      indices = new Set();
+      rows.set(key, indices);
+    }
+    indices.add(index);
+    return indices;
+  }
+  const available = Array.from(before, (value, i) => ({
+    direct: register(identity(value), i),
+    group: register(rowGroup(value, oldTokens[i]!), i),
+  }));
+  for (const [index, entry] of next.entries()) {
+    let match = rows.get(identity(entry))?.values().next().value;
+    if (match === undefined) {
+      const tokens = newTokens[index]!;
+      const group = rowGroup(entry, tokens);
+      const candidates = rows.get(group);
+      if (group && candidates?.size === 1) match = candidates.values().next().value;
+      else if (tokens.length) throw new Error('ambiguous protected list item');
+      else if (group ? candidates?.has(index) : available[index]?.direct.has(index)) match = index;
+    }
+    if (match !== undefined) {
+      available[match]!.direct.delete(match);
+      available[match]!.group.delete(match);
+    }
+    assertValue(element, match === undefined ? undefined : before[match], entry, checks);
+  }
+}
+
+function visitChildren(
+  shape: DefinitionFieldSchema,
+  value: object,
+  visit: (schema: DefinitionFieldSchema, entry: unknown) => void,
+) {
+  if (shape.kind === 'object') {
+    for (const [key, child] of Object.entries(shape.fields))
+      visit(child, (value as Record<string, unknown>)[key]);
+  } else if (shape.kind === 'record') {
+    for (const entry of Object.values(value)) visit(shape.value, entry);
+  } else if (Array.isArray(value)) {
+    if (shape.kind === 'array') value.forEach(entry => visit(shape.element, entry));
+    if (shape.kind === 'tuple')
+      value.forEach((entry, index) => visit(shape.elements[index]!, entry));
+  }
+}
+
+/** 删除可选容器时，一次检查整个旧值的连接，再按声明查找受保护字段。 */
 function assertNoBoundaryRemoval(
   schema: DefinitionFieldSchema,
   previous: unknown,
-  references: DefinitionSchemaReferences,
-  work: FieldTraversalWork,
-  graphBoundaries?: GraphContainerBoundaries,
-): void {
-  work.visit();
+  checks: FieldChecks,
+) {
+  const { references, work, graphBoundaries } = checks;
   if (previous === undefined) return;
-  schema = resolveDefinitionSchema(schema, references);
-  if (graphBoundaries?.sequences.has(schema) && isEmptyGraphSequence(previous)) return;
-  if (graphBoundaries?.conditions.has(schema) && !containsOpaqueGraphBoundary(previous, work))
+  if (
+    graphBoundaries?.sequences.has(resolveDefinitionSchema(schema, references)) &&
+    isEmptyGraphSequence(previous)
+  )
     return;
   if (containsOpaqueGraphBoundary(previous, work))
     throw new Error('this field cannot be changed in a field control');
-  const shape = selectDefinitionSchema(schema, previous, references, work);
-  if (['graph', 'opaque', 'condition'].includes(shape.kind))
-    throw new Error('this field cannot be changed in a field control');
-  if (shape.kind === 'object' && previous && typeof previous === 'object')
-    for (const [key, child] of Object.entries(shape.fields))
-      assertNoBoundaryRemoval(
-        child,
-        (previous as Record<string, unknown>)[key],
-        references,
-        work,
-        graphBoundaries,
-      );
-  if (shape.kind === 'record' && previous && typeof previous === 'object')
-    for (const value of Object.values(previous))
-      assertNoBoundaryRemoval(shape.value, value, references, work, graphBoundaries);
-  if (shape.kind === 'array' && Array.isArray(previous))
-    for (const value of previous)
-      assertNoBoundaryRemoval(shape.element, value, references, work, graphBoundaries);
-  if (shape.kind === 'tuple' && Array.isArray(previous))
-    previous.forEach((value, index) =>
-      assertNoBoundaryRemoval(shape.elements[index]!, value, references, work, graphBoundaries),
-    );
+  visit(schema, previous);
+  function visit(declared: DefinitionFieldSchema, value: unknown) {
+    work.visit();
+    if (value === undefined) return;
+    const resolved = resolveDefinitionSchema(declared, references);
+    if (graphBoundaries?.conditions.has(resolved)) return;
+    const shape = selectDefinitionSchema(resolved, value, references, work);
+    if (['graph', 'opaque', 'condition'].includes(shape.kind))
+      throw new Error('this field cannot be changed in a field control');
+    if (value && typeof value === 'object') visitChildren(shape, value, visit);
+  }
 }
-
 function boundaryValues(
   schema: DefinitionFieldSchema,
   value: unknown,
-  references: DefinitionSchemaReferences,
-  work: FieldTraversalWork,
-  graphBoundaries?: GraphContainerBoundaries,
+  checks: FieldChecks,
 ): unknown[] {
-  work.visit();
-  if (value === undefined) return [];
-  schema = resolveDefinitionSchema(schema, references);
-  if (graphBoundaries?.sequences.has(schema)) return isEmptyGraphSequence(value) ? [] : [value];
-  if (graphBoundaries?.conditions.has(schema)) return graphConditionBoundaries(value, work);
-  if (isGraphInputReference(value)) return [value];
-  const shape = selectDefinitionSchema(schema, value, references, work);
-  if (shape.kind === 'timeScaleCurve') return timeScaleCurveBoundaryValues(value);
-  if (['graph', 'opaque', 'condition'].includes(shape.kind)) return [value];
-  if (!value || typeof value !== 'object') return [];
-  if (shape.kind === 'object')
-    return [
-      ...Object.entries(shape.fields).flatMap(([key, child]) =>
-        boundaryValues(
-          child,
-          (value as Record<string, unknown>)[key],
-          references,
-          work,
-          graphBoundaries,
-        ),
-      ),
-      ...Object.entries(value).flatMap(([key, child]) =>
-        !Object.hasOwn(shape.fields, key) && containsOpaqueGraphBoundary(child, work)
-          ? [child]
-          : [],
-      ),
-    ];
-  if (shape.kind === 'record')
-    return Object.values(value).flatMap(entry =>
-      boundaryValues(shape.value, entry, references, work, graphBoundaries),
-    );
-  if (shape.kind === 'array' && Array.isArray(value))
-    return value.flatMap(entry =>
-      boundaryValues(shape.element, entry, references, work, graphBoundaries),
-    );
-  if (shape.kind === 'tuple' && Array.isArray(value))
-    return value.flatMap((entry, index) =>
-      boundaryValues(shape.elements[index]!, entry, references, work, graphBoundaries),
-    );
-  return [];
+  const { references, work, graphBoundaries } = checks;
+  const found: unknown[] = [];
+  visit(schema, value);
+  return found;
+  function visit(declared: DefinitionFieldSchema, current: unknown): void {
+    work.visit();
+    if (current === undefined) return;
+    const resolved = resolveDefinitionSchema(declared, references);
+    if (graphBoundaries?.sequences.has(resolved)) {
+      if (!isEmptyGraphSequence(current)) found.push(current);
+      return;
+    }
+    if (graphBoundaries?.conditions.has(resolved)) {
+      found.push(...graphConditionBoundaries(current, work));
+      return;
+    }
+    if (isGraphInputReference(current)) {
+      found.push(current);
+      return;
+    }
+    const shape = selectDefinitionSchema(resolved, current, references, work);
+    if (shape.kind === 'timeScaleCurve') {
+      found.push(...timeScaleCurveBoundaryValues(current));
+      return;
+    }
+    if (['graph', 'opaque', 'condition'].includes(shape.kind)) {
+      found.push(current);
+      return;
+    }
+    if (!current || typeof current !== 'object') return;
+    visitChildren(shape, current, visit);
+    if (shape.kind === 'object') {
+      for (const [key, child] of Object.entries(current))
+        if (!Object.hasOwn(shape.fields, key) && containsOpaqueGraphBoundary(child, work))
+          found.push(child);
+    }
+  }
 }
+
 function graphRowValues(
   schema: DefinitionFieldSchema,
   value: unknown,
-  references: DefinitionSchemaReferences,
-  work: FieldTraversalWork,
+  checks: FieldChecks,
   boundaries: GraphContainerBoundaries,
 ): unknown[] {
+  const { work, references } = checks;
   work.visit();
   schema = resolveDefinitionSchema(schema, references);
   if (boundaries.conditions.has(schema) || boundaries.sequences.has(schema))
     return value === undefined ? [] : [value];
   if (schema.kind === 'object' && value && typeof value === 'object')
     return Object.entries(schema.fields).flatMap(([key, child]) =>
-      graphRowValues(child, (value as Record<string, unknown>)[key], references, work, boundaries),
+      graphRowValues(child, (value as Record<string, unknown>)[key], checks, boundaries),
     );
   return [];
 }
@@ -655,42 +635,22 @@ function graphRowValues(
 function graphConditionBoundaries(value: unknown, work: FieldTraversalWork): unknown[] {
   work.visit();
   if (!value || typeof value !== 'object') return [];
-  if (
+  if (isGraphBoundary(value)) return [value];
+  return Object.values(value).flatMap(child => graphConditionBoundaries(child, work));
+}
+function isGraphBoundary(value: object): boolean {
+  return (
     isGraphInputReference(value) ||
     Object.hasOwn(value, '$sequence') ||
     Object.hasOwn(value, 'actionGraph')
-  )
-    return [value];
-  return Object.values(value).flatMap(child => graphConditionBoundaries(child, work));
+  );
 }
-
-function sameIdentityMultiset(
-  before: readonly unknown[],
-  after: readonly unknown[],
-  work: FieldTraversalWork,
-): boolean {
-  const remaining = [...before];
-  for (const value of after) {
-    const index = remaining.findIndex(entry => {
-      work.visit();
-      return Object.is(entry, value);
-    });
-    if (index < 0) return false;
-    remaining.splice(index, 1);
-  }
-  return remaining.length === 0;
-}
-
 function containsOpaqueGraphBoundary(value: unknown, work: FieldTraversalWork): boolean {
   work.visit();
   if (!value || typeof value !== 'object') return false;
-  const object = value as Record<string, unknown>;
   return (
-    Object.hasOwn(object, 'actionGraph') ||
-    Object.hasOwn(object, '$sequence') ||
-    (['valueNode', 'conditionNode', 'stringNode'].includes(String(object.kind)) &&
-      Object.hasOwn(object, 'nodeId')) ||
-    Object.values(object).some(child => containsOpaqueGraphBoundary(child, work))
+    isGraphBoundary(value) ||
+    Object.values(value).some(child => containsOpaqueGraphBoundary(child, work))
   );
 }
 

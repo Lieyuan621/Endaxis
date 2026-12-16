@@ -5,7 +5,7 @@ import { EaButton } from '@/design-system';
 import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 import type { WorkspaceResource } from './workspaceResources';
 import WorkspaceIcon from './WorkspaceIcon.vue';
-import { skillTypeLabelKey } from './skillTypeLabelKey';
+import { skillTypeLabelKey } from '../skillTypeLabelKey';
 import type { OperatorResourceCommand } from '../../application/editor/operatorResourceCommands';
 
 const props = defineProps<{

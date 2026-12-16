@@ -66,3 +66,17 @@ it('分支共享既有程序及槽位，但后续登记不会写入父目录或�
   expect(root.resolve(combatSkillProgramKey(second, 'future')).program).toBe(second);
   expect(trial.resolve(combatSkillProgramKey(first, 'future')).program).toBe(first);
 });
+
+it('回调按发射时实际绑定的程序恢复，同 ID 的固定定义和未来候选不能顶替它', () => {
+  const programs = new CombatSkillPrograms();
+  const fixed = skill();
+  const planned = skill({ statModifiers: { criticalRate: 0.25 } });
+  const fixedKey = programs.register(fixed).key;
+  programs.planCast(planned, 'next');
+  expect(programs.forInput(fixed.operatorId, fixed.skillId, 'next')).toBe(planned);
+  expect(programs.bindingKey(fixed, 'next')).toBe(fixedKey);
+  expect(() => programs.bindingKey(planned, 'next')).toThrow('unregistered');
+  const key = programs.register(planned, 'next').key;
+  expect(programs.bindingKey(planned, 'next')).toBe(key);
+  expect(programs.fork().resolve(key).program).toBe(planned);
+});

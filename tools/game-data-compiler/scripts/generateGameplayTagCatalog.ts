@@ -1,14 +1,14 @@
+import { isMain } from './cli.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 import {
   compileGameplayTagCatalogSource,
   parseGameplayTagConfigDumpSource,
   renderGameplayTagCatalogModule,
 } from '../src/index.ts';
-import { writeAtomicBytes } from './downloadGameDataSources.ts';
+import { writeAtomicFile } from '../src/io.ts';
 import { readGameplayTagConfigSetExport } from './readGameplayTagConfigSetExport.ts';
 
 const EXPECTED_DUMP_SHA256 = '3758bb1f10764ce9d1bda9ef5200d77b3fe93ea59dbd0e09f196c18221019cf8';
@@ -38,7 +38,7 @@ export async function generateGameplayTagCatalog(args: ReturnType<typeof parseAr
       throw new Error(`${args.output}: generated GameplayTag catalog is stale`);
     }
   } else {
-    await writeAtomicBytes(args.output, new TextEncoder().encode(content));
+    await writeAtomicFile(args.output, content);
   }
   return {
     pathCount: catalog.paths.length,
@@ -53,7 +53,7 @@ export async function generateGameplayTagCatalog(args: ReturnType<typeof parseAr
   };
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   console.log(await generateGameplayTagCatalog(parseArguments(process.argv.slice(2))));
 }
 

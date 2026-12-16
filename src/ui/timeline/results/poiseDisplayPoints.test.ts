@@ -1,12 +1,12 @@
 import { expect, it } from 'vitest';
-import { poiseDisplayPoints } from './resourceCurveDisplay';
+import { resourceDisplayPoints } from './resourceCurveDisplay';
 
 it('holds buildup until the hit, jumps vertically and extends the last known value', () => {
   const input = [
     { frame: -30, value: 0 },
     { frame: 66, value: 10 },
   ];
-  expect(poiseDisplayPoints(input, 300)).toEqual([
+  expect(resourceDisplayPoints(input, undefined, 300)).toEqual([
     input[0],
     { frame: 66, value: 0 },
     input[1],
@@ -21,7 +21,7 @@ it('preserves ordered same-frame changes and holds full buildup until recovery',
     { frame: 30, value: 300 },
     { frame: 90, value: 0 },
   ];
-  expect(poiseDisplayPoints(input, 90)).toEqual([
+  expect(resourceDisplayPoints(input, undefined, 90)).toEqual([
     input[0],
     { frame: 30, value: 0 },
     input[1],

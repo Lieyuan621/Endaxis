@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { auditGameplayTagReferences } from '../src/audits/gameplayTagReferences.ts';
 import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { readGameplayTagPaths } from './readGameplayTagPaths.ts';
-import { writeAtomicBytes } from './downloadGameDataSources.ts';
+import { writeAtomicFile } from '../src/io.ts';
 
 // 参数仅选择盘点范围；不会自动添加根动作支持或改写任何游戏定义。
 const directories: string[] = [];
@@ -62,5 +62,5 @@ const report = {
     '不是运行可达性证明：须继续核对领域入口、闭包、目标归属、场景过滤、动态值与原生预定义查询。',
   files,
 };
-await writeAtomicBytes(output, new TextEncoder().encode(JSON.stringify(report, null, 2) + '\n'));
+await writeAtomicFile(output, new TextEncoder().encode(JSON.stringify(report, null, 2) + '\n'));
 console.log(JSON.stringify(counts));

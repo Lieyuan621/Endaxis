@@ -1,9 +1,7 @@
+import { createNativeEventFixture } from '../../events/nativeEventTestFixture';
 import { expect, it } from 'vitest';
 import type { CompiledOperatorUpgradeEventProgram } from '../../../compiler/combatProgram';
 import { chainEntry } from '../../../../test/compiledGraphEntry';
-import { CombatSemanticEventRuntime } from '../../events/combatSemanticEventRuntime';
-import { AbilityEventDispatcher } from '../../events/abilityEventDispatcher';
-import type { AbilityEventPayloadMap } from '../../events/combatAbilityEvent';
 import { OperatorUpgradeEventRuntime } from '../../abilities/operatorUpgradeEventRuntime';
 
 const program: CompiledOperatorUpgradeEventProgram = {
@@ -24,14 +22,8 @@ const program: CompiledOperatorUpgradeEventProgram = {
 };
 
 it('恢复潜能事件时复用原订阅身份且只由当前分支处理函数响应', () => {
-  const originalDispatcher = new AbilityEventDispatcher<
-    keyof AbilityEventPayloadMap,
-    AbilityEventPayloadMap
-  >();
-  const originalEvents = new CombatSemanticEventRuntime(
-    (_owner, _scope, event, _phase, priority, handle) =>
-      originalDispatcher.registerAction(event, priority, handle),
-  );
+  const { dispatcher: originalDispatcher, semanticEvents: originalEvents } =
+    createNativeEventFixture();
   let originalExecutions = 0;
   const original = new OperatorUpgradeEventRuntime(originalEvents, 'operator', [program], () => ({
     execute: () => {
@@ -44,16 +36,8 @@ it('恢复潜能事件时复用原订阅身份且只由当前分支处理函数�
     upgrade: original.runtimeState,
     native: originalDispatcher.runtimeState,
   });
-  const restoredDispatcher = new AbilityEventDispatcher<
-    keyof AbilityEventPayloadMap,
-    AbilityEventPayloadMap
-  >(copied.native);
-  const restoredEvents = new CombatSemanticEventRuntime(undefined, {
-    bindNative: (reference, receive) =>
-      restoredDispatcher.bindSubscriptionFor('skillSpGained', reference, event =>
-        receive({ event }),
-      ),
-  });
+  const { dispatcher: restoredDispatcher, semanticEvents: restoredEvents } =
+    createNativeEventFixture(copied.native);
   let restoredExecutions = 0;
   const restored = new OperatorUpgradeEventRuntime(
     restoredEvents,

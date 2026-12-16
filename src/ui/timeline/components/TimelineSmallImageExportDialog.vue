@@ -1,8 +1,8 @@
 <script setup lang="ts">
-/** 旧版小图预览与微调弹窗；预览节点也是最终 PNG 的唯一渲染源。 */
-import { computed, nextTick, ref, watch } from 'vue';
+/** 预览和导出的 PNG 共用同一张分享卡片。 */
+import { computed, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { snapdom } from '@zumer/snapdom';
-import { ElLoading, ElMessage } from 'element-plus';
 import {
   EaButton,
   EaDialog,
@@ -14,11 +14,7 @@ import {
 } from '@/design-system';
 import TimelineShareCard, { type TimelineShareTrack } from './TimelineShareCard.vue';
 import type { OperationKeycapMode } from '../timelineOperationMarkers';
-import { downloadBlob, imageFilename } from '../timelineExport';
-import { embedProjectCodeInPng } from '../pngProjectData';
-
 const props = defineProps<{
-  visible: boolean;
   initialFilename: string;
   initialDuration: number;
   maxDuration: number;
@@ -27,36 +23,54 @@ const props = defineProps<{
   prepFrames: number;
   editorAppearance: 'light' | 'dark';
   keycapMode: OperationKeycapMode;
-  createShareCode: () => Promise<string>;
-  labels: {
-    title: string;
-    filename: string;
-    filenamePlaceholder: string;
-    duration: string;
-    durationHint: string;
-    cardAppearance: string;
-    light: string;
-    dark: string;
-    cardWidth: string;
-    blockHeight: string;
-    timeScale: string;
-    showCombatIcons: string;
-    showDurationBars: string;
-    showKeycaps: string;
-    showPrep: string;
-    showTimeTicks: string;
-    cancel: string;
-    save: string;
-    rendering: string;
-    exported: (filename: string) => string;
-    failed: (message: string) => string;
-  };
 }>();
-const emit = defineEmits<{ 'update:visible': [visible: boolean] }>();
+const { t } = useI18n();
+const emit = defineEmits<{
+  close: [];
+  save: [options: { filename: string; duration: number }, capture: () => Promise<Blob>];
+}>();
 const shareCard = ref<{ rootEl: HTMLElement | null } | null>(null);
+const ranges = [
+  {
+    key: 'cardWidth',
+    id: 'small-export-card-width',
+    label: 'cardWidthLabel',
+    min: 320,
+    max: 540,
+    step: 10,
+  },
+  {
+    key: 'blockHeight',
+    id: 'small-export-block-height',
+    label: 'blockHeightLabel',
+    min: 14,
+    max: 40,
+    step: 1,
+  },
+  {
+    key: 'pxPerSecond',
+    id: 'small-export-time-scale',
+    label: 'timeScaleLabel',
+    min: 6,
+    max: 40,
+    step: 1,
+  },
+] as const;
+const switches = [
+  'showCombatIcons',
+  'showDurationBars',
+  'showKeycaps',
+  'showPrep',
+  'showTimeTicks',
+] as const;
 const form = ref({
-  filename: '',
-  duration: 60,
+  filename:
+    props.initialFilename.trim().replace(/^Endaxis_Timeline_/i, 'Endaxis_Card_') ||
+    `Endaxis_Card_${new Date().toISOString().slice(0, 10)}`,
+  duration: Math.min(
+    Math.max(10, Math.round(props.initialDuration || 60)),
+    Math.max(10, Math.round(props.maxDuration || 120)),
+  ),
   cardWidth: 420,
   blockHeight: 22,
   pxPerSecond: 24,
@@ -65,78 +79,38 @@ const form = ref({
   showKeycaps: true,
   showPrep: true,
   showTimeTicks: true,
-  appearance: 'dark' as 'light' | 'dark',
+  appearance: props.editorAppearance,
 });
-
-watch(
-  () => props.visible,
-  visible => {
-    if (!visible) return;
-    form.value = {
-      filename:
-        props.initialFilename.trim().replace(/^Endaxis_Timeline_/i, 'Endaxis_Card_') ||
-        `Endaxis_Card_${new Date().toISOString().slice(0, 10)}`,
-      duration: Math.min(
-        Math.max(10, Math.round(props.initialDuration || 60)),
-        Math.max(10, Math.round(props.maxDuration || 120)),
-      ),
-      cardWidth: 420,
-      blockHeight: 22,
-      pxPerSecond: 24,
-      showCombatIcons: true,
-      showDurationBars: true,
-      showKeycaps: true,
-      showPrep: true,
-      showTimeTicks: true,
-      appearance: props.editorAppearance,
-    };
-  },
-  { immediate: true },
+const durationHint = computed(
+  () =>
+    `${t('timeline.export.durationHintMax', { max: props.maxDuration })} · ${t('timeline.export.smallDurationHint')}`,
 );
 const watermark = computed(
   () => form.value.filename.replace(/\.(?:png|webp)$/i, '').trim() || 'Endaxis',
 );
 
-async function save(): Promise<void> {
-  const filename = imageFilename(form.value.filename, 'Endaxis_Card');
-  const loading = ElLoading.service({
-    lock: true,
-    text: props.labels.rendering,
-    background: 'rgba(0, 0, 0, 0.9)',
+async function captureCard(): Promise<Blob> {
+  const root = shareCard.value?.rootEl;
+  if (root === null || root === undefined) throw new Error('preview missing');
+  const capture = await snapdom(root, {
+    scale: 2,
+    width: root.scrollWidth,
+    height: root.scrollHeight,
+    backgroundColor: form.value.appearance === 'light' ? '#f4f5f7' : '#191a1d',
   });
-  try {
-    await nextTick();
-    const root = shareCard.value?.rootEl;
-    if (root === null || root === undefined) throw new Error('preview missing');
-    const capture = await snapdom(root, {
-      scale: 2,
-      width: root.scrollWidth,
-      height: root.scrollHeight,
-      backgroundColor: form.value.appearance === 'light' ? '#f4f5f7' : '#191a1d',
-    });
-    const image = await capture.toBlob({ type: 'png', dpr: 1 });
-    const exportImage = await embedProjectCodeInPng(image, await props.createShareCode());
-    downloadBlob(exportImage, filename);
-    ElMessage.success(props.labels.exported(filename));
-    emit('update:visible', false);
-  } catch (error) {
-    ElMessage.error(props.labels.failed(error instanceof Error ? error.message : String(error)));
-  } finally {
-    loading.close();
-  }
+  return capture.toBlob({ type: 'png', dpr: 1 });
 }
 </script>
 
 <template>
   <EaDialog
-    :model-value="visible"
-    :title="labels.title"
+    model-value
+    :title="t('timeline.export.smallPreviewTitle')"
     width="880px"
     align-center
     class="small-image-export-dialog"
     :append-to-body="true"
-    destroy-on-close
-    @update:model-value="emit('update:visible', $event)"
+    @update:model-value="!$event && emit('close')"
   >
     <div class="small-export">
       <div class="small-export__preview" :class="{ 'is-light-card': form.appearance === 'light' }">
@@ -165,15 +139,19 @@ async function save(): Promise<void> {
       </div>
       <div class="small-export__controls">
         <div class="form-item form-item--row">
-          <span>{{ labels.cardAppearance }}</span>
-          <div class="card-appearance" role="group" :aria-label="labels.cardAppearance">
+          <span>{{ t('timeline.export.cardAppearanceLabel') }}</span>
+          <div
+            class="card-appearance"
+            role="group"
+            :aria-label="t('timeline.export.cardAppearanceLabel')"
+          >
             <EaButton
               size="sm"
               type="button"
               class="card-appearance__btn"
               :pressed="form.appearance === 'light'"
-              :title="labels.light"
-              :aria-label="labels.light"
+              :title="t('common.appearanceLight')"
+              :aria-label="t('common.appearanceLight')"
               @click="form.appearance = 'light'"
             >
               <svg
@@ -198,8 +176,8 @@ async function save(): Promise<void> {
               type="button"
               class="card-appearance__btn"
               :pressed="form.appearance === 'dark'"
-              :title="labels.dark"
-              :aria-label="labels.dark"
+              :title="t('common.appearanceDark')"
+              :aria-label="t('common.appearanceDark')"
               @click="form.appearance = 'dark'"
             >
               <svg
@@ -219,19 +197,19 @@ async function save(): Promise<void> {
           </div>
         </div>
 
-        <EaFormField control-id="small-export-filename" :label="labels.filename">
+        <EaFormField control-id="small-export-filename" :label="t('timeline.export.filenameLabel')">
           <EaInput
             id="small-export-filename"
             v-model="form.filename"
-            :placeholder="labels.filenamePlaceholder"
+            :placeholder="t('timeline.export.filenamePlaceholder')"
             size="md"
           />
         </EaFormField>
 
         <EaFormField
           control-id="small-export-duration"
-          :label="labels.duration"
-          :hint="labels.durationHint"
+          :label="t('timeline.export.durationLabel')"
+          :hint="durationHint"
         >
           <EaNumberInput
             id="small-export-duration"
@@ -245,80 +223,43 @@ async function save(): Promise<void> {
           />
         </EaFormField>
 
-        <EaFormField control-id="small-export-card-width" :label="labels.cardWidth">
+        <EaFormField
+          v-for="range in ranges"
+          :key="range.key"
+          :control-id="range.id"
+          :label="t(`timeline.export.${range.label}`)"
+        >
           <div class="ea-range-row">
             <input
-              id="small-export-card-width"
-              v-model.number="form.cardWidth"
+              :id="range.id"
+              v-model.number="form[range.key]"
               class="ea-range"
               type="range"
-              min="320"
-              max="540"
-              step="10"
+              :min="range.min"
+              :max="range.max"
+              :step="range.step"
             />
-            <span class="ea-range-value">{{ form.cardWidth }}</span>
+            <span class="ea-range-value">{{ form[range.key] }}</span>
           </div>
         </EaFormField>
-
-        <EaFormField control-id="small-export-block-height" :label="labels.blockHeight">
-          <div class="ea-range-row">
-            <input
-              id="small-export-block-height"
-              v-model.number="form.blockHeight"
-              class="ea-range"
-              type="range"
-              min="14"
-              max="40"
-              step="1"
-            />
-            <span class="ea-range-value">{{ form.blockHeight }}</span>
-          </div>
-        </EaFormField>
-
-        <EaFormField control-id="small-export-time-scale" :label="labels.timeScale">
-          <div class="ea-range-row">
-            <input
-              id="small-export-time-scale"
-              v-model.number="form.pxPerSecond"
-              class="ea-range"
-              type="range"
-              min="6"
-              max="40"
-              step="1"
-            />
-            <span class="ea-range-value">{{ form.pxPerSecond }}</span>
-          </div>
-        </EaFormField>
-
-        <div class="form-item form-item--row">
-          <span>{{ labels.showCombatIcons }}</span>
-          <EaSwitch v-model="form.showCombatIcons" :aria-label="labels.showCombatIcons" />
-        </div>
-        <div class="form-item form-item--row">
-          <span>{{ labels.showDurationBars }}</span>
-          <EaSwitch v-model="form.showDurationBars" :aria-label="labels.showDurationBars" />
-        </div>
-        <div class="form-item form-item--row">
-          <span>{{ labels.showKeycaps }}</span>
-          <EaSwitch v-model="form.showKeycaps" :aria-label="labels.showKeycaps" />
-        </div>
-        <div class="form-item form-item--row">
-          <span>{{ labels.showPrep }}</span>
-          <EaSwitch v-model="form.showPrep" :aria-label="labels.showPrep" />
-        </div>
-        <div class="form-item form-item--row">
-          <span>{{ labels.showTimeTicks }}</span>
-          <EaSwitch v-model="form.showTimeTicks" :aria-label="labels.showTimeTicks" />
+        <div v-for="key in switches" :key="key" class="form-item form-item--row">
+          <span>{{ t(`timeline.export.${key}`) }}</span>
+          <EaSwitch v-model="form[key]" :aria-label="t(`timeline.export.${key}`)" />
         </div>
       </div>
     </div>
     <template #footer>
       <EaDialogActions>
-        <EaButton size="sm" type="button" @click="emit('update:visible', false)">
-          {{ labels.cancel }}
+        <EaButton size="sm" type="button" @click="emit('close')">
+          {{ t('common.cancel') }}
         </EaButton>
-        <EaButton variant="primary" size="sm" type="button" @click="save">
-          {{ labels.save }}
+        <EaButton
+          variant="primary"
+          size="sm"
+          type="button"
+          @click="emit('save', { filename: form.filename, duration: form.duration }, captureCard)"
+        >
+          {{ t('timeline.export.saveSmallImage') }}
         </EaButton>
       </EaDialogActions>
     </template>

@@ -47,7 +47,7 @@ export class OperatorUpgradeEventRuntime {
     try {
       for (const [index, program] of programs.entries()) {
         const saved = this.#state.programs[index];
-        if (saved !== undefined && saved.key !== program.key)
+        if (restoring && (saved?.key !== program.key || !saved.subscriptions))
           throw new Error(`operator upgrade event '${index}' does not match '${program.key}'`);
         const registration = {
           ownerOperatorId: operatorId,
@@ -60,9 +60,7 @@ export class OperatorUpgradeEventRuntime {
             getOperations: () => CombatOperationExecutor,
           ) => this.#execute(program, getOperations(), context),
         } as const;
-        const installed = restoring
-          ? semanticEvents.bindRegistration(registration, saved!.subscriptions)
-          : semanticEvents.register(registration);
+        const installed = semanticEvents.register(registration, saved?.subscriptions);
         this.#registrations.push(installed);
         if (!restoring)
           this.#state.programs.push({ key: program.key, subscriptions: installed.subscriptions });
@@ -85,14 +83,12 @@ export class OperatorUpgradeEventRuntime {
     const event = response.event;
     const eventBlackboard = {
       ...program.initialBlackboard,
-      ...('payload' in event &&
-      event.event === 'buffConsumed' &&
-      program.event.kind === 'elementalAttachmentConsumed'
-        ? { infliction_num: event.payload.layers }
-        : {}),
-      ...('payload' in event && event.event === 'buffConsumed'
-        ? { consumedLayer: event.payload.layers }
-        : {}),
+      ...(event.event === 'buffConsumed' && {
+        ...(program.event.kind === 'elementalAttachmentConsumed' && {
+          infliction_num: event.payload.layers,
+        }),
+        consumedLayer: event.payload.layers,
+      }),
     };
     const operationContext: CombatOperationContext = {
       blackboard: new ActionBlackboard(eventBlackboard),

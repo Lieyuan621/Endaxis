@@ -227,6 +227,46 @@ describe('projectCombatHudSnapshot', () => {
     ).toMatchObject({ kind: 'buffProgress', mode: 'normal' });
   });
 
+  it('同帧切换演唱姿态时，旧实例结束不能关闭新姿态，持续段与光标状态一致', () => {
+    const operatorId = 'track:1';
+    const sources = [
+      {
+        operatorId,
+        definition: {
+          kind: 'buffProgress' as const,
+          appearance: 'liinoMusic' as const,
+          normalBuffId: 'a',
+          ultimateBuffId: 'b',
+        },
+      },
+    ];
+    const entries = [
+      {
+        ...receipt(0, 1, 'BuffApplied', undefined, { buffId: 'a', instanceId: 1 }),
+        targetId: operatorId,
+      },
+      {
+        ...receipt(1, 3, 'BuffApplied', undefined, { buffId: 'b', instanceId: 2 }),
+        targetId: operatorId,
+      },
+      {
+        ...receipt(2, 3, 'BuffReleased', undefined, { buffId: 'a', instanceId: 1 }),
+        targetId: operatorId,
+      },
+      {
+        ...receipt(3, 7, 'BuffFinished', undefined, { buffId: 'b', instanceId: 2 }),
+        targetId: operatorId,
+      },
+    ];
+    const current = project(3, entries, sources).operators[0]?.passiveUi;
+    expect(current).toMatchObject({ mode: 'ultimate', buffId: 'b', instanceId: 2 });
+    expect(project(7, entries, sources).operators[0]?.passiveUi).toBeNull();
+    expect(projectOperatorPassiveUiTimelineViz(entries, 10, sources)).toMatchObject([
+      { mode: 'normal', startFrame: 1, endFrame: 3 },
+      { ...current, startFrame: 3, endFrame: 7 },
+    ]);
+  });
+
   it('扣除部分猎矢时 HUD 和时间线同步更新，备用箭只在 HUD 中显示', () => {
     const operatorId = 'track:1';
     const sources = [

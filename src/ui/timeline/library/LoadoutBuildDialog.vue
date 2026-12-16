@@ -1,22 +1,20 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { EaDialog, EaTabs } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import { useI18n } from 'vue-i18n';
 
-type LoadoutBuildTab = 'operator' | 'weapon' | 'gear';
+import type { LoadoutSection } from './useTimelineLoadoutEditor';
 
 const props = defineProps<{
-  visible: boolean;
-  activeTab: LoadoutBuildTab;
+  section?: LoadoutSection;
   operatorName: string;
   hasWeapon: boolean;
   hasGear: boolean;
 }>();
 
 const emit = defineEmits<{
-  'update:visible': [visible: boolean];
-  'update:activeTab': [tab: LoadoutBuildTab];
+  close: [];
 }>();
 
 const { t } = useI18n({ useScope: 'global' });
@@ -36,31 +34,33 @@ const tabItems = computed(() =>
   })),
 );
 
-function tabDisabled(tab: LoadoutBuildTab): boolean {
+function tabDisabled(tab: LoadoutSection): boolean {
   return (tab === 'weapon' && !props.hasWeapon) || (tab === 'gear' && !props.hasGear);
 }
 
-const currentTab = computed(() => (tabDisabled(props.activeTab) ? 'operator' : props.activeTab));
+const activeTab = ref<LoadoutSection>('operator');
+const currentTab = computed(() => (tabDisabled(activeTab.value) ? 'operator' : activeTab.value));
 
 function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
   if (tab !== 'operator' && tab !== 'weapon' && tab !== 'gear') return;
   if (tabDisabled(tab) || tab === currentTab.value) return;
   (event.currentTarget as HTMLElement).closest('.el-dialog__body')?.scrollTo(0, 0);
-  emit('update:activeTab', tab);
+  activeTab.value = tab;
 }
 </script>
 
 <template>
-  <InputRegionBoundary label="loadout-build" :active="visible" modal>
+  <slot v-if="section" :name="section" />
+  <InputRegionBoundary v-else label="loadout-build" active modal>
     <EaDialog
-      :model-value="visible"
+      model-value
       :title="`${t('actionLibrary.section.operatorStatusAdjust')} · ${operatorName}`"
       width="920px"
       class="loadout-build-dialog"
       scroll-mode="body"
       append-to-body
       align-center
-      @update:model-value="emit('update:visible', $event)"
+      @update:model-value="!$event && emit('close')"
     >
       <div class="loadout-build-tabbar">
         <EaTabs
@@ -151,6 +151,7 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
 /* Compact embedded controls; the shared window supplies the surrounding space. */
 .loadout-build-dialog .operator-build-dialog .layout {
   gap: 12px;
+  --portrait-size: 140px;
 }
 
 .loadout-build-dialog .operator-build-dialog .header {
@@ -159,12 +160,6 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
 
 .loadout-build-dialog .operator-build-dialog .header-info {
   gap: 6px;
-}
-
-.loadout-build-dialog .operator-build-dialog .portrait-frame {
-  width: 140px;
-  min-width: 140px;
-  height: 140px;
 }
 
 .loadout-build-dialog .operator-build-dialog .section {
@@ -218,48 +213,47 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
     max-width: none;
   }
 
-  .loadout-build-dialog .operator-build-dialog .layout {
-    display: grid;
-    grid-template-columns: 380px minmax(0, 1fr);
-    grid-template-rows: minmax(220px, auto) auto minmax(180px, auto);
+  .loadout-build-dialog .armory-build-layout {
     gap: 12px;
-    margin-block: auto;
   }
-
-  .loadout-build-dialog .operator-build-dialog .header {
-    grid-column: 1;
-    grid-row: 1;
+  .loadout-build-dialog .armory-build-layout .header {
     display: grid;
-    grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-columns: var(--portrait-size) minmax(0, 1fr);
     align-items: center;
-    gap: 10px;
-    padding: 12px;
+    gap: 14px;
+    padding: 10px;
     border: 1px solid var(--ea-border-soft);
-    background: var(--ea-fill-soft);
+    background: var(--armory-header-bg, var(--ea-fill-soft));
   }
-
-  .loadout-build-dialog .operator-build-dialog .portrait-frame {
-    width: 150px;
-    min-width: 150px;
-    height: 150px;
-  }
-
-  .loadout-build-dialog .operator-build-dialog .header-info {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-start;
+  .loadout-build-dialog .armory-build-layout .header-info {
     min-width: 0;
-    min-height: 150px;
+    min-height: var(--portrait-size);
     gap: 8px;
   }
-
-  .loadout-build-dialog .operator-build-dialog .potential-row {
+  .loadout-build-dialog .armory-build-layout .potential-row {
     margin-top: auto;
     margin-bottom: 4px;
   }
-
-  .loadout-build-dialog .operator-build-dialog .name-row {
+  .loadout-build-dialog .armory-build-layout .name-row {
     flex-wrap: wrap;
+  }
+  .loadout-build-dialog .operator-build-dialog .layout {
+    --portrait-size: 150px;
+    display: grid;
+    grid-template-columns: 380px minmax(0, 1fr);
+    grid-template-rows: minmax(220px, auto) auto minmax(180px, auto);
+    margin-block: auto;
+  }
+  .loadout-build-dialog .operator-build-dialog .header {
+    grid-column: 1;
+    grid-row: 1;
+    gap: 10px;
+    padding: 12px;
+  }
+  .loadout-build-dialog .operator-build-dialog .header-info {
+    justify-content: flex-start;
+  }
+  .loadout-build-dialog .operator-build-dialog .name-row {
     gap: 2px 6px;
   }
 
@@ -294,7 +288,7 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
     gap: 12px;
   }
 
-  .loadout-build-dialog .operator-build-dialog .skill-card {
+  .loadout-build-dialog .operator-build-dialog .operator-skill-card {
     min-width: 0;
   }
 
@@ -318,20 +312,13 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
     min-width: 0;
     min-height: 52px;
     flex: 1 0 auto;
-    align-items: center;
     justify-content: space-between;
     gap: 12px;
     padding: 6px 0;
-    border-bottom: 1px solid var(--ea-border-soft);
-  }
-
-  .loadout-build-dialog .operator-build-dialog .talent-row:last-child {
-    border-bottom: 0;
   }
 
   .loadout-build-dialog .operator-build-dialog .talent-nodes {
     max-width: 100%;
-    margin-left: auto;
   }
 
   .loadout-build-dialog .operator-build-dialog .talent-info {
@@ -342,37 +329,6 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
 
   .loadout-build-dialog .operator-build-dialog .talent-chain {
     width: 12px;
-  }
-
-  .loadout-build-dialog .weapon-build-dialog .layout {
-    gap: 12px;
-  }
-
-  .loadout-build-dialog .weapon-build-dialog .header {
-    display: grid;
-    grid-template-columns: 120px minmax(0, 1fr);
-    align-items: center;
-    gap: 14px;
-    padding: 10px;
-    border: 1px solid var(--ea-border-soft);
-    background: var(--ea-fill-soft);
-  }
-
-  .loadout-build-dialog .weapon-build-dialog .header-info {
-    display: flex;
-    flex-direction: column;
-    min-height: 120px;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .loadout-build-dialog .weapon-build-dialog .name-row {
-    flex-wrap: wrap;
-  }
-
-  .loadout-build-dialog .weapon-build-dialog .potential-row {
-    margin-top: auto;
-    margin-bottom: 4px;
   }
 
   .loadout-build-dialog .weapon-build-dialog .section {
@@ -391,21 +347,8 @@ function selectTab(tab: string, event: MouseEvent | KeyboardEvent): void {
 
 @media (min-width: 769px) and (max-width: 980px) {
   .loadout-build-dialog .operator-build-dialog .layout {
+    --portrait-size: 112px;
     grid-template-columns: 280px minmax(0, 1fr);
-  }
-
-  .loadout-build-dialog .operator-build-dialog .header {
-    grid-template-columns: 112px minmax(0, 1fr);
-  }
-
-  .loadout-build-dialog .operator-build-dialog .portrait-frame {
-    width: 112px;
-    min-width: 112px;
-    height: 112px;
-  }
-
-  .loadout-build-dialog .operator-build-dialog .header-info {
-    min-height: 112px;
   }
 
   .loadout-build-dialog .operator-build-dialog .potential-row {

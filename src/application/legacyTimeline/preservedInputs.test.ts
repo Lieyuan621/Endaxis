@@ -1,8 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import type {
-  CombatFrameInput,
-  CombatSkillInputPhase,
-} from '../../core/combat/runtime/combatFrameInput';
+import type { CombatFrameInput } from '../../core/combat/runtime/combatFrameInput';
 import type { ScenarioDocument } from '../../core/project/schema';
 import type { StandardPlayerDamageCombatSession } from '../simulation/standardPlayerDamageCombatSession';
 import { createLegacyPreservedInputRunner } from './preservedInputs';
@@ -17,6 +14,7 @@ it.each([-10, 0, 10])('固定输入从 %s 帧向前运行，同帧修正后只�
     if (input.controlledOperatorId !== undefined) markers.push(frame);
     if (typeof input.skills === 'function')
       input.skills({
+        frame,
         canContinue: () => {
           throw new Error('fixed inputs must not plan continuation');
         },
@@ -33,7 +31,7 @@ it.each([-10, 0, 10])('固定输入从 %s 帧向前运行，同帧修正后只�
           actualSkill = 'replacement2';
           return true;
         },
-      } as CombatSkillInputPhase);
+      });
   };
   // 不提供 save/fork；任何切面访问都会使测试失败。
   const session = {

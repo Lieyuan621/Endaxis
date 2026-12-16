@@ -1,4 +1,5 @@
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { stringData } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 
 export interface SkillCooldownTimelineSegment {
   readonly operatorId: string;
@@ -7,14 +8,6 @@ export interface SkillCooldownTimelineSegment {
   readonly startFrame: number;
   readonly endFrame: number;
   readonly completed: boolean;
-}
-
-function stringData(
-  data: Readonly<Record<string, CombatReceiptValue>> | undefined,
-  key: string,
-): string | undefined {
-  const value = data?.[key];
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
 function cooldownKey(operatorId: string, skillId: string): string {

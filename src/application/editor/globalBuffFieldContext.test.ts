@@ -172,19 +172,13 @@ it('variable-node creation uses the exact inner target path and rejects creator/
     },
   };
   expect(() =>
-    variables.assertConnection(reads, target.owner, target.id, target.path, 'creatorRead'),
+    variables.connectData(reads, target.owner, target.id, target.path, 'creatorRead'),
   ).toThrow(/局部黑板/);
   expect(() =>
-    variables.assertConnection(reads, target.owner, target.id, target.path, 'fallback'),
+    variables.connectData(reads, target.owner, target.id, target.path, 'fallback'),
   ).not.toThrow();
   expect(() =>
-    variables.assertConnection(
-      reads,
-      target.owner,
-      target.id,
-      ['parameters', 'count'],
-      'creatorRead',
-    ),
+    variables.connectData(reads, target.owner, target.id, ['parameters', 'count'], 'creatorRead'),
   ).not.toThrow();
   const created = variables.createNode(graph, local, false, target);
   expect(created.graph.dataNodes![created.id]!.expression).toEqual({
@@ -356,7 +350,7 @@ it('unconnected ordinary actions keep open creation while isolated GlobalBuff co
     },
   };
   expect(() =>
-    vars.assertConnection(
+    vars.connectData(
       readGraph,
       'action',
       'global',
@@ -365,7 +359,7 @@ it('unconnected ordinary actions keep open creation while isolated GlobalBuff co
     ),
   ).toThrow(/局部黑板/);
   expect(() =>
-    vars.assertConnection(readGraph, 'action', 'global', ['parameters', 'count'], 'creator'),
+    vars.connectData(readGraph, 'action', 'global', ['parameters', 'count'], 'creator'),
   ).not.toThrow();
   const ordinary: ActionGraphDefinition = {
     nodes: {
@@ -492,10 +486,10 @@ it('GlobalBuff string variables stay local and cannot bypass numeric inputs or m
     }),
   ).toThrow('另一局部');
   expect(() =>
-    variables.assertConnection(created.graph, 'action', 'global', numeric, created.id),
+    variables.connectData(created.graph, 'action', 'global', numeric, created.id),
   ).toThrow(/expected number/);
   expect(() =>
-    isolated.assertConnection(
+    isolated.connectData(
       created.graph,
       'action',
       'global',

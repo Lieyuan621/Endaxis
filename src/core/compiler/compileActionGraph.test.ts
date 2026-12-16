@@ -236,6 +236,40 @@ describe('嵌套宿主直接图编译', () => {
       }),
     ).toThrow('costFrame');
   });
+  it('编译只保留战斗字段，保留显式的零值和空列表', () => {
+    const compiler = createProgramDefinitionCompiler(1, () => {
+      throw new Error('unexpected action');
+    });
+    expect(
+      compiler.entity(
+        {
+          lifetime: { kind: 'infinite' },
+          bornTags: undefined,
+          deathReleaseDelaySeconds: 0,
+          passiveSkills: [],
+        },
+        'entity',
+      ),
+    ).toStrictEqual({
+      lifetime: { kind: 'infinite' },
+      deathReleaseDelaySeconds: 0,
+      passiveSkills: [],
+    });
+    const plain = {
+      stackingType: 'refresh' as const,
+      damageModifiers: [],
+      healModifiers: undefined,
+      poiseModifiers: [],
+    };
+    const compiled = compiler.buff(plain, 'buff');
+    expect(compiled).toStrictEqual({
+      stackingType: 'refresh',
+      damageModifiers: [],
+      poiseModifiers: [],
+    });
+    expect(compiled.damageModifiers).not.toBe(plain.damageModifiers);
+  });
+
   it('Buff 的所有生命周期持有共享入口，等级赋值与动态读取保持区别', () => {
     const result = createActionGraphCompilation(graph, 2, 'r', {
       entity: { lifetime: { kind: 'infinite' } },

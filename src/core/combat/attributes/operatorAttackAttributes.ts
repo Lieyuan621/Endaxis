@@ -2,7 +2,7 @@
  * 将构筑期四维和运行时攻击派生系数接入同一属性集。
  * Buff 必须修改这里的原生系数属性；伤害快照再从同一实例读取动态攻击。
  */
-import type { OperatorAttribute } from '../../game-data/operatorDefinition';
+import { OPERATOR_ATTRIBUTES, type OperatorAttribute } from '../../game-data/operatorDefinition';
 import {
   HEAL_OUTPUT_INCREASE_PER_WILL,
   HEAL_TAKEN_INCREASE_PER_WILL,
@@ -28,6 +28,19 @@ export const ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE = {
   intellect: 'AtkIncreaseFactorFromWisd',
   will: 'AtkIncreaseFactorFromWill',
 } as const satisfies Readonly<Record<OperatorAttribute, string>>;
+
+export function baseAttackFactor(
+  attribute: OperatorAttribute,
+  input: {
+    mainAttribute: OperatorAttribute;
+    secondaryAttribute: OperatorAttribute;
+  },
+) {
+  return (
+    (input.mainAttribute === attribute ? MAIN_ATTRIBUTE_ATTACK_FACTOR : 0) +
+    (input.secondaryAttribute === attribute ? SECONDARY_ATTRIBUTE_ATTACK_FACTOR : 0)
+  );
+}
 
 export type AttackFactorAttribute =
   (typeof ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE)[OperatorAttribute];
@@ -117,15 +130,12 @@ export function createOperatorAttackAttributes(
   result.define('PhysicalAndSpellInflictionEnhance', input.artsIntensity ?? 0, {
     minimum: 0,
   });
-  for (const attribute of Object.keys(
-    ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE,
-  ) as OperatorAttribute[]) {
+  for (const attribute of OPERATOR_ATTRIBUTES) {
     result.define(attribute, input.attributes[attribute], { minimum: 0, maximum: 100000 });
     const factorAttribute = ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[attribute];
-    let baseFactor = 0;
-    if (input.mainAttribute === attribute) baseFactor += MAIN_ATTRIBUTE_ATTACK_FACTOR;
-    if (input.secondaryAttribute === attribute) baseFactor += SECONDARY_ATTRIBUTE_ATTACK_FACTOR;
-    result.define(factorAttribute, 0, { otherAttributeBaseAddition: baseFactor });
+    result.define(factorAttribute, 0, {
+      otherAttributeBaseAddition: baseAttackFactor(attribute, input),
+    });
   }
   for (const attribute of DAMAGE_SCALE_ATTRIBUTE_KEYS) {
     result.define(attribute, 0, {});
@@ -232,9 +242,7 @@ export function resolveOperatorAttack(
   const values = {} as Record<OperatorAttribute, number>;
   const coefficients = {} as Record<OperatorAttribute, number>;
   let scalar = 1;
-  for (const attribute of Object.keys(
-    ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE,
-  ) as OperatorAttribute[]) {
+  for (const attribute of OPERATOR_ATTRIBUTES) {
     values[attribute] = Math.floor(attributes.get(attribute));
     coefficients[attribute] = attributes.get(
       ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE[attribute],

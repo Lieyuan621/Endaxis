@@ -1,3 +1,4 @@
+import { createDamageActionEvent } from '../events/nativeEventTestFixture';
 import { testCombatOperations } from '../../../test/combatOperations';
 import { createTestResources } from '../resources/fixtures/resources';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
@@ -17,14 +18,13 @@ import {
 import { TargetContextOperationExecutor } from '../abilities/targetContextOperationExecutor';
 import type { BuffConsumedEvent } from '../buffs/buffOperationExecutor';
 import { withAbilityEventResponseContext } from '../events/abilityEventResponseContext';
-import { CombatVitals } from '../resources/combatVitals';
 import type { CombatOperationContext } from '../skills/skillRuntime';
 import type {
   BoundCombatBattleRuntimes,
-  CombatEnemyProgram,
   OperatorEffectContext,
   EquipmentEffectContext,
-} from './combatRuntimeAssembly';
+} from './combatRuntimeEnvironment';
+import type { CombatEnemyProgram } from './combatRuntimeProgram';
 
 import { AbilitySystemRuntime } from '../abilities/abilitySystemRuntime';
 import { resolveAbilityEventActionContextBinding } from '../events/abilityEventActionContext';
@@ -50,7 +50,7 @@ it.each(['enemy', 'operator'] as const)('%s 的等级属性按场景初始化并
   bindBattleWithoutProjectiles(environment, context);
   const target =
     entityId === 'enemy'
-      ? environment.runtimeOptions.enemyBuffRuntime
+      ? environment.enemyInstance('enemy')!.buffRuntime
       : environment.runtimeOptions.createOperatorBuffRuntime!('operator', context.panel);
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const base = entityId === 'enemy' ? context.enemy.source.level : context.panel.level;
@@ -58,11 +58,6 @@ it.each(['enemy', 'operator'] as const)('%s 的等级属性按场景初始化并
     environment.runtimeOptions.readSourceAttributeValue!(entityId, {
       attribute: { kind: 'specific', key: 'level' },
       stage: 'finalNonConverted',
-      useFloor: false,
-      divisor: { kind: 'constant', value: 1 },
-      multiplier: { kind: 'constant', value: 1 },
-      base: { kind: 'constant', value: 0 },
-      targetKey: 'level',
     });
   expect(read()).toBe(base);
   const buff = target.container.add(
@@ -92,7 +87,7 @@ it('帧末吸收只合并同帧同实例同施法，并将同步重入留给下�
   const bound = bindBattleWithoutProjectiles(environment, context);
   const buff = createEventBuff();
   const emit = (layers: number, skillCastId = 1) =>
-    environment.runtimeOptions.emitBuffLifecycleAbilityEvent!('buffAbsorbed', {
+    environment.runtimeOptions.emitAbilityEvent!('enemy', 'buffAbsorbed', {
       sourceId: 'enemy',
       targetId: 'enemy',
       buff,
@@ -125,7 +120,7 @@ it('帧末队列恢复使用复制后的 Buff 黑板，清理宿主中止当前�
   original.eventsFor('enemy').registerCallback('buffConsumedFrameEnd', () => {});
   const buff = createEventBuff({ value: 9 });
   for (const skillCastId of [1, 2]) {
-    original.runtimeOptions.emitBuffLifecycleAbilityEvent!('buffConsumed', {
+    original.runtimeOptions.emitAbilityEvent!('enemy', 'buffConsumed', {
       sourceId: 'enemy',
       targetId: 'enemy',
       buff,
@@ -139,7 +134,7 @@ it('帧末队列恢复使用复制后的 Buff 黑板，清理宿主中止当前�
   buff.blackboard.assignDynamic('value', 20);
   const restored = new StandardPlayerDamageEnvironment({
     ...original.options,
-    enemyVitals: CombatVitals.bindRuntimeState(saved.enemies.get('enemy')!.vitals),
+
     restoredState: saved,
   });
   const bound = bindBattleWithoutProjectiles(restored, createContext());
@@ -213,12 +208,9 @@ it('恢复环境直接绑定账本和事件目录，不重新登记监听或改�
     events: new Map([['enemy', original.eventsFor('enemy').runtimeState]]),
     subscription: registration.subscriptions[0]!,
   });
-  const restoredEnemyVitals = CombatVitals.bindRuntimeState(
-    saved.environment.enemies.get('enemy')!.vitals,
-  );
   const restored = new StandardPlayerDamageEnvironment({
     ...original.options,
-    enemyVitals: restoredEnemyVitals,
+
     restoredState: saved.environment,
     restoredEventStates: saved.events,
   });
@@ -246,6 +238,7 @@ it('恢复环境直接绑定账本和事件目录，不重新登记监听或改�
   );
   expect(restoredReceived).toHaveBeenCalledOnce();
   expect(received).not.toHaveBeenCalled();
+  const restoredEnemyVitals = restored.enemyVitals;
   restoredEnemyVitals.takeDamage(10);
   expect(original.enemyVitals.health).not.toBe(restoredEnemyVitals.health);
 });
@@ -260,15 +253,29 @@ it('环境按保存的状态目录接回原生事件订阅，不重新分配编�
   });
   const restored = new StandardPlayerDamageEnvironment({
     ...original.options,
-    enemyVitals: CombatVitals.bindRuntimeState(saved.environment.enemies.get('enemy')!.vitals),
+
     restoredState: saved.environment,
     restoredEventStates: saved.events,
   });
-  const bound = bindBattleWithoutProjectiles(restored, createContext());
+  bindBattleWithoutProjectiles(restored, createContext());
   const before = saved.events.get('enemy')!.nextRegistrationId;
   const received = vi.fn();
 
-  bound.bindNativeEventSubscription!(saved.subscription, received);
+  const register = restored.runtimeOptions.registerCombatAbilityEvent!;
+  const request = {
+    ownerId: 'enemy',
+    scope: 'operator',
+    event: 'afterAddedShield',
+    phase: 'callback',
+    priority: 0,
+    subscriptions: [saved.subscription],
+  } as const;
+  expect(() => register({ ...request, ownerId: 'different' }, received)).toThrow('does not belong');
+  expect(() => register({ ...request, phase: 'action' }, received)).toThrow('phase');
+  expect(() => register({ ...request, event: 'poiseZero' }, received)).toThrow('expected');
+  expect(() => register({ ...request, subscriptions: [] }, received)).toThrow('count');
+  expect(saved.events.has('different')).toBe(false);
+  register(request, received);
 
   expect(saved.events.get('enemy')!.nextRegistrationId).toBe(before);
   restored.eventsFor('enemy').dispatch(
@@ -284,7 +291,7 @@ it('环境按保存的状态目录接回原生事件订阅，不重新分配编�
     [],
   );
   expect(received).toHaveBeenCalledOnce();
-  expect(received.mock.calls[0]![0].event.event).toBe('afterAddedShield');
+  expect(received.mock.calls[0]![0].event).toBe('afterAddedShield');
 });
 
 it('恢复环境直接绑定敌人与干员 Buff 数据，不重建属性和实体黑板', () => {
@@ -297,14 +304,14 @@ it('恢复环境直接绑定敌人与干员 Buff 数据，不重建属性和实�
   });
   const restored = new StandardPlayerDamageEnvironment({
     ...original.options,
-    enemyVitals: CombatVitals.bindRuntimeState(saved.environment.enemies.get('enemy')!.vitals),
+
     restoredState: saved.environment,
     restoredEventStates: saved.events,
     restoredOperatorBuffs: new Map([['operator', saved.operatorBuffs]]),
   });
   const restoredOperator = restored.runtimeOptions.createOperatorBuffRuntime!('operator');
 
-  expect(restored.runtimeOptions.enemyBuffRuntime.runtimeState).toBe(
+  expect(restored.enemyInstance('enemy')!.buffRuntime.runtimeState).toBe(
     saved.environment.enemies.get('enemy')!.buffs,
   );
   expect(restoredOperator.runtimeState).toBe(saved.operatorBuffs);
@@ -353,11 +360,7 @@ it('队伍订阅保留每个实体的注册引用，注销只清除对应的注�
   const second = environment.eventsFor('second');
   const persistent = first.registerAction('addedBuff', 0, () => {});
   const registration = environment.runtimeOptions.registerCombatAbilityEvent!(
-    'first',
-    'team',
-    'addedBuff',
-    'dataAction',
-    3,
+    { ownerId: 'first', scope: 'team', event: 'addedBuff', phase: 'action', priority: 3 },
     () => {},
   );
   expect(registration.subscriptions).toHaveLength(2);
@@ -370,6 +373,56 @@ it('队伍订阅保留每个实体的注册引用，注销只清除对应的注�
     persistent.subscriptions[0]!.id,
   ]);
   expect(second.runtimeState.phases.action.has('addedBuff')).toBe(false);
+});
+
+it('全队事件按发布者原有订阅恢复，调换干员顺序后仍只响应一次', () => {
+  const original = createEnvironment();
+  const request = {
+    ownerId: 'first',
+    scope: 'team',
+    event: 'afterAddedShield',
+    phase: 'action',
+    priority: 3,
+  } as const;
+  for (const owner of ['first', 'second'])
+    original.runtimeOptions.createOperatorBuffRuntime!(owner);
+  const registered = original.runtimeOptions.registerCombatAbilityEvent!(request, vi.fn());
+  const saved = structuredClone({
+    events: new Map(
+      ['first', 'second'].map(id => [id, original.eventsFor(id).runtimeState] as const),
+    ),
+    subscriptions: registered.subscriptions,
+  });
+  const restored = new StandardPlayerDamageEnvironment({
+    ...original.options,
+    restoredEventStates: saved.events,
+  });
+  for (const owner of ['second', 'first'])
+    restored.runtimeOptions.createOperatorBuffRuntime!(owner);
+  const receive = vi.fn();
+  const binding = restored.runtimeOptions.registerCombatAbilityEvent!(
+    { ...request, subscriptions: saved.subscriptions },
+    receive,
+  );
+  expect(binding.subscriptions).toBe(saved.subscriptions);
+  for (const id of ['first', 'second']) {
+    expect(restored.eventsFor(id).runtimeState.nextRegistrationId).toBe(
+      original.eventsFor(id).runtimeState.nextRegistrationId,
+    );
+    restored.eventsFor(id).dispatch(
+      {
+        event: 'afterAddedShield',
+        payload: { sourceId: id, targetId: id, gainedValue: 1, currentValue: 1 },
+      },
+      [],
+    );
+  }
+  expect(receive).toHaveBeenCalledTimes(2);
+  binding.dispose();
+  for (const id of ['first', 'second']) {
+    expect(restored.eventsFor(id).hasListeners('afterAddedShield')).toBe(false);
+    expect(original.eventsFor(id).hasListeners('afterAddedShield')).toBe(true);
+  }
 });
 
 it('战斗事件目录包含绑定后新建的实体，复制后不受订阅注销影响', () => {
@@ -390,10 +443,10 @@ it('战斗事件目录包含绑定后新建的实体，复制后不受订阅注�
 
 it('延迟请求对象通知接到对应 Buff 宿主，注销不影响之后的新订阅', () => {
   const environment = createEnvironment();
-  const target = environment.runtimeOptions.enemyBuffRuntime;
+  const target = environment.enemyInstance('enemy')!.buffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const received: unknown[] = [];
-  const register = target.registerPostSkillCastRequest!;
+  const register = target.bindings.registerPostSkillCastRequest!;
   const first = register(info => received.push(info));
   expect(first.registrationId).toBe(0);
   expect(
@@ -432,19 +485,19 @@ it('延迟请求对象通知接到对应 Buff 宿主，注销不影响之后的�
 
 it('恢复后的 Buff 目标按保存编号接回延迟请求监听，不消费新编号', () => {
   const original = createEnvironment();
-  const originalTarget = original.runtimeOptions.enemyBuffRuntime;
+  const originalTarget = original.enemyInstance('enemy')!.buffRuntime;
   if (!(originalTarget instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
-  const originalRegistration = originalTarget.registerPostSkillCastRequest!(() => {});
+  const originalRegistration = originalTarget.bindings.registerPostSkillCastRequest!(() => {});
   expect(originalRegistration.registrationId).toBe(0);
   const saved = structuredClone(original.runtimeState);
   const restored = new StandardPlayerDamageEnvironment({
     ...original.options,
-    enemyVitals: CombatVitals.bindRuntimeState(saved.enemies.get('enemy')!.vitals),
+
     restoredState: saved,
   });
-  const restoredTarget = restored.runtimeOptions.enemyBuffRuntime;
+  const restoredTarget = restored.enemyInstance('enemy')!.buffRuntime;
   if (!(restoredTarget instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
-  const restoredRegistration = restoredTarget.registerPostSkillCastRequest!(() => {}, 0);
+  const restoredRegistration = restoredTarget.bindings.registerPostSkillCastRequest!(() => {}, 0);
 
   expect(restoredRegistration.registrationId).toBe(0);
   expect(saved.shared.postSkillRequestListeners.nextRegistrationId).toBe(1);
@@ -460,7 +513,7 @@ it.each([
   const environment = createEnvironment();
   const context = createContext();
   environment.runtimeOptions.createOperatorEffects(context);
-  const target = environment.runtimeOptions.enemyBuffRuntime;
+  const target = environment.enemyInstance('enemy')!.buffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const original = {
     skillCastId: 1,
@@ -551,7 +604,7 @@ it.each(['early', 'absorbed'] as const)('结束通知和%s回调保持同一独�
   ]) {
     const environment = createEnvironment();
     environment.runtimeOptions.createOperatorEffects(createContext());
-    const target = environment.runtimeOptions.enemyBuffRuntime;
+    const target = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
     const buff = target.container.add(
       { id: 'finish-source', stackingType: 'enhance', blackboard: { value: 7 } },
@@ -579,7 +632,10 @@ it.each(['early', 'absorbed'] as const)('结束通知和%s回调保持同一独�
     };
     if (reason === 'early') target.configureBuffConsumedObserver(observer);
     else target.configureBuffAbsorbedObserver(observer);
-    target.finishByIds([buff.definition.id], reason, 'operator', source);
+    target.container.finishMatching(
+      { kind: 'id', buffIds: [buff.definition.id] },
+      { reason, sourceId: 'operator', skillCastInfo: source },
+    );
     expect(order).toEqual(
       reason === 'early'
         ? ['finishedBuff', 'buffEndsEarly', 'buffEnhanceChanged', 'source-notification']
@@ -597,7 +653,7 @@ it.each([
   for (const count of [undefined, 1]) {
     const environment = createEnvironment();
     environment.runtimeOptions.createOperatorEffects(createContext());
-    const target = environment.runtimeOptions.enemyBuffRuntime;
+    const target = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
     const original = {
       skillCastId: 1,
@@ -668,7 +724,7 @@ it.each([
       {
         blackboard: new ActionBlackboard(),
         ...(finishSource === null ? {} : { skillCastInfo: finishSource }),
-        eventSkillCastInfo: original,
+        event: createDamageActionEvent(original),
       },
     );
     expect(received).toHaveLength(1);
@@ -682,7 +738,7 @@ it.each([
 it('Buff 层数变化在 owner 发布，载荷不伪造目标且消费同一原始对象', () => {
   const environment = createEnvironment();
   bindBattleWithoutProjectiles(environment, createContext());
-  const target = environment.runtimeOptions.enemyBuffRuntime;
+  const target = environment.enemyInstance('enemy')!.buffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const received: number[] = [];
   environment.eventsFor('enemy').registerCallback('buffEnhanceChanged', event => {
@@ -747,7 +803,6 @@ import type { SkillSettingsDocument } from '../infliction/skillSettings';
 import { CombatReceiptCollector } from '../receipt/combatReceipt';
 import { CombatResources } from '../resources/combatResources';
 import { CombatVitalsConditionExecutor } from '../resources/combatVitalsConditionExecutor';
-import { createEnemyCombatVitals } from '../resources/combatVitalsFactory';
 import type { PendingComboCondition } from '../skills/comboSkillConditionRuntime';
 import { ATTRIBUTE_MODIFIER_SOURCES } from '../state/foundationState';
 import { CombatClock } from '../time/combatClock';
@@ -798,7 +853,7 @@ const compileDomainSequence = (
 it('发布链的连携准入不因完整事件收窄而放开增强/普通结束通知', () => {
   const environment = createEnvironment();
   environment.runtimeOptions.createOperatorEffects(createContext());
-  const target = environment.runtimeOptions.enemyBuffRuntime;
+  const target = environment.enemyInstance('enemy')!.buffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const notifications: string[] = [];
   environment
@@ -868,7 +923,7 @@ it.each([
     const executor = testCombatOperations(
       environment.runtimeOptions.createOperatorEffects(context),
     );
-    const target = environment.runtimeOptions.enemyBuffRuntime;
+    const target = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(target instanceof BuffDefinitionOperationTarget))
       throw new Error('missing enemy Buff runtime');
     const sources: string[] = [];
@@ -1023,7 +1078,7 @@ function createEnvironment(
   randomMode?: 'expected' | 'sampled',
 ): StandardPlayerDamageEnvironment {
   return new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', enemy]]),
     criticalSamples: { nextCriticalSample: () => criticalSample },
     ...(randomMode === undefined ? {} : { randomMode }),
     resolveNonRandomRuntimeSnapshot: () => ({
@@ -1031,9 +1086,40 @@ function createEnvironment(
       appliesIgniteDamageMultiplier: false,
       appliesPhysicalInflictionDamageMultiplier: false,
     }),
-    enemyVitals: createEnemyCombatVitals(enemy),
   });
 }
+
+it('拒绝程序和目录中身份不一致的敌人', () => {
+  const { options } = createEnvironment();
+  expect(
+    () =>
+      new StandardPlayerDamageEnvironment({
+        ...options,
+        enemyPrograms: new Map([['enemy:a', { ...testEnemy, id: 'enemy:b' }]]),
+      }),
+  ).toThrow('inconsistent program identity');
+});
+
+it('同一份编译结果可用于两场战斗，切面不能把两个敌人绑到同一份生命账本', () => {
+  const options = {
+    ...createEnvironment().options,
+    enemyPrograms: new Map([
+      ['enemy:a', testEnemy],
+      ['enemy:b', testEnemy],
+    ]),
+  };
+  const first = new StandardPlayerDamageEnvironment(options);
+  const second = new StandardPlayerDamageEnvironment(options);
+  first.enemyVitals.takeDamage(1);
+  expect(second.enemyVitals.health).toBe(testEnemy.health);
+  const saved = structuredClone(first.runtimeState);
+  const a = saved.enemies.get('enemy:a')!;
+  const b = saved.enemies.get('enemy:b')!;
+  saved.enemies.set('enemy:b', { ...b, vitals: a.vitals });
+  expect(() => new StandardPlayerDamageEnvironment({ ...options, restoredState: saved })).toThrow(
+    'shares another',
+  );
+});
 
 it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账本', () => {
   const base = createEnvironment();
@@ -1051,9 +1137,10 @@ it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账�
   const receipt = new CombatReceiptCollector();
   const environment = new StandardPlayerDamageEnvironment({
     ...base.options,
-    additionalEnemies: new Map([
-      ['enemy:a', { program: resistantEnemy, vitals: createEnemyCombatVitals(resistantEnemy) }],
-      ['enemy:b', { program: testEnemy, vitals: createEnemyCombatVitals(testEnemy) }],
+    enemyPrograms: new Map([
+      ['enemy', testEnemy],
+      ['enemy:a', resistantEnemy],
+      ['enemy:b', testEnemy],
     ]),
   });
   const damageContext: OperatorEffectContext = {
@@ -1118,11 +1205,6 @@ it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账�
   expect(b.vitals.maxHealth).toBe(originalMaximum + 200);
   expect(
     environment.runtimeOptions.readSourceAttributeValue!('enemy:b', {
-      useFloor: false,
-      divisor: { kind: 'constant', value: 1 },
-      multiplier: { kind: 'constant', value: 1 },
-      base: { kind: 'constant', value: 0 },
-      targetKey: 'hp',
       attribute: { kind: 'specific', key: 'maxHealth' },
       stage: 'finalNonConverted',
     }),
@@ -1131,7 +1213,7 @@ it('敌人实例独立持有生命和同名 Buff，切面恢复保留各自账�
   const saved = structuredClone(environment.runtimeState);
   const restored = new StandardPlayerDamageEnvironment({
     ...environment.options,
-    enemyVitals: CombatVitals.bindRuntimeState(saved.enemies.get('enemy')!.vitals),
+
     restoredState: saved,
   });
   bindBattleWithoutProjectiles(restored, createContext());
@@ -1330,7 +1412,7 @@ it.each([
     },
     'operator',
   );
-  const target = environment.runtimeOptions.enemyBuffRuntime;
+  const target = environment.enemyInstance('enemy')!.buffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   target.container.add(
     {
@@ -1394,7 +1476,7 @@ it.each([
 it('新Buff先接收侧收集再来源侧收集，寿命读取修改结果；刷新不重放', () => {
   const environment = createEnvironment();
   environment.runtimeOptions.createOperatorEffects(createContext());
-  const target = environment.runtimeOptions.enemyBuffRuntime;
+  const target = environment.enemyInstance('enemy')!.buffRuntime;
   if (!(target instanceof BuffDefinitionOperationTarget)) throw new Error('fixture');
   const order: string[] = [];
   environment.eventsFor('enemy').registerCallback('collectAddedBuffBlackboard', event => {
@@ -1567,14 +1649,14 @@ it.each(['burst', 'buff'] as const)(
         program: { ...base.program, statModifiers: { criticalRate: 0.8 } },
       };
       const environment = new StandardPlayerDamageEnvironment({
-        primaryEnemyId: 'enemy',
+        enemyPrograms: new Map([['enemy', testEnemy]]),
         criticalSamples: { nextCriticalSample },
         resolveNonRandomRuntimeSnapshot: () => ({
           runtimeExtensionMultiplier: 1,
           appliesIgniteDamageMultiplier: false,
           appliesPhysicalInflictionDamageMultiplier: false,
         }),
-        enemyVitals: createEnemyCombatVitals(testEnemy),
+
         spellInflictionSettings: createSkillSettings(),
         elementalInflictionDocument: {
           schemaVersion: 1,
@@ -1652,7 +1734,7 @@ it.each(['burst', 'buff'] as const)(
           parameters: { element: 'electric', isExtra: false },
         });
       for (let frame = 0; frame < 31; frame++)
-        environment.runtimeOptions.enemyBuffRuntime.advanceFrame();
+        environment.enemyInstance('enemy')!.buffRuntime.advanceFrame();
       const hits = (context.receipt as CombatReceiptCollector).entries.filter(
         entry => entry.event === 'DamageApplied',
       );
@@ -1793,12 +1875,12 @@ it('装备末端从真实配装上下文结算伤害，不继承触发技能或�
     { ...damageStep, parameters: { ...damageStep.parameters, tags: [] } },
     {
       blackboard: new ActionBlackboard(),
-      eventSkillCastInfo: {
+      event: createDamageActionEvent({
         skillCastId: 42,
         originSkillId: 'trigger-skill',
         originSkillType: 'battleSkill',
         nonReturnedSpCost: 100,
-      },
+      }),
     },
   );
   expect(events).toHaveLength(1);
@@ -1944,7 +2026,7 @@ function createInflictionEnvironment(): StandardPlayerDamageEnvironment {
     ],
   };
   return new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', testEnemy]]),
     criticalSamples: { nextCriticalSample: () => 1 },
     resolveNonRandomRuntimeSnapshot: () => ({
       runtimeExtensionMultiplier: 1,
@@ -1952,7 +2034,6 @@ function createInflictionEnvironment(): StandardPlayerDamageEnvironment {
       appliesPhysicalInflictionDamageMultiplier: false,
     }),
     elementalInflictionDocument: document,
-    enemyVitals: createEnemyCombatVitals(testEnemy),
   });
 }
 
@@ -1973,7 +2054,7 @@ function createAttachmentOnlyEnvironment(): StandardPlayerDamageEnvironment {
     ],
   };
   return new StandardPlayerDamageEnvironment({
-    primaryEnemyId: 'enemy',
+    enemyPrograms: new Map([['enemy', testEnemy]]),
     criticalSamples: { nextCriticalSample: () => 1 },
     resolveNonRandomRuntimeSnapshot: () => ({
       runtimeExtensionMultiplier: 1,
@@ -1981,7 +2062,6 @@ function createAttachmentOnlyEnvironment(): StandardPlayerDamageEnvironment {
       appliesPhysicalInflictionDamageMultiplier: false,
     }),
     elementalInflictionDocument: document,
-    enemyVitals: createEnemyCombatVitals(testEnemy),
   });
 }
 
@@ -2013,14 +2093,14 @@ describe('StandardPlayerDamageEnvironment', () => {
       ] as const) {
         const context = createContext();
         const environment = new StandardPlayerDamageEnvironment({
-          primaryEnemyId: 'enemy',
+          enemyPrograms: new Map([['enemy', testEnemy]]),
           criticalSamples: { nextCriticalSample: () => 1 },
           resolveNonRandomRuntimeSnapshot: () => ({
             runtimeExtensionMultiplier: 1,
             appliesIgniteDamageMultiplier: false,
             appliesPhysicalInflictionDamageMultiplier: false,
           }),
-          enemyVitals: createEnemyCombatVitals(testEnemy),
+
           elementalInflictionDocument: elementalAttachments,
           spellInflictionSettings: skillSettings,
         });
@@ -2059,7 +2139,7 @@ describe('StandardPlayerDamageEnvironment', () => {
         const assembly = new CombatRuntimeAssembly({
           comboSkillPendingInterval: 5,
           ...environment.runtimeOptions,
-          enemy: testEnemy,
+          enemyPrograms: environment.options.enemyPrograms,
           resources: context.resources.snapshot(),
           operators: [
             {
@@ -2081,7 +2161,12 @@ describe('StandardPlayerDamageEnvironment', () => {
                 EntityBB_wisd_greater_will: deckGate,
               },
               skillSlotGroups: [
-                { skillSlotKey: 'combo', baseSkillKey: 'combo', replacementSkillKeys: [] },
+                {
+                  input: 'comboSkill' as const,
+                  key: 'combo',
+                  baseSkillKey: 'combo',
+                  replacementSkillKeys: [],
+                },
               ],
               comboConditionPrograms: programs,
             },
@@ -2147,14 +2232,14 @@ describe('StandardPlayerDamageEnvironment', () => {
     const element = 'heat';
     const context = createContext();
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: createEnemyCombatVitals(testEnemy),
+
       elementalInflictionDocument: elementalAttachments,
       spellInflictionSettings: skillSettings,
     });
@@ -2268,11 +2353,6 @@ describe('StandardPlayerDamageEnvironment', () => {
       environment.runtimeOptions.readSourceAttributeValue?.('operator', {
         attribute: { kind: 'specific', key: 'maxUltimateEnergy' },
         stage: 'armedNonConverted',
-        useFloor: false,
-        divisor: { kind: 'constant', value: 1 },
-        multiplier: { kind: 'constant', value: 1 },
-        base: { kind: 'constant', value: 0 },
-        targetKey: 'usp_step',
       }),
     ).toBe(80);
   });
@@ -2280,7 +2360,7 @@ describe('StandardPlayerDamageEnvironment', () => {
   it('敌方来源读取敌方具体属性和最大生命值', () => {
     const environment = createEnvironment();
     environment.runtimeOptions.createOperatorEffects(createContext());
-    const runtime = environment.runtimeOptions.enemyBuffRuntime;
+    const runtime = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(runtime instanceof BuffDefinitionOperationTarget))
       throw new Error('fixture enemy Buff runtime');
     runtime.container.attributes.addModifier(
@@ -2322,11 +2402,6 @@ describe('StandardPlayerDamageEnvironment', () => {
       environment.runtimeOptions.readSourceAttributeValue?.('ability-entity:1', {
         attribute: { kind: 'specific', key: 'maxHealth' },
         stage: 'finalNonConverted',
-        useFloor: false,
-        divisor: { kind: 'constant', value: 1 },
-        multiplier: { kind: 'constant', value: 1 },
-        base: { kind: 'constant', value: 0 },
-        targetKey: 'max_hp',
       }),
     ).toBe(5000);
   });
@@ -2352,7 +2427,8 @@ describe('StandardPlayerDamageEnvironment', () => {
     const read = environment.runtimeOptions.readSourceAttributeValue!;
     const blackboard = new ActionBlackboard({ sub_ratio: 0.02 });
     const executor = new ActionBlackboardOperationExecutor({
-      sourceAttributes: { sourceId: 'operator', read },
+      casterId: 'operator',
+      readSourceAttribute: read,
     });
     const parameters = {
       attribute: { kind: 'secondary' },
@@ -2408,14 +2484,14 @@ describe('StandardPlayerDamageEnvironment', () => {
           buffs: new BuffOperationExecutor({
             sourceId: 'operator',
             resolveTarget: target =>
-              target === 'enemy' ? environment.runtimeOptions.enemyBuffRuntime! : operatorBuffs,
+              target === 'enemy' ? environment.enemyInstance('enemy')!.buffRuntime : operatorBuffs,
             queryTargets: (query, context) =>
               new TargetContextOperationExecutor('operator', {
                 mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
                 ownerSpawned: () => [],
               }).queryTargets(query, context),
             resolveEventTarget: id =>
-              id === 'enemy' ? environment.runtimeOptions.enemyBuffRuntime! : operatorBuffs,
+              id === 'enemy' ? environment.enemyInstance('enemy')!.buffRuntime : operatorBuffs,
           }),
         },
         executor,
@@ -2473,7 +2549,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(executor.execute(damageStep)).toBe(true);
     const normalDamage = healthBeforeNormalHit - environment.enemyVitals.health;
 
-    const enemyBuffs = environment.runtimeOptions.enemyBuffRuntime;
+    const enemyBuffs = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(enemyBuffs instanceof BuffDefinitionOperationTarget)) {
       throw new Error('enemy Buff runtime is unavailable');
     }
@@ -2592,7 +2668,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const executor = testCombatOperations(
       environment.runtimeOptions.createOperatorEffects(context),
     );
-    const enemyBuffs = environment.runtimeOptions.enemyBuffRuntime;
+    const enemyBuffs = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(enemyBuffs instanceof BuffDefinitionOperationTarget)) {
       throw new Error('enemy Buff runtime is unavailable');
     }
@@ -2677,17 +2753,17 @@ describe('StandardPlayerDamageEnvironment', () => {
       testCombatOperations(
         {
           vitals: new CombatVitalsConditionExecutor({
-            resolveTarget: target => environment.runtimeOptions.resolveVitals!(target, 'operator'),
             queryTargets: (query, context) =>
               new TargetContextOperationExecutor('operator', {
                 mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
                 ownerSpawned: () => [],
               }).queryTargets(query, context),
             resolveVitals: target =>
-              environment.runtimeOptions.resolveVitals!(
-                target.kind === 'enemy' ? 'enemy' : 'caster',
-                'operator',
-              ),
+              target.kind === 'enemy'
+                ? environment.enemyInstance(target.enemyId)?.vitals
+                : target.kind === 'operator'
+                  ? environment.runtimeOptions.resolveOperatorVitals!(target.operatorId)
+                  : undefined,
           }),
         },
         executor,
@@ -2756,21 +2832,20 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(lowHealthDamage).toBeCloseTo(highHealthDamage * (1.4 / 1.2));
   });
 
-  it('shares the scene-injected vitals instance across damage writes and poise', () => {
-    const vitals = createEnemyCombatVitals(testEnemy);
+  it('shares one vitals ledger across damage writes, conditions and poise', () => {
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: vitals,
     });
 
+    const vitals = environment.enemyInstance('enemy')!.vitals;
     expect(environment.enemyVitals).toBe(vitals);
-    expect(environment.runtimeOptions.resolveVitals!('enemy', 'operator')).toBe(vitals);
+    expect(environment.enemyInstance('enemy')?.vitals).toBe(vitals);
 
     const executor = testCombatOperations(
       environment.runtimeOptions.createOperatorEffects(createContext()),
@@ -2784,14 +2859,14 @@ describe('StandardPlayerDamageEnvironment', () => {
 
   it('creates full-health operator ledgers and resolves the controlled heal target', () => {
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: createEnemyCombatVitals(testEnemy),
+
       isOperatorControlled: operatorId => operatorId === 'operator:b',
     });
     const sourceBase = createContext();
@@ -2817,7 +2892,7 @@ describe('StandardPlayerDamageEnvironment', () => {
       queryTargets: healQueries('operator:b', 'operator:a'),
     });
     environment.runtimeOptions.createOperatorEffects(target);
-    const targetVitals = environment.runtimeOptions.resolveVitals!('caster', 'operator:b');
+    const targetVitals = environment.runtimeOptions.resolveOperatorVitals!('operator:b');
     targetVitals.takeDamage(250);
 
     expect(
@@ -2851,14 +2926,14 @@ describe('StandardPlayerDamageEnvironment', () => {
 
   it('completes healer subscriptions before receiver publication and shares each original event', () => {
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: createEnemyCombatVitals(testEnemy),
+
       isOperatorControlled: operatorId => operatorId === 'operator:receiver',
     });
     const order: string[] = [];
@@ -2949,17 +3024,17 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(environment.enemyVitals.health).toBeLessThan(testEnemy.health);
 
     const conditions = new CombatVitalsConditionExecutor({
-      resolveTarget: target => environment.runtimeOptions.resolveVitals!(target, 'operator'),
       queryTargets: (query, context) =>
         new TargetContextOperationExecutor('operator', {
           mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
           ownerSpawned: () => [],
         }).queryTargets(query, context),
       resolveVitals: target =>
-        environment.runtimeOptions.resolveVitals!(
-          target.kind === 'enemy' ? 'enemy' : 'caster',
-          'operator',
-        ),
+        target.kind === 'enemy'
+          ? environment.enemyInstance(target.enemyId)?.vitals
+          : target.kind === 'operator'
+            ? environment.runtimeOptions.resolveOperatorVitals!(target.operatorId)
+            : undefined,
     });
     // 生命比例已低于 1，证明条件读取的是伤害写入后的同一账本。
     expect(
@@ -3125,21 +3200,27 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(executor.execute({ kind: 'dealStagger', parameters: { value: 300 } })).toBe(true);
     expect(environment.enemyVitals.poise).toBe(0);
     expect(receipt.entries.at(-1)?.data?.brokePoise).toBe(true);
-    const buffs = environment.runtimeOptions
-      .enemyBuffRuntime as BuffDefinitionOperationTarget<string>;
-    expect(buffs.container.findFirstByIds([POISE_BREAK_BUFF_ID])?.sourceId).toBe('operator');
+    const buffs = environment.enemyInstance('enemy')!
+      .buffRuntime as BuffDefinitionOperationTarget<string>;
+    expect(
+      buffs.container.findFirstMatching({ kind: 'id', buffIds: [POISE_BREAK_BUFF_ID] })?.sourceId,
+    ).toBe('operator');
     const damage = () => {
       executor.execute(damageStep);
       return receipt.entries.filter(e => e.event === 'DamageApplied').at(-1)!.data!.value as number;
     };
     const during = damage();
-    expect(buffs.matchesEntityTags(['Status/CanBeBreakingAttacked'], 'hasAny')).toBe(true);
+    expect(buffs.container.matchesEntityTags(['Status/CanBeBreakingAttacked'], 'hasAny')).toBe(
+      true,
+    );
     executor.execute({
       ...damageStep,
       parameters: { ...damageStep.parameters, tags: ['normalAttack', 'powerAttack'] },
     });
-    expect(buffs.matchesEntityTags(['Status/CanBeBreakingAttacked'], 'hasAny')).toBe(false);
-    expect(buffs.getCountByIds([POISE_BREAK_BUFF_ID])).toBe(1);
+    expect(buffs.container.matchesEntityTags(['Status/CanBeBreakingAttacked'], 'hasAny')).toBe(
+      false,
+    );
+    expect(buffs.container.getCountById(POISE_BREAK_BUFF_ID)).toBe(1);
     expect(environment.enemyVitals.poise).toBe(0);
 
     const vitalsRuntime = environment.enemyVitalsRuntime;
@@ -3147,7 +3228,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     for (let frame = 0; frame < 320; frame += 1) vitalsRuntime!.advanceFrame();
     expect(environment.enemyVitals.poise).toBe(300);
     expect(receipt.entries.some(entry => entry.event === 'PoiseRecovered')).toBe(true);
-    expect(buffs.getCountByIds([POISE_BREAK_BUFF_ID])).toBe(0);
+    expect(buffs.container.getCountById(POISE_BREAK_BUFF_ID)).toBe(0);
     expect(during / damage()).toBeCloseTo(1.37);
   });
 
@@ -3223,8 +3304,8 @@ describe('StandardPlayerDamageEnvironment', () => {
         environment.runtimeOptions.registerCombatAbilityEvent,
       ),
     };
-    environment.runtimeOptions.enemyBuffRuntime.configureBuffConsumedObserver!(event =>
-      environment.runtimeOptions.emitBuffLifecycleAbilityEvent!('buffConsumed', {
+    environment.enemyInstance('enemy')!.buffRuntime.configureBuffConsumedObserver!(event =>
+      environment.runtimeOptions.emitAbilityEvent!(event.sourceOperatorId, 'buffConsumed', {
         ...event,
         sourceId: event.sourceOperatorId,
       }),
@@ -3288,14 +3369,14 @@ describe('StandardPlayerDamageEnvironment', () => {
     const context = createContext();
     const receipt = context.receipt as CombatReceiptCollector;
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: createEnemyCombatVitals(testEnemy),
+
       elementalInflictionDocument: {
         schemaVersion: 1,
         revision: 'test',
@@ -3351,7 +3432,7 @@ describe('StandardPlayerDamageEnvironment', () => {
         layers: 1,
       },
     });
-    const buffRuntime = environment.runtimeOptions.enemyBuffRuntime;
+    const buffRuntime = environment.enemyInstance('enemy')!.buffRuntime;
     for (let frame = 0; frame < 31; frame += 1) buffRuntime.advanceFrame();
     const burst = receipt.entries.find(entry => entry.event === 'SpellBurstApplied');
     expect(burst).toMatchObject({
@@ -3373,14 +3454,14 @@ describe('StandardPlayerDamageEnvironment', () => {
       receipt,
     };
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: createEnemyCombatVitals(testEnemy),
+
       elementalInflictionDocument: {
         schemaVersion: 1,
         revision: 'test',
@@ -3431,7 +3512,7 @@ describe('StandardPlayerDamageEnvironment', () => {
 
     expect(executor.execute(step)).toBe(true);
     expect(executor.execute(step)).toBe(true);
-    const buffRuntime = environment.runtimeOptions.enemyBuffRuntime;
+    const buffRuntime = environment.enemyInstance('enemy')!.buffRuntime;
     for (let frame = 0; frame < 40; frame += 1) buffRuntime.advanceFrame();
     expect(receipt.entries.find(entry => entry.event === 'SpellBurstApplied')).toMatchObject({
       data: { enhanceFactor: 2 },
@@ -3441,14 +3522,14 @@ describe('StandardPlayerDamageEnvironment', () => {
   it('fails explicitly when a burst triggers without SkillSetting data', () => {
     const context = createContext();
     const environment = new StandardPlayerDamageEnvironment({
-      primaryEnemyId: 'enemy',
+      enemyPrograms: new Map([['enemy', testEnemy]]),
       criticalSamples: { nextCriticalSample: () => 1 },
       resolveNonRandomRuntimeSnapshot: () => ({
         runtimeExtensionMultiplier: 1,
         appliesIgniteDamageMultiplier: false,
         appliesPhysicalInflictionDamageMultiplier: false,
       }),
-      enemyVitals: createEnemyCombatVitals(testEnemy),
+
       elementalInflictionDocument: {
         schemaVersion: 1,
         revision: 'test',
@@ -3494,7 +3575,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     expect(executor.execute(step)).toBe(true);
     // 第二次施加触发爆发 Buff，推进 1 秒触发间隔后因缺少 SkillSetting 明确失败。
     expect(executor.execute(step)).toBe(true);
-    const buffRuntime = environment.runtimeOptions.enemyBuffRuntime;
+    const buffRuntime = environment.enemyInstance('enemy')!.buffRuntime;
     expect(() => {
       for (let frame = 0; frame < 40; frame += 1) buffRuntime.advanceFrame();
     }).toThrow('requires SkillSetting data');
@@ -3536,7 +3617,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     };
 
     expect(executor.execute(step)).toBe(true);
-    const buffRuntime = environment.runtimeOptions.enemyBuffRuntime;
+    const buffRuntime = environment.enemyInstance('enemy')!.buffRuntime;
     for (let frame = 0; frame < 310; frame += 1) buffRuntime.advanceFrame();
 
     const finished = receipt.entries.filter(entry => entry.event === 'BuffFinished');
@@ -3607,7 +3688,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     });
     const restored = new StandardPlayerDamageEnvironment({
       ...environment.options,
-      enemyVitals: CombatVitals.bindRuntimeState(saved.environment.enemies.get('enemy')!.vitals),
+
       restoredState: saved.environment,
       restoredEventStates: saved.events,
       restoredOperatorBuffs: new Map([['operator', saved.operatorBuffs]]),
@@ -3703,7 +3784,9 @@ describe('StandardPlayerDamageEnvironment', () => {
       ['winner-icon', 1],
     ]);
     context.clock.advanceFrame();
-    runtime.container.findFirstByIds(['winner-icon'])!.finish('lifetime');
+    runtime.container
+      .findFirstMatching({ kind: 'id', buffIds: ['winner-icon'] })!
+      .finish('lifetime');
     expect(
       activeTimelineSegments(projectBuffTimelineViz(receipt.entries, 30), 1).map(indicator => [
         indicator.buffId,
@@ -3742,7 +3825,7 @@ describe('StandardPlayerDamageEnvironment', () => {
         presentation: { showInSquadIcon: true },
       },
     });
-    const buff = runtime.container.findFirstByIds(['growing'])!;
+    const buff = runtime.container.findFirstMatching({ kind: 'id', buffIds: ['growing'] })!;
     context.clock.advanceFrame();
     buff.tick(1);
     expect(buff.enhanceCount).toBe(2);
@@ -3862,7 +3945,7 @@ describe('StandardPlayerDamageEnvironment', () => {
       childPresentations: [{ buffId: 'carrier-icon', presentation: { showInSquadIcon: true } }],
     };
     runtime.apply({ buffId: 'carrier', sourceId: 'operator', blackboardValues: {}, definition });
-    const carrier = runtime.container.findFirstByIds(['carrier'])!;
+    const carrier = runtime.container.findFirstMatching({ kind: 'id', buffIds: ['carrier'] })!;
     context.clock.advanceFrame();
     runtime.container.add({ id: 'marker', stackingType: 'stack' }, 'operator');
     expect(carrier.attributeModifiers[0]!.values.baseAddition).toBeCloseTo(0.2);
@@ -3878,7 +3961,7 @@ describe('StandardPlayerDamageEnvironment', () => {
     const originalPrefix = savedHistory.toArray();
     const restored = new StandardPlayerDamageEnvironment({
       ...environment.options,
-      enemyVitals: CombatVitals.bindRuntimeState(saved.environment.enemies.get('enemy')!.vitals),
+
       restoredState: saved.environment,
       restoredEventStates: saved.events,
       restoredOperatorBuffs: new Map([['operator', saved.operatorBuffs]]),
@@ -3893,7 +3976,10 @@ describe('StandardPlayerDamageEnvironment', () => {
       id === 'carrier' ? definition : { stackingType: 'stack' },
     );
     // 恢复后的首次刷新仍是原值，不能重复发布伤害修正、挤占后续回执序号。
-    const restoredCarrier = restoredRuntime.container.findFirstByIds(['carrier'])!;
+    const restoredCarrier = restoredRuntime.container.findFirstMatching({
+      kind: 'id',
+      buffIds: ['carrier'],
+    })!;
     restoredCarrier.refreshAttributeModifierValues();
     expect(restoredReceipt.entries).toEqual(originalPrefix);
     restoredContext.clock.advanceFrame();
@@ -4204,7 +4290,7 @@ describe('StandardPlayerDamageEnvironment', () => {
       onPending: pending,
     });
 
-    const enemyBuffs = environment.runtimeOptions.enemyBuffRuntime;
+    const enemyBuffs = environment.enemyInstance('enemy')!.buffRuntime;
     if (!(enemyBuffs instanceof BuffDefinitionOperationTarget)) {
       throw new Error('enemy Buff runtime is unavailable');
     }
@@ -4362,8 +4448,9 @@ it('输出事件携带实际技能身份而不是展示组，承伤方不携带�
 it('公共附着定义在额外敌人身上发布附着开始事件，不串到主敌人', () => {
   const environment = new StandardPlayerDamageEnvironment({
     ...createEnvironment().options,
-    additionalEnemies: new Map([
-      ['enemy:other', { program: testEnemy, vitals: createEnemyCombatVitals(testEnemy) }],
+    enemyPrograms: new Map([
+      ['enemy', testEnemy],
+      ['enemy:other', testEnemy],
     ]),
     elementalInflictionDocument: {
       schemaVersion: 1,

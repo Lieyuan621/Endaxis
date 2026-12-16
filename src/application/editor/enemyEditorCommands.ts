@@ -1,4 +1,4 @@
-import { sameDocumentValue } from './sameDocumentValue';
+import { sameDocumentValue } from '../../core/sameDocumentValue';
 import type { EnemySpawnDefinition } from '../../../packages/game-data-contract/src/enemies';
 import { enemyBirthOptions } from '../../core/project/enemyBirthEffects';
 import { firstScenarioEnemy, levelEnemies, mapLevelEnemies } from '../../core/project/level';

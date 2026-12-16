@@ -1,7 +1,7 @@
+import { isMain } from './cli.ts';
 import type { GraphSharedEntityValueUsage } from '../src/compiler/optimization/graphValueOptimization.ts';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { format, resolveConfig } from 'prettier';
 import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { readGameplayTagPaths } from './readGameplayTagPaths.ts';
@@ -245,7 +245,7 @@ function parseArguments(values: readonly string[]): GearSetGenerationArguments {
   return result;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (isMain(import.meta.url)) {
   console.log(
     JSON.stringify(await generateGearSetDefinitions(parseArguments(process.argv.slice(2)))),
   );

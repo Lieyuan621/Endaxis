@@ -6,30 +6,22 @@ import type { CombatObjectRef } from '../../../core/combat/receipt/combatReceipt
 import { runtimeTargetFromEntityId } from '../../../core/game-data/logicalAbilityEntity';
 import type {
   CombatObjectNode,
-  CombatObjectOrigins,
   CombatObjectRelation,
 } from '../../../core/projection/combatObjectOrigins';
 import { projectHitDamageContribution } from '../../../core/projection/damageContribution';
 import { EaButton, EaDialog, EaSelect, type EaSelectValue } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import TimelineConnectorStroke from '../components/TimelineConnectorStroke.vue';
-import type { CombatObjectIconResolver } from './combatObjectIcons';
-import type { CombatObjectOwnName } from './combatObjectNames';
+import type { CombatObjectView } from './combatObjectView';
 import { layoutCombatOriginGraph, type OriginRelationFilter } from './combatOriginGraphLayout';
 
-const props = defineProps<{
-  kind?: 'damage' | 'status';
-  origins: CombatObjectOrigins;
-  sequence: number;
-  root?: CombatObjectRef;
-  operatorLabel?: (operatorId: string) => string;
-  objectName?: CombatObjectOwnName;
-  objectIcon?: CombatObjectIconResolver;
-  actionPresentation?: (
-    ownerId: string,
-    actionId: string,
-  ) => { name: string; kind: string } | undefined;
-}>();
+const props = defineProps<
+  CombatObjectView & {
+    kind?: 'damage' | 'status';
+    sequence: number;
+    root?: CombatObjectRef;
+  }
+>();
 const { t, te } = useI18n();
 const title = computed(() =>
   t(props.kind === 'damage' ? 'objectOrigins.damageTitle' : 'objectOrigins.statusTitle'),
@@ -208,7 +200,7 @@ function description(node: CombatObjectNode): string {
     case 'action':
       return object.actionId;
     case 'operator':
-      return props.operatorLabel?.(object.operatorId) ?? object.operatorId;
+      return props.operatorLabel(object.operatorId);
     case 'buff':
       return `${object.ownerId} / #${object.instanceId}`;
     case 'abilityEntity':
@@ -221,7 +213,7 @@ function description(node: CombatObjectNode): string {
     case 'godEntity':
       return '—';
     case 'enemy':
-      return props.operatorLabel?.(object.enemyId) ?? object.enemyId;
+      return props.operatorLabel(object.enemyId);
   }
 }
 

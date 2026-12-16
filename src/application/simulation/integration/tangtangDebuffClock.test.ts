@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { perlica } from '../../../data/operators/perlica.generated';
 import { tangtang } from '../../../data/operators/tangtang.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it('汤汤法术脆弱与落草承伤按全局时钟到期，被队友终结技时间膨胀延长', async () => {

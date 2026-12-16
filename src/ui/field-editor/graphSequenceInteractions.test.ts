@@ -8,6 +8,7 @@ import StructuredValueField from './StructuredValueField.vue';
 import GraphRowBoundaryField from './GraphRowBoundaryField.vue';
 import BlackboardMappingValueField from './BlackboardMappingValueField.vue';
 import BlackboardKeyField from './BlackboardKeyField.vue';
+import EditorFieldLabel from '../editor/EditorFieldLabel.vue';
 import EditorHelp from '../editor/EditorHelp.vue';
 import ActionGraphCanvas from '../action-graph/ActionGraphCanvas.vue';
 import GraphDataInputs from '../action-graph/GraphDataInputs.vue';
@@ -45,6 +46,7 @@ beforeAll(() => {
       [BlackboardMappingValueField, './BlackboardMappingValueField.vue'],
       [BlackboardKeyField, './BlackboardKeyField.vue'],
       [EditorHelp, '../editor/EditorHelp.vue'],
+      [EditorFieldLabel, '../editor/EditorFieldLabel.vue'],
       [ActionGraphCanvas, '../action-graph/ActionGraphCanvas.vue'],
       [GraphDataInputs, '../action-graph/GraphDataInputs.vue'],
       [GraphNodeHeader, '../action-graph/GraphNodeHeader.vue'],
@@ -174,6 +176,7 @@ async function mountCanvas(hostKind: 'resource' | 'skill', listener = false, con
     },
   );
   vi.stubGlobal('PointerEvent', class {});
+  const onChangePresentation = vi.fn();
   const rows = listener
     ? [
         {
@@ -237,7 +240,7 @@ async function mountCanvas(hostKind: 'resource' | 'skill', listener = false, con
         hostKind === 'resource'
           ? useResourceGraphEditor({
               owner: () => state.value,
-              readonly: () => false,
+              editable: () => true,
               view: () => view,
               presentation: () => undefined,
               identity: () => identity.value,
@@ -245,7 +248,7 @@ async function mountCanvas(hostKind: 'resource' | 'skill', listener = false, con
               change,
             })
           : useSkillGraphEditor({
-              definition: () => state.value,
+              owner: () => state.value,
               editable: () => true,
               busy: () => false,
               view: () => view,
@@ -267,6 +270,7 @@ async function mountCanvas(hostKind: 'resource' | 'skill', listener = false, con
           selectedEntryId: null,
           entryGroups: [],
           beforeInteraction: host.canLeaveFields,
+          onChangePresentation,
           onConnect: host.connect,
           onConnectData: (
             owner: any,
@@ -291,7 +295,7 @@ async function mountCanvas(hostKind: 'resource' | 'skill', listener = false, con
   app.mount(root);
   await nextTick();
   await nextTick();
-  const pending = hostKind === 'resource' ? host.pending : host.nodePending;
+  const pending = host.nodePending;
   function queueReorder() {
     pending.value = true;
     host.inspector.value = {
@@ -330,6 +334,7 @@ async function mountCanvas(hostKind: 'resource' | 'skill', listener = false, con
     root,
     queueReorder,
     pin,
+    onChangePresentation,
     stop() {
       app.unmount();
       vi.unstubAllGlobals();
@@ -563,3 +568,36 @@ it.each(['resource', 'skill'] as const)(
     }
   },
 );
+
+it('节点只提交超过阈值的拖动，同一指针取消时回到起点', async () => {
+  const scene = await mountCanvas('skill');
+  try {
+    const viewport = all(scene.root).find(n => n.props['aria-label'] === '动作图画布')!;
+    const node = all(scene.root).find(n => n.type === 'article' && n.props.class === 'graph-node')!;
+    const left = () => Number.parseFloat(node.props.style.left);
+    const initial = left();
+    const down = () => node.props.onPointerdown(event({ currentTarget: node }));
+    const move = (dx: number) => viewport.props.onPointermove(event({ clientX: 1 + dx }));
+    scene.onChangePresentation.mockClear();
+    down();
+    move(2);
+    viewport.props.onPointerup(event());
+    await nextTick();
+    expect(left()).toBe(initial);
+    down();
+    move(10);
+    viewport.props.onPointercancel(event());
+    await nextTick();
+    expect(left()).toBe(initial);
+    expect(scene.onChangePresentation).not.toHaveBeenCalled();
+    down();
+    move(12);
+    viewport.props.onLostpointercapture(event({ pointerId: 2 }));
+    viewport.props.onPointerup(event());
+    await nextTick();
+    expect(left()).toBe(initial + 12);
+    expect(scene.onChangePresentation).toHaveBeenCalledExactlyOnceWith(expect.anything(), true);
+  } finally {
+    scene.stop();
+  }
+});

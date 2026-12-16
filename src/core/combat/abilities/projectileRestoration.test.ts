@@ -150,13 +150,15 @@ it.each(
         state,
         1,
         programs,
-        { execute, evaluate: () => true },
-        {
-          createCallbackSkillHost: create,
-          launchProjectile: () => {
-            throw new Error('no nested launch');
+        () => ({
+          operations: { execute, evaluate: () => true },
+          projectiles: {
+            createCallbackSkillHost: create,
+            launchProjectile: () => {
+              throw new Error('no nested launch');
+            },
           },
-        },
+        }),
         () => undefined,
       );
       return {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseBuffFindSettingsSource } from '../src/source/buffFindSettings.ts';
-import { parseBuffFindSettings } from '../src/source/condition.ts';
+import { parseBuffFindSettings } from '../src/source/buffFindSettings.ts';
 import { parsePriorityFilterSources } from '../src/source/selectorComponents.ts';
 import { parseKnownNativeActionLeafSource } from '../src/source/actionLeaf.ts';
 import { scalarFixture, targetFixture } from './sourceFixtures.ts';

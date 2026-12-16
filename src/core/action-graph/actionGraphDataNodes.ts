@@ -10,7 +10,7 @@ import {
   resolveDefinitionSchema,
   EMPTY_SCHEMA_REFERENCES,
 } from '../editor/resolveDefinitionSchema.ts';
-import { graphDataNode, visitGraphDataReferences } from './actionGraphData.ts';
+import { visitGraphDataReferences } from './actionGraphData.ts';
 
 export function expressionType(value: unknown): ActionGraphDataNode['type'] | null {
   if (!value || typeof value !== 'object' || !('kind' in value)) return null;
@@ -251,26 +251,32 @@ export function listDataInputs(
   return [...inputs, ...discovered];
 }
 
-export function dataNodeHasEffects(graph: ActionGraphDefinition, id: string): boolean {
-  const visited = new Set<string>();
-  function visit(id: string): boolean {
-    if (visited.has(id)) return false;
-    visited.add(id);
-    const node = graphDataNode(graph, id, 'boolean');
+/**
+ * 沿条件引用反向标记会执行动作、抽样或读取 Buff 黑板的节点。
+ * 编辑中的断线交给图校验报告，画布仍可显示未受影响的部分。
+ */
+export function effectfulDataNodes(graph: ActionGraphDefinition): ReadonlySet<string> {
+  const consumers = new Map<string, string[]>();
+  const effects = new Set<string>();
+  for (const [id, node] of Object.entries(graph.dataNodes ?? {})) {
+    if (node.type !== 'boolean') continue;
     const expression = node.expression;
     if (
-      typeof expression === 'object' &&
-      'kind' in expression &&
-      (expression.kind === 'checkActionResult' ||
-        expression.kind === 'probability' ||
-        expression.kind === 'buffBlackboardValueCompare')
-    )
-      return true;
-    let effects = false;
-    visitGraphDataReferences(expression, reference => {
-      if (reference.kind === 'conditionNode' && visit(reference.nodeId)) effects = true;
+      expression.kind === 'checkActionResult' ||
+      expression.kind === 'probability' ||
+      expression.kind === 'buffBlackboardValueCompare'
+    ) {
+      effects.add(id);
+      continue;
+    }
+    visitGraphDataReferences(expression, ref => {
+      if (ref.kind !== 'conditionNode') return;
+      const targets = consumers.get(ref.nodeId) ?? [];
+      targets.push(id);
+      consumers.set(ref.nodeId, targets);
     });
-    return effects;
   }
-  return graph.dataNodes?.[id]?.type === 'boolean' && visit(id);
+  // Set 迭代会继续访问新增项，同一消费者只入队一次。
+  for (const id of effects) for (const consumer of consumers.get(id) ?? []) effects.add(consumer);
+  return effects;
 }

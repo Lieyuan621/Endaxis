@@ -1,5 +1,6 @@
+import type { BuffDisplayName } from './buffDisplayName';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import { runtimeTargetFromEntityId } from '../../../core/game-data/logicalAbilityEntity';
+import { enemyDamageValue, stringData } from '../../../core/projection/receiptFields';
 import type { CombatReceiptView } from '../../../core/combat/receipt/combatReceiptHistory';
 
 /** 手工刷新日志的完整单元：回执不能脱离它对应的技能/来源标签更新。 */
@@ -8,7 +9,7 @@ export interface TimelineBattleLogSnapshot {
   /** 只本地化已捕获的来源事实，不读取当前编辑文档或定义库。 */
   readonly resolveCastOwners: () => readonly TimelineBattleLogCastOwner[];
   /** 发布时捕获的 Buff 展示键；未配置的 Buff 在普通日志中回退到稳定 ID。 */
-  readonly buffDisplayNameKeys?: ReadonlyMap<string, string>;
+  readonly buffDisplayNameKeys?: ReadonlyMap<string, BuffDisplayName>;
 }
 
 export interface TimelineBattleLogCastOwner {
@@ -36,20 +37,85 @@ export interface TimelineBattleLogGroup {
   readonly castId: string | null;
 }
 
-function receiptCastId(entry: CombatReceiptEntry): string | null {
-  const castId = entry.data?.castId;
-  return typeof castId === 'string' && castId.length > 0 ? castId : null;
+function isAutoRecovery(entry: CombatReceiptEntry): boolean {
+  return entry.event === 'SpChanged' && entry.data?.source === 'autoRecovery';
 }
 
-function damageValue(entry: CombatReceiptEntry): number {
-  if (
-    entry.event !== 'DamageApplied' ||
-    entry.targetId === undefined ||
-    runtimeTargetFromEntityId(entry.targetId).kind !== 'enemy'
-  )
-    return 0;
-  const value = entry.data?.value;
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+/** 只在面板打开或手动刷新快照时统计，输入关键词后才逐项生成搜索文本。 */
+export function indexTimelineBattleLog(entries: readonly CombatReceiptEntry[]) {
+  const events = new Set<string>();
+  let hiddenAutoRecoveryCount = 0;
+  for (const entry of entries) {
+    events.add(entry.event);
+    if (isAutoRecovery(entry)) hiddenAutoRecoveryCount++;
+  }
+
+  // 大型回执中可能包含完整的伤害计算过程。限制快照持有的文本量，超出部分照常搜索。
+  const text: string[] = [];
+  let remaining = 8 * 1024 * 1024;
+  function searchable(index: number, entry: CombatReceiptEntry): string {
+    const cached = text[index];
+    if (cached !== undefined) return cached;
+    const value = JSON.stringify(entry).toLocaleLowerCase();
+    if (value.length <= remaining) {
+      text[index] = value;
+      remaining -= value.length;
+    }
+    return value;
+  }
+
+  function filter(
+    allowed: ReadonlySet<string>,
+    keyword: string,
+    debug: boolean,
+    limit: number | 'all',
+  ) {
+    const matched: CombatReceiptEntry[] = [];
+    if (!allowed.size) return matched;
+    const query = keyword.trim().toLocaleLowerCase();
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const entry = entries[index]!;
+      if (!allowed.has(entry.event) || (!debug && isAutoRecovery(entry))) continue;
+      if (query && !searchable(index, entry).includes(query)) continue;
+      matched.push(entry);
+      if (matched.length === limit) break;
+    }
+    return matched.reverse();
+  }
+
+  return { availableEvents: [...events].sort(), hiddenAutoRecoveryCount, filter };
+}
+
+export function indexTimelineBattleLogSources(owners: readonly TimelineBattleLogCastOwner[]) {
+  const ownerByCast = new Map<string, TimelineBattleLogCastOwner>();
+  const ownerBySource = new Map<string, TimelineBattleLogCastOwner>();
+  const skillLabels = new Map<string, Map<string | undefined, string | null>>();
+  for (const owner of owners) {
+    ownerByCast.set(owner.castId, owner);
+    if (owner.sourceId !== null && !ownerBySource.has(owner.sourceId))
+      ownerBySource.set(owner.sourceId, owner);
+    if (owner.skillId === undefined) continue;
+    let labels = skillLabels.get(owner.skillId);
+    if (!labels) skillLabels.set(owner.skillId, (labels = new Map()));
+    // 无来源时仅显示在所有干员间无歧义的名称。同一技能的不同施放也可能异名。
+    for (const key of owner.sourceId === null ? [undefined] : [undefined, owner.sourceId]) {
+      const previous = labels.get(key);
+      labels.set(key, previous === undefined || previous === owner.label ? owner.label : null);
+    }
+  }
+
+  function castOwner(entry: CombatReceiptEntry) {
+    const castId = stringData(entry.data, 'castId');
+    return castId === undefined ? undefined : ownerByCast.get(castId);
+  }
+
+  function skillLabel(id: string, entry: CombatReceiptEntry) {
+    const owner = castOwner(entry);
+    if (owner?.skillId === id) return owner.label;
+    return skillLabels.get(id)?.get(entry.sourceId) ?? null;
+  }
+
+  return { ownerBySource, castOwner, skillLabel };
 }
 
 /**
@@ -58,62 +124,41 @@ function damageValue(entry: CombatReceiptEntry): number {
  */
 export function projectTimelineBattleLogGroups(
   entries: readonly CombatReceiptEntry[],
-  owners: readonly TimelineBattleLogCastOwner[],
+  { castOwner, ownerBySource }: ReturnType<typeof indexTimelineBattleLogSources>,
 ): readonly TimelineBattleLogGroup[] {
-  const ownerByCast = new Map(owners.map(owner => [owner.castId, owner]));
-  const ownerBySource = new Map<string, TimelineBattleLogCastOwner>();
-  for (const owner of owners) {
-    if (owner.sourceId !== null && !ownerBySource.has(owner.sourceId)) {
-      ownerBySource.set(owner.sourceId, owner);
-    }
-  }
   const buckets = new Map<
     string,
     {
-      kind: TimelineBattleLogGroup['kind'];
-      label: string;
-      secondaryLabel: string;
-      accentColor?: string;
+      cast?: TimelineBattleLogCastOwner;
+      source?: TimelineBattleLogCastOwner;
       entries: CombatReceiptEntry[];
     }
   >();
   for (const entry of entries) {
-    const castId = receiptCastId(entry);
-    const castOwner = castId === null ? undefined : ownerByCast.get(castId);
-    const sourceOwner =
-      castOwner === undefined && entry.sourceId !== undefined
-        ? ownerBySource.get(entry.sourceId)
-        : undefined;
-    const key =
-      castOwner !== undefined
-        ? `cast:${castOwner.castId}`
-        : sourceOwner !== undefined
-          ? `operator:${sourceOwner.sourceId}`
-          : `runtime:${entry.event}`;
-    const bucket = buckets.get(key) ?? {
-      kind: castOwner !== undefined ? 'cast' : sourceOwner !== undefined ? 'operator' : 'runtime',
-      label: castOwner?.label ?? sourceOwner?.operatorLabel ?? entry.event,
-      secondaryLabel:
-        castOwner?.operatorLabel ??
-        (sourceOwner === undefined ? '未归属运行时事件' : '角色级常驻行为'),
-      ...(castOwner?.color === undefined ? {} : { accentColor: castOwner.color }),
-      entries: [],
-    };
-    bucket.entries.push(entry);
-    buckets.set(key, bucket);
+    const cast = castOwner(entry);
+    const source =
+      !cast && entry.sourceId !== undefined ? ownerBySource.get(entry.sourceId) : undefined;
+    const key = cast
+      ? `cast:${cast.castId}`
+      : source
+        ? `operator:${source.sourceId}`
+        : `runtime:${entry.event}`;
+    const existing = buckets.get(key);
+    if (existing) existing.entries.push(entry);
+    else buckets.set(key, { cast, source, entries: [entry] });
   }
-  return [...buckets.entries()]
-    .map(([key, bucket]) => ({
+  return [...buckets]
+    .map<TimelineBattleLogGroup>(([key, { cast, source, entries }]) => ({
       key,
-      kind: bucket.kind,
-      label: bucket.label,
-      secondaryLabel: bucket.secondaryLabel,
-      entries: bucket.entries,
-      firstFrame: bucket.entries[0]!.frame,
-      lastFrame: bucket.entries.at(-1)!.frame,
-      damage: bucket.entries.reduce((sum, entry) => sum + damageValue(entry), 0),
-      ...(bucket.accentColor === undefined ? {} : { accentColor: bucket.accentColor }),
-      castId: bucket.kind === 'cast' ? key.slice('cast:'.length) : null,
+      kind: cast ? 'cast' : source ? 'operator' : 'runtime',
+      label: cast?.label ?? source?.operatorLabel ?? entries[0]!.event,
+      secondaryLabel: cast?.operatorLabel ?? '',
+      entries,
+      firstFrame: entries[0]!.frame,
+      lastFrame: entries.at(-1)!.frame,
+      damage: entries.reduce((sum, entry) => sum + enemyDamageValue(entry), 0),
+      ...(cast?.color === undefined ? {} : { accentColor: cast.color }),
+      castId: cast?.castId ?? null,
     }))
     .sort((left, right) => left.firstFrame - right.firstFrame || left.key.localeCompare(right.key));
 }

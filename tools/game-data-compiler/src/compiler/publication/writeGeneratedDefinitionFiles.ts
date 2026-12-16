@@ -1,8 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { createCompilerTemporaryDirectory, renameWithRetry } from '../../io.ts';
-import { cleanupPublicationWorkspace } from './publicationWorkspace.ts';
+import {
+  createCompilerTemporaryDirectory,
+  writeAtomicFile,
+  renameWithRetry,
+  cleanupPublicationWorkspace,
+} from '../../io.ts';
 
 export interface RenderedDefinitionFileSource {
   readonly relativePath: string;
@@ -15,16 +19,7 @@ export async function writeGeneratedDefinitionFile(
   file: RenderedDefinitionFileSource,
 ): Promise<void> {
   const destination = resolveGeneratedPath(resolve(outputDirectory), file.relativePath);
-  const parent = dirname(destination);
-  await mkdir(parent, { recursive: true });
-  const workspace = await createCompilerTemporaryDirectory('definition-file', parent);
-  const temporary = join(workspace, 'generated');
-  try {
-    await writeFile(temporary, file.content, { encoding: 'utf8', flag: 'wx' });
-    await renameWithRetry(temporary, destination);
-  } finally {
-    await cleanupPublicationWorkspace(workspace);
-  }
+  await writeAtomicFile(destination, file.content);
 }
 
 /**

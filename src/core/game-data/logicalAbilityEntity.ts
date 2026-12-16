@@ -16,20 +16,21 @@ export interface LogicalAbilityEntityDefinition {
   readonly childSkill?: { readonly skillId: string };
 }
 
-/** 运行时目标身份；逻辑点只有身份，不是可受击实体。 */
+/** 位置点没有实体 ID，不能作为 Buff 宿主或事件来源。 */
 export type RuntimeTargetRef =
+  EntityTargetRef | { readonly kind: 'spatialPoint'; readonly pointId: number };
+
+export type EntityTargetRef =
   | { readonly kind: 'operator'; readonly operatorId: string }
-  | {
-      readonly kind: 'enemy';
-      /** 完整的敌人实例 ID，与关卡实例及运行时目录使用同一身份。 */
-      readonly enemyId: string;
-    }
+  | EnemyTargetRef
   | { readonly kind: 'godEntity' }
-  | AbilityEntityTargetRef
-  | {
-      readonly kind: 'spatialPoint';
-      readonly pointId: number;
-    };
+  | AbilityEntityTargetRef;
+
+/** 敌人使用完整的关卡实例 ID。 */
+export interface EnemyTargetRef {
+  readonly kind: 'enemy';
+  readonly enemyId: string;
+}
 
 /** 普通能力实体与投射物技能宿主共用的实例句柄。 */
 export interface AbilityEntityTargetRef {
@@ -47,20 +48,34 @@ export function firstRuntimeEntityTarget(targets: RuntimeTargetGroup) {
 
 /** 逻辑能力实体参与通用实体运行时时使用的稳定身份。 */
 export function logicalAbilityEntityRuntimeId(instanceId: number): string {
-  if (!Number.isInteger(instanceId) || instanceId <= 0) {
+  if (!Number.isSafeInteger(instanceId) || instanceId <= 0) {
     throw new RangeError('AbilityEntity instance id must be a positive integer');
   }
   return `ability-entity:${instanceId}`;
 }
 
+const ABILITY_ENTITY_ID = /^ability-entity:([1-9]\d*)$/;
+function hasEnemyPrefix(id: string) {
+  return id === 'enemy' || id.startsWith('enemy:');
+}
+
+export function isEnemyInstanceId(id: string): boolean {
+  return hasEnemyPrefix(id) && (id === 'enemy' || id.slice('enemy:'.length).trim().length > 0);
+}
+
+/** 轨道 ID 同时是干员的实体 ID。其他实体的保留名称无法还原为干员。 */
+export function isOperatorEntityId(id: string): boolean {
+  return !hasEnemyPrefix(id) && id !== 'god-entity' && !ABILITY_ENTITY_ID.test(id);
+}
+
 /** 解码既有实体身份；不查询活动目录或推断创建关系。 */
-export function runtimeTargetFromEntityId(entityId: string): RuntimeTargetRef {
-  if (entityId === 'enemy' || entityId.startsWith('enemy:')) {
-    if (entityId === 'enemy:') throw new Error('enemy instance identity must not be empty');
+export function runtimeTargetFromEntityId(entityId: string): EntityTargetRef {
+  if (hasEnemyPrefix(entityId)) {
+    if (!isEnemyInstanceId(entityId)) throw new Error('enemy instance identity must not be empty');
     return { kind: 'enemy', enemyId: entityId };
   }
   if (entityId === 'god-entity') return { kind: 'godEntity' };
-  const match = /^ability-entity:([1-9]\d*)$/.exec(entityId);
+  const match = ABILITY_ENTITY_ID.exec(entityId);
   if (match !== null) {
     const instanceId = Number(match[1]);
     if (!Number.isSafeInteger(instanceId)) throw new RangeError('invalid ability entity identity');
@@ -77,6 +92,8 @@ export interface OwnerSpawnedAbilityEntityQuery {
 }
 
 /** 位置目标不是实体；其余句柄使用同一稳定实体 ID。 */
+export function runtimeTargetEntityId(target: EntityTargetRef): string;
+export function runtimeTargetEntityId(target: RuntimeTargetRef): string | undefined;
 export function runtimeTargetEntityId(target: RuntimeTargetRef): string | undefined {
   switch (target.kind) {
     case 'operator':

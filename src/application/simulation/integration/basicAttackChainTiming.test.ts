@@ -11,7 +11,7 @@ import {
   groupPlacedSkillSequence,
   placeSkillGroup,
   placeLibrarySkillGroup,
-} from '../../../ui/timeline/interaction/placeSkillGroup';
+} from '../../editor/skillGroupPlacement';
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 import { resolveCompactSkillSelection } from '../../../ui/timeline/library/compactSkillSelection';
 import { SkillPlacementTransaction } from '../../../ui/timeline/interaction/skillPlacementTransaction';

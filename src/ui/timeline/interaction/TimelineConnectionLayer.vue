@@ -5,7 +5,9 @@
  * 只负责技能块连线的投影和交互事件，文档修改由编辑器统一提交。
  * 位置直接复用技能块的显示布局，包含截断、最小宽度和拖动预览。
  */
+import { TRACK_INDICES } from '../../../core/project/schema';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+import type { ConnectionPreview } from './useTimelineConnectionDrag';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
@@ -13,8 +15,12 @@ import type {
   ConnectionEndpoint,
   ScenarioDocument,
 } from '../../../core/project/schema';
-import type { TimelineConnectionPort } from './timelineConnections';
-import type { TimelineTrackViewModel } from '../timelineEditorViewModel';
+import {
+  connectionDirections,
+  connectionPort,
+  type TimelineConnectionPort,
+} from './timelineConnections';
+import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
 import type { TimelineTrackEffectLayout } from '../results/timelineTrackEffectLayout';
 import TimelineConnectorStroke from '../components/TimelineConnectorStroke.vue';
 import { useAppearance } from '../../appearance/useAppearance';
@@ -27,27 +33,18 @@ interface Point {
 
 interface ResolvedEndpoint {
   readonly point: Point;
+  readonly color: string;
   readonly port: TimelineConnectionPort;
-}
-
-interface ConnectionPreview {
-  readonly skillCastId: string;
-  readonly port: TimelineConnectionPort;
-  readonly pointer: Point;
 }
 
 const props = withDefaults(
   defineProps<{
     scenario: ScenarioDocument;
-    /** 已投影的轨道视图模型，提供技能块归属与颜色。 */
-    tracks: readonly TimelineTrackViewModel[];
     trackHeaderWidth: number;
-    /** 与 TimelineActionBlock 共用的轨道内像素布局。 */
-    castLayouts: ReadonlyMap<string, { readonly left: number; readonly width: number }>;
-    skillAccentColor: (operationType: string | null, operatorSlug: string | null) => string;
+    castLayouts: ReadonlyMap<string, TimelineSkillBlockLayout>;
     selectedConnectionId?: string | null;
+    toolEnabled: boolean;
     skillHover: { readonly castId: string | null };
-    draggingConnection?: boolean;
     /** 隐藏某干员效果时，其连接线也不参与投影。 */
     visibleTrackIndices?: readonly number[];
     rulerHeight: number;
@@ -59,7 +56,7 @@ const props = withDefaults(
   {
     actionHeight: 50,
     preview: null,
-    visibleTrackIndices: () => [0, 1, 2, 3],
+    visibleTrackIndices: () => TRACK_INDICES,
   },
 );
 
@@ -73,76 +70,32 @@ const { t } = useI18n({ useScope: 'global' });
 const { appearance } = useAppearance();
 const hoveredSkillCastId = computed(() => props.skillHover.castId);
 
-function skillColor(skillCastId: string): string {
-  const found = findSkillCast(skillCastId);
-  if (found === null) return '#ccc';
-  const accent =
-    found.skillCast.color ??
-    props.skillAccentColor(
-      found.skillCast.operationType,
-      props.tracks[found.trackIndex]?.operatorSlug ?? null,
-    );
-  return appearance.value === 'light' ? adaptColorForLightSurface(accent) : accent;
-}
-
-const ports: Record<TimelineConnectionPort, { x: number; y: number }> = {
-  top: { x: 0.5, y: 0 },
-  right: { x: 1, y: 0.5 },
-  bottom: { x: 0.5, y: 1 },
-  left: { x: 0, y: 0.5 },
-  'top-left': { x: 0, y: 0 },
-  'top-right': { x: 1, y: 0 },
-  'bottom-left': { x: 0, y: 1 },
-  'bottom-right': { x: 1, y: 1 },
-};
-
-const directions: Record<TimelineConnectionPort, Point> = {
-  top: { x: 0, y: -1 },
-  right: { x: 1, y: 0 },
-  bottom: { x: 0, y: 1 },
-  left: { x: -1, y: 0 },
-  'top-left': { x: -1, y: -1 },
-  'top-right': { x: 1, y: -1 },
-  'bottom-left': { x: -1, y: 1 },
-  'bottom-right': { x: 1, y: 1 },
-};
-
-function actionTop(trackIndex: number): number {
-  return (
-    props.rulerHeight +
-    props.trackLayouts.slice(0, trackIndex).reduce((sum, layout) => sum + layout.height, 0) +
-    props.trackLayouts[trackIndex]!.actionTop
-  );
-}
-
-/** 在视图模型中按技能块 id 定位轨道与技能块；找不到返回 null。 */
-function findSkillCast(skillCastId: string) {
-  for (const [trackIndex, trackModel] of props.tracks.entries()) {
-    if (!props.visibleTrackIndices.includes(trackIndex)) continue;
-    const skillCast = trackModel.skillCasts.find(candidate => candidate.id === skillCastId);
-    if (skillCast !== undefined) return { skillCast, trackIndex };
-  }
-  return null;
-}
+const trackTops = computed(() => {
+  let top = props.rulerHeight;
+  return props.trackLayouts.map(layout => {
+    const actionTop = top + layout.actionTop;
+    top += layout.height;
+    return actionTop;
+  });
+});
 
 function resolveEndpoint(
   endpoint: ConnectionEndpoint,
   fallbackPort: TimelineConnectionPort,
 ): ResolvedEndpoint | null {
-  const found = findSkillCast(endpoint.skillCastId);
-  if (found === null) return null;
   const layout = props.castLayouts.get(endpoint.skillCastId);
-  if (layout === undefined) return null;
-  const port =
-    endpoint.port !== undefined && endpoint.port in ports
-      ? (endpoint.port as TimelineConnectionPort)
-      : fallbackPort;
-  const left = props.trackHeaderWidth + layout.left;
-  const top = actionTop(found.trackIndex);
-  const ratio = ports[port];
+  if (layout === undefined || !props.visibleTrackIndices.includes(layout.trackIndex)) return null;
+  const top = trackTops.value[layout.trackIndex];
+  if (top === undefined) return null;
+  const port = connectionPort(endpoint.port, fallbackPort);
+  const { x, y } = connectionDirections[port];
   return {
-    point: { x: left + layout.width * ratio.x, y: top + props.actionHeight * ratio.y },
+    point: {
+      x: props.trackHeaderWidth + layout.left + layout.width * ((x + 1) / 2),
+      y: top + props.actionHeight * ((y + 1) / 2),
+    },
     port,
+    color: appearance.value === 'light' ? adaptColorForLightSurface(layout.color) : layout.color,
   };
 }
 
@@ -154,8 +107,8 @@ function pathData(
 ) {
   const distance = Math.hypot(end.x - start.x, end.y - start.y);
   const tension = Math.min(150, Math.max(40, distance * 0.4));
-  const startDirection = directions[startPort];
-  const endDirection = directions[endPort];
+  const startDirection = connectionDirections[startPort];
+  const endDirection = connectionDirections[endPort];
   const c1 = {
     x: start.x + startDirection.x * tension,
     y: start.y + startDirection.y * tension,
@@ -176,10 +129,8 @@ const projectedConnections = computed(() =>
       {
         ...connection,
         path: pathData(start.point, start.port, end.point, end.port),
-        startPoint: start.point,
-        endPoint: end.point,
-        startColor: skillColor(connection.from.skillCastId),
-        endColor: skillColor(connection.to.skillCastId),
+        start,
+        end,
       },
     ];
   }),
@@ -198,6 +149,7 @@ const previewPath = computed(() => {
 <template>
   <svg
     class="timeline-connections"
+    :class="{ 'ports-visible': preview || (toolEnabled && hoveredSkillCastId !== null) }"
     aria-hidden="true"
     :style="{ clipPath: prepExpanded ? undefined : `inset(0 0 0 ${trackHeaderWidth + 18}px)` }"
   >
@@ -206,17 +158,12 @@ const previewPath = computed(() => {
       :key="connection.id"
       class="connector-group"
       :class="{
-        'is-selected': selectedConnectionId === connection.id,
-        'is-highlighted':
-          hoveredSkillCastId === connection.from.skillCastId ||
-          hoveredSkillCastId === connection.to.skillCastId,
         'is-dimmed':
           hoveredSkillCastId &&
           hoveredSkillCastId !== connection.from.skillCastId &&
           hoveredSkillCastId !== connection.to.skillCastId &&
           selectedConnectionId !== connection.id &&
-          !draggingConnection,
-        'is-dragging': draggingConnection,
+          !preview,
       }"
       @click.stop="emit('select', connection.id)"
       @contextmenu.prevent.stop="!scenarioReadOnly && emit('contextmenu', $event, connection.id)"
@@ -225,16 +172,16 @@ const previewPath = computed(() => {
         <linearGradient
           :id="`connection-gradient-${connection.id}`"
           gradientUnits="userSpaceOnUse"
-          :x1="connection.startPoint.x"
-          :y1="connection.startPoint.y"
-          :x2="connection.endPoint.x"
-          :y2="connection.endPoint.y"
+          :x1="connection.start.point.x"
+          :y1="connection.start.point.y"
+          :x2="connection.end.point.x"
+          :y2="connection.end.point.y"
         >
-          <stop offset="0%" :stop-color="connection.startColor" stop-opacity="0.8" />
-          <stop offset="100%" :stop-color="connection.endColor" />
+          <stop offset="0%" :stop-color="connection.start.color" stop-opacity="0.8" />
+          <stop offset="100%" :stop-color="connection.end.color" />
         </linearGradient>
       </defs>
-      <path class="connection-hit-area" :d="connection.path" :stroke="connection.endColor">
+      <path class="connection-hit-area" :d="connection.path" :stroke="connection.end.color">
         <title v-if="!scenarioReadOnly">{{ t('connection.deleteHint') }}</title>
       </path>
       <TimelineConnectorStroke
@@ -252,15 +199,15 @@ const previewPath = computed(() => {
               ? 'highlighted'
               : 'normal'
         "
-        :start-color="connection.startColor"
-        :end-color="connection.endColor"
+        :start-color="connection.start.color"
+        :end-color="connection.end.color"
         particle
       />
       <circle
-        v-if="!scenarioReadOnly && selectedConnectionId === connection.id && !draggingConnection"
+        v-if="!scenarioReadOnly && selectedConnectionId === connection.id && !preview"
         class="target-handle"
-        :cx="connection.endPoint.x"
-        :cy="connection.endPoint.y"
+        :cx="connection.end.point.x"
+        :cy="connection.end.point.y"
         r="5"
         @pointerdown.stop.prevent="emit('retarget', $event, connection.id)"
       />
@@ -286,11 +233,6 @@ const previewPath = computed(() => {
   pointer-events: none;
 }
 
-.connection-hit-area {
-  fill: none;
-  stroke-linecap: round;
-}
-
 .connector-group {
   cursor: pointer;
   transition:
@@ -303,11 +245,14 @@ const previewPath = computed(() => {
   filter: grayscale(0.8);
 }
 
-.connector-group.is-dragging {
+/* 端口可见时，透明的连线点击区不能挡住同端口的下一次拖动。 */
+.ports-visible .connection-hit-area {
   pointer-events: none;
 }
 
 .connection-hit-area {
+  fill: none;
+  stroke-linecap: round;
   stroke-width: 12;
   stroke-opacity: 0;
   pointer-events: stroke;

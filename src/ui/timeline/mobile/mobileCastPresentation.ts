@@ -1,3 +1,5 @@
+import type { TrackGearSlot } from '../../../core/project/trackEquipment';
+import type { TimelineSkillWindow } from '../timelineSkillWindows';
 import { PROJECT_FPS, type TrackIndex } from '../../../core/project/schema';
 import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
 import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
@@ -43,7 +45,7 @@ export interface MobileTrack {
   setBonus: string;
   weapon: { name: string; icon: string | null; level: number } | null;
   gears: readonly {
-    slot: 'armor' | 'gloves' | 'accessory1' | 'accessory2';
+    slot: TrackGearSlot;
     name: string;
     icon: string | null;
   }[];
@@ -55,12 +57,6 @@ export interface MobileCastDamage {
   effectHits: readonly { sequence: number; frame: number; damage: number }[];
 }
 
-interface CastWindow {
-  id: string;
-  operatorId: string | null;
-  startFrame: number;
-  endFrame: number;
-}
 interface MobileStatus {
   segment: BuffTimelineSegment;
   icon: string;
@@ -79,10 +75,10 @@ function duration(segment: BuffTimelineSegment): number {
 }
 
 /** 没有明确施放身份的状态沿用两帧容差，取最后开始的同源技能。 */
-function nearbyCast(casts: readonly CastWindow[], segment: BuffTimelineSegment) {
+function nearbyCast(casts: ReadonlyMap<string, TimelineSkillWindow>, segment: BuffTimelineSegment) {
   if (segment.sourceId === undefined) return;
-  let found: CastWindow | undefined;
-  for (const cast of casts) {
+  let found: TimelineSkillWindow | undefined;
+  for (const cast of casts.values()) {
     if (
       cast.operatorId === segment.sourceId &&
       segment.startFrame >= cast.startFrame - 2 &&
@@ -95,7 +91,7 @@ function nearbyCast(casts: readonly CastWindow[], segment: BuffTimelineSegment) 
 }
 
 export function groupMobileStatuses(input: {
-  casts: readonly CastWindow[];
+  casts: ReadonlyMap<string, TimelineSkillWindow>;
   enemyId: string;
   origins: CombatObjectOrigins;
   buffs: readonly BuffTimelineSegment[];
@@ -104,7 +100,6 @@ export function groupMobileStatuses(input: {
   iconOf: (segment: BuffTimelineSegment) => string | null | undefined;
 }) {
   const { casts, enemyId, origins, buffs, physical, attachments, iconOf } = input;
-  const castsById = new Map(casts.map(cast => [cast.id, cast]));
   const grouped = new Map<string, Map<string, MobileStatus>>();
   function collect(segment: BuffTimelineSegment) {
     const icon = iconOf(segment);
@@ -114,8 +109,8 @@ export function groupMobileStatuses(input: {
         ? undefined
         : origins.receipt(segment.startSequence)?.data?.castId;
     const cast =
-      (typeof castId === 'string' ? castsById.get(castId) : undefined) ??
-      castsById.get(segment.sourceActionId ?? '') ??
+      (typeof castId === 'string' ? casts.get(castId) : undefined) ??
+      casts.get(segment.sourceActionId ?? '') ??
       nearbyCast(casts, segment);
     if (!cast) return;
     let badges = grouped.get(cast.id);
@@ -151,8 +146,8 @@ export function groupMobileStatuses(input: {
 export function mobileDurationBars(
   statuses: readonly MobileStatus[],
   attachments: ReadonlySet<string>,
-  start: number,
-  cooldowns: readonly { offsetFrames: number; durationFrames: number }[],
+  offset: number,
+  cooldowns: readonly { startFrame: number; endFrame: number }[] = [],
 ): MobileCast['durationBars'] {
   const bars: MobileCast['durationBars'][number][] = [];
   for (const { segment } of statuses) {
@@ -167,11 +162,10 @@ export function mobileDurationBars(
   }
   const lane = bars.length;
   for (const [i, bar] of cooldowns.entries()) {
-    const startFrame = start + bar.offsetFrames;
     bars.push({
       id: `cooldown-${i}`,
-      startFrame,
-      endFrame: startFrame + bar.durationFrames,
+      startFrame: bar.startFrame + offset,
+      endFrame: bar.endFrame + offset,
       lane,
       color: '#ff6fae',
     });

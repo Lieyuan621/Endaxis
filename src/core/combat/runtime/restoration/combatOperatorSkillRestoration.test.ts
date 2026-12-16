@@ -4,9 +4,8 @@ import { CombatReceiptCollector } from '../../receipt/combatReceipt';
 import { AbilitySystemRuntime } from '../../abilities/abilitySystemRuntime';
 import { ActionBlackboard } from '../../actions/actionBlackboard';
 import { CombatClock } from '../../time/combatClock';
-import { bindRestoredCombatOperatorSkills } from './combatOperatorSkillRestoration';
+import { bindOperatorSkill } from '../operatorHost';
 import { bindOperatorSkillCooldowns } from '../operatorSkillCooldowns';
-import { CombatSkillPrograms } from '../../skills/combatSkillPrograms';
 import { SkillCooldown } from '../../skills/skillCooldown';
 import { SkillRuntime, type CombatOperationExecutor } from '../../skills/skillRuntime';
 import { CombatBuffContainer, type CombatBuffDefinition } from '../../buffs/combatBuffs';
@@ -38,8 +37,6 @@ function operations() {
 it.each(['active', 'finished', 'recycled'] as const)(
   '附属 Buff 为 %s 时，恢复与连续运行一致且不重放生命周期',
   phase => {
-    const fixedPrograms = new CombatSkillPrograms();
-    const fixed = fixedPrograms.register(program);
     const originalClock = new CombatClock();
     const originalReceipt = new CombatReceiptCollector();
     const originalBlackboard = new ActionBlackboard({ shared: 7 });
@@ -95,20 +92,26 @@ it.each(['active', 'finished', 'recycled'] as const)(
     const allocate = () => {
       throw new Error('restoration must not allocate a cast id');
     };
-    const restored = bindRestoredCombatOperatorSkills({
-      operatorId: 'operator',
-      skills: [{ program, fixed, state: saved.skill }],
-      cooldowns,
-      createDependencies: () => ({
+    const restored = bindOperatorSkill(
+      {
+        operatorId: 'operator',
+        skillStates: new Map([['skill\u0000', saved.skill]]),
+        entityBlackboard: restoredBlackboard,
+        cooldowns,
+      },
+      program,
+      {
         clock: restoredClock,
         receipt: restoredReceipt,
         createOperations: operations,
         resources: null,
         allocateSkillCastId: allocate,
-        entityBlackboard: restoredBlackboard,
-      }),
-      resolveAttachedBuff: reference => restoredBuffs.resolveHandle(reference),
-    }).get('skill\u0000')!;
+      },
+      {
+        state: saved.skill,
+        resolveAttachedBuff: reference => restoredBuffs.resolveHandle(reference),
+      },
+    );
     const restoredAbility = new AbilitySystemRuntime({ skills: [restored] }, saved.ability);
     expect(saved).toEqual(savedBeforeRestore);
 

@@ -12,6 +12,7 @@ import {
 } from '../../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../../src/compiler/actions/combatActionProjectionTypes.ts';
 import { compileGraphSequence } from '../support/graphSequence.ts';
+import { BuffDefinitionOperationTarget } from '../../../../src/core/combat/buffs/buffDefinitionOperationTarget';
 import { BuffOperationExecutor } from '../../../../src/core/combat/buffs/buffOperationExecutor';
 import { CombatBuffContainer } from '../../../../src/core/combat/buffs/combatBuffs';
 import { CombatAttributeSet } from '../../../../src/core/combat/attributes/combatAttributes';
@@ -102,15 +103,17 @@ describe('公共 Buff 点燃投影', () => {
       },
       'other',
     );
+    const caster = new BuffDefinitionOperationTarget(source, { get: () => undefined });
+    const enemy = new BuffDefinitionOperationTarget(owner, { get: () => undefined });
     const executor = testCombatOperations({
       buffs: new BuffOperationExecutor({
         sourceId: 'caster',
         queryTargets: (query, ctx) =>
           new TargetContextOperationExecutor('caster').queryTargets(query, ctx),
-        resolveTarget: () => source,
+        resolveTarget: () => caster,
         resolveEventTarget: id => {
           expect(id).toBe('enemy');
-          return owner;
+          return enemy;
         },
       }),
     });

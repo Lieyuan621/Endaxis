@@ -694,11 +694,8 @@ it('原生角色类型读取和字符串比较保留两次调用，角色表身�
   const sequence = new CombatActionSequenceRuntime(
     testCombatOperations({
       blackboard: new ActionBlackboardOperationExecutor({
-        characterTypes: {
-          sourceId: 'caster',
-          resolve: () => 'electric',
-          readTypeId: () => type,
-        },
+        casterId: 'caster',
+        readOperator: () => ({ element: 'electric', characterTypeId: type }),
       }),
     }),
     { blackboard: board },
@@ -820,13 +817,11 @@ it('原生队伍遍历在已编译图中实时排除Owner与保护组，并把�
   const targetContext = new RuntimeTargetContext();
   targetContext.set('protected', [{ kind: 'operator', operatorId: 'protected' }]);
   const blackboard = new ActionBlackboardOperationExecutor({
-    characterTypes: {
-      sourceId: 'owner',
-      queryTargets: (query, context) => targets.queryTargets(query, context),
-      resolve: id => {
-        visited.push(id);
-        return id === 'second' ? 'nature' : 'heat';
-      },
+    casterId: 'owner',
+    queryTargets: targets.queryTargets.bind(targets),
+    readOperator: id => {
+      visited.push(id);
+      return { element: id === 'second' ? 'nature' : 'heat' };
     },
   });
   const runtime = new CombatActionSequenceRuntime(
@@ -1269,11 +1264,8 @@ it('武器类型条件动态读取查询首目标，掩码不与武器编号混�
   ]);
   const queryRuntime = new TargetContextOperationExecutor('owner');
   const executor = new ActionBlackboardOperationExecutor({
-    operatorIdentity: {
-      queryTargets: (query, context) => queryRuntime.queryTargets(query, context),
-      resolve: () => undefined,
-      readWeaponType: id => (id === 'first' ? 'funnel' : 'sword'),
-    },
+    queryTargets: queryRuntime.queryTargets.bind(queryRuntime),
+    readOperator: id => ({ weaponType: id === 'first' ? 'funnel' : 'sword' }),
   });
   const context = { blackboard: new ActionBlackboard(), targetContext: targets };
   const runtimeCondition = { ...projected, target: { kind: 'context', key: 'picked' } } as const;

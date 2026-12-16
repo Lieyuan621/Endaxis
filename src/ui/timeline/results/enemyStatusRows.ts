@@ -1,3 +1,4 @@
+import { reserveTimelineLane } from '../../../core/projection/timelineLanes';
 import { COUNT_SHIELD_DISPLAY_ID } from '../../../core/projection/countShieldTimeline';
 import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
 import { groupBuffTimelineRuns } from '../../../core/projection/buffTimelineViz';
@@ -32,105 +33,83 @@ export function layoutEnemyStatusRows<
 ) {
   const lanes = new Map<T, number>();
   const entityLanes = new Map<E, number>();
-  const runs = groupBuffTimelineRuns(buffs);
-  const runByFirst = new Map(runs.map(run => [run[0]!, run]));
-  const runEnd = (buff: T) =>
-    Math.max(...runByFirst.get(buff)!.map(member => member.durationEndFrame ?? member.endFrame));
-  const assignLane = (buff: T, lane: number) => {
-    runByFirst.get(buff)!.forEach(member => {
-      lanes.set(member, lane);
-    });
-  };
-  const groups: T[][] = [[], [], [], []];
-  for (const buff of runByFirst.keys()) {
-    const group = attachmentIds.has(buff.buffId)
-      ? 1
-      : isPhysicalStatusRowBuff(buff)
-        ? 0
-        : buff.iconStyleInSquad === 'SpellAbnormal'
-          ? 2
-          : 3;
-    groups[group]!.push(buff);
-  }
-  let offset = 0;
-  let attachmentRow = 1;
-  for (let group = 0; group < groups.length; group++) {
-    if (group === 1) attachmentRow = offset;
-    const ends: number[] = [];
-    if (group === 3) {
-      const items = [
-        ...groups[group]!.map(buff => ({
-          start: buff.startFrame,
-          end: runEnd(buff),
-          buff,
-        })),
-        ...entities.map(entity => ({ start: entity.startFrame, end: entity.endFrame, entity })),
-      ].sort((a, b) => a.start - b.start);
-      for (const item of items) {
-        let lane = ends.findIndex(end => end <= item.start);
-        if (lane < 0) lane = ends.length;
-        ends[lane] = item.end;
-        if ('buff' in item) assignLane(item.buff, offset + lane);
-        else entityLanes.set(item.entity, offset + lane);
+  const attachmentRow = 1;
+  const physical: T[] = [];
+  const abnormal: number[] = [];
+  const ordinary: ({ start: number; end: number } & ({ run: T[] } | { entity: E }))[] = [];
+  const slots = new Map<number, number>();
+  // 物理和附着各占一行。法术异常从第三行开始，连续数值段始终共用一行。
+  for (const run of groupBuffTimelineRuns(buffs)) {
+    const first = run[0]!;
+    const start = first.startFrame;
+    let row: number;
+    if (attachmentIds.has(first.buffId)) {
+      row = attachmentRow;
+      for (const part of run) slots.set(part.startFrame, 1);
+    } else if (isPhysicalStatusRowBuff(first)) {
+      row = 0;
+      physical.push(first);
+    } else {
+      const end = run.reduce((last, b) => Math.max(last, b.durationEndFrame ?? b.endFrame), start);
+      if (first.iconStyleInSquad !== 'SpellAbnormal') {
+        ordinary.push({ start, end, run });
+        continue;
       }
-      offset += ends.length;
+      row = 2 + reserveTimelineLane(abnormal, start, end);
+    }
+    for (const part of run) lanes.set(part, row);
+  }
+  // 普通状态与能力实体合排，详情即使没有法术异常也保留一行。
+  const offset = 2 + Math.max(1, abnormal.length);
+  const ends: number[] = [];
+  for (const entity of entities)
+    ordinary.push({ start: entity.startFrame, end: entity.endFrame, entity });
+  for (const item of ordinary.sort((a, b) => a.start - b.start)) {
+    const row = offset + reserveTimelineLane(ends, item.start, item.end);
+    if ('entity' in item) entityLanes.set(item.entity, row);
+    else for (const part of item.run) lanes.set(part, row);
+  }
+  // 附着起点先占一个图标位，瞬时标记横向错开，保留实际帧坐标。
+  const markerPositions = markers.map(({ frame }) => {
+    const slot = slots.get(frame) ?? 0;
+    slots.set(frame, slot + 1);
+    return { row: attachmentRow, slot };
+  });
+  // 同一目标、同一帧的物理异常只放一个图标；其他状态保留持续条和伤害归属。
+  const hiddenIcons = new Set<T>();
+  const representatives = new Map<string, T>();
+  for (const buff of physical) {
+    const key = `${buff.targetId}:${buff.startFrame}`;
+    const previous = representatives.get(key);
+    if (
+      previous &&
+      (physicalIconPriority[previous.buffId] ?? 0) >= (physicalIconPriority[buff.buffId] ?? 0)
+    ) {
+      hiddenIcons.add(buff);
       continue;
     }
-    for (const buff of groups[group]!.sort((a, b) => a.startFrame - b.startFrame)) {
-      // 物理异常与破防共用一行；单一附着槽也固定在同一行。
-      let lane = group <= 1 ? 0 : ends.findIndex(end => end <= buff.startFrame);
-      if (lane < 0) lane = ends.length;
-      ends[lane] = runEnd(buff);
-      assignLane(buff, offset + lane);
-    }
-    // 详情面板为物理、附着、异常分区各保留至少一行。
-    offset += Math.max(group < 3 ? 1 : 0, ends.length);
-  }
-  // 同一分区同一时刻的瞬时图标横向错开，不增加垂直行。
-  const slots = new Map<string, number>();
-  // 持续段与瞬时回执是独立展示身份。先为同帧开始的段保留第一个图标位，
-  // 只偏移瞬时图标；段起点、持续条终点和伤害入口仍使用真实帧坐标。
-  for (const buff of buffs) {
-    slots.set(`${lanes.get(buff)}:${buff.startFrame}`, 1);
-  }
-  const markerPositions = markers.map(marker => {
-    const row = attachmentRow;
-    const key = `${row}:${marker.frame}`;
-    const slot = slots.get(key) ?? 0;
-    slots.set(key, slot + 1);
-    return { row, slot };
-  });
-  const iconSlots = new Map<T, number>();
-  const hiddenIcons = new Set<T>();
-  const physicalGroups = new Map<string, T[]>();
-  for (const buff of groups[0]!) {
-    const key = `${buff.targetId}:${buff.startFrame}`;
-    const values = physicalGroups.get(key) ?? [];
-    values.push(buff);
-    physicalGroups.set(key, values);
-  }
-  // 同帧物理异常使用一个代表图标，隐藏同帧持续段的重复图标。
-  // 回执投影保留全部真实 Buff 段，只在展示层选择代表图标；
-  // 这样不会丢失伤害归属和详情数据，也不会把多个图标横向挤到时间轴末端之外。
-  for (const values of physicalGroups.values()) {
-    const representative = [...values].sort(
-      (left, right) =>
-        (physicalIconPriority[right.buffId] ?? 0) - (physicalIconPriority[left.buffId] ?? 0),
-    )[0]!;
-    for (const buff of values) {
-      iconSlots.set(buff, 0);
-      if (buff !== representative) hiddenIcons.add(buff);
-    }
+    if (previous) hiddenIcons.add(previous);
+    representatives.set(key, buff);
   }
   return {
     lanes,
     entityLanes,
-    iconSlots,
     hiddenIcons,
     markerPositions,
     attachmentRow,
-    rowCount: offset,
+    rowCount: offset + ends.length,
   };
+}
+
+/** 将行号写入显示段，隐藏图标也要引用同一个显示段。 */
+export function positionEnemyStatuses<T extends BuffTimelineSegment>(
+  selected: readonly T[],
+  layout: { lanes: ReadonlyMap<T, number>; hiddenIcons: ReadonlySet<T> },
+  row: (lane: number) => number = lane => lane,
+) {
+  const segments = selected.map(buff => ({ ...buff, lane: row(layout.lanes.get(buff)!) }));
+  const hiddenIcons = new Set(segments.filter((_, i) => layout.hiddenIcons.has(selected[i]!)));
+  return { segments, hiddenIcons };
 }
 
 /** 总览只显示关键状态，沿用详情分区并压掉空行；普通 Buff 留在实例详情。 */
@@ -151,16 +130,8 @@ export function layoutEnemyOverviewStatuses<T extends BuffTimelineSegment>(
   const occupied = [
     ...new Set([...layout.lanes.values(), ...layout.markerPositions.map(position => position.row)]),
   ].sort((a, b) => a - b);
-  const segments = selected.map(buff => ({
-    ...buff,
-    lane: occupied.indexOf(layout.lanes.get(buff)!),
-  }));
-  const hiddenIcons = new Set(
-    segments.filter((_, index) => layout.hiddenIcons.has(selected[index]!)),
-  );
   return {
-    segments,
-    hiddenIcons,
+    ...positionEnemyStatuses(selected, layout, lane => occupied.indexOf(lane)),
     laneCount: occupied.length,
     attachmentRow: occupied.indexOf(layout.attachmentRow),
     markerPositions: layout.markerPositions.map(position => ({

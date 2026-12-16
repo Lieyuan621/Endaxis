@@ -67,10 +67,56 @@ describe('projectTimelineDamageAnalysis', () => {
     expect(result.totalDamage).toBe(80);
     expect(result.byOperator[0]!.value).toBe(80);
     expect(result.byContribution.map(entry => entry.value)).toEqual([100, expect.closeTo(-20)]);
-    expect(result.contributionParts.find(entry => entry.kind === 'external')!.value).toBeCloseTo(
-      -20,
-    );
+    expect(result.byContribution).toMatchObject([
+      { key: '0', self: 100, external: 0 },
+      { key: '1', self: 0, external: expect.closeTo(-20) },
+    ]);
     expect(result.byContribution.reduce((sum, entry) => sum + entry.value, 0)).toBeCloseTo(80);
+  });
+
+  it('贡献按总量排序，干员的伤害和对他人的增益始终随总量一起移动', () => {
+    const scenario = createTimelineSampleScenario();
+    const attacker = scenario.tracks[0]!,
+      provider = scenario.tracks[1]!;
+    const result = projectTimelineDamageAnalysis(
+      new CombatObjectOrigins([
+        {
+          sequence: 0,
+          frame: 0,
+          time: 0,
+          event: 'DamageApplied',
+          sourceId: attacker.id,
+          targetId: 'enemy',
+          data: { value: 200, damageType: 'physical', 'damageScale:normal:attacker': 2 },
+          appliedDamageModifiers: [
+            {
+              kind: 'damageScale',
+              zone: 'normal',
+              side: 'attacker',
+              sourceId: provider.id,
+              buffId: 'positive',
+              addition: 1,
+            },
+          ],
+        },
+        {
+          sequence: 1,
+          frame: 1,
+          time: 1 / 30,
+          event: 'DamageApplied',
+          sourceId: provider.id,
+          targetId: 'enemy',
+          data: { value: 40, damageType: 'heat' },
+        },
+      ]),
+      scenario,
+      String,
+      String,
+    );
+    expect(result.byContribution).toMatchObject([
+      { key: '1', self: 40, external: expect.closeTo(100, 10), value: expect.closeTo(140, 10) },
+      { key: '0', self: expect.closeTo(100, 10), external: 0, value: expect.closeTo(100, 10) },
+    ]);
   });
 
   it('keeps owner and analysis range paired with the published receipt across edits and publication', () => {

@@ -13,10 +13,7 @@ import { ownedActionResourceNavigationKey } from '../../../src/ui/field-editor/o
 import { ownedActionResourceLink } from '../../../src/ui/asset-workspace/ownedActionResourceNavigation';
 import { listDefinitionResources } from '../../../src/ui/definition-editor/definitionResources';
 import { fieldValueAt } from '../../../src/ui/definition-editor/definitionFieldRuntime';
-import {
-  replaceResourceNodeAction,
-  type ActionGraphResourceOwner,
-} from '../../../src/application/editor/actionGraphResourceEditing';
+import { type ActionGraphResourceOwner } from '../../../src/application/editor/actionGraphResourceEditing';
 const definition = Object.values(arclight.abilityEntityDefinitions!)[0]!;
 const session = new WorkspaceAssetSession(
   {
@@ -123,12 +120,8 @@ const id = computed(() =>
   path.value.length === 2 ? 'spawn' : Object.keys(editor.resource.graph.nodes)[0]!,
 );
 function applyAction(action: unknown) {
-  return (
-    !readonly.value &&
-    editor.resource.edit(owner =>
-      replaceResourceNodeAction(owner, { kind: 'main' }, id.value, action),
-    )
-  );
+  resourceView(views, JSON.stringify(path.value)).selection = { kind: 'action', id: id.value };
+  return editor.resource.applyAction(action);
 }
 function back() {
   if (!editor.canLeaveFields()) return;
@@ -170,7 +163,7 @@ const current = computed(() => {
       :graph-scope="editor.resource.interactionScope"
       :readonly="readonly"
       :apply-action="applyAction"
-      @pending="editor.resource.pending = $event"
+      @pending="editor.resource.nodePending = $event"
     />
     <output data-testid="spawn-resource-path">{{ JSON.stringify(path) }}</output>
     <output data-testid="spawn-resource-state">{{ JSON.stringify(current) }}</output>

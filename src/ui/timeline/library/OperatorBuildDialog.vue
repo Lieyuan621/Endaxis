@@ -1,13 +1,9 @@
 <script setup lang="ts">
+import { getRarityColor } from '../../appearance/loadout';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaTooltip, EaMinusIcon, EaPlusIcon } from '@/design-system';
-/**
- * Next 时间轴的干员养成编辑弹窗。
- *
- * 组件沿用旧版干员编辑器的布局与节点交互，但只读取 Next 的 Build 投影；所有修改都通过
- * `change` 事件交给父层持久化。这里不访问旧 Store，也不会为定义尚未提供的详情补造文本。
- */
-import { EaButton, EaDialogActions, EaFilterChip } from '../../../design-system/index';
+import BuildProgressionHeader from './BuildProgressionHeader.vue';
+import { EaButton, EaDialogActions } from '../../../design-system/index';
 import { computed } from 'vue';
 import type { Modifier } from '@popperjs/core/index.d.ts';
 import BuildDialogSurface from './BuildDialogSurface.vue';
@@ -26,24 +22,18 @@ import {
   getOperatorTalentName,
   getOperatorUiLabel,
 } from '../../gameText';
-import {
-  formatOperatorSkillLevel,
-  getOperatorSkillMax,
-  getOperatorTrustMax,
-  type OperatorLevel,
-} from '../../progression';
+import { formatOperatorSkillLevel } from '../../progression';
+import { operatorProgression, type BuildLevel } from '../../../core/game-data/buildProgression';
 import { GameRichTextRenderer } from '../../presentation';
 import OperatorSkillTooltip from './OperatorSkillTooltip.vue';
 
-import './armoryDialogTheme.css';
 import {
   DEFAULT_TRUST_ATTRIBUTE_BONUS,
   PLAYER_SKILL_INPUTS,
-  type OperatorDefinition,
   type SkillLevelSource,
 } from '../../../core/game-data/operatorDefinition';
-import { listOperatorSkillDefinitionBindings } from '../../../core/game-data/operatorSkillDefinitions';
-import type { OperatorInstanceChanges } from './loadoutBuildCommands';
+import { skillTypeLabelKey } from '../../skillTypeLabelKey';
+import type { OperatorInstanceChanges } from '../../../application/editor/trackCommands';
 import type { OperatorInstanceViewModel } from './loadoutBuildViewModel';
 import {
   projectMaxOperatorChanges,
@@ -54,14 +44,10 @@ import {
   getAttributeIconPath,
   getOperatorAvatarPath,
   getOperatorTalentIconPath,
-  getWeaponActionIconPath,
 } from '../../gameAssetPaths';
 import { elementColors } from '../../gameColors';
 import type { OperatorPanelAttributes } from '../../../core/compiler/resolveOperatorPanel';
-import {
-  resolveOperatorPresentationFormKey,
-  resolveOperatorSkillIcon,
-} from './operatorFormPresentation';
+import { operatorSkillPresentation } from './operatorFormPresentation';
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
 
@@ -103,78 +89,49 @@ const skillTooltipPopperOptions = {
     { name: 'preventOverflow', options: { padding: 12, altAxis: true, tether: false } },
   ],
 };
-const LEVELS = [1, 20, 40, 60, 80, 90] as const satisfies readonly OperatorLevel[];
 const SKILL_ORDER = PLAYER_SKILL_INPUTS;
 
 const props = defineProps<{
-  visible: boolean;
   embedded?: boolean;
-  operator: OperatorInstanceViewModel | null;
-  customDefinition?: OperatorDefinition;
+  operator: OperatorInstanceViewModel;
   buildAttributes?: OperatorPanelAttributes | null;
 }>();
 
 const emit = defineEmits<{
-  'update:visible': [visible: boolean];
+  close: [];
   change: [changes: OperatorInstanceChanges];
 }>();
 
 const { t, locale } = useI18n({ useScope: 'global' });
-const definition = computed(() => props.customDefinition ?? props.operator?.definition ?? null);
-const rarityColor = computed(() => {
-  const rarity = definition.value?.rarity ?? 0;
-  if (rarity === 6) return 'var(--ea-gold)';
-  if (rarity === 5) return '#ffc400';
-  if (rarity === 4) return '#d8b4fe';
-  return '#888';
-});
-const elementColor = computed(() => elementColors[definition.value?.element ?? ''] ?? '#888');
-const potentialColor = computed(() => {
-  const rarity = definition.value?.rarity ?? 0;
-  if (rarity === 6) return '#ff4500';
-  if (rarity === 5) return '#ffc400';
-  if (rarity === 4) return '#d8b4fe';
-  return '#888';
-});
-const skillMax = computed(() => {
-  const operator = props.operator;
-  return operator ? getOperatorSkillMax(operator.level as OperatorLevel, operator.promoted) : 1;
-});
-const canPromote = computed(() => {
-  const level = props.operator?.level;
-  return level !== undefined && [20, 40, 60, 80].includes(level);
-});
-const maxTrust = computed(() => {
-  const operator = props.operator;
-  return operator ? getOperatorTrustMax(operator.level as OperatorLevel, operator.promoted) : 0;
-});
+const definition = computed(() => props.operator.definition);
+const assetSlug = computed(() => definition.value.assetSlug ?? props.operator.operatorSlug);
+const trust = computed(() => definition.value.trustAttributeBonus ?? DEFAULT_TRUST_ATTRIBUTE_BONUS);
+const elementColor = computed(() => elementColors[definition.value.element] ?? '#888');
+const potentialColor = computed(() => getRarityColor(definition.value.rarity, 'potential'));
+const progression = computed(() =>
+  operatorProgression(props.operator.level, props.operator.promoted),
+);
+
 const potentialCount = computed(() =>
-  (definition.value?.potentials ?? []).reduce((sum, potential) => sum + potential.levels, 0),
+  (definition.value.potentials ?? []).reduce((sum, potential) => sum + potential.levels, 0),
 );
 const availableSkillSources = computed(() => {
   const sources = new Set(
-    definition.value === null
-      ? []
-      : definition.value.skills.flatMap(skill =>
-          skill.levelSource === undefined ? [] : [skill.levelSource],
-        ),
+    definition.value.skills.flatMap(skill =>
+      skill.levelSource === undefined ? [] : [skill.levelSource],
+    ),
   );
   return SKILL_ORDER.filter(source => sources.has(source));
 });
-const activeFormKey = computed(() => {
-  const attributes = props.buildAttributes;
-  if (attributes === null || attributes === undefined || definition.value === null) return null;
-  return resolveOperatorPresentationFormKey(definition.value, attributes);
-});
+const skillView = computed(() =>
+  operatorSkillPresentation(definition.value, props.buildAttributes),
+);
 const trustAttributeKeys = computed(() => {
-  const currentDefinition = definition.value;
-  if (!currentDefinition) return [];
-  const trust = currentDefinition.trustAttributeBonus ?? DEFAULT_TRUST_ATTRIBUTE_BONUS;
   return [
     ...new Set(
-      trust.attributes.map(attribute => {
-        if (attribute === 'main') return currentDefinition.mainAttribute;
-        if (attribute === 'secondary') return currentDefinition.secondaryAttribute;
+      trust.value.attributes.map(attribute => {
+        if (attribute === 'main') return definition.value.mainAttribute;
+        if (attribute === 'secondary') return definition.value.secondaryAttribute;
         return attribute;
       }),
     ),
@@ -186,50 +143,13 @@ const trustAttributeLabel = computed(() =>
     .join(String(locale.value).startsWith('zh') ? '、' : ' / '),
 );
 
-function update(changes: OperatorInstanceChanges): void {
-  if (props.operator !== null) emit('change', changes);
-}
-
-function handleLevelChange(level: OperatorLevel): void {
-  const operator = props.operator;
-  if (!operator) return;
-  update(projectOperatorProgressionChange(operator, level, operator.promoted));
-}
-
-function togglePromotion(): void {
-  const operator = props.operator;
-  if (!operator || !canPromote.value) return;
-  update(
-    projectOperatorProgressionChange(operator, operator.level as OperatorLevel, !operator.promoted),
-  );
-}
-
-function skillTypeName(source: SkillLevelSource): string {
-  if (source === 'basicAttack') return t('skillType.attack');
-  if (source === 'battleSkill') return t('skillType.skill');
-  if (source === 'comboSkill') return t('skillType.link');
-  return t('skillType.ultimate');
-}
-
-function skillIcon(source: SkillLevelSource): string {
-  const operator = props.operator;
-  if (!operator) return DEFAULT_GAME_ICON_PATH;
-  const binding =
-    definition.value &&
-    listOperatorSkillDefinitionBindings(definition.value).find(
-      ({ group }) => group.operationType === source,
-    );
-  return (
-    (binding && resolveOperatorSkillIcon(binding, activeFormKey.value, definition.value!)) ??
-    getWeaponActionIconPath(operator.definition.weaponType)
-  );
+function changeProgression(level: BuildLevel, promoted: boolean) {
+  emit('change', projectOperatorProgressionChange(props.operator, level, promoted));
 }
 
 function skillBorderColor(source: SkillLevelSource): string {
-  const currentDefinition = definition.value;
-  if (!currentDefinition) return '#888';
   // 总览按技能组首个基础技能取色，不随形态或当前养成等级变化。
-  const binding = listOperatorSkillDefinitionBindings(currentDefinition).find(
+  const binding = skillView.value.bindings.find(
     ({ skill, origin }) => origin === 'base' && skill.levelSource === source,
   );
   return binding ? elementColors[binding.skill.element ?? 'physical']! : '#888';
@@ -237,61 +157,47 @@ function skillBorderColor(source: SkillLevelSource): string {
 
 function setSkillLevel(source: SkillLevelSource, level: number): void {
   const operator = props.operator;
-  if (!operator) return;
-  update({ skillLevels: { ...operator.skillLevels, [source]: level } });
+  emit('change', { skillLevels: { ...operator.skillLevels, [source]: level } });
 }
 
 function togglePotential(level: number): void {
   const operator = props.operator;
-  if (operator) update({ potential: operator.potential === level ? level - 1 : level });
+  emit('change', { potential: operator.potential === level ? level - 1 : level });
 }
 
 function setTrustLevel(level: number): void {
   const operator = props.operator;
-  if (operator) update({ trustLevel: operator.trustLevel === level ? level - 1 : level });
+  emit('change', { trustLevel: operator.trustLevel === level ? level - 1 : level });
 }
 
 function trustDescription(level: number): string {
-  const currentDefinition = definition.value;
-  if (!currentDefinition) return '';
-  const trust = currentDefinition.trustAttributeBonus ?? DEFAULT_TRUST_ATTRIBUTE_BONUS;
-  const bonus = trust.values[level - 1] ?? 0;
+  const bonus = trust.value.values[level - 1] ?? 0;
   return trustAttributeLabel.value ? `+${bonus} ${trustAttributeLabel.value}` : `+${bonus}`;
 }
 
 function setTalentState(index: number, level: number): void {
   const operator = props.operator;
-  if (!operator) return;
   const key = String(index);
   const current = operator.talentStates[key] ?? 0;
-  update({
+  emit('change', {
     talentStates: { ...operator.talentStates, [key]: current === level ? level - 1 : level },
   });
 }
 
 function talentFlatIndex(groupIndex: number): number {
-  return (definition.value?.talents ?? [])
+  return (definition.value.talents ?? [])
     .slice(0, groupIndex)
     .reduce((sum, talent) => sum + talent.levels, 0);
 }
 
 function talentName(groupIndex: number): string {
-  const operator = props.operator;
-  if (!operator) return '';
-  return getOperatorTalentName(
-    operator.definition.assetSlug ?? operator.operatorSlug,
-    talentFlatIndex(groupIndex),
-    0,
-    locale.value,
-  );
+  return getOperatorTalentName(assetSlug.value, talentFlatIndex(groupIndex), 0, locale.value);
 }
 
 function talentDescription(groupIndex: number, level: number): string {
-  const operator = props.operator;
-  if (!operator) return '';
   return (
     getOperatorTalentDescription(
-      operator.definition.assetSlug ?? operator.operatorSlug,
+      assetSlug.value,
       talentFlatIndex(groupIndex),
       level - 1,
       locale.value,
@@ -300,31 +206,16 @@ function talentDescription(groupIndex: number, level: number): string {
 }
 
 function potentialName(level: number): string {
-  const operator = props.operator;
-  return operator
-    ? getOperatorPotentialName(
-        operator.definition.assetSlug ?? operator.operatorSlug,
-        level - 1,
-        locale.value,
-      )
-    : '';
+  return getOperatorPotentialName(assetSlug.value, level - 1, locale.value);
 }
 
 function potentialDescription(level: number): string {
-  const operator = props.operator;
-  return operator
-    ? (getOperatorPotentialDescription(
-        operator.definition.assetSlug ?? operator.operatorSlug,
-        level - 1,
-        locale.value,
-      ) ?? '')
-    : '';
+  return getOperatorPotentialDescription(assetSlug.value, level - 1, locale.value) ?? '';
 }
 
 function promotionLabel(): string {
   const operator = props.operator;
-  if (!operator) return '';
-  if (!canPromote.value) {
+  if (!progression.value.canAdvance) {
     return getOperatorUiLabel(
       operator.level >= 90 ? 'fullyPromoted' : 'promotionUnavailable',
       locale.value,
@@ -332,306 +223,249 @@ function promotionLabel(): string {
   }
   return getOperatorUiLabel(operator.promoted ? 'promoted' : 'promote', locale.value);
 }
-
-function maxOut(): void {
-  const operator = props.operator;
-  const currentDefinition = definition.value;
-  if (!operator || !currentDefinition) return;
-  update(projectMaxOperatorChanges(operator, currentDefinition));
-}
 </script>
 
 <template>
   <BuildDialogSurface
-    :visible="visible"
     :embedded="embedded"
     width="760px"
     panel-class="armory-dialog next-armory-dialog operator-build-dialog"
-    @update:visible="emit('update:visible', $event)"
+    @close="emit('close')"
   >
-    <template v-if="operator && definition">
-      <div class="layout">
-        <div class="header">
-          <div
-            class="portrait-frame"
-            :class="`rarity-${definition.rarity}-style`"
-            :style="definition.rarity === 6 ? {} : { borderColor: rarityColor }"
+    <div class="layout armory-build-layout">
+      <BuildProgressionHeader
+        :name="operator.definition.displayName ?? getOperatorGameName(assetSlug, locale)"
+        :rarity="definition.rarity"
+        :level="operator.level"
+        :advanced="operator.promoted"
+        :advance-label="promotionLabel()"
+        @change="changeProgression"
+      >
+        <template #portrait
+          ><OperatorAvatar :src="getOperatorAvatarPath(assetSlug)" class="portrait"
+        /></template>
+        <template #tags
+          ><span class="tag" :style="{ color: elementColor, borderColor: elementColor }">{{
+            getGameElementName(definition.element, locale)
+          }}</span>
+          <span class="tag">{{ getGameClassName(definition.role, locale) }}</span>
+          <span class="tag">{{
+            getGameWeaponTypeName(definition.weaponType, locale)
+          }}</span></template
+        >
+        <template v-if="potentialCount > 0" #potential>
+          <EaTooltip
+            v-for="level in potentialCount"
+            :key="level"
+            effect="dark"
+            placement="top"
+            :show-after="120"
+            popper-class="operator-edit-tooltip-popper"
           >
-            <OperatorAvatar
-              :src="getOperatorAvatarPath(operator.definition.assetSlug ?? operator.operatorSlug)"
-              class="portrait"
-            />
-          </div>
-          <div class="header-info">
-            <div class="name-row">
-              <span class="name">{{
-                operator.definition.displayName ??
-                getOperatorGameName(operator.definition.assetSlug ?? operator.operatorSlug, locale)
-              }}</span>
-              <span
-                class="stars"
-                :class="`header-rarity-${definition.rarity}`"
-                :style="{ color: rarityColor }"
-                >{{ '★'.repeat(definition.rarity) }}</span
-              >
-            </div>
-            <div class="tags">
-              <span class="tag" :style="{ color: elementColor, borderColor: elementColor }">{{
-                getGameElementName(definition.element, locale)
-              }}</span>
-              <span class="tag">{{ getGameClassName(definition.role, locale) }}</span>
-              <span class="tag">{{ getGameWeaponTypeName(definition.weaponType, locale) }}</span>
-            </div>
-            <div v-if="potentialCount > 0" class="row potential-row">
-              <span class="section-label">{{ t('armory.common.potential') }}</span>
-              <div class="diamonds">
-                <EaTooltip
-                  v-for="level in potentialCount"
-                  :key="level"
-                  effect="dark"
-                  placement="top"
-                  :show-after="120"
-                  popper-class="operator-edit-tooltip-popper"
-                >
-                  <template #content>
-                    <div class="operator-edit-tooltip">
-                      <div class="operator-edit-tooltip-title">{{ potentialName(level) }}</div>
-                      <GameRichTextRenderer
-                        v-if="potentialDescription(level)"
-                        class="operator-edit-tooltip-desc"
-                        :text="potentialDescription(level)"
-                        :locale="locale"
-                      />
-                    </div>
-                  </template>
-                  <EaButton
-                    type="button"
-                    class="diamond"
-                    :style="operator.potential >= level ? { background: potentialColor } : {}"
-                    :disabled="scenarioReadOnly"
-                    @click="togglePotential(level)"
-                    :pressed="operator.potential >= level"
-                  />
-                </EaTooltip>
+            <template #content>
+              <div class="operator-edit-tooltip">
+                <div class="operator-edit-tooltip-title">{{ potentialName(level) }}</div>
+                <GameRichTextRenderer
+                  v-if="potentialDescription(level)"
+                  class="operator-edit-tooltip-desc"
+                  :text="potentialDescription(level)"
+                  :locale="locale"
+                />
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="build-progression-bar">
-          <div class="level-display">
-            <span class="level-num">{{ operator.level }}</span>
-            <span class="level-text">{{ t('armory.common.level') }}</span>
-          </div>
-          <div class="level-selector">
-            <EaFilterChip
-              size="sm"
-              v-for="level in LEVELS"
-              :key="level"
-              class="level-btn"
-              :accent="rarityColor"
-              :selected="operator.level === level"
+            </template>
+            <EaButton
+              type="button"
+              class="diamond"
+              :style="operator.potential >= level ? { background: potentialColor } : {}"
               :disabled="scenarioReadOnly"
-              @click="handleLevelChange(level)"
+              @click="togglePotential(level)"
+              :pressed="operator.potential >= level"
+          /></EaTooltip>
+        </template>
+      </BuildProgressionHeader>
+
+      <div class="section operator-skills-section">
+        <div class="section-title">{{ t('armory.common.skills') }}</div>
+        <div class="skills-row">
+          <div v-for="source in availableSkillSources" :key="source" class="operator-skill-card">
+            <EaTooltip
+              placement="top"
+              effect="dark"
+              :show-after="120"
+              :enterable="true"
+              :popper-options="skillTooltipPopperOptions"
+              popper-class="operator-edit-tooltip-popper"
             >
-              Lv{{ level }}
-            </EaFilterChip>
-          </div>
-          <EaButton
-            size="sm"
-            type="button"
-            class="build-progression-bar__action"
-            :disabled="scenarioReadOnly || !canPromote"
-            :style="operator.promoted ? { borderColor: rarityColor, color: rarityColor } : {}"
-            @click="togglePromotion"
-          >
-            {{ promotionLabel() }}
-          </EaButton>
-        </div>
-
-        <div class="section operator-skills-section">
-          <div class="section-title">{{ t('armory.common.skills') }}</div>
-          <div class="skills-row">
-            <div v-for="source in availableSkillSources" :key="source" class="skill-card">
-              <EaTooltip
-                placement="top"
-                effect="dark"
-                :show-after="120"
-                :enterable="true"
-                :popper-options="skillTooltipPopperOptions"
-                popper-class="operator-edit-tooltip-popper"
-              >
-                <template #content>
-                  <OperatorSkillTooltip
-                    :operator="definition"
-                    :operator-slug="operator.definition.assetSlug ?? operator.operatorSlug"
-                    :skill-key="source"
-                    :skill-level="operator.skillLevels[source] ?? 1"
-                    :skill-type-name="skillTypeName(source)"
-                    :active-form-key="activeFormKey"
-                    :talent-states="operator.talentStates"
-                  />
-                </template>
-                <div class="skill-icon-frame" :style="{ borderColor: skillBorderColor(source) }">
-                  <img :src="skillIcon(source)" alt="" class="skill-icon" />
-                </div>
-              </EaTooltip>
-              <div class="skill-name">{{ skillTypeName(source) }}</div>
-              <div class="skill-controls">
-                <EaButton
-                  size="sm"
-                  type="button"
-                  :disabled="scenarioReadOnly || (operator.skillLevels[source] ?? 1) <= 1"
-                  icon-only
-                  :title="t('common.decrease')"
-                  :aria-label="t('common.decrease')"
-                  @click="setSkillLevel(source, (operator.skillLevels[source] ?? 1) - 1)"
-                >
-                  <EaMinusIcon />
-                </EaButton>
-                <span class="skill-rank">{{
-                  formatOperatorSkillLevel(operator.skillLevels[source] ?? 1)
-                }}</span>
-                <EaButton
-                  size="sm"
-                  type="button"
-                  :disabled="scenarioReadOnly || (operator.skillLevels[source] ?? 1) >= skillMax"
-                  icon-only
-                  :title="t('common.increase')"
-                  :aria-label="t('common.increase')"
-                  @click="setSkillLevel(source, (operator.skillLevels[source] ?? 1) + 1)"
-                >
-                  <EaPlusIcon />
-                </EaButton>
+              <template #content>
+                <OperatorSkillTooltip
+                  :operator="definition"
+                  :operator-slug="assetSlug"
+                  :skill-key="source"
+                  :skill-level="operator.skillLevels[source] ?? 1"
+                  :skill-type-name="t(skillTypeLabelKey(source))"
+                  :active-form-key="skillView.formKey"
+                  :talent-states="operator.talentStates"
+                />
+              </template>
+              <div class="skill-icon-frame" :style="{ borderColor: skillBorderColor(source) }">
+                <img
+                  :src="skillView.icon(source) ?? DEFAULT_GAME_ICON_PATH"
+                  alt=""
+                  class="skill-icon"
+                />
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="section operator-talents-section">
-          <div class="section-title">{{ t('armory.common.talents') }}</div>
-          <div class="talent-row">
-            <div class="talent-info">
-              <span class="talent-name">{{ t('armory.common.trust') }}</span>
-              <span v-if="trustAttributeLabel" class="talent-sub">{{ trustAttributeLabel }}</span>
-            </div>
-            <div class="talent-nodes">
-              <template v-for="level in 4" :key="level">
-                <div
-                  v-if="level > 1"
-                  class="talent-chain"
-                  :class="{ active: operator.trustLevel >= level }"
-                />
-                <EaTooltip
-                  effect="dark"
-                  placement="top"
-                  :show-after="120"
-                  popper-class="operator-edit-tooltip-popper"
-                >
-                  <template #content>
-                    <div class="operator-edit-tooltip">
-                      <div class="operator-edit-tooltip-desc">{{ trustDescription(level) }}</div>
-                    </div>
-                  </template>
-                  <span class="talent-node-tooltip-anchor">
-                    <EaButton
-                      type="button"
-                      class="talent-node"
-                      :class="{
-                        disabled: level > maxTrust,
-                        'is-multi-attr': trustAttributeKeys.length > 1,
-                      }"
-                      :style="operator.trustLevel >= level ? { borderColor: elementColor } : {}"
-                      :disabled="scenarioReadOnly || level > maxTrust"
-                      @click="setTrustLevel(level)"
-                      :pressed="operator.trustLevel >= level"
-                    >
-                      <img
-                        v-for="attribute in trustAttributeKeys"
-                        :key="attribute"
-                        :src="getAttributeIconPath(attribute)"
-                        alt=""
-                        class="talent-icon"
-                      />
-                    </EaButton>
-                  </span>
-                </EaTooltip>
-              </template>
-            </div>
-          </div>
-
-          <div
-            v-for="(talent, groupIndex) in definition.talents"
-            :key="groupIndex"
-            class="talent-row"
-          >
-            <div class="talent-info">
-              <span class="talent-name">{{ talentName(groupIndex) }}</span>
-            </div>
-            <div class="talent-nodes">
-              <template v-for="level in talent.levels" :key="level">
-                <div
-                  v-if="level > 1"
-                  class="talent-chain"
-                  :class="{ active: (operator.talentStates[String(groupIndex)] ?? 0) >= level }"
-                />
-                <EaTooltip
-                  effect="dark"
-                  placement="top"
-                  :show-after="120"
-                  :disabled="!talentDescription(groupIndex, level)"
-                  popper-class="operator-edit-tooltip-popper"
-                >
-                  <template #content>
-                    <div class="operator-edit-tooltip">
-                      <GameRichTextRenderer
-                        class="operator-edit-tooltip-desc"
-                        :text="talentDescription(groupIndex, level)"
-                        :locale="locale"
-                      />
-                    </div>
-                  </template>
-                  <span class="talent-node-tooltip-anchor">
-                    <EaButton
-                      type="button"
-                      class="talent-node"
-                      :style="
-                        (operator.talentStates[String(groupIndex)] ?? 0) >= level
-                          ? { borderColor: elementColor }
-                          : {}
-                      "
-                      :disabled="scenarioReadOnly"
-                      @click="setTalentState(groupIndex, level)"
-                      :pressed="(operator.talentStates[String(groupIndex)] ?? 0) >= level"
-                    >
-                      <img
-                        :src="
-                          getOperatorTalentIconPath(
-                            operator.definition.assetSlug ?? operator.operatorSlug,
-                            groupIndex + 1,
-                          )
-                        "
-                        alt=""
-                        class="talent-icon"
-                      />
-                    </EaButton>
-                  </span>
-                </EaTooltip>
-              </template>
+            </EaTooltip>
+            <div class="skill-name">{{ t(skillTypeLabelKey(source)) }}</div>
+            <div class="skill-controls">
+              <EaButton
+                size="sm"
+                type="button"
+                :disabled="scenarioReadOnly || (operator.skillLevels[source] ?? 1) <= 1"
+                icon-only
+                :title="t('common.decrease')"
+                :aria-label="t('common.decrease')"
+                @click="setSkillLevel(source, (operator.skillLevels[source] ?? 1) - 1)"
+              >
+                <EaMinusIcon />
+              </EaButton>
+              <span class="skill-rank">{{
+                formatOperatorSkillLevel(operator.skillLevels[source] ?? 1)
+              }}</span>
+              <EaButton
+                size="sm"
+                type="button"
+                :disabled="
+                  scenarioReadOnly || (operator.skillLevels[source] ?? 1) >= progression.maxSkill
+                "
+                icon-only
+                :title="t('common.increase')"
+                :aria-label="t('common.increase')"
+                @click="setSkillLevel(source, (operator.skillLevels[source] ?? 1) + 1)"
+              >
+                <EaPlusIcon />
+              </EaButton>
             </div>
           </div>
         </div>
       </div>
-    </template>
 
+      <div class="section operator-talents-section">
+        <div class="section-title">{{ t('armory.common.talents') }}</div>
+        <div class="talent-row">
+          <div class="talent-info">
+            <span class="talent-name">{{ t('armory.common.trust') }}</span>
+            <span v-if="trustAttributeLabel" class="talent-sub">{{ trustAttributeLabel }}</span>
+          </div>
+          <div class="talent-nodes">
+            <template v-for="level in 4" :key="level">
+              <div
+                v-if="level > 1"
+                class="talent-chain"
+                :class="{ active: operator.trustLevel >= level }"
+              />
+              <EaTooltip
+                effect="dark"
+                placement="top"
+                :show-after="120"
+                popper-class="operator-edit-tooltip-popper"
+              >
+                <template #content>
+                  <div class="operator-edit-tooltip">
+                    <div class="operator-edit-tooltip-desc">{{ trustDescription(level) }}</div>
+                  </div>
+                </template>
+                <span class="talent-node-tooltip-anchor">
+                  <EaButton
+                    type="button"
+                    class="talent-node"
+                    :class="{
+                      disabled: level > progression.maxTrust,
+                      'is-multi-attr': trustAttributeKeys.length > 1,
+                    }"
+                    :style="operator.trustLevel >= level ? { borderColor: elementColor } : {}"
+                    :disabled="scenarioReadOnly || level > progression.maxTrust"
+                    @click="setTrustLevel(level)"
+                    :pressed="operator.trustLevel >= level"
+                  >
+                    <img
+                      v-for="attribute in trustAttributeKeys"
+                      :key="attribute"
+                      :src="getAttributeIconPath(attribute)"
+                      alt=""
+                      class="talent-icon"
+                    />
+                  </EaButton>
+                </span>
+              </EaTooltip>
+            </template>
+          </div>
+        </div>
+
+        <div
+          v-for="(talent, groupIndex) in definition.talents"
+          :key="groupIndex"
+          class="talent-row"
+        >
+          <div class="talent-info">
+            <span class="talent-name">{{ talentName(groupIndex) }}</span>
+          </div>
+          <div class="talent-nodes">
+            <template v-for="level in talent.levels" :key="level">
+              <div
+                v-if="level > 1"
+                class="talent-chain"
+                :class="{ active: (operator.talentStates[String(groupIndex)] ?? 0) >= level }"
+              />
+              <EaTooltip
+                effect="dark"
+                placement="top"
+                :show-after="120"
+                :disabled="!talentDescription(groupIndex, level)"
+                popper-class="operator-edit-tooltip-popper"
+              >
+                <template #content>
+                  <div class="operator-edit-tooltip">
+                    <GameRichTextRenderer
+                      class="operator-edit-tooltip-desc"
+                      :text="talentDescription(groupIndex, level)"
+                      :locale="locale"
+                    />
+                  </div>
+                </template>
+                <span class="talent-node-tooltip-anchor">
+                  <EaButton
+                    type="button"
+                    class="talent-node"
+                    :style="
+                      (operator.talentStates[String(groupIndex)] ?? 0) >= level
+                        ? { borderColor: elementColor }
+                        : {}
+                    "
+                    :disabled="scenarioReadOnly"
+                    @click="setTalentState(groupIndex, level)"
+                    :pressed="(operator.talentStates[String(groupIndex)] ?? 0) >= level"
+                  >
+                    <img
+                      :src="getOperatorTalentIconPath(assetSlug, groupIndex + 1)"
+                      alt=""
+                      class="talent-icon"
+                    />
+                  </EaButton>
+                </span>
+              </EaTooltip>
+            </template>
+          </div>
+        </div>
+      </div>
+    </div>
     <template #footer>
       <EaDialogActions>
         <EaButton
           variant="primary"
           size="sm"
           type="button"
-          :disabled="scenarioReadOnly || operator === null"
-          @click="maxOut"
+          :disabled="scenarioReadOnly"
+          @click="emit('change', projectMaxOperatorChanges(operator))"
         >
           {{ t('common.max') }}
         </EaButton>
@@ -642,159 +476,30 @@ function maxOut(): void {
 
 <style scoped>
 .layout {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+  --portrait-size: 160px;
 }
-.header {
-  display: flex;
-  gap: 20px;
-  align-items: flex-start;
-}
-.portrait-frame {
-  --armory-pad: var(--ea-keycap-bg, #1a1a1e);
-  width: 160px;
-  min-width: 160px;
-  height: 160px;
-  border: 2px solid var(--ea-border-strong, #555);
+.layout :deep(.portrait-frame) {
   border-radius: 8px;
-  overflow: hidden;
-  background: var(--armory-pad);
 }
-.portrait {
-  width: 100%;
-  height: 100%;
-}
-.rarity-6-style.portrait-frame {
-  border: 2px solid transparent;
-  background:
-    linear-gradient(var(--armory-pad), var(--armory-pad)) padding-box,
-    linear-gradient(135deg, var(--ea-gold), #ff8c00, #ff4500) border-box;
-  box-shadow: 0 4px 12px rgba(255, 140, 0, 0.2);
-}
-.header-info {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.name-row,
-.row,
-.level-display,
 .skill-controls,
 .talent-nodes {
   display: flex;
   align-items: center;
 }
-.name-row {
-  align-items: baseline;
-  gap: 10px;
-}
-.name {
-  color: var(--ea-fg, #f0f0f0);
-  font-size: 22px;
-  font-weight: 700;
-}
-.stars {
-  font-size: 14px;
-  letter-spacing: 1px;
-}
-.header-rarity-6.stars {
-  background: linear-gradient(45deg, var(--ea-gold), #ff8c00, #ff4500);
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent !important;
-}
-.diamonds,
-.level-selector,
-.skills-row,
-.footer {
-  display: flex;
-  gap: 8px;
-}
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border: 1px solid var(--ea-border-strong, #555);
-  background: var(--ea-fill-soft, rgba(255, 255, 255, 0.04));
-  color: var(--ea-fg-secondary, #bbb);
-  font-size: 11px;
-}
-.level-display {
-  align-items: baseline;
-  gap: 6px;
-  margin-top: 4px;
-}
-.level-num {
-  color: var(--ea-fg, #f0f0f0);
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1;
-}
-.level-text {
-  color: var(--ea-dialog-hint, #888);
-  font-size: 11px;
-  letter-spacing: 2px;
-  text-transform: uppercase;
-}
-.section-label {
-  color: var(--ea-dialog-hint, #888);
-  font-size: 11px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-}
-.section-title,
 .talent-sub {
   color: var(--ea-dialog-hint, #888);
   font-size: 11px;
 }
-.row {
-  gap: 10px;
-}
-.diamond {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 1.5px solid var(--ea-border-strong, #555);
-  background: transparent;
-  cursor: pointer;
-  transform: rotate(45deg);
-}
-.diamond[aria-pressed='true'] {
-  border-color: transparent;
-  box-shadow: none;
-}
-.level-btn {
-  flex: 1;
-  justify-content: center;
-}
-.level-selector {
-  gap: 6px;
-}
 .section {
-  padding: 16px;
-  border: 1px solid var(--ea-border-soft, rgba(255, 255, 255, 0.06));
   border-radius: 6px;
-  background: var(--ea-fill-soft, rgba(255, 255, 255, 0.02));
-}
-.section-title {
-  margin-bottom: 14px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  text-transform: uppercase;
 }
 .skills-row {
+  display: flex;
   justify-content: center;
   flex-wrap: wrap;
   gap: 16px;
 }
-.skill-card {
+.operator-skill-card {
   display: flex;
   min-width: 120px;
   flex-direction: column;
@@ -910,15 +615,16 @@ function maxOut(): void {
   display: inline-flex;
   flex-shrink: 0;
 }
-.footer {
-  width: 100%;
-  justify-content: flex-end;
-}
 :global(.operator-edit-tooltip-popper) {
   max-width: min(440px, calc(100vw - 48px));
 }
 :global(.operator-edit-tooltip-popper.el-popper.is-dark) {
   padding: 0 !important;
+}
+:global(html[data-theme='light'] .operator-edit-tooltip) {
+  --ea-operator-tip-fg: var(--ea-fg);
+  --ea-operator-tip-title: var(--ea-dialog-title);
+  --ea-operator-tip-body: var(--ea-dialog-body);
 }
 :global(.operator-edit-tooltip) {
   box-sizing: border-box;
@@ -928,16 +634,16 @@ function maxOut(): void {
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px 10px;
-  color: #f1f1f1;
+  color: var(--ea-operator-tip-fg, #f1f1f1);
 }
 :global(.operator-edit-tooltip-title) {
-  color: #fff;
+  color: var(--ea-operator-tip-title, #fff);
   font-size: 13px;
   font-weight: 800;
   line-height: 1.25;
 }
 :global(.operator-edit-tooltip-desc) {
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--ea-operator-tip-body, rgba(255, 255, 255, 0.82));
   font-size: 12px;
   font-weight: 500;
   line-height: 1.45;
@@ -945,46 +651,19 @@ function maxOut(): void {
 }
 
 @media (max-width: 768px) {
-  .layout,
-  .header {
-    gap: 12px;
+  .layout {
+    --portrait-size: 92px;
   }
-
-  .portrait-frame {
-    width: 92px;
-    min-width: 92px;
-    height: 92px;
-  }
-
-  .name {
-    font-size: 18px;
-  }
-
-  .level-num {
-    font-size: 22px;
-  }
-
-  .level-selector,
   .talent-nodes {
     overflow-x: auto;
   }
-
-  .level-btn {
-    min-width: 42px;
-    flex: 0 0 auto;
-  }
-
-  .section {
-    padding: 12px;
-  }
-
   .skills-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px 8px;
   }
 
-  .skill-card {
+  .operator-skill-card {
     min-width: 0;
   }
 
@@ -1000,10 +679,6 @@ function maxOut(): void {
   }
 }
 @media (hover: hover) and (pointer: fine) {
-  .diamond[aria-pressed='true']:hover:not(:disabled) {
-    border-color: transparent;
-    box-shadow: none;
-  }
   .talent-node[aria-pressed='true']:hover:not(:disabled) {
     background: var(--ea-panel-elevated, #2a2a2e);
     box-shadow: none;

@@ -23,6 +23,7 @@ import {
   damageAbilityEvent,
   healAbilityEvent,
   inflictionAbilityEvent,
+  killAbilityEvent,
   physicalAbilityEvent,
   skillAbilityEvent,
   spellBurstAbilityEvent,
@@ -30,7 +31,7 @@ import {
 } from './combatAbilityEvent';
 import { compareCombatNumbers } from '../../math/combatNumbers';
 import { NATIVE_ELEMENT_VALUES, spellBurstElement } from '../infliction/elementalInfliction';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 interface EventContextDependencies {
   readonly resolveCurrentSkillType?: (
     target: string,
@@ -41,7 +42,7 @@ interface EventContextDependencies {
     target: string,
     context?: CombatOperationContext,
   ) => SkillDefinition['normalSkillSubType'];
-  readonly queryTargets?: NonNullable<CombatOperationExecutor['queryTargets']>;
+  readonly queryTargets?: QueryCombatTargets;
   readonly entityTags?: ConditionHandler<'buffs'>;
 }
 
@@ -67,7 +68,6 @@ export class EventContextConditionExecutor {
       if (
         context === undefined ||
         event === undefined ||
-        !('event' in event) ||
         (event.event !== 'collectAddedBuffBlackboard' &&
           event.event !== 'collectOutputBuffBlackboard')
       )
@@ -93,7 +93,7 @@ export class EventContextConditionExecutor {
       return true;
     }
     if (step.kind === 'changeOriginSkillToEventContextSkill') {
-      const event = context?.event && skillAbilityEvent(context.event);
+      const event = skillAbilityEvent(context?.event);
       const info = event?.payload.skillCastInfo;
       if (!info) return false;
       context?.overrideEnvironmentSkillCastInfo?.(info);
@@ -101,7 +101,7 @@ export class EventContextConditionExecutor {
     }
     if (step.kind === 'terminateAddingBuff') {
       if (!context) throw new Error('terminateAddingBuff requires an action context');
-      const event = context.event === undefined ? undefined : buffAbilityEvent(context.event);
+      const event = buffAbilityEvent(context?.event);
       if (
         event?.event === 'beforeAddedBuffBeforeImmune' ||
         event?.event === 'beforeOutputBuffBeforeImmune'
@@ -144,14 +144,14 @@ export class EventContextConditionExecutor {
       return matched;
     }
     if (condition.kind === 'skillInterruptReasonIn') {
-      const event = context?.event === undefined ? undefined : skillAbilityEvent(context.event);
+      const event = skillAbilityEvent(context?.event);
       return (
         event?.event === 'skillInterrupted' && condition.reasons.includes(event.payload.reason)
       );
     }
     if (condition.kind === 'eventSkillTagsMatch') {
       const event = context?.event;
-      if (event === undefined || !('event' in event)) return false;
+      if (event === undefined) return false;
       const skill = skillAbilityEvent(event);
       const source = abilityEventSkillCastInfo(event);
       if (skill === undefined && source == null) return false;
@@ -159,8 +159,7 @@ export class EventContextConditionExecutor {
       return queryGameplayTags(tags ?? [], condition.tags, condition.tagQueryType, true);
     }
     if (condition.kind === 'skillDamageTypeIn') {
-      const eventSkill =
-        context?.event === undefined ? undefined : skillAbilityEvent(context.event);
+      const eventSkill = skillAbilityEvent(context?.event);
       const element =
         eventSkill === undefined ? context?.executingSkillElement : eventSkill.payload.element;
       if (
@@ -223,7 +222,7 @@ export class EventContextConditionExecutor {
       if (context?.buffFinishContext !== undefined)
         return condition.reasons.includes(context.buffFinishContext.reason);
       const event = context?.event;
-      if (!event || !('event' in event)) return false;
+      if (!event) return false;
       if (
         event.event !== 'finishedBuff' &&
         event.event !== 'buffEndsEarly' &&
@@ -236,7 +235,6 @@ export class EventContextConditionExecutor {
       const event = context?.event;
       return (
         event !== undefined &&
-        'event' in event &&
         (event.event === 'abilityEntityFinished' || event.event === 'abilityEntitySelfFinished') &&
         condition.reasons.includes(event.payload.finishReason)
       );
@@ -262,27 +260,21 @@ export class EventContextConditionExecutor {
     if (condition.kind === 'originSkillTypeIn') {
       const event = context?.event;
       // 按当前事件类型取来源；不回退到条件宿主。
+      if (!event) return false;
       const carriesOrigin =
-        event !== undefined &&
-        (('payload' in event &&
-          (event.event === 'abilityEntitySpawned' ||
-            event.event === 'abilityEntityFinished' ||
-            event.event === 'abilityEntitySelfFinished' ||
-            buffAbilityEvent(event) !== undefined)) ||
-          physicalAbilityEvent(event) !== undefined ||
-          inflictionAbilityEvent(event) !== undefined ||
-          spellBurstAbilityEvent(event) !== undefined ||
-          (damageAbilityEvent(event) !== undefined &&
-            'event' in event &&
-            (event.event === 'beforeDamageAction' ||
-              event.event === 'beforeOutputDamage' ||
-              event.event === 'outputDamage' ||
-              event.event === 'outputCriticalDamage')));
+        event.event === 'abilityEntitySpawned' ||
+        event.event === 'abilityEntityFinished' ||
+        event.event === 'abilityEntitySelfFinished' ||
+        event.event === 'beforeDamageAction' ||
+        event.event === 'beforeOutputDamage' ||
+        event.event === 'outputDamage' ||
+        event.event === 'outputCriticalDamage' ||
+        buffAbilityEvent(event) !== undefined ||
+        physicalAbilityEvent(event) !== undefined ||
+        inflictionAbilityEvent(event) !== undefined ||
+        spellBurstAbilityEvent(event) !== undefined;
       if (!carriesOrigin) return false;
-      const skillCastInfo =
-        context?.event !== undefined && 'payload' in context.event
-          ? abilityEventSkillCastInfo(context.event)
-          : context?.eventSkillCastInfo;
+      const skillCastInfo = abilityEventSkillCastInfo(event);
       if (skillCastInfo === undefined) {
         throw new Error('originSkillTypeIn requires an event source skill cast identity');
       }
@@ -301,7 +293,7 @@ export class EventContextConditionExecutor {
         condition.kind === 'eventBuffEnhanceLayerCompare' &&
         context?.buffFinishContext !== undefined
           ? context.buffFinishContext.layerCount
-          : event === undefined || !('payload' in event)
+          : event === undefined
             ? undefined
             : condition.kind === 'eventBuffEnhanceLayerCompare'
               ? event.event === 'buffEnhanceChanged' ||
@@ -333,14 +325,12 @@ export class EventContextConditionExecutor {
     }
     if (condition.kind === 'eventProjectilePerfectDodgeCooldownEquals') {
       return (
-        'event' in context.event &&
         context.event.event === 'beforeHitByProjectile' &&
         context.event.payload.isInPerfectDodgeCooldown === condition.value
       );
     }
     if (condition.kind === 'eventProjectileIgnoreImmuneLevelCompare') {
       return (
-        'event' in context.event &&
         context.event.event === 'beforeHitByProjectile' &&
         compareCombatNumbers(
           context.event.payload.ignoreImmuneLevel,
@@ -425,14 +415,11 @@ export class EventContextConditionExecutor {
       return (
         expected !== undefined &&
         (!isBuff || expected !== 0) &&
-        ('payload' in context.event
-          ? abilityEventSkillCastInfo(context.event)
-          : context.eventSkillCastInfo
-        )?.skillCastId === expected
+        abilityEventSkillCastInfo(context.event)?.skillCastId === expected
       );
     }
     if (condition.kind === 'eventBuffIdMatch') {
-      const event = eventBuffData(context.event);
+      const event = buffAbilityEvent(context.event)?.payload;
       const matched = event !== undefined && condition.buffIds.includes(event.buffId);
       if (matched && condition.buffIdOutputKey !== undefined) {
         context.blackboard.assign({ [condition.buffIdOutputKey]: event.buffId });
@@ -441,13 +428,12 @@ export class EventContextConditionExecutor {
     }
     if (condition.kind === 'eventBuffEndedEarly') {
       return (
-        'payload' in context.event &&
         (context.event.event === 'finishedBuff' || context.event.event === 'buffEndsEarly') &&
         (context.event.payload.reason === 'ignite' || context.event.payload.reason === 'early')
       );
     }
     if (condition.kind === 'eventBuffTagsMatch') {
-      const event = eventBuffData(context.event);
+      const event = buffAbilityEvent(context.event)?.payload;
       if (event === undefined) return false;
       const matched = queryGameplayTags(event.buffTags ?? [], condition.buffTags, condition.match);
       if (matched && condition.buffIdOutputKey !== undefined) {
@@ -520,27 +506,18 @@ function matchDamageCondition(
   return queryGameplayTags(damage.tags, condition.tags, condition.match, true);
 }
 
-/** 只读取现有事件中的 Buff 数据，不重建或规范化通知对象。 */
-function eventBuffData(event: NonNullable<CombatOperationContext['event']>) {
-  if ('payload' in event) return buffAbilityEvent(event)?.payload;
-  return undefined;
-}
-
 function eventDamageProperties(event: NonNullable<CombatOperationContext['event']>): {
   readonly tags: readonly DamageTag[];
   readonly gameplayTags?: readonly GameplayTag[];
   readonly damageType?: DamageType;
 } | null {
-  if ('event' in event && event.event === 'afterKillEntity') return event.payload;
-  const damage = damageAbilityEvent(event);
-  if (damage !== undefined) return damage.payload;
-  return null;
+  return killAbilityEvent(event)?.payload ?? damageAbilityEvent(event)?.payload ?? null;
 }
 
 /** 原生只读取当前伤害包；不能退回 Buff 创建来源或正在响应的其他技能。 */
 function currentDamageSkillCastId(context?: CombatOperationContext): number | undefined {
   if (context?.modifierContext?.kind === 'damage')
     return context.modifierContext.input.skillCastId ?? 0;
-  const event = context?.event === undefined ? undefined : damageAbilityEvent(context.event);
+  const event = damageAbilityEvent(context?.event);
   return event === undefined ? undefined : (abilityEventSkillCastInfo(event)?.skillCastId ?? 0);
 }

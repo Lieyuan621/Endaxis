@@ -2,7 +2,6 @@
 import { computed, provide, reactive, ref, shallowRef } from 'vue';
 import type { ActionGraphStep } from '../../../packages/game-data-contract/src/actionGraph';
 import { DefinitionDraftSession } from '../../../src/application/editor/definitionDraftSession';
-import { replaceResourceNodeAction } from '../../../src/application/editor/actionGraphResourceEditing';
 import ActionNodeInspector from '../../../src/ui/action-graph/ActionNodeInspector.vue';
 import { useResourceGraphEditor } from '../../../src/ui/action-graph/useResourceGraphEditor';
 import { createResourceEditorView } from '../../../src/ui/editor/resourceEditorView';
@@ -67,7 +66,7 @@ view.selection = { kind: 'action', id: 'source' };
 const editor = useResourceGraphEditor({
   view: () => view,
   owner: () => current.value,
-  readonly: () => readonly.value,
+  editable: () => !readonly.value,
   presentation: () => undefined,
   identity: () => props.kind,
   label: () => props.kind,
@@ -82,9 +81,6 @@ provide(blackboardNavigationKey, target => {
   located.value = target.id;
   void editor.locateVariable(target.id, target.owner === 'data');
 });
-function applyAction(value: unknown) {
-  return editor.edit(owner => replaceResourceNodeAction(owner, { kind: 'main' }, 'source', value));
-}
 function travel(direction: 'undo' | 'redo') {
   if (!editor.canLeaveFields()) return;
   history[direction]();
@@ -116,8 +112,8 @@ function disconnectFirst() {
       :graph-scope="editor.interactionScope.value"
       :readonly="readonly"
       :blackboard-context="editor.blackboardContext.value"
-      :apply-action="applyAction"
-      @pending="editor.pending.value = $event"
+      :apply-action="editor.applyAction"
+      @pending="editor.nodePending.value = $event"
       @change-data="
         (path, source, constant, snapshot, id) =>
           editor.connectData('action', id, path, source, constant, snapshot)

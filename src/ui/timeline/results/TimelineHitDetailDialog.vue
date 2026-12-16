@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import StatDetailRows from '../StatDetailRows.vue';
+import { attackDetailRows } from '../statDetailRows';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElIcon } from 'element-plus';
-import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import {
   EaButton,
   EaCheckbox,
@@ -14,8 +15,7 @@ import {
   EaTooltip,
 } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
-import type { CombatObjectIconResolver } from './combatObjectIcons';
-import type { CombatObjectOwnName } from './combatObjectNames';
+import type { CombatObjectView } from './combatObjectView';
 import CombatObjectOriginGraph from './CombatObjectOriginGraph.vue';
 import InterruptStaggerInput from './InterruptStaggerInput.vue';
 import { ArrowRight, Warning } from '@element-plus/icons-vue';
@@ -39,11 +39,9 @@ import {
 const { scenarioReadOnly } = useTimelineEditorAccess();
 const props = defineProps<
   HitSelectionProps &
-    HitDamageSources & {
+    Omit<HitDamageSources, 'objects'> & {
+      objects: CombatObjectView;
       buffStackSourceLabel?: BuffStackLabel;
-      origins: CombatObjectOrigins;
-      objectName?: CombatObjectOwnName;
-      objectIcon?: CombatObjectIconResolver;
     }
 >();
 const emit = defineEmits<HitDetailEvents>();
@@ -69,6 +67,21 @@ const {
 const detail = computed(
   () => selectedEntry.value && projectHitDamageDetail(selectedEntry.value, props, labels.value),
 );
+const attackRows = computed(() => {
+  const hit = detail.value;
+  if (!hit?.attackDetail) return null;
+  return attackDetailRows(
+    hit.attackDetail,
+    labels.value,
+    { number: componentNumber, percent: pct, signedNumber, signedPercent },
+    {
+      flat: hit.attackSlotSources.baseFinalAddition,
+      percent: hit.attackSlotSources.baseMultiplier,
+      attributes: hit.attributeSources,
+    },
+  );
+});
+
 const criticalLabel = computed(() => {
   if (criticalSelection.value === null) return labels.value.defaultCritical;
   return criticalSelection.value ? labels.value.forceCritical : labels.value.forceNonCritical;
@@ -76,10 +89,10 @@ const criticalLabel = computed(() => {
 </script>
 
 <template>
-  <InputRegionBoundary label="TimelineHitDetailDialog" :active="visible" modal>
+  <InputRegionBoundary label="TimelineHitDetailDialog" active modal>
     <EaDialog
       scroll-mode="body"
-      :model-value="visible"
+      model-value
       :title="labels.dialogTitle"
       width="420px"
       class="hit-damage-detail-dialog"
@@ -199,88 +212,7 @@ const criticalLabel = computed(() => {
               <td class="value-cell">{{ detail.attackValue }}</td>
             </tr>
             <template v-if="expanded.attack.has(detail.key)">
-              <template v-if="detail.attackDetail !== null">
-                <tr class="sub-row">
-                  <td class="label-cell indent-1">{{ labels.basicTotal }}</td>
-                  <td class="value-cell">
-                    {{ componentNumber(detail.attackDetail.basicTotal) }}
-                  </td>
-                </tr>
-                <tr class="sub-row">
-                  <td class="label-cell indent-2">{{ labels.baseAttack }}</td>
-                  <td class="value-cell">
-                    {{ componentNumber(detail.attackDetail.baseAttackTotal) }}
-                  </td>
-                </tr>
-                <tr class="sub-row dim">
-                  <td class="label-cell indent-3">{{ labels.operatorAttack }}</td>
-                  <td class="value-cell">
-                    {{ componentNumber(detail.attackDetail.operatorBaseAttack) }}
-                  </td>
-                </tr>
-                <tr class="sub-row dim">
-                  <td class="label-cell indent-3">{{ labels.weaponAttack }}</td>
-                  <td class="value-cell">
-                    {{ componentNumber(detail.attackDetail.weaponBaseAttack) }}
-                  </td>
-                </tr>
-                <tr class="sub-row">
-                  <td class="label-cell indent-2">{{ labels.attackBonus }}</td>
-                  <td class="value-cell">{{ signedNumber(detail.attackDetail.attackBonus) }}</td>
-                </tr>
-                <tr class="sub-row dim">
-                  <td class="label-cell indent-3">{{ labels.flatAttack }}</td>
-                  <td class="value-cell">{{ signedNumber(detail.attackDetail.flatAttack) }}</td>
-                </tr>
-                <tr
-                  v-for="(source, index) in detail.attackSlotSources.baseFinalAddition"
-                  :key="`flat-${index}`"
-                  class="sub-row dim"
-                >
-                  <td class="label-cell indent-4">{{ labels.fromSource(source.label) }}</td>
-                  <td class="value-cell">{{ source.value }}</td>
-                </tr>
-                <tr class="sub-row dim">
-                  <td class="label-cell indent-3">{{ labels.percentageAttack }}</td>
-                  <td class="value-cell">{{ pct(detail.attackDetail.attackPercent) }}</td>
-                </tr>
-                <tr
-                  v-for="(source, index) in detail.attackSlotSources.baseMultiplier"
-                  :key="`percent-${index}`"
-                  class="sub-row dim"
-                >
-                  <td class="label-cell indent-4">{{ labels.fromSource(source.label) }}</td>
-                  <td class="value-cell">{{ source.value }}</td>
-                </tr>
-                <tr class="sub-row">
-                  <td class="label-cell indent-1">{{ labels.attributeBonus }}</td>
-                  <td class="value-cell">
-                    {{ signedPercent(detail.attackDetail.attributeBonus) }}
-                  </td>
-                </tr>
-                <template
-                  v-for="attribute in detail.attackDetail.attributeContributions"
-                  :key="attribute.key"
-                >
-                  <tr
-                    class="sub-row dim"
-                    :class="{ 'is-main': attribute.isMain, 'is-sub': attribute.isSecondary }"
-                  >
-                    <td class="label-cell indent-2">
-                      {{ labels.fromSource(labels.attributeLabel(attribute.key)) }}
-                    </td>
-                    <td class="value-cell">{{ signedPercent(attribute.contribution) }}</td>
-                  </tr>
-                  <tr
-                    v-for="(source, index) in detail.attributeSources[attribute.key]"
-                    :key="index"
-                    class="sub-row dim"
-                  >
-                    <td class="label-cell indent-3">{{ labels.fromSource(source.label) }}</td>
-                    <td class="value-cell">{{ source.value }}</td>
-                  </tr>
-                </template>
-              </template>
+              <StatDetailRows v-if="attackRows" :rows="attackRows" />
               <template v-for="slot in detail.otherAttackSlots" :key="slot">
                 <tr class="sub-row dim">
                   <td class="label-cell indent-1">{{ labels.attackSlot(slot) }}</td>
@@ -417,15 +349,7 @@ const criticalLabel = computed(() => {
             </template>
           </tbody>
         </table>
-        <CombatObjectOriginGraph
-          :object-name="objectName"
-          kind="damage"
-          :action-presentation="actionPresentation"
-          :object-icon="objectIcon"
-          :origins="origins"
-          :sequence="detail.key"
-          :operator-label="operatorLabel"
-        />
+        <CombatObjectOriginGraph v-bind="objects" kind="damage" :sequence="detail.key" />
       </div>
       <div v-else class="hit-detail-empty">—</div>
 
@@ -490,12 +414,6 @@ const criticalLabel = computed(() => {
 }
 .skill-source-label {
   overflow-wrap: anywhere;
-}
-tr.is-main {
-  background: color-mix(in srgb, var(--ea-gold, #ffc107) 10%, transparent);
-}
-tr.is-sub {
-  background: var(--ea-fill-soft, rgb(158 158 158 / 8%));
 }
 .damage-result {
   margin-bottom: 4px;

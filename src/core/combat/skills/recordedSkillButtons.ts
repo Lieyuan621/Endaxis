@@ -16,7 +16,6 @@ interface SkillButtonHost {
   isPaused(): boolean;
   mode(operatorId: string): HeldSlotButton['mode'] | undefined;
   castSlot(operatorId: string, action: 'battleSkill' | 'ultimate', pressIndex: number): void;
-  castUltimate(operatorId: string, pressIndex: number): void;
   castCombo(pressIndex: number): void;
 }
 
@@ -38,7 +37,10 @@ export function advanceRecordedSkillButtons(
       if (button.elapsedUs > cancelUs + 1e-6) held.delete(id);
       else if (button.mode === 'ultimate' && button.elapsedUs > ultimateUs + 1e-6) {
         held.delete(id);
-        host.castSlot(id, 'ultimate', button.pressIndex);
+        // 跨过长按阈值时重新判定。只有复用战技键的长按会在终结技不可用时改放战技。
+        const mode = host.mode(id);
+        if (mode)
+          host.castSlot(id, mode === 'ultimate' ? 'ultimate' : 'battleSkill', button.pressIndex);
       }
     }
   };
@@ -49,7 +51,7 @@ export function advanceRecordedSkillButtons(
       continue;
     }
     if (change.kind === 'ultimate') {
-      host.castUltimate(change.operatorId, change.pressIndex);
+      host.castSlot(change.operatorId, 'ultimate', change.pressIndex);
       continue;
     }
     if (change.kind === 'press') {

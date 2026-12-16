@@ -2,7 +2,8 @@
  * 将资源变化回执转换为曲线可消费的有序变化点。
  * 本投影只校验和搬运运行时事实，不计算恢复、收益倍率、费用或差值。
  */
-import type { CombatReceiptEntry, CombatReceiptValue } from '../combat/receipt/combatReceipt';
+import { requireData, requireNumber, readOptionalString } from './receiptFields';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import type { SpGainKind } from '../game-data/operatorDefinition';
 
 interface ResourceChangePointBase {
@@ -41,44 +42,12 @@ export interface UltimateEnergyChangePoint extends ResourceChangePointBase {
 /** 后续资源曲线可按 resource 判别的有序变化点。 */
 export type ResourceChangePoint = SpChangePoint | UltimateEnergyChangePoint;
 
-function requireData(entry: CombatReceiptEntry): Readonly<Record<string, CombatReceiptValue>> {
-  if (entry.data === undefined) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no data`);
-  }
-  return entry.data;
-}
-
-function requireNumber(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): number {
-  const value = data[key];
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has no finite ${key}`);
-  }
-  return value;
-}
-
-function readOptionalString(
-  entry: CombatReceiptEntry,
-  data: Readonly<Record<string, CombatReceiptValue>>,
-  key: string,
-): string | undefined {
-  const value = data[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`receipt ${entry.sequence} '${entry.event}' has invalid ${key}`);
-  }
-  return value;
-}
-
 function readBase(entry: CombatReceiptEntry) {
   const data = requireData(entry);
   if (entry.sourceId !== undefined && entry.sourceId.length === 0) {
     throw new Error(`receipt ${entry.sequence} '${entry.event}' has invalid sourceId`);
   }
-  const skillId = readOptionalString(entry, data, 'skillId');
+  const skillId = readOptionalString(entry, 'skillId');
   return {
     data,
     point: {
@@ -87,11 +56,11 @@ function readBase(entry: CombatReceiptEntry) {
       sequence: entry.sequence,
       ...(entry.sourceId === undefined ? {} : { sourceId: entry.sourceId }),
       ...(skillId === undefined ? {} : { skillId }),
-      baseValue: requireNumber(entry, data, 'baseValue'),
-      requestedValue: requireNumber(entry, data, 'requestedValue'),
-      actualValue: requireNumber(entry, data, 'actualValue'),
-      previousValue: requireNumber(entry, data, 'previousValue'),
-      currentValue: requireNumber(entry, data, 'currentValue'),
+      baseValue: requireNumber(entry, 'baseValue'),
+      requestedValue: requireNumber(entry, 'requestedValue'),
+      actualValue: requireNumber(entry, 'actualValue'),
+      previousValue: requireNumber(entry, 'previousValue'),
+      currentValue: requireNumber(entry, 'currentValue'),
     },
   };
 }
@@ -101,11 +70,11 @@ function readSpPoint(entry: CombatReceiptEntry): SpChangePoint {
   if (data.recipient !== 'team') {
     throw new Error(`receipt ${entry.sequence} 'SpChanged' has invalid recipient`);
   }
-  const gainKind = readOptionalString(entry, data, 'gainKind');
+  const gainKind = readOptionalString(entry, 'gainKind');
   if (gainKind !== undefined && gainKind !== 'gain' && gainKind !== 'refund') {
     throw new Error(`receipt ${entry.sequence} 'SpChanged' has invalid gainKind`);
   }
-  const source = readOptionalString(entry, data, 'source');
+  const source = readOptionalString(entry, 'source');
   if (source !== undefined && source !== 'autoRecovery') {
     throw new Error(`receipt ${entry.sequence} 'SpChanged' has invalid source`);
   }

@@ -7,7 +7,7 @@ import OperatorAvatar from '../components/OperatorAvatar.vue';
 import type { AssetCatalogEntry } from './assetCatalog';
 
 const props = defineProps<{ selected: string; assets: readonly AssetCatalogEntry[] }>();
-const emit = defineEmits<{ navigate: [id: string]; close: [] }>();
+const emit = defineEmits<{ navigate: [id: string] }>();
 const { t } = useI18n();
 const tr = (key: string) => t(`assetWorkspace.browser.${key}`);
 const byId = computed(() => new Map(props.assets.map(asset => [asset.id, asset])));
@@ -318,9 +318,6 @@ async function locate() {
 .ab-empty,
 .ab-muted {
   color: var(--ea-fg-muted);
-}
-.ab-result-path {
-  overflow-wrap: anywhere;
 }
 
 .ab-sources fieldset {

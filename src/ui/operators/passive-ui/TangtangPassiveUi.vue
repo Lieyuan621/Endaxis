@@ -7,33 +7,15 @@ const tangtangFillColor = computed(() =>
 );
 </script>
 <template>
-  <span class="passive-ui-skin">
-    <span class="tangtang-droplet">
-      <span class="tangtang-fill" :style="{ backgroundColor: tangtangFillColor }" />
-      <span class="tangtang-border" />
-    </span>
+  <span class="tangtang-droplet">
+    <span class="tangtang-fill" :style="{ backgroundColor: tangtangFillColor }" />
+    <span class="tangtang-border" />
   </span>
 </template>
 <style scoped>
-.passive-ui-skin {
-  display: contents;
-}
-img {
-  position: absolute;
-  display: block;
-}
-.native-fill {
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-}
 .tangtang-droplet {
   position: absolute;
   display: block;
-}
-
-.tangtang-droplet {
   top: 0;
   left: 0;
   width: 48px;

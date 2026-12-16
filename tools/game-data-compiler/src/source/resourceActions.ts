@@ -13,7 +13,6 @@ import {
   parseStringScalarSource,
   type BlackboardLevelValues,
   type ScalarSource,
-  type StringScalarSource,
 } from './scalar.ts';
 import { parseTargetReferenceSource, type TargetReferenceSource } from './target.ts';
 import { gameplayTagId } from './nativeGameplayTags.ts';
@@ -57,15 +56,7 @@ export interface FinisherSpGainActionSource {
   readonly factor: ScalarSource;
 }
 
-export interface TimedMarkerApplicationSource {
-  readonly kind: 'timedMarkerApplication';
-  readonly target: TargetReferenceSource;
-  readonly marker: StringScalarSource;
-  readonly duration: ScalarSource;
-  readonly autoFinishByAction: boolean;
-  /** true 使用目标自身的局部膨胀时间，false 使用共享战斗时间。 */
-  readonly useTimeDilationDeltaTime: boolean;
-}
+export type TimedMarkerApplicationSource = ReturnType<typeof parseTimedMarkerApplicationSource>;
 
 export type GlobalCooldownApplicationSource = ReturnType<
   typeof parseGlobalCooldownApplicationSource
@@ -223,25 +214,14 @@ export function parseFinisherSpGainActionSource(
 }
 
 /** TimedMarker 的计时基准属于原生语义，不能在单敌人投影中丢失。 */
-export function parseTimedMarkerApplicationSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): TimedMarkerApplicationSource {
-  const action = requireActionRecord(
-    value,
-    ['targetSettings', 'markerId', 'duration', 'autoFinishByAction', 'useTimeDilationDt'],
-    path,
-  );
-  return {
-    kind: 'timedMarkerApplication',
-    target: parseTargetReferenceSource(action.targetSettings, `${path}.targetSettings`),
-    marker: parseStringScalarSource(action.markerId, `${path}.markerId`),
-    duration: parseScalarSource(action.duration, `${path}.duration`, inheritedBlackboard),
-    autoFinishByAction: requireBoolean(action.autoFinishByAction, `${path}.autoFinishByAction`),
-    useTimeDilationDeltaTime: requireBoolean(action.useTimeDilationDt, `${path}.useTimeDilationDt`),
-  };
-}
+export const parseTimedMarkerApplicationSource = defineActionParser('timedMarkerApplication', {
+  target: ['targetSettings', parseTargetReferenceSource],
+  marker: ['markerId', (value, path) => parseStringScalarSource(value, path)],
+  duration: parseScalarSource,
+  autoFinishByAction: requireBoolean,
+  /** true 使用目标自身的局部膨胀时间，false 使用共享战斗时间。 */
+  useTimeDilationDeltaTime: ['useTimeDilationDt', requireBoolean],
+});
 
 export const parseGlobalCooldownApplicationSource = defineActionParser(
   'globalCooldownApplication',

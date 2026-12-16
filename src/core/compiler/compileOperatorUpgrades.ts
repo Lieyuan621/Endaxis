@@ -6,7 +6,6 @@ import type { ActionGraphReference } from '../../../packages/game-data-contract/
 import type { BuildCondition } from '../../../packages/game-data-contract/src/conditions';
 import { isOperatorPassiveAbilityEvent } from '../game-data/definitionGuards.ts';
 import type {
-  LevelValues,
   OperatorAttribute,
   OperatorDefinition,
   OperatorPassiveSkillDefinition,
@@ -22,6 +21,8 @@ import type {
   CompiledOperatorUpgradeEventProgram,
   CompiledSkillProgram,
 } from './combatProgram';
+import { resolveLevelValue, resolveBlackboardValues } from './compileActionValues';
+import { compilePassiveProgram } from './compileProgramEntries';
 import { createActionGraphCompilation } from './compileActionGraph';
 export type CompileUpgradeEntry = (
   entry: ActionGraphReference,
@@ -82,26 +83,12 @@ export function resolveActiveOperatorUpgrades(
   return active;
 }
 
-const PANEL_MODIFIER_KINDS = new Set<UpgradeModifierDefinition['kind']>([
-  'addBuildAttribute',
-  'modifyBasePanelStat',
-  'addStaticDamageIncrease',
-  'addStaticHealingIncrease',
-]);
-
-function requireMultiplier(value: number, path: string): void {
-  if (!Number.isFinite(value) || value < 0) {
-    throw new RangeError(`${path} must be a non-negative finite number`);
+function* activeModifiers(upgrades: readonly ActiveOperatorUpgrade[]) {
+  for (const { definition, level, source, index } of upgrades) {
+    for (const [i, modifier] of (definition.modifiers ?? []).entries()) {
+      yield { modifier, level, path: `${source} '${index}'.modifiers[${i}]` };
+    }
   }
-}
-
-function resolveUpgradeLevelValue(value: LevelValues, upgradeLevel: number, path: string): number {
-  const resolved = typeof value === 'number' ? value : value[upgradeLevel - 1];
-  if (resolved === undefined) {
-    throw new RangeError(`${path} has no value for upgrade level ${upgradeLevel}`);
-  }
-  if (!Number.isFinite(resolved)) throw new TypeError(`${path} must resolve to a finite number`);
-  return resolved;
 }
 
 function matchesBuildCondition(
@@ -124,132 +111,71 @@ function matchesBuildCondition(
  * 将已启用养成项中的原生常驻被动编译为单等级程序。
  * 声明顺序决定启用顺序；重复 key 会让 Buff 和事件归因不稳定，因此直接拒绝。
  */
-function compilePassiveAbilityResponses(
-  passive: OperatorPassiveSkillDefinition,
-  level: number,
-  path: string,
-  compileEntry: CompileUpgradeEntry,
-): Pick<CompiledOperatorPassiveProgram, 'abilityEventResponses'> {
-  if (passive.abilityEventResponses === undefined) return {};
-  return {
-    abilityEventResponses: passive.abilityEventResponses.map((response, index) => {
-      if (!isOperatorPassiveAbilityEvent(response.event) || !Number.isInteger(response.priority))
-        throw new Error(`${path}.abilityEventResponses[${index}]: invalid event or priority`);
-      return {
-        ...response,
-        sequence: compileEntry(
-          response.sequence,
-          level,
-          `${path}.abilityEventResponses[${index}].sequence`,
-          passive,
-        ),
-      };
-    }),
-  };
-}
-
-function compileOperatorPassiveProgramsWithEntry(
+export function compileOperatorPassivePrograms(
   upgrades: readonly ActiveOperatorUpgrade[],
-  basePassives: readonly OperatorPassiveSkillDefinition[] = [],
+  basePassives: readonly OperatorPassiveSkillDefinition[],
   skillLevels: OperatorInstanceDocument['skillLevels'] | undefined,
   compileEntry: CompileUpgradeEntry,
 ): readonly CompiledOperatorPassiveProgram[] {
-  const programs: CompiledOperatorPassiveProgram[] = [];
-  const keys = new Set<string>();
+  const programs = new Map<string, CompiledOperatorPassiveProgram>();
+  function add(passive: OperatorPassiveSkillDefinition, level: number, path: string) {
+    if (passive.key.length === 0) throw new Error(`${path}.key must not be empty`);
+    if (programs.has(passive.key)) throw new Error(`${path} duplicates passive '${passive.key}'`);
+    for (const [index, response] of (passive.abilityEventResponses ?? []).entries()) {
+      if (!isOperatorPassiveAbilityEvent(response.event) || !Number.isInteger(response.priority))
+        throw new Error(`${path}.abilityEventResponses[${index}]: invalid event or priority`);
+    }
+    programs.set(
+      passive.key,
+      compilePassiveProgram(passive, level, 'upgrade', path, (entry, entryPath) =>
+        compileEntry(entry, level, entryPath, passive),
+      ),
+    );
+  }
   for (const [index, passive] of basePassives.entries()) {
     const path = `operator.passiveSkills[${index}]`;
-    if (passive.key.length === 0) throw new Error(`${path}.key must not be empty`);
-    if (passive.levelSource !== undefined && skillLevels === undefined) {
-      throw new Error(`${path}.levelSource requires operator skill levels`);
-    }
-    const passiveLevel = passive.levelSource === undefined ? 1 : skillLevels?.[passive.levelSource];
-    if (passiveLevel === undefined) {
-      throw new Error(`${path}.levelSource requires operator skill levels`);
-    }
-    if (keys.has(passive.key)) throw new Error(`${path} duplicates passive '${passive.key}'`);
-    keys.add(passive.key);
-    programs.push({
-      key: passive.key,
-      initialBlackboard: Object.fromEntries(
-        Object.entries(passive.blackboard ?? {}).map(([key, value]) => [
-          key,
-          resolveUpgradeLevelValue(value, passiveLevel, `${path}.blackboard.${key}`),
-        ]),
-      ),
-      enableSequence: compileEntry(
-        passive.enableSequence,
-        passiveLevel,
-        `${path}.enableSequence`,
-        passive,
-      ),
-      ...compilePassiveAbilityResponses(passive, passiveLevel, path, compileEntry),
-    });
+    const level = passive.levelSource === undefined ? 1 : skillLevels?.[passive.levelSource];
+    if (level === undefined) throw new Error(`${path}.levelSource requires operator skill levels`);
+    add(passive, level, path);
   }
   for (const upgrade of upgrades) {
     for (const [index, passive] of (upgrade.definition.passiveSkills ?? []).entries()) {
-      const path = `${upgrade.source} '${upgrade.index}'.passiveSkills[${index}]`;
-      if (passive.key.length === 0) throw new Error(`${path}.key must not be empty`);
-      if (keys.has(passive.key)) throw new Error(`${path} duplicates passive '${passive.key}'`);
-      keys.add(passive.key);
-      programs.push({
-        key: passive.key,
-        initialBlackboard: Object.fromEntries(
-          Object.entries(passive.blackboard ?? {}).map(([key, value]) => [
-            key,
-            resolveUpgradeLevelValue(value, upgrade.level, `${path}.blackboard.${key}`),
-          ]),
-        ),
-        enableSequence: compileEntry(
-          passive.enableSequence,
-          upgrade.level,
-          `${path}.enableSequence`,
-          passive,
-        ),
-        ...compilePassiveAbilityResponses(passive, upgrade.level, path, compileEntry),
-      });
+      add(passive, upgrade.level, `${upgrade.source} '${upgrade.index}'.passiveSkills[${index}]`);
     }
   }
-  let patched = programs;
-  for (const upgrade of upgrades) {
-    for (const [modifierIndex, modifier] of (upgrade.definition.modifiers ?? []).entries()) {
-      if (modifier.kind !== 'patchPassiveBlackboard') continue;
-      const path = `${upgrade.source} '${upgrade.index}'.modifiers[${modifierIndex}]`;
-      const targets = patched.filter(program => program.key === modifier.passiveSkillKey);
-      // 项目允许关闭天赋；此时潜能仍存在，但没有被动实例可供修改。
-      if (targets.length === 0) continue;
-      if (targets.length !== 1) {
-        throw new Error(`${path} expected one passive '${modifier.passiveSkillKey}'`);
-      }
-      const value = resolveUpgradeLevelValue(modifier.value, upgrade.level, `${path}.value`);
-      patched = patched.map(program => {
-        if (program.key !== modifier.passiveSkillKey) return program;
-        const previousValue = program.initialBlackboard[modifier.blackboardKey];
-        if (previousValue === undefined) {
-          throw new Error(
-            `${path} references missing passive blackboard '${modifier.blackboardKey}'`,
-          );
-        }
-        const nextValue =
-          modifier.operation === 'add'
-            ? previousValue + value
-            : modifier.operation === 'multiply'
-              ? previousValue * value
-              : value;
-        return {
-          ...program,
-          initialBlackboard: {
-            ...program.initialBlackboard,
-            [modifier.blackboardKey]: Math.fround(nextValue),
-          },
-        };
-      });
-    }
+  // 先收齐所有被动，再按养成顺序应用修正。覆盖已有键不会改变被动的启用顺序。
+  for (const { modifier, level, path } of activeModifiers(upgrades)) {
+    if (modifier.kind !== 'patchPassiveBlackboard') continue;
+    const program = programs.get(modifier.passiveSkillKey);
+    if (!program) continue; // 关闭天赋时，潜能仍可存在。
+    const value = resolveLevelValue(modifier.value, level, `${path}.value`, 'upgrade');
+    if (!Object.hasOwn(program.initialBlackboard, modifier.blackboardKey))
+      throw new Error(`${path} references missing passive blackboard '${modifier.blackboardKey}'`);
+    programs.set(program.key, {
+      ...program,
+      initialBlackboard: patchBlackboard(program.initialBlackboard, modifier, value),
+    });
   }
-  return patched;
+  return [...programs.values()];
+}
+
+function patchBlackboard(
+  values: CompiledSkillProgram['initialBlackboard'],
+  modifier: Extract<
+    UpgradeModifierDefinition,
+    { kind: 'patchSkillBlackboard' | 'patchPassiveBlackboard' }
+  >,
+  value: number,
+) {
+  const { blackboardKey, operation } = modifier;
+  const previous = Object.hasOwn(values, blackboardKey) ? values[blackboardKey]! : 0;
+  const next =
+    operation === 'add' ? previous + value : operation === 'multiply' ? previous * value : value;
+  return { ...values, [blackboardKey]: Math.fround(next) };
 }
 
 /** 将直接附着 Buff 等养成初始化行为编译为独立的一次性程序。 */
-function compileOperatorInitializationProgramsWithEntry(
+export function compileOperatorInitializationPrograms(
   upgrades: readonly ActiveOperatorUpgrade[],
   compileEntry: CompileUpgradeEntry,
 ): readonly CompiledOperatorInitializationProgram[] {
@@ -287,10 +213,11 @@ function compileOperatorInitializationProgramsWithEntry(
                                   key,
                                   {
                                     kind: 'constant' as const,
-                                    value: resolveUpgradeLevelValue(
+                                    value: resolveLevelValue(
                                       value,
                                       upgrade.level,
                                       `${path}.attachedBuffs[${index}].blackboardAssignments.${key}`,
+                                      'upgrade',
                                     ),
                                   },
                                 ],
@@ -324,151 +251,74 @@ function compileOperatorInitializationProgramsWithEntry(
   });
 }
 
-function patchSkillBlackboard(
-  programs: readonly CompiledSkillProgram[],
-  modifier: Extract<UpgradeModifierDefinition, { kind: 'patchSkillBlackboard' }>,
-  upgradeLevel: number,
-  path: string,
-  buildAttributes?: Readonly<Record<OperatorAttribute, number>>,
-): readonly CompiledSkillProgram[] {
-  const value = resolveUpgradeLevelValue(modifier.value, upgradeLevel, `${path}.value`);
-  const isTarget = (program: CompiledSkillProgram): boolean =>
-    (program.executionSkillId ?? program.skillId) === modifier.skillKey;
-  const targets = programs.filter(isTarget);
-  if (targets.length === 0) {
-    throw new Error(`${path} references missing skill '${modifier.skillKey}'`);
+type SkillCostProgram = Pick<CompiledSkillProgram, 'skillId' | 'costs'>;
+type CostMultiplier = Extract<UpgradeModifierDefinition, { kind: 'multiplySkillCost' }>;
+
+/** 同一槽位可以放置多次，修正应覆盖所有对应的程序。 */
+function matchingSkills(
+  programs: readonly Pick<CompiledSkillProgram, 'skillId' | 'executionSkillId'>[],
+  modifier: Extract<UpgradeModifierDefinition, { skillKey: string }>,
+) {
+  const useExecution = modifier.kind === 'patchSkillBlackboard' || modifier.kind === 'addSkillStat';
+  const indices: number[] = [];
+  for (let i = 0; i < programs.length; i++) {
+    const { skillId, executionSkillId } = programs[i]!;
+    if ((useExecution ? (executionSkillId ?? skillId) : skillId) === modifier.skillKey)
+      indices.push(i);
   }
-  if (!matchesBuildCondition(modifier.condition, buildAttributes, path)) return programs;
-  return programs.map(program => {
-    if (!isTarget(program)) return program;
-    const previousValue = program.initialBlackboard[modifier.blackboardKey] ?? 0;
-    const nextValue =
-      modifier.operation === 'add'
-        ? previousValue + value
-        : modifier.operation === 'multiply'
-          ? previousValue * value
-          : value;
-    return {
-      ...program,
-      initialBlackboard: {
-        ...program.initialBlackboard,
-        [modifier.blackboardKey]: Math.fround(nextValue),
-      },
-    };
-  });
+  return indices;
 }
 
-export function multiplySkillCost<T extends Pick<CompiledSkillProgram, 'skillId' | 'costs'>>(
-  programs: readonly T[],
-  modifier: Extract<UpgradeModifierDefinition, { kind: 'multiplySkillCost' }>,
-  path: string,
-): readonly T[] {
-  requireMultiplier(modifier.multiplier, `${path}.multiplier`);
-  const targets = programs.filter(program => program.skillId === modifier.skillKey);
-  if (targets.length === 0) {
-    throw new Error(`${path} references missing skill '${modifier.skillKey}'`);
+// 同一技能可以连续受到多项修正。首次写入才复制程序，未改动的程序保留引用。
+function draftSkills<T extends SkillCostProgram>(programs: readonly T[]) {
+  const result = programs.slice();
+  function edit(index: number): { -readonly [K in keyof T]: T[K] } {
+    if (result[index] === programs[index]) result[index] = { ...programs[index]! };
+    return result[index]!;
   }
-  for (const target of targets) {
-    if (!target.costs.some(cost => cost.resource === modifier.resource)) {
-      throw new Error(`${path} target '${target.skillId}' has no '${modifier.resource}' cost`);
-    }
-  }
-  return programs.map(program => {
-    if (program.skillId !== modifier.skillKey) return program;
-    return {
-      ...program,
-      costs: program.costs.map(cost =>
-        cost.resource === modifier.resource
-          ? { ...cost, value: cost.value * modifier.multiplier }
-          : cost,
-      ),
-    };
-  });
+  return { result, edit };
 }
 
-function addSkillCooldownFrames(
-  programs: readonly CompiledSkillProgram[],
-  modifier: Extract<UpgradeModifierDefinition, { kind: 'addSkillCooldownFrames' }>,
-  path: string,
-  buildAttributes?: Readonly<Record<OperatorAttribute, number>>,
-): readonly CompiledSkillProgram[] {
-  if (!Number.isInteger(modifier.frames)) {
-    throw new RangeError(`${path}.frames must be an integer frame delta`);
-  }
-  if (!matchesBuildCondition(modifier.condition, buildAttributes, path)) return programs;
-  const isTarget = (program: CompiledSkillProgram): boolean =>
-    program.skillId === modifier.skillKey;
-  const targets = programs.filter(isTarget);
-  if (targets.length === 0) {
-    throw new Error(`${path} references missing skill '${modifier.skillKey}'`);
-  }
-  for (const target of targets) {
-    if (target.cooldownFrames === undefined) {
-      throw new Error(`${path} target '${target.skillId}' has no cooldown`);
-    }
-    if (target.cooldownFrames + modifier.frames <= 0) {
-      throw new RangeError(`${path} makes target '${target.skillId}' cooldown non-positive`);
-    }
-  }
-  return programs.map(program =>
-    isTarget(program)
-      ? { ...program, cooldownFrames: program.cooldownFrames! + modifier.frames }
-      : program,
-  );
+function requireTargets(indices: readonly number[], skillKey: string, path: string) {
+  if (!indices.length) throw new Error(`${path} references missing skill '${skillKey}'`);
+  return indices;
 }
 
-function addSkillStat(
-  programs: readonly CompiledSkillProgram[],
-  modifier: Extract<UpgradeModifierDefinition, { kind: 'addSkillStat' }>,
+function multiplySkillCost(
+  edit: (index: number) => { costs: SkillCostProgram['costs'] },
+  indices: readonly number[],
+  modifier: CostMultiplier,
   path: string,
-): readonly CompiledSkillProgram[] {
-  if (!Number.isFinite(modifier.value)) {
-    throw new TypeError(`${path}.value must be finite`);
-  }
-  const isTarget = (program: CompiledSkillProgram): boolean =>
-    (program.executionSkillId ?? program.skillId) === modifier.skillKey;
-  const targets = programs.filter(isTarget);
-  if (targets.length === 0) {
-    throw new Error(`${path} references missing skill '${modifier.skillKey}'`);
-  }
-  return programs.map(program => {
-    if (!isTarget(program)) return program;
-    return {
-      ...program,
-      statModifiers: {
-        ...program.statModifiers,
-        criticalRate: (program.statModifiers?.criticalRate ?? 0) + modifier.value,
-      },
-    };
-  });
-}
-
-function addConditionalDamage(
-  programs: readonly CompiledSkillProgram[],
-  modifier: Extract<UpgradeModifierDefinition, { kind: 'addConditionalDamage' }>,
-  upgradeLevel: number,
-  path: string,
-): readonly CompiledSkillProgram[] {
-  const condition = modifier.condition;
-  if (condition.kind !== 'targetStaggered' || condition.target !== 'enemy') {
-    throw new Error(
-      `${path}.condition only supports targetStaggered for the enemy damage snapshot`,
+) {
+  const { multiplier, resource, skillKey } = modifier;
+  if (!Number.isFinite(multiplier) || multiplier < 0)
+    throw new RangeError(`${path}.multiplier must be a non-negative finite number`);
+  for (const index of requireTargets(indices, skillKey, path)) {
+    const program = edit(index);
+    if (!program.costs.some(cost => cost.resource === resource))
+      throw new Error(`${path} target '${skillKey}' has no '${resource}' cost`);
+    program.costs = program.costs.map(cost =>
+      cost.resource === resource ? { ...cost, value: cost.value * multiplier } : cost,
     );
   }
-  const value = resolveUpgradeLevelValue(modifier.values, upgradeLevel, `${path}.values`);
-  if (programs.length === 0) throw new Error(`${path} requires at least one compiled skill`);
-  return programs.map(program => ({
-    ...program,
-    statModifiers: {
-      ...program.statModifiers,
-      damageToStaggeredEnemyIncrease:
-        (program.statModifiers?.damageToStaggeredEnemyIncrease ?? 0) + value,
-    },
-  }));
+}
+
+/** 面板查询只需要槽位的资源费用，不编译技能的其余行为。 */
+export function applyOperatorCostPatches<T extends SkillCostProgram>(
+  programs: readonly T[],
+  upgrades: readonly ActiveOperatorUpgrade[],
+): readonly T[] {
+  const { result, edit } = draftSkills(programs);
+  for (const { modifier, path } of activeModifiers(upgrades)) {
+    if (modifier.kind !== 'multiplySkillCost') continue;
+    multiplySkillCost(edit, matchingSkills(programs, modifier), modifier, path);
+  }
+  return result;
 }
 
 /**
- * 按养成声明顺序修正技能程序。面板类 modifier 由面板编译器消费；其余还没做通的类型必须失败。
+ * 按养成声明顺序修正技能程序。费用和冷却跟随槽位，黑板和技能属性跟随实际执行体。
+ * 场景只编译已放置的技能时，可以跳过未匹配的修正。完整编译仍检查所有引用。
  */
 export function applyOperatorUpgradeSkillPatches(
   programs: readonly CompiledSkillProgram[],
@@ -478,74 +328,94 @@ export function applyOperatorUpgradeSkillPatches(
     readonly buildAttributes?: Readonly<Record<OperatorAttribute, number>>;
   } = {},
 ): readonly CompiledSkillProgram[] {
-  if (options.skipUncompiledSkills === true && programs.length === 0) return programs;
-  let patched = programs;
-  for (const upgrade of upgrades) {
-    for (const [modifierIndex, modifier] of (upgrade.definition.modifiers ?? []).entries()) {
-      const path = `${upgrade.source} '${upgrade.index}'.modifiers[${modifierIndex}]`;
-      if (PANEL_MODIFIER_KINDS.has(modifier.kind)) continue;
-      if (
-        options.skipUncompiledSkills === true &&
-        'skillKey' in modifier &&
-        !patched.some(program => {
-          const usesExecutionIdentity = ['patchSkillBlackboard', 'addSkillStat'].includes(
-            modifier.kind,
-          );
-          return (
-            (usesExecutionIdentity
-              ? (program.executionSkillId ?? program.skillId)
-              : program.skillId) === modifier.skillKey
-          );
-        })
-      ) {
-        // 场景只编译实际放置的技能；未编译技能的构筑补丁留给完整定义门禁校验。
+  const { skipUncompiledSkills, buildAttributes } = options;
+  if (!upgrades.length || (skipUncompiledSkills && !programs.length)) return programs;
+  const { result, edit } = draftSkills(programs);
+  for (const { modifier, level, path } of activeModifiers(upgrades)) {
+    switch (modifier.kind) {
+      case 'addBuildAttribute':
+      case 'modifyBasePanelStat':
+      case 'addStaticDamageIncrease':
+      case 'addStaticHealingIncrease':
+      case 'patchPassiveBlackboard':
         continue;
-      }
-      if (modifier.kind === 'multiplySkillCost') {
-        patched = multiplySkillCost(patched, modifier, path);
-        continue;
-      }
-      if (modifier.kind === 'patchSkillBlackboard') {
-        if (
-          (modifier.minimumUpgradeLevel !== undefined &&
-            upgrade.level < modifier.minimumUpgradeLevel) ||
-          (modifier.maximumUpgradeLevel !== undefined &&
-            upgrade.level > modifier.maximumUpgradeLevel)
-        ) {
-          continue;
-        }
-        patched = patchSkillBlackboard(
-          patched,
-          modifier,
-          upgrade.level,
-          path,
-          options.buildAttributes,
+    }
+    if (modifier.kind === 'addConditionalDamage') {
+      const { condition } = modifier;
+      if (condition.kind !== 'targetStaggered' || condition.target !== 'enemy') {
+        throw new Error(
+          `${path}.condition only supports targetStaggered for the enemy damage snapshot`,
         );
-        continue;
       }
-      if (modifier.kind === 'addSkillCooldownFrames') {
-        patched = addSkillCooldownFrames(patched, modifier, path, options.buildAttributes);
-        continue;
+      const value = resolveLevelValue(modifier.values, level, `${path}.values`, 'upgrade');
+      if (!programs.length) throw new Error(`${path} requires at least one compiled skill`);
+      for (let i = 0; i < programs.length; i++) {
+        const program = edit(i);
+        const stats = program.statModifiers;
+        program.statModifiers = {
+          ...stats,
+          damageToStaggeredEnemyIncrease: (stats?.damageToStaggeredEnemyIncrease ?? 0) + value,
+        };
       }
-      if (modifier.kind === 'patchPassiveBlackboard') continue;
-      if (modifier.kind === 'addSkillStat') {
-        patched = addSkillStat(patched, modifier, path);
-        continue;
+      continue;
+    }
+    const indices = matchingSkills(programs, modifier);
+    if (skipUncompiledSkills && !indices.length) continue;
+    switch (modifier.kind) {
+      case 'multiplySkillCost':
+        multiplySkillCost(edit, indices, modifier, path);
+        break;
+      case 'patchSkillBlackboard': {
+        const { minimumUpgradeLevel, maximumUpgradeLevel } = modifier;
+        if (
+          (minimumUpgradeLevel !== undefined && level < minimumUpgradeLevel) ||
+          (maximumUpgradeLevel !== undefined && level > maximumUpgradeLevel)
+        )
+          break;
+        const value = resolveLevelValue(modifier.value, level, `${path}.value`, 'upgrade');
+        const targets = requireTargets(indices, modifier.skillKey, path);
+        if (!matchesBuildCondition(modifier.condition, buildAttributes, path)) break;
+        for (const i of targets) {
+          const program = edit(i);
+          program.initialBlackboard = patchBlackboard(program.initialBlackboard, modifier, value);
+        }
+        break;
       }
-      if (modifier.kind === 'addConditionalDamage') {
-        patched = addConditionalDamage(patched, modifier, upgrade.level, path);
-        continue;
-      }
-      throw new Error(`${path} kind '${modifier.kind}' is not connected to skill compilation`);
+      case 'addSkillCooldownFrames':
+        if (!Number.isInteger(modifier.frames))
+          throw new RangeError(`${path}.frames must be an integer frame delta`);
+        if (!matchesBuildCondition(modifier.condition, buildAttributes, path)) break;
+        for (const i of requireTargets(indices, modifier.skillKey, path)) {
+          const program = edit(i);
+          if (program.cooldownFrames === undefined)
+            throw new Error(`${path} target '${program.skillId}' has no cooldown`);
+          const cooldownFrames = program.cooldownFrames + modifier.frames;
+          if (cooldownFrames <= 0)
+            throw new RangeError(`${path} makes target '${program.skillId}' cooldown non-positive`);
+          program.cooldownFrames = cooldownFrames;
+        }
+        break;
+      case 'addSkillStat':
+        if (!Number.isFinite(modifier.value)) throw new TypeError(`${path}.value must be finite`);
+        for (const i of requireTargets(indices, modifier.skillKey, path)) {
+          const program = edit(i);
+          program.statModifiers = {
+            ...program.statModifiers,
+            criticalRate: (program.statModifiers?.criticalRate ?? 0) + modifier.value,
+          };
+        }
+        break;
+      default:
+        throw new Error(`${path} kind '${modifier.kind}' is not connected to skill compilation`);
     }
   }
-  return patched;
+  return result;
 }
 
 /**
  * 将启用养成项的同步事件动作编译为独立程序；事件监听不伪装成可释放技能。
  */
-function compileOperatorUpgradeEventProgramsWithEntry(
+export function compileOperatorUpgradeEventPrograms(
   upgrades: readonly ActiveOperatorUpgrade[],
   compileEntry: CompileUpgradeEntry,
 ): readonly CompiledOperatorUpgradeEventProgram[] {
@@ -556,50 +426,24 @@ function compileOperatorUpgradeEventProgramsWithEntry(
       const key = `${upgrade.source}:${upgrade.index}:${index}`;
       if (keys.has(key)) throw new Error(`duplicate operator upgrade event program '${key}'`);
       keys.add(key);
+      const path = `${upgrade.source} '${upgrade.index}'.eventHandlers[${index}]`;
       programs.push({
         key,
         event: handler.event,
-        initialBlackboard: Object.fromEntries(
-          Object.entries(handler.blackboard ?? {}).map(([blackboardKey, value]) => [
-            blackboardKey,
-            resolveUpgradeLevelValue(
-              value,
-              upgrade.level,
-              `${upgrade.source} '${upgrade.index}'.eventHandlers[${index}].blackboard.${blackboardKey}`,
-            ),
-          ]),
+        initialBlackboard: resolveBlackboardValues(
+          handler.blackboard,
+          upgrade.level,
+          `${path}.blackboard`,
+          'upgrade',
         ),
         sequence: compileEntry(
           handler.sequence,
           upgrade.level,
-          `${upgrade.source} '${upgrade.index}'.eventHandlers[${index}].sequence`,
+          `${path}.sequence`,
           upgrade.definition,
         ),
       });
     }
   }
   return programs;
-}
-
-export function compileOperatorInitializationPrograms(
-  upgrades: readonly ActiveOperatorUpgrade[],
-  compileEntry: CompileUpgradeEntry,
-): readonly CompiledOperatorInitializationProgram[] {
-  return compileOperatorInitializationProgramsWithEntry(upgrades, compileEntry);
-}
-
-export function compileOperatorPassivePrograms(
-  upgrades: readonly ActiveOperatorUpgrade[],
-  basePassives: readonly OperatorPassiveSkillDefinition[],
-  skillLevels: OperatorInstanceDocument['skillLevels'] | undefined,
-  compileEntry: CompileUpgradeEntry,
-): readonly CompiledOperatorPassiveProgram[] {
-  return compileOperatorPassiveProgramsWithEntry(upgrades, basePassives, skillLevels, compileEntry);
-}
-
-export function compileOperatorUpgradeEventPrograms(
-  upgrades: readonly ActiveOperatorUpgrade[],
-  compileEntry: CompileUpgradeEntry,
-): readonly CompiledOperatorUpgradeEventProgram[] {
-  return compileOperatorUpgradeEventProgramsWithEntry(upgrades, compileEntry);
 }

@@ -99,6 +99,43 @@ describe('independent operator resource renderer', () => {
     expect(Object.keys(nodes)).toHaveLength(3);
   });
 
+  it('同一动作在不同节点和技能内分别内联，保留各自的连接和参数', () => {
+    const action = {
+      kind: 'dealDamage',
+      parameters: { damageType: 'physical', attackScale: 1, tags: [], hitId: 'hit'.repeat(180) },
+    };
+    const skill = (key: string) => ({
+      key,
+      scheduledSequences: [{ startFrame: 0, sequence: entryOf('first') }],
+      actionGraph: {
+        main: {
+          nodes: {
+            first: { action, next: 'second' },
+            second: { action: structuredClone(action), next: null },
+          },
+        },
+        macros: {},
+      },
+    });
+    const operator = { slug: 'sample', skills: [skill('battle'), skill('combo')] };
+    const source = renderOperatorDefinitionSource({ operator });
+    expect(source.split(action.parameters.hitId).length - 1).toBe(4);
+    expect(renderOperatorDefinitionSource({ operator: structuredClone(operator) })).toBe(source);
+    const loaded = evaluate(source).default as typeof operator;
+    expect(loaded).toEqual(operator);
+    const actions = loaded.skills.flatMap(skill =>
+      Object.values(skill.actionGraph.main.nodes).map(node => node.action),
+    );
+    expect(new Set(actions).size).toBe(4);
+    expect(new Set(actions.map(a => a.parameters)).size).toBe(4);
+  });
+
+  it('黑板字段按值输出，不能当作生成器内部的资源表达式', () => {
+    const operator = { slug: 'sample', skills: [], blackboard: { rawExpression: 'sampleBattle' } };
+    const { default: loaded } = evaluate(renderOperatorDefinitionSource({ operator }));
+    expect(loaded).toEqual(operator);
+  });
+
   it('preserves skill exports, blackboard, numbers, callbacks and shared source identities', () => {
     const skill = {
       key: 'battleSkill',

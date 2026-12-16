@@ -7,7 +7,7 @@ import { processCombatSkillInput } from './combatInputExecution';
 it('同一切面可以提交不同的后续输入，不保留另一分支的输入或回执', () => {
   let receipt = new CombatReceiptCollector();
   const step = (input: ScheduledSkillInput) =>
-    processCombatSkillInput(input, 30, (_operator, skill) => skill !== 'rejected', receipt);
+    processCombatSkillInput(input, 30, ({ skillId }) => skillId !== 'rejected', receipt);
   expect(step({ frame: 30, operatorId: 'operator', skillId: 'first' })).toBe(true);
   const saved = receipt.history.snapshot();
   expect(step({ frame: 30, operatorId: 'operator', skillId: 'rejected' })).toBe(false);

@@ -1,11 +1,5 @@
-import { validateBuffDefinition } from './validation/buffApplication';
-import {
-  validateActionGraphActions,
-  validateActionGraphContexts,
-  validateActionGraphReference,
-  validateScheduledSequence,
-} from './validation/actionPrograms';
-import type { SkillDefinitionValidationIssue } from './validation/definitionValues';
+import { validateBuffDefinition } from './validation/buffDefinition';
+import { type ValidationIssue } from '../validationFields';
 import { describe, expect, it } from 'vitest';
 import { validateSkillDefinition } from './validateSkillDefinition';
 import { validateAbilityEntityDefinition } from './validation/actionPrograms';
@@ -456,6 +450,62 @@ describe('validateSkillDefinition', () => {
     expect(issues.some(issue => issue.path.endsWith('.presentation.color'))).toBe(true);
   });
 
+  it('validates nested Buff effects without reconstructing or dropping false and zero values', () => {
+    const definition = {
+      stackingType: 'stack',
+      maxStackCount: { blackboardKey: 'limit' },
+      priority: { blackboardKey: 'weight', negate: false },
+      maxTriggerCount: -1,
+      shields: [
+        {
+          infinityValue: false,
+          value: { attribute: 'MaxHp', multiplier: { blackboardKey: 'ratio' }, addition: 0 },
+          damageAbsorptions: [],
+          absorbCount: 0,
+          absorbAllDamageWhenConsumed: false,
+          removeBuffWhenConsumed: false,
+          priority: 'normal',
+          replaceHitEffect: false,
+        },
+      ],
+    };
+    const copy = structuredClone(definition);
+    expect(validateBuff(definition)).toEqual([]);
+    expect(definition).toEqual(copy);
+    const shield = definition.shields[0]!;
+    const issues = validateBuff({
+      ...definition,
+      maxStackCount: Number.MAX_SAFE_INTEGER + 1,
+      shields: [
+        {
+          ...shield,
+          value: { ...shield.value, multiplier: { blackboardKey: '', extra: 1 } },
+          absorbCount: 1.5,
+        },
+      ],
+      healModifiers: [
+        {
+          enabledSide: 'receiver',
+          processors: [
+            {
+              kind: 'modifyHealingIncrease',
+              timing: 'afterCalculation',
+              side: 'healer',
+              addition: 0,
+            },
+          ],
+        },
+      ],
+    });
+    expect(issues.map(issue => issue.path).sort()).toEqual([
+      '$.definition.healModifiers[0].processors[0].timing',
+      '$.definition.maxStackCount',
+      '$.definition.shields[0].absorbCount',
+      '$.definition.shields[0].value.multiplier.blackboardKey',
+      '$.definition.shields[0].value.multiplier.extra',
+    ]);
+  });
+
   it('validates owner Buff ability event responses and their sequences', () => {
     const definition: Record<string, unknown> = {
       stackingType: 'unique',
@@ -744,6 +794,53 @@ describe('validateSkillDefinition', () => {
     ).toBe(true);
   });
 
+  it('区分能力实体数值的黑板回退范围与各个具名子技能的施放参数', () => {
+    const child = {
+      ...baseSkill(),
+      skillId: 'first',
+      castResource: {
+        costFrame: 0,
+        cooldownSeconds: 0,
+        maxChargeTime: 1,
+        cost: { resource: 'sp', value: 0, availabilityThreshold: 0 },
+      },
+    };
+    const definition = {
+      lifetime: { kind: 'limited', durationSeconds: { blackboardKey: 'duration', fallback: 0 } },
+      maxStackingCount: { blackboardKey: 'count', fallback: 1 },
+      childSkills: { first: child, second: { ...child, skillId: 'second' } },
+    };
+    expect(validateAbilityEntityDefinition(definition)).toEqual([]);
+    definition.maxStackingCount.fallback = 0;
+    definition.childSkills.second = {
+      ...child,
+      castResource: { ...child.castResource, maxChargeTime: 0 },
+    };
+    expect(validateAbilityEntityDefinition(definition).map(issue => issue.path)).toEqual([
+      '$.childSkills."second".castResource.maxChargeTime',
+      '$.childSkills."second".skillId',
+      '$.maxStackingCount.fallback',
+    ]);
+  });
+
+  it('切换为 Buff 施放时分别校验技能类型条件与不可打断限制', () => {
+    const route = { sequence: { $sequence: null }, requiresCurrentSkillNotInterruptible: true };
+    const validate = (currentSkillTypes?: unknown) =>
+      validateSkillDefinition({
+        ...baseSkill(),
+        switchToBuffCast: { ...route, currentSkillTypes },
+      }).map(issue => issue.path);
+    expect(validate()).toEqual([
+      '$.switchToBuffCast',
+      '$.switchToBuffCast.requiresCurrentSkillNotInterruptible',
+    ]);
+    expect(validate([])).toEqual(['$.switchToBuffCast.currentSkillTypes']);
+    expect(validate(['basicAttack', 'unknown'])).toEqual([
+      '$.switchToBuffCast.currentSkillTypes[1]',
+    ]);
+    expect(validate(['basicAttack'])).toEqual([]);
+  });
+
   it('validates the inline AbilityEntity definition at its spawn site', () => {
     const step: Record<string, unknown> = {
       kind: 'spawnAbilityEntity',
@@ -898,12 +995,7 @@ describe('validateSkillDefinition', () => {
 });
 
 function validateBuff(definition: unknown) {
-  const issues: SkillDefinitionValidationIssue[] = [];
-  validateBuffDefinition(definition, 'fixture', '$.definition', issues, {
-    action: validateActionGraphReference,
-    scheduled: validateScheduledSequence,
-    graph: (value, path, out) => out.push(...validateActionGraphActions(value, path)),
-    contexts: (value, path, entries, out) => validateActionGraphContexts(value, path, entries, out),
-  });
+  const issues: ValidationIssue[] = [];
+  validateBuffDefinition(definition, '$.definition', issues);
   return issues;
 }

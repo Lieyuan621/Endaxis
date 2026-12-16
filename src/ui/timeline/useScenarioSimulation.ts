@@ -12,29 +12,17 @@ import type {
 } from '../../application/simulation/scenarioSimulationService';
 import type { ScenarioDocument } from '../../core/project/schema';
 import {
+  PREVIEW_HISTORY_LIMIT,
+  PREVIEW_IDLE_MS,
   sameScenarioSimulationInputs,
+  sameSimulationSetup,
   previewEndFrame,
 } from '../../application/simulation/scenarioSimulationInputs';
-import type {
-  SkillAvailabilityDiagnosticReason,
-  SkillExecutionDiagnosticReason,
-  ComboWindowDiagnosticReason,
-} from '../../core/projection/skillDiagnostics';
 import { appendSimulationPerformanceSample } from './results/simulationPerformanceAudit';
-import { getSkillCastPlacementChains } from '../../core/project/skillCastPlacement';
-
-export type TimelineSkillDiagnosticReason =
-  | SkillAvailabilityDiagnosticReason
-  | SkillExecutionDiagnosticReason
-  | ComboWindowDiagnosticReason
-  | 'skillGroupInputRejected'
-  | 'skillGroupInterrupted'
-  | `skillInputMismatch: expected '${string}', actual '${string}'`
-  | `skillInputUnknown: ${string}`
-  | `skillCommonTagUnavailable: ${string}`
-  | `skillTypeTagUnavailable: ${string}`
-  | `skillInterruptUnavailable: cast '${string}'`
-  | `skillInterruptUnknown: ${string}`;
+import {
+  projectSkillCastDiagnostics,
+  type TimelineSkillDiagnosticReason,
+} from './results/skillCastDiagnostics';
 
 export interface UseScenarioSimulationOptions {
   readonly scenario: Ref<ScenarioDocument>;
@@ -82,6 +70,28 @@ export function useScenarioSimulation(
 ): UseScenarioSimulationResult {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
   const publishedState = shallowRef<PublishedScenarioSimulation | null>(null);
+  // 仅为紧邻的撤销和重做保留一个落点，不把回执挂到项目的撤销栈上。
+  let previousResult: PublishedScenarioSimulation | null = null;
+  let releasePrevious: ReturnType<typeof setTimeout> | undefined;
+  function forgetPrevious(): void {
+    if (releasePrevious !== undefined) clearTimeout(releasePrevious);
+    releasePrevious = undefined;
+    previousResult = null;
+  }
+  function publish(scenario: ScenarioDocument, run: ScenarioSimulationRun): void {
+    const current = publishedState.value;
+    forgetPrevious();
+    if (
+      current &&
+      current.run.receiptHistory?.length <= PREVIEW_HISTORY_LIMIT &&
+      sameSimulationSetup(current.scenario, scenario) &&
+      !sameScenarioSimulationInputs(current.scenario, scenario)
+    ) {
+      previousResult = current;
+      releasePrevious = setTimeout(forgetPrevious, PREVIEW_IDLE_MS);
+    }
+    publishedState.value = Object.freeze({ scenario, run });
+  }
   const published = computed(() => publishedState.value);
   const run = computed(() => publishedState.value?.run ?? null);
   const running = ref(false);
@@ -140,10 +150,7 @@ export function useScenarioSimulation(
         (isCurrent || !rerunRequested) &&
         !returnedToPublishedScenario;
       if (!canPublish) return false;
-      publishedState.value = Object.freeze({
-        scenario: isCurrent ? options.scenario.value : scenario,
-        run: result,
-      });
+      publish(isCurrent ? options.scenario.value : scenario, result);
       lastPublishedRunId = runId;
       stale.value = !isCurrent;
       return isCurrent;
@@ -166,8 +173,14 @@ export function useScenarioSimulation(
       if (activeRunCount === 0 && rerunRequested) {
         rerunRequested = false;
         const resolvers = queuedResolvers.splice(0);
-        // 等待期间没有新的模拟输入时，本次发布已经满足请求，不再重复计算。
-        if (!aborted && error.value === null && hasCurrentPublication()) {
+        // Worker 可提前发布开场属性。换装中途撤销时，即使战斗回执已匹配，
+        // 也要刷新被临时构筑替换的属性。仅移动技能后撤销仍复用原结果。
+        if (
+          !aborted &&
+          error.value === null &&
+          hasCurrentPublication() &&
+          sameSimulationSetup(scenario, options.scenario.value)
+        ) {
           stale.value = false;
           for (const resolve of resolvers) resolve(true);
         } else {
@@ -188,6 +201,7 @@ export function useScenarioSimulation(
     error.value = null;
     // 保留旧结果仅适用于同一方案的编辑，不能跨方案展示另一条轴的曲线。
     if (publishedState.value?.scenario.id !== options.scenario.value.id) {
+      forgetPrevious();
       publishedState.value = null;
     }
     // 场景一变化立即标脏，使诊断不再冒充当前结果；展示层仍可保留上一份投影，
@@ -236,6 +250,7 @@ export function useScenarioSimulation(
   }
 
   function resetPublication(): void {
+    forgetPrevious();
     publicationEpoch += 1;
     latestRunId += 1;
     cancelPendingTimer();
@@ -260,12 +275,22 @@ export function useScenarioSimulation(
         cancelPendingTimer();
         if (activeRunCount === 0) stale.value = false;
         else if (!sameInputs) rerunRequested = true;
+      } else if (
+        activeRunCount === 0 &&
+        error.value === null &&
+        previousResult &&
+        sameScenarioSimulationInputs(previousResult.scenario, next)
+      ) {
+        cancelPendingTimer();
+        publish(next, previousResult.run);
+        stale.value = false;
       } else if (!sameInputs) scheduleSimulation();
     },
     { immediate: true, flush: 'sync' },
   );
 
   onScopeDispose(() => {
+    forgetPrevious();
     publicationEpoch += 1;
     stopWatch();
     cancelPendingTimer();
@@ -275,104 +300,11 @@ export function useScenarioSimulation(
     unsubscribePerformance();
   });
 
-  const diagnosticsByCastId = computed<
-    ReadonlyMap<string, readonly TimelineSkillDiagnosticReason[]>
-  >(() => {
+  const diagnosticsByCastId = computed(() => {
     const snapshot = publishedState.value;
-    if (snapshot === null) return new Map();
-    const current = snapshot.run;
-    const scenario = snapshot.scenario;
-
-    const diagnostics = [
-      ...current.availabilityDiagnostics.map(diagnostic => ({
-        receiptSequences: diagnostic.receiptSequences,
-        frame: diagnostic.frame,
-        sourceId: diagnostic.sourceId,
-        skillId: diagnostic.skillId,
-        reason: diagnostic.reasons.map(reason => {
-          if (reason === 'skillCommonTagUnavailable' || reason === 'skillTypeTagUnavailable') {
-            const tags = diagnostic.tagBlockers?.[reason];
-            if (tags?.length) return `${reason}: ${tags.join('|')}` as const;
-          }
-          if (reason === 'skillInputMismatch' && diagnostic.actualSkillId !== undefined)
-            return `skillInputMismatch: expected '${diagnostic.skillId}', actual '${diagnostic.actualSkillId}'` as const;
-          if (reason === 'skillInputUnknown' && diagnostic.inputResolutionDetail !== undefined)
-            return `skillInputUnknown: ${diagnostic.inputResolutionDetail}` as const;
-          if (reason === 'skillInterruptUnavailable' && diagnostic.currentCastId !== undefined)
-            return `skillInterruptUnavailable: cast '${diagnostic.currentCastId}'` as const;
-          if (reason === 'skillInterruptUnknown' && diagnostic.interruptionDetail !== undefined)
-            return `skillInterruptUnknown: ${diagnostic.interruptionDetail}` as const;
-          return reason;
-        }),
-      })),
-      ...current.executionDiagnostics.map(diagnostic => ({
-        receiptSequences: diagnostic.receiptSequences,
-        frame: diagnostic.frame,
-        sourceId: diagnostic.sourceId,
-        skillId: diagnostic.skillId,
-        reason: diagnostic.reasons,
-      })),
-      ...current.comboWindowDiagnostics.map(diagnostic => ({
-        receiptSequences: diagnostic.receiptSequences,
-        frame: diagnostic.frame,
-        sourceId: diagnostic.sourceId,
-        skillId: diagnostic.skillId,
-        reason: diagnostic.reasons,
-      })),
-    ];
-    const byCastId = new Map<string, TimelineSkillDiagnosticReason[]>();
-    const inputFrames = new Map<string, number>();
-    for (const entry of current.receiptHistory.entries()) {
-      if (entry.event === 'SkillInputProcessed' && typeof entry.data?.castId === 'string')
-        inputFrames.set(entry.data.castId, entry.frame);
-    }
-    const addReasons = (castId: string, reasons: readonly TimelineSkillDiagnosticReason[]) => {
-      byCastId.set(castId, [...new Set([...(byCastId.get(castId) ?? []), ...reasons])]);
-    };
-    for (const diagnostic of diagnostics) {
-      // 接续成员没有保存开始帧；优先使用回执中的释放身份，不靠同技能、同时间猜身份。
-      const castIds = new Set(
-        diagnostic.receiptSequences.flatMap(sequence => {
-          const castId = current.receiptHistory.get(sequence)?.data?.castId;
-          return typeof castId === 'string' ? [castId] : [];
-        }),
-      );
-      if (castIds.size > 0) {
-        for (const castId of castIds) addReasons(castId, diagnostic.reason);
-        continue;
-      }
-      for (const track of scenario.tracks) {
-        if (track === null || track.id !== diagnostic.sourceId) continue;
-        for (const cast of track.skillCasts) {
-          if (cast.source.kind !== 'operatorSkill') continue;
-          if (
-            cast.source.skillKey === diagnostic.skillId &&
-            (inputFrames.get(cast.id) ?? cast.placement.startFrame) === diagnostic.frame
-          ) {
-            addReasons(cast.id, diagnostic.reason);
-          }
-        }
-      }
-    }
-    for (const entry of current.receiptHistory.entries()) {
-      if (entry.event !== 'SkillInputGroupBlocked') continue;
-      const track = scenario.tracks.find(track => track?.id === entry.sourceId);
-      if (!track) continue;
-      const chain = getSkillCastPlacementChains(track.skillCasts).find(
-        chain => chain.anchor.id === entry.data?.anchorCastId,
-      );
-      if (!chain) continue;
-      const start = chain.casts.findIndex(cast => cast.id === entry.data?.castId);
-      if (start < 0) continue;
-      const reason =
-        entry.data?.reason === 'inputRejected'
-          ? 'skillGroupInputRejected'
-          : 'skillGroupInterrupted';
-      for (const cast of chain.casts.slice(start)) {
-        if (!cast.presentation?.disabled) addReasons(cast.id, [reason]);
-      }
-    }
-    return byCastId;
+    return snapshot === null
+      ? new Map<string, readonly TimelineSkillDiagnosticReason[]>()
+      : projectSkillCastDiagnostics(snapshot.scenario, snapshot.run);
   });
 
   return {

@@ -9,8 +9,11 @@ import type {
   SkillCastDocument,
   TrackIndex,
 } from '../../../core/project/schema';
-import { appendScenarioMarkers } from '../../../core/project/scenarioMarkers';
-import type { TimelineDocumentIdAllocator } from './placeSkillGroup';
+import {
+  appendScenarioMarkers,
+  markerSupportsPreparation,
+} from '../../../core/project/scenarioMarkers';
+import type { TimelineDocumentIdAllocator } from '../../../application/editor/projectDocumentIdAllocator';
 import {
   clipboardSource,
   clipboardTrackDestinations,
@@ -21,6 +24,7 @@ import {
 import {
   cloneTimelineDocument,
   instantiateTimelinePoint,
+  minimumEditableTimelineInputFrame,
   type TimelineItem,
   type TimelineItemRef,
   type TimelinePointCopy,
@@ -48,29 +52,39 @@ export interface PasteTimelineActionsResult {
   readonly itemRefs: readonly TimelineItemRef[];
 }
 
+export function canCopyTimelineItems(items: readonly TimelineItem[]): boolean {
+  return (
+    items.length > 0 && items.every(item => item.ref.kind === 'skill' || item.point !== undefined)
+  );
+}
+
 /** 混合选区使用同一原点。技能内部连接仍由技能复制规则处理。 */
 export function copyTimelineItems(
   scenario: ScenarioDocument,
   items: readonly TimelineItem[],
   starts: ReadonlyMap<string, number>,
 ): TimelineActionClipboard | null {
-  if (!items.length || items.some(item => item.ref.kind !== 'skill' && !item.copy)) return null;
-  const skills = copyTimelineActions(
-    scenario,
-    new Set(items.filter(item => item.ref.kind === 'skill').map(item => item.ref.id)),
-    starts,
-  );
-  const points = items.flatMap(item => (item.copy ? [item.copy()] : []));
+  if (!canCopyTimelineItems(items)) return null;
+  const ids = new Set<string>();
+  const points: TimelinePointCopy[] = [];
+  let originFrame = Infinity;
+  for (const { ref, point, trackIndex } of items) {
+    if (point) {
+      points.push({
+        marker: cloneTimelineDocument(point),
+        trackIndex,
+      });
+      originFrame = Math.min(originFrame, point.frame);
+    } else ids.add(ref.id);
+  }
+  const skills = ids.size ? copyTimelineActions(scenario, ids, starts) : null;
   return {
     casts: skills?.casts ?? [],
     source: skills?.source ?? clipboardSource(scenario),
     hitOverrides: skills?.hitOverrides,
     connections: skills?.connections ?? [],
     points,
-    originFrame: Math.min(
-      skills?.originFrame ?? Infinity,
-      ...points.map(point => point.marker.frame),
-    ),
+    originFrame: Math.min(skills?.originFrame ?? Infinity, originFrame),
   };
 }
 
@@ -93,9 +107,14 @@ export function copyTimelineActions(
 
   const copiedIds = new Set(casts.map(entry => entry.cast.id));
 
+  let originFrame = Infinity;
   for (const { cast } of casts) {
     const previous = cast.placement.afterCastId;
-    if (previous === undefined || copiedIds.has(previous)) continue;
+    if (previous === undefined) {
+      originFrame = Math.min(originFrame, cast.placement.startFrame);
+      continue;
+    }
+    if (copiedIds.has(previous)) continue;
     const startFrame = resolvedStartFrames?.get(cast.id);
     if (startFrame === undefined || !Number.isInteger(startFrame))
       throw new Error(
@@ -103,13 +122,10 @@ export function copyTimelineActions(
       );
     // 只有显式复制的边界才物化；完整复制的链保持相对关系，也不修改原存档。
     cast.placement = { startFrame };
+    originFrame = Math.min(originFrame, startFrame);
   }
   return {
-    originFrame: Math.min(
-      ...casts.flatMap(entry =>
-        entry.cast.placement.startFrame === undefined ? [] : [entry.cast.placement.startFrame],
-      ),
-    ),
+    originFrame,
     casts,
     source: clipboardSource(scenario),
     hitOverrides: copyHitOverrides(scenario, copiedIds),
@@ -151,12 +167,13 @@ export function pasteTimelineActions(
   ) {
     return { scenario, skillCastIds: [], itemRefs: [], rejection: 'unmatchedTracks' };
   }
-  let minimum = -scenario.battle.prepFrames;
+  let minimum = minimumEditableTimelineInputFrame(scenario);
   let lastFrame = clipboard.originFrame;
   for (const { cast } of clipboard.casts)
     lastFrame = Math.max(lastFrame, cast.placement.startFrame ?? lastFrame);
-  for (const { marker, minimumFrame } of clipboard.points ?? []) {
-    minimum = Math.max(minimum, minimumFrame - (marker.frame - clipboard.originFrame));
+  for (const { marker } of clipboard.points ?? []) {
+    if (!markerSupportsPreparation(marker.kind))
+      minimum = Math.max(minimum, clipboard.originFrame - marker.frame);
     lastFrame = Math.max(lastFrame, marker.frame);
   }
   const maximum = scenario.battle.durationFrames - (lastFrame - clipboard.originFrame);
@@ -169,7 +186,9 @@ export function pasteTimelineActions(
     castIds.set(entry.cast.id, ids.allocate('skillCast'));
   }
 
-  const tracks = [...scenario.tracks] as ScenarioDocument['tracks'];
+  const tracks: ScenarioDocument['tracks'] = clipboard.casts.length
+    ? [...scenario.tracks]
+    : scenario.tracks;
   const createdIds: string[] = [];
   for (const entry of clipboard.casts) {
     const destination = destinations.get(entry.trackIndex)!;
@@ -199,7 +218,9 @@ export function pasteTimelineActions(
     createdIds.push(skillCastId);
   }
 
-  const connections = [...scenario.connections];
+  const connections = clipboard.connections.length
+    ? [...scenario.connections]
+    : scenario.connections;
   for (const connection of clipboard.connections) {
     const from = remapEndpoint(connection.from, castIds);
     const to = remapEndpoint(connection.to, castIds);

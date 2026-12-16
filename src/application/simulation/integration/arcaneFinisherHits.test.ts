@@ -2,7 +2,7 @@ import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { arcane } from '../../../data/operators/arcane.generated';
-import { placeSkillGroup } from '../../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it('诀处决按原生分段与目标触发间隔执行，不合并成旧版单次伤害', async () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TRACK_GEAR_SLOTS, type TrackGearSlot } from '../../../core/project/trackEquipment';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 /**
  * 时间轴单轨固定头部，只展示定义身份和稳定配装槽位。
@@ -8,7 +9,6 @@ import { primaryModifier } from '../../keyboard/primaryModifier';
 import { useI18n } from 'vue-i18n';
 import { computed, nextTick, ref, watch } from 'vue';
 import type { TimelineTrackViewModel } from '../timelineEditorViewModel';
-import type { LoadoutGearSlot } from '../library/loadoutBuildViewModel';
 import OperatorSupportNotice from '../library/OperatorSupportNotice.vue';
 import { getOperatorAvatarPath } from '../../gameAssetPaths';
 import { publicAssetUrl } from '../../../utils/publicAssetUrl';
@@ -31,7 +31,7 @@ const props = defineProps<{
   reorderSource: boolean;
   reorderTarget: boolean;
   weaponIcon: string | null;
-  gearIcons: Readonly<Record<LoadoutGearSlot, string | null>>;
+  gearIcons: Readonly<Record<TrackGearSlot, string | null>>;
   activeGearSetLabel: string;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -53,7 +53,7 @@ const emit = defineEmits<{
   presets: [];
   adjust: [];
   weapon: [];
-  gear: [slot: LoadoutGearSlot];
+  gear: [slot: TrackGearSlot];
   updateInitialUltimateEnergy: [value: number];
 }>();
 
@@ -360,7 +360,7 @@ function startReorder(event: DragEvent): void {
           <span v-else class="weapon-placeholder" aria-hidden="true"></span>
         </button>
         <button
-          v-for="slot in ['armor', 'gloves', 'accessory1', 'accessory2'] as const"
+          v-for="slot in TRACK_GEAR_SLOTS"
           :key="slot"
           type="button"
           class="gear-slot"

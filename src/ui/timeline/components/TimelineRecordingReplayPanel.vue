@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
-import { computed, nextTick, ref, watch } from 'vue';
-import { ClickOutside as vClickOutside } from 'element-plus';
+import { computed, ref, watch } from 'vue';
 import TimelineContextMenuPortal from '../interaction/TimelineContextMenuPortal.vue';
 import TimelineRecordingReplayMenuGroup from '../interaction/TimelineRecordingReplayMenuGroup.vue';
-import { useInteractionSession } from '../../interaction/interactionSessionContext';
-import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaNumberInput } from '@/design-system';
 import { MAX_BATTLE_DURATION_FRAMES } from '../../../core/project/schema';
@@ -67,13 +64,11 @@ const visibleRows = computed(() =>
   ),
 );
 const rowMenu = ref<{ frame: number; x: number; y: number }>();
-const menuElement = ref<HTMLElement>();
 function closeMenu() {
   rowMenu.value = undefined;
 }
-usePopoverInteractionBoundary(useInteractionSession(), () => !!rowMenu.value, closeMenu);
 watch(() => [props.imported, props.offsetFrames, props.busy], closeMenu);
-async function openMenu(event: MouseEvent, press: PlaybackRow) {
+function openMenu(event: MouseEvent, press: PlaybackRow) {
   if (scenarioReadOnly.value || !props.imported || props.busy) return;
   event.preventDefault();
   event.stopPropagation();
@@ -82,14 +77,6 @@ async function openMenu(event: MouseEvent, press: PlaybackRow) {
     x: event.clientX,
     y: event.clientY,
   };
-  await nextTick();
-  const menu = menuElement.value;
-  if (!menu || !rowMenu.value) return;
-  rowMenu.value.x = Math.max(6, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 6));
-  rowMenu.value.y = Math.max(
-    6,
-    Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 6),
-  );
 }
 function inferFromRow() {
   if (rowMenu.value) emit('infer', rowMenu.value.frame);
@@ -171,19 +158,8 @@ function inferFromRow() {
       </div>
     </div>
     <p v-else class="press-empty">{{ t('battleInput.noPresses') }}</p>
-    <TimelineContextMenuPortal>
-      <div
-        v-if="rowMenu"
-        ref="menuElement"
-        v-click-outside="closeMenu"
-        role="menu"
-        class="timeline-context-menu"
-        :style="{ left: rowMenu.x + 'px', top: rowMenu.y + 'px' }"
-        @contextmenu.prevent
-        @pointerdown.stop
-      >
-        <TimelineRecordingReplayMenuGroup @infer="inferFromRow" />
-      </div>
+    <TimelineContextMenuPortal role="menu" :position="rowMenu" @close="closeMenu">
+      <TimelineRecordingReplayMenuGroup @infer="inferFromRow" />
     </TimelineContextMenuPortal>
   </section>
 </template>

@@ -1,4 +1,10 @@
 import {
+  setTrackGear,
+  setTrackOperator,
+  setTrackWeapon,
+  swapTimelineTracks,
+} from '../../../application/editor/trackCommands';
+import {
   applyInitialUltimateEnergyPreset,
   setUnifiedInitialUltimateEnergy,
   updateTrackInitialUltimateEnergy,
@@ -25,6 +31,8 @@ import {
   setHitOverride,
   setHitWeaknessBreakStagger,
   setSkillCastInitialBlackboard,
+  setSkillCastPresentation,
+  setSkillCastRandomSeed,
   updateDodgeMarker,
   setScenarioBuffAttributes,
   setGlobalConfig,
@@ -33,10 +41,6 @@ import {
   setBattleDurationFrames,
   setBattlePrepFrames,
   setTimelinePrepExpanded,
-  setTrackGear,
-  setTrackOperator,
-  setTrackWeapon,
-  swapTimelineTracks,
   updateBattleResourceRule,
 } from './timelineDocumentCommands';
 import { createScenarioEditorSession } from '../../../test/scenarioEditorSession';
@@ -70,6 +74,49 @@ describe('battle axis commands', () => {
     });
     const cleared = setSkillCastInitialBlackboard(saved, 0, cast.id, {});
     expect(cleared.tracks[0]!.skillCasts[0]!.simulationInputs).toEqual({ randomSeed: 7 });
+  });
+  it('清空最后一个模拟参数后省略覆盖，重复写入原值保留文档引用', () => {
+    const original = scenario();
+    const id = 'cast:1';
+    expect(setSkillCastInitialBlackboard(original, 0, id, {})).toBe(original);
+    const updated = setSkillCastInitialBlackboard(original, 0, id, { x: 1, y: 2 });
+    expect(setSkillCastInitialBlackboard(updated, 0, id, { y: 2, x: 1 })).toBe(updated);
+    const seeded = setSkillCastRandomSeed(updated, 0, id, 0);
+    expect(setSkillCastRandomSeed(seeded, 0, id, null)).toEqual(updated);
+    expect(setSkillCastInitialBlackboard(updated, 0, id, {})).toStrictEqual(original);
+  });
+
+  it('跨轨道批量更新只修改选中的技能块，保留未变的轨道并可一次撤销', () => {
+    const original = scenario(true);
+    const first = original.tracks[0]!;
+    const other = { ...cast(), id: 'other' };
+    first.skillCasts.push(other);
+    original.tracks[2] = { ...first, id: 't2', skillCasts: [{ ...cast(), id: 'b' }] };
+    original.tracks[3] = { ...first, id: 't3', skillCasts: [{ ...cast(), id: 'c' }] };
+    const ids = new Set(['cast:1', 'b']);
+    const session = createScenarioEditorSession(original);
+    const color = { field: 'color', value: '#ffa500' } as const;
+    expect(session.commit('color', s => setSkillCastPresentation(s, ids, color))).toBe(true);
+    const current = session.snapshot.scenario;
+    expect(current.tracks[0]!.skillCasts[0]!.presentation).toEqual({
+      locked: true,
+      color: '#ffa500',
+    });
+    expect(current.tracks[2]!.skillCasts[0]!.presentation).toEqual({ color: '#ffa500' });
+    expect(current.tracks[0]!.skillCasts[1]).toBe(other);
+    expect(current.tracks[3]).toBe(original.tracks[3]);
+    expect(setSkillCastPresentation(current, ids, color)).toBe(current);
+    expect(setSkillCastPresentation(current, ids, { field: 'disabled', value: false })).toBe(
+      current,
+    );
+    expect(setSkillCastPresentation(current, ids, { field: 'locked', value: true }).tracks[0]).toBe(
+      current.tracks[0],
+    );
+    expect(() => setSkillCastPresentation(current, ids, { field: 'color', value: '' })).toThrow(
+      'color',
+    );
+    expect(session.undo()).toBe(true);
+    expect(session.snapshot.scenario).toEqual(original);
   });
   it('changes the visual prep inset without shifting real battle frames', () => {
     const original = scenario();
@@ -467,7 +514,7 @@ describe('skill document editing', () => {
     ];
     const arcaneBuild = { ...perlicaBuild, operatorSlug: 'arcane' };
 
-    const updated = setTrackOperator(original, 0, arcaneBuild, 'track:0');
+    const updated = setTrackOperator(original, 0, { operator: arcaneBuild, id: 'track:0' });
 
     expect(updated.tracks[0]!.operator).toEqual(arcaneBuild);
     expect(updated.tracks[0]!.skillCasts).toEqual([]);
@@ -541,17 +588,15 @@ describe('skill document editing', () => {
         mode: 'ready',
       },
     ];
-    const changed = setTrackOperator(
-      original,
-      0,
-      { ...perlicaBuild, operatorSlug: 'arcane' },
-      'track:new',
-    );
+    const changed = setTrackOperator(original, 0, {
+      operator: { ...perlicaBuild, operatorSlug: 'arcane' },
+      id: 'track:new',
+    });
     expect(changed.battle).toBe(original.battle);
     const id = original.tracks[0]!.id;
     original.editor.initialUltimateEnergyPreset = { mode: 'full', customByTrackId: { [id]: 55 } };
     original.battle.comboSkillPriority = { enabled: true, operatorOrder: [id] };
-    const cleared = setTrackOperator(original, 0, null, 'unused');
+    const cleared = setTrackOperator(original, 0, null);
     expect(cleared.editor.initialUltimateEnergyPreset?.customByTrackId).toEqual({});
     expect(cleared.battle.comboSkillPriority?.operatorOrder).toEqual([]);
     expect(original.editor.initialUltimateEnergyPreset.customByTrackId[id]).toBe(55);

@@ -1,3 +1,4 @@
+import { abilityEventSkillCastInfo } from '../events/combatAbilityEvent';
 import { singleTargetList } from '../../game-data/logicalAbilityEntity';
 import { describe, expect, it, vi } from 'vitest';
 import type { AbilityEvent } from '../../../../packages/game-data-contract/src/abilityEvents';
@@ -8,6 +9,8 @@ import type {
 import type { ResolvedActionSequence } from '../../compiler/combatProgram';
 import { createActionGraphCompilation } from '../../compiler/compileActionGraph';
 import type { CompiledEquipmentContribution } from '../../compiler/compileEquipment';
+import { ActionBlackboard } from '../actions/actionBlackboard';
+import { ActionExecutionTrace } from '../actions/actionExecutionTrace';
 import { createTestBuffReference } from '../buffs/buffTestFixtures';
 import { AbilityEventDispatcher } from '../events/abilityEventDispatcher';
 import { createEventBuff } from '../events/buffEventTestFixture';
@@ -215,7 +218,7 @@ describe('EquipmentEventRuntime', () => {
       expect(context?.event && 'payload' in context.event ? context.event.payload : undefined).toBe(
         published.payload,
       );
-      expect(context?.eventSkillCastInfo).toBeNull();
+      expect(abilityEventSkillCastInfo(context?.event)).toBeNull();
       return true;
     });
     const runtime = createEnabledEquipmentRuntime(
@@ -402,6 +405,34 @@ describe('EquipmentEventRuntime', () => {
     expect(runtime.blackboardFor(1).getNumber('counter')).toBe(1);
     runtime.dispose();
     expect(() => runtime.blackboardFor(0)).toThrow('not active');
+  });
+
+  it('装备订阅数量不匹配时不注册新的监听，也不创建动作执行器', () => {
+    const { semanticEvents } = createNativeEventFixture();
+    const createExecutor = vi.fn(() => ({ execute: () => true, evaluate: () => true }));
+    const original = createEnabledEquipmentRuntime(
+      semanticEvents,
+      'operator:a',
+      [contribution],
+      createExecutor,
+    );
+    const saved = structuredClone(original.runtimeState);
+    saved.contributions.get(0)!.host.registrations.pop();
+    const register = vi.spyOn(semanticEvents, 'register');
+    expect(
+      () =>
+        new EquipmentEventRuntime(
+          semanticEvents,
+          'operator:a',
+          [contribution],
+          createExecutor,
+          undefined,
+          saved,
+        ),
+    ).toThrow('response state does not match');
+    expect(register).not.toHaveBeenCalled();
+    expect(createExecutor).not.toHaveBeenCalled();
+    original.dispose();
   });
 
   it('恢复装备贡献时按原订阅重绑，共享保存黑板且只清理恢复分支子 Buff', () => {
@@ -600,7 +631,7 @@ describe('EquipmentEventRuntime', () => {
       () => ({
         execute: (_step, context) => {
           expect(context?.event).toBe(published);
-          received.push(context?.eventSkillCastInfo);
+          received.push(abilityEventSkillCastInfo(context?.event));
           return true;
         },
         evaluate: () => true,
@@ -686,6 +717,46 @@ describe('EquipmentEventRuntime', () => {
     expect(finished).toEqual([1, 2]);
     runtime.dispose();
     expect(finished).toEqual([1, 2]);
+  });
+  it('技能同步触发的装备动作保留执行追踪，响应序列只绑定一次', () => {
+    const { semanticEvents, emitOutputDamage } = createNativeEventFixture();
+    const trace = new ActionExecutionTrace('skill');
+    const execute = vi.fn(() => true);
+    const create = vi.fn(() => ({
+      executionTrace: { recorder: trace, frame: () => 20, receiptCount: () => 0 },
+      execute,
+      evaluate: () => true,
+    }));
+    const runtime = createEnabledEquipmentRuntime(
+      semanticEvents,
+      'operator:a',
+      [contribution],
+      create,
+    );
+    expect(create).not.toHaveBeenCalled();
+    const context = { blackboard: new ActionBlackboard(), executionActionId: 'skill' };
+    const trigger = () =>
+      trace.run(
+        context,
+        20,
+        contribution.eventHandlers[0]!.sequence.graph,
+        'step-0',
+        'skill',
+        'execute',
+        () => 0,
+        () => emitOutputDamage({ sourceId: 'operator:a', tags: ['normalSkill'] }),
+      );
+    trigger();
+    trigger();
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenCalledOnce();
+    const records = trace.records.filter(
+      record => record.phase === 'execute' && record.response?.name === 'outputDamage',
+    );
+    expect(records).toHaveLength(2);
+    for (const record of records) expect(trace.records[record.parent!]!.invocation).toBe('skill');
+    expect(records[0]!.executionHostId).toBe(records[1]!.executionHostId);
+    runtime.dispose();
   });
   it('executes a matching handler once with explicit equipment source identity', () => {
     const { semanticEvents: events, emitOutputDamage } = createNativeEventFixture();
@@ -840,7 +911,7 @@ describe('EquipmentEventRuntime', () => {
         event: 'beforeCastSkill',
         payload: { skillCastId: 7 },
       });
-      observed = context?.eventSkillCastInfo;
+      observed = abilityEventSkillCastInfo(context?.event);
       return true;
     });
     const createExecutor = vi.fn(
@@ -890,7 +961,7 @@ describe('EquipmentEventRuntime', () => {
     });
     expect(execute).toHaveBeenCalledOnce();
     expect(observed).toBeUndefined();
-    expect(execute.mock.calls[0]?.[1]?.eventSkillCastInfo).toBeUndefined();
+    expect(abilityEventSkillCastInfo(execute.mock.calls[0]?.[1]?.event)).toBeUndefined();
   });
 
   it('把公共 AbilityEvent 的 InputTarget 传入配装动作上下文', () => {

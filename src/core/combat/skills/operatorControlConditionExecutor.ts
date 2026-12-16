@@ -1,11 +1,7 @@
 import type { ConditionFor } from '../actions/combatOperationDispatch';
-import type { CompiledTargetQuery } from '../../compiler/compiledGraphData';
 
-import {
-  firstRuntimeEntityTarget,
-  type RuntimeTargetRef,
-} from '../../game-data/logicalAbilityEntity';
-import type { CombatOperationContext } from './skillRuntime';
+import { firstRuntimeEntityTarget } from '../../game-data/logicalAbilityEntity';
+import type { QueryCombatTargets, CombatOperationContext } from './skillRuntime';
 
 /**
  * 判断给定目标是否为当前主控。
@@ -14,10 +10,7 @@ import type { CombatOperationContext } from './skillRuntime';
 
 interface OperatorControlConditionExecutorDependencies {
   readonly isOperatorControlled: (operatorId: string) => boolean;
-  readonly queryTargets: (
-    query: CompiledTargetQuery,
-    context: CombatOperationContext,
-  ) => readonly RuntimeTargetRef[];
+  readonly queryTargets: QueryCombatTargets;
 }
 
 export class OperatorControlConditionExecutor {

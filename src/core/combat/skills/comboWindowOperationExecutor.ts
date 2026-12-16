@@ -2,7 +2,7 @@ import type { ConditionFor } from '../actions/combatOperationDispatch';
 import type { OperationFor } from '../../compiler/combatProgram';
 
 /** 把技能调度中的开启连携窗口步骤接到场景级连携账本。 */
-import type { CombatOperationContext, CombatOperationExecutor } from './skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from './skillRuntime';
 import type { ComboWindowRuntime } from './comboWindowRuntime';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import { firstRuntimeEntityTarget } from '../../game-data/logicalAbilityEntity';
@@ -16,7 +16,7 @@ export class ComboWindowOperationExecutor {
     ) => string = () => {
       throw new Error('current combo skill slot resolver is unavailable');
     },
-    readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']> = () => {
+    readonly queryTargets: QueryCombatTargets = () => {
       throw new Error('combo condition target query is unavailable');
     },
     readonly canTriggerComboSkill: (ownerId: string, skillKey: string) => boolean = () => {

@@ -151,11 +151,7 @@ export interface SelfRotateActionSource {
   readonly immediateRotate: boolean;
 }
 
-export interface TeleportActionSource {
-  readonly kind: 'teleport';
-  readonly target: TargetReferenceSource;
-  readonly radius: ScalarSource;
-}
+export type TeleportActionSource = ReturnType<typeof parseTeleportActionSource>;
 
 export type DisableRootMotionActionSource = ReturnType<typeof parseDisableRootMotionActionSource>;
 
@@ -304,42 +300,19 @@ export function parseSelfRotateActionSource(value: unknown, path: string): SelfR
   };
 }
 
-export function parseTeleportActionSource(
-  value: unknown,
-  path: string,
-  inheritedBlackboard: BlackboardLevelValues,
-): TeleportActionSource {
-  const action = requireActionRecord(
-    value,
-    [
-      'teleportTo',
-      'radius',
-      'allowCheckMainCharPosToDestPathAvailable',
-      'throughWall',
-      'clampDirToXZ',
-      'checkMaxDistance',
-      'maxDistance',
-      'ignoreNavmeshLink',
-      'snapToFloor',
-    ],
-    path,
-  );
-  requireBoolean(
-    action.allowCheckMainCharPosToDestPathAvailable,
-    `${path}.allowCheckMainCharPosToDestPathAvailable`,
-  );
-  requireBoolean(action.throughWall, `${path}.throughWall`);
-  requireBoolean(action.clampDirToXZ, `${path}.clampDirToXZ`);
-  requireBoolean(action.checkMaxDistance, `${path}.checkMaxDistance`);
-  requireNumber(action.maxDistance, `${path}.maxDistance`);
-  requireBoolean(action.ignoreNavmeshLink, `${path}.ignoreNavmeshLink`);
-  requireBoolean(action.snapToFloor, `${path}.snapToFloor`);
-  return {
-    kind: 'teleport',
-    target: parseTargetReferenceSource(action.teleportTo, `${path}.teleportTo`),
-    radius: parseScalarSource(action.radius, `${path}.radius`, inheritedBlackboard),
-  };
-}
+export const parseTeleportActionSource = defineActionParser(
+  'teleport',
+  { target: ['teleportTo', parseTargetReferenceSource], radius: parseScalarSource },
+  {
+    allowCheckMainCharPosToDestPathAvailable: requireBoolean,
+    throughWall: requireBoolean,
+    clampDirToXZ: requireBoolean,
+    checkMaxDistance: requireBoolean,
+    maxDistance: requireNumber,
+    ignoreNavmeshLink: requireBoolean,
+    snapToFloor: requireBoolean,
+  },
+);
 
 /**
  * 原生动作仅在执行期添加禁止根运动的标签，并在 OnEnd 释放句柄。Data 没有额外载荷；

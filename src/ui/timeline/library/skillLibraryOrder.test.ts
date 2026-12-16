@@ -13,12 +13,10 @@ function entry(
     skillGroupKey: key,
     operationType,
     ...(nameKey === undefined ? {} : { nameKey }),
-    groupPlacementSkillKeys: [key],
     skills: [
       {
         skillKey: key,
         timelineBlockFrames: 1,
-        source: { kind: 'operatorSkill', skillGroupKey: key, skillKey: key },
       },
     ],
   };

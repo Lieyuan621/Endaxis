@@ -1,5 +1,4 @@
-import { firstInputAtOrAfter } from '../runtime/scheduledInputBoundary';
-import type { DodgeInputRuntimeState, ScheduledDodgeInput } from '../state/environmentState';
+import type { DodgeInputRuntimeState, DodgeInput, DashInput } from '../state/environmentState';
 import type { CombatClock } from '../time/combatClock';
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
 
@@ -45,7 +44,7 @@ interface DodgeReceiptDetails {
     reason: 'missingAbilityEventPublisher' | 'nativeSuccessNotTriggered' | 'nativeSkillNotStarted';
   };
 }
-type DodgeReceiptFact = {
+export type DodgeReceiptFact = {
   [Event in keyof DodgeReceiptDetails]: { event: Event; data: DodgeReceiptDetails[Event] };
 }[keyof DodgeReceiptDetails];
 
@@ -68,54 +67,24 @@ export function recordDodgeReceipt(
 }
 
 export interface DodgeInputRuntimeOptions {
-  readonly inputBoundary?: number;
-  readonly clock: Pick<CombatClock, 'frame'>;
-  readonly inputs: readonly ScheduledDodgeInput[];
-  readonly executeDash: (
-    input: Extract<ScheduledDodgeInput, { readonly kind: 'dash' }>,
-    recordedPressIndex?: number,
-  ) => boolean;
+  readonly executeDash: (input: DashInput, recordedPressIndex?: number) => boolean;
   readonly declarePerfectDodgeSuccess: (
-    input: Extract<ScheduledDodgeInput, { readonly kind: 'perfectDodgeSuccess' }>,
+    input: Extract<DodgeInput, { readonly kind: 'perfectDodgeSuccess' }>,
   ) => void;
 }
 
-/** 按固定帧消费 Dash 输入和人工成功事实；未来输入仍保存在程序侧。 */
+/** 处理当前帧的闪避输入、极限闪避判定和延迟生效的结果。 */
 export class DodgeInputRuntime {
-  #nextIndex: number;
-  readonly #clock: DodgeInputRuntimeOptions['clock'];
-  readonly #inputs: readonly ScheduledDodgeInput[];
-  readonly #executeDash: DodgeInputRuntimeOptions['executeDash'];
-  readonly #declarePerfectDodgeSuccess: DodgeInputRuntimeOptions['declarePerfectDodgeSuccess'];
+  constructor(private readonly options: DodgeInputRuntimeOptions) {}
 
-  constructor(options: DodgeInputRuntimeOptions) {
-    this.#clock = options.clock;
-    this.#inputs = [...options.inputs];
-    this.#executeDash = options.executeDash;
-    this.#declarePerfectDodgeSuccess = options.declarePerfectDodgeSuccess;
-    let previousFrame = Number.NEGATIVE_INFINITY;
-    for (const [index, input] of this.#inputs.entries()) {
-      if (!Number.isSafeInteger(input.frame))
-        throw new RangeError(`dodgeInputs[${index}].frame must be a safe integer`);
-      if (input.frame < previousFrame)
-        throw new Error('scheduled dodge inputs must be ordered by frame');
-      if (input.dodgeId.length === 0 || input.operatorId.length === 0)
-        throw new TypeError(`dodgeInputs[${index}] requires stable dodge and operator identities`);
-      previousFrame = input.frame;
-    }
-    this.#nextIndex = firstInputAtOrAfter(this.#inputs, options.inputBoundary ?? -Infinity);
+  /** 同一帧的所有 Dash 先于完美闪避成功事件。 */
+  applyInputs(state: DodgeInputRuntimeState, inputs: readonly DodgeInput[] | undefined): void {
+    if (!inputs?.length) return;
+    for (const kind of ['dash', 'perfectDodgeSuccess'] as const)
+      for (const input of inputs) if (input.kind === kind) this.applyInput(state, input);
   }
 
-  applyCurrentFrame(state: DodgeInputRuntimeState): void {
-    while (true) {
-      const input = this.#inputs[this.#nextIndex];
-      if (input === undefined || input.frame > this.#clock.frame) return;
-      this.applyInput(state, input);
-      this.#nextIndex += 1;
-    }
-  }
-
-  applyInput(state: DodgeInputRuntimeState, input: ScheduledDodgeInput): void {
+  applyInput(state: DodgeInputRuntimeState, input: DodgeInput): void {
     if (input.kind === 'dash') {
       this.applyDash(state, input);
       return;
@@ -123,36 +92,13 @@ export class DodgeInputRuntime {
     if (state.declaredSuccessIds.has(input.dodgeId))
       throw new Error(`duplicate perfectDodgeSuccess input '${input.dodgeId}'`);
     state.declaredSuccessIds.add(input.dodgeId);
-    this.#declarePerfectDodgeSuccess(input);
+    this.options.declarePerfectDodgeSuccess(input);
   }
 
-  applyDash(
-    state: DodgeInputRuntimeState,
-    input: Extract<ScheduledDodgeInput, { readonly kind: 'dash' }>,
-    recordedPressIndex?: number,
-  ): void {
+  applyDash(state: DodgeInputRuntimeState, input: DashInput, recordedPressIndex?: number): void {
     if (state.executedDashIds.has(input.dodgeId))
       throw new Error(`duplicate dash input '${input.dodgeId}'`);
-    if (this.#executeDash(input, recordedPressIndex)) state.executedDashIds.add(input.dodgeId);
+    if (this.options.executeDash(input, recordedPressIndex))
+      state.executedDashIds.add(input.dodgeId);
   }
-}
-
-export function sameDodgeInput(
-  left: ScheduledDodgeInput | null,
-  right: ScheduledDodgeInput | null,
-): boolean {
-  if (left === right) return true;
-  if (
-    left === null ||
-    right === null ||
-    left.kind !== right.kind ||
-    left.frame !== right.frame ||
-    left.dodgeId !== right.dodgeId ||
-    left.operatorId !== right.operatorId
-  )
-    return false;
-  return (
-    left.kind === 'perfectDodgeSuccess' ||
-    (right.kind === 'dash' && left.direction === right.direction)
-  );
 }

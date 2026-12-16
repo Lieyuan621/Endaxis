@@ -10,6 +10,8 @@ import type {
   AbilityEntityTargetRef,
   LogicalAbilityEntityDefinition,
   OwnerSpawnedAbilityEntityQuery,
+  EntityTargetRef,
+  EnemyTargetRef,
   RuntimeTargetRef,
 } from '../../game-data/logicalAbilityEntity';
 import {
@@ -132,7 +134,7 @@ export interface LogicalAbilityEntityRuntimeHooks {
   spawned?(snapshot: LogicalAbilityEntitySnapshot, producedBy?: CombatObjectRef): void;
   childSkillRequested?(snapshot: LogicalAbilityEntitySnapshot, skillId: string): void;
   killed?(snapshot: LogicalAbilityEntitySnapshot, reason: LogicalAbilityEntityFinishReason): void;
-  soulDisabled?(entity: AbilityEntityTargetRef, mainBody: RuntimeTargetRef): void;
+  soulDisabled?(entity: AbilityEntityTargetRef, mainBody: EnemyTargetRef): void;
   finished?(snapshot: LogicalAbilityEntitySnapshot, reason: LogicalAbilityEntityFinishReason): void;
   timedMarkerCreated?(snapshot: TimedMarkerSnapshot): void;
   timedMarkerFinished?(snapshot: TimedMarkerSnapshot, reason: TimedMarkerFinishReason): void;
@@ -401,7 +403,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
     this.#instances.set(instance.state.instanceId, instance);
     this.runtimeState.instances.set(instance.state.instanceId, instance.state);
     if (soulMainBody !== undefined) {
-      this.runtimeState.soulParts.set(runtimeTargetEntityId(soulMainBody)!, {
+      this.runtimeState.soulParts.set(runtimeTargetEntityId(soulMainBody), {
         kind: 'abilityEntity',
         instanceId,
       });
@@ -577,7 +579,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       instance.timedMarkers.finishAll();
       // Soul.OnRelease 无条件清空主体槽；不是按存活实例回退到另一只灵体。
       if (instance.state.soul !== undefined)
-        this.runtimeState.soulParts.delete(runtimeTargetEntityId(instance.state.soul.mainBody)!);
+        this.runtimeState.soulParts.delete(runtimeTargetEntityId(instance.state.soul.mainBody));
       this.#hooks.finished?.(this.#snapshot(instance), reason);
     } finally {
       instance.finishing = false;
@@ -750,7 +752,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
       const instance = this.#instances.get(target.instanceId);
       if (!instance?.state.soul || instance.state.soul.canBeHitIndividually) continue;
       const body = instance.state.soul.mainBody;
-      const key = runtimeTargetEntityId(body)!;
+      const key = runtimeTargetEntityId(body);
       let group = groups.get(key);
       if (!group) groups.set(key, (group = []));
       group.push(target);
@@ -787,7 +789,7 @@ export class LogicalAbilityEntityRuntime implements FrameRuntime {
   }
 
   /** ChannelingAction.OnTick 对非独立部位使用主体记录次数，但不替换子动作输入。 */
-  channelingCountTarget(target: RuntimeTargetRef): RuntimeTargetRef {
+  channelingCountTarget(target: EntityTargetRef): EntityTargetRef {
     if (target.kind !== 'abilityEntity') return target;
     const soul = this.#instances.get(target.instanceId)?.state.soul;
     return soul && !soul.canBeHitIndividually ? soul.mainBody : target;

@@ -1,7 +1,7 @@
+import { isOperatorEntityId } from '../game-data/logicalAbilityEntity';
 import { markerSupportsPreparation } from './scenarioMarkers';
 import { parseBattleInputRecording } from '../input-recording/battleInputRecording';
-import { validateActionGraphReferenceDefinition } from '../game-data/validation/actionPrograms';
-import { validateGlobalEffectDefinition } from '../game-data/validateGlobalEffectDefinition';
+import { templateValidators } from './templateValidation';
 /**
  * 不可信 JSON 进入新版项目模型的顶层校验边界。
  * 加载、导入和迁移结果都必须先通过这里，业务代码不能直接断言外部对象是存档。
@@ -11,56 +11,52 @@ import {
   PROJECT_FPS,
   PROJECT_KIND,
   PROJECT_SCHEMA_VERSION,
+  PROJECT_TEMPLATE_COLLECTIONS,
+  type ProjectTemplateKind,
   type EndaxisProjectDocument,
   type JsonObject,
 } from './schema';
-import {
-  COMBO_SKILL_PRIORITIES,
-  DAMAGE_ELEMENTS,
-  PLAYER_SKILL_INPUTS,
-  OPERATION_TYPES,
-} from '../game-data/operatorDefinition';
-import {
-  validateGearDefinition,
-  validateGearSetDefinition,
-  validateWeaponDefinition,
-} from '../game-data/equipmentDefinitionValidation';
+import { DAMAGE_ELEMENTS, PLAYER_SKILL_INPUTS } from '../game-data/operatorDefinition';
 import {
   validateBattle,
   validateEditor,
   validateEnemyInstances,
-  validateGearInstance,
+  validateTrackLoadout,
   validateGlobalConfig,
   validateMechanics,
-  validateOperatorInstance,
-  validateWeaponInstance,
 } from './scenarioValidation';
+import { validateOwnedGraphs } from '../game-data/validation/actionGraphEntries';
 import { validateSkillDefinition } from '../game-data/validateSkillDefinition';
-import { validateActionGraphOwner } from '../action-graph/actionGraphValidation';
-import type {
-  ActionGraphDefinition,
-  ActionGraphResourceDefinition,
-} from '../../../packages/game-data-contract/src/actionGraph';
-import { validateComboSkillConditions } from '../game-data/validateComboSkillConditions';
+import { isObject, safeInteger, randomSeed } from './validationHelpers';
 import {
-  isObject,
-  requireBoolean,
-  requireEnum,
-  requireFiniteNumber,
-  requireInteger,
+  booleanValue,
+  stringValue,
+  uniqueString,
+  listWithUniqueIds,
+  fieldsByKind,
+  push,
+  RecordFields,
+  type FieldValidator,
+  oneOf,
   requireString,
+  objectFields,
+  finiteNumber,
+  optional,
   type ValidationIssue,
-} from './validationHelpers';
+} from '../validationFields';
+export type { ValidationIssue } from '../validationFields';
 
-export type { ValidationIssue } from './validationHelpers';
-
-const damageElements = new Set<string>(DAMAGE_ELEMENTS);
-const playerSkillInputs = new Set<string>(PLAYER_SKILL_INPUTS);
+const damageElement = oneOf(DAMAGE_ELEMENTS, 'unexpected enum value');
+const playerSkillInput = oneOf(PLAYER_SKILL_INPUTS, 'unexpected enum value');
+const validateInitialState = objectFields({
+  ultimateEnergy: finiteNumber,
+  maxUltimateEnergyOverride: optional(finiteNumber),
+});
 
 function validateProjectTemplateRecord(
   value: unknown,
   path: string,
-  kind: 'operator' | 'weapon' | 'gear' | 'gearSet',
+  kind: ProjectTemplateKind,
   issues: ValidationIssue[],
 ): void {
   if (!isObject(value)) {
@@ -68,7 +64,7 @@ function validateProjectTemplateRecord(
     return;
   }
   for (const [id, template] of Object.entries(value)) {
-    const templatePath = `${path}.${JSON.stringify(id)}`;
+    const templatePath = `${path}[${JSON.stringify(id)}]`;
     if (!id.startsWith(`project:${kind}:`) || id.length === `project:${kind}:`.length) {
       issues.push({ path: templatePath, message: `expected project:${kind}: template id` });
     }
@@ -92,147 +88,15 @@ function validateProjectTemplateRecord(
       issues.push({ path: `${templatePath}.definition`, message: 'expected an object' });
       continue;
     }
-    if (template.definition.slug !== id) {
-      issues.push({
-        path: `${templatePath}.definition.slug`,
-        message: 'definition identity mismatch',
-      });
-    }
     const definitionPath = `${templatePath}.definition`;
-    if (kind === 'operator') {
-      try {
-        validateActionGraphOwner(
-          template.definition as {
-            actionGraph?: ActionGraphDefinition | ActionGraphResourceDefinition;
-          },
-          definitionPath,
-        );
-      } catch (error) {
-        issues.push({
-          path: definitionPath,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-
-      issues.push(
-        ...validateComboSkillConditions(
-          template.definition.comboSkillConditions,
-          `${definitionPath}.comboSkillConditions`,
-          validateActionGraphReferenceDefinition,
-        ),
-      );
-      if (
-        template.definition.comboSkillPriority !== undefined &&
-        !(COMBO_SKILL_PRIORITIES as readonly string[]).includes(
-          String(template.definition.comboSkillPriority),
-        )
-      ) {
-        issues.push({
-          path: `${definitionPath}.comboSkillPriority`,
-          message: 'expected a native combo priority',
-        });
-      }
-      requireString(template.definition, 'gameId', definitionPath, issues);
-      if (!Array.isArray(template.definition.skillGroups)) {
-        issues.push({ path: `${definitionPath}.skillGroups`, message: 'expected an array' });
-      } else {
-        if (!Array.isArray(template.definition.skills)) {
-          issues.push({ path: `${definitionPath}.skills`, message: 'expected skill definitions' });
-        } else
-          template.definition.skills.forEach((skill, index) =>
-            issues.push(...validateSkillDefinition(skill, `${definitionPath}.skills[${index}]`)),
-          );
-        template.definition.skillGroups.forEach((group, groupIndex) => {
-          const groupPath = `${definitionPath}.skillGroups[${groupIndex}]`;
-          if (!isObject(group)) {
-            issues.push({ path: groupPath, message: 'expected an object' });
-            return;
-          }
-          requireString(group, 'key', groupPath, issues);
-          if (!(OPERATION_TYPES as readonly unknown[]).includes(group.operationType))
-            issues.push({
-              path: `${groupPath}.operationType`,
-              message: 'expected a player operation type',
-            });
-          if (!Array.isArray(group.skillIds) || group.skillIds.some(id => typeof id !== 'string'))
-            issues.push({ path: `${groupPath}.skillIds`, message: 'expected skill ID array' });
-          if (Array.isArray(group.variants)) {
-            group.variants.forEach((variant, variantIndex) => {
-              if (!isObject(variant)) {
-                issues.push({
-                  path: `${groupPath}.variants[${variantIndex}]`,
-                  message: 'expected an object',
-                });
-                return;
-              }
-              const variantPath = `${groupPath}.variants[${variantIndex}]`;
-              requireString(variant, 'key', variantPath, issues);
-              if (
-                !Array.isArray(variant.skillIds) ||
-                variant.skillIds.some(id => typeof id !== 'string')
-              )
-                issues.push({
-                  path: `${variantPath}.skillIds`,
-                  message: 'expected skill ID array',
-                });
-            });
-          }
-        });
-      }
-    } else {
-      const definitionIssues =
-        kind === 'weapon'
-          ? validateWeaponDefinition(template.definition, definitionPath)
-          : kind === 'gear'
-            ? validateGearDefinition(template.definition, definitionPath)
-            : validateGearSetDefinition(template.definition, definitionPath);
-      issues.push(...definitionIssues);
-    }
-  }
-}
-
-function validateProjectGlobalEffectRecord(
-  value: unknown,
-  path: string,
-  issues: ValidationIssue[],
-): void {
-  if (value === undefined) return;
-  if (!isObject(value)) {
-    issues.push({ path, message: 'expected an object' });
-    return;
-  }
-  for (const [id, template] of Object.entries(value)) {
-    const templatePath = `${path}.${JSON.stringify(id)}`;
-    if (!id.startsWith('project:globalEffect:') || id.length === 'project:globalEffect:'.length) {
-      issues.push({ path: templatePath, message: 'expected project:globalEffect: template id' });
-    }
-    if (!isObject(template)) {
-      issues.push({ path: templatePath, message: 'expected an object' });
-      continue;
-    }
-    const declaredId = requireString(template, 'id', templatePath, issues);
-    if (declaredId !== null && declaredId !== id) {
-      issues.push({ path: `${templatePath}.id`, message: 'template id must match record key' });
-    }
-    requireString(template, 'name', templatePath, issues);
-    if (template.origin !== undefined) {
-      if (!isObject(template.origin)) {
-        issues.push({ path: `${templatePath}.origin`, message: 'expected an object' });
-      } else {
-        requireString(template.origin, 'templateId', `${templatePath}.origin`, issues);
-      }
-    }
-    if (!isObject(template.definition)) {
-      issues.push({ path: `${templatePath}.definition`, message: 'expected an object' });
-      continue;
-    }
-    if (template.definition.id !== id) {
+    const key = kind === 'globalEffect' ? 'id' : 'slug';
+    if (template.definition[key] !== id) {
       issues.push({
-        path: `${templatePath}.definition.id`,
+        path: `${definitionPath}.${key}`,
         message: 'definition identity mismatch',
       });
     }
-    validateGlobalEffectDefinition(template.definition, `${templatePath}.definition`, issues);
+    issues.push(...templateValidators[kind](template.definition, definitionPath));
   }
 }
 
@@ -245,21 +109,78 @@ function validateProjectDefinitionLibrary(
     issues.push({ path, message: 'expected an object' });
     return;
   }
-  validateProjectTemplateRecord(value.operators, `${path}.operators`, 'operator', issues);
-  validateProjectTemplateRecord(value.weapons, `${path}.weapons`, 'weapon', issues);
-  validateProjectTemplateRecord(value.gears, `${path}.gears`, 'gear', issues);
-  validateProjectTemplateRecord(value.gearSets, `${path}.gearSets`, 'gearSet', issues);
-  validateProjectGlobalEffectRecord(value.globalEffects, `${path}.globalEffects`, issues);
+  for (const kind of Object.keys(PROJECT_TEMPLATE_COLLECTIONS) as ProjectTemplateKind[]) {
+    const collection = PROJECT_TEMPLATE_COLLECTIONS[kind];
+    if (kind === 'globalEffect' && value[collection] === undefined) continue;
+    validateProjectTemplateRecord(value[collection], `${path}.${collection}`, kind, issues);
+  }
 }
 
 /** 严格校验后的项目或完整问题列表；失败值不得进入领域层。 */
 export type ValidationResult =
   { ok: true; value: EndaxisProjectDocument } | { ok: false; issues: ValidationIssue[] };
 
+const castFields = {
+  source: fieldsByKind(
+    {
+      operatorSkill: {
+        skillGroupKey: stringValue,
+        skillKey: stringValue,
+        action: optional(playerSkillInput),
+      },
+      custom: {
+        actionType: stringValue,
+        name: stringValue,
+        element: optional(damageElement),
+        iconKey: optional(stringValue),
+      },
+    },
+    'unknown skill cast source kind',
+  ),
+  placement(value, path, out) {
+    if (!isObject(value)) return push(out, path, 'expected an object');
+    if (value.afterCastId === undefined) {
+      safeInteger(value.startFrame, `${path}.startFrame`, out);
+      return;
+    }
+    requireString(value, 'afterCastId', path, out);
+    if (value.startFrame !== undefined)
+      push(out, path, 'startFrame and afterCastId are mutually exclusive');
+  },
+  presentation: optional(
+    objectFields({
+      locked: optional(booleanValue),
+      disabled: optional(booleanValue),
+      color: optional((value, path, out) => {
+        if (value !== null && typeof value !== 'string')
+          push(out, path, 'expected a string or null');
+      }),
+      customBars: optional((_, path, out) =>
+        push(out, path, 'custom time bars are no longer supported'),
+      ),
+    }),
+  ),
+  simulationInputs: optional(
+    objectFields({
+      cameraToTargetSignedAngleDegrees: optional((_, path, out) =>
+        push(out, path, 'camera-to-target angle input is no longer supported'),
+      ),
+      randomSeed: optional(randomSeed),
+      initialBlackboard: optional((values, path, out) => {
+        if (
+          !isObject(values) ||
+          Object.entries(values).some(([key, value]) => !key || !Number.isFinite(value))
+        )
+          push(out, path, 'expected named finite initial values');
+      }),
+    }),
+  ),
+} satisfies Record<string, FieldValidator>;
+
 function validateSkillCast(
   value: unknown,
   path: string,
-  skillCastIds: Set<string>,
+  castId: FieldValidator,
   issues: ValidationIssue[],
 ): void {
   if (!isObject(value)) {
@@ -267,123 +188,17 @@ function validateSkillCast(
     return;
   }
 
-  const id = requireString(value, 'id', path, issues);
-  if (id !== null) {
-    if (skillCastIds.has(id)) {
-      issues.push({ path: `${path}.id`, message: 'duplicate skill cast id' });
-    }
-    skillCastIds.add(id);
-  }
-
-  if (!isObject(value.source)) {
-    issues.push({ path: `${path}.source`, message: 'expected an object' });
-  } else {
-    const sourcePath = `${path}.source`;
-    const sourceKind = requireString(value.source, 'kind', sourcePath, issues);
-    if (sourceKind === 'operatorSkill') {
-      requireString(value.source, 'skillGroupKey', sourcePath, issues);
-      requireString(value.source, 'skillKey', sourcePath, issues);
-      if (value.source.action !== undefined) {
-        requireEnum(value.source.action, playerSkillInputs, `${sourcePath}.action`, issues);
-      }
-    } else if (sourceKind === 'custom') {
-      requireString(value.source, 'actionType', sourcePath, issues);
-      requireString(value.source, 'name', sourcePath, issues);
-      if (value.source.element !== undefined) {
-        requireEnum(value.source.element, damageElements, `${sourcePath}.element`, issues);
-      }
-      if (value.source.iconKey !== undefined) {
-        requireString(value.source, 'iconKey', sourcePath, issues);
-      }
-    } else if (sourceKind !== null) {
-      issues.push({ path: `${sourcePath}.kind`, message: 'unknown skill cast source kind' });
-    }
-  }
-
-  if (!isObject(value.placement)) {
-    issues.push({ path: `${path}.placement`, message: 'expected an object' });
-  } else if (value.placement.afterCastId !== undefined) {
-    requireString(value.placement, 'afterCastId', `${path}.placement`, issues);
-    if (value.placement.startFrame !== undefined) {
-      issues.push({
-        path: `${path}.placement`,
-        message: 'startFrame and afterCastId are mutually exclusive',
-      });
-    }
-  } else {
-    requireInteger(value.placement.startFrame, `${path}.placement.startFrame`, issues);
-  }
-
-  if (value.presentation !== undefined) {
-    if (!isObject(value.presentation)) {
-      issues.push({ path: `${path}.presentation`, message: 'expected an object' });
-    } else {
-      if (value.presentation.locked !== undefined) {
-        requireBoolean(value.presentation.locked, `${path}.presentation.locked`, issues);
-      }
-      if (value.presentation.disabled !== undefined) {
-        requireBoolean(value.presentation.disabled, `${path}.presentation.disabled`, issues);
-      }
-      if (
-        value.presentation.color !== undefined &&
-        value.presentation.color !== null &&
-        typeof value.presentation.color !== 'string'
-      ) {
-        issues.push({ path: `${path}.presentation.color`, message: 'expected a string or null' });
-      }
-      if ('customBars' in value.presentation) {
-        issues.push({
-          path: `${path}.presentation.customBars`,
-          message: 'custom time bars are no longer supported',
-        });
-      }
-    }
-  }
-
-  if (value.simulationInputs !== undefined) {
-    const inputPath = `${path}.simulationInputs`;
-    if (!isObject(value.simulationInputs)) {
-      issues.push({ path: inputPath, message: 'expected an object' });
-    } else {
-      if ('cameraToTargetSignedAngleDegrees' in value.simulationInputs) {
-        issues.push({
-          path: `${inputPath}.cameraToTargetSignedAngleDegrees`,
-          message: 'camera-to-target angle input is no longer supported',
-        });
-      }
-      if (value.simulationInputs.randomSeed !== undefined) {
-        const seed = value.simulationInputs.randomSeed;
-        if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
-          issues.push({
-            path: `${inputPath}.randomSeed`,
-            message: 'expected a 32-bit unsigned integer',
-          });
-        }
-      }
-      if (value.simulationInputs.initialBlackboard !== undefined) {
-        const values = value.simulationInputs.initialBlackboard;
-        if (
-          !isObject(values) ||
-          Object.entries(values).some(
-            ([key, value]) => !key || typeof value !== 'number' || !Number.isFinite(value),
-          )
-        )
-          issues.push({
-            path: `${inputPath}.initialBlackboard`,
-            message: 'expected named finite initial values',
-          });
-      }
-    }
-  }
+  castId(value.id, `${path}.id`, issues);
+  new RecordFields(value, path, issues).validate(castFields);
 
   if (value.customDefinition !== undefined) {
     const defPath = `${path}.customDefinition`;
     if (!isObject(value.customDefinition)) {
       issues.push({ path: defPath, message: 'expected an object' });
     } else {
-      const def = value.customDefinition as Record<string, unknown>;
+      const def = value.customDefinition;
       if (isObject(value.source) && value.source.kind === 'operatorSkill') {
-        const castSkillKey = (value.source as Record<string, unknown>).skillKey;
+        const castSkillKey = value.source.skillKey;
         if (typeof castSkillKey === 'string' && def.key !== castSkillKey) {
           issues.push({
             path: `${defPath}.key`,
@@ -401,21 +216,8 @@ function validateSkillCast(
           message: 'custom skill requires its own action graph',
         });
       }
-      const sdIssues = validateSkillDefinition(value.customDefinition, defPath);
-      for (const sd of sdIssues) issues.push(sd);
-      if (isGraphDefinition) {
-        try {
-          validateActionGraphOwner(
-            def as { actionGraph: ActionGraphDefinition | ActionGraphResourceDefinition },
-            defPath,
-          );
-        } catch (error) {
-          issues.push({
-            path: defPath,
-            message: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
+      issues.push(...validateSkillDefinition(def, defPath));
+      if (isGraphDefinition) validateOwnedGraphs(def, defPath, issues);
     }
   }
 }
@@ -461,23 +263,19 @@ function validateTrackSkillCastPlacements(
   }
 }
 
-function validateEndpoint(
-  value: unknown,
-  path: string,
-  skillCastIds: Set<string>,
-  issues: ValidationIssue[],
-): void {
-  if (!isObject(value)) {
-    issues.push({ path, message: 'expected an object' });
-    return;
-  }
-  const skillCastId = requireString(value, 'skillCastId', path, issues);
-  if (skillCastId !== null && !skillCastIds.has(skillCastId)) {
-    issues.push({ path: `${path}.skillCastId`, message: 'unknown skill cast reference' });
-  }
-  if (value.kind !== 'skillCast') {
-    issues.push({ path: `${path}.kind`, message: "expected 'skillCast'" });
-  }
+function validateConnections(castIds: ReadonlySet<string>): FieldValidator {
+  const endpoint = objectFields({
+    skillCastId(value, path, out) {
+      const id = stringValue(value, path, out);
+      if (id !== null && !castIds.has(id)) push(out, path, 'unknown skill cast reference');
+    },
+    kind: oneOf(['skillCast'], "expected 'skillCast'"),
+  });
+  return listWithUniqueIds('id', 'duplicate connection id', {
+    consumption: booleanValue,
+    from: endpoint,
+    to: endpoint,
+  });
 }
 
 export function validateProjectDocument(value: unknown): ValidationResult {
@@ -558,7 +356,8 @@ export function validateProjectDocument(value: unknown): ValidationResult {
       }
 
       const skillCastIds = new Set<string>();
-      const trackIds = new Set<string>();
+      const trackId = uniqueString(new Set(), 'duplicate track identity');
+      const castId = uniqueString(skillCastIds, 'duplicate skill cast id');
       scenario.tracks.forEach((track, trackIndex) => {
         if (track === null) return;
         const trackPath = `${path}.tracks[${trackIndex}]`;
@@ -566,69 +365,15 @@ export function validateProjectDocument(value: unknown): ValidationResult {
           issues.push({ path: trackPath, message: 'expected an object or null' });
           return;
         }
-        const trackId = requireString(track, 'id', trackPath, issues);
-        if (trackId !== null) {
-          if (trackIds.has(trackId)) {
-            issues.push({ path: `${trackPath}.id`, message: 'duplicate track identity' });
-          }
-          trackIds.add(trackId);
+        trackId(track.id, `${trackPath}.id`, issues);
+        if (typeof track.id === 'string' && !isOperatorEntityId(track.id)) {
+          issues.push({
+            path: `${trackPath}.id`,
+            message: 'track identity is reserved for another combat entity',
+          });
         }
-        if (track.operator !== null && track.operator !== undefined) {
-          const instancePath = `${trackPath}.operator`;
-          if (!isObject(track.operator)) {
-            issues.push({ path: instancePath, message: 'expected an object or null' });
-          } else {
-            validateOperatorInstance(track.operator, instancePath, issues);
-          }
-        } else if (!('operator' in track)) {
-          issues.push({ path: `${trackPath}.operator`, message: 'missing operator instance' });
-        }
-        if (track.weapon !== null && track.weapon !== undefined) {
-          if (!isObject(track.weapon)) {
-            issues.push({ path: `${trackPath}.weapon`, message: 'expected an object or null' });
-          } else {
-            validateWeaponInstance(track.weapon, `${trackPath}.weapon`, issues);
-          }
-        } else if (!('weapon' in track)) {
-          issues.push({ path: `${trackPath}.weapon`, message: 'missing weapon instance' });
-        }
-        if (track.gears !== null && track.gears !== undefined && isObject(track.gears)) {
-          for (const slot of ['armor', 'gloves', 'accessory1', 'accessory2']) {
-            if (!(slot in track.gears)) {
-              issues.push({ path: `${trackPath}.gears.${slot}`, message: 'missing gear slot' });
-              continue;
-            }
-            const gearInstance = track.gears[slot as keyof typeof track.gears];
-            if (gearInstance !== null && gearInstance !== undefined) {
-              if (!isObject(gearInstance)) {
-                issues.push({
-                  path: `${trackPath}.gears.${slot}`,
-                  message: 'expected an object or null',
-                });
-              } else {
-                validateGearInstance(gearInstance, `${trackPath}.gears.${slot}`, issues);
-              }
-            }
-          }
-        } else {
-          issues.push({ path: `${trackPath}.gears`, message: 'expected an object' });
-        }
-        if (!isObject(track.initialState)) {
-          issues.push({ path: `${trackPath}.initialState`, message: 'expected an object' });
-        } else {
-          requireFiniteNumber(
-            track.initialState.ultimateEnergy,
-            `${trackPath}.initialState.ultimateEnergy`,
-            issues,
-          );
-          if (track.initialState.maxUltimateEnergyOverride !== undefined) {
-            requireFiniteNumber(
-              track.initialState.maxUltimateEnergyOverride,
-              `${trackPath}.initialState.maxUltimateEnergyOverride`,
-              issues,
-            );
-          }
-        }
+        validateTrackLoadout(track, trackPath, issues);
+        validateInitialState(track.initialState, `${trackPath}.initialState`, issues);
         if (!Array.isArray(track.skillCasts)) {
           issues.push({ path: `${trackPath}.skillCasts`, message: 'expected an array' });
           return;
@@ -637,34 +382,14 @@ export function validateProjectDocument(value: unknown): ValidationResult {
           validateSkillCast(
             skillCast,
             `${trackPath}.skillCasts[${skillCastIndex}]`,
-            skillCastIds,
+            castId,
             issues,
           ),
         );
         validateTrackSkillCastPlacements(track.skillCasts, `${trackPath}.skillCasts`, issues);
       });
 
-      if (!Array.isArray(scenario.connections)) {
-        issues.push({ path: `${path}.connections`, message: 'expected an array' });
-      } else {
-        const connectionIds = new Set<string>();
-        scenario.connections.forEach((connection, connectionIndex) => {
-          const connectionPath = `${path}.connections[${connectionIndex}]`;
-          if (!isObject(connection)) {
-            issues.push({ path: connectionPath, message: 'expected an object' });
-            return;
-          }
-          const connectionId = requireString(connection, 'id', connectionPath, issues);
-          if (connectionId !== null && connectionIds.has(connectionId)) {
-            issues.push({ path: `${connectionPath}.id`, message: 'duplicate connection id' });
-          }
-          if (connectionId !== null) connectionIds.add(connectionId);
-          requireBoolean(connection.consumption, `${connectionPath}.consumption`, issues);
-          validateEndpoint(connection.from, `${connectionPath}.from`, skillCastIds, issues);
-          validateEndpoint(connection.to, `${connectionPath}.to`, skillCastIds, issues);
-        });
-      }
-
+      validateConnections(skillCastIds)(scenario.connections, `${path}.connections`, issues);
       const level = scenario.level;
       let instances: unknown[] = [];
       if (!isObject(level))

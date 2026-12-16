@@ -3,7 +3,7 @@ import type {
   ScenarioSimulationRun,
   ScenarioSimulationPerformanceSample,
 } from './scenarioSimulationService';
-import type { ScenarioBuildAttributes } from '../editor/scenarioBuildAttributes';
+import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
 import type { ScenarioDocument } from '../../core/project/schema';
 import type { BattleInputRecording } from '../../core/input-recording/battleInputRecording';
 import type { RecordedPlayerActions } from './recordedPlayerActions';

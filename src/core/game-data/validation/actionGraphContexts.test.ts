@@ -60,6 +60,29 @@ describe('图校验的宏与跨资源上下文', () => {
     ).toBe(true);
   });
 
+  it('深层嵌套入口不消耗调用栈，末端也要检查当前目标', () => {
+    const nodes: Record<string, ActionGraphResourceDefinition['main']['nodes'][string]> = {};
+    for (let i = 0; i < 6000; i++) {
+      nodes[i ? String(i) : 'start'] = {
+        action: { kind: 'once', parameters: {}, body: reference(String(i + 1)) },
+        next: null,
+      };
+    }
+    nodes['6000'] = {
+      action: {
+        kind: 'startCurrentAbilityEntityChildSkillById',
+        parameters: { childSkillId: 'child' },
+      },
+      next: null,
+    };
+    expect(validateSkillDefinition(skill(graph(nodes)))).toEqual([
+      {
+        path: '$.actionGraph.main.nodes."6000".action',
+        message: 'requires a forEachContextTarget body',
+      },
+    ]);
+  });
+
   it('同一宏在迭代内合法、迭代外非法，不因已经访问而漏检', () => {
     const resource = graph(
       {

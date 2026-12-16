@@ -1,6 +1,7 @@
 import type { ResolvedCombatOperationStep } from '../../compiler/combatProgram';
 import {
   STATELESS_ACTION_DATA,
+  type SingleActionRegistration,
   type OperationStateByKind,
   type OperationStepData,
 } from '../state/actionState';
@@ -16,16 +17,19 @@ export function createOperationData(step: ResolvedCombatOperationStep): Operatio
       return { kind, references: [] };
     case 'boneAttach':
       return { kind, targetId: null };
-    case 'changePlayerActionMode':
-    case 'overrideBasicAttackMapping':
     case 'overrideMultiDashLimit':
+      return { kind, active: false };
     case 'disableNormalSkill':
     case 'limitMovementGait':
+      return { kind, applications: 0 };
+    case 'overrideBasicAttackMapping':
+      return { kind, registrationIds: [] };
+    case 'changePlayerActionMode':
     case 'skillAffix':
     case 'startTyphoeaArchery':
-      return { kind, registrationIds: [] };
+      return { kind, registrationId: null };
     case 'changeSkillSlot':
-      if (step.parameters.lifetime !== undefined) return { kind, registrationIds: [] };
+      if (step.parameters.lifetime !== undefined) return { kind, registrationId: null };
       break;
     case 'applyBuff':
       if (step.parameters.finishByAction) return { kind, active: false, references: [] };
@@ -70,4 +74,15 @@ export function requireOperationState<K extends keyof OperationStateByKind>(
 ): Extract<OperationStepData, { kind: K }> {
   if (data?.kind !== kind) throw new Error(`${kind} requires action state`);
   return data as Extract<OperationStepData, { kind: K }>;
+}
+
+/** 结束回调可能再次进入动作结束流程，调用前先解除本次登记。 */
+export function releaseActionRegistration(
+  state: SingleActionRegistration,
+  finish: (id: number) => void,
+): void {
+  const id = state.registrationId;
+  if (id === null) return;
+  state.registrationId = null;
+  finish(id);
 }

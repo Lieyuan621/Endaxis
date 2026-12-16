@@ -6,11 +6,10 @@ import { useI18n } from 'vue-i18n';
 import { EaButton, EaInput, EaSelect } from '@/design-system';
 import { generatedEnemyStages } from '../../../data/enemies/generated/stages.generated';
 import { getEnemyHpAtLevel, type EnemyDefinition } from '../../../core/game-data/enemyDefinition';
-import { getStageName as stageName } from '../../../data/gameText';
+import { getStageName as stageName, getEnemyGameName } from '../../../data/gameText';
 
 const props = defineProps<{
   enemies: readonly EnemyDefinition[];
-  nameOf: (id: string) => string;
 }>();
 const emit = defineEmits<{
   select: [id: string, level: number, source: StageEnemyIdentity];
@@ -33,26 +32,33 @@ const series = computed(() => [
     ]),
   ).values(),
 ]);
-const stages = computed(() =>
-  generatedEnemyStages.filter(stage => {
-    if (seriesId.value !== '__all__' && stage.seriesId !== seriesId.value) return false;
-    const text = [
-      stageName(stage.nameKey),
-      stageName(stage.seriesNameKey),
-      stageName(stage.difficultyNameKey),
-      ...stage.enemies.flatMap(enemy => [
-        stageName(enemy.nameKey),
-        props.nameOf(enemy.source.templateId),
+type Stage = (typeof generatedEnemyStages)[number];
+
+const searchText = computed(
+  () =>
+    new Map(
+      generatedEnemyStages.map(stage => [
+        stage.id,
+        [
+          stageName(stage.nameKey),
+          stageName(stage.seriesNameKey),
+          stageName(stage.difficultyNameKey),
+          ...stage.enemies.flatMap(enemy => [
+            stageName(enemy.nameKey),
+            getEnemyGameName(enemy.source.templateId),
+          ]),
+        ]
+          .join(' ')
+          .toLocaleLowerCase(),
       ]),
-    ]
-      .join(' ')
-      .toLocaleLowerCase();
-    return text.includes(query.value.trim().toLocaleLowerCase());
-  }),
+    ),
 );
 const stageGroups = computed(() => {
-  const groups = new Map<string, (typeof generatedEnemyStages)[number][]>();
-  for (const stage of stages.value) {
+  const groups = new Map<string, Stage[]>();
+  const term = query.value.trim().toLocaleLowerCase();
+  for (const stage of generatedEnemyStages) {
+    if (seriesId.value !== '__all__' && stage.seriesId !== seriesId.value) continue;
+    if (term && !searchText.value.get(stage.id)?.includes(term)) continue;
     const entries = groups.get(stage.groupId) ?? [];
     entries.push(stage);
     groups.set(stage.groupId, entries);
@@ -66,33 +72,37 @@ const stageGroups = computed(() => {
   }));
 });
 const activeGroup = computed(() => stageGroups.value.find(group => group.id === stageId.value));
-type Entry = (typeof generatedEnemyStages)[number]['enemies'][number];
-function difficulty(stage: (typeof generatedEnemyStages)[number]): string {
-  const label = stageName(stage.difficultyNameKey);
-  return label && label !== stageName(stage.nameKey) ? label : '';
+function stageEnemy(entry: Stage['enemies'][number]) {
+  const { definitionId, level, source, count } = entry;
+  const definition = definitions.value.get(definitionId ?? source.templateId);
+  const displayName = stageName(entry.nameKey) || getEnemyGameName(source.templateId);
+  let selection: StageEnemySelection | undefined;
+  let unavailable: string | undefined;
+  if (!definitionId || !definition) unavailable = t('resourceMonitor.enemy.variantPending');
+  else if (level === null || getEnemyHpAtLevel(definition, level) === null)
+    unavailable = t('resourceMonitor.enemy.stageLevelPending');
+  else selection = { count: count ?? 1, definitionId, level, source };
+  return { definition, displayName, level, count, source, selection, unavailable };
 }
-function unavailable(entry: Entry): string | undefined {
-  const definition = entry.definitionId ? definitions.value.get(entry.definitionId) : undefined;
-  if (!definition) return t('resourceMonitor.enemy.variantPending');
-  if (entry.level === null || getEnemyHpAtLevel(definition, entry.level) === null)
-    return t('resourceMonitor.enemy.stageLevelPending');
-}
-function select(entry: Entry) {
-  if (!unavailable(entry) && entry.level !== null && entry.definitionId)
-    emit('select', entry.definitionId, entry.level, entry.source);
-}
-function selectAll(entries: readonly Entry[]): void {
-  const selections: StageEnemySelection[] = [];
-  for (const entry of entries) {
-    if (unavailable(entry) || entry.level === null || !entry.definitionId) return;
-    selections.push({
-      count: entry.count ?? 1,
-      definitionId: entry.definitionId,
-      level: entry.level,
-      source: entry.source,
-    });
-  }
-  if (selections.length) emit('selectAll', selections);
+const activeStages = computed(() =>
+  activeGroup.value?.entries.map(stage => {
+    const name = stageName(stage.nameKey);
+    const difficulty = stageName(stage.difficultyNameKey);
+    const enemies = stage.enemies.map(stageEnemy);
+    const unavailable = enemies.find(entry => entry.unavailable)?.unavailable;
+    const selections = unavailable ? [] : enemies.flatMap(entry => entry.selection ?? []);
+    return {
+      id: stage.id,
+      name,
+      difficulty: difficulty !== name ? difficulty : '',
+      enemies,
+      unavailable,
+      selections,
+    };
+  }),
+);
+function select(entry?: StageEnemySelection) {
+  if (entry) emit('select', entry.definitionId, entry.level, entry.source);
 }
 </script>
 
@@ -124,28 +134,22 @@ function selectAll(entries: readonly Entry[]): void {
         </EaButton>
       </div>
       <div class="stage-enemies">
-        <template v-if="activeGroup">
+        <template v-if="activeStages">
           <section
-            v-for="activeStage in activeGroup.entries"
+            v-for="activeStage in activeStages"
             :key="activeStage.id"
             class="stage-difficulty"
           >
             <div class="stage-difficulty-heading">
               <div>
-                <strong>{{ stageName(activeStage.nameKey) }}</strong>
-                <small v-if="difficulty(activeStage)">{{ difficulty(activeStage) }}</small>
+                <strong>{{ activeStage.name }}</strong>
+                <small v-if="activeStage.difficulty">{{ activeStage.difficulty }}</small>
               </div>
               <EaButton
                 size="sm"
-                :disabled="
-                  !activeStage.enemies.length ||
-                  activeStage.enemies.some(entry => unavailable(entry))
-                "
-                :title="
-                  activeStage.enemies.map(entry => unavailable(entry)).find(Boolean) ||
-                  t('resourceMonitor.enemy.applyStageAllHelp')
-                "
-                @click="selectAll(activeStage.enemies)"
+                :disabled="!activeStage.selections.length"
+                :title="activeStage.unavailable || t('resourceMonitor.enemy.applyStageAllHelp')"
+                @click="emit('selectAll', activeStage.selections)"
                 >{{ t('resourceMonitor.enemy.applyStageAll') }}</EaButton
               >
             </div>
@@ -156,14 +160,14 @@ function selectAll(entries: readonly Entry[]): void {
             >
               <slot
                 name="enemy"
-                :definition="definitions.get(entry.definitionId ?? entry.source.templateId)"
-                :display-name="stageName(entry.nameKey) || nameOf(entry.source.templateId)"
+                :definition="entry.definition"
+                :display-name="entry.displayName"
                 :level="entry.level"
                 :count="entry.count"
-                :unavailable="unavailable(entry)"
-                :select="() => select(entry)"
+                :unavailable="entry.unavailable"
+                :select="() => select(entry.selection)"
               />
-              <small v-if="unavailable(entry)" class="pending">{{ unavailable(entry) }}</small>
+              <small v-if="entry.unavailable" class="pending">{{ entry.unavailable }}</small>
             </div>
           </section>
         </template>

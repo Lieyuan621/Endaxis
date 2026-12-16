@@ -1,4 +1,5 @@
 import { compileResolvedScenarioTimeline } from '../core/compiler/compileScenarioTimeline';
+import { resolveOperatorPanel } from '../core/compiler/resolveOperatorPanel';
 import { resolveScenarioBuilds } from '../core/compiler/resolveScenarioBuilds';
 import type { GameDataRepository } from '../core/game-data/gameDataRepository';
 import type { ScenarioDocument } from '../core/project/schema';
@@ -20,7 +21,7 @@ export function compileTimeline(scenario: ScenarioDocument, index: TimelineTestI
       getGear: () => null,
       getGearSet: () => null,
       ...index,
-    }),
+    }).map(build => ({ ...build, panel: resolveOperatorPanel(build) })),
     index.getCommonAbilityEntityDefinitions?.(),
     {
       programs: index.actionPrograms,

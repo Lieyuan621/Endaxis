@@ -1,3 +1,4 @@
+import { defineActionParser } from './actionParser.ts';
 import {
   requireBoolean,
   requireActionRecord,
@@ -44,16 +45,9 @@ export type PresentationCalculationActionSource =
       readonly outputKeys: readonly string[];
     };
 
-export function parseSaveMoveAxisAngleActionSource(
-  value: unknown,
-  path: string,
-): PresentationCalculationActionSource {
-  const action = requireActionRecord(value, ['key'], path);
-  return {
-    kind: 'saveMoveAxisAngle',
-    outputKey: requireNonEmptyString(action.key, `${path}.key`),
-  };
-}
+export const parseSaveMoveAxisAngleActionSource = defineActionParser('saveMoveAxisAngle', {
+  outputKey: ['key', requireNonEmptyString],
+});
 
 /**
  * 严格保留 SaveCameraAngle 的目标与实际写入键。角度值本身不在导入阶段求值；

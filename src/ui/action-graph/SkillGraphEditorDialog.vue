@@ -69,7 +69,7 @@ const view = reactive(createResourceEditorView());
 const editor = reactive(
   useSkillGraphEditor({
     view: () => view,
-    definition: () => current.value.definition,
+    owner: () => current.value.definition,
     editable: () => editable.value,
     busy: () => saving.value,
     label: () => props.label,

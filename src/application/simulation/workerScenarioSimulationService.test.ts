@@ -11,13 +11,9 @@ import recordingFile from '../../core/input-recording/fixtures/battle-input-v1.j
 import { parseBattleInputRecording } from '../../core/input-recording/battleInputRecording';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { perlica } from '../../data/operators/perlica.generated';
-import { placeSkillGroup } from '../../ui/timeline/interaction/placeSkillGroup';
+import { placeSkillGroup } from '../editor/skillGroupPlacement';
 import { createScenarioSimulationService } from './createScenarioSimulationService';
 import type { ScenarioSimulationGameData } from './scenarioSimulationGameData';
-import {
-  captureScenarioSimulationGameData,
-  restoreScenarioSimulationGameData,
-} from './scenarioSimulationGameData';
 import { toSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
 import { WorkerScenarioSimulationService } from './workerScenarioSimulationService';
 
@@ -143,7 +139,7 @@ it('图场景通过 Worker 数据包往返后仍执行技能', async () => {
   const worker = {
     postMessage: vi.fn(async (request: SimulationWorkerRequest) => {
       try {
-        const restored = restoreScenarioSimulationGameData(request.gameData!);
+        const restored = createGameDataRepository(request.gameData!);
         const service = createScenarioSimulationService(restored);
         const result = await service.simulate(request.scenario, request.endFrame);
         worker.onmessage?.({
@@ -159,8 +155,8 @@ it('图场景通过 Worker 数据包往返后仍执行技能', async () => {
     onmessage: null as ((event: MessageEvent) => void) | null,
     onerror: null as ((event: ErrorEvent) => void) | null,
   };
-  const bridge = new WorkerScenarioSimulationService(worker as unknown as Worker, current =>
-    captureScenarioSimulationGameData(current, repository),
+  const bridge = new WorkerScenarioSimulationService(worker as unknown as Worker, selection =>
+    selection.capture(repository),
   );
   const result = await bridge.simulate(scenario, 4);
   expect(worker.postMessage).toHaveBeenCalledOnce();

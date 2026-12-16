@@ -31,12 +31,7 @@ export class CombatResourceRuntime implements FrameRuntime {
       event: 'SpChanged',
       data: {
         recipient: 'team',
-        baseValue: change.baseValue,
-        requestedValue: change.requestedValue,
-        actualValue: change.actualValue,
-        previousValue: change.previousValue,
-        currentValue: change.currentValue,
-        gainKind: change.gainKind,
+        ...change,
         // 每帧的自动回复；曲线展示时不再单独标点。
         source: 'autoRecovery',
       },

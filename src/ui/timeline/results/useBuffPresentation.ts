@@ -1,4 +1,5 @@
 import { computed, type ComputedRef } from 'vue';
+import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 import type {
   BuffTimelineSegment,
   DisplayBuffTimelineSegment,
@@ -6,7 +7,6 @@ import type {
 import { resolveImage } from '../../imageResources';
 import type { BuffDetailInstance, BuffDetailTarget } from './buffDetail';
 import {
-  type BuffDisplayName,
   type BuffDisplayI18n,
   resolveBuffDisplayName,
   resolveBuffEffectSummary,
@@ -15,12 +15,19 @@ import { isPhysicalStatusRowBuff } from './physicalStatusDisplay';
 
 type BuffLabel = (segment: BuffTimelineSegment) => string | undefined;
 
-export interface BuffPresentationProps {
-  sourceName?: BuffLabel;
-  displayName?: BuffLabel;
-  icon?: BuffLabel;
-  operatorBuffNameKeys?: ReadonlyMap<string, BuffDisplayName>;
+export const attachmentBuffIds: ReadonlySet<string> = new Set(
+  elementalAttachments.buffs
+    .filter(buff => buff.role?.kind === 'elementalAttachment')
+    .map(buff => buff.id),
+);
+
+interface BuffLabels {
+  sourceName: BuffLabel;
+  displayName: BuffLabel;
+  icon: BuffLabel;
 }
+
+export type BuffTimelinePresentation = ReturnType<typeof useBuffPresentation>;
 
 interface BuffPresentation {
   readonly title: string;
@@ -40,7 +47,7 @@ export function createBuffSegmentKey() {
 
 /** 轨道只解析可见段的名称、图标和悬停提示。历史窗口在打开详情时再逐项解析。 */
 export function useBuffPresentation(
-  props: BuffPresentationProps,
+  labels: BuffLabels,
   i18n: BuffDisplayI18n,
   surface: 'track' | 'enemy',
 ) {
@@ -48,16 +55,9 @@ export function useBuffPresentation(
   const icon = (buff: BuffTimelineSegment) =>
     surface === 'enemy' && isPhysicalStatusRowBuff(buff)
       ? resolveImage(buff.icon)
-      : (props.icon?.(buff) ?? resolveImage(buff.icon));
+      : (labels.icon(buff) ?? resolveImage(buff.icon));
   const title = (buff: BuffTimelineSegment) =>
-    props.displayName?.(buff) ??
-    resolveBuffDisplayName(
-      buff.buffId,
-      i18n,
-      undefined,
-      props.sourceName?.(buff),
-      props.operatorBuffNameKeys,
-    );
+    labels.displayName(buff) ?? (labels.sourceName(buff)?.trim() || buff.buffId);
 
   function presentationFor(segment: DisplayBuffTimelineSegment): BuffPresentation {
     let presentation = presentations.get(segment);
@@ -98,7 +98,7 @@ export function useBuffPresentation(
       endReason: buff.endReason,
       stackingType: buff.stackingType,
       parentBuffId: buff.parentBuffId,
-      sourceName: props.sourceName?.(buff),
+      sourceName: labels.sourceName(buff),
       modifierSummary: resolveBuffEffectSummary(buff, i18n),
       icon: icon(buff),
     };
@@ -117,5 +117,5 @@ export function useBuffPresentation(
       ),
     };
   }
-  return { presentationFor, detailFor };
+  return { presentationFor, detailFor, icon };
 }

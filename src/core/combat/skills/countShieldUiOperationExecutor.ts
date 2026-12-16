@@ -1,5 +1,5 @@
 import type { OperationFor } from '../../compiler/combatProgram';
-import type { CombatOperationContext, CombatOperationExecutor } from './skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from './skillRuntime';
 import type { CombatClock } from '../time/combatClock';
 import type { CombatReceiptSink } from '../receipt/combatReceipt';
 import { runtimeTargetEntityId } from '../../game-data/logicalAbilityEntity';
@@ -10,7 +10,7 @@ export class CountShieldUiOperationExecutor {
   constructor(
     readonly clock: CombatClock,
     readonly receipt: CombatReceiptSink,
-    readonly queryTargets: CombatOperationExecutor['queryTargets'],
+    readonly queryTargets: QueryCombatTargets | undefined,
   ) {}
   execute(step: OperationFor<'countShieldUi'>, context?: CombatOperationContext): boolean {
     if (!context || !this.queryTargets) throw new Error('count shield UI requires target context');

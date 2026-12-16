@@ -9,7 +9,7 @@ import type { CombatReceiptSink } from '../receipt/combatReceipt';
 import { resolveActionValueOperand } from '../actions/actionBlackboard';
 import type { CombatClock } from '../time/combatClock';
 import type { CombatVitals } from '../resources/combatVitals';
-import type { CombatOperationContext, CombatOperationExecutor } from '../skills/skillRuntime';
+import type { QueryCombatTargets, CombatOperationContext } from '../skills/skillRuntime';
 import type { HealAbilityEvent } from '../events/combatAbilityEvent';
 import { HealCalculationContext } from './healModifiers';
 import type {
@@ -26,7 +26,7 @@ export interface RecoveryOperationDependencies {
     entityId: string,
     attribute: MultiplyAttributeCalculationAttribute,
   ) => number;
-  readonly queryTargets: NonNullable<CombatOperationExecutor['queryTargets']>;
+  readonly queryTargets: QueryCombatTargets;
   /** 原生按死亡标记筛选，零血量但存活的目标仍然有效。 */
   readonly isTargetAlive: (entityId: string) => boolean;
   /** 只按实例身份取得账本，不在此处重新选择目标。 */

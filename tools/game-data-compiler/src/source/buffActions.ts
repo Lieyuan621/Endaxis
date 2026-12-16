@@ -34,15 +34,10 @@ export const parseBuffIgniteActionSource = defineActionParser('buffIgnite', {
 });
 
 /** OnPhysicalNoGuardStartAction 只发布关卡统计事件，不施加破防。 */
-export function parsePhysicalNoGuardStartedEventSource(
-  value: unknown,
-  path: string,
-): {
-  readonly kind: 'physicalNoGuardStartedEvent';
-} {
-  requireActionRecord(value, [], path);
-  return { kind: 'physicalNoGuardStartedEvent' };
-}
+export const parsePhysicalNoGuardStartedEventSource = defineActionParser(
+  'physicalNoGuardStartedEvent',
+  {},
+);
 
 export interface BuffApplicationEntrySource {
   /** 直接 Buff ID；动态读取时可能为空，因此来源层不擅自要求非空。 */
