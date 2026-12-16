@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const rossiChr_0028_wulfa_attack1ActionGraph = {
   main: {
     nodes: {
@@ -1547,24 +1549,24 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_29: {
+      modifyActionValue_27: {
         action: {
           kind: 'modifyActionValue',
           parameters: { key: 'trigger', operation: 'add', value: { kind: 'constant', value: 1 } },
         },
         next: null,
       },
-      ifElse_30: {
+      ifElse_28: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_1' },
-          whenTrue: { $sequence: 'modifyActionValue_29' },
+          whenTrue: { $sequence: 'modifyActionValue_27' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      dealDamage_31: {
+      dealDamage_29: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -1575,9 +1577,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             tags: ['normalSkill', 'canBreakWeakness'],
           },
         },
-        next: 'ifElse_30',
+        next: 'ifElse_28',
       },
-      findTargets_32: {
+      findTargets_30: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -1586,9 +1588,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'dealDamage_31',
+        next: 'dealDamage_29',
       },
-      repeatEachTick_33: {
+      repeatEachTick_31: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -1601,11 +1603,11 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'findTargets_32' },
+          body: { $sequence: 'findTargets_30' },
         },
         next: null,
       },
-      calculateActionValue_34: {
+      calculateActionValue_32: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -1615,9 +1617,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             right: { kind: 'constant', value: 0.3 },
           },
         },
-        next: 'repeatEachTick_33',
+        next: 'repeatEachTick_31',
       },
-      repeatEachTick_42: {
+      repeatEachTick_38: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -1630,11 +1632,11 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'findTargets_32' },
+          body: { $sequence: 'findTargets_30' },
         },
         next: null,
       },
-      calculateActionValue_43: {
+      calculateActionValue_39: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -1644,19 +1646,19 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             right: { kind: 'constant', value: 0.3 },
           },
         },
-        next: 'repeatEachTick_42',
+        next: 'repeatEachTick_38',
       },
-      ifElse_55: {
+      ifElse_51: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_4' },
-          whenTrue: { $sequence: 'modifyActionValue_29' },
+          whenTrue: { $sequence: 'modifyActionValue_27' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      startTimeDilation_57: {
+      startTimeDilation_53: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -1711,27 +1713,27 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_64: {
+      ifElse_60: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_6' },
-          whenTrue: { $sequence: 'startTimeDilation_57' },
+          whenTrue: { $sequence: 'startTimeDilation_53' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      ifElse_65: {
+      ifElse_61: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_7' },
-          whenTrue: { $sequence: 'modifyActionValue_29' },
-          whenFalse: { $sequence: 'ifElse_55' },
+          whenTrue: { $sequence: 'modifyActionValue_27' },
+          whenFalse: { $sequence: 'ifElse_51' },
         },
-        next: 'ifElse_64',
+        next: 'ifElse_60',
       },
-      dealDamage_66: {
+      dealDamage_62: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -1743,9 +1745,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             stagger: { kind: 'valueNode', nodeId: 'data_8' },
           },
         },
-        next: 'ifElse_65',
+        next: 'ifElse_61',
       },
-      applyPhysicalInfliction_67: {
+      applyPhysicalInfliction_63: {
         action: {
           kind: 'applyPhysicalInfliction',
           parameters: {
@@ -1761,9 +1763,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             returnWhen: 'always',
           },
         },
-        next: 'dealDamage_66',
+        next: 'dealDamage_62',
       },
-      modifyActionValue_63: {
+      modifyActionValue_59: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -1772,19 +1774,19 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             value: { kind: 'constant', value: 1 },
           },
         },
-        next: 'applyPhysicalInfliction_67',
+        next: 'applyPhysicalInfliction_63',
       },
-      ifElse_68: {
+      ifElse_64: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_9' },
-          whenTrue: { $sequence: 'modifyActionValue_63' },
-          whenFalse: { $sequence: 'applyPhysicalInfliction_67' },
+          whenTrue: { $sequence: 'modifyActionValue_59' },
+          whenFalse: { $sequence: 'applyPhysicalInfliction_63' },
         },
         next: null,
       },
-      repeatEachTick_69: {
+      repeatEachTick_65: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -1797,11 +1799,11 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'ifElse_68' },
+          body: { $sequence: 'ifElse_64' },
         },
         next: null,
       },
-      modifyActionValue_70: {
+      modifyActionValue_66: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -1810,9 +1812,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             value: { kind: 'constant', value: 0 },
           },
         },
-        next: 'repeatEachTick_69',
+        next: 'repeatEachTick_65',
       },
-      calculateActionValue_71: {
+      calculateActionValue_67: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -1822,9 +1824,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             right: { kind: 'constant', value: 0.4 },
           },
         },
-        next: 'modifyActionValue_70',
+        next: 'modifyActionValue_66',
       },
-      applyBuff_72: {
+      applyBuff_68: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -1836,7 +1838,7 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_73: {
+      launchProjectile_69: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -2299,9 +2301,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             },
           ],
         },
-        next: 'applyBuff_72',
+        next: 'applyBuff_68',
       },
-      launchProjectile_74: {
+      launchProjectile_70: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -2764,9 +2766,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             },
           ],
         },
-        next: 'launchProjectile_73',
+        next: 'launchProjectile_69',
       },
-      launchProjectile_75: {
+      launchProjectile_71: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -3242,9 +3244,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             },
           ],
         },
-        next: 'launchProjectile_74',
+        next: 'launchProjectile_70',
       },
-      launchProjectile_76: {
+      launchProjectile_72: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -3707,9 +3709,9 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             },
           ],
         },
-        next: 'launchProjectile_75',
+        next: 'launchProjectile_71',
       },
-      applyBuff_77: {
+      applyBuff_73: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -3719,20 +3721,20 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'launchProjectile_76',
+        next: 'launchProjectile_72',
       },
-      gainSquadUltimateEnergyFromSkillCost_78: {
+      gainSquadUltimateEnergyFromSkillCost_74: {
         action: { kind: 'gainSquadUltimateEnergyFromSkillCost', parameters: { coefficient: 1 } },
         next: null,
       },
-      checkCondition_79: {
+      checkCondition_75: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_11' } },
         },
-        next: 'gainSquadUltimateEnergyFromSkillCost_78',
+        next: 'gainSquadUltimateEnergyFromSkillCost_74',
       },
-      finishBuffsById_80: {
+      finishBuffsById_76: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -3744,7 +3746,7 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      jumpTimeline_86: {
+      jumpTimeline_82: {
         action: {
           kind: 'jumpTimeline',
           parameters: { destinationFrame: 215 },
@@ -3752,15 +3754,15 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      markCurrentSkillCanInterrupt_87: {
+      markCurrentSkillCanInterrupt_83: {
         action: { kind: 'markCurrentSkillCanInterrupt', parameters: {} },
         next: null,
       },
-      interruptCurrentSkill_88: {
+      interruptCurrentSkill_84: {
         action: { kind: 'interruptCurrentSkill', parameters: { targets: { kind: 'owner' } } },
         next: null,
       },
-      reachSkillOperableBoundary_89: {
+      reachSkillOperableBoundary_85: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: {
@@ -3773,7 +3775,7 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_92: {
+      applyBuff_88: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -3786,24 +3788,24 @@ export const rossiChr_0028_wulfa_normal_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_93: {
+      ifElse_89: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_13' },
           whenTrue: { $sequence: null },
-          whenFalse: { $sequence: 'applyBuff_92' },
+          whenFalse: { $sequence: 'applyBuff_88' },
         },
         next: null,
       },
-      addEntityTags_94: {
+      addEntityTags_90: {
         action: {
           kind: 'addEntityTags',
           parameters: { targets: { kind: 'owner' }, tags: ['Status/DisableCastComboSkill'] },
         },
         next: null,
       },
-      applyBuff_95: {
+      applyBuff_91: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -3947,20 +3949,20 @@ export const rossiChr_0028_wulfa_normal_skill: SkillDefinition = {
     { startFrame: 16, endFrame: 20, sequence: { $sequence: 'findTargets_23' } },
     { startFrame: 22, endFrame: 26, sequence: { $sequence: 'findTargets_24' } },
     { startFrame: 35, endFrame: 37, sequence: { $sequence: 'findTargets_25' } },
-    { startFrame: 16, endFrame: 20, sequence: { $sequence: 'calculateActionValue_34' } },
-    { startFrame: 22, endFrame: 26, sequence: { $sequence: 'calculateActionValue_43' } },
-    { startFrame: 35, endFrame: 37, sequence: { $sequence: 'calculateActionValue_71' } },
-    { startFrame: 230, endFrame: 233, sequence: { $sequence: 'applyBuff_77' } },
-    { startFrame: 35, endFrame: 37, sequence: { $sequence: 'checkCondition_79' } },
-    { startFrame: 215, endFrame: 218, sequence: { $sequence: 'finishBuffsById_80' } },
-    { startFrame: 37, endFrame: 40, sequence: { $sequence: 'jumpTimeline_86' } },
-    { startFrame: 49, endFrame: 214, sequence: { $sequence: 'markCurrentSkillCanInterrupt_87' } },
-    { startFrame: 214, endFrame: 215, sequence: { $sequence: 'interruptCurrentSkill_88' } },
-    { startFrame: 38, endFrame: 56, sequence: { $sequence: 'reachSkillOperableBoundary_89' } },
-    { startFrame: 258, endFrame: 277, sequence: { $sequence: 'reachSkillOperableBoundary_89' } },
-    { startFrame: 37, endFrame: 72, sequence: { $sequence: 'ifElse_93' } },
-    { startFrame: 215, endFrame: 248, sequence: { $sequence: 'addEntityTags_94' } },
-    { startFrame: 215, endFrame: 272, sequence: { $sequence: 'applyBuff_95' } },
+    { startFrame: 16, endFrame: 20, sequence: { $sequence: 'calculateActionValue_32' } },
+    { startFrame: 22, endFrame: 26, sequence: { $sequence: 'calculateActionValue_39' } },
+    { startFrame: 35, endFrame: 37, sequence: { $sequence: 'calculateActionValue_67' } },
+    { startFrame: 230, endFrame: 233, sequence: { $sequence: 'applyBuff_73' } },
+    { startFrame: 35, endFrame: 37, sequence: { $sequence: 'checkCondition_75' } },
+    { startFrame: 215, endFrame: 218, sequence: { $sequence: 'finishBuffsById_76' } },
+    { startFrame: 37, endFrame: 40, sequence: { $sequence: 'jumpTimeline_82' } },
+    { startFrame: 49, endFrame: 214, sequence: { $sequence: 'markCurrentSkillCanInterrupt_83' } },
+    { startFrame: 214, endFrame: 215, sequence: { $sequence: 'interruptCurrentSkill_84' } },
+    { startFrame: 38, endFrame: 56, sequence: { $sequence: 'reachSkillOperableBoundary_85' } },
+    { startFrame: 258, endFrame: 277, sequence: { $sequence: 'reachSkillOperableBoundary_85' } },
+    { startFrame: 37, endFrame: 72, sequence: { $sequence: 'ifElse_89' } },
+    { startFrame: 215, endFrame: 248, sequence: { $sequence: 'addEntityTags_90' } },
+    { startFrame: 215, endFrame: 272, sequence: { $sequence: 'applyBuff_91' } },
   ],
   defaultTarget: 'enemy',
   smartTarget: 'enemy',
@@ -3992,7 +3994,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      startTimeDilation_14: {
+      startTimeDilation_5: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -4038,31 +4040,31 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_12: {
+      checkCondition_3: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_1' } },
         },
         next: null,
       },
-      checkCondition_13: {
+      checkCondition_4: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_3' } },
         },
-        next: 'checkCondition_12',
+        next: 'checkCondition_3',
       },
-      ifElse_15: {
+      ifElse_6: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_4' },
-          whenTrue: { $sequence: 'startTimeDilation_14' },
+          whenTrue: { $sequence: 'startTimeDilation_5' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      calculateActionValue_16: {
+      calculateActionValue_7: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4072,9 +4074,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 1 },
           },
         },
-        next: 'ifElse_15',
+        next: 'ifElse_6',
       },
-      calculateActionValue_17: {
+      calculateActionValue_8: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4084,9 +4086,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 1 },
           },
         },
-        next: 'calculateActionValue_16',
+        next: 'calculateActionValue_7',
       },
-      dealDamage_18: {
+      dealDamage_9: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -4099,9 +4101,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             staggerOnlyWhenCasterControlled: true,
           },
         },
-        next: 'calculateActionValue_17',
+        next: 'calculateActionValue_8',
       },
-      calculateActionValue_19: {
+      calculateActionValue_10: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4111,9 +4113,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 0.5 },
           },
         },
-        next: 'dealDamage_18',
+        next: 'dealDamage_9',
       },
-      calculateActionValue_20: {
+      calculateActionValue_11: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4123,9 +4125,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 0.35 },
           },
         },
-        next: 'calculateActionValue_19',
+        next: 'calculateActionValue_10',
       },
-      repeatEachTick_21: {
+      repeatEachTick_12: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -4138,11 +4140,11 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'calculateActionValue_20' },
+          body: { $sequence: 'calculateActionValue_11' },
         },
         next: null,
       },
-      findTargets_22: {
+      findTargets_13: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -4151,9 +4153,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'repeatEachTick_21',
+        next: 'repeatEachTick_12',
       },
-      calculateActionValue_29: {
+      calculateActionValue_14: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4165,7 +4167,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_30: {
+      applyBuff_15: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4185,9 +4187,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'calculateActionValue_29',
+        next: 'calculateActionValue_14',
       },
-      calculateActionValue_31: {
+      calculateActionValue_16: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4197,9 +4199,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 0.1 },
           },
         },
-        next: 'applyBuff_30',
+        next: 'applyBuff_15',
       },
-      dealDamage_32: {
+      dealDamage_17: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -4212,9 +4214,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             staggerOnlyWhenCasterControlled: true,
           },
         },
-        next: 'calculateActionValue_31',
+        next: 'calculateActionValue_16',
       },
-      calculateActionValue_33: {
+      calculateActionValue_18: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4224,9 +4226,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 0.5 },
           },
         },
-        next: 'dealDamage_32',
+        next: 'dealDamage_17',
       },
-      calculateActionValue_34: {
+      calculateActionValue_19: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -4236,9 +4238,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             right: { kind: 'constant', value: 0.35 },
           },
         },
-        next: 'calculateActionValue_33',
+        next: 'calculateActionValue_18',
       },
-      repeatEachTick_35: {
+      repeatEachTick_20: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -4251,11 +4253,11 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'calculateActionValue_34' },
+          body: { $sequence: 'calculateActionValue_19' },
         },
         next: null,
       },
-      findTargets_36: {
+      findTargets_21: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -4264,9 +4266,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'repeatEachTick_35',
+        next: 'repeatEachTick_20',
       },
-      changeResource_38: {
+      changeResource_23: {
         action: {
           kind: 'changeResource',
           parameters: {
@@ -4279,17 +4281,17 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_39: {
+      ifElse_24: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_12' },
-          whenTrue: { $sequence: 'changeResource_38' },
+          whenTrue: { $sequence: 'changeResource_23' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      finishBuffsById_40: {
+      finishBuffsById_25: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -4301,14 +4303,14 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_42: {
+      checkCondition_27: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_14' } },
         },
-        next: 'finishBuffsById_40',
+        next: 'finishBuffsById_25',
       },
-      applyBuff_45: {
+      applyBuff_30: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4325,31 +4327,31 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_43: {
+      checkCondition_28: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_16' } },
         },
         next: null,
       },
-      checkCondition_44: {
+      checkCondition_29: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_17' } },
         },
-        next: 'checkCondition_43',
+        next: 'checkCondition_28',
       },
-      ifElse_46: {
+      ifElse_31: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_18' },
-          whenTrue: { $sequence: 'applyBuff_45' },
+          whenTrue: { $sequence: 'applyBuff_30' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      changeSkillSlot_47: {
+      changeSkillSlot_32: {
         action: {
           kind: 'changeSkillSlot',
           parameters: {
@@ -4362,14 +4364,14 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_48: {
+      checkCondition_33: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_19' } },
         },
-        next: 'changeSkillSlot_47',
+        next: 'changeSkillSlot_32',
       },
-      finishBuffsById_49: {
+      finishBuffsById_34: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -4381,14 +4383,14 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_50: {
+      checkCondition_35: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_20' } },
         },
-        next: 'finishBuffsById_49',
+        next: 'finishBuffsById_34',
       },
-      applyBuff_51: {
+      applyBuff_36: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4398,9 +4400,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'checkCondition_50',
+        next: 'checkCondition_35',
       },
-      finishBuffsById_62: {
+      finishBuffsById_47: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -4412,7 +4414,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_56: {
+      applyBuff_41: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4424,7 +4426,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      adjustSkillCooldown_57: {
+      adjustSkillCooldown_42: {
         action: {
           kind: 'adjustSkillCooldown',
           parameters: {
@@ -4435,9 +4437,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             value: { kind: 'constant', value: 0 },
           },
         },
-        next: 'applyBuff_56',
+        next: 'applyBuff_41',
       },
-      openComboWindow_58: {
+      openComboWindow_43: {
         action: {
           kind: 'openComboWindow',
           parameters: {
@@ -4446,9 +4448,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             target: { kind: 'context', key: 'new_target' },
           },
         },
-        next: 'adjustSkillCooldown_57',
+        next: 'adjustSkillCooldown_42',
       },
-      findTargets_59: {
+      findTargets_44: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -4468,9 +4470,9 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             saveToContextKey: 'new_target',
           },
         },
-        next: 'openComboWindow_58',
+        next: 'openComboWindow_43',
       },
-      openComboWindow_55: {
+      openComboWindow_40: {
         action: {
           kind: 'openComboWindow',
           parameters: {
@@ -4479,36 +4481,36 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
             target: { kind: 'context', key: 'smart_target' },
           },
         },
-        next: 'adjustSkillCooldown_57',
+        next: 'adjustSkillCooldown_42',
       },
-      ifElse_61: {
+      ifElse_46: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_21' },
-          whenTrue: { $sequence: 'openComboWindow_55' },
-          whenFalse: { $sequence: 'findTargets_59' },
+          whenTrue: { $sequence: 'openComboWindow_40' },
+          whenFalse: { $sequence: 'findTargets_44' },
         },
         next: null,
       },
-      ifElse_63: {
+      ifElse_48: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_22' },
-          whenTrue: { $sequence: 'ifElse_61' },
-          whenFalse: { $sequence: 'finishBuffsById_62' },
+          whenTrue: { $sequence: 'ifElse_46' },
+          whenFalse: { $sequence: 'finishBuffsById_47' },
         },
         next: null,
       },
-      reachSkillOperableBoundary_64: {
+      reachSkillOperableBoundary_49: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: { skillIds: ['chr_0028_wulfa_normal_skill', 'chr_0028_wulfa_combo_3_skill'] },
         },
         next: null,
       },
-      startTimeDilation_65: {
+      startTimeDilation_50: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -4531,7 +4533,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_66: {
+      applyBuff_51: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4562,7 +4564,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
       },
       data_4: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_13' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_4' } },
       },
       data_5: { type: 'number', expression: { kind: 'blackboard', key: 'can_trigger_combo' } },
       data_6: { type: 'number', expression: { kind: 'blackboard', key: 'count' } },
@@ -4617,7 +4619,7 @@ export const rossiChr_0028_wulfa_combo_2_skillActionGraph = {
       },
       data_18: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_44' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_29' } },
       },
       data_19: {
         type: 'boolean',
@@ -4686,17 +4688,17 @@ export const rossiChr_0028_wulfa_combo_2_skill: SkillDefinition = {
   scheduledSequences: [
     { startFrame: 13, endFrame: 14, sequence: { $sequence: 'findTargets_1' } },
     { startFrame: 24, endFrame: 25, sequence: { $sequence: 'findTargets_1' } },
-    { startFrame: 13, endFrame: 14, sequence: { $sequence: 'findTargets_22' } },
-    { startFrame: 24, endFrame: 25, sequence: { $sequence: 'findTargets_36' } },
-    { startFrame: 24, endFrame: 25, sequence: { $sequence: 'ifElse_39' } },
-    { startFrame: 0, endFrame: 15, sequence: { $sequence: 'checkCondition_42' } },
-    { startFrame: 37, endFrame: 38, sequence: { $sequence: 'ifElse_46' } },
-    { startFrame: 37, endFrame: 58, sequence: { $sequence: 'checkCondition_48' } },
-    { startFrame: 0, endFrame: 37, sequence: { $sequence: 'applyBuff_51' } },
-    { startFrame: 37, endFrame: 41, sequence: { $sequence: 'ifElse_63' } },
-    { startFrame: 37, endFrame: 65, sequence: { $sequence: 'reachSkillOperableBoundary_64' } },
-    { startFrame: 0, endFrame: 16, sequence: { $sequence: 'startTimeDilation_65' } },
-    { startFrame: 0, endFrame: 65, sequence: { $sequence: 'applyBuff_66' } },
+    { startFrame: 13, endFrame: 14, sequence: { $sequence: 'findTargets_13' } },
+    { startFrame: 24, endFrame: 25, sequence: { $sequence: 'findTargets_21' } },
+    { startFrame: 24, endFrame: 25, sequence: { $sequence: 'ifElse_24' } },
+    { startFrame: 0, endFrame: 15, sequence: { $sequence: 'checkCondition_27' } },
+    { startFrame: 37, endFrame: 38, sequence: { $sequence: 'ifElse_31' } },
+    { startFrame: 37, endFrame: 58, sequence: { $sequence: 'checkCondition_33' } },
+    { startFrame: 0, endFrame: 37, sequence: { $sequence: 'applyBuff_36' } },
+    { startFrame: 37, endFrame: 41, sequence: { $sequence: 'ifElse_48' } },
+    { startFrame: 37, endFrame: 65, sequence: { $sequence: 'reachSkillOperableBoundary_49' } },
+    { startFrame: 0, endFrame: 16, sequence: { $sequence: 'startTimeDilation_50' } },
+    { startFrame: 0, endFrame: 65, sequence: { $sequence: 'applyBuff_51' } },
   ],
   defaultTarget: 'enemy',
   smartTarget: 'trigger',
@@ -4728,7 +4730,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      startTimeDilation_6: {
+      startTimeDilation_3: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -4783,17 +4785,17 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_7: {
+      ifElse_4: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_2' },
-          whenTrue: { $sequence: 'startTimeDilation_6' },
+          whenTrue: { $sequence: 'startTimeDilation_3' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      repeatEachTick_8: {
+      repeatEachTick_5: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -4806,11 +4808,11 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'ifElse_7' },
+          body: { $sequence: 'ifElse_4' },
         },
         next: null,
       },
-      findTargets_9: {
+      findTargets_6: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -4819,9 +4821,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'repeatEachTick_8',
+        next: 'repeatEachTick_5',
       },
-      modifyActionValue_16: {
+      modifyActionValue_13: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -4832,7 +4834,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_12: {
+      applyBuff_9: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4844,7 +4846,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_13: {
+      applyBuff_10: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -4855,9 +4857,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'applyBuff_12',
+        next: 'applyBuff_9',
       },
-      finishBuffsByTag_14: {
+      finishBuffsByTag_11: {
         action: {
           kind: 'finishBuffsByTag',
           parameters: {
@@ -4868,9 +4870,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'early',
           },
         },
-        next: 'applyBuff_13',
+        next: 'applyBuff_10',
       },
-      readBuffStackCount_15: {
+      readBuffStackCount_12: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -4883,19 +4885,19 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'finishBuffsByTag_14',
+        next: 'finishBuffsByTag_11',
       },
-      ifElse_24: {
+      ifElse_21: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_4' },
-          whenTrue: { $sequence: 'readBuffStackCount_15' },
-          whenFalse: { $sequence: 'modifyActionValue_16' },
+          whenTrue: { $sequence: 'readBuffStackCount_12' },
+          whenFalse: { $sequence: 'modifyActionValue_13' },
         },
         next: null,
       },
-      finishBuffsByTag_22: {
+      finishBuffsByTag_19: {
         action: {
           kind: 'finishBuffsByTag',
           parameters: {
@@ -4906,9 +4908,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'early',
           },
         },
-        next: 'applyBuff_13',
+        next: 'applyBuff_10',
       },
-      readBuffStackCount_23: {
+      readBuffStackCount_20: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -4921,19 +4923,19 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'finishBuffsByTag_22',
+        next: 'finishBuffsByTag_19',
       },
-      ifElse_31: {
+      ifElse_28: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_5' },
-          whenTrue: { $sequence: 'readBuffStackCount_23' },
-          whenFalse: { $sequence: 'ifElse_24' },
+          whenTrue: { $sequence: 'readBuffStackCount_20' },
+          whenFalse: { $sequence: 'ifElse_21' },
         },
         next: null,
       },
-      finishBuffsByTag_29: {
+      finishBuffsByTag_26: {
         action: {
           kind: 'finishBuffsByTag',
           parameters: {
@@ -4944,9 +4946,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'early',
           },
         },
-        next: 'applyBuff_13',
+        next: 'applyBuff_10',
       },
-      readBuffStackCount_30: {
+      readBuffStackCount_27: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -4959,19 +4961,19 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'finishBuffsByTag_29',
+        next: 'finishBuffsByTag_26',
       },
-      ifElse_38: {
+      ifElse_35: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_6' },
-          whenTrue: { $sequence: 'readBuffStackCount_30' },
-          whenFalse: { $sequence: 'ifElse_31' },
+          whenTrue: { $sequence: 'readBuffStackCount_27' },
+          whenFalse: { $sequence: 'ifElse_28' },
         },
         next: null,
       },
-      finishBuffsByTag_36: {
+      finishBuffsByTag_33: {
         action: {
           kind: 'finishBuffsByTag',
           parameters: {
@@ -4982,9 +4984,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'early',
           },
         },
-        next: 'applyBuff_13',
+        next: 'applyBuff_10',
       },
-      readBuffStackCount_37: {
+      readBuffStackCount_34: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -4997,19 +4999,19 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'finishBuffsByTag_36',
+        next: 'finishBuffsByTag_33',
       },
-      ifElse_39: {
+      ifElse_36: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_7' },
-          whenTrue: { $sequence: 'readBuffStackCount_37' },
-          whenFalse: { $sequence: 'ifElse_38' },
+          whenTrue: { $sequence: 'readBuffStackCount_34' },
+          whenFalse: { $sequence: 'ifElse_35' },
         },
         next: null,
       },
-      repeatEachTick_40: {
+      repeatEachTick_37: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -5022,11 +5024,11 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'ifElse_39' },
+          body: { $sequence: 'ifElse_36' },
         },
         next: null,
       },
-      finishBuffsById_44: {
+      finishBuffsById_41: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -5038,7 +5040,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      applyPhysicalInfliction_45: {
+      applyPhysicalInfliction_42: {
         action: {
           kind: 'applyPhysicalInfliction',
           parameters: {
@@ -5054,44 +5056,44 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             returnWhen: 'always',
           },
         },
-        next: 'finishBuffsById_44',
+        next: 'finishBuffsById_41',
       },
-      checkCondition_46: {
+      checkCondition_43: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_8' } },
         },
-        next: 'applyPhysicalInfliction_45',
+        next: 'applyPhysicalInfliction_42',
       },
-      forEachContextTarget_48: {
+      forEachContextTarget_45: {
         action: {
           kind: 'forEachContextTarget',
           parameters: { targets: { kind: 'context', key: 'tar' } },
-          body: { $sequence: 'checkCondition_46' },
+          body: { $sequence: 'checkCondition_43' },
         },
         next: null,
       },
-      ifElse_50: {
+      ifElse_47: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_9' },
-          whenTrue: { $sequence: 'forEachContextTarget_48' },
-          whenFalse: { $sequence: 'forEachContextTarget_48' },
+          whenTrue: { $sequence: 'forEachContextTarget_45' },
+          whenFalse: { $sequence: 'forEachContextTarget_45' },
         },
         next: null,
       },
-      ifElse_51: {
+      ifElse_48: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_10' },
-          whenTrue: { $sequence: 'ifElse_50' },
+          whenTrue: { $sequence: 'ifElse_47' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      calculateActionValue_61: {
+      calculateActionValue_49: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5103,7 +5105,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      dealDamage_62: {
+      dealDamage_50: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -5115,9 +5117,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             stagger: { kind: 'valueNode', nodeId: 'data_13' },
           },
         },
-        next: 'calculateActionValue_61',
+        next: 'calculateActionValue_49',
       },
-      finishBuffsById_63: {
+      finishBuffsById_51: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -5127,9 +5129,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'other',
           },
         },
-        next: 'dealDamage_62',
+        next: 'dealDamage_50',
       },
-      calculateActionValue_64: {
+      calculateActionValue_52: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5139,9 +5141,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'constant', value: 1 },
           },
         },
-        next: 'finishBuffsById_63',
+        next: 'finishBuffsById_51',
       },
-      calculateActionValue_65: {
+      calculateActionValue_53: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5151,9 +5153,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'constant', value: 1 },
           },
         },
-        next: 'calculateActionValue_64',
+        next: 'calculateActionValue_52',
       },
-      calculateActionValue_66: {
+      calculateActionValue_54: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5163,9 +5165,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_15' },
           },
         },
-        next: 'calculateActionValue_65',
+        next: 'calculateActionValue_53',
       },
-      calculateActionValue_67: {
+      calculateActionValue_55: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5175,9 +5177,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_16' },
           },
         },
-        next: 'calculateActionValue_66',
+        next: 'calculateActionValue_54',
       },
-      calculateActionValue_68: {
+      calculateActionValue_56: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5187,9 +5189,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_18' },
           },
         },
-        next: 'calculateActionValue_67',
+        next: 'calculateActionValue_55',
       },
-      readBuffStackCount_69: {
+      readBuffStackCount_57: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -5198,9 +5200,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             query: { kind: 'id', buffIds: ['buff_chr_0028_wulfa_combo_inflictnum'] },
           },
         },
-        next: 'calculateActionValue_68',
+        next: 'calculateActionValue_56',
       },
-      repeatEachTick_70: {
+      repeatEachTick_58: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -5213,11 +5215,11 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'readBuffStackCount_69' },
+          body: { $sequence: 'readBuffStackCount_57' },
         },
         next: null,
       },
-      findTargets_71: {
+      findTargets_59: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -5226,9 +5228,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'repeatEachTick_70',
+        next: 'repeatEachTick_58',
       },
-      finishBuffsById_72: {
+      finishBuffsById_60: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -5240,14 +5242,14 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_73: {
+      checkCondition_61: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_19' } },
         },
-        next: 'finishBuffsById_72',
+        next: 'finishBuffsById_60',
       },
-      changeSkillSlot_74: {
+      changeSkillSlot_62: {
         action: {
           kind: 'changeSkillSlot',
           parameters: {
@@ -5257,9 +5259,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             lifetime: 'infinite',
           },
         },
-        next: 'checkCondition_73',
+        next: 'checkCondition_61',
       },
-      adjustSkillCooldown_75: {
+      adjustSkillCooldown_63: {
         action: {
           kind: 'adjustSkillCooldown',
           parameters: {
@@ -5270,9 +5272,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             value: { kind: 'constant', value: 1 },
           },
         },
-        next: 'changeSkillSlot_74',
+        next: 'changeSkillSlot_62',
       },
-      applyBuff_76: {
+      applyBuff_64: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -5282,9 +5284,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'adjustSkillCooldown_75',
+        next: 'adjustSkillCooldown_63',
       },
-      changeResource_77: {
+      changeResource_65: {
         action: {
           kind: 'changeResource',
           parameters: {
@@ -5297,14 +5299,14 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_78: {
+      checkCondition_66: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_22' } },
         },
-        next: 'changeResource_77',
+        next: 'changeResource_65',
       },
-      modifyActionValue_87: {
+      modifyActionValue_75: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5313,49 +5315,49 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             value: { kind: 'constant', value: 0 },
           },
         },
-        next: 'modifyActionValue_16',
+        next: 'modifyActionValue_13',
       },
-      ifElse_95: {
+      ifElse_83: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_23' },
-          whenTrue: { $sequence: 'readBuffStackCount_15' },
-          whenFalse: { $sequence: 'modifyActionValue_87' },
+          whenTrue: { $sequence: 'readBuffStackCount_12' },
+          whenFalse: { $sequence: 'modifyActionValue_75' },
         },
         next: null,
       },
-      ifElse_102: {
+      ifElse_90: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_24' },
-          whenTrue: { $sequence: 'readBuffStackCount_23' },
-          whenFalse: { $sequence: 'ifElse_95' },
+          whenTrue: { $sequence: 'readBuffStackCount_20' },
+          whenFalse: { $sequence: 'ifElse_83' },
         },
         next: null,
       },
-      ifElse_109: {
+      ifElse_97: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_25' },
-          whenTrue: { $sequence: 'readBuffStackCount_30' },
-          whenFalse: { $sequence: 'ifElse_102' },
+          whenTrue: { $sequence: 'readBuffStackCount_27' },
+          whenFalse: { $sequence: 'ifElse_90' },
         },
         next: null,
       },
-      ifElse_110: {
+      ifElse_98: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_26' },
-          whenTrue: { $sequence: 'readBuffStackCount_37' },
-          whenFalse: { $sequence: 'ifElse_109' },
+          whenTrue: { $sequence: 'readBuffStackCount_34' },
+          whenFalse: { $sequence: 'ifElse_97' },
         },
         next: null,
       },
-      repeatEachTick_111: {
+      repeatEachTick_99: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -5368,11 +5370,11 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'ifElse_110' },
+          body: { $sequence: 'ifElse_98' },
         },
         next: null,
       },
-      applyBuff_117: {
+      applyBuff_105: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -5382,9 +5384,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'finishBuffsById_44',
+        next: 'finishBuffsById_41',
       },
-      applyPhysicalInfliction_118: {
+      applyPhysicalInfliction_106: {
         action: {
           kind: 'applyPhysicalInfliction',
           parameters: {
@@ -5400,44 +5402,44 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             returnWhen: 'always',
           },
         },
-        next: 'applyBuff_117',
+        next: 'applyBuff_105',
       },
-      checkCondition_119: {
+      checkCondition_107: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_27' } },
         },
-        next: 'applyPhysicalInfliction_118',
+        next: 'applyPhysicalInfliction_106',
       },
-      forEachContextTarget_121: {
+      forEachContextTarget_109: {
         action: {
           kind: 'forEachContextTarget',
           parameters: { targets: { kind: 'context', key: 'tar' } },
-          body: { $sequence: 'checkCondition_119' },
+          body: { $sequence: 'checkCondition_107' },
         },
         next: null,
       },
-      ifElse_123: {
+      ifElse_111: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_28' },
-          whenTrue: { $sequence: 'forEachContextTarget_121' },
-          whenFalse: { $sequence: 'forEachContextTarget_121' },
+          whenTrue: { $sequence: 'forEachContextTarget_109' },
+          whenFalse: { $sequence: 'forEachContextTarget_109' },
         },
         next: null,
       },
-      ifElse_124: {
+      ifElse_112: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_29' },
-          whenTrue: { $sequence: 'ifElse_123' },
+          whenTrue: { $sequence: 'ifElse_111' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      calculateActionValue_145: {
+      calculateActionValue_121: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5447,9 +5449,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'constant', value: 1 },
           },
         },
-        next: 'finishBuffsById_63',
+        next: 'finishBuffsById_51',
       },
-      calculateActionValue_146: {
+      calculateActionValue_122: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5459,9 +5461,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'constant', value: 1 },
           },
         },
-        next: 'calculateActionValue_145',
+        next: 'calculateActionValue_121',
       },
-      calculateActionValue_147: {
+      calculateActionValue_123: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5471,9 +5473,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_15' },
           },
         },
-        next: 'calculateActionValue_146',
+        next: 'calculateActionValue_122',
       },
-      calculateActionValue_148: {
+      calculateActionValue_124: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5483,9 +5485,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_16' },
           },
         },
-        next: 'calculateActionValue_147',
+        next: 'calculateActionValue_123',
       },
-      calculateActionValue_149: {
+      calculateActionValue_125: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5495,9 +5497,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_18' },
           },
         },
-        next: 'calculateActionValue_148',
+        next: 'calculateActionValue_124',
       },
-      readBuffStackCount_150: {
+      readBuffStackCount_126: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -5506,9 +5508,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             query: { kind: 'id', buffIds: ['buff_chr_0028_wulfa_combo_inflictnum'] },
           },
         },
-        next: 'calculateActionValue_149',
+        next: 'calculateActionValue_125',
       },
-      repeatEachTick_151: {
+      repeatEachTick_127: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -5521,11 +5523,11 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'readBuffStackCount_150' },
+          body: { $sequence: 'readBuffStackCount_126' },
         },
         next: null,
       },
-      findTargets_152: {
+      findTargets_128: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -5534,9 +5536,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'repeatEachTick_151',
+        next: 'repeatEachTick_127',
       },
-      jumpTimeline_162: {
+      jumpTimeline_138: {
         action: {
           kind: 'jumpTimeline',
           parameters: { destinationFrame: 212 },
@@ -5544,7 +5546,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_163: {
+      modifyActionValue_139: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5553,9 +5555,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             value: { kind: 'constant', value: 0 },
           },
         },
-        next: 'jumpTimeline_162',
+        next: 'jumpTimeline_138',
       },
-      finishOwner_164: {
+      finishOwner_140: {
         action: {
           kind: 'finishOwner',
           parameters: {
@@ -5567,9 +5569,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'modifyActionValue_163',
+        next: 'modifyActionValue_139',
       },
-      finishBuffsById_165: {
+      finishBuffsById_141: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -5582,9 +5584,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'early',
           },
         },
-        next: 'finishOwner_164',
+        next: 'finishOwner_140',
       },
-      calculateActionValue_154: {
+      calculateActionValue_130: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5596,17 +5598,17 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_156: {
+      ifElse_132: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_33' },
-          whenTrue: { $sequence: 'calculateActionValue_154' },
+          whenTrue: { $sequence: 'calculateActionValue_130' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      finishOwner_157: {
+      finishOwner_133: {
         action: {
           kind: 'finishOwner',
           parameters: {
@@ -5618,9 +5620,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'ifElse_156',
+        next: 'ifElse_132',
       },
-      startTimeDilation_158: {
+      startTimeDilation_134: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -5673,9 +5675,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             ignoredTargets: [{ kind: 'owner' }],
           },
         },
-        next: 'finishOwner_157',
+        next: 'finishOwner_133',
       },
-      finishOwner_159: {
+      finishOwner_135: {
         action: {
           kind: 'finishOwner',
           parameters: {
@@ -5687,9 +5689,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             },
           },
         },
-        next: 'startTimeDilation_158',
+        next: 'startTimeDilation_134',
       },
-      modifyActionValue_160: {
+      modifyActionValue_136: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5698,9 +5700,9 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             value: { kind: 'constant', value: 1 },
           },
         },
-        next: 'finishOwner_159',
+        next: 'finishOwner_135',
       },
-      finishBuffsById_161: {
+      finishBuffsById_137: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -5713,43 +5715,43 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
             reason: 'early',
           },
         },
-        next: 'modifyActionValue_160',
+        next: 'modifyActionValue_136',
       },
-      ifElse_166: {
+      ifElse_142: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_35' },
-          whenTrue: { $sequence: 'finishBuffsById_161' },
-          whenFalse: { $sequence: 'finishBuffsById_165' },
+          whenTrue: { $sequence: 'finishBuffsById_137' },
+          whenFalse: { $sequence: 'finishBuffsById_141' },
         },
         next: null,
       },
-      checkCondition_167: {
+      checkCondition_143: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_36' } },
         },
         next: null,
       },
-      checkCondition_168: {
+      checkCondition_144: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_37' } },
         },
-        next: 'checkCondition_167',
+        next: 'checkCondition_143',
       },
-      ifElse_170: {
+      ifElse_146: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_38' },
-          whenTrue: { $sequence: 'changeResource_77' },
+          whenTrue: { $sequence: 'changeResource_65' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      applyBuff_171: {
+      applyBuff_147: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -5770,22 +5772,22 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      markCurrentSkillCanInterrupt_173: {
+      markCurrentSkillCanInterrupt_149: {
         action: { kind: 'markCurrentSkillCanInterrupt', parameters: {} },
         next: null,
       },
-      interruptCurrentSkill_174: {
+      interruptCurrentSkill_150: {
         action: { kind: 'interruptCurrentSkill', parameters: { targets: { kind: 'owner' } } },
         next: null,
       },
-      reachSkillOperableBoundary_175: {
+      reachSkillOperableBoundary_151: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: { skillIds: ['chr_0028_wulfa_normal_skill'] },
         },
         next: null,
       },
-      startTimeDilation_177: {
+      startTimeDilation_153: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -5808,7 +5810,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_181: {
+      applyBuff_157: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -5820,7 +5822,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_180: {
+      applyBuff_156: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -5833,17 +5835,17 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_182: {
+      ifElse_158: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_39' },
-          whenTrue: { $sequence: 'applyBuff_180' },
-          whenFalse: { $sequence: 'applyBuff_181' },
+          whenTrue: { $sequence: 'applyBuff_156' },
+          whenFalse: { $sequence: 'applyBuff_157' },
         },
         next: null,
       },
-      applyBuff_185: {
+      applyBuff_161: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -5856,17 +5858,17 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_186: {
+      ifElse_162: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_40' },
           whenTrue: { $sequence: null },
-          whenFalse: { $sequence: 'applyBuff_181' },
+          whenFalse: { $sequence: 'applyBuff_157' },
         },
-        next: 'applyBuff_185',
+        next: 'applyBuff_161',
       },
-      applyBuff_191: {
+      applyBuff_167: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6126,7 +6128,7 @@ export const rossiChr_0028_wulfa_combo_3_skillActionGraph = {
       },
       data_38: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_168' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_144' } },
       },
       data_39: {
         type: 'boolean',
@@ -6182,32 +6184,32 @@ export const rossiChr_0028_wulfa_combo_3_skill: SkillDefinition = {
   costFrame: 0,
   scheduledSequences: [
     { startFrame: 225, endFrame: 226, sequence: { $sequence: 'findTargets_1' } },
-    { startFrame: 225, endFrame: 226, sequence: { $sequence: 'findTargets_9' } },
-    { startFrame: 227, endFrame: 227, sequence: { $sequence: 'repeatEachTick_40' } },
-    { startFrame: 227, endFrame: 228, sequence: { $sequence: 'ifElse_51' } },
-    { startFrame: 227, endFrame: 228, sequence: { $sequence: 'findTargets_71' } },
-    { startFrame: 0, endFrame: 3, sequence: { $sequence: 'applyBuff_76' } },
-    { startFrame: 227, endFrame: 228, sequence: { $sequence: 'checkCondition_78' } },
+    { startFrame: 225, endFrame: 226, sequence: { $sequence: 'findTargets_6' } },
+    { startFrame: 227, endFrame: 227, sequence: { $sequence: 'repeatEachTick_37' } },
+    { startFrame: 227, endFrame: 228, sequence: { $sequence: 'ifElse_48' } },
+    { startFrame: 227, endFrame: 228, sequence: { $sequence: 'findTargets_59' } },
+    { startFrame: 0, endFrame: 3, sequence: { $sequence: 'applyBuff_64' } },
+    { startFrame: 227, endFrame: 228, sequence: { $sequence: 'checkCondition_66' } },
     { startFrame: 27, endFrame: 28, sequence: { $sequence: 'findTargets_1' } },
-    { startFrame: 29, endFrame: 29, sequence: { $sequence: 'repeatEachTick_111' } },
-    { startFrame: 29, endFrame: 30, sequence: { $sequence: 'ifElse_124' } },
-    { startFrame: 27, endFrame: 28, sequence: { $sequence: 'findTargets_9' } },
-    { startFrame: 29, endFrame: 30, sequence: { $sequence: 'findTargets_152' } },
-    { startFrame: 0, endFrame: 28, sequence: { $sequence: 'ifElse_166' } },
-    { startFrame: 29, endFrame: 30, sequence: { $sequence: 'ifElse_170' } },
-    { startFrame: 0, endFrame: 3, sequence: { $sequence: 'applyBuff_171' } },
-    { startFrame: 212, endFrame: 215, sequence: { $sequence: 'applyBuff_171' } },
-    { startFrame: 60, endFrame: 211, sequence: { $sequence: 'markCurrentSkillCanInterrupt_173' } },
-    { startFrame: 211, endFrame: 212, sequence: { $sequence: 'interruptCurrentSkill_174' } },
-    { startFrame: 52, endFrame: 72, sequence: { $sequence: 'reachSkillOperableBoundary_175' } },
-    { startFrame: 249, endFrame: 269, sequence: { $sequence: 'reachSkillOperableBoundary_175' } },
-    { startFrame: 0, endFrame: 16, sequence: { $sequence: 'startTimeDilation_177' } },
-    { startFrame: 212, endFrame: 222, sequence: { $sequence: 'startTimeDilation_177' } },
-    { startFrame: 29, endFrame: 58, sequence: { $sequence: 'ifElse_182' } },
-    { startFrame: 29, endFrame: 59, sequence: { $sequence: 'ifElse_186' } },
-    { startFrame: 227, endFrame: 257, sequence: { $sequence: 'ifElse_186' } },
-    { startFrame: 0, endFrame: 60, sequence: { $sequence: 'applyBuff_191' } },
-    { startFrame: 212, endFrame: 259, sequence: { $sequence: 'applyBuff_191' } },
+    { startFrame: 29, endFrame: 29, sequence: { $sequence: 'repeatEachTick_99' } },
+    { startFrame: 29, endFrame: 30, sequence: { $sequence: 'ifElse_112' } },
+    { startFrame: 27, endFrame: 28, sequence: { $sequence: 'findTargets_6' } },
+    { startFrame: 29, endFrame: 30, sequence: { $sequence: 'findTargets_128' } },
+    { startFrame: 0, endFrame: 28, sequence: { $sequence: 'ifElse_142' } },
+    { startFrame: 29, endFrame: 30, sequence: { $sequence: 'ifElse_146' } },
+    { startFrame: 0, endFrame: 3, sequence: { $sequence: 'applyBuff_147' } },
+    { startFrame: 212, endFrame: 215, sequence: { $sequence: 'applyBuff_147' } },
+    { startFrame: 60, endFrame: 211, sequence: { $sequence: 'markCurrentSkillCanInterrupt_149' } },
+    { startFrame: 211, endFrame: 212, sequence: { $sequence: 'interruptCurrentSkill_150' } },
+    { startFrame: 52, endFrame: 72, sequence: { $sequence: 'reachSkillOperableBoundary_151' } },
+    { startFrame: 249, endFrame: 269, sequence: { $sequence: 'reachSkillOperableBoundary_151' } },
+    { startFrame: 0, endFrame: 16, sequence: { $sequence: 'startTimeDilation_153' } },
+    { startFrame: 212, endFrame: 222, sequence: { $sequence: 'startTimeDilation_153' } },
+    { startFrame: 29, endFrame: 58, sequence: { $sequence: 'ifElse_158' } },
+    { startFrame: 29, endFrame: 59, sequence: { $sequence: 'ifElse_162' } },
+    { startFrame: 227, endFrame: 257, sequence: { $sequence: 'ifElse_162' } },
+    { startFrame: 0, endFrame: 60, sequence: { $sequence: 'applyBuff_167' } },
+    { startFrame: 212, endFrame: 259, sequence: { $sequence: 'applyBuff_167' } },
   ],
   defaultTarget: 'enemy',
   smartTarget: 'enemy',
@@ -6283,7 +6285,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_14: {
+      applyBuff_10: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6301,34 +6303,34 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_16: {
+      ifElse_12: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_4' },
-          whenTrue: { $sequence: 'applyBuff_14' },
+          whenTrue: { $sequence: 'applyBuff_10' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      ifElse_17: {
+      ifElse_13: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_5' },
           whenTrue: { $sequence: null },
-          whenFalse: { $sequence: 'ifElse_16' },
+          whenFalse: { $sequence: 'ifElse_12' },
         },
         next: null,
       },
-      checkCondition_18: {
+      checkCondition_14: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_6' } },
         },
-        next: 'ifElse_17',
+        next: 'ifElse_13',
       },
-      findTargets_19: {
+      findTargets_15: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6337,9 +6339,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             saveToContextKey: 'maintar',
           },
         },
-        next: 'checkCondition_18',
+        next: 'checkCondition_14',
       },
-      applyBuff_25: {
+      applyBuff_17: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6357,34 +6359,34 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_27: {
+      ifElse_19: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_7' },
-          whenTrue: { $sequence: 'applyBuff_25' },
+          whenTrue: { $sequence: 'applyBuff_17' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      ifElse_28: {
+      ifElse_20: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_8' },
           whenTrue: { $sequence: null },
-          whenFalse: { $sequence: 'ifElse_27' },
+          whenFalse: { $sequence: 'ifElse_19' },
         },
         next: null,
       },
-      checkCondition_29: {
+      checkCondition_21: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_9' } },
         },
-        next: 'ifElse_28',
+        next: 'ifElse_20',
       },
-      findTargets_30: {
+      findTargets_22: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6393,9 +6395,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             saveToContextKey: 'maintar',
           },
         },
-        next: 'checkCondition_29',
+        next: 'checkCondition_21',
       },
-      findTargets_31: {
+      findTargets_23: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6414,7 +6416,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      findTargets_32: {
+      findTargets_24: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6433,7 +6435,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      findTargets_33: {
+      findTargets_25: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6452,7 +6454,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_34: {
+      applyBuff_26: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6465,14 +6467,14 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_35: {
+      modifyActionValue_27: {
         action: {
           kind: 'modifyActionValue',
           parameters: { key: 'hit_num', operation: 'add', value: { kind: 'constant', value: 1 } },
         },
         next: null,
       },
-      dealDamage_36: {
+      dealDamage_28: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -6483,9 +6485,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             tags: ['ultimateSkill', 'canBreakWeakness'],
           },
         },
-        next: 'modifyActionValue_35',
+        next: 'modifyActionValue_27',
       },
-      repeatEachTick_37: {
+      repeatEachTick_29: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -6498,11 +6500,11 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.033,
             },
           },
-          body: { $sequence: 'dealDamage_36' },
+          body: { $sequence: 'dealDamage_28' },
         },
         next: null,
       },
-      modifyActionValue_38: {
+      modifyActionValue_30: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -6511,9 +6513,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             value: { kind: 'constant', value: 0 },
           },
         },
-        next: 'repeatEachTick_37',
+        next: 'repeatEachTick_29',
       },
-      dealDamage_44: {
+      dealDamage_36: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -6525,16 +6527,16 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             stagger: { kind: 'valueNode', nodeId: 'data_12' },
           },
         },
-        next: 'modifyActionValue_35',
+        next: 'modifyActionValue_27',
       },
-      applyElementalInfliction_45: {
+      applyElementalInfliction_37: {
         action: {
           kind: 'applyElementalInfliction',
           parameters: { element: 'heat', isExtra: false, target: { kind: 'inputTarget' } },
         },
-        next: 'dealDamage_44',
+        next: 'dealDamage_36',
       },
-      copyContextTargets_49: {
+      copyContextTargets_41: {
         action: {
           kind: 'copyContextTargets',
           parameters: {
@@ -6545,7 +6547,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      startTimeDilation_51: {
+      startTimeDilation_43: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -6591,17 +6593,17 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_52: {
+      ifElse_44: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_14' },
-          whenTrue: { $sequence: 'startTimeDilation_51' },
+          whenTrue: { $sequence: 'startTimeDilation_43' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      applyBuff_53: {
+      applyBuff_45: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6614,15 +6616,15 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      addEntityTags_54: {
+      addEntityTags_46: {
         action: {
           kind: 'addEntityTags',
           parameters: { targets: { kind: 'owner' }, tags: ['Status/CantSwitchOutCenter'] },
         },
         next: null,
       },
-      hideUi_55: { action: { kind: 'hideUi', parameters: { onlyBlockInput: false } }, next: null },
-      startUltimateTimeDilation_56: {
+      hideUi_47: { action: { kind: 'hideUi', parameters: { onlyBlockInput: false } }, next: null },
+      startUltimateTimeDilation_48: {
         action: {
           kind: 'startUltimateTimeDilation',
           parameters: {
@@ -6633,7 +6635,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      calculateActionValue_57: {
+      calculateActionValue_49: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -6645,7 +6647,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      calculateActionValue_58: {
+      calculateActionValue_50: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -6655,9 +6657,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_17' },
           },
         },
-        next: 'calculateActionValue_57',
+        next: 'calculateActionValue_49',
       },
-      calculateActionValue_59: {
+      calculateActionValue_51: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -6667,9 +6669,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_17' },
           },
         },
-        next: 'calculateActionValue_58',
+        next: 'calculateActionValue_50',
       },
-      calculateActionValue_60: {
+      calculateActionValue_52: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -6679,16 +6681,16 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_17' },
           },
         },
-        next: 'calculateActionValue_59',
+        next: 'calculateActionValue_51',
       },
-      checkCondition_61: {
+      checkCondition_53: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_20' } },
         },
-        next: 'calculateActionValue_60',
+        next: 'calculateActionValue_52',
       },
-      applyBuff_62: {
+      applyBuff_54: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6708,7 +6710,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      dealDamage_70: {
+      dealDamage_62: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -6721,17 +6723,17 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_75: {
+      ifElse_67: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_21' },
-          whenTrue: { $sequence: 'dealDamage_70' },
-          whenFalse: { $sequence: 'dealDamage_70' },
+          whenTrue: { $sequence: 'dealDamage_62' },
+          whenFalse: { $sequence: 'dealDamage_62' },
         },
         next: null,
       },
-      findTargets_76: {
+      findTargets_68: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6748,9 +6750,9 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             saveToContextKey: 'tar',
           },
         },
-        next: 'ifElse_75',
+        next: 'ifElse_67',
       },
-      createSpatialPointTargets_77: {
+      createSpatialPointTargets_69: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6759,16 +6761,16 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
             origin: { kind: 'context', key: 'pos1' },
           },
         },
-        next: 'findTargets_76',
+        next: 'findTargets_68',
       },
-      checkCondition_488: {
+      checkCondition_480: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_22' } },
         },
         next: null,
       },
-      repeatEachTick_489: {
+      repeatEachTick_481: {
         action: {
           kind: 'repeatEachTick',
           parameters: {
@@ -6781,7 +6783,7 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
               targetTriggerIntervalSeconds: 0.03333,
             },
           },
-          body: { $sequence: 'checkCondition_488' },
+          body: { $sequence: 'checkCondition_480' },
         },
         next: null,
       },
@@ -6790,8 +6792,8 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_23' },
-          whenTrue: { $sequence: 'applyElementalInfliction_45' },
-          whenFalse: { $sequence: 'applyElementalInfliction_45' },
+          whenTrue: { $sequence: 'applyElementalInfliction_37' },
+          whenFalse: { $sequence: 'applyElementalInfliction_37' },
         },
         next: null,
       },
@@ -6828,8 +6830,8 @@ export const rossiChr_0028_wulfa_ultimate_skillActionGraph = {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_24' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_77' },
-          whenFalse: { $sequence: 'createSpatialPointTargets_77' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_69' },
+          whenFalse: { $sequence: 'createSpatialPointTargets_69' },
         },
         next: null,
       },
@@ -7015,22 +7017,22 @@ export const rossiChr_0028_wulfa_ultimate_skill: SkillDefinition = {
   scheduledSequences: [
     { startFrame: 0, endFrame: 3, sequence: { $sequence: 'startTimeDilation_1' } },
     { startFrame: 0, endFrame: 1, sequence: { $sequence: 'ifElse_8' } },
-    { startFrame: 57, endFrame: 150, sequence: { $sequence: 'findTargets_19' } },
-    { startFrame: 64, endFrame: 150, sequence: { $sequence: 'findTargets_30' } },
-    { startFrame: 64, endFrame: 111, sequence: { $sequence: 'findTargets_31' } },
-    { startFrame: 122, endFrame: 125, sequence: { $sequence: 'findTargets_32' } },
-    { startFrame: 131, endFrame: 134, sequence: { $sequence: 'findTargets_33' } },
-    { startFrame: 64, endFrame: 111, sequence: { $sequence: 'applyBuff_34' } },
-    { startFrame: 122, endFrame: 125, sequence: { $sequence: 'modifyActionValue_38' } },
+    { startFrame: 57, endFrame: 150, sequence: { $sequence: 'findTargets_15' } },
+    { startFrame: 64, endFrame: 150, sequence: { $sequence: 'findTargets_22' } },
+    { startFrame: 64, endFrame: 111, sequence: { $sequence: 'findTargets_23' } },
+    { startFrame: 122, endFrame: 125, sequence: { $sequence: 'findTargets_24' } },
+    { startFrame: 131, endFrame: 134, sequence: { $sequence: 'findTargets_25' } },
+    { startFrame: 64, endFrame: 111, sequence: { $sequence: 'applyBuff_26' } },
+    { startFrame: 122, endFrame: 125, sequence: { $sequence: 'modifyActionValue_30' } },
     { startFrame: 131, endFrame: 134, sequence: { $sequence: 'modifyActionValue_opt3' } },
-    { startFrame: 1, endFrame: 4, sequence: { $sequence: 'copyContextTargets_49' } },
-    { startFrame: 134, endFrame: 135, sequence: { $sequence: 'ifElse_52' } },
-    { startFrame: 0, endFrame: 155, sequence: { $sequence: 'applyBuff_53' } },
-    { startFrame: 0, endFrame: 155, sequence: { $sequence: 'addEntityTags_54' } },
-    { startFrame: 0, endFrame: 57, sequence: { $sequence: 'hideUi_55' } },
-    { startFrame: 0, endFrame: 57, sequence: { $sequence: 'startUltimateTimeDilation_56' } },
-    { startFrame: 58, endFrame: 208, sequence: { $sequence: 'checkCondition_61' } },
-    { startFrame: 58, endFrame: 208, sequence: { $sequence: 'applyBuff_62' } },
+    { startFrame: 1, endFrame: 4, sequence: { $sequence: 'copyContextTargets_41' } },
+    { startFrame: 134, endFrame: 135, sequence: { $sequence: 'ifElse_44' } },
+    { startFrame: 0, endFrame: 155, sequence: { $sequence: 'applyBuff_45' } },
+    { startFrame: 0, endFrame: 155, sequence: { $sequence: 'addEntityTags_46' } },
+    { startFrame: 0, endFrame: 57, sequence: { $sequence: 'hideUi_47' } },
+    { startFrame: 0, endFrame: 57, sequence: { $sequence: 'startUltimateTimeDilation_48' } },
+    { startFrame: 58, endFrame: 208, sequence: { $sequence: 'checkCondition_53' } },
+    { startFrame: 58, endFrame: 208, sequence: { $sequence: 'applyBuff_54' } },
     { startFrame: 63, endFrame: 64, sequence: { $sequence: 'createSpatialPointTargets_opt5' } },
     { startFrame: 65, endFrame: 66, sequence: { $sequence: 'createSpatialPointTargets_opt5' } },
     { startFrame: 66, endFrame: 67, sequence: { $sequence: 'createSpatialPointTargets_opt5' } },
@@ -7056,7 +7058,7 @@ export const rossiChr_0028_wulfa_ultimate_skill: SkillDefinition = {
     { startFrame: 106, endFrame: 107, sequence: { $sequence: 'createSpatialPointTargets_opt5' } },
     { startFrame: 108, endFrame: 109, sequence: { $sequence: 'createSpatialPointTargets_opt5' } },
     { startFrame: 111, endFrame: 112, sequence: { $sequence: 'createSpatialPointTargets_opt5' } },
-    { startFrame: 63, endFrame: 131, sequence: { $sequence: 'repeatEachTick_489' } },
+    { startFrame: 63, endFrame: 131, sequence: { $sequence: 'repeatEachTick_481' } },
   ],
   defaultTarget: 'enemy',
   smartTarget: 'enemy',

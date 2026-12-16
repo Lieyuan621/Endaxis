@@ -700,7 +700,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
       eventResponses: [],
       sequenceHost: runtime.sequenceHostState,
       targets: context.targetContext!.runtimeState,
-      enable: null,
+      duringEnable: null,
       trigger: null,
       instantSequences: new Map(),
       scheduled: null,
@@ -716,7 +716,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
     if (
       scheduledSequences.length !== 0 ||
       skillSlotReplacements.length !== 0 ||
-      sequences.enable !== undefined
+      sequences.duringEnable !== undefined
     )
       buff.bindRestoredDuringEnableAction();
     else if (host.scheduled !== null)
@@ -731,14 +731,19 @@ export function attachBuffLifecycleSequences<Key extends string>(
     } else if (sequences.trigger !== undefined && buff.isStarted) {
       throw new Error(`buff '${definition.id}' is missing its saved trigger sequence`);
     }
-    if (host.enable !== null) {
-      if (sequences.enable === undefined)
+    if (host.duringEnable !== null) {
+      if (sequences.duringEnable === undefined)
         throw new Error(`buff '${definition.id}' saved an unexpected enable sequence`);
       activeEnableSequences.set(
         buff,
-        new BuffActionSequences(runtime, sequences.enable, runtime.context, host.enable),
+        new BuffActionSequences(
+          runtime,
+          sequences.duringEnable,
+          runtime.context,
+          host.duringEnable,
+        ),
       );
-    } else if (sequences.enable !== undefined && buff.isEnabled) {
+    } else if (sequences.duringEnable !== undefined && buff.isEnabled) {
       throw new Error(`buff '${definition.id}' is missing its saved enable sequence`);
     }
     if (buff.isEnabled) registerEventResponses(buff, host.eventResponses);
@@ -759,6 +764,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
   };
   type InstantLifecycle =
     | 'start'
+    | 'enable'
     | 'disable'
     | 'finish'
     | 'dispelled'
@@ -794,20 +800,20 @@ export function attachBuffLifecycleSequences<Key extends string>(
     sequence.executeInstant();
   };
   const startEnableSequence = (buff: CombatBuff<Key>): void => {
-    if (sequences.enable === undefined) return;
+    if (sequences.duringEnable === undefined) return;
     if (activeEnableSequences.has(buff)) {
       throw new Error(`buff '${definition.id}' enable sequence is already active`);
     }
-    const sequence = new BuffActionSequences(runtimeFor(buff), sequences.enable);
+    const sequence = new BuffActionSequences(runtimeFor(buff), sequences.duringEnable);
     activeEnableSequences.set(buff, sequence);
-    buff.runtimeState.actionHost!.enable = sequence.runtimeState;
+    buff.runtimeState.actionHost!.duringEnable = sequence.runtimeState;
     try {
       sequence.tryExecute();
     } catch (error) {
       sequence.end();
       sequence.reset();
       activeEnableSequences.delete(buff);
-      buff.runtimeState.actionHost!.enable = null;
+      buff.runtimeState.actionHost!.duringEnable = null;
       throw error;
     }
   };
@@ -817,7 +823,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
     sequence.end();
     sequence.reset();
     activeEnableSequences.delete(buff);
-    buff.runtimeState.actionHost!.enable = null;
+    buff.runtimeState.actionHost!.duringEnable = null;
   };
   const disposeEventResponses = (buff: CombatBuff<Key>): void => {
     for (const registration of eventRegistrations.get(buff) ?? []) registration.dispose();
@@ -897,11 +903,11 @@ export function attachBuffLifecycleSequences<Key extends string>(
   const actions: BuffLifecycleActions<Key> = {
     ...(scheduledSequences.length === 0 &&
     skillSlotReplacements.length === 0 &&
-    sequences.enable === undefined
+    sequences.duringEnable === undefined
       ? {}
       : {
           duringEnable: new CompositeBuffDuringEnableAction([
-            ...(sequences.enable === undefined ? [] : [createEnableSequenceTicker()]),
+            ...(sequences.duringEnable === undefined ? [] : [createEnableSequenceTicker()]),
             ...(scheduledSequences.length === 0
               ? []
               : [new BuffScheduledSequenceAction(scheduledSequences, runtimeFor)]),
@@ -928,11 +934,16 @@ export function attachBuffLifecycleSequences<Key extends string>(
             execute('start', buff);
           },
         }),
-    ...(sequences.enable === undefined && abilityEventResponses.length === 0
+    ...(sequences.enable === undefined &&
+    sequences.duringEnable === undefined &&
+    abilityEventResponses.length === 0
       ? {}
       : {
           enable: buff => {
+            execute('enable', buff);
+            if (!buff.isEnabled) return;
             startEnableSequence(buff);
+            if (!buff.isEnabled) return;
             try {
               registerEventResponses(buff);
             } catch (error) {
@@ -941,7 +952,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
             }
           },
         }),
-    ...(sequences.enable === undefined &&
+    ...(sequences.duringEnable === undefined &&
     sequences.disable === undefined &&
     abilityEventResponses.length === 0
       ? {}
@@ -1025,6 +1036,7 @@ export function attachBuffLifecycleSequences<Key extends string>(
         }),
     ...(sequences.start === undefined &&
     sequences.enable === undefined &&
+    sequences.duringEnable === undefined &&
     sequences.finish === undefined &&
     abilityEventResponses.length === 0
       ? {}

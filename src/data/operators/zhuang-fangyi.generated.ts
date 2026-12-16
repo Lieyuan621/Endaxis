@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const zhuangFangyiChr_0030_zhuangfy_attack1ActionGraph = {
   main: {
     nodes: {
@@ -5105,7 +5105,7 @@ const zhuangFangyiBuff1: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'holdBuffsById_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'holdBuffsById_1' }] },
   actionGraph: zhuangFangyiBuff1ActionGraph,
 };
 
@@ -6404,7 +6404,7 @@ const zhuangFangyiBuff13: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { base_rate: 0, duration: 0, enhance_rate: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: zhuangFangyiBuff13ActionGraph,
 };
 
@@ -6585,7 +6585,7 @@ const zhuangFangyiBuff15: SkillBuffDefinition = {
   ],
   lifecycleSequences: {
     start: [{ $sequence: 'applyBuff_12' }],
-    enable: [{ $sequence: 'listenForTagQuery_2' }, { $sequence: 'changePlayerActionMode_5' }],
+    duringEnable: [{ $sequence: 'listenForTagQuery_2' }, { $sequence: 'changePlayerActionMode_5' }],
     finish: [{ $sequence: 'ifElse_11' }],
   },
   actionGraph: zhuangFangyiBuff15ActionGraph,

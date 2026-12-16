@@ -1,3 +1,4 @@
+import { DASH_RECOVERY_ONLY_BUFFS } from '../../../config/operatorSimulationScope.ts';
 import { collectNativeActionNodes } from '../../source/controlFlow.ts';
 import {
   collectBuffActionReferences,
@@ -27,8 +28,8 @@ interface BuffPresentationClosureNode {
 }
 
 /**
- * 找出完整递归闭包都只服务于无渲染表现的 Buff。
- * 判定不依赖 ID：图标、战斗字段、动态引用、未知动作或非表现子 Buff 任一出现即失败关闭。
+ * 仅当整个引用闭包都没有模拟效果，且没有外部条件读取其身份时，才能省略 Buff。
+ * 除显式配置的自然恢复修正外，图标和战斗字段都阻止裁剪。
  */
 export function collectCombatInvisibleBuffClosureIds(
   rootIds: readonly string[],
@@ -132,10 +133,20 @@ function inspectBuff(id: string, loadBuff: (id: string) => unknown): BuffPresent
         PRESENTATION_PLUMBING_ACTIONS.has(leaf.nativeName)
       );
     });
+    const globalModifiers = requireArray(root.globalModifier, `BuffData.${id}.globalModifier`);
+    const dashRecoveryOnly =
+      strictlyParsed &&
+      DASH_RECOVERY_ONLY_BUFFS.has(id) &&
+      requireArray(root.atbGainModifier, `BuffData.${id}.atbGainModifier`).length === 0 &&
+      globalModifiers.length > 0 &&
+      globalModifiers.every(item => {
+        const modifier = requireRecord(item, `BuffData.${id}.globalModifier[]`);
+        return modifier.type === 'DashRecover' && modifier.formulaItem === 'FinalAddition';
+      });
     return {
       locallyInvisible:
-        hasNoVisibleIcon(root, id) &&
-        hasNoCombatPayload(root, id) &&
+        (dashRecoveryOnly || (hasNoVisibleIcon(root, id) && globalModifiers.length === 0)) &&
+        hasNoOtherCombatPayload(root, id) &&
         references.every(reference => reference.state === 'active' && reference.id !== null) &&
         actionsArePresentationOnly,
       references: staticReferences,
@@ -153,7 +164,7 @@ function hasNoVisibleIcon(root: Record<string, unknown>, id: string): boolean {
   );
 }
 
-function hasNoCombatPayload(root: Record<string, unknown>, id: string): boolean {
+function hasNoOtherCombatPayload(root: Record<string, unknown>, id: string): boolean {
   const empty = (field: string) =>
     requireArray(root[field], `BuffData.${id}.${field}`).length === 0;
   const attributes = requireRecord(root.attributeModifier, `BuffData.${id}.attributeModifier`);
@@ -166,7 +177,6 @@ function hasNoCombatPayload(root: Record<string, unknown>, id: string): boolean 
     empty('damageModifier') &&
     empty('healModifier') &&
     empty('poiseModifier') &&
-    empty('globalModifier') &&
     empty('shieldConfigs') &&
     empty('applyTags') &&
     empty('tagsAfterTriggerExtendBuffAction') &&

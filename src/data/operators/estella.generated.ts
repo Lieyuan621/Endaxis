@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const estellaChr_0021_whiten_attack1ActionGraph = {
   main: {
     nodes: {
@@ -1936,7 +1938,7 @@ const estellaBuff1: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 3, rate: -0.3 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: estellaBuff1ActionGraph,
 };
 
@@ -1983,7 +1985,7 @@ const estellaBuff2: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { cd: 1, usp: 5 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: estellaBuff2ActionGraph,
 };
 

@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const liinoChr_0035_liino_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -7931,7 +7933,7 @@ const liinoBuff13: SkillBuffDefinition = {
   },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'aura_3' }, { $sequence: 'checkCondition_6' }],
+    duringEnable: [{ $sequence: 'aura_3' }, { $sequence: 'checkCondition_6' }],
     finish: [{ $sequence: 'applyBuff_7' }],
   },
   abilityEventResponses: [
@@ -8486,7 +8488,7 @@ const liinoBuff24: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0, spellenhance_rate: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: liinoBuff24ActionGraph,
 };
 
@@ -8595,7 +8597,7 @@ const liinoBuff27: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 3, heal_rate: 0.1, shelter: -0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: liinoBuff27ActionGraph,
 };
 
@@ -8642,7 +8644,7 @@ const liinoBuff28: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 3, heal_rate: 0.1, shelter: -0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: liinoBuff28ActionGraph,
 };
 
@@ -8688,7 +8690,7 @@ const liinoBuff29: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: -1, heal_rate: 0.2, shelter: -0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: liinoBuff29ActionGraph,
 };
 
@@ -8734,7 +8736,7 @@ const liinoBuff30: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: -1, heal_rate: 0.2, shelter: -0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: liinoBuff30ActionGraph,
 };
 
@@ -9337,7 +9339,9 @@ const liinoBuff36: SkillBuffDefinition = {
     talent_a: 0,
   },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_5' }, { $sequence: 'checkCondition_8' }] },
+  lifecycleSequences: {
+    duringEnable: [{ $sequence: 'aura_5' }, { $sequence: 'checkCondition_8' }],
+  },
   actionGraph: liinoBuff36ActionGraph,
 };
 
@@ -9382,7 +9386,7 @@ const liinoBuff37: SkillBuffDefinition = {
   blackboard: { duration: 1 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }],
+    duringEnable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }],
     finish: [{ $sequence: 'adjustSkillCooldown_2' }],
   },
   actionGraph: liinoBuff37ActionGraph,

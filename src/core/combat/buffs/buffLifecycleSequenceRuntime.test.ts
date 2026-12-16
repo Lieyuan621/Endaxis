@@ -73,6 +73,63 @@ const chainEntry = (
 };
 
 describe('attachBuffLifecycleSequences', () => {
+  it('每次启用先清理旧效果再开启持续动作，停用只撤销持续动作', () => {
+    const container = new CombatBuffContainer<never>('owner', new CombatAttributeSet<never>());
+    const target = new BuffDefinitionOperationTarget(container, {
+      get: id => ({ id, stackingType: 'unlimited' as const }),
+    });
+    const current = { kind: 'owner' as const };
+    const child = { buffId: 'bonus' };
+    const parent = attachBuffLifecycleSequences<never>(
+      { id: 'aura', stackingType: 'unlimited' },
+      {
+        lifecycleSequences: {
+          duringEnable: [
+            chainEntry('sustain', [
+              {
+                kind: 'applyBuff',
+                parameters: { targets: current, buffs: [child], finishByAction: true },
+              },
+            ]),
+          ],
+          enable: [
+            chainEntry('clear', [
+              {
+                kind: 'finishBuffsById',
+                parameters: {
+                  targets: current,
+                  buffIds: [child.buffId],
+                  finishSource: current,
+                  reason: 'other',
+                },
+              },
+            ]),
+          ],
+        },
+      },
+      () =>
+        testCombatOperations({
+          buffs: new BuffOperationExecutor({
+            sourceId: 'owner',
+            queryTargets: (query, context) => resolveDirectActionTargets(query, context, 'owner')!,
+            resolveTarget: () => target,
+            resolveEventTarget: () => target,
+            resolveBuffReference: reference => container.resolveHandle(reference),
+          }),
+        }),
+    );
+    const lingering = container.add({ id: child.buffId, stackingType: 'unlimited' }, 'owner')!;
+    const buff = container.add(parent, 'owner')!;
+    expect(lingering.isFinished).toBe(true);
+    expect(container.getCountById(child.buffId)).toBe(1);
+    buff.disable();
+    expect(container.getCountById(child.buffId)).toBe(0);
+    buff.enable();
+    expect(container.getCountById(child.buffId)).toBe(1);
+    buff.finish('other');
+    expect(container.getCountById(child.buffId)).toBe(0);
+  });
+
   it('带伤害条件的 Buff 外壳保留活动 Enable 序列，结束时只清理恢复分支的动作期 Buff', () => {
     const childDefinition: CombatBuffDefinition<never> = {
       id: 'restored-enable-child',
@@ -108,7 +165,7 @@ describe('attachBuffLifecycleSequences', () => {
         },
         {
           lifecycleSequences: {
-            enable: [{ graph, entry: 'apply', callSite: 'enable' }],
+            duringEnable: [{ graph, entry: 'apply', callSite: 'enable' }],
           },
           damageModifiers: [
             {
@@ -155,7 +212,7 @@ describe('attachBuffLifecycleSequences', () => {
     const newParent = restored.getInstance(oldParent.instanceId)!;
     const newChild = restored.getInstance(oldChild.instanceId)!;
 
-    expect(newParent.runtimeState.actionHost!.enable).not.toBeNull();
+    expect(newParent.runtimeState.actionHost!.duringEnable).not.toBeNull();
     newParent.finish('other', null);
     expect(newParent.isFinished).toBe(true);
     expect(newChild.isFinished).toBe(true);
@@ -279,7 +336,7 @@ describe('attachBuffLifecycleSequences', () => {
         { id: 'affix', stackingType: 'unique' },
         {
           lifecycleSequences: {
-            enable: [chainEntry('affix-enable', [{ kind: 'skillAffix', parameters: {} }])],
+            duringEnable: [chainEntry('affix-enable', [{ kind: 'skillAffix', parameters: {} }])],
           },
         },
         () =>
@@ -377,7 +434,7 @@ describe('attachBuffLifecycleSequences', () => {
     ) =>
       attachBuffLifecycleSequences<never>(
         { id: 'restored-affix', stackingType: 'unique' },
-        { lifecycleSequences: { enable: [enableSequence] } },
+        { lifecycleSequences: { duringEnable: [enableSequence] } },
         () =>
           testCombatOperations({
             buffs: new BuffOperationExecutor({
@@ -576,7 +633,7 @@ describe('attachBuffLifecycleSequences', () => {
       { id: 'parent', stackingType: 'unlimited' },
       {
         lifecycleSequences: {
-          enable: [
+          duringEnable: [
             chainEntry('parent-enable', [
               {
                 kind: 'triggerCustomAbilityEvent',
@@ -670,7 +727,9 @@ describe('attachBuffLifecycleSequences', () => {
         { id: 'affix', stackingType: 'unique' },
         {
           lifecycleSequences: {
-            enable: [chainEntry('affix-lifetime-enable', [{ kind: 'skillAffix', parameters: {} }])],
+            duringEnable: [
+              chainEntry('affix-lifetime-enable', [{ kind: 'skillAffix', parameters: {} }]),
+            ],
           },
         },
         () =>
@@ -871,7 +930,7 @@ describe('attachBuffLifecycleSequences', () => {
       { id: 'blocked-affix', stackingType: 'unique' },
       {
         lifecycleSequences: {
-          enable: [
+          duringEnable: [
             chainEntry('blocked-affix-enable', [
               {
                 kind: 'triggerCustomAbilityEvent',
@@ -1229,7 +1288,7 @@ describe('attachBuffLifecycleSequences', () => {
       evaluate: () => true,
     };
     const sequences: ResolvedSkillBuffLifecycleSequences = {
-      enable: [
+      duringEnable: [
         chainEntry('reject-enable', [
           {
             kind: 'triggerCustomAbilityEvent',
@@ -1353,7 +1412,7 @@ describe('attachBuffLifecycleSequences', () => {
       { id: 'target-context', stackingType: 'unique' },
       {
         lifecycleSequences: {
-          enable: [
+          duringEnable: [
             compileGraphEntry('target-context-enable', 'find', {
               find: {
                 action: {
@@ -1532,7 +1591,7 @@ describe('attachBuffLifecycleSequences', () => {
       { id: 'persistent-aura', stackingType: 'unlimited' },
       {
         lifecycleSequences: {
-          enable: [
+          duringEnable: [
             chainEntry('persistent-aura-enable', [
               {
                 kind: 'applyBuff',

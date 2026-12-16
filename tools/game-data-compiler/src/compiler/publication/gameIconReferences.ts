@@ -13,6 +13,12 @@ function imagePathForExport(ref: ImageRef): string {
   return '/' + relative + '.webp';
 }
 
+// endaxis: 也用于浏览器存储等非图片标识，只有游戏图片目录下的引用才参与导出。
+const imageRefLiteral = new RegExp(
+  `['"](endaxis:(?:${GAME_IMAGE_DIRECTORIES.join('|')})/[a-zA-Z0-9_/-]+)['"]`,
+  'g',
+);
+
 /** 提取 WebP 字面量及干员定义的图标名称；供导出和候选资源校验共用。 */
 export function readGameIconReferences(source: string): readonly string[] {
   // JSON 文本中的 <image="..."> 引号会被转义，仍是必须导出的静态引用。
@@ -32,7 +38,7 @@ export function readGameIconReferences(source: string): readonly string[] {
       references.add(`/icons/icon_attack_${weaponType}.webp`);
     }
   }
-  for (const match of source.matchAll(/['"](endaxis:[a-zA-Z0-9_/-]+)['"]/g))
+  for (const match of source.matchAll(imageRefLiteral))
     references.add(imagePathForExport(match[1]!));
   for (const directory of GAME_IMAGE_DIRECTORIES) {
     const expression = new RegExp(`(['"])(` + `/${directory}/[^'"]*?\\.webp)\\1`, 'gu');

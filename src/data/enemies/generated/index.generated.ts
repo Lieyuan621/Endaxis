@@ -419,7 +419,7 @@ const commonBuff_buff_common_BalanceResistance: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { ratio: 11 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'overrideRawAttributes_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'overrideRawAttributes_1' }] },
   actionGraph: commonBuff_buff_common_BalanceResistance$actionGraph,
 };
 
@@ -438,14 +438,14 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
         },
         next: null,
       },
-      checkCondition_5: {
+      checkCondition_3: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_1' } },
         },
         next: null,
       },
-      ifElse_9: {
+      ifElse_7: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
@@ -455,7 +455,7 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
         },
         next: null,
       },
-      createSpatialPointTargets_10: {
+      createSpatialPointTargets_8: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -464,9 +464,9 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
             origin: { kind: 'owner' },
           },
         },
-        next: 'ifElse_9',
+        next: 'ifElse_7',
       },
-      finishBuffsById_14: {
+      finishBuffsById_12: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -486,7 +486,7 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
         },
         next: null,
       },
-      changeResource_15: {
+      changeResource_13: {
         action: {
           kind: 'changeResource',
           parameters: {
@@ -499,9 +499,9 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
             spGainSource: 'default',
           },
         },
-        next: 'finishBuffsById_14',
+        next: 'finishBuffsById_12',
       },
-      finishBuffsById_17: {
+      finishBuffsById_15: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -518,8 +518,8 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_3' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_10' },
-          whenFalse: { $sequence: 'createSpatialPointTargets_10' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_8' },
+          whenFalse: { $sequence: 'createSpatialPointTargets_8' },
         },
         next: null,
       },
@@ -531,7 +531,7 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
           whenTrue: { $sequence: null },
           whenFalse: { $sequence: null },
         },
-        next: 'finishBuffsById_17',
+        next: 'finishBuffsById_15',
       },
     },
     dataNodes: {
@@ -541,7 +541,7 @@ const commonBuff_buff_common_enemy_numshield_zero$actionGraph = {
       },
       data_2: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_5' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_3' } },
       },
       data_3: {
         type: 'boolean',
@@ -567,7 +567,7 @@ const commonBuff_buff_common_enemy_numshield_zero: SkillBuffDefinition = {
   scheduledSequences: [
     { startFrame: 0, endFrame: 3, sequence: { $sequence: 'finishBuffsById_1' } },
     { startFrame: 0, endFrame: 3, sequence: { $sequence: 'ifElse_opt1' } },
-    { startFrame: 3, endFrame: 6, sequence: { $sequence: 'changeResource_15' } },
+    { startFrame: 3, endFrame: 6, sequence: { $sequence: 'changeResource_13' } },
     { startFrame: 3, endFrame: 6, sequence: { $sequence: 'ifElse_opt2' } },
   ],
   actionGraph: commonBuff_buff_common_enemy_numshield_zero$actionGraph,
@@ -1035,7 +1035,7 @@ const commonBuff_buff_dung_damagereduction: SkillBuffDefinition = {
     },
   ],
   lifecycleSequences: {
-    enable: [{ $sequence: 'checkCondition_1' }, { $sequence: 'checkCondition_2' }],
+    duringEnable: [{ $sequence: 'checkCondition_1' }, { $sequence: 'checkCondition_2' }],
   },
   actionGraph: commonBuff_buff_dung_damagereduction$actionGraph,
 };

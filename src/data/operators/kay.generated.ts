@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const kayChr_0040_sweetpie_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2996,7 +2996,7 @@ const kayBuff3: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: kayBuff3ActionGraph,
 };
 

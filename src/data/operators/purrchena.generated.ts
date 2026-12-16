@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const purrchenaChr_0038_purrche_attack1ActionGraph = {
   main: {
     nodes: {
@@ -5683,7 +5683,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: 'findTargets_3',
       },
-      createSpatialPointTargets_10: {
+      createSpatialPointTargets_6: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -5694,27 +5694,27 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_12: {
+      ifElse_8: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_1' },
           whenTrue: { $sequence: null },
-          whenFalse: { $sequence: 'createSpatialPointTargets_10' },
+          whenFalse: { $sequence: 'createSpatialPointTargets_6' },
         },
         next: null,
       },
-      ifElse_13: {
+      ifElse_9: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_2' },
-          whenTrue: { $sequence: 'ifElse_12' },
+          whenTrue: { $sequence: 'ifElse_8' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      findTargets_14: {
+      findTargets_10: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -5723,30 +5723,30 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'ifElse_13',
+        next: 'ifElse_9',
       },
-      checkCondition_15: {
+      checkCondition_11: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'constant', value: true } },
         },
-        next: 'findTargets_14',
+        next: 'findTargets_10',
       },
-      modifyActionValue_17: {
+      modifyActionValue_13: {
         action: {
           kind: 'modifyActionValue',
           parameters: { key: 'box_num', operation: 'add', value: { kind: 'constant', value: 1 } },
         },
         next: null,
       },
-      checkCondition_16: {
+      checkCondition_12: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_4' } },
         },
         next: null,
       },
-      modifyActionValue_23: {
+      modifyActionValue_19: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5757,7 +5757,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_25: {
+      modifyActionValue_21: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5768,7 +5768,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_27: {
+      modifyActionValue_23: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5779,51 +5779,51 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
+      modifyActionValue_25: {
+        action: {
+          kind: 'modifyActionValue',
+          parameters: {
+            key: 'normal_boom_prob',
+            operation: 'assign',
+            value: { kind: 'constant', value: 1 },
+          },
+        },
+        next: null,
+      },
+      modifyActionValue_26: {
+        action: {
+          kind: 'modifyActionValue',
+          parameters: {
+            key: 'box_num',
+            operation: 'assign',
+            value: { kind: 'constant', value: 0 },
+          },
+        },
+        next: 'modifyActionValue_25',
+      },
+      modifyActionValue_28: {
+        action: {
+          kind: 'modifyActionValue',
+          parameters: {
+            key: 'normal_boom_prob',
+            operation: 'assign',
+            value: { kind: 'constant', value: 0 },
+          },
+        },
+        next: null,
+      },
       modifyActionValue_29: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
-            key: 'normal_boom_prob',
+            key: 'box_num',
             operation: 'assign',
             value: { kind: 'constant', value: 1 },
           },
         },
-        next: null,
-      },
-      modifyActionValue_30: {
-        action: {
-          kind: 'modifyActionValue',
-          parameters: {
-            key: 'box_num',
-            operation: 'assign',
-            value: { kind: 'constant', value: 0 },
-          },
-        },
-        next: 'modifyActionValue_29',
+        next: 'modifyActionValue_28',
       },
       modifyActionValue_32: {
-        action: {
-          kind: 'modifyActionValue',
-          parameters: {
-            key: 'normal_boom_prob',
-            operation: 'assign',
-            value: { kind: 'constant', value: 0 },
-          },
-        },
-        next: null,
-      },
-      modifyActionValue_33: {
-        action: {
-          kind: 'modifyActionValue',
-          parameters: {
-            key: 'box_num',
-            operation: 'assign',
-            value: { kind: 'constant', value: 1 },
-          },
-        },
-        next: 'modifyActionValue_32',
-      },
-      modifyActionValue_36: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -5832,9 +5832,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             value: { kind: 'constant', value: 2 },
           },
         },
-        next: 'modifyActionValue_32',
+        next: 'modifyActionValue_28',
       },
-      finishBuffsById_37: {
+      finishBuffsById_33: {
         action: {
           kind: 'finishBuffsById',
           parameters: {
@@ -5846,22 +5846,62 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_38: {
+      ifElse_34: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_5' },
-          whenTrue: { $sequence: 'modifyActionValue_36' },
+          whenTrue: { $sequence: 'modifyActionValue_32' },
           whenFalse: { $sequence: null },
         },
-        next: 'finishBuffsById_37',
+        next: 'finishBuffsById_33',
+      },
+      ifElse_35: {
+        action: {
+          kind: 'ifElse',
+          parameters: { alwaysNext: true },
+          condition: { kind: 'conditionNode', nodeId: 'data_6' },
+          whenTrue: { $sequence: 'modifyActionValue_29' },
+          whenFalse: { $sequence: null },
+        },
+        next: 'ifElse_34',
+      },
+      ifElse_36: {
+        action: {
+          kind: 'ifElse',
+          parameters: { alwaysNext: true },
+          condition: { kind: 'conditionNode', nodeId: 'data_7' },
+          whenTrue: { $sequence: 'modifyActionValue_26' },
+          whenFalse: { $sequence: null },
+        },
+        next: 'ifElse_35',
+      },
+      ifElse_37: {
+        action: {
+          kind: 'ifElse',
+          parameters: { alwaysNext: true },
+          condition: { kind: 'conditionNode', nodeId: 'data_8' },
+          whenTrue: { $sequence: 'modifyActionValue_23' },
+          whenFalse: { $sequence: null },
+        },
+        next: 'ifElse_36',
+      },
+      ifElse_38: {
+        action: {
+          kind: 'ifElse',
+          parameters: { alwaysNext: true },
+          condition: { kind: 'conditionNode', nodeId: 'data_9' },
+          whenTrue: { $sequence: 'modifyActionValue_21' },
+          whenFalse: { $sequence: null },
+        },
+        next: 'ifElse_37',
       },
       ifElse_39: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_6' },
-          whenTrue: { $sequence: 'modifyActionValue_33' },
+          condition: { kind: 'conditionNode', nodeId: 'data_10' },
+          whenTrue: { $sequence: 'modifyActionValue_19' },
           whenFalse: { $sequence: null },
         },
         next: 'ifElse_38',
@@ -5870,8 +5910,8 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_7' },
-          whenTrue: { $sequence: 'modifyActionValue_30' },
+          condition: { kind: 'conditionNode', nodeId: 'data_11' },
+          whenTrue: { $sequence: 'modifyActionValue_13' },
           whenFalse: { $sequence: null },
         },
         next: 'ifElse_39',
@@ -5880,8 +5920,8 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_8' },
-          whenTrue: { $sequence: 'modifyActionValue_27' },
+          condition: { kind: 'conditionNode', nodeId: 'data_12' },
+          whenTrue: { $sequence: 'modifyActionValue_13' },
           whenFalse: { $sequence: null },
         },
         next: 'ifElse_40',
@@ -5890,53 +5930,13 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_9' },
-          whenTrue: { $sequence: 'modifyActionValue_25' },
+          condition: { kind: 'conditionNode', nodeId: 'data_13' },
+          whenTrue: { $sequence: 'modifyActionValue_13' },
           whenFalse: { $sequence: null },
         },
         next: 'ifElse_41',
       },
-      ifElse_43: {
-        action: {
-          kind: 'ifElse',
-          parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_10' },
-          whenTrue: { $sequence: 'modifyActionValue_23' },
-          whenFalse: { $sequence: null },
-        },
-        next: 'ifElse_42',
-      },
-      ifElse_44: {
-        action: {
-          kind: 'ifElse',
-          parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_11' },
-          whenTrue: { $sequence: 'modifyActionValue_17' },
-          whenFalse: { $sequence: null },
-        },
-        next: 'ifElse_43',
-      },
-      ifElse_45: {
-        action: {
-          kind: 'ifElse',
-          parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_12' },
-          whenTrue: { $sequence: 'modifyActionValue_17' },
-          whenFalse: { $sequence: null },
-        },
-        next: 'ifElse_44',
-      },
-      ifElse_46: {
-        action: {
-          kind: 'ifElse',
-          parameters: { alwaysNext: true },
-          condition: { kind: 'conditionNode', nodeId: 'data_13' },
-          whenTrue: { $sequence: 'modifyActionValue_17' },
-          whenFalse: { $sequence: null },
-        },
-        next: 'ifElse_45',
-      },
-      calculateActionValue_47: {
+      calculateActionValue_43: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5946,9 +5946,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_14' },
           },
         },
-        next: 'ifElse_46',
+        next: 'ifElse_42',
       },
-      calculateActionValue_48: {
+      calculateActionValue_44: {
         action: {
           kind: 'calculateActionValue',
           parameters: {
@@ -5958,9 +5958,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             right: { kind: 'valueNode', nodeId: 'data_16' },
           },
         },
-        next: 'calculateActionValue_47',
+        next: 'calculateActionValue_43',
       },
-      readBuffStackCount_49: {
+      readBuffStackCount_45: {
         action: {
           kind: 'readBuffStackCount',
           parameters: {
@@ -5969,9 +5969,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             query: { kind: 'id', buffIds: ['buff_chr_0038_purrche_ult_add_red'] },
           },
         },
-        next: 'calculateActionValue_48',
+        next: 'calculateActionValue_44',
       },
-      startTimeDilation_50: {
+      startTimeDilation_46: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -5986,7 +5986,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_118: {
+      launchProjectile_114: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6011,7 +6011,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      createSpatialPointTargets_119: {
+      createSpatialPointTargets_115: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6020,9 +6020,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'owner' },
           },
         },
-        next: 'launchProjectile_118',
+        next: 'launchProjectile_114',
       },
-      launchProjectile_113: {
+      launchProjectile_109: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6046,7 +6046,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_110: {
+      modifyActionValue_106: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -6057,7 +6057,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_111: {
+      launchProjectile_107: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6080,9 +6080,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             { event: 'reach', skill: purrchenaChr_0038_purrche_ultimate_skillActionGraphCallback3 },
           ],
         },
-        next: 'modifyActionValue_110',
+        next: 'modifyActionValue_106',
       },
-      createSpatialPointTargets_112: {
+      createSpatialPointTargets_108: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6091,55 +6091,55 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'source' },
           },
         },
-        next: 'launchProjectile_111',
+        next: 'launchProjectile_107',
       },
-      ifElse_116: {
+      ifElse_112: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_18' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_112' },
-          whenFalse: { $sequence: 'launchProjectile_113' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_108' },
+          whenFalse: { $sequence: 'launchProjectile_109' },
         },
         next: null,
       },
-      checkCondition_114: {
+      checkCondition_110: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_20' } },
         },
         next: null,
       },
-      ifElse_117: {
+      ifElse_113: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_21' },
-          whenTrue: { $sequence: 'launchProjectile_113' },
-          whenFalse: { $sequence: 'ifElse_116' },
+          whenTrue: { $sequence: 'launchProjectile_109' },
+          whenFalse: { $sequence: 'ifElse_112' },
         },
         next: null,
       },
-      switch_122: {
+      switch_118: {
         action: {
           kind: 'switch',
           parameters: { choice: { kind: 'valueNode', nodeId: 'data_22' }, alwaysNext: true },
           options: [
             {
               value: { kind: 'constant', value: 2 },
-              sequence: { $sequence: 'createSpatialPointTargets_119' },
+              sequence: { $sequence: 'createSpatialPointTargets_115' },
             },
-            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_117' } },
-            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_117' } },
+            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_113' } },
+            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_113' } },
             {
               value: { kind: 'constant', value: 3 },
-              sequence: { $sequence: 'createSpatialPointTargets_119' },
+              sequence: { $sequence: 'createSpatialPointTargets_115' },
             },
           ],
         },
         next: null,
       },
-      launchProjectile_68: {
+      launchProjectile_64: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6163,7 +6163,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_66: {
+      launchProjectile_62: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6186,9 +6186,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             { event: 'reach', skill: purrchenaChr_0038_purrche_ultimate_skillActionGraphCallback3 },
           ],
         },
-        next: 'modifyActionValue_110',
+        next: 'modifyActionValue_106',
       },
-      createSpatialPointTargets_67: {
+      createSpatialPointTargets_63: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6197,29 +6197,29 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'inputTarget' },
           },
         },
-        next: 'launchProjectile_66',
+        next: 'launchProjectile_62',
       },
-      ifElse_71: {
+      ifElse_67: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_23' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_67' },
-          whenFalse: { $sequence: 'launchProjectile_68' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_63' },
+          whenFalse: { $sequence: 'launchProjectile_64' },
         },
         next: null,
       },
-      ifElse_72: {
+      ifElse_68: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_24' },
-          whenTrue: { $sequence: 'launchProjectile_68' },
-          whenFalse: { $sequence: 'ifElse_71' },
+          whenTrue: { $sequence: 'launchProjectile_64' },
+          whenFalse: { $sequence: 'ifElse_67' },
         },
         next: null,
       },
-      launchProjectile_53: {
+      launchProjectile_49: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6244,7 +6244,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      createSpatialPointTargets_54: {
+      createSpatialPointTargets_50: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6253,48 +6253,48 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'inputTarget' },
           },
         },
-        next: 'launchProjectile_53',
+        next: 'launchProjectile_49',
       },
-      switch_96: {
+      switch_92: {
         action: {
           kind: 'switch',
           parameters: { choice: { kind: 'valueNode', nodeId: 'data_22' }, alwaysNext: true },
           options: [
             {
               value: { kind: 'constant', value: 2 },
-              sequence: { $sequence: 'createSpatialPointTargets_54' },
+              sequence: { $sequence: 'createSpatialPointTargets_50' },
             },
             {
               value: { kind: 'constant', value: 3 },
-              sequence: { $sequence: 'createSpatialPointTargets_54' },
+              sequence: { $sequence: 'createSpatialPointTargets_50' },
             },
-            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_72' } },
-            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_72' } },
+            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_68' } },
+            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_68' } },
           ],
         },
         next: null,
       },
-      ifElse_121: {
+      ifElse_117: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_25' },
-          whenTrue: { $sequence: 'switch_96' },
-          whenFalse: { $sequence: 'switch_122' },
+          whenTrue: { $sequence: 'switch_92' },
+          whenFalse: { $sequence: 'switch_118' },
         },
         next: null,
       },
-      ifElse_123: {
+      ifElse_119: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_26' },
-          whenTrue: { $sequence: 'ifElse_121' },
-          whenFalse: { $sequence: 'switch_122' },
+          whenTrue: { $sequence: 'ifElse_117' },
+          whenFalse: { $sequence: 'switch_118' },
         },
         next: null,
       },
-      findTargets_124: {
+      findTargets_120: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6303,9 +6303,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             saveToContextKey: 'Main_tar',
           },
         },
-        next: 'ifElse_123',
+        next: 'ifElse_119',
       },
-      launchProjectile_164: {
+      launchProjectile_160: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6329,7 +6329,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_162: {
+      launchProjectile_158: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6352,9 +6352,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             { event: 'reach', skill: purrchenaChr_0038_purrche_ultimate_skillActionGraphCallback3 },
           ],
         },
-        next: 'modifyActionValue_110',
+        next: 'modifyActionValue_106',
       },
-      createSpatialPointTargets_163: {
+      createSpatialPointTargets_159: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6363,51 +6363,51 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'owner' },
           },
         },
-        next: 'launchProjectile_162',
+        next: 'launchProjectile_158',
       },
-      ifElse_167: {
+      ifElse_163: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_27' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_163' },
-          whenFalse: { $sequence: 'launchProjectile_164' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_159' },
+          whenFalse: { $sequence: 'launchProjectile_160' },
         },
         next: null,
       },
-      ifElse_168: {
+      ifElse_164: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_28' },
-          whenTrue: { $sequence: 'launchProjectile_164' },
-          whenFalse: { $sequence: 'ifElse_167' },
+          whenTrue: { $sequence: 'launchProjectile_160' },
+          whenFalse: { $sequence: 'ifElse_163' },
         },
         next: null,
       },
-      switch_175: {
+      switch_171: {
         action: {
           kind: 'switch',
           parameters: { choice: { kind: 'valueNode', nodeId: 'data_22' }, alwaysNext: true },
           options: [
             {
               value: { kind: 'constant', value: 1 },
-              sequence: { $sequence: 'createSpatialPointTargets_119' },
+              sequence: { $sequence: 'createSpatialPointTargets_115' },
             },
-            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_168' } },
+            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_164' } },
             {
               value: { kind: 'constant', value: 2 },
-              sequence: { $sequence: 'createSpatialPointTargets_119' },
+              sequence: { $sequence: 'createSpatialPointTargets_115' },
             },
             {
               value: { kind: 'constant', value: 3 },
-              sequence: { $sequence: 'createSpatialPointTargets_119' },
+              sequence: { $sequence: 'createSpatialPointTargets_115' },
             },
           ],
         },
         next: null,
       },
-      launchProjectile_138: {
+      launchProjectile_134: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6432,7 +6432,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      createSpatialPointTargets_139: {
+      createSpatialPointTargets_135: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6441,9 +6441,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'inputTarget' },
           },
         },
-        next: 'launchProjectile_138',
+        next: 'launchProjectile_134',
       },
-      launchProjectile_131: {
+      launchProjectile_127: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6467,69 +6467,69 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_134: {
+      ifElse_130: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_29' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_67' },
-          whenFalse: { $sequence: 'launchProjectile_131' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_63' },
+          whenFalse: { $sequence: 'launchProjectile_127' },
         },
         next: null,
       },
-      ifElse_135: {
+      ifElse_131: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_30' },
-          whenTrue: { $sequence: 'launchProjectile_131' },
-          whenFalse: { $sequence: 'ifElse_134' },
+          whenTrue: { $sequence: 'launchProjectile_127' },
+          whenFalse: { $sequence: 'ifElse_130' },
         },
         next: null,
       },
-      switch_156: {
+      switch_152: {
         action: {
           kind: 'switch',
           parameters: { choice: { kind: 'valueNode', nodeId: 'data_22' }, alwaysNext: true },
           options: [
             {
               value: { kind: 'constant', value: 1 },
-              sequence: { $sequence: 'createSpatialPointTargets_139' },
+              sequence: { $sequence: 'createSpatialPointTargets_135' },
             },
-            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_135' } },
+            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_131' } },
             {
               value: { kind: 'constant', value: 2 },
-              sequence: { $sequence: 'createSpatialPointTargets_139' },
+              sequence: { $sequence: 'createSpatialPointTargets_135' },
             },
             {
               value: { kind: 'constant', value: 3 },
-              sequence: { $sequence: 'createSpatialPointTargets_139' },
+              sequence: { $sequence: 'createSpatialPointTargets_135' },
             },
           ],
         },
         next: null,
       },
-      ifElse_174: {
+      ifElse_170: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_31' },
-          whenTrue: { $sequence: 'switch_156' },
-          whenFalse: { $sequence: 'switch_175' },
+          whenTrue: { $sequence: 'switch_152' },
+          whenFalse: { $sequence: 'switch_171' },
         },
         next: null,
       },
-      ifElse_176: {
+      ifElse_172: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_32' },
-          whenTrue: { $sequence: 'ifElse_174' },
-          whenFalse: { $sequence: 'switch_175' },
+          whenTrue: { $sequence: 'ifElse_170' },
+          whenFalse: { $sequence: 'switch_171' },
         },
         next: null,
       },
-      findTargets_177: {
+      findTargets_173: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6538,9 +6538,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             saveToContextKey: 'Main_tar',
           },
         },
-        next: 'ifElse_176',
+        next: 'ifElse_172',
       },
-      createSpatialPointTargets_262: {
+      createSpatialPointTargets_258: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6549,45 +6549,45 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'owner' },
           },
         },
-        next: 'launchProjectile_111',
+        next: 'launchProjectile_107',
       },
-      ifElse_266: {
+      ifElse_262: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_33' },
-          whenTrue: { $sequence: 'createSpatialPointTargets_262' },
-          whenFalse: { $sequence: 'launchProjectile_113' },
+          whenTrue: { $sequence: 'createSpatialPointTargets_258' },
+          whenFalse: { $sequence: 'launchProjectile_109' },
         },
         next: null,
       },
-      ifElse_267: {
+      ifElse_263: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_34' },
-          whenTrue: { $sequence: 'launchProjectile_113' },
-          whenFalse: { $sequence: 'ifElse_266' },
+          whenTrue: { $sequence: 'launchProjectile_109' },
+          whenFalse: { $sequence: 'ifElse_262' },
         },
         next: null,
       },
-      switch_270: {
+      switch_266: {
         action: {
           kind: 'switch',
           parameters: { choice: { kind: 'valueNode', nodeId: 'data_22' }, alwaysNext: true },
           options: [
             {
               value: { kind: 'constant', value: 3 },
-              sequence: { $sequence: 'createSpatialPointTargets_119' },
+              sequence: { $sequence: 'createSpatialPointTargets_115' },
             },
-            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_267' } },
-            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_267' } },
-            { value: { kind: 'constant', value: 2 }, sequence: { $sequence: 'ifElse_267' } },
+            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_263' } },
+            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_263' } },
+            { value: { kind: 'constant', value: 2 }, sequence: { $sequence: 'ifElse_263' } },
           ],
         },
         next: null,
       },
-      launchProjectile_178: {
+      launchProjectile_174: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -6612,7 +6612,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      createSpatialPointTargets_179: {
+      createSpatialPointTargets_175: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -6621,45 +6621,45 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             origin: { kind: 'inputTarget' },
           },
         },
-        next: 'launchProjectile_178',
+        next: 'launchProjectile_174',
       },
-      switch_237: {
+      switch_233: {
         action: {
           kind: 'switch',
           parameters: { choice: { kind: 'valueNode', nodeId: 'data_22' }, alwaysNext: true },
           options: [
             {
               value: { kind: 'constant', value: 3 },
-              sequence: { $sequence: 'createSpatialPointTargets_179' },
+              sequence: { $sequence: 'createSpatialPointTargets_175' },
             },
-            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_72' } },
-            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_72' } },
-            { value: { kind: 'constant', value: 2 }, sequence: { $sequence: 'ifElse_72' } },
+            { value: { kind: 'constant', value: 0 }, sequence: { $sequence: 'ifElse_68' } },
+            { value: { kind: 'constant', value: 1 }, sequence: { $sequence: 'ifElse_68' } },
+            { value: { kind: 'constant', value: 2 }, sequence: { $sequence: 'ifElse_68' } },
           ],
         },
         next: null,
       },
-      ifElse_269: {
+      ifElse_265: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_35' },
-          whenTrue: { $sequence: 'switch_237' },
-          whenFalse: { $sequence: 'switch_270' },
+          whenTrue: { $sequence: 'switch_233' },
+          whenFalse: { $sequence: 'switch_266' },
         },
         next: null,
       },
-      ifElse_271: {
+      ifElse_267: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_36' },
-          whenTrue: { $sequence: 'ifElse_269' },
-          whenFalse: { $sequence: 'switch_270' },
+          whenTrue: { $sequence: 'ifElse_265' },
+          whenFalse: { $sequence: 'switch_266' },
         },
         next: null,
       },
-      findTargets_272: {
+      findTargets_268: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -6668,9 +6668,9 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
             saveToContextKey: 'Main_tar',
           },
         },
-        next: 'ifElse_271',
+        next: 'ifElse_267',
       },
-      startTimeDilation_273: {
+      startTimeDilation_269: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -6707,8 +6707,8 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      hideUi_274: { action: { kind: 'hideUi', parameters: { onlyBlockInput: false } }, next: null },
-      jumpTimeline_276: {
+      hideUi_270: { action: { kind: 'hideUi', parameters: { onlyBlockInput: false } }, next: null },
+      jumpTimeline_272: {
         action: {
           kind: 'jumpTimeline',
           parameters: { destinationFrame: 68 },
@@ -6716,7 +6716,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      jumpTimeline_277: {
+      jumpTimeline_273: {
         action: {
           kind: 'jumpTimeline',
           parameters: { destinationFrame: 135 },
@@ -6724,7 +6724,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_278: {
+      applyBuff_274: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6737,7 +6737,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
         },
         next: null,
       },
-      reachSkillOperableBoundary_280: {
+      reachSkillOperableBoundary_276: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: {
@@ -6837,15 +6837,15 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
       },
       data_11: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_16' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_12' } },
       },
       data_12: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_16' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_12' } },
       },
       data_13: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_16' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_12' } },
       },
       data_14: { type: 'number', expression: { kind: 'blackboard', key: 'add_prob' } },
       data_15: { type: 'number', expression: { kind: 'blackboard', key: 'skill_defend_count' } },
@@ -6870,7 +6870,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
       },
       data_21: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_114' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_110' } },
       },
       data_22: { type: 'number', expression: { kind: 'blackboard', key: 'box_num' } },
       data_23: {
@@ -6884,7 +6884,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
       },
       data_24: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_114' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_110' } },
       },
       data_25: {
         type: 'boolean',
@@ -6920,7 +6920,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
       },
       data_28: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_114' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_110' } },
       },
       data_29: {
         type: 'boolean',
@@ -6933,7 +6933,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
       },
       data_30: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_114' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_110' } },
       },
       data_31: {
         type: 'boolean',
@@ -6969,7 +6969,7 @@ export const purrchenaChr_0038_purrche_ultimate_skillActionGraph = {
       },
       data_34: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_114' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_110' } },
       },
       data_35: {
         type: 'boolean',
@@ -7045,19 +7045,19 @@ export const purrchenaChr_0038_purrche_ultimate_skill: SkillDefinition = {
     { startFrame: 0, endFrame: 146, sequence: { $sequence: 'applyBuff_1' } },
     { startFrame: 68, endFrame: 146, sequence: { $sequence: 'applyBuff_1' } },
     { startFrame: 1, endFrame: 6, sequence: { $sequence: 'checkCondition_4' } },
-    { startFrame: 68, endFrame: 71, sequence: { $sequence: 'checkCondition_15' } },
-    { startFrame: 0, endFrame: 3, sequence: { $sequence: 'readBuffStackCount_49' } },
-    { startFrame: 0, endFrame: 1, sequence: { $sequence: 'startTimeDilation_50' } },
-    { startFrame: 138, endFrame: 139, sequence: { $sequence: 'findTargets_124' } },
-    { startFrame: 138, endFrame: 139, sequence: { $sequence: 'findTargets_177' } },
-    { startFrame: 138, endFrame: 139, sequence: { $sequence: 'findTargets_272' } },
-    { startFrame: 0, endFrame: 135, sequence: { $sequence: 'startTimeDilation_273' } },
-    { startFrame: 0, endFrame: 135, sequence: { $sequence: 'hideUi_274' } },
-    { startFrame: 0, endFrame: 2, sequence: { $sequence: 'jumpTimeline_276' } },
-    { startFrame: 67, endFrame: 67, sequence: { $sequence: 'jumpTimeline_277' } },
-    { startFrame: 0, endFrame: 157, sequence: { $sequence: 'applyBuff_278' } },
-    { startFrame: 68, endFrame: 157, sequence: { $sequence: 'applyBuff_278' } },
-    { startFrame: 146, endFrame: 180, sequence: { $sequence: 'reachSkillOperableBoundary_280' } },
+    { startFrame: 68, endFrame: 71, sequence: { $sequence: 'checkCondition_11' } },
+    { startFrame: 0, endFrame: 3, sequence: { $sequence: 'readBuffStackCount_45' } },
+    { startFrame: 0, endFrame: 1, sequence: { $sequence: 'startTimeDilation_46' } },
+    { startFrame: 138, endFrame: 139, sequence: { $sequence: 'findTargets_120' } },
+    { startFrame: 138, endFrame: 139, sequence: { $sequence: 'findTargets_173' } },
+    { startFrame: 138, endFrame: 139, sequence: { $sequence: 'findTargets_268' } },
+    { startFrame: 0, endFrame: 135, sequence: { $sequence: 'startTimeDilation_269' } },
+    { startFrame: 0, endFrame: 135, sequence: { $sequence: 'hideUi_270' } },
+    { startFrame: 0, endFrame: 2, sequence: { $sequence: 'jumpTimeline_272' } },
+    { startFrame: 67, endFrame: 67, sequence: { $sequence: 'jumpTimeline_273' } },
+    { startFrame: 0, endFrame: 157, sequence: { $sequence: 'applyBuff_274' } },
+    { startFrame: 68, endFrame: 157, sequence: { $sequence: 'applyBuff_274' } },
+    { startFrame: 146, endFrame: 180, sequence: { $sequence: 'reachSkillOperableBoundary_276' } },
   ],
   defaultTarget: 'enemy',
   cooldownFrames: 600,
@@ -7474,7 +7474,7 @@ const purrchenaBuff1: SkillBuffDefinition = {
   },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'applyBuff_1' }],
+    duringEnable: [{ $sequence: 'applyBuff_1' }],
     finish: [
       { $sequence: 'applyBuff_2' },
       { $sequence: 'finishBuffsById_3' },
@@ -7967,7 +7967,7 @@ const purrchenaBuff8: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dmg_taken_down: 0.9, shelter_add: -0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: purrchenaBuff8ActionGraph,
 };
 
@@ -8015,7 +8015,7 @@ const purrchenaBuff9: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dmg_taken_down: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: purrchenaBuff9ActionGraph,
 };
 
@@ -8208,7 +8208,7 @@ const purrchenaBuff11: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_2' }] },
   actionGraph: purrchenaBuff11ActionGraph,
 };
 
@@ -8388,7 +8388,7 @@ const purrchenaBuff14: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'setCurrentBuffTimePaused_2' }],
-    enable: [{ $sequence: 'aura_1' }],
+    duringEnable: [{ $sequence: 'aura_1' }],
   },
   abilityEventResponses: [
     { event: 'finishedBuff', priority: 0, sequence: { $sequence: 'checkCondition_4' } },
@@ -8443,7 +8443,7 @@ const purrchenaBuff15: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dmg_taken_down: 0.9, duration: 0.7 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: purrchenaBuff15ActionGraph,
 };
 
@@ -8580,7 +8580,7 @@ const purrchenaBuff21: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { cd: 0, dmg_down: 0.3 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: purrchenaBuff21ActionGraph,
 };
 
@@ -8904,7 +8904,7 @@ const purrchenaBuff25: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_vul: 0, rate: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: purrchenaBuff25ActionGraph,
 };
 

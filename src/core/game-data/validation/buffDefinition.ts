@@ -241,6 +241,7 @@ export function validateBuffDefinition(input: unknown, path: string, out: Valida
   const lifecycle = strictFields({
     start: list,
     enable: list,
+    duringEnable: list,
     disable: list,
     beforeEnhance: list,
     trigger: list,

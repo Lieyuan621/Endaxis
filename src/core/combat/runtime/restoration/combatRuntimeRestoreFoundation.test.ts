@@ -395,7 +395,7 @@ it('正式装配从活动技能切面恢复后继续得到相同逐帧结果', (
     passivePersistent: {
       stackingType: 'unique' as const,
       lifecycleSequences: {
-        enable: [
+        duringEnable: [
           chainEntry('passive-persistent-enable', [
             {
               kind: 'modifyActionValue' as const,

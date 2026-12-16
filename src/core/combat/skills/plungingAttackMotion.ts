@@ -1,3 +1,4 @@
+import type { SkillDefinition } from '../../game-data/operatorDefinition';
 import type { PlungingAttackMotionState } from '../state/abilityState';
 
 /** 固定地面 y=0 的纵向移动投影。参数来自 MovementSetting、GameplayMiscSetting 和角色模板。 */
@@ -55,12 +56,50 @@ export function freeJumpHeight(config: PlungingAttackMotionConfig, elapsedSecond
   );
 }
 
-/** 无时间膨胀、从地面起跳的预览；与运行时共用积分和阶段转换，返回落地前的帧数。 */
+/** 技能库只计入起手技能直接施加给自身的固定加速。条件分支、外部效果由实际模拟决定。 */
+function resolvePlungeStartAcceleration(skill: SkillDefinition | undefined) {
+  if (!skill) return;
+  for (const { startFrame, endFrame, sequence } of skill.scheduledSequences) {
+    if (sequence.$sequence === null) continue;
+    const action = skill.actionGraph.main.nodes[sequence.$sequence]?.action;
+    if (action?.kind !== 'startTimeDilation') continue;
+    const { parameters } = action;
+    if (
+      parameters.scope !== 'entity' ||
+      parameters.durationSeconds.kind !== 'constant' ||
+      parameters.curve.kind !== 'inline' ||
+      !parameters.targets.some(
+        target => target === 'caster' || (typeof target === 'object' && target.kind === 'owner'),
+      )
+    )
+      continue;
+    const scale = parameters.curve.keys[0]?.value;
+    if (
+      scale !== undefined &&
+      scale > 1 &&
+      parameters.curve.keys.every(
+        key => key.value === scale && key.inTangent === 0 && key.outTangent === 0,
+      )
+    )
+      return {
+        startFrame,
+        endFrame: parameters.finishByAction ? endFrame : undefined,
+        duration: parameters.durationSeconds.value,
+        scale,
+      };
+  }
+}
+
+/** 从地面起跳到落地的帧数，与运行时共用积分和阶段转换。 */
 export function estimatePlungingAttackLandingFrames(
   config: PlungingAttackMotionConfig,
   framesPerSecond: number,
+  startSkill?: SkillDefinition,
 ): number {
   const state = createPlungingAttackMotion(config);
+  const acceleration = resolvePlungeStartAcceleration(startSkill);
+  let skillFrame = -1;
+  let acceleratedFrames = 0;
   const maxFrames = Math.ceil(
     (config.jumpDelaySeconds +
       2 * Math.sqrt((2 * config.maxJumpHeight) / config.gravity) +
@@ -70,7 +109,18 @@ export function estimatePlungingAttackLandingFrames(
       framesPerSecond,
   );
   for (let frame = 1; frame <= maxFrames; frame += 1) {
-    if (advancePlungingAttackMotion(state, config, 1 / framesPerSecond) === 'landed') return frame;
+    // 本帧先移动，再处理技能动作。动作的起止帧使用技能时钟，持续时间使用外部时钟。
+    const accelerated =
+      acceleration &&
+      skillFrame >= acceleration.startFrame &&
+      (acceleration.endFrame === undefined || skillFrame < acceleration.endFrame) &&
+      (acceleration.duration < 0 || acceleratedFrames / framesPerSecond <= acceleration.duration);
+    const scale = accelerated ? acceleration.scale : 1;
+    const event = advancePlungingAttackMotion(state, config, scale / framesPerSecond);
+    if (event === 'landed') return frame;
+    if (event === 'start') skillFrame = 0;
+    else if (skillFrame >= 0) skillFrame += scale;
+    if (accelerated) acceleratedFrames++;
   }
   throw new RangeError('plunging attack cannot reach landing within its movement bounds');
 }

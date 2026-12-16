@@ -1205,7 +1205,11 @@ export interface CombatBuffContainerOptions<Key extends string> {
   readonly tagPredefine?: GameplayTagPredefine;
 }
 
-type BuffFilter = BuffLookupQuery & { readonly exact?: boolean };
+type BuffFilter = BuffLookupQuery & {
+  readonly exact?: boolean;
+  /** 限定实例的施加者，与本次结束动作的来源相互独立。 */
+  readonly buffSourceId?: string;
+};
 interface BuffFinishOptions {
   readonly reason: BuffFinishReason;
   readonly sourceId?: string;
@@ -1536,6 +1540,7 @@ export class CombatBuffContainer<Key extends string> {
   #matches(buff: CombatBuff<Key>, query: BuffFilter, skillCastId?: number): boolean {
     if (
       buff.isFinished ||
+      (query.buffSourceId !== undefined && buff.sourceId !== query.buffSourceId) ||
       (skillCastId !== undefined && buff.skillCastInfo?.skillCastId !== skillCastId)
     )
       return false;
@@ -1596,7 +1601,11 @@ export class CombatBuffContainer<Key extends string> {
     // 同 ID 的多个实例各产生一项。回调可能增删实例，不可边枚举边更新。
     const ids = Array.from(this.findMatching(query), buff => buff.definition.id);
     for (const id of ids)
-      changed += this.#finishLimited({ kind: 'id', buffIds: [id] }, count, options);
+      changed += this.#finishLimited(
+        { kind: 'id', buffIds: [id], buffSourceId: query.buffSourceId },
+        count,
+        options,
+      );
     return changed;
   }
 

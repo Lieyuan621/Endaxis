@@ -803,6 +803,7 @@
       "dash": "闪避",
       "castNextSkill": "施放下一技能",
       "collision": "碰撞命中",
+      "collisionOrBlock": "碰撞命中或触发阻挡",
       "arrival": "到达命中",
       "invalid": "无效",
       "unknown": "未知",
@@ -1232,6 +1233,10 @@
         "name": "失衡倍率",
         "help": "乘在基础失衡值上的系数。"
       },
+      "staggerBeforeDamage": {
+        "name": "伤害前结算失衡",
+        "help": "勾选后，先结算这次命中的失衡，再结算生命伤害。"
+      },
       "staggerOnlyWhenCasterControlled": {
         "name": "仅主控造成失衡",
         "help": "施放者不是主控时，不结算这次命中的失衡；伤害照常结算。"
@@ -1344,6 +1349,10 @@
       "buffTags": {
         "name": "Buff 标签",
         "help": "只处理符合这些标签的 Buff。"
+      },
+      "buffSource": {
+        "name": "限定 Buff 施加者",
+        "help": "只结束由查询到的第一个对象施加的 Buff。留空时不限施加者，查询无结果时不结束任何 Buff。"
       },
       "finishSource": {
         "name": "结束来源",
@@ -1935,7 +1944,7 @@
       },
       "hitKind": {
         "name": "命中方式",
-        "help": "碰撞命中在触发时选择目标；到达命中使用发射时的目标。"
+        "help": "碰撞命中在触发时选择目标，可在未命中时改为触发阻挡。到达命中使用发射时的目标。"
       },
       "faction": {
         "name": "阵营",

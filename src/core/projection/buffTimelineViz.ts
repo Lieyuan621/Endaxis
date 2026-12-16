@@ -367,8 +367,12 @@ export function findBuffTimelineSegmentForDamage<T extends BuffTimelineSegment>(
   let best: T | undefined;
   for (const segment of segments) {
     if (segment.startFrame > entry.frame || segment.endFrame < entry.frame) continue;
+    // 同种 Buff 叠层按整段的变化顺序匹配。其他状态合并到该图标时按自身的时间匹配，
+    // 例如击飞回执写入之前，破防就可能已经叠层并触发碎冰。
     const matches =
-      segment.startFrame === entry.frame && (segment.startSequence ?? -1) > entry.sequence
+      segment.buffId === entry.data.buffId &&
+      segment.startFrame === entry.frame &&
+      (segment.startSequence ?? -1) > entry.sequence
         ? matchesInitialStart
         : matchesInstance;
     const member =

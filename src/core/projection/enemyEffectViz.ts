@@ -7,6 +7,7 @@
 import { requireData, requireNumber, requireString } from './receiptFields';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import { CombatObjectOrigins } from './combatObjectOrigins';
+import { isEnemyTimelineBuffVisible, isRegularEnemyTimelineBuff } from './enemyStatusVisibility';
 import { hasHitOverride, isUnattributedDamageReceipt } from './hitEffectProjection';
 import {
   findBuffTimelineSegmentForDamage,
@@ -28,14 +29,14 @@ export function isBuffDamageReceipt(entry: CombatReceiptEntry): boolean {
  * 没有独立可视 Buff 身份、但完整继承了技能释放身份的 Buff 伤害属于技能追加命中。
  * 它应回挂技能块并使用触发命中样式，而不是在敌人状态区制造默认图标。
  */
-export function isSkillFollowupBuffDamageReceipt(
+function isSkillFollowupBuffDamageReceipt(
   entry: CombatReceiptEntry,
   visibleBuffSegments: readonly BuffTimelineSegment[],
-  displayOwners: Readonly<Record<number, BuffTimelineSegment>> = {},
+  owner: BuffTimelineSegment | undefined,
 ): boolean {
   if (
     !isBuffDamageReceipt(entry) ||
-    displayOwners[entry.sequence] !== undefined ||
+    owner !== undefined ||
     entry.targetId !== entry.data?.buffOwnerId ||
     (entry.producedBy?.kind !== 'buff' && entry.producedBy?.kind !== 'globalBuff')
   ) {
@@ -169,11 +170,12 @@ export function projectBuffDamageDisplayOwners(
   entityBuffs: ReadonlyMap<string, string> = new Map(),
   origins?: CombatObjectOrigins,
 ): Readonly<Record<number, BuffTimelineSegment>> {
+  const visible = segments.filter(isEnemyTimelineBuffVisible);
   const lookup = createDamageOwnerLookup(
     entries,
-    segments,
+    visible,
     entityBuffs,
-    indexBuffSegments(segments),
+    indexBuffSegments(visible),
     origins,
   );
   const owners: Record<number, BuffTimelineSegment> = {};
@@ -203,21 +205,33 @@ export function projectEnemyEffectViz(
   entityBuffs: ReadonlyMap<string, string> = new Map(),
   targetId?: string,
 ): EnemyEffectViz {
-  return projectTimelineEffects(
-    entries,
-    endFrame,
+  return projectTimelineEffects(entries, endFrame, {
     entityBuffs,
-    targetId === undefined ? undefined : [targetId],
-  ).enemies.get(targetId)!;
+    targetIds: targetId === undefined ? undefined : [targetId],
+  }).enemies.get(targetId)!;
+}
+
+interface TimelineEffectOptions {
+  readonly entityBuffs?: ReadonlyMap<string, string>;
+  readonly targetIds?: readonly string[];
+  readonly origins?: CombatObjectOrigins;
+  /** 物理异常行合并破防和异常，只使用实际绘制的状态段。 */
+  readonly physicalStatuses?: readonly BuffTimelineSegment[];
+  /** 模拟回执里的构筑初始化动作也带有 castId，只有已发布方案的技能块能显示命中。 */
+  readonly hasSkillCast?: (castId: string) => boolean;
 }
 
 /** 同一份回执只判断一次伤害的展示归属。能力实体还可以在敌人状态上显示来源。 */
 export function projectTimelineEffects(
   entries: readonly CombatReceiptEntry[],
   endFrame: number,
-  entityBuffs: ReadonlyMap<string, string> = new Map(),
-  targetIds?: readonly string[],
-  origins = new CombatObjectOrigins(entries),
+  {
+    entityBuffs = new Map(),
+    targetIds,
+    origins = new CombatObjectOrigins(entries),
+    physicalStatuses = [],
+    hasSkillCast,
+  }: TimelineEffectOptions = {},
 ): {
   readonly buffs: readonly BuffTimelineSegment[];
   enemies: ReadonlyMap<string | undefined, EnemyEffectViz>;
@@ -238,10 +252,19 @@ export function projectTimelineEffects(
   >();
   for (const id of targetIds ?? [undefined])
     targets.set(id, { markers: [], damageHits: [], attachmentConversions: [] });
-  const { visible: buffs, icons: buffSegments } = projectBuffPresentation(entries, endFrame);
-  const byInstance = indexBuffSegments(buffSegments);
+  const { visible: buffs, icons } = projectBuffPresentation(entries, endFrame);
+  // 图标元数据只用于独立命中。隐藏的中间 Buff 不占用伤害的展示位置。
+  const displaySegments = buffs.filter(isRegularEnemyTimelineBuff);
+  displaySegments.push(...physicalStatuses);
+  const byInstance = indexBuffSegments(displaySegments);
   const damageDisplayOwners: Record<number, BuffTimelineSegment> = {};
-  const lookup = createDamageOwnerLookup(entries, buffSegments, entityBuffs, byInstance, origins);
+  const lookup = createDamageOwnerLookup(
+    entries,
+    displaySegments,
+    entityBuffs,
+    byInstance,
+    origins,
+  );
   const skillDamages: CombatReceiptEntry[] = [];
   const standaloneDamages: CombatReceiptEntry[] = [];
   for (const entry of entries) {
@@ -251,26 +274,22 @@ export function projectTimelineEffects(
       entry.event !== 'ElementalAttachmentConverted'
     )
       continue;
-    if (entry.event === 'DamageApplied') {
-      const owner = lookup(entry);
-      if (owner) damageDisplayOwners[entry.sequence] = owner;
-    }
+    const owner = entry.event === 'DamageApplied' ? lookup(entry) : undefined;
+    if (owner) damageDisplayOwners[entry.sequence] = owner;
     const enemyBuffDamage =
       isBuffDamageReceipt(entry) &&
       entry.targetId === entry.data?.buffOwnerId &&
-      !isSkillFollowupBuffDamageReceipt(entry, byInstance.forDamage(entry), damageDisplayOwners);
+      !isSkillFollowupBuffDamageReceipt(entry, byInstance.forDamage(entry), owner);
     const standalone =
-      enemyBuffDamage ||
-      (entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string');
+      entry.event === 'DamageApplied' &&
+      (enemyBuffDamage ||
+        typeof entry.data?.spellBurstType === 'string' ||
+        (typeof entry.data?.castId === 'string' && hasSkillCast?.(entry.data.castId) === false));
     if (entry.event === 'DamageApplied')
       (standalone ? standaloneDamages : skillDamages).push(entry);
     const result = targets.get(targetIds === undefined ? undefined : entry.targetId);
     if (result === undefined) continue;
-    if (
-      standalone ||
-      damageDisplayOwners[entry.sequence] !== undefined ||
-      isUnattributedDamageReceipt(entry, origins)
-    ) {
+    if (standalone || owner !== undefined || isUnattributedDamageReceipt(entry, origins)) {
       result.damageHits.push(entry);
       if (typeof entry.data?.spellBurstType === 'string') {
         result.markers.push({
@@ -315,7 +334,7 @@ export function projectTimelineEffects(
         markers: result.markers,
         ...(hasOwners ? { damageDisplayOwners } : {}),
         ...(result.damageHits.length ? { damageHits: result.damageHits } : {}),
-        ...(result.damageHits.length && buffSegments.length ? { damageBuffs: buffSegments } : {}),
+        ...(result.damageHits.length && icons.length ? { damageBuffs: icons } : {}),
         ...(result.attachmentConversions.length
           ? { attachmentConversions: result.attachmentConversions }
           : {}),

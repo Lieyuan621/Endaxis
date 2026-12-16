@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const endministratorChr_0003_endminf_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -2774,7 +2774,7 @@ const endministratorBuff7: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dmg: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: endministratorBuff7ActionGraph,
 };
 

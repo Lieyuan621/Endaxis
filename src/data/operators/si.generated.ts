@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const siChr_0036_jsspsi_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2733,7 +2735,7 @@ const siBuff2: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0, enhance_final: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: siBuff2ActionGraph,
 };
 
@@ -3425,7 +3427,7 @@ const siBuff9: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'startTimeDilation_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'startTimeDilation_1' }] },
   actionGraph: siBuff9ActionGraph,
 };
 
@@ -3719,7 +3721,7 @@ const siBuff19: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_speedup: 0, ratio_speed: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: siBuff19ActionGraph,
 };
 
@@ -4355,7 +4357,7 @@ const siBuff23: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 2, duration_speedup: 0, ratio_speed: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'ifElse_30' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'ifElse_30' }] },
   actionGraph: siBuff23ActionGraph,
 };
 
@@ -5568,7 +5570,7 @@ const siBuff25: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'applyBuff_9' }],
-    enable: [{ $sequence: 'listenForTagQuery_4' }, { $sequence: 'repeatEachTick_26' }],
+    duringEnable: [{ $sequence: 'listenForTagQuery_4' }, { $sequence: 'repeatEachTick_26' }],
     trigger: [{ $sequence: 'listenForTagQuery_7' }],
     finish: [{ $sequence: 'checkCondition_15' }],
     release: [{ $sequence: 'ifElse_37' }],

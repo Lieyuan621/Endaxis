@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const tangtangChr_0027_tangtang_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2936,7 +2936,7 @@ const tangtangBuff2: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'finishBuffsById_2' }],
-    enable: [{ $sequence: 'applyBuff_1' }],
+    duringEnable: [{ $sequence: 'applyBuff_1' }],
   },
   actionGraph: tangtangBuff2ActionGraph,
 };
@@ -3008,7 +3008,7 @@ const tangtangBuff3: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_talent1buff: 3, ratio_speed: 0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'checkCondition_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'checkCondition_2' }] },
   actionGraph: tangtangBuff3ActionGraph,
 };
 
@@ -3055,7 +3055,7 @@ const tangtangBuff4: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_waterdebuff: 30, ratio_speedreduction: 0.7 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: tangtangBuff4ActionGraph,
 };
 
@@ -3102,7 +3102,7 @@ const tangtangBuff5: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_talent1buff: 3, ratio_speedreduction: 0.7 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: tangtangBuff5ActionGraph,
 };
 
@@ -3126,17 +3126,6 @@ const tangtangBuff6: SkillBuffDefinition = {
 const tangtangBuff7ActionGraph = {
   main: {
     nodes: {
-      findTargets_2: {
-        action: {
-          kind: 'findTargets',
-          parameters: {
-            owner: { kind: 'owner' },
-            query: { kind: 'mainTarget', owner: { kind: 'owner' } },
-            saveToContextKey: 'tar',
-          },
-        },
-        next: null,
-      },
       finishBuffsById_5: {
         action: {
           kind: 'finishBuffsById',
@@ -3145,6 +3134,17 @@ const tangtangBuff7ActionGraph = {
             finishSource: { kind: 'source' },
             buffIds: ['buff_chr_0027_tangtang_normalskill_abilityentity_1'],
             reason: 'other',
+          },
+        },
+        next: null,
+      },
+      findTargets_2: {
+        action: {
+          kind: 'findTargets',
+          parameters: {
+            owner: { kind: 'owner' },
+            query: { kind: 'mainTarget', owner: { kind: 'owner' } },
+            saveToContextKey: 'tar',
           },
         },
         next: null,
@@ -3190,7 +3190,8 @@ const tangtangBuff7: SkillBuffDefinition = {
   blackboard: { duration: 3, trigger: 0.1 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'ifElse_opt1' }, { $sequence: 'finishBuffsById_5' }],
+    enable: [{ $sequence: 'finishBuffsById_5' }],
+    duringEnable: [{ $sequence: 'ifElse_opt1' }],
   },
   actionGraph: tangtangBuff7ActionGraph,
 };
@@ -3254,7 +3255,7 @@ const tangtangBuff8: SkillBuffDefinition = {
     real_duration: 0,
   },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
   actionGraph: tangtangBuff8ActionGraph,
 };
 
@@ -3486,7 +3487,7 @@ const tangtangBuff11: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 10 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'findOwnerSpawnedAbilityEntities_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'findOwnerSpawnedAbilityEntities_1' }] },
   actionGraph: tangtangBuff11ActionGraph,
 };
 
@@ -3534,7 +3535,8 @@ const tangtangBuff12: SkillBuffDefinition = {
   blackboard: { duration: 3, trigger: 0.1 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'findTargets_1' }, { $sequence: 'finishBuffsById_2' }],
+    enable: [{ $sequence: 'finishBuffsById_2' }],
+    duringEnable: [{ $sequence: 'findTargets_1' }],
   },
   actionGraph: tangtangBuff12ActionGraph,
 };

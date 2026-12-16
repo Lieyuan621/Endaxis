@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const avywennaChr_0012_avywen_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -2812,7 +2814,7 @@ const avywennaBuff4: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { pulse_vul_duration: 10, pulse_vul_rate: 0.3 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: avywennaBuff4ActionGraph,
 };
 

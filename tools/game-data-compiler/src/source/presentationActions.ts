@@ -177,6 +177,7 @@ export interface OtherCameraPresentationActionSource {
     | 'operatorUiEvent'
     | 'specificLayerChangeNoop'
     | 'forceTargetInFightOmitted'
+    | 'autoLockTargetOmitted'
     | 'strafeMode'
     | 'bombClear'
     | 'skillTypeMutation'
@@ -288,8 +289,27 @@ export function parseNoopSpecificLayerChangeActionSource(
 }
 
 /**
+ * BattleManager.SetMainTarget 不会覆盖手动锁定。排轴由主目标标记和在场顺序决定锁定，
+ * 只省略自动锁定的写回。供技能继续读取的目标组仍按原生条件重新选取。
+ */
+export function parseSetMainTargetActionSource(
+  value: unknown,
+  path: string,
+): CameraPresentationActionSource {
+  const action = requireActionRecord(value, ['mainTarget'], path);
+  const target = parseTargetReferenceSource(action.mainTarget, `${path}.mainTarget`);
+  if (
+    !target.targetGroupKey ||
+    !isPlainTargetReference({ ...target, targetGroupKey: '' }, 'Context')
+  ) {
+    throw new Error(`${path}.mainTarget: expected a named context target`);
+  }
+  return { kind: 'autoLockTargetOmitted', target };
+}
+
+/**
  * ForceTargetInFightAction 只改变敌方 AI/交战状态。Endaxis 的场景在技能执行前已经绑定战斗，
- * 且唯一木桩没有主动 AI；仅接纳没有目标组写入、随机选择或后处理的目标读取。
+ * 且木桩没有主动 AI；仅接纳没有目标组写入、随机选择或后处理的目标读取。
  */
 export function parseForceTargetInFightActionSource(
   value: unknown,

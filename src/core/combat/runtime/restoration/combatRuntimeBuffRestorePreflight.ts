@@ -214,7 +214,7 @@ export function validateCombatBuffRestore(graph: CombatStateGraph): void {
       const host = instance.actionHost;
       if (host === null) continue;
       for (const sequence of [
-        ...(host.enable ?? []),
+        ...(host.duringEnable ?? []),
         ...(host.trigger ?? []),
         ...[...host.instantSequences.values()].flat(),
       ])

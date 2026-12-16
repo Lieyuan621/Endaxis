@@ -85,21 +85,7 @@ export type CompiledBuffDefinitionSource = Pick<
           };
     })[];
     readonly lifecycleSequences?: Readonly<
-      Partial<
-        Record<
-          Extract<
-            keyof SkillBuffLifecycleSequences,
-            | 'start'
-            | 'enable'
-            | 'trigger'
-            | 'enhanceChanged'
-            | 'afterEnhance'
-            | 'beforeEnhance'
-            | 'finish'
-          >,
-          readonly CompiledBuffSequenceSource[]
-        >
-      >
+      Partial<Record<keyof SkillBuffLifecycleSequences, readonly CompiledBuffSequenceSource[]>>
     >;
     readonly abilityEventResponses?: readonly (Pick<
       SkillBuffAbilityEventResponse,

@@ -144,7 +144,7 @@ const commonBuff_buff_common_affixes_enhance_crystal: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_enhance_crystal$actionGraph,
 };
 
@@ -218,7 +218,7 @@ const commonBuff_buff_common_affixes_enhance_fire: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_enhance_fire$actionGraph,
 };
 
@@ -292,7 +292,7 @@ const commonBuff_buff_common_affixes_enhance_natural: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_enhance_natural$actionGraph,
 };
 
@@ -317,6 +317,60 @@ const commonBuff_buff_common_affixes_enhance_natural_default_child: SkillBuffDef
   blackboard: { duration: 0, rate: 0.2 },
   attributeModifiers: [],
   actionGraph: commonBuff_buff_common_affixes_enhance_natural_default_child$actionGraph,
+};
+
+const commonBuff_buff_common_affixes_enhance_physical$actionGraph = {
+  main: {
+    nodes: {
+      applyBuff_1: {
+        action: {
+          kind: 'applyBuff',
+          parameters: {
+            buffs: [
+              {
+                buffId: { kind: 'stringNode', nodeId: 'data_1' },
+                copiedBlackboardAssignments: { rate: 'rate', duration: 'duration' },
+              },
+            ],
+            targets: { kind: 'owner' },
+            source: { kind: 'owner' },
+            inheritSourceSkillCastInfo: true,
+            finishByAction: true,
+            asChildBuff: true,
+          },
+        },
+        next: null,
+      },
+    },
+    dataNodes: { data_1: { type: 'string', expression: { blackboardKey: 'child_buff_id' } } },
+  },
+  macros: {},
+} as const satisfies ActionGraphResourceDefinition;
+
+const commonBuff_buff_common_affixes_enhance_physical: SkillBuffDefinition = {
+  stackingType: 'unlimited',
+  priority: { blackboardKey: 'rate' },
+  maxStackCount: 0,
+  durationSeconds: { blackboardKey: 'duration' },
+  applyTags: [
+    'Skill/Character/Common/Affixes/Enhance',
+    'Skill/Character/Common/Affixes/Enhance/EnhancePhysic',
+  ],
+  extendTags: [],
+  blackboard: {
+    child_buff_id: 'buff_common_affixes_enhance_physical_default_child',
+    duration: 0.8,
+    rate: 0.2,
+  },
+  attributeModifiers: [
+    {
+      attribute: 'physicalEnhancedDamageIncrease',
+      slot: 'baseAddition',
+      value: { blackboardKey: 'rate' },
+    },
+  ],
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
+  actionGraph: commonBuff_buff_common_affixes_enhance_physical$actionGraph,
 };
 
 const commonBuff_buff_common_affixes_enhance_pulse$actionGraph = {
@@ -366,7 +420,7 @@ const commonBuff_buff_common_affixes_enhance_pulse: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_enhance_pulse$actionGraph,
 };
 
@@ -462,7 +516,7 @@ const commonBuff_buff_common_affixes_enhance_spell: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_enhance_spell$actionGraph,
 };
 
@@ -536,7 +590,7 @@ const commonBuff_buff_common_affixes_shelter: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_shelter$actionGraph,
 };
 
@@ -601,7 +655,7 @@ const commonBuff_buff_common_affixes_skillimbue: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0, imbue_scale: 0.3 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: commonBuff_buff_common_affixes_skillimbue$actionGraph,
 };
 
@@ -702,7 +756,7 @@ const commonBuff_buff_common_affixes_skillimbue_atk: SkillBuffDefinition = {
       ],
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'skillAffix_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'skillAffix_1' }] },
   actionGraph: commonBuff_buff_common_affixes_skillimbue_atk$actionGraph,
 };
 
@@ -748,7 +802,7 @@ const commonBuff_buff_common_affixes_slow: SkillBuffDefinition = {
   attributeModifiers: [
     { attribute: 'SlowActionSpeedScalar', slot: 'addition', value: { blackboardKey: 'rate' } },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_slow$actionGraph,
 };
 
@@ -825,7 +879,7 @@ const commonBuff_buff_common_affixes_speedup: SkillBuffDefinition = {
   attributeModifiers: [
     { attribute: 'KeywordSpeedUpScalar', slot: 'baseAddition', value: { blackboardKey: 'rate' } },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_speedup$actionGraph,
 };
 
@@ -880,7 +934,7 @@ const commonBuff_buff_common_affixes_vulnerable_crystal: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_vulnerable_crystal$actionGraph,
 };
 
@@ -974,7 +1028,7 @@ const commonBuff_buff_common_affixes_vulnerable_fire: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_vulnerable_fire$actionGraph,
 };
 
@@ -1029,7 +1083,7 @@ const commonBuff_buff_common_affixes_vulnerable_natural: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_vulnerable_natural$actionGraph,
 };
 
@@ -1100,7 +1154,7 @@ const commonBuff_buff_common_affixes_vulnerable_physical: SkillBuffDefinition = 
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_vulnerable_physical$actionGraph,
 };
 
@@ -1177,7 +1231,7 @@ const commonBuff_buff_common_affixes_vulnerable_pulse: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_vulnerable_pulse$actionGraph,
 };
 
@@ -1272,7 +1326,7 @@ const commonBuff_buff_common_affixes_vulnerable_spell: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_vulnerable_spell$actionGraph,
 };
 
@@ -1345,7 +1399,7 @@ const commonBuff_buff_common_affixes_weak: SkillBuffDefinition = {
       value: { blackboardKey: 'rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_affixes_weak$actionGraph,
 };
 
@@ -1583,7 +1637,7 @@ const commonBuff_buff_common_cryst_cryst_frozen_triggered_do: SkillBuffDefinitio
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'storeSourceAttributeValue_4' }],
-    enable: [{ $sequence: 'checkCondition_2' }],
+    duringEnable: [{ $sequence: 'checkCondition_2' }],
   },
   actionGraph: commonBuff_buff_common_cryst_cryst_frozen_triggered_do$actionGraph,
 };
@@ -1844,7 +1898,7 @@ const commonBuff_buff_common_dash: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dodgeSkillId: 0 },
   attributeModifiers: [{ attribute: 'TurnRateScalar', slot: 'addition', value: 2 }],
-  lifecycleSequences: { enable: [{ $sequence: 'checkCondition_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'checkCondition_2' }] },
   actionGraph: commonBuff_buff_common_dash$actionGraph,
 };
 
@@ -2355,7 +2409,9 @@ const commonBuff_buff_common_dash_immune: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dodgeSkillId: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }, { $sequence: 'checkCondition_4' }] },
+  lifecycleSequences: {
+    duringEnable: [{ $sequence: 'applyBuff_1' }, { $sequence: 'checkCondition_4' }],
+  },
   actionGraph: commonBuff_buff_common_dash_immune$actionGraph,
 };
 
@@ -2389,7 +2445,7 @@ const commonBuff_buff_common_dash_succeed_immune: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_dash_succeed_immune$actionGraph,
 };
 
@@ -2448,7 +2504,7 @@ const commonBuff_buff_common_do_frozen: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 9999 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'startTimeDilation_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'startTimeDilation_1' }] },
   actionGraph: commonBuff_buff_common_do_frozen$actionGraph,
 };
 
@@ -2543,7 +2599,7 @@ const commonBuff_buff_common_fire_fire_burning_triggered: SkillBuffDefinition = 
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'readSkillSettingData_3' }, { $sequence: 'applyBuff_4' }],
-    enable: [{ $sequence: 'applyBuff_1' }],
+    duringEnable: [{ $sequence: 'applyBuff_1' }],
   },
   actionGraph: commonBuff_buff_common_fire_fire_burning_triggered$actionGraph,
 };
@@ -2697,7 +2753,7 @@ const commonBuff_buff_common_frozen: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 9999 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_frozen$actionGraph,
 };
 
@@ -2988,7 +3044,7 @@ const commonBuff_buff_common_natural_natural_corrupt_do: SkillBuffDefinition = {
   ],
   lifecycleSequences: {
     start: [{ $sequence: 'checkCondition_11' }],
-    enable: [{ $sequence: 'checkCondition_1' }],
+    duringEnable: [{ $sequence: 'checkCondition_1' }],
     trigger: [{ $sequence: 'checkCondition_8' }],
   },
   actionGraph: commonBuff_buff_common_natural_natural_corrupt_do$actionGraph,
@@ -3645,7 +3701,7 @@ const commonBuff_buff_common_originum_frozen: SkillBuffDefinition = {
   },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'checkCondition_2' }],
+    duringEnable: [{ $sequence: 'checkCondition_2' }],
     finish: [{ $sequence: 'checkCondition_3' }],
   },
   igniteEventResponses: [
@@ -3726,7 +3782,7 @@ const commonBuff_buff_common_originum_frozen_inner: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 9999 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'startTimeDilation_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'startTimeDilation_1' }] },
   actionGraph: commonBuff_buff_common_originum_frozen_inner$actionGraph,
 };
 
@@ -5369,6 +5425,7 @@ export const commonBuffDefinitions: OperatorBuffDefinitions = Object.freeze({
   buff_common_affixes_enhance_natural: commonBuff_buff_common_affixes_enhance_natural,
   buff_common_affixes_enhance_natural_default_child:
     commonBuff_buff_common_affixes_enhance_natural_default_child,
+  buff_common_affixes_enhance_physical: commonBuff_buff_common_affixes_enhance_physical,
   buff_common_affixes_enhance_pulse: commonBuff_buff_common_affixes_enhance_pulse,
   buff_common_affixes_enhance_pulse_default_child:
     commonBuff_buff_common_affixes_enhance_pulse_default_child,

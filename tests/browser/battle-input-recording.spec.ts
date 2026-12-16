@@ -122,6 +122,11 @@ test('从此处重推会清除该位置右侧的手排标记，保留左侧编�
   const lane = page.locator('.track-lane').first();
   const blocks = lane.locator('.timeline-action-block');
   await expect(blocks).toHaveCount(2);
+  await blocks.first().click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '锁定位置' })).toBeVisible();
+  await expect(page.getByRole('group', { name: '轨道操作' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: '从此处重新推演' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   const bounds = await box(lane);
   const contextAt = (x: number) =>
     page.mouse.click(bounds.x + x, bounds.y + bounds.height - 8, { button: 'right' });

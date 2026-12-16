@@ -1168,7 +1168,7 @@ export const stages: readonly EnemyStageDefinition[] = [
             buffId: 'buff_common_maxhpup',
             origin: 'stage',
             supported: true,
-            modifiers: [{ attribute: 'MaxHp', slot: 'multiplier', value: 0.5 }],
+            modifiers: [{ attribute: 'MaxHp', slot: 'multiplier', value: 1 }],
           },
         ],
         source: {

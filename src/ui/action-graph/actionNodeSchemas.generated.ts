@@ -2262,6 +2262,12 @@ const schema_4eca3d63c346 = {
   references: schema_93fb59dbbf9b,
   optional: true,
 } as const;
+const schema_927ddc3431ba = {
+  valueSchema: schema_acbbdd9c298d,
+  path: ['parameters', 'buffSource'],
+  description: '仅结束由该查询首个实体施加的 Buff。省略时不限施加者。',
+  control: 'json',
+} as const;
 const schema_277a2a20b67f = {
   valueSchema: schema_740094310b29,
   path: schema_f251bafe9db2,
@@ -3623,7 +3629,7 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
       {
         valueSchema: schema_4af9a3af2e9c,
         path: ['parameters', 'stagger'],
-        description: '同一次命中在生命伤害之后结算的失衡伤害；原生同样允许从动作黑板读取。',
+        description: '同一次命中的失衡伤害，支持从动作黑板读取。',
         control: 'levelValues',
       },
       {
@@ -3631,6 +3637,12 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
         path: ['parameters', 'staggerMultiplier'],
         description: 'DefiniteValueCalculation.applyScale 启用时在失衡基础值之后乘用的倍率。',
         control: 'levelValues',
+      },
+      {
+        valueSchema: schema_f3dcc58b8fca,
+        path: ['parameters', 'staggerBeforeDamage'],
+        description: '原生 Poise 单元排在 Hp 之前时先结算失衡。缺省先结算生命伤害。',
+        control: 'boolean',
       },
       {
         valueSchema: schema_f3dcc58b8fca,
@@ -4606,6 +4618,7 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
     fields: [
       schema_087add57f9c6,
       schema_c847cb96d025,
+      schema_927ddc3431ba,
       schema_fefe327f780f,
       {
         valueSchema: schema_d865c3950c88,
@@ -4634,6 +4647,7 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
     fields: [
       schema_087add57f9c6,
       schema_c847cb96d025,
+      schema_927ddc3431ba,
       schema_fefe327f780f,
       {
         valueSchema: schema_e973cdb6b41f,
@@ -6090,16 +6104,17 @@ export const actionNodeSchemas: Readonly<Record<ActionGraphStep['kind'], NodeSch
                   event: schema_fb9acc9d77b1,
                   hitKind: {
                     kind: 'enum',
-                    options: ['collision', 'arrival'],
-                    semantics: schema_a4c41ed6f378,
+                    options: ['collision', 'collisionOrBlock', 'arrival'],
+                    semantics: schema_5bafbc7424f4,
                     optional: true,
-                    description: 'hit 的目标来源：碰撞时选取对象，或使用发射时的到达目标。',
+                    description:
+                      '碰撞时选取目标。collisionOrBlock 仅在未命中时执行后续阻挡回调。到达命中使用发射时的目标。',
                   },
                   triggerFrames: {
                     kind: 'array',
                     element: schema_fc3bc821100a,
                     semantics: { arrayElement: { unionVariants: [{}, schema_1e1a2aaef5c2] } },
-                    description: '严格递增的非负整数；空列表表示此回调在该配置下不触发。',
+                    description: '严格递增的非负整数；空列表表示不独立调度此回调。',
                   },
                 },
               },

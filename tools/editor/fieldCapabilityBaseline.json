@@ -18,6 +18,7 @@
         "definition/buff/<1>/lifecycleSequences/afterEnhance/[]",
         "definition/buff/<1>/lifecycleSequences/beforeEnhance/[]",
         "definition/buff/<1>/lifecycleSequences/disable/[]",
+        "definition/buff/<1>/lifecycleSequences/duringEnable/[]",
         "definition/buff/<1>/lifecycleSequences/enable/[]",
         "definition/buff/<1>/lifecycleSequences/enhanceChanged/[]",
         "definition/buff/<1>/lifecycleSequences/finish/[]",

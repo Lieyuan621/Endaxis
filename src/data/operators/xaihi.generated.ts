@@ -2640,7 +2640,7 @@ const xaihiBuff7: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { atk_up: 0, buff_duration: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: xaihiBuff7ActionGraph,
 };
 

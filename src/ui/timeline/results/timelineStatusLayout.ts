@@ -14,8 +14,8 @@ import {
   type PositionedOperatorPassiveUiTimelineSegment,
 } from '../../../core/projection/operatorPassiveUiTimelineViz';
 import { layoutEnemyDamageHits, layoutEnemyEffects } from './enemyDamageHitLayout';
-import { isEnemyTimelineBuffVisible, layoutEnemyOverviewStatuses } from './enemyStatusRows';
-import { isPhysicalStatusRowBuff } from './physicalStatusDisplay';
+import { layoutEnemyOverviewStatuses } from './enemyStatusRows';
+import { isRegularEnemyTimelineBuff } from '../../../core/projection/enemyStatusVisibility';
 
 export function laneCount(segments: readonly { readonly lane: number }[]): number {
   return segments.reduce((count, segment) => Math.max(count, segment.lane + 1), 0);
@@ -35,11 +35,7 @@ export function layoutTimelineStatuses(
 ) {
   const byTarget = new Map<string, BuffTimelineSegment[]>();
   for (const segment of buffs) {
-    if (
-      isEnemyInstanceId(segment.targetId) &&
-      (isPhysicalStatusRowBuff(segment) || !isEnemyTimelineBuffVisible(segment))
-    )
-      continue;
+    if (isEnemyInstanceId(segment.targetId) && !isRegularEnemyTimelineBuff(segment)) continue;
     append(byTarget, segment.targetId, segment);
   }
   const enemies = new Map<string, DisplayBuffTimelineSegment[]>();

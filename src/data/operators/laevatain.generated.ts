@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const laevatainChr_0016_laevat_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -4709,7 +4711,7 @@ const laevatainBuff10: SkillBuffDefinition = {
       ],
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: null }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: null }] },
   actionGraph: laevatainBuff10ActionGraph,
 };
 
@@ -4764,7 +4766,7 @@ const laevatainBuff11: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { ignore_fire_resist: 0, ignore_fire_resist_duration: 0, max_stack: 4 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }, { $sequence: 'aura_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }, { $sequence: 'aura_2' }] },
   actionGraph: laevatainBuff11ActionGraph,
 };
 
@@ -5634,7 +5636,7 @@ const laevatainBuff17: SkillBuffDefinition = {
   blackboard: {},
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'changePlayerActionMode_1' }],
+    duringEnable: [{ $sequence: 'changePlayerActionMode_1' }],
     finish: [{ $sequence: 'finishBuffsById_2' }],
   },
   actionGraph: laevatainBuff17ActionGraph,
@@ -5746,7 +5748,7 @@ const laevatainBuff18: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'applyBuff_3' }],
-    enable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }],
+    duringEnable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }],
     finish: [{ $sequence: 'adjustSkillCooldown_2' }],
   },
   abilityEventResponses: [
@@ -5909,7 +5911,7 @@ const laevatainBuff20: SkillBuffDefinition = {
   blackboard: { duration: 0, heal_max_hp: 0, shelter: 0 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'applyBuff_2' }],
+    duringEnable: [{ $sequence: 'applyBuff_2' }],
     trigger: [{ $sequence: 'heal_1' }],
   },
   actionGraph: laevatainBuff20ActionGraph,

@@ -5,8 +5,8 @@ import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineV
 import type { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import type { HitDamageReceipt } from '../../../core/projection/hitEffectProjection';
 import type { TimelineHitOccurrence } from '../results/timelineHitEffects';
-import { isEnemyTimelineBuffVisible, layoutEnemyStatusRows } from '../results/enemyStatusRows';
-import { isPhysicalStatusRowBuff } from '../results/physicalStatusDisplay';
+import { layoutEnemyStatusRows } from '../results/enemyStatusRows';
+import { isRegularEnemyTimelineBuff } from '../../../core/projection/enemyStatusVisibility';
 
 export const PX_PER_SECOND = 50;
 export const PX_PER_FRAME = PX_PER_SECOND / PROJECT_FPS;
@@ -125,8 +125,7 @@ export function groupMobileStatuses(input: {
   for (const buff of buffs) {
     if (
       buff.targetId === enemyId &&
-      !isPhysicalStatusRowBuff(buff) &&
-      isEnemyTimelineBuffVisible(buff) &&
+      isRegularEnemyTimelineBuff(buff) &&
       (attachments.has(buff.buffId) || buff.iconStyleInSquad === 'SpellAbnormal')
     )
       collect(buff);

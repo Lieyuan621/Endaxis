@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const aleshChr_0024_deepfin_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -3165,7 +3167,7 @@ const aleshBuff4: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { CD: 3, count: 0, usp: 10, usp_final: 0, usp_self: 12 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   abilityEventResponses: [
     { event: 'outputBuff', priority: 0, sequence: { $sequence: 'checkCondition_6' } },
   ],

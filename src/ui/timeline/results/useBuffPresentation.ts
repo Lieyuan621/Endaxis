@@ -11,7 +11,7 @@ import {
   resolveBuffDisplayName,
   resolveBuffEffectSummary,
 } from './buffDisplayName';
-import { isPhysicalStatusRowBuff } from './physicalStatusDisplay';
+import { isPhysicalStatusRowBuff } from '../../../core/projection/enemyStatusVisibility';
 
 type BuffLabel = (segment: BuffTimelineSegment) => string | undefined;
 

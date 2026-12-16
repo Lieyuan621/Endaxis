@@ -175,11 +175,37 @@ export function resolveKeywordChildCandidates(
   const incoming = [...references.values()]
     .flat()
     .filter(item => item.id === id && ['apply', 'aura', 'keywordCarrier'].includes(item.usage));
-  if (
-    !provenDefaultKeywordCarrierRootIds.has(id) &&
-    (!incoming.length || incoming.some(item => item.usage !== 'keywordCarrier'))
-  )
-    return fail();
+  // 普通 CreateBuff 也能创建关键词载体。仅在内部调用点都可见、没有共享黑板，
+  // 且每一条创建路径都没有覆盖 child_buff_id 时，才可沿用该载体声明的子 Buff。
+  if (incoming.some(item => item.usage === 'apply')) {
+    const usesDefault = new Set<string>();
+    for (const parent of sources.values()) {
+      for (const node of nodes(parent)) {
+        if (
+          !node.metadata.enabled ||
+          node.body.kind !== 'leaf' ||
+          node.body.value.family !== 'buffApplication'
+        )
+          continue;
+        const action = node.body.value.action;
+        if (action.delayedTriggerInputKey !== undefined || action.inheritSkillIds.length > 0)
+          continue;
+        for (const [index, entry] of action.buffs.entries()) {
+          if (
+            entry.readIdFromBlackboard ||
+            entry.buffId !== id ||
+            entry.assignments.some(item => item.targetKey === ref.blackboardKey)
+          )
+            continue;
+          usesDefault.add(`${node.sourcePath}.buffs[${index}]`);
+        }
+      }
+    }
+    if (incoming.some(item => item.usage === 'apply' && !usesDefault.has(item.sourcePath)))
+      return fail();
+    candidates.add(declared.value);
+  }
+  if (incoming.some(item => item.usage === 'aura')) return fail();
   const creators = [...sources.values()]
     .flatMap(nodes)
     .filter(

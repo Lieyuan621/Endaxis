@@ -130,7 +130,7 @@ const definition = {
       attributeModifiers: [],
       lifecycleSequences: {
         start: [{ $sequence: 'mergeContextTargets_1' }],
-        enable: [{ $sequence: 'skillAffix_2' }],
+        duringEnable: [{ $sequence: 'skillAffix_2' }],
       },
       abilityEventResponses: [
         {

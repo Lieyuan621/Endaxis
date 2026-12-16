@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const arcaneChr_0032_lizhiyan_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -4581,7 +4581,7 @@ const arcaneBuff2: SkillBuffDefinition = {
   blackboard: { duration: 5, has_finished: 0, rate_pre: 0.1, trigger_time: 0 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'ifElse_3' }, { $sequence: 'forEachContextTarget_4' }],
+    duringEnable: [{ $sequence: 'ifElse_3' }, { $sequence: 'forEachContextTarget_4' }],
     trigger: [{ $sequence: 'checkCondition_9' }],
   },
   abilityEventResponses: [
@@ -6135,7 +6135,7 @@ const arcaneBuff13: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_vul: 6, rate: 0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: arcaneBuff13ActionGraph,
 };
 
@@ -6212,7 +6212,7 @@ const arcaneBuff14: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration_vul: 6, rate: 0.2 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: arcaneBuff14ActionGraph,
 };
 
@@ -6398,7 +6398,7 @@ const arcaneBuff17: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'ifElse_4' }],
-    enable: [{ $sequence: 'listenForTagQuery_8' }],
+    duringEnable: [{ $sequence: 'listenForTagQuery_8' }],
   },
   actionGraph: arcaneBuff17ActionGraph,
 };
@@ -6543,7 +6543,7 @@ const arcaneBuff20: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0, rate: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: arcaneBuff20ActionGraph,
 };
 
@@ -6773,7 +6773,7 @@ const arcaneBuff23ActionGraph = {
         },
         next: 'checkCondition_6',
       },
-      changeResource_18: {
+      changeResource_9: {
         action: {
           kind: 'changeResource',
           parameters: {
@@ -6788,7 +6788,7 @@ const arcaneBuff23ActionGraph = {
         },
         next: null,
       },
-      applyBuff_19: {
+      applyBuff_10: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6803,9 +6803,9 @@ const arcaneBuff23ActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'changeResource_18',
+        next: 'changeResource_9',
       },
-      spawnAbilityEntity_20: {
+      spawnAbilityEntity_11: {
         action: {
           kind: 'spawnAbilityEntity',
           parameters: {
@@ -6817,19 +6817,19 @@ const arcaneBuff23ActionGraph = {
             saveToContextKey: 'laser_target2',
           },
         },
-        next: 'applyBuff_19',
+        next: 'applyBuff_10',
       },
-      ifElse_25: {
+      ifElse_16: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_5' },
-          whenTrue: { $sequence: 'spawnAbilityEntity_20' },
+          whenTrue: { $sequence: 'spawnAbilityEntity_11' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      applyBuff_23: {
+      applyBuff_14: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6844,9 +6844,9 @@ const arcaneBuff23ActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'changeResource_18',
+        next: 'changeResource_9',
       },
-      spawnAbilityEntity_24: {
+      spawnAbilityEntity_15: {
         action: {
           kind: 'spawnAbilityEntity',
           parameters: {
@@ -6858,9 +6858,9 @@ const arcaneBuff23ActionGraph = {
             saveToContextKey: 'laser_target1',
           },
         },
-        next: 'applyBuff_23',
+        next: 'applyBuff_14',
       },
-      applyBuff_26: {
+      applyBuff_17: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -6872,17 +6872,17 @@ const arcaneBuff23ActionGraph = {
         },
         next: null,
       },
-      ifElse_27: {
+      ifElse_18: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_6' },
-          whenTrue: { $sequence: 'spawnAbilityEntity_24' },
-          whenFalse: { $sequence: 'ifElse_25' },
+          whenTrue: { $sequence: 'spawnAbilityEntity_15' },
+          whenFalse: { $sequence: 'ifElse_16' },
         },
-        next: 'applyBuff_26',
+        next: 'applyBuff_17',
       },
-      findOwnerSpawnedAbilityEntities_28: {
+      findOwnerSpawnedAbilityEntities_19: {
         action: {
           kind: 'findOwnerSpawnedAbilityEntities',
           parameters: {
@@ -6893,9 +6893,9 @@ const arcaneBuff23ActionGraph = {
             owner: { kind: 'source' },
           },
         },
-        next: 'ifElse_27',
+        next: 'ifElse_18',
       },
-      modifyActionValue_29: {
+      modifyActionValue_20: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -6904,9 +6904,9 @@ const arcaneBuff23ActionGraph = {
             value: { kind: 'constant', value: 1 },
           },
         },
-        next: 'findOwnerSpawnedAbilityEntities_28',
+        next: 'findOwnerSpawnedAbilityEntities_19',
       },
-      createTimedMarker_30: {
+      createTimedMarker_21: {
         action: {
           kind: 'createTimedMarker',
           parameters: {
@@ -6917,44 +6917,44 @@ const arcaneBuff23ActionGraph = {
             timeDomain: 'globalScaled',
           },
         },
-        next: 'modifyActionValue_29',
+        next: 'modifyActionValue_20',
       },
-      checkCondition_31: {
+      checkCondition_22: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_7' } },
         },
-        next: 'createTimedMarker_30',
+        next: 'createTimedMarker_21',
       },
-      checkCondition_32: {
+      checkCondition_23: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_9' } },
         },
-        next: 'checkCondition_31',
+        next: 'checkCondition_22',
       },
-      checkCondition_33: {
+      checkCondition_24: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_10' } },
         },
-        next: 'checkCondition_32',
+        next: 'checkCondition_23',
       },
-      checkCondition_34: {
+      checkCondition_25: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_11' } },
         },
-        next: 'checkCondition_33',
+        next: 'checkCondition_24',
       },
-      checkCondition_35: {
+      checkCondition_26: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_12' } },
         },
-        next: 'checkCondition_34',
+        next: 'checkCondition_25',
       },
-      modifyActionValue_36: {
+      modifyActionValue_27: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -7100,8 +7100,8 @@ const arcaneBuff23: SkillBuffDefinition = {
   lifecycleSequences: { start: [{ $sequence: 'storeSourceAttributeValue_2' }] },
   abilityEventResponses: [
     { event: 'beforeTakeDamage', priority: 0, sequence: { $sequence: 'checkCondition_7' } },
-    { event: 'beforeTakeDamage', priority: 0, sequence: { $sequence: 'checkCondition_35' } },
-    { event: 'poiseZero', priority: 0, sequence: { $sequence: 'modifyActionValue_36' } },
+    { event: 'beforeTakeDamage', priority: 0, sequence: { $sequence: 'checkCondition_26' } },
+    { event: 'poiseZero', priority: 0, sequence: { $sequence: 'modifyActionValue_27' } },
   ],
   actionGraph: arcaneBuff23ActionGraph,
 };
@@ -7745,7 +7745,7 @@ const arcaneBuff27: SkillBuffDefinition = {
       { $sequence: 'checkCondition_11' },
       { $sequence: 'setCharacterPassiveUiValue_12' },
     ],
-    enable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }],
+    duringEnable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }],
     finish: [{ $sequence: 'setCharacterPassiveUiValue_4' }],
   },
   actionGraph: arcaneBuff27ActionGraph,
@@ -8040,7 +8040,7 @@ const arcaneBuff29: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'setCharacterPassiveUiValue_1' }, { $sequence: 'checkCondition_6' }],
-    enable: [{ $sequence: 'restrictUltimateEnergyRecovery_7' }],
+    duringEnable: [{ $sequence: 'restrictUltimateEnergyRecovery_7' }],
     finish: [{ $sequence: 'ifElse_13' }],
   },
   abilityEventResponses: [
@@ -8060,7 +8060,7 @@ const arcaneBuff29: SkillBuffDefinition = {
 const arcaneBuff30ActionGraph = {
   main: {
     nodes: {
-      changeResource_11: {
+      changeResource_2: {
         action: {
           kind: 'changeResource',
           parameters: {
@@ -8075,7 +8075,7 @@ const arcaneBuff30ActionGraph = {
         },
         next: null,
       },
-      applyBuff_12: {
+      applyBuff_3: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -8090,9 +8090,9 @@ const arcaneBuff30ActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'changeResource_11',
+        next: 'changeResource_2',
       },
-      spawnAbilityEntity_13: {
+      spawnAbilityEntity_4: {
         action: {
           kind: 'spawnAbilityEntity',
           parameters: {
@@ -8104,19 +8104,19 @@ const arcaneBuff30ActionGraph = {
             saveToContextKey: 'laser_target2',
           },
         },
-        next: 'applyBuff_12',
+        next: 'applyBuff_3',
       },
-      ifElse_18: {
+      ifElse_9: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_2' },
-          whenTrue: { $sequence: 'spawnAbilityEntity_13' },
+          whenTrue: { $sequence: 'spawnAbilityEntity_4' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      applyBuff_16: {
+      applyBuff_7: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -8131,9 +8131,9 @@ const arcaneBuff30ActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'changeResource_11',
+        next: 'changeResource_2',
       },
-      spawnAbilityEntity_17: {
+      spawnAbilityEntity_8: {
         action: {
           kind: 'spawnAbilityEntity',
           parameters: {
@@ -8145,9 +8145,9 @@ const arcaneBuff30ActionGraph = {
             saveToContextKey: 'laser_target1',
           },
         },
-        next: 'applyBuff_16',
+        next: 'applyBuff_7',
       },
-      applyBuff_19: {
+      applyBuff_10: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -8159,17 +8159,17 @@ const arcaneBuff30ActionGraph = {
         },
         next: null,
       },
-      ifElse_20: {
+      ifElse_11: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_3' },
-          whenTrue: { $sequence: 'spawnAbilityEntity_17' },
-          whenFalse: { $sequence: 'ifElse_18' },
+          whenTrue: { $sequence: 'spawnAbilityEntity_8' },
+          whenFalse: { $sequence: 'ifElse_9' },
         },
-        next: 'applyBuff_19',
+        next: 'applyBuff_10',
       },
-      findOwnerSpawnedAbilityEntities_21: {
+      findOwnerSpawnedAbilityEntities_12: {
         action: {
           kind: 'findOwnerSpawnedAbilityEntities',
           parameters: {
@@ -8180,9 +8180,9 @@ const arcaneBuff30ActionGraph = {
             owner: { kind: 'source' },
           },
         },
-        next: 'ifElse_20',
+        next: 'ifElse_11',
       },
-      createTimedMarker_22: {
+      createTimedMarker_13: {
         action: {
           kind: 'createTimedMarker',
           parameters: {
@@ -8193,21 +8193,21 @@ const arcaneBuff30ActionGraph = {
             timeDomain: 'globalScaled',
           },
         },
-        next: 'findOwnerSpawnedAbilityEntities_21',
+        next: 'findOwnerSpawnedAbilityEntities_12',
       },
-      checkCondition_23: {
+      checkCondition_14: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_4' } },
         },
-        next: 'createTimedMarker_22',
+        next: 'createTimedMarker_13',
       },
-      checkCondition_24: {
+      checkCondition_15: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_5' } },
         },
-        next: 'checkCondition_23',
+        next: 'checkCondition_14',
       },
     },
     dataNodes: {
@@ -8271,7 +8271,7 @@ const arcaneBuff30: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { atk_scale_laser: 0, usp_step: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { trigger: [{ $sequence: 'checkCondition_24' }] },
+  lifecycleSequences: { trigger: [{ $sequence: 'checkCondition_15' }] },
   actionGraph: arcaneBuff30ActionGraph,
 };
 

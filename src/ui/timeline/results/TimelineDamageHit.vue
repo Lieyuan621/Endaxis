@@ -35,6 +35,8 @@ const emit = defineEmits<{ activate: [] }>();
   pointer-events: auto;
 }
 .enemy-damage-diamond {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 6px;
   height: 6px;
@@ -49,8 +51,10 @@ const emit = defineEmits<{ activate: [] }>();
     box-shadow 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275),
     transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
-.standalone-damage-icon {
+.enemy-damage-hit .standalone-damage-icon {
   position: absolute;
+  z-index: 0;
+  cursor: inherit;
   width: var(--aff-icon-size, 20px);
   height: var(--aff-icon-size, 20px);
   left: 3px;

@@ -67,3 +67,14 @@ export function projectileFrameIssue(
   if (frame <= previous) return 'expected strictly increasing callback frames';
   if (frame > endFrame) return 'callback occurs after projectile end';
 }
+
+/** 碰撞和阻挡互斥时，先判定一次命中，再按较晚的落地时点处理未命中。 */
+export function projectileCollisionOrBlockIssue(
+  hit: readonly unknown[] | undefined,
+  block: readonly unknown[] | undefined,
+): string | undefined {
+  if (hit?.length !== 1 || block?.length !== 1)
+    return 'collisionOrBlock requires one hit frame and one block frame';
+  if (typeof hit[0] === 'number' && typeof block[0] === 'number' && hit[0] >= block[0])
+    return 'collisionOrBlock requires block after hit';
+}

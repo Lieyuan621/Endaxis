@@ -22,7 +22,10 @@ import {
   isDynamicSingleEnemyTagTargetGroup,
   projectGameplayTags,
 } from '../combatProjectionCommon.ts';
-import type { CombatStepParameters } from '../intermediateDefinitions.ts';
+import type {
+  CombatStepParameters,
+  ActionTargetQuery as IntermediateTargetQuery,
+} from '../intermediateDefinitions.ts';
 
 /** 目标组的输出类型供后续动作使用。多个分支可共享输入，写入时才复制。 */
 interface TargetGroupProjection {
@@ -106,6 +109,22 @@ function projectSingleQuery(
     });
   }
 
+  function distanceFilter(targets: ActionTargetQuery): IntermediateTargetQuery {
+    const distance = write.distanceValidators[0]!;
+    const operator = COMPARISON_OPERATORS[distance.compareType];
+    if (!operator) throw new Error(`${sourcePath}: unsupported distance comparison`);
+    return {
+      kind: 'distanceFilter',
+      targets,
+      center: projectSelectorOwner(
+        { selectorOwner: write.center, selectorOwnerContextKey: write.centerContextKey },
+        sourcePath,
+      ),
+      operator,
+      threshold: actionValueOperand(distance.threshold),
+      clampToXZ: distance.clampToXZ,
+    };
+  }
   // 逻辑点仅保留数量与来源。无人读取坐标时仍需记下该组的类型。
   function spatialPoints(
     count: CombatStepParameters['createSpatialPointTargets']['count'] = {
@@ -175,7 +194,15 @@ function projectSingleQuery(
   if (
     write.producerType === 'FindTargetAction' &&
     (write.finderType === 'MainTargetFinder' || write.finderType === 'GodEntityFinder') &&
-    isUnfilteredTargetGroup(write) &&
+    (isUnfilteredTargetGroup(write) ||
+      (write.finderType === 'MainTargetFinder' &&
+        write.validatorTypes.length === 1 &&
+        write.validatorTypes[0] === 'DistanceValidator' &&
+        write.distanceValidators.length === 1 &&
+        write.postProcessorTypes.length === 0 &&
+        write.priorityFilters.length === 0 &&
+        write.shuffleTargets.length === 0 &&
+        !write.excludesOwner)) &&
     (write.selectorOwner === 'ActionOwner' || write.selectorOwner === 'ActionSource')
   ) {
     const owner = { kind: write.selectorOwner === 'ActionOwner' ? 'owner' : 'source' } as const;
@@ -184,9 +211,12 @@ function projectSingleQuery(
         ? context.actionOwnerTarget === 'caster'
         : context.actionSourceTarget === 'caster';
     const isGodEntity = write.finderType === 'GodEntityFinder';
+    const query: ActionTargetQuery = isGodEntity
+      ? { kind: 'godEntity' }
+      : { kind: 'mainTarget', owner };
     return findTargets(isGodEntity ? 'godEntity' : knownCaster ? 'enemy' : 'dynamicEnemy', {
       owner,
-      query: isGodEntity ? { kind: 'godEntity' } : { kind: 'mainTarget', owner },
+      query: write.distanceValidators.length ? distanceFilter(query) : query,
     });
   }
   if (
@@ -430,22 +460,33 @@ function projectSingleQuery(
   if (
     write.producerType === 'FindTargetAction' &&
     write.finderType === 'AllEnemyFinder' &&
-    write.validatorTypes.every(type => type === 'BuffValidator') &&
-    (write.buffValidators?.length ?? 0) === write.validatorTypes.length &&
+    write.validatorTypes.every(type => type === 'BuffValidator' || type === 'DistanceValidator') &&
+    (write.buffValidators?.length ?? 0) ===
+      write.validatorTypes.filter(type => type === 'BuffValidator').length &&
+    write.distanceValidators.length ===
+      write.validatorTypes.filter(type => type === 'DistanceValidator').length &&
+    write.distanceValidators.length <= 1 &&
+    !write.excludesOwner &&
     write.postProcessorTypes.length === 0 &&
     write.priorityFilters.length === 0 &&
-    write.shuffleTargets.length === 0 &&
-    write.distanceValidators.length === 0
+    write.shuffleTargets.length === 0
   ) {
+    const enemies: ActionTargetQuery = {
+      kind: 'enemyByTags',
+      scope: 'global',
+      reverse: true,
+      tagQueryType: 'hasAll',
+      tags: [],
+    };
     const query = projectSelectorBuffValidators(
-      { kind: 'enemyByTags', scope: 'global', reverse: true, tagQueryType: 'hasAll', tags: [] },
+      enemies,
       write.buffValidators ?? [],
       context,
       sourcePath,
     );
     return findTargets('dynamicEnemy', {
       owner: projectSelectorOwner(write, sourcePath),
-      query,
+      query: write.distanceValidators.length ? distanceFilter(query) : query,
     });
   }
   if (
@@ -893,19 +934,9 @@ function projectSingleQuery(
     write.selectorOwner === 'ActionOwner' &&
     write.selectorOwnerContextKey === ''
   ) {
-    const distance = write.distanceValidators[0]!;
-    const operator = COMPARISON_OPERATORS[distance.compareType];
-    if (!operator) throw new Error(`${sourcePath}: unsupported distance comparison`);
     return findTargets('runtimeTargets', {
       owner: { kind: 'owner' },
-      query: {
-        kind: 'distanceFilter',
-        targets: { kind: 'mainCharacter' },
-        center: { kind: 'owner' },
-        operator,
-        threshold: actionValueOperand(distance.threshold),
-        clampToXZ: distance.clampToXZ,
-      },
+      query: distanceFilter({ kind: 'mainCharacter' }),
     });
   }
   const characterTeamQuery = projectCharacterTeamQuery(write, context);

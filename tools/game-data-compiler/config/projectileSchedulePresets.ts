@@ -647,6 +647,39 @@ export const projectileSchedulePresets: Readonly<Record<string, ProjectileSchedu
       endFrame: 43,
       callbacks: { hit: [2], block: [] },
     },
+
+    // 米米诺｜「近身距离战术」前四段均为直射，按 3 米有效路程、30 帧/秒向上取整。
+    // A1 为 150 米/秒，A2 两发分别为 150、1500 米/秒，A3 为 200 米/秒。
+    projectile_chr_0039_mimino_attack1: triggerAtEnd('hit', 1),
+    projectile_chr_0039_mimino_attack2_1: triggerAtEnd('hit', 1),
+    projectile_chr_0039_mimino_attack2_2: triggerAtEnd('hit', 1),
+    projectile_chr_0039_mimino_attack3: triggerAtEnd('hit', 1),
+    // A4 三发均为 1500 米/秒。命中和阻挡调用同一子技能，无遮挡时只执行命中。
+    projectile_chr_0039_mimino_attack4_1: { endFrame: 1, callbacks: { hit: [1], block: [] } },
+    projectile_chr_0039_mimino_attack4_2: { endFrame: 1, callbacks: { hit: [1], block: [] } },
+    projectile_chr_0039_mimino_attack4_3: { endFrame: 1, callbacks: { hit: [1], block: [] } },
+    // 重击直射速度 70 米/秒，3 米用时 0.04286 秒。
+    projectile_chr_0039_mimino_attack5: triggerAtEnd('hit', 2),
+
+    // 米米诺｜战技「区域标记」投出的便携式守备单元。有目标时 tarPos 取敌人位置，
+    // 加上 1.5 米高度，发射挂点近似等高。
+    // 以 u 表示归一化飞行进度，水平距离为 3u，顶点高 0.5 米，竖直位移为 2u(1−u)。
+    // 半径 0.2 米的命中球在 u=0.94357 时覆盖目标，0.8 × u / 3.125 = 0.24155 秒。
+    // 空放瞄准前方 5 米，距离倍率为 2.5。越过端点后继续飞行，按平地、起终点等高估算，
+    // 球心 1.5 + 2u(1−u) = 0.2 时触地，0.8 × 1.44868 / 2.5 ≈ 0.464 秒，取第 14 帧。
+    projectile_chr_0039_mimino_normal_skill: {
+      endFrame: 14,
+      hitKind: 'collisionOrBlock',
+      callbacks: { hit: [8], block: [14] },
+    },
+
+    // 米米诺｜连携技「逐次集中射击」的三种弹体均直射 smart_target，速度 1000 米/秒，3 米用时 0.003 秒。
+    projectile_chr_0039_mimino_combo_02: triggerAtEnd('hit', 1),
+    projectile_chr_0039_mimino_combo_01: triggerAtEnd('hit', 1),
+    projectile_chr_0039_mimino_combo: triggerAtEnd('hit', 1),
+    // 米米诺｜终结技「直接瞄准射击」的两处发射均直射 MainTar，速度 500 米/秒，3 米用时 0.006 秒。
+    projectile_chr_0039_mimino_ult: triggerAtEnd('hit', 1),
+
     // 小刻｜普攻第 3 段：向目标抛出长枪，连续造成四次伤害，落地后另外生成枪的拾取范围。
     // 起点高 0.5 米，终点取地面，抛物线时长 0.45 秒，顶点偏移 2.3 米。按站立木桩在枪下方、
     // 敌身于检测开启时已进入半径 2 米的命中球估算。延后 0.3 秒开启检测，同一目标间隔 0.03 秒、

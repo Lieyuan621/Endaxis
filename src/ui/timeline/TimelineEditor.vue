@@ -140,6 +140,7 @@ import {
   skillTypeColor,
   type TimelineBlockDisplay,
 } from './results/timelineBlockDisplay';
+import type { MenuPosition } from './interaction/TimelineContextMenuPortal.vue';
 import TimelineSelectionContextMenu from './interaction/TimelineSelectionContextMenu.vue';
 import TimelinePanelHeader from './components/TimelinePanelHeader.vue';
 import TimelineActionInspector from './interaction/TimelineActionInspector.vue';
@@ -747,12 +748,6 @@ const alignmentGuide = ref<{
   readonly label: string;
   readonly color: string;
 } | null>(null);
-interface TrackContextPoint {
-  x: number;
-  y: number;
-  frame: number;
-  trackIndex: TrackIndex;
-}
 const groupInsertPrompt = ref<{
   x: number;
   y: number;
@@ -760,11 +755,13 @@ const groupInsertPrompt = ref<{
   insertBeforeCastId: string;
 } | null>(null);
 const selectedMarker = computed(() => inspectedMarker(primaryItem.value));
-type TimelineMenu =
-  | ({ kind: 'track' } & TrackContextPoint)
-  | ({ kind: 'skill' } & TrackContextPoint)
-  | { kind: 'marker'; id: string; label: string; x: number; y: number }
-  | { kind: 'connection'; id: string; x: number; y: number };
+type TimelineMenu = MenuPosition &
+  (
+    | { kind: 'track'; frame: number; trackIndex: TrackIndex }
+    | { kind: 'skill' }
+    | { kind: 'marker'; id: string; label: string }
+    | { kind: 'connection'; id: string }
+  );
 const timelineMenu = shallowRef<TimelineMenu | null>(null);
 const selectionMenu = computed(() => {
   const menu = timelineMenu.value;
@@ -2966,6 +2963,31 @@ function damageSourceDescription(entry: CombatReceiptEntry) {
     .join(' · ');
 }
 
+function enemyDamageHitTitle(group: readonly CombatReceiptEntry[], showSource = true) {
+  return group
+    .map(entry => {
+      const target = entry.targetId && publishedEntityDisplayName(entry.targetId);
+      const label = [target, showSource && damageSourceDescription(entry)]
+        .filter(Boolean)
+        .join(' · ');
+      const damage = roundHitDamage(Number(entry.data?.expectedDamage ?? entry.data?.value ?? 0));
+      return label ? `${label}: ${damage}` : String(damage);
+    })
+    .join('\n');
+}
+
+function standaloneDamageIcon(entry: CombatReceiptEntry) {
+  const { sourceId, sequence, data } = entry;
+  const origins = publishedOrigins.value;
+  const icon = publishedObjectIcon.value;
+  if (sourceId && typeof data?.castId === 'string') {
+    const action = origins.get({ kind: 'action', ownerId: sourceId, actionId: data.castId });
+    const source = icon(action, sequence);
+    if (source) return source;
+  }
+  return icon(origins.get({ kind: 'receipt', sequence }), sequence);
+}
+
 function hitWeaknessBreakOptions(targetId: string) {
   const enemy = publishedEnemies.value.get(targetId)?.enemy;
   const definitionId = enemy && getEnemyRuntimeDefinitionId(enemy);
@@ -3739,15 +3761,6 @@ function pointerMarkerFrame(clientX: number, grabOffsetPx = 0, minimumFrame = 0)
   });
 }
 
-function trackContextPoint(event: MouseEvent, trackIndex: TrackIndex): TrackContextPoint {
-  return {
-    x: event.clientX,
-    y: event.clientY,
-    frame: pointerMarkerFrame(event.clientX, 0, -battleSettings.value.prepFrames),
-    trackIndex,
-  };
-}
-
 function openTrackContextMenu(event: MouseEvent, trackIndex: TrackIndex): void {
   if (scenarioReadOnly.value) return;
   if (libraryPlacement.value !== null) {
@@ -3758,7 +3771,13 @@ function openTrackContextMenu(event: MouseEvent, trackIndex: TrackIndex): void {
   }
   if ((event.target as HTMLElement).closest('.timeline-action-block, .timeline-marker')) return;
   event.preventDefault();
-  timelineMenu.value = { kind: 'track', ...trackContextPoint(event, trackIndex) };
+  timelineMenu.value = {
+    kind: 'track',
+    x: event.clientX,
+    y: event.clientY,
+    frame: pointerMarkerFrame(event.clientX, 0, -battleSettings.value.prepFrames),
+    trackIndex,
+  };
 }
 
 function cancelPlacementFromContextMenu(event: MouseEvent): void {
@@ -3831,15 +3850,6 @@ function skillLibraryCardName(entry: TimelineSkillLibraryEntryViewModel): string
   return skillLibraryEntryName(skillLibraryNameEntry(entry, selectedTrackModel.value.skillLibrary));
 }
 
-const trackPlacementTarget = computed(() => {
-  if (scenarioReadOnly.value) return null;
-  const menu = timelineMenu.value;
-  if (menu?.kind === 'track') return menu;
-  if (menu?.kind === 'skill' && !scenario.value.inputRecording && selectedItems.value.length === 1)
-    return menu;
-  return null;
-});
-
 function pickupGroupIcon(slug: string, group: string) {
   return resolveImage(
     editorGameDataRepository.getOperator(slug)?.timelineInteractions?.[group]?.icon,
@@ -3847,7 +3857,7 @@ function pickupGroupIcon(slug: string, group: string) {
 }
 const pickupChoices = computed(() => {
   if (settings.value.automaticPickup) return [];
-  const target = trackPlacementTarget.value;
+  const target = trackMenu.value;
   if (!target || target.frame < 0) return [];
   const operator = trackDocuments.value[target.trackIndex]?.operator;
   if (!operator) return [];
@@ -3866,7 +3876,7 @@ const pickupChoices = computed(() => {
 });
 
 const trackPlacementMenu = computed(() => {
-  const target = trackPlacementTarget.value;
+  const target = trackMenu.value;
   if (!target) return null;
   const { frame, trackIndex } = target;
   const canTargetTrack = !!trackDocuments.value[trackIndex]?.operator;
@@ -4590,9 +4600,9 @@ function restoreEditorHistory(direction: 'undo' | 'redo'): boolean {
   return true;
 }
 
-function openCastContextMenu(event: MouseEvent, trackIndex: TrackIndex, skillCastId: string): void {
+function openCastContextMenu(event: MouseEvent, skillCastId: string): void {
   selectItem('skill', skillCastId, false, true);
-  timelineMenu.value = { kind: 'skill', ...trackContextPoint(event, trackIndex) };
+  timelineMenu.value = { kind: 'skill', x: event.clientX, y: event.clientY };
 }
 
 function offerJoinContinuousGroup(
@@ -5857,20 +5867,7 @@ function setMobileGuideFrame(frame: number | null): void {
                           ? iconSize - 2
                           : statusTop + 2 + hit.row * (iconSize + 4) + iconSize - 3
                       "
-                      :title="
-                        hit.group
-                          .map(
-                            entry =>
-                              publishedEntityDisplayName(entry.targetId!) +
-                              ' · ' +
-                              damageSourceDescription(entry) +
-                              ': ' +
-                              roundHitDamage(
-                                Number(entry.data?.expectedDamage ?? entry.data?.value ?? 0),
-                              ),
-                          )
-                          .join('\n')
-                      "
+                      :title="enemyDamageHitTitle(hit.group)"
                       @activate="hitDetailTarget = hit.group[0]!.sequence"
                     />
                   </template>
@@ -5910,7 +5907,8 @@ function setMobileGuideFrame(frame: number | null): void {
                   :snapshot-frame="monitoredCurves.lastDamageFrame"
                   :health="monitoredCurves.finalHealth"
                   :enemy-name="monitoredEnemyName"
-                  :target-name="publishedEntityDisplayName"
+                  :damage-title="enemyDamageHitTitle"
+                  :damage-icon="standaloneDamageIcon"
                   :enemy-level="monitoredEnemy.source.level"
                   @open-buff-detail="openBuffDetail"
                 />
@@ -6096,12 +6094,7 @@ function setMobileGuideFrame(frame: number | null): void {
     @close="timelineMenu = null"
     @set-dodge-mode="setDodgeMarkerModeFromContext"
     @presentation="setContextCastPresentation"
-  >
-    <TimelineTrackMarkerPlacement
-      v-if="selectionMenu && trackPlacementMenu"
-      v-bind="trackPlacementMenu"
-    />
-  </TimelineSelectionContextMenu>
+  />
   <TimelineTrackContextMenu
     :position="trackMenu"
     :can-paste="editorClipboard?.kind === 'actions'"
@@ -6112,10 +6105,7 @@ function setMobileGuideFrame(frame: number | null): void {
     @paste="editContextSelection('paste')"
     @replay="replayFromContext"
   >
-    <TimelineTrackMarkerPlacement
-      v-if="trackMenu && trackPlacementMenu"
-      v-bind="trackPlacementMenu"
-    />
+    <TimelineTrackMarkerPlacement v-if="trackPlacementMenu" v-bind="trackPlacementMenu" />
   </TimelineTrackContextMenu>
   <ConsumableSelectionDialog
     :visible="consumableDialogTarget !== null"

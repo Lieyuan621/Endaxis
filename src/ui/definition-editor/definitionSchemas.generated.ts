@@ -3233,7 +3233,14 @@ export const definitionSchemas = {
                 element: schema_510f6b76edbb,
                 semantics: schema_4142ab26ddc0,
                 optional: true,
-                description: 'Buff 每次由停用转为启用后执行，晚于修正注册。',
+                description: '每次启用时，在修正注册后立即执行一次。',
+              },
+              duringEnable: {
+                kind: 'array',
+                element: schema_510f6b76edbb,
+                semantics: schema_4142ab26ddc0,
+                optional: true,
+                description: 'enable 执行完毕后启动，启用期间持续推进，停用或结束时撤销。',
               },
               disable: {
                 kind: 'array',

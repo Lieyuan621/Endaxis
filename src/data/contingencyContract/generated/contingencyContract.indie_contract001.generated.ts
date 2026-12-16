@@ -690,7 +690,7 @@ const commonBuff_buff_cc_chr_disable_normal_skill: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'disableNormalSkill_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'disableNormalSkill_1' }] },
   actionGraph: commonBuff_buff_cc_chr_disable_normal_skill$actionGraph,
 };
 
@@ -2783,7 +2783,7 @@ const commonBuff_buff_cc_chr_no_lastcombo_weak_stack: SkillBuffDefinition = {
       value: { blackboardKey: 'weak_rate' },
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'checkCondition_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'checkCondition_2' }] },
   actionGraph: commonBuff_buff_cc_chr_no_lastcombo_weak_stack$actionGraph,
 };
 
@@ -4011,7 +4011,7 @@ const commonBuff_buff_cc_enemy_common_movespeedup_dmg_limit_instance: SkillBuffD
   extendTags: [],
   blackboard: { has_healed: 0, hp_heal_ratio: 0, hp_ratio: 0.25, max_hp: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'setHealthFloor_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'setHealthFloor_1' }] },
   abilityEventResponses: [
     { event: 'receiveHeal', priority: 0, sequence: { $sequence: 'checkCondition_8' } },
   ],
@@ -6429,7 +6429,8 @@ const commonBuff_buff_common_enemy_spell_cryst_triggered_frozen: SkillBuffDefini
   blackboard: { duration: 3.5 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'applyBuff_1' }, { $sequence: 'triggerCharacterInflictionEvent_2' }],
+    enable: [{ $sequence: 'triggerCharacterInflictionEvent_2' }],
+    duringEnable: [{ $sequence: 'applyBuff_1' }],
   },
   actionGraph: commonBuff_buff_common_enemy_spell_cryst_triggered_frozen$actionGraph,
 };
@@ -6498,7 +6499,7 @@ const commonBuff_buff_common_enemy_spell_status_frozen: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 9999 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: commonBuff_buff_common_enemy_spell_status_frozen$actionGraph,
 };
 

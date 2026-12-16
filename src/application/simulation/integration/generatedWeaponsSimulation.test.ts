@@ -23,6 +23,42 @@ const repository = createGameDataRepository({
 });
 
 describe('生成武器的正式模拟门禁', () => {
+  it('明日之星在装备者施加附着时增伤全队，再次触发时刷新且不叠加', async () => {
+    const { receiptEntries } = await simulateWeapon(
+      repository.getWeapon('wpn_pistol_0013')!,
+      repository.getOperator('wulfgard')!,
+      ['battleSkill', 'battleSkill'],
+      undefined,
+      [repository.getOperator('chen-qianyu')!],
+      { ownerStartFrames: [5, 160], teammateStartFrame: 300 },
+    );
+    const triggers = receiptEntries
+      .filter(e => e.event === 'ElementalInflictionApplied')
+      .map(e => e.frame);
+    expect(triggers).toHaveLength(2);
+    const buffId = 'buff_wpn_pistol_0013_up';
+    for (const targetId of ['track:weapon-owner', 'track:teammate:0']) {
+      expect(
+        receiptEntries
+          .filter(
+            e => e.event === 'BuffApplied' && e.targetId === targetId && e.data?.buffId === buffId,
+          )
+          .map(e => e.frame),
+      ).toEqual(triggers);
+    }
+    const hits = receiptEntries.filter(e => e.event === 'DamageApplied');
+    const boosts = (hit: (typeof hits)[number]) =>
+      hit.appliedDamageModifiers?.filter(m => m.buffId === buffId) ?? [];
+    expect(boosts(hits[0]!)).toEqual([]);
+    for (const frame of triggers)
+      expect(boosts(hits.find(e => e.frame === frame)!)).toMatchObject([
+        { attribute: 'heatDamageIncrease', value: 0.182 },
+      ]);
+    expect(boosts(hits.find(e => e.sourceId === 'track:teammate:0')!)).toMatchObject([
+      { attribute: 'physicalDamageIncrease', value: 0.182 },
+    ]);
+  });
+
   it.each([
     { slug: 'wpn_funnel_0016', tier: 4, buffId: 'buff_wpn_funnel_0016_will_atk', bonus: 0.096 },
     { slug: 'wpn_funnel_0016', tier: 9, buffId: 'buff_wpn_funnel_0016_will_atk', bonus: 0.168 },

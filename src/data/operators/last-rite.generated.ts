@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const lastRiteChr_0026_lastrite_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2456,7 +2456,7 @@ const lastRiteBuff1: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'startTimeDilation_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'startTimeDilation_1' }] },
   actionGraph: lastRiteBuff1ActionGraph,
 };
 
@@ -3376,7 +3376,7 @@ const lastRiteBuff9: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'restrictUltimateEnergyRecovery_1' }] },
   actionGraph: lastRiteBuff9ActionGraph,
 };
 
@@ -3520,7 +3520,7 @@ const lastRiteBuff11: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { crystal_vul: 0, duration: 0, real_duration: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
   actionGraph: lastRiteBuff11ActionGraph,
 };
 

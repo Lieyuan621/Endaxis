@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const gilbertaChr_0013_aglina_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2299,7 +2299,7 @@ const gilbertaBuff2: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { add: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: gilbertaBuff2ActionGraph,
 };
 
@@ -2602,7 +2602,7 @@ const gilbertaBuff5: SkillBuffDefinition = {
   },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'modifyActionValue_15' }, { $sequence: 'applyBuff_16' }],
+    duringEnable: [{ $sequence: 'modifyActionValue_15' }, { $sequence: 'applyBuff_16' }],
   },
   actionGraph: gilbertaBuff5ActionGraph,
 };
@@ -2645,7 +2645,7 @@ const gilbertaBuff6: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { rate: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: gilbertaBuff6ActionGraph,
 };
 

@@ -10,6 +10,15 @@ describe('game icon reference closure', () => {
     expect(indexGameImages([original]).get('endaxis:operators/test/battle_2')).toBe(original);
     expect(() => indexGameImages([original, alias])).toThrow('Duplicate image ID');
   });
+  it('distinguishes image references from storage keys with the same prefix', () => {
+    expect(
+      readGameIconReferences(`
+      const recovery = 'endaxis:pending-browser-save';
+      const cache = 'endaxis:cache/index';
+      const icon = 'endaxis:icons/icon_battle_affix_combo';
+    `),
+    ).toEqual(['/icons/icon_battle_affix_combo.webp']);
+  });
   it('includes implicit operator icons and named variants under the asset slug', () => {
     expect(
       readGameIconReferences(`

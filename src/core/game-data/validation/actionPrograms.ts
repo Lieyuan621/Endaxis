@@ -712,6 +712,7 @@ const STEP_PARAMETER_RULES = {
   refreshCurrentBuffAttributeModifiers: {},
   finishBuffsByTag: {
     targets: validateTargetQuery,
+    buffSource: optional(validateTargetQuery),
     finishSource: validateTargetQuery,
     tagQueryType: oneOf(TAG_QUERY_TYPES_SET),
     buffTags: validateGameplayTags,
@@ -720,6 +721,7 @@ const STEP_PARAMETER_RULES = {
   },
   finishBuffsById: {
     targets: validateTargetQuery,
+    buffSource: optional(validateTargetQuery),
     finishSource: validateTargetQuery,
     buffIds: validateNonEmptyStringArray,
     reason: oneOf(FINISH_REASONS),
@@ -980,11 +982,10 @@ function validateCombatStep(
           fields.reject('staggerMultiplier', 'requires stagger');
         }
       }
-      if (
-        parameters.staggerOnlyWhenCasterControlled !== undefined &&
-        typeof parameters.staggerOnlyWhenCasterControlled !== 'boolean'
-      ) {
-        fields.reject('staggerOnlyWhenCasterControlled', 'expected boolean');
+      for (const key of ['staggerBeforeDamage', 'staggerOnlyWhenCasterControlled'] as const) {
+        if (parameters[key] === undefined) continue;
+        if (typeof parameters[key] !== 'boolean') fields.reject(key, 'expected boolean');
+        else if (parameters.stagger === undefined) fields.reject(key, 'requires stagger');
       }
       fields.validate(instantDamageModifiers);
       break;

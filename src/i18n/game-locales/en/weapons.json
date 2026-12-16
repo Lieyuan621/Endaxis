@@ -1623,6 +1623,34 @@
       ]
     }
   },
+  "wpn_pistol_0013": {
+    "name": "Star of Tomorrow",
+    "skill1": {
+      "name": "Strength [M]",
+      "description": "Strength <@ba.vup>+{0}</>",
+      "values": [16, 28, 41, 54, 67, 80, 92, 105, 124]
+    },
+    "skill2": {
+      "name": "ULT Efficiency [M]",
+      "description": "Ultimate Gain Efficiency <@ba.vup>+{0}%</>",
+      "values": [4.8, 8.6, 12.4, 16.2, 20, 23.8, 27.6, 31.4, 37.1]
+    },
+    "skill3": {
+      "name": "Assault: Total Support",
+      "description": "Secondary Attribute <@ba.vup>+{0}%</>.\nWhen the wielder applies <#ba.noguard>Vulnerability</> or <#ba.spellinflict>Arts Infliction</> on the enemy, the entire team gains Physical DMG and Arts DMG Dealt <@ba.vup>+{1}%</> for 20s.\n<@ba.info>This effect cannot stack.</>",
+      "values": [
+        [5, 6.5],
+        [6, 7.8],
+        [7, 9.1],
+        [8, 10.4],
+        [9, 11.7],
+        [10, 13],
+        [11, 14.3],
+        [12, 15.6],
+        [14, 18.2]
+      ]
+    }
+  },
   "wpn_sword_0003": {
     "name": "Tarr 11",
     "skill1": {

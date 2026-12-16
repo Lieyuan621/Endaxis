@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const camilleChr_0033_camille_attack1ActionGraph = {
   main: {
     nodes: {
@@ -4176,7 +4176,7 @@ const camilleBuff2: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'changeNativeSkillType_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'changeNativeSkillType_1' }] },
   actionGraph: camilleBuff2ActionGraph,
 };
 
@@ -4755,7 +4755,7 @@ const camilleBuff9: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 60, vulnerable_scale: 0.1, weak_scale: 0.1 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: camilleBuff9ActionGraph,
 };
 

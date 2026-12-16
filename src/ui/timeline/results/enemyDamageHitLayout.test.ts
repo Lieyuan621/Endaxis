@@ -71,6 +71,14 @@ it('places hidden child damage under its nearest live creation ancestor without 
 
   const nearer = buff(2, 0, 20);
   expect(projectBuffDamageDisplayOwners(entries, [parent, nearer])[10]).toBe(nearer);
+  const hidden = {
+    ...nearer,
+    icon: 'endaxis:icons/internal',
+    showInHeadBarCommon: false,
+    showInHeadBarAttached: false,
+  };
+  expect(projectBuffDamageDisplayOwners(entries, [parent, hidden])[10]).toBe(parent);
+  expect(projectBuffDamageDisplayOwners(entries, [hidden])[10]).toBeUndefined();
   expect(projectBuffDamageDisplayOwners(entries, [buff(1, 0, 9)])[10]).toBeUndefined();
   expect(
     projectBuffDamageDisplayOwners(entries, [{ ...parent, targetId: 'other' }])[10],
@@ -105,6 +113,25 @@ const hit = (sequence: number, instanceId: number): CombatReceiptEntry => ({
   event: 'DamageApplied',
   targetId: 'enemy',
   data: { buffId: 'status', buffOwnerId: 'enemy', buffInstanceId: instanceId, value: sequence },
+});
+
+it('击飞图标晚于碎冰伤害时，按合并进来的破防叠层时间判断归属', () => {
+  const guard = { ...buff(3, 10, 10), startSequence: 5, startReason: 'stackChanged' as const };
+  const airborne = { ...buff(13, 10, 20), buffId: 'buff_physical_airborne', startSequence: 23 };
+  const display = { ...airborne, members: [airborne, guard] };
+  const birth: CombatReceiptEntry = {
+    ...hit(1, 3),
+    event: 'BuffApplied',
+    subject: { kind: 'buff', ownerId: 'enemy', instanceId: 3 },
+    data: { buffId: guard.buffId, instanceId: 3 },
+  };
+  const damage = (sequence: number): CombatReceiptEntry => ({
+    ...hit(sequence, 15),
+    producedBy: { kind: 'buff', ownerId: 'enemy', instanceId: 3 },
+  });
+  const owners = projectBuffDamageDisplayOwners([birth, damage(4), damage(10)], [display]);
+  expect(owners[4]).toBeUndefined();
+  expect(owners[10]).toBe(display);
 });
 
 it('shares an entry at an instance boundary while retaining all receipt identities and order', () => {

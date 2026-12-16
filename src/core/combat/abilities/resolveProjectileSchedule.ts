@@ -1,4 +1,7 @@
-import { projectileFrameIssue } from '../../game-data/definitionGuards';
+import {
+  projectileCollisionOrBlockIssue,
+  projectileFrameIssue,
+} from '../../game-data/definitionGuards';
 import type { ProjectileLaunchSchedule } from '../../../../packages/game-data-contract/src/projectileSchedule';
 
 /** 发射时固定时间表；后续黑板写入和恢复都不重新求值。 */
@@ -19,6 +22,14 @@ export function resolveProjectileSchedule<Input>(
     latest = Math.max(latest, previous);
     return { ...callback, triggerFrames };
   });
+  const collision = callbacks.find(callback => callback.hitKind === 'collisionOrBlock');
+  if (collision) {
+    const issue = projectileCollisionOrBlockIssue(
+      collision.triggerFrames,
+      callbacks.find(callback => callback.event === 'block')?.triggerFrames,
+    );
+    if (issue) throw new Error(issue);
+  }
   // 动态输入按回调声明顺序求值，结束帧最后读取。
   const endFrame = resolve(schedule.endFrame);
   const issue = projectileFrameIssue(endFrame);

@@ -1,6 +1,3 @@
-import { numberData, stringData } from '../../../core/projection/receiptFields';
-import { resolveImage } from '../../imageResources';
-import type { ImageRef } from '../../../../packages/game-data-contract/src/primitives';
 /**
  * 物理异常展示投影。
  *
@@ -9,15 +6,23 @@ import type { ImageRef } from '../../../../packages/game-data-contract/src/primi
  * 击飞、倒地与碎甲另外保留真实持续段，猛击只保留瞬时标记。
  */
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import type { PhysicalInflictionType } from '../../../../packages/game-data-contract/src/primitives';
+import { numberData, stringData } from '../../../core/projection/receiptFields';
+import { resolveImage } from '../../imageResources';
+import type {
+  ImageRef,
+  PhysicalInflictionType,
+} from '../../../../packages/game-data-contract/src/primitives';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import {
   projectBuffIconTimelineMetadata,
   type BuffTimelineSegment,
   type DisplayBuffTimelineSegment,
 } from '../../../core/projection/buffTimelineViz';
-
-const NO_GUARD = 'buff_physical_no_guard';
+import {
+  PHYSICAL_INFLICTION_BUFFS,
+  PHYSICAL_NO_GUARD_BUFF as NO_GUARD,
+} from '../../../core/combat/status/physicalInfliction';
+import { physicalActions } from '../../../core/projection/enemyStatusVisibility';
 
 /** 时间轴和对象来源图的物理异常入口沿用原生 termicon；Buff 自身的原生 presentation 保持原样。 */
 const actionIcons: Readonly<Record<PhysicalInflictionType, ImageRef>> = {
@@ -26,12 +31,6 @@ const actionIcons: Readonly<Record<PhysicalInflictionType, ImageRef>> = {
   crush: 'endaxis:icons/icon_term_ba_crush',
   fracture: 'endaxis:icons/icon_term_ba_fracture',
 };
-const physicalActions = new Map<string, PhysicalInflictionType>([
-  ['buff_physical_airborne', 'airborne'],
-  ['buff_physical_knockdown', 'knockDown'],
-  ['buff_physical_crushed', 'crush'],
-  ['buff_physical_do_fracture', 'fracture'],
-]);
 const consumingActions = new Set<PhysicalInflictionType>(['crush', 'fracture']);
 const controlActions = new Set<PhysicalInflictionType>(['airborne', 'knockDown']);
 const PHYSICAL_CONTROL_SUPER_ARMOR_THRESHOLD = 30;
@@ -44,11 +43,6 @@ interface ConsumedGuard {
 export function physicalStatusIconPath(buffId: string): string | undefined {
   const action = physicalActions.get(buffId);
   return action === undefined ? undefined : resolveImage(actionIcons[action]);
-}
-
-/** 这一行仅包含四种物理异常和破防；不按颜色、图标或头顶栏位置判断。 */
-export function isPhysicalStatusRowBuff(buff: Pick<BuffTimelineSegment, 'buffId'>): boolean {
-  return buff.buffId === NO_GUARD || physicalActions.has(buff.buffId);
 }
 
 function instanceKey(targetId: string, instanceId: number): string {
@@ -100,17 +94,18 @@ export function projectPhysicalStatusDisplay(
   superArmorFor: (targetId: string) => number | undefined,
   origins = new CombatObjectOrigins(entries),
 ): readonly DisplayBuffTimelineSegment[] {
-  // 碎甲的产生者可以是中间 Buff。只需保留碎甲的施加事实来回溯输入类型。
+  // 子动作的回执可能先于物理异常本身。按宿主和实例收集施加记录，再判断破防和碎甲的来源。
   const appliedEntries = new Map<string, CombatReceiptEntry>();
   const damageEntries: CombatReceiptEntry[] = [];
   const physicalEntries: CombatReceiptEntry[] = [];
   for (const entry of entries) {
     const buffId = entry.data?.buffId;
     if (typeof buffId !== 'string') continue;
-    if (buffId === NO_GUARD || physicalActions.has(buffId)) physicalEntries.push(entry);
+    const physical = physicalActions.has(buffId);
+    if (buffId === NO_GUARD || physical) physicalEntries.push(entry);
     else if (buffId === 'buff_physical_do_crushed') damageEntries.push(entry);
-    else if (
-      buffId === 'buff_physical_fracture' &&
+    if (
+      (physical || buffId === PHYSICAL_INFLICTION_BUFFS.fracture) &&
       entry.event === 'BuffApplied' &&
       entry.targetId !== undefined &&
       typeof entry.data?.instanceId === 'number'
@@ -183,6 +178,7 @@ export function projectPhysicalStatusDisplay(
       guardLayersAtFrameEnd.set(frameKey, currentGuardLayers(targetId));
     }
 
+    if (entry.event !== 'BuffApplied') continue;
     let inputEntry = entry;
     if (
       buffId === 'buff_physical_do_fracture' &&
@@ -202,8 +198,16 @@ export function projectPhysicalStatusDisplay(
     }
     const inputType = stringData(inputEntry.data, 'physicalInflictionType') as
       PhysicalInflictionType | undefined;
-    const directGuard = buffId === NO_GUARD && entry.producedBy?.kind === 'action';
-    if (entry.event !== 'BuffApplied' || (inputType === undefined && !directGuard)) continue;
+    if (inputType === undefined) {
+      // 技能、能力实体和其他 Buff 都能直接施加破防。击飞、倒地附带的破防合并到对应异常。
+      const producer = entry.producedBy;
+      if (buffId !== NO_GUARD || !producer) continue;
+      if (
+        producer.kind === 'buff' &&
+        appliedEntries.has(instanceKey(producer.ownerId, producer.instanceId))
+      )
+        continue;
+    }
 
     const primary = segmentsByStartSequence.get(entry.sequence);
     if (primary === undefined) continue;

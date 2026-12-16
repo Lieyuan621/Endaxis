@@ -71,8 +71,14 @@ it('实体伤害按实例归到承载 Buff，结束后的伤害仍归属原段',
   );
   expect(owners[2]).toBe(segment);
   expect(owners[3]).toBeUndefined();
+  const hidden = { ...segment, showInHeadBarCommon: false, showInHeadBarAttached: false };
+  expect(
+    projectBuffDamageDisplayOwners(entries, [hidden], new Map([['entity', 'status']])),
+  ).toEqual({});
   expect(segment.endFrame).toBe(10);
-  expect(groupEnemyBuffDamageHits(entries, [segment], owners)).toEqual([[damage]]);
+  expect(groupEnemyBuffDamageHits({ damageHits: entries, damageDisplayOwners: owners })).toEqual([
+    [damage],
+  ]);
 });
 
 it('groups actual damage without counting audit receipts twice', () => {
@@ -83,8 +89,9 @@ it('groups actual damage without counting audit receipts twice', () => {
     ...hit(4),
     data: { value: 9, castId: 'cast', hitId: 'hit', stepKey: 'step' },
   };
-  expect(projectEnemyEffectViz([applied, a, b, audit, ordinary], 30).damageHits).toEqual([a, b]);
-  expect(groupEnemyBuffDamageHits([a, b, audit, ordinary])).toEqual([[a, b]]);
+  const viz = projectEnemyEffectViz([applied, a, b, audit, ordinary], 30);
+  expect(viz.damageHits).toEqual([a, b]);
+  expect(groupEnemyBuffDamageHits(viz)).toEqual([[a, b]]);
 });
 
 it('leaves ability-entity-owned Buff damage to the source skill timeline', () => {
@@ -99,7 +106,7 @@ it('leaves ability-entity-owned Buff damage to the source skill timeline', () =>
     },
   };
   expect(projectEnemyEffectViz([delegated], 30).damageHits).toBeUndefined();
-  expect(groupEnemyBuffDamageHits([delegated])).toEqual([]);
+  expect(groupEnemyBuffDamageHits({ damageHits: [delegated] })).toEqual([]);
 });
 
 it('returns invisible skill-followup Buff damage to the source skill timeline', () => {
@@ -115,7 +122,20 @@ it('returns invisible skill-followup Buff damage to the source skill timeline', 
     },
   };
   expect(projectEnemyEffectViz([followup], 30).damageHits).toBeUndefined();
-  expect(groupEnemyBuffDamageHits([followup])).toEqual([]);
+  const internal = {
+    ...applied,
+    data: {
+      ...applied.data,
+      icon: 'endaxis:icons/internal',
+      showInHeadBarCommon: false,
+      showInHeadBarAttached: false,
+    },
+  };
+  const viz = projectEnemyEffectViz([internal, followup], 30);
+  expect(viz.damageHits).toBeUndefined();
+  expect(groupEnemyBuffDamageHits(viz)).toEqual([]);
+  const visible = { ...internal, data: { ...internal.data, showInHeadBarCommon: true } };
+  expect(projectEnemyEffectViz([visible, followup], 30).damageHits).toEqual([followup]);
 });
 
 it('keeps hidden airborne damage and its icon without requiring a headbar row', () => {
@@ -160,5 +180,5 @@ it('does not confuse instance, owner, target, frame or hidden helper identities'
     { ...hit(4), targetId: 'other' },
     { ...hit(5), data: { ...hit().data, buffOwnerId: 'operator' } },
   ];
-  expect(groupEnemyBuffDamageHits([hit(), ...others])).toHaveLength(3);
+  expect(groupEnemyBuffDamageHits({ damageHits: [hit(), ...others] })).toHaveLength(3);
 });

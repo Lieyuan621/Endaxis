@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const akekuriChr_0019_karin_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2177,7 +2179,7 @@ const akekuriBuff7: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0, imbue_scale: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'createGlobalBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'createGlobalBuff_1' }] },
   actionGraph: akekuriBuff7ActionGraph,
 };
 

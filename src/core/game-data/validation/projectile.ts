@@ -1,4 +1,4 @@
-import { projectileFrameIssue } from '../definitionGuards';
+import { projectileCollisionOrBlockIssue, projectileFrameIssue } from '../definitionGuards';
 import { COMBAT_FACTIONS } from '../../../../packages/game-data-contract/src/primitives';
 import { PROJECTILE_CALLBACK_EVENTS } from '../../../../packages/game-data-contract/src/projectileSchedule';
 import { validateTargetQuery } from './combatConditions';
@@ -19,7 +19,7 @@ import {
 
 const EVENTS = new Set<string>(PROJECTILE_CALLBACK_EVENTS);
 const HIT_TARGETS = new Set(['controlledOperator', 'allOperators', 'currentTarget']);
-const HIT_KINDS = new Set(['collision', 'arrival']);
+const HIT_KINDS = new Set(['collision', 'collisionOrBlock', 'arrival']);
 const FACTIONS = new Set<string>(COMBAT_FACTIONS);
 
 /** 这里只能比较已知帧。依赖变量的时点在实际发射、操作数求值后统一检查。 */
@@ -67,7 +67,8 @@ function validateSchedule(
   // 运行时按下标绑定回调。相同数量但事件错位也会调错子技能。
   if (schedule.callbacks.length !== events.length)
     push(out, `${path}.callbacks`, 'expected one schedule per projectile callback');
-  schedule.callbacks.forEach((value, index) => {
+  const timings = schedule.callbacks;
+  timings.forEach((value, index) => {
     const entryPath = `${path}.callbacks[${index}]`;
     const timing = asRecord(value, entryPath, out);
     if (!timing) return;
@@ -80,6 +81,13 @@ function validateSchedule(
     if (!Array.isArray(timing.triggerFrames)) {
       push(out, `${entryPath}.triggerFrames`, 'expected an array');
       return;
+    }
+    if (timing.hitKind === 'collisionOrBlock') {
+      const issue = projectileCollisionOrBlockIssue(
+        timing.triggerFrames,
+        timings[events.indexOf('block')]?.triggerFrames,
+      );
+      if (issue) push(out, entryPath, issue);
     }
     let previous = -1;
     timing.triggerFrames.forEach((value, frameIndex) => {

@@ -51,7 +51,7 @@ export function layoutEnemyDamageHits<T extends PositionedBuffTimelineSegment>(
       row: rows.attachmentRow,
       standalone: false,
     })),
-    ...groupEnemyBuffDamageHits(entries, viz.damageBuffs ?? [], displayOwners).map(group => {
+    ...groupEnemyBuffDamageHits(viz).map(group => {
       const entry = group[0]!;
       const owner = displayOwners[entry.sequence];
       // 锚点是展示段的身份，不伪造回执中的 buffId / buffInstanceId 来寻找轨道。

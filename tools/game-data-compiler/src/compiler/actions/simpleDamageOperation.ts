@@ -31,7 +31,7 @@ type DamageProjectionContext = CombatActionProjectionContextSource & {
 };
 
 /**
- * 投影标准攻击倍率伤害（Hp 后接可选的固定 Poise 单元）。
+ * 将一个 Hp 单元与可选的定值 Poise 单元投影到同一命中，保留两者在原数组中的结算顺序。
  * 直接 Target 保留宿主的输入目标绑定，运行时校验敌人或受支持的部位转移路径。
  * simpleCalculation 读取顶层 atkScale；普通 AtkScaleCalculation 读取嵌套倍率。
  * 两者都在执行时读黑板，不能在转换时冻结潜能等动作写入。处决的 BreakingAttackCalculation
@@ -78,15 +78,20 @@ export function compileEventTargetSimpleDamageOperationSource(
       `${sourcePath}: simple event damage requires an Hp unit and optional Poise unit`,
     );
   }
-  const unit = action.units[0]!;
-  const poiseUnit = action.units[1];
+  const staggerBeforeDamage =
+    action.units.length === 2 && action.units[0]!.attributeType === 'Poise';
+  const hpIndex = staggerBeforeDamage ? 1 : 0;
+  const poiseIndex = staggerBeforeDamage ? 0 : 1;
+  const unit = action.units[hpIndex]!;
+  const poiseUnit = action.units[poiseIndex];
+  const hpPath = `${sourcePath}.units[${hpIndex}]`;
   const damageType = lifeDrain
     ? 'lifeDrain'
     : unit.damageType === 'Fixed'
       ? 'fixed'
       : unit.damageType === 'Real'
         ? 'true'
-        : projectNativeDamageElement(unit.damageType, `${sourcePath}.units[0].damageType`);
+        : projectNativeDamageElement(unit.damageType, `${hpPath}.damageType`);
   // 1.4.4 DamageAction._ProcessDamage (RVA 0x03540901..0x035409fb) 只在目标能力系统
   // 等于 BattleManager 当前 Guard 列表成员时乘 reduceDamageForGuardRatio。此入口的目标已由
   // 上方证明为唯一敌方木桩，不可能是玩家 Guard；保留字段校验，但不把玩家受击分支带入模拟。
@@ -162,13 +167,13 @@ export function compileEventTargetSimpleDamageOperationSource(
     throw new Error(`${sourcePath}: unsupported event attack calculation`);
   }
   const instantAttributeModifiers = unit.processors.flatMap((processor, index) => {
-    const processorPath = `${sourcePath}.units[0].processors[${index}]`;
+    const processorPath = `${hpPath}.processors[${index}]`;
     if (processor.kind === 'damageScale') return [];
     if (
       processor.kind !== 'instantAttributeModifier' ||
       processor.modifyAttributeType !== 'Specific'
     ) {
-      throw new Error(`${sourcePath}.units[0].processors[${index}]: unsupported processor`);
+      throw new Error(`${hpPath}.processors[${index}]: unsupported processor`);
     }
     const targetSide =
       processor.targetSide === 'Attacker'
@@ -208,7 +213,7 @@ export function compileEventTargetSimpleDamageOperationSource(
   });
   const instantDamageScaleModifiers = unit.processors.flatMap((processor, index) => {
     if (processor.kind !== 'damageScale') return [];
-    const processorPath = `${sourcePath}.units[0].processors[${index}]`;
+    const processorPath = `${hpPath}.processors[${index}]`;
     const sides: Readonly<Record<string, DamageModifierSide>> = {
       Attacker: 'attacker',
       Defender: 'defender',
@@ -240,7 +245,9 @@ export function compileEventTargetSimpleDamageOperationSource(
   // 用安全整数和减法验剩余位，避免 JS 位运算把高位截断后误当作已覆盖。
   const decoration = projectDamageDecorateMask(unit.damageDecorateMask, sourcePath);
   const staggerCalculation =
-    poiseUnit === undefined ? undefined : compileSimplePoiseOperand(poiseUnit, sourcePath, 1);
+    poiseUnit === undefined
+      ? undefined
+      : compileSimplePoiseOperand(poiseUnit, sourcePath, poiseIndex);
   return {
     kind: 'dealDamage',
     parameters: {
@@ -282,11 +289,7 @@ export function compileEventTargetSimpleDamageOperationSource(
       ...(unit.gameplayTagIds.length === 0
         ? {}
         : {
-            gameplayTags: projectGameplayTags(
-              unit.gameplayTagIds,
-              context,
-              `${sourcePath}.units[0].damageTags`,
-            ),
+            gameplayTags: projectGameplayTags(unit.gameplayTagIds, context, `${hpPath}.damageTags`),
           }),
       ...(instantAttributeModifiers.length === 0 ? {} : { instantAttributeModifiers }),
       ...(instantDamageScaleModifiers.length === 0 ? {} : { instantDamageScaleModifiers }),
@@ -294,6 +297,7 @@ export function compileEventTargetSimpleDamageOperationSource(
       ...(staggerCalculation?.multiplier === undefined
         ? {}
         : { staggerMultiplier: staggerCalculation.multiplier }),
+      ...(staggerBeforeDamage ? { staggerBeforeDamage: true } : {}),
       ...(poiseUnit?.onlyEnableForMainOperator ? { staggerOnlyWhenCasterControlled: true } : {}),
     },
   };

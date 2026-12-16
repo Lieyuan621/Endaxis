@@ -68,11 +68,7 @@ const emit = defineEmits<{
   select: [event: MouseEvent, actionId: string];
   movePointerDown: [event: PointerEvent, actionId: string];
   pointermove: [event: PointerEvent, actionId: string];
-  contextmenu: [
-    event: MouseEvent,
-    trackIndex: TimelineSkillBlockLayout['trackIndex'],
-    actionId: string,
-  ];
+  contextmenu: [event: MouseEvent, actionId: string];
   connectionPointerDown: [event: PointerEvent, actionId: string, port: TimelineConnectionPort];
   hitClick: [actionId: string, hitId: string, executionFrame?: number];
   hoverChange: [actionId: string, hovered: boolean];
@@ -225,7 +221,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
     @pointerdown="beginMove"
     @pointermove="emit('pointermove', $event, actionId)"
     @click.stop="$emit('select', $event, actionId)"
-    @contextmenu.prevent.stop="$emit('contextmenu', $event, trackIndex, actionId)"
+    @contextmenu.prevent.stop="$emit('contextmenu', $event, actionId)"
     @mouseenter="setHovered(true)"
     @mouseleave="setHovered(false)"
     :data-selected="selected"

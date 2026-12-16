@@ -1,6 +1,6 @@
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { projectPhysicalStatusDisplay } from '../../../ui/timeline/results/physicalStatusDisplay';
-import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
+import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
 import { describe, expect, it } from 'vitest';
 
@@ -323,8 +323,11 @@ describe('generated gear production integration', () => {
       () => firstScenarioEnemy(placed).enemy.editable.superArmor,
     );
     expect(physical.some(segment => segment.buffId === 'buff_physical_do_fracture')).toBe(true);
+    const effects = projectTimelineEffects(result.receiptEntries, 260, {
+      physicalStatuses: physical,
+    });
     const physicalHits = layoutEnemyEffects(
-      projectEnemyEffectViz(result.receiptEntries, 260),
+      effects.enemies.get(undefined)!,
       physical,
       new Set(),
     ).damageHits.filter(position =>

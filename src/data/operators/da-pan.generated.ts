@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const daPanChr_0018_dapan_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2095,7 +2097,7 @@ const daPanBuff4: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { cd_reduce: 0.5, duration: 15 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'skillAffix_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'skillAffix_1' }] },
   abilityEventResponses: [
     { event: 'outputDamage', priority: 0, sequence: { $sequence: 'adjustSkillCooldown_4' } },
   ],

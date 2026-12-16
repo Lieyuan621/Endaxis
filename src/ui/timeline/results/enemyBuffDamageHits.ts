@@ -1,39 +1,26 @@
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import {
   findBuffTimelineSegmentForDamage,
-  indexBuffSegments,
-  projectBuffIconTimelineMetadata,
   type BuffTimelineSegment,
 } from '../../../core/projection/buffTimelineViz';
-import {
-  isBuffDamageReceipt,
-  isSkillFollowupBuffDamageReceipt,
-} from '../../../core/projection/enemyEffectViz';
+import { isBuffDamageReceipt, type EnemyEffectViz } from '../../../core/projection/enemyEffectViz';
 
-export function groupEnemyBuffDamageHits(
-  entries: readonly CombatReceiptEntry[],
-  visibleBuffSegments: readonly BuffTimelineSegment[] = projectBuffIconTimelineMetadata(
-    entries,
-    entries.reduce((maximum, entry) => Math.max(maximum, entry.frame), 0),
-  ),
-  displayOwners: Readonly<Record<number, BuffTimelineSegment>> = {},
-) {
+/** 只对已经分给敌人状态栏的伤害分组，图标元数据不参与归属判断。 */
+export function groupEnemyBuffDamageHits({
+  damageHits: entries = [],
+  damageDisplayOwners: displayOwners = {},
+}: Pick<EnemyEffectViz, 'damageHits' | 'damageDisplayOwners'>) {
   const groups = new Map<string, CombatReceiptEntry[]>();
-  const index = indexBuffSegments(visibleBuffSegments);
   for (const entry of entries) {
-    if (
-      ((!isBuffDamageReceipt(entry) || entry.targetId !== entry.data!.buffOwnerId) &&
-        displayOwners[entry.sequence] === undefined) ||
-      isSkillFollowupBuffDamageReceipt(entry, index.forDamage(entry), displayOwners) ||
-      typeof entry.data?.spellBurstType === 'string'
-    )
+    if (typeof entry.data?.spellBurstType === 'string') continue;
+    const owner = displayOwners[entry.sequence];
+    if (!owner && (!isBuffDamageReceipt(entry) || entry.targetId !== entry.data?.buffOwnerId))
       continue;
     const key = JSON.stringify([
       entry.targetId,
       entry.frame,
-      displayOwners[entry.sequence]?.targetId ?? entry.data?.buffOwnerId,
-      displayOwners[entry.sequence]?.buffId ?? entry.data?.buffId,
-      displayOwners[entry.sequence]?.instanceId ?? entry.data?.buffInstanceId,
+      owner?.buffId ?? entry.data?.buffId,
+      owner?.instanceId ?? entry.data?.buffInstanceId,
     ]);
     const group = groups.get(key) ?? [];
     group.push(entry);

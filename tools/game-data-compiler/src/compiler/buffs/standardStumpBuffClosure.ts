@@ -26,6 +26,10 @@ import {
   isUniqueEnemyMainTargetInstantSearch,
   isZeroSpaceSingleEnemySmartTargetGroup,
 } from '../combatProjectionCommon.ts';
+import {
+  resolveCompiledBuffTargets,
+  type CompiledBuffApplicationReference,
+} from '../references/compiledReferences.ts';
 import { inspectExternalBlackboardUsage } from '../references/externalBlackboardUsage.ts';
 import { standardStumpBuffAbilityEventOmissionReason } from '../scenario/standardStumpScenarioPolicy.ts';
 import { createSkillSettingProjectionExtensions } from '../skills/skillSettingProjection.ts';
@@ -43,6 +47,10 @@ import {
 import { collectCombatInvisibleBuffClosureIds } from './combatInvisibleBuffClosure.ts';
 import type { CompiledBuffCapturedTargetGroupsSource } from './compiledBuffMetadata.ts';
 import { createGlobalBuffProjectionExtensions } from './globalBuffProjection.ts';
+
+export interface BuffProjectileApplication extends CompiledBuffApplicationReference {
+  readonly projectileSource: 'actionOwner' | 'actionSource';
+}
 
 export interface StandardStumpBuffClosureDiagnostic {
   readonly status: 'blocked' | 'scenario-omitted';
@@ -86,7 +94,17 @@ export function compileStandardStumpBuffClosure(
   rootBuffBlackboards: ReadonlyMap<string, Readonly<Record<string, number | string>>> = new Map(),
   externalBuffBlackboardReads?: ReadonlySet<string>,
   predefinedTagQueries?: CombatActionProjectionContextSource['predefinedTagQueries'],
+  projectileApplications: ReadonlyMap<string, readonly BuffProjectileApplication[]> = new Map(),
 ): CompiledStandardStumpBuffClosure {
+  // 回调依赖参与定义收集，但不能和独立根一样免于裁剪，回调投影会同步移除创建动作。
+  const lookupBuffIds = [
+    ...new Set([
+      ...rootBuffIds,
+      ...[...projectileApplications.values()].flatMap(entries =>
+        entries.map(entry => entry.buffId),
+      ),
+    ]),
+  ];
   const buffData =
     typeof buffDataValue === 'function'
       ? (buffDataValue as (id: string) => unknown)
@@ -96,7 +114,7 @@ export function compileStandardStumpBuffClosure(
       ? undefined
       : parseGlobalBuffTemplateCatalogSource(globalBuffCatalogValue);
   const sources = collectBuffRuntimeClosure(
-    rootBuffIds,
+    lookupBuffIds,
     buffData,
     globalBuffCatalog,
     provenDefaultKeywordCarrierRootIds,
@@ -112,6 +130,7 @@ export function compileStandardStumpBuffClosure(
     rootBuffSourceTargets,
     globalBuffCatalog,
     rootBuffCapturedTargetGroups,
+    projectileApplications,
   );
   const { omittedBuffIds } = planStandardStumpBuffPruning(
     rootBuffIds,
@@ -133,7 +152,7 @@ export function compileStandardStumpBuffClosure(
       status: 'scenario-omitted',
       sourcePath: `BuffData.${id}`,
       reason:
-        'iconless presentation-only Buff closure has no combat identity consumer in this compiled program',
+        'Buff closure has no simulated effect or combat identity consumer in this compiled program',
     });
   }
   for (const [buffId, source] of sources) {
@@ -177,7 +196,7 @@ export function compileStandardStumpBuffClosure(
   // 场景已排除的事件不能继续保活专属子链；共享子定义或独立根仍由其他来路保留。
   const reachableSources = [...omittedAbilityEvents.values()].some(events => events.size > 0)
     ? collectBuffRuntimeClosure(
-        rootBuffIds,
+        lookupBuffIds,
         buffData,
         globalBuffCatalog,
         provenDefaultKeywordCarrierRootIds,
@@ -233,7 +252,7 @@ export function compileStandardStumpBuffClosure(
           const candidates = resolveProvenStringBlackboardCandidates(
             buffId,
             item.key,
-            rootBuffIds,
+            lookupBuffIds,
             sources,
             rootBuffBlackboards,
           );
@@ -463,6 +482,7 @@ function propagateBuffTargets(
   sourceSeeds: ReadonlyMap<string, 'caster' | 'enemy' | 'currentAbilityEntity'>,
   globalBuffCatalog?: GlobalBuffTemplateCatalogSource,
   capturedTargetGroupSeeds: ReadonlyMap<string, CompiledBuffCapturedTargetGroupsSource> = new Map(),
+  projectileApplications: ReadonlyMap<string, readonly BuffProjectileApplication[]> = new Map(),
 ) {
   type Target = 'caster' | 'enemy' | 'currentAbilityEntity';
   const owners = new Map(ownerSeeds);
@@ -558,6 +578,14 @@ function propagateBuffTargets(
       const owner = owners.get(id);
       const sourceTarget = sourceTargets.get(id);
       if (owner === undefined && sourceTarget === undefined) continue;
+      // 回调中的 Source 取决于发射节点。能力实体身上的 Buff 可以再次向该实体施加 Buff。
+      for (const application of projectileApplications.get(id) ?? []) {
+        const caster = application.projectileSource === 'actionOwner' ? owner : sourceTarget;
+        const child = resolveCompiledBuffTargets(application, caster);
+        changed = register(owners, ownerConflicts, application.buffId, child.target) || changed;
+        changed =
+          register(sourceTargets, sourceConflicts, application.buffId, child.source) || changed;
+      }
       const nodes = buffActionNodes(source);
       const lifecycleNodes = new Set(
         [

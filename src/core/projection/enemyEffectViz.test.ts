@@ -12,6 +12,30 @@ function receipt(
 }
 
 describe('projectEnemyEffectViz', () => {
+  it('构筑初始化动作有完整命中信息但没有技能块时，在目标上保留独立入口', () => {
+    const hit = (sequence: number, castId: string): CombatReceiptEntry => ({
+      ...receipt(sequence, 20, 'DamageApplied', {
+        castId,
+        hitId: 'hit',
+        stepKey: 'damage',
+        buffId: 'effect',
+        buffOwnerId: 'operator',
+        buffInstanceId: 3,
+      }),
+      producedBy: { kind: 'buff', ownerId: 'operator', instanceId: 3 },
+    });
+    const passive = hit(0, 'init');
+    const skill = hit(1, 'cast');
+    const effects = projectTimelineEffects([passive, skill], 30, {
+      hasSkillCast: id => id === 'cast',
+      targetIds: ['enemy', 'other'],
+    });
+    expect(effects.standaloneDamages).toEqual([passive]);
+    expect(effects.skillDamages).toEqual([skill]);
+    expect(effects.enemies.get('enemy')?.damageHits).toEqual([passive]);
+    expect(effects.enemies.get('other')?.damageHits).toBeUndefined();
+  });
+
   it('retains exact burst receipts including zero damage and never guesses by frame', () => {
     const ordinary = receipt(0, 20, 'DamageApplied', {
       value: 123,
@@ -80,11 +104,9 @@ describe('projectEnemyEffectViz', () => {
       },
       receipt(2, 12, 'DamageApplied', { spellBurstType: 'Pulse', value: 0 }),
     ];
-    const shared = projectTimelineEffects(entries, 90, new Map(), [
-      'enemy',
-      'other',
-      'unused',
-    ]).enemies;
+    const shared = projectTimelineEffects(entries, 90, {
+      targetIds: ['enemy', 'other', 'unused'],
+    }).enemies;
     for (const id of ['enemy', 'other', 'unused']) {
       expect(shared.get(id)).toEqual(projectEnemyEffectViz(entries, 90, new Map(), id));
     }

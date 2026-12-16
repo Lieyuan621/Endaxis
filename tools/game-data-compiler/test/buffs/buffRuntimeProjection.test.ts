@@ -440,7 +440,7 @@ describe('公共 Buff 运行时投影', () => {
       undefined,
       { fixedBuffOwnerTarget: 'caster' },
     );
-    expect(lifecycleSteps(definition, 'enable')).toEqual([
+    expect(lifecycleSteps(definition, 'duringEnable')).toEqual([
       {
         kind: 'overrideBasicAttackMapping',
         parameters: {
@@ -1971,18 +1971,8 @@ describe('公共 Buff 运行时投影', () => {
     expect(project().steps[0]).toMatchObject({
       parameters: { buffs: [{ stringBlackboardAssignments: { rate: 'label' } }] },
     });
-    // 只省略纯表现 Buff 条目；光环本身仍保留进入/退出生命周期。
-    const filtered = project(new Set([entry.buffId]));
-    if (family === 'aura') {
-      expect(filtered.steps).toMatchObject([
-        {
-          kind: 'aura',
-          parameters: { buffs: [] },
-          onEnter: { $sequence: null },
-          onExit: { $sequence: null },
-        },
-      ]);
-    } else expect(filtered.steps).toEqual([]);
+    // 无剩余 Buff 且没有进入、退出动作的光环可一并省略。
+    expect(project(new Set([entry.buffId])).steps).toEqual([]);
     assignment.useDirectValue = false;
     expect(project().steps[0]).toMatchObject({
       parameters: {
@@ -2229,7 +2219,7 @@ describe('公共 Buff 运行时投影', () => {
       event === 'OnBuffStart'
         ? 'start'
         : event === 'DuringBuffEnable'
-          ? 'enable'
+          ? 'duringEnable'
           : event === 'OnBuffBeforeTryEnhanced'
             ? 'beforeEnhance'
             : 'afterEnhance';
@@ -2285,7 +2275,7 @@ describe('公共 Buff 运行时投影', () => {
       },
     });
     expect(definition.affixSkillCastIdentity).toBeUndefined();
-    expect(lifecycleSteps(definition, 'enable').map(step => step.kind)).toEqual([
+    expect(lifecycleSteps(definition, 'duringEnable').map(step => step.kind)).toEqual([
       'skillAffix',
       'applyBuff',
     ]);

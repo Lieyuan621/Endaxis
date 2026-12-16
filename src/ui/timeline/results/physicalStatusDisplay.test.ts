@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import { isPhysicalStatusRowBuff, projectPhysicalStatusDisplay } from './physicalStatusDisplay';
+import { isPhysicalStatusRowBuff } from '../../../core/projection/enemyStatusVisibility';
+import { projectPhysicalStatusDisplay } from './physicalStatusDisplay';
 import { layoutEnemyStatusRows } from './enemyStatusRows';
-import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
+import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 import { layoutEnemyEffects } from './enemyDamageHitLayout';
 
 const guardId = 'buff_physical_no_guard';
@@ -217,8 +218,9 @@ it('uses the updated guard count and real control duration for airborne', () => 
       value: 120,
     },
   };
+  const effects = projectTimelineEffects([...entries, hit], 100, { physicalStatuses: [display!] });
   expect(
-    layoutEnemyEffects(projectEnemyEffectViz([hit], hit.frame), [display!], new Set()).damageHits,
+    layoutEnemyEffects(effects.enemies.get(undefined)!, [display!], new Set()).damageHits,
   ).toEqual([{ group: [hit], row: 0, standalone: false }]);
 });
 
@@ -438,8 +440,9 @@ it.each([
     const physical = displays.find(display => display.startFrame === 40)!;
     expect(physical).toBeDefined();
     expect(physical.icon).toBe('endaxis:icons/icon_term_ba_' + type);
+    const effects = projectTimelineEffects(entries, 100, { physicalStatuses: displays });
     const positions = layoutEnemyEffects(
-      projectEnemyEffectViz(entries, 100),
+      effects.enemies.get(undefined)!,
       displays,
       new Set(),
     ).damageHits;
@@ -449,22 +452,36 @@ it.each([
   },
 );
 
-it('shows guard directly reapplied by a skill without a physical infliction type', () => {
+it('物理异常附带的破防先写入回执时仍只显示一次异常', () => {
   const entries = [
-    applied(1, 10, guardId, 37, 3),
     applied(
-      2,
+      1,
       20,
       guardId,
-      37,
-      4,
+      1,
+      2,
       {},
-      {
-        producedBy: { kind: 'action', ownerId: 'operator', actionId: 'cast:enhanced' },
-      },
+      { producedBy: { kind: 'buff', ownerId: 'enemy', instanceId: 2 } },
     ),
+    applied(2, 20, 'buff_physical_airborne', 2, 1, { physicalInflictionType: 'airborne' }),
   ];
-  expect(projectPhysicalStatusDisplay(entries, 100, () => 0)).toEqual([
-    expect.objectContaining({ buffId: guardId, startFrame: 20, durationEndFrame: 20, layers: 4 }),
-  ]);
+  const segments = projectPhysicalStatusDisplay(entries, 100, () => 0);
+  expect(segments).toMatchObject([{ buffId: 'buff_physical_airborne', layers: 2 }]);
 });
+
+it.each([
+  { kind: 'action', ownerId: 'operator', actionId: 'cast:enhanced' },
+  { kind: 'abilityEntity', instanceId: 2 },
+  { kind: 'buff', ownerId: 'enemy', instanceId: 2 },
+] as const)(
+  'shows guard directly reapplied by $kind without a physical infliction type',
+  producer => {
+    const entries = [
+      applied(1, 10, guardId, 37, 3),
+      applied(2, 20, guardId, 37, 4, {}, { producedBy: producer }),
+    ];
+    expect(projectPhysicalStatusDisplay(entries, 100, () => 0)).toEqual([
+      expect.objectContaining({ buffId: guardId, startFrame: 20, durationEndFrame: 20, layers: 4 }),
+    ]);
+  },
+);

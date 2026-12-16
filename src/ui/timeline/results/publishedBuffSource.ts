@@ -156,7 +156,14 @@ export function createCombatSources(
     if (source?.kind === 'gearSet') return gearSetIcons?.get(source.slug);
     return undefined;
   }
-  return { operators, owners, weapons, resolve, buffIcon };
+  return {
+    operators,
+    owners,
+    weapons,
+    resolve,
+    buffIcon,
+    hasSkillCast: (id: string) => casts.has(id),
+  };
 }
 export type CombatSources = ReturnType<typeof createCombatSources>;
 

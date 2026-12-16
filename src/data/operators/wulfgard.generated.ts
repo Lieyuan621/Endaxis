@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const wulfgardChr_0006_wolfgd_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -864,7 +866,7 @@ export const wulfgardChr_0006_wolfgd_attack4: SkillDefinition = {
 export const wulfgardChr_0006_wolfgd_power_attackActionGraph = {
   main: {
     nodes: {
-      gainFinisherSp_4: {
+      gainFinisherSp_2: {
         action: {
           kind: 'gainFinisherSp',
           parameters: {
@@ -875,17 +877,17 @@ export const wulfgardChr_0006_wolfgd_power_attackActionGraph = {
         },
         next: null,
       },
-      ifElse_5: {
+      ifElse_3: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_1' },
-          whenTrue: { $sequence: 'gainFinisherSp_4' },
+          whenTrue: { $sequence: 'gainFinisherSp_2' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      dealDamage_6: {
+      dealDamage_4: {
         action: {
           kind: 'dealDamage',
           parameters: {
@@ -898,9 +900,9 @@ export const wulfgardChr_0006_wolfgd_power_attackActionGraph = {
             tags: ['powerAttack', 'normalAttack'],
           },
         },
-        next: 'ifElse_5',
+        next: 'ifElse_3',
       },
-      startTimeDilation_8: {
+      startTimeDilation_6: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -915,24 +917,24 @@ export const wulfgardChr_0006_wolfgd_power_attackActionGraph = {
         },
         next: null,
       },
-      ifElse_9: {
+      ifElse_7: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_3' },
-          whenTrue: { $sequence: 'startTimeDilation_8' },
+          whenTrue: { $sequence: 'startTimeDilation_6' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      reachSkillOperableBoundary_10: {
+      reachSkillOperableBoundary_8: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: { skillIds: ['chr_0006_wolfgd_normal_skill', 'chr_0006_wolfgd_combo_skill'] },
         },
         next: null,
       },
-      applyBuff_11: {
+      applyBuff_9: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -945,7 +947,7 @@ export const wulfgardChr_0006_wolfgd_power_attackActionGraph = {
         },
         next: null,
       },
-      applyBuff_12: {
+      applyBuff_10: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -986,11 +988,11 @@ export const wulfgardChr_0006_wolfgd_power_attack: SkillDefinition = {
   dontInterruptCombo: true,
   costFrame: 4,
   scheduledSequences: [
-    { startFrame: 34, endFrame: 44, sequence: { $sequence: 'dealDamage_6' } },
-    { startFrame: 34, endFrame: 43, sequence: { $sequence: 'ifElse_9' } },
-    { startFrame: 34, endFrame: 58, sequence: { $sequence: 'reachSkillOperableBoundary_10' } },
-    { startFrame: 0, endFrame: 60, sequence: { $sequence: 'applyBuff_11' } },
-    { startFrame: 0, endFrame: 34, sequence: { $sequence: 'applyBuff_12' } },
+    { startFrame: 34, endFrame: 44, sequence: { $sequence: 'dealDamage_4' } },
+    { startFrame: 34, endFrame: 43, sequence: { $sequence: 'ifElse_7' } },
+    { startFrame: 34, endFrame: 58, sequence: { $sequence: 'reachSkillOperableBoundary_8' } },
+    { startFrame: 0, endFrame: 60, sequence: { $sequence: 'applyBuff_9' } },
+    { startFrame: 0, endFrame: 34, sequence: { $sequence: 'applyBuff_10' } },
   ],
   defaultTarget: 'enemy',
   skillType: 'finisher',
@@ -1139,7 +1141,7 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_8: {
+      launchProjectile_5: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -1224,7 +1226,7 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_7: {
+      launchProjectile_4: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -1294,7 +1296,7 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_9: {
+      applyBuff_6: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -1306,24 +1308,24 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      checkCondition_10: {
+      checkCondition_7: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'constant', value: true } },
         },
-        next: 'applyBuff_9',
+        next: 'applyBuff_6',
       },
-      ifElse_11: {
+      ifElse_8: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_2' },
-          whenTrue: { $sequence: 'launchProjectile_7' },
-          whenFalse: { $sequence: 'launchProjectile_8' },
+          whenTrue: { $sequence: 'launchProjectile_4' },
+          whenFalse: { $sequence: 'launchProjectile_5' },
         },
-        next: 'checkCondition_10',
+        next: 'checkCondition_7',
       },
-      applyBuff_14: {
+      applyBuff_11: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -1340,7 +1342,7 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      modifyActionValue_15: {
+      modifyActionValue_12: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -1349,9 +1351,9 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
             value: { kind: 'valueNode', nodeId: 'data_3' },
           },
         },
-        next: 'applyBuff_14',
+        next: 'applyBuff_11',
       },
-      findTargets_16: {
+      findTargets_13: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -1360,9 +1362,9 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
             saveToContextKey: 'Target',
           },
         },
-        next: 'modifyActionValue_15',
+        next: 'modifyActionValue_12',
       },
-      applyBuff_17: {
+      applyBuff_14: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -1377,9 +1379,9 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
             inheritSourceSkillCastInfo: true,
           },
         },
-        next: 'findTargets_16',
+        next: 'findTargets_13',
       },
-      readBuffBlackboard_18: {
+      readBuffBlackboard_15: {
         action: {
           kind: 'readBuffBlackboard',
           parameters: {
@@ -1389,9 +1391,9 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
             outputKey: 'duration',
           },
         },
-        next: 'applyBuff_17',
+        next: 'applyBuff_14',
       },
-      readBuffBlackboard_19: {
+      readBuffBlackboard_16: {
         action: {
           kind: 'readBuffBlackboard',
           parameters: {
@@ -1401,33 +1403,33 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
             outputKey: 'add',
           },
         },
-        next: 'readBuffBlackboard_18',
+        next: 'readBuffBlackboard_15',
       },
-      checkCondition_12: {
+      checkCondition_9: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_4' } },
         },
         next: null,
       },
-      checkCondition_13: {
+      checkCondition_10: {
         action: {
           kind: 'checkCondition',
           parameters: { condition: { kind: 'conditionNode', nodeId: 'data_6' } },
         },
-        next: 'checkCondition_12',
+        next: 'checkCondition_9',
       },
-      ifElse_20: {
+      ifElse_17: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_7' },
-          whenTrue: { $sequence: 'readBuffBlackboard_19' },
+          whenTrue: { $sequence: 'readBuffBlackboard_16' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      launchProjectile_21: {
+      launchProjectile_18: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -1703,9 +1705,9 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
             },
           ],
         },
-        next: 'ifElse_20',
+        next: 'ifElse_17',
       },
-      modifyActionValue_23: {
+      modifyActionValue_20: {
         action: {
           kind: 'modifyActionValue',
           parameters: {
@@ -1716,17 +1718,17 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_24: {
+      ifElse_21: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_8' },
-          whenTrue: { $sequence: 'modifyActionValue_23' },
+          whenTrue: { $sequence: 'modifyActionValue_20' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      jumpTimeline_26: {
+      jumpTimeline_23: {
         action: {
           kind: 'jumpTimeline',
           parameters: { destinationFrame: 118 },
@@ -1734,21 +1736,21 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      ifElse_27: {
+      ifElse_24: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_10' },
-          whenTrue: { $sequence: 'jumpTimeline_26' },
+          whenTrue: { $sequence: 'jumpTimeline_23' },
           whenFalse: { $sequence: null },
         },
         next: null,
       },
-      markCurrentSkillCanInterrupt_28: {
+      markCurrentSkillCanInterrupt_25: {
         action: { kind: 'markCurrentSkillCanInterrupt', parameters: {} },
         next: null,
       },
-      jumpTimeline_29: {
+      jumpTimeline_26: {
         action: {
           kind: 'jumpTimeline',
           parameters: { destinationFrame: 247 },
@@ -1756,7 +1758,7 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
         },
         next: null,
       },
-      reachSkillOperableBoundary_81: {
+      reachSkillOperableBoundary_78: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: { skillIds: ['chr_0006_wolfgd_normal_skill'] },
@@ -1805,7 +1807,7 @@ export const wulfgardChr_0006_wolfgd_normal_skillActionGraph = {
       },
       data_7: {
         type: 'boolean',
-        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_13' } },
+        expression: { kind: 'checkActionResult', action: { $sequence: 'checkCondition_10' } },
       },
       data_8: {
         type: 'boolean',
@@ -1871,14 +1873,14 @@ export const wulfgardChr_0006_wolfgd_normal_skill: SkillDefinition = {
   scheduledSequences: [
     { startFrame: 6, endFrame: 9, sequence: { $sequence: 'launchProjectile_1' } },
     { startFrame: 16, endFrame: 20, sequence: { $sequence: 'launchProjectile_1' } },
-    { startFrame: 23, endFrame: 26, sequence: { $sequence: 'ifElse_11' } },
-    { startFrame: 141, endFrame: 146, sequence: { $sequence: 'launchProjectile_21' } },
-    { startFrame: 0, endFrame: 2, sequence: { $sequence: 'ifElse_24' } },
-    { startFrame: 31, endFrame: 32, sequence: { $sequence: 'ifElse_27' } },
-    { startFrame: 48, endFrame: 51, sequence: { $sequence: 'markCurrentSkillCanInterrupt_28' } },
-    { startFrame: 117, endFrame: 117, sequence: { $sequence: 'jumpTimeline_29' } },
-    { startFrame: 32, endFrame: 54, sequence: { $sequence: 'reachSkillOperableBoundary_81' } },
-    { startFrame: 152, endFrame: 184, sequence: { $sequence: 'reachSkillOperableBoundary_81' } },
+    { startFrame: 23, endFrame: 26, sequence: { $sequence: 'ifElse_8' } },
+    { startFrame: 141, endFrame: 146, sequence: { $sequence: 'launchProjectile_18' } },
+    { startFrame: 0, endFrame: 2, sequence: { $sequence: 'ifElse_21' } },
+    { startFrame: 31, endFrame: 32, sequence: { $sequence: 'ifElse_24' } },
+    { startFrame: 48, endFrame: 51, sequence: { $sequence: 'markCurrentSkillCanInterrupt_25' } },
+    { startFrame: 117, endFrame: 117, sequence: { $sequence: 'jumpTimeline_26' } },
+    { startFrame: 32, endFrame: 54, sequence: { $sequence: 'reachSkillOperableBoundary_78' } },
+    { startFrame: 152, endFrame: 184, sequence: { $sequence: 'reachSkillOperableBoundary_78' } },
   ],
   defaultTarget: 'enemy',
   smartTarget: 'enemy',

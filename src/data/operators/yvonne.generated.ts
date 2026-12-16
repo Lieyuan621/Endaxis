@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const yvonneChr_0017_yvonne_combo_skillActionGraph = {
   main: {
     nodes: {
@@ -6156,7 +6156,7 @@ const yvonneBuff4: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'skillAffix_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'skillAffix_1' }] },
   abilityEventResponses: [
     { event: 'beforeOutputBuff', priority: 0, sequence: { $sequence: 'checkCondition_4' } },
   ],
@@ -7243,7 +7243,7 @@ const yvonneBuff12: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { dmg_up: 0.5 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'overrideBasicAttackMapping_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'overrideBasicAttackMapping_1' }] },
   abilityEventResponses: [
     { event: 'beforeCastSkill', priority: 0, sequence: { $sequence: 'checkCondition_3' } },
   ],
@@ -7427,7 +7427,7 @@ const yvonneBuff14: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'checkCondition_2' }, { $sequence: 'checkCondition_4' }],
-    enable: [
+    duringEnable: [
       { $sequence: 'changePlayerActionMode_5' },
       { $sequence: 'restrictUltimateEnergyRecovery_6' },
     ],
@@ -7717,7 +7717,7 @@ const yvonneBuff16: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'checkCondition_13' }, { $sequence: 'finishBuffsById_14' }],
-    enable: [
+    duringEnable: [
       { $sequence: 'overrideBasicAttackMapping_1' },
       { $sequence: 'restrictUltimateEnergyRecovery_2' },
     ],
@@ -7883,7 +7883,7 @@ const yvonneBuff18: SkillBuffDefinition = {
   blackboard: { ex_usp_up: 0, is_recover: 0 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'listenForCombatEvents_2' }],
+    duringEnable: [{ $sequence: 'listenForCombatEvents_2' }],
     finish: [{ $sequence: 'checkCondition_4' }],
   },
   actionGraph: yvonneBuff18ActionGraph,

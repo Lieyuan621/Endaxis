@@ -503,7 +503,7 @@ const definition = {
           ],
         },
       ],
-      lifecycleSequences: { enable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
       actionGraph: {
         main: {
           nodes: {
@@ -592,7 +592,7 @@ const definition = {
           ],
         },
       ],
-      lifecycleSequences: { enable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'readBuffRemainingDuration_2' }] },
       actionGraph: {
         main: {
           nodes: {

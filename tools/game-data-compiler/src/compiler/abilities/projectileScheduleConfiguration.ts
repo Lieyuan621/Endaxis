@@ -1,11 +1,14 @@
-import { projectileFrameIssue } from '../../../../../src/core/game-data/definitionGuards.ts';
+import {
+  projectileCollisionOrBlockIssue,
+  projectileFrameIssue,
+} from '../../../../../src/core/game-data/definitionGuards.ts';
 import type {
   ProjectileCallbackEvent,
   ProjectileCallbackSchedule,
   ProjectileLaunchSchedule,
 } from '../../../../../packages/game-data-contract/src/projectileSchedule.ts';
 
-/** 发射覆盖和资源预设共用这一份格式。空数组明确表示该事件不触发。 */
+/** 发射覆盖和资源预设共用这一份格式。空数组表示不独立调度该事件。 */
 export interface ProjectileScheduleConfiguration {
   readonly endFrame: number;
   readonly callbacks: Readonly<Partial<Record<ProjectileCallbackEvent, readonly number[]>>>;
@@ -48,6 +51,13 @@ export function resolveProjectileScheduleConfiguration(
   if (projectileFrameIssue(endFrame)) throw new Error(`Invalid projectile endFrame: ${sourceKey}`);
   if (new Set(events).size !== events.length)
     throw new Error(`Duplicate projectile callback event: ${sourceKey}`);
+  if (hitKind === 'collisionOrBlock') {
+    const issue = projectileCollisionOrBlockIssue(
+      events.includes('hit') ? callbacks.hit : undefined,
+      events.includes('block') ? callbacks.block : undefined,
+    );
+    if (issue) throw new Error(`${issue}: ${sourceKey}`);
+  }
   return {
     endFrame,
     callbacks: events.map(event => {

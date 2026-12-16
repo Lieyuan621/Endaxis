@@ -498,6 +498,10 @@ export class PlayerDamageOperationExecutor {
       this.#executePoise(step, operationContext, transfer?.poiseRatio);
       return true;
     }
+    // 先结算的失衡可能击破目标，必须在采集本次生命伤害的防御方状态前执行。
+    if (step.parameters.staggerBeforeDamage) {
+      this.#executePoise(step, operationContext, transfer?.poiseRatio);
+    }
     const { skillCastInfo, skillType, castId } = this.#origin(operationContext);
     const { damageType, tags = [], gameplayTags = [] } = step.parameters;
     const inheritedTransfer = resolveOperationPartTransferInfo(operationContext);
@@ -834,7 +838,9 @@ export class PlayerDamageOperationExecutor {
         );
       }
 
-      this.#executePoise(step, operationContext, transfer?.poiseRatio);
+      if (!step.parameters.staggerBeforeDamage) {
+        this.#executePoise(step, operationContext, transfer?.poiseRatio);
+      }
       return true;
     } finally {
       context.dispose();

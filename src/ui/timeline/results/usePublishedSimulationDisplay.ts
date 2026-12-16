@@ -116,14 +116,22 @@ export function usePublishedSimulationDisplay(
   function project<T>(select: (entries: readonly CombatReceiptEntry[], endFrame: number) => T) {
     return computed(() => select(publishedReceiptEntries.value, published.value?.run.frame ?? 0));
   }
-  const timelineEffects = project((entries, end) =>
-    projectTimelineEffects(
+  const physicalStatusSegments = project((entries, end) =>
+    projectPhysicalStatusDisplay(
       entries,
       end,
-      operatorStatuses.value.damageBuffs,
-      [...publishedEnemies.value.keys()],
+      id => publishedEnemies.value.get(id)?.enemy.editable.superArmor,
       publishedOrigins.value,
     ),
+  );
+  const timelineEffects = project((entries, end) =>
+    projectTimelineEffects(entries, end, {
+      entityBuffs: operatorStatuses.value.damageBuffs,
+      physicalStatuses: physicalStatusSegments.value,
+      targetIds: [...publishedEnemies.value.keys()],
+      origins: publishedOrigins.value,
+      hasSkillCast: display.value.sources.hasSkillCast,
+    }),
   );
   return {
     battleLogSnapshot: computed(() => display.value.log),
@@ -141,14 +149,7 @@ export function usePublishedSimulationDisplay(
         timelineEffects.value.skillDamages,
       ),
     ),
-    physicalStatusSegments: project((entries, end) =>
-      projectPhysicalStatusDisplay(
-        entries,
-        end,
-        id => publishedEnemies.value.get(id)?.enemy.editable.superArmor,
-        publishedOrigins.value,
-      ),
-    ),
+    physicalStatusSegments,
     operatorPassiveUiTimelineSegments: project((entries, end) =>
       projectOperatorPassiveUiTimelineViz(entries, end, operatorStatuses.value.passives),
     ),

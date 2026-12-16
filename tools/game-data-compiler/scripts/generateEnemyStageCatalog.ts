@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, readdir, unlink } from 'node:fs/promises';
 import { resolve, join, dirname, basename } from 'node:path';
 import { formatGeneratedSource } from '../src/compiler/publication/formatGeneratedSource.ts';
 import { createHash } from 'node:crypto';
+import { publishedSpawnSignatures } from '../config/enemies/publishedSpawnSignatures.ts';
 import { enemyStageNameTextIds } from '../config/enemyStageNames.ts';
 import {
   collectSpawnerEnemies,
@@ -290,12 +291,15 @@ export async function generateEnemyStageCatalog(args: {
                   enemyId,
                   stage.enemyLevels[index] ?? 0,
                 );
+            const spawnKey = `${enemyId}:${stage.enemyLevels[index] ?? 'unknown'}`;
+            const published = publishedSpawnSignatures.get(`${id}:${spawnKey}`);
+            if (published && variants.length !== 1)
+              throw new Error(`${id}: ambiguous published spawn ${spawnKey}`);
             return variants.map(buffs => {
-              const signature = createHash('sha256')
-                .update(JSON.stringify(buffs))
-                .digest('hex')
-                .slice(0, 12);
-              const spawnId = `${enemyId}:${stage.enemyLevels[index] ?? 'unknown'}:${signature}`;
+              const signature =
+                published ??
+                createHash('sha256').update(JSON.stringify(buffs)).digest('hex').slice(0, 12);
+              const spawnId = `${spawnKey}:${signature}`;
               const birthBuffs = buffs.flatMap((buff, buffIndex) => {
                 const source = buffSources.get(buff.buffId);
                 if (!source) return [];

@@ -786,6 +786,7 @@
       "dash": "Dodge",
       "castNextSkill": "Cast next skill",
       "collision": "Collision hit",
+      "collisionOrBlock": "Collision or block",
       "arrival": "Arrival hit",
       "invalid": "Invalid",
       "unknown": "Unknown",
@@ -1215,6 +1216,10 @@
         "name": "Stagger Multiplier",
         "help": "Factor applied to base stagger."
       },
+      "staggerBeforeDamage": {
+        "name": "Apply Stagger Before Damage",
+        "help": "Apply this hit’s stagger before its HP damage."
+      },
       "staggerOnlyWhenCasterControlled": {
         "name": "Stagger Only if Controlled",
         "help": "Skip this hit’s stagger when the caster is not controlled. Damage still applies."
@@ -1327,6 +1332,10 @@
       "buffTags": {
         "name": "Buff Tags",
         "help": "Only process Buffs matching these tags."
+      },
+      "buffSource": {
+        "name": "Filter by Buff Source",
+        "help": "Only end Buffs applied by the first matching entity. Leave empty for any source. If the query finds no entity, no Buffs end."
       },
       "finishSource": {
         "name": "End Source",
@@ -1918,7 +1927,7 @@
       },
       "hitKind": {
         "name": "Hit trigger",
-        "help": "Collision selects a target when triggered; arrival uses the launch target."
+        "help": "Collision selects targets when triggered and can invoke the block callback on a miss. Arrival uses the launch target."
       },
       "faction": {
         "name": "Faction",

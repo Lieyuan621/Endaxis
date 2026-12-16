@@ -305,6 +305,61 @@ describe('BuffOperationExecutor', () => {
     expect(container.matchesEntityTags(tags, 'hasAny')).toBe(false);
   });
   it.each(['finishBuffsById', 'finishBuffsByTag'] as const)(
+    '%s 按施加者结束同名 Buff，查询为空时不扩大范围',
+    kind => {
+      const container = new CombatBuffContainer('enemy', new CombatAttributeSet());
+      const target = new BuffDefinitionOperationTarget(container, {
+        get: id => ({ id, stackingType: 'unlimited' as const, applyTags: ['buff/status/fire'] }),
+      });
+      for (const sourceId of ['ally', 'caster'])
+        target.apply({ buffId: 'effect', sourceId, blackboardValues: {} });
+      let hasSource = false;
+      const executor = createExecutor({
+        sourceId: 'operator',
+        resolveTarget: () => target,
+        resolveEventTarget: () => target,
+        queryTargets: query =>
+          query.kind === 'source'
+            ? hasSource
+              ? [{ kind: 'operator', operatorId: 'caster' }]
+              : []
+            : [{ kind: 'enemy', enemyId: 'enemy' }],
+      });
+      const parameters = {
+        targets: { kind: 'owner' as const },
+        finishSource: { kind: 'owner' as const },
+        buffSource: { kind: 'source' as const },
+        reason: 'early' as const,
+        count: numberInput({ kind: 'constant', value: 1 }),
+      };
+      const finish = () =>
+        executor.execute(
+          kind === 'finishBuffsById'
+            ? { kind, parameters: { ...parameters, buffIds: ['effect'] } }
+            : {
+                kind,
+                parameters: {
+                  ...parameters,
+                  buffTags: ['buff/status/fire'],
+                  tagQueryType: 'hasAny',
+                },
+              },
+          { blackboard: new ActionBlackboard() },
+        );
+      const remaining = () =>
+        Array.from(
+          container.findMatching({ kind: 'id', buffIds: ['effect'] }),
+          buff => buff.sourceId,
+        );
+      finish();
+      expect(remaining()).toEqual(['ally', 'caster']);
+      hasSource = true;
+      finish();
+      expect(remaining()).toEqual(['ally']);
+    },
+  );
+
+  it.each(['finishBuffsById', 'finishBuffsByTag'] as const)(
     '%s snapshots the truncated count before synchronous finish callbacks',
     kind => {
       for (const reason of ['other', 'early', 'absorbed'] as const) {

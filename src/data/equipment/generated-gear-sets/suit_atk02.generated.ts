@@ -18,7 +18,7 @@ const definition = {
       extendTags: [],
       blackboard: { dmg_up: 0.2, max_stack: 5 },
       attributeModifiers: [],
-      lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
       actionGraph: {
         main: {
           nodes: {
@@ -172,7 +172,7 @@ const definition = {
           ],
         },
       ],
-      lifecycleSequences: { enable: [{ $sequence: 'skillAffix_1' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'skillAffix_1' }] },
       actionGraph: {
         main: {
           nodes: {

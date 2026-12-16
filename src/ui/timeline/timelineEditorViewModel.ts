@@ -183,19 +183,19 @@ export function projectTimelineTrack(
     operator === null || operatorInstance === null
       ? []
       : operator.skillGroups.flatMap(group => {
-          const landingFrames =
-            group.operationType === 'plungingAttack' && operator.plungingAttack
-              ? estimatePlungingAttackLandingFrames(
-                  {
-                    ...MOVEMENT_SETTING_DEFAULT,
-                    startDurationSeconds: operator.plungingAttack.startDurationSeconds,
-                    downSpeed:
-                      operator.plungingAttack.downSpeed ??
-                      MOVEMENT_SETTING_DEFAULT.plungingAttackDownSpeed,
-                  },
-                  PROJECT_FPS,
-                )
-              : 0;
+          const plunge =
+            group.operationType === 'plungingAttack' ? operator.plungingAttack : undefined;
+          const landingFrames = plunge
+            ? estimatePlungingAttackLandingFrames(
+                {
+                  ...MOVEMENT_SETTING_DEFAULT,
+                  startDurationSeconds: plunge.startDurationSeconds,
+                  downSpeed: plunge.downSpeed ?? MOVEMENT_SETTING_DEFAULT.plungingAttackDownSpeed,
+                },
+                PROJECT_FPS,
+                operator.skills.find(skill => skill.key === plunge.startSkillId),
+              )
+            : 0;
           return listSkillGroupLibraryPlacements(group, operator).map(entry => ({
             ...entry,
             skillGroupKey: group.key,

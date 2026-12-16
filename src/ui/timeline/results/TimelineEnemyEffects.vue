@@ -6,7 +6,7 @@ import TimelineBuffBands from './TimelineBuffBands.vue';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
 import TimelineStatusIcon from './TimelineStatusIcon.vue';
 import TimelineEnemyEffectMarkers from './TimelineEnemyEffectMarkers.vue';
-import { roundHitDamage } from './hitDamageDisplay';
+import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { resolveImage } from '../../imageResources';
 import type { BuffTimelinePresentation } from './useBuffPresentation';
 import {
@@ -30,7 +30,7 @@ import {
 } from '../../../core/projection/buffTimelineViz';
 import type { CombatHudGaugeSnapshot } from '../../../core/projection/combatHudSnapshot';
 import EnemyCombatHudSnapshot from './EnemyCombatHudSnapshot.vue';
-import { resolveBuffDisplayName, showBuffLayerBadge } from './buffDisplayName';
+import { showBuffLayerBadge } from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import TimelineMonitorGrid from './TimelineMonitorGrid.vue';
@@ -44,7 +44,7 @@ import { ArrowLeft } from '@element-plus/icons-vue';
 import { useMonitorScroll } from './monitorScroll';
 const vMonitorScroll = useMonitorScroll();
 
-const { t, te } = useI18n();
+const { t } = useI18n();
 
 const props = defineProps<{
   presentation: BuffTimelinePresentation;
@@ -63,7 +63,8 @@ const props = defineProps<{
   snapshotFrame: number | null;
   health: CombatHudGaugeSnapshot;
   enemyName: string;
-  targetName: (targetId: string) => string;
+  damageTitle: (group: readonly CombatReceiptEntry[], showSource: boolean) => string;
+  damageIcon: (entry: CombatReceiptEntry) => string | undefined;
   enemyLevel: number;
   compact?: boolean;
   showOverviewReturn?: boolean;
@@ -131,7 +132,9 @@ const damageHits = computed(() =>
       sequence: entry.sequence,
       hasOverride: group.some(hasHitOverride),
       standaloneIcon: standalone
-        ? ((buff && props.presentation.icon(buff)) ?? DEFAULT_GAME_ICON_PATH)
+        ? ((buff && props.presentation.icon(buff)) ??
+          props.damageIcon(entry) ??
+          DEFAULT_GAME_ICON_PATH)
         : undefined,
       x: props.axis.monitorX(entry.frame),
       top:
@@ -140,16 +143,7 @@ const damageHits = computed(() =>
         row * rowPitch.value +
         iconSize.value -
         3,
-      title:
-        (standalone && typeof entry.data?.buffId === 'string'
-          ? `${resolveBuffDisplayName(entry.data.buffId, { t, te })}: `
-          : '') +
-        group
-          .map(
-            hit =>
-              `${hit.targetId === undefined ? '' : props.targetName(hit.targetId) + ': '}${roundHitDamage(Number(hit.data?.expectedDamage ?? hit.data?.value ?? 0))}`,
-          )
-          .join('\n'),
+      title: props.damageTitle(group, standalone),
     };
   }),
 );

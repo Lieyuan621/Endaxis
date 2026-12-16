@@ -120,6 +120,30 @@ export interface CompiledBuffApplicationReference {
   readonly capturedTargetGroups?: CompiledBuffCapturedTargetGroupsSource;
 }
 
+export type FixedBuffTarget = 'caster' | 'enemy' | 'currentAbilityEntity';
+
+/** caster 表示本次动作的施法者。投射物从 Buff 发出时，它也可能是该 Buff 的宿主或施加者。 */
+export function resolveCompiledBuffTargets(
+  application: CompiledBuffApplicationReference,
+  caster: FixedBuffTarget | undefined,
+) {
+  const fixed = (value: string | undefined): FixedBuffTarget | undefined => {
+    if (value === 'caster') return caster;
+    return value === 'enemy' || value === 'currentAbilityEntity' ? value : undefined;
+  };
+  const target = [
+    'controlledOperator',
+    'party',
+    'partyExceptCaster',
+    'partyExceptCasterAndSameCharacterType',
+    'casterAndControlledOperator',
+    'casterAndLowestHealthRatioOperatorExceptCaster',
+  ].includes(application.target)
+    ? ('caster' as const)
+    : fixed(application.target);
+  return { target, source: fixed(application.source ?? 'caster') };
+}
+
 export function collectCompiledBuffApplications(
   value: unknown,
 ): readonly CompiledBuffApplicationReference[] {

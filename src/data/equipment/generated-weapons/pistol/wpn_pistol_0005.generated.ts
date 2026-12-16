@@ -107,7 +107,7 @@ const definition = {
       extendTags: [],
       blackboard: { crit_up2: 0, dmg_up: 0, duration: 0 },
       attributeModifiers: [],
-      lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
       actionGraph: {
         main: {
           nodes: {

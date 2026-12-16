@@ -3,10 +3,14 @@ import { createLowStarShareRegressionScenario } from '../testSupport/publicShare
 import { ScenarioSimulationService } from '../scenarioSimulationService';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { skillSettings } from '../../../data/combat/skillSettings';
-import { projectBuffTimelineViz } from '../../../core/projection/buffTimelineViz';
-import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
+import { firstScenarioEnemy } from '../../../core/project/level';
+import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 import { findBuffDamageSegment } from '../../../ui/timeline/results/enemyBuffDamageHits';
-import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
+import { projectPhysicalStatusDisplay } from '../../../ui/timeline/results/physicalStatusDisplay';
+import {
+  layoutEnemyDetail,
+  layoutTimelineStatuses,
+} from '../../../ui/timeline/results/timelineStatusLayout';
 import { ActionExecutionTrace } from '../../../core/combat/actions/actionExecutionTrace';
 import { indexExecutionTrace, directTraceReceipts } from '../executionTraceNavigation';
 import { getCompiledGraphLocation } from '../../../core/compiler/compileActionGraph';
@@ -110,11 +114,26 @@ it('runs the public low-star action sequence with native definitions without rew
   expect(trace.records.some(record => record.receiptEnd > record.receiptStart)).toBe(true);
   expect(JSON.stringify(scenario)).toBe(before);
   expect(run.receiptEntries.some(entry => entry.event === 'DamageApplied')).toBe(true);
-  const segments = projectBuffTimelineViz(run.receiptEntries, run.frame);
-  const viz = projectEnemyEffectViz(run.receiptEntries, run.frame);
+  const { id, enemy } = firstScenarioEnemy(scenario);
+  const physical = projectPhysicalStatusDisplay(run.receiptEntries, run.frame, target =>
+    target === id ? enemy.editable.superArmor : undefined,
+  );
+  const effects = projectTimelineEffects(run.receiptEntries, run.frame, {
+    targetIds: [id],
+    physicalStatuses: physical,
+  });
+  const statuses = layoutTimelineStatuses(effects.buffs, physical, []);
+  const viz = effects.enemies.get(id)!;
   const hits = viz.damageHits ?? [];
   expect(hits.length).toBeGreaterThan(0);
-  const positionedHits = layoutEnemyEffects(viz, segments, new Set()).damageHits;
+  const { segments, damageHits: positionedHits } = layoutEnemyDetail(viz, id, statuses, new Set());
+  const crush = hits.find(hit => hit.data?.buffId === 'buff_physical_do_crushed')!;
+  const crushStatus = findBuffDamageSegment(crush, segments);
+  expect(crushStatus?.buffId).toBe('buff_physical_crushed');
+  expect(positionedHits.find(hit => hit.group.includes(crush))).toMatchObject({
+    standalone: false,
+    row: crushStatus!.lane,
+  });
   const positionedSequences = new Set(
     positionedHits.flatMap(position => position.group.map(entry => entry.sequence)),
   );

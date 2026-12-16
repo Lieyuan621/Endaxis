@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const typhoeusChr_0034_typhoea_attack1ActionGraph = {
   main: {
     nodes: {
@@ -13638,7 +13638,7 @@ const typhoeusBuff7: SkillBuffDefinition = {
       ],
     },
   ],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: typhoeusBuff7ActionGraph,
 };
 
@@ -14164,7 +14164,7 @@ const typhoeusBuff13: SkillBuffDefinition = {
   ],
   lifecycleSequences: {
     start: [{ $sequence: 'finishBuffsById_1' }],
-    enable: [
+    duringEnable: [
       { $sequence: 'changePlayerActionMode_2' },
       { $sequence: 'inheritSkillCastInfoForBasicAttack_3' },
       { $sequence: 'listenForTagQuery_5' },
@@ -14495,7 +14495,7 @@ const typhoeusBuff22: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'startTimeDilation_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'startTimeDilation_1' }] },
   actionGraph: typhoeusBuff22ActionGraph,
 };
 
@@ -14540,7 +14540,7 @@ const typhoeusBuff23: SkillBuffDefinition = {
   extendTags: [],
   blackboard: {},
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'checkCondition_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'checkCondition_2' }] },
   actionGraph: typhoeusBuff23ActionGraph,
 };
 
@@ -14908,7 +14908,10 @@ const typhoeusBuff27: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { arrow_num: 0, energy_enterfight: 6, truly_exit_fight: 1 },
   attributeModifiers: [],
-  lifecycleSequences: { start: [{ $sequence: 'ifElse_13' }], enable: [{ $sequence: 'aura_14' }] },
+  lifecycleSequences: {
+    start: [{ $sequence: 'ifElse_13' }],
+    duringEnable: [{ $sequence: 'aura_14' }],
+  },
   abilityEventResponses: [
     { event: 'enterFight', priority: 0, sequence: { $sequence: 'checkCondition_21' } },
     { event: 'ownerSwitchToGuard', priority: 0, sequence: { $sequence: 'finishBuffsById_22' } },

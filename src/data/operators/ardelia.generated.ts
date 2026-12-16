@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const ardeliaChr_0025_ardelia_attack1ActionGraph = {
   main: {
     nodes: {
@@ -1799,7 +1801,7 @@ export const ardeliaChr_0025_ardelia_combo_skillActionGraph = {
         },
         next: null,
       },
-      launchProjectile_8: {
+      launchProjectile_4: {
         action: {
           kind: 'launchProjectile',
           parameters: {
@@ -1977,7 +1979,7 @@ export const ardeliaChr_0025_ardelia_combo_skillActionGraph = {
         },
         next: null,
       },
-      createSpatialPointTargets_9: {
+      createSpatialPointTargets_5: {
         action: {
           kind: 'createSpatialPointTargets',
           parameters: {
@@ -1986,19 +1988,19 @@ export const ardeliaChr_0025_ardelia_combo_skillActionGraph = {
             origin: { kind: 'source' },
           },
         },
-        next: 'launchProjectile_8',
+        next: 'launchProjectile_4',
       },
-      ifElse_10: {
+      ifElse_6: {
         action: {
           kind: 'ifElse',
           parameters: { alwaysNext: true },
           condition: { kind: 'conditionNode', nodeId: 'data_1' },
-          whenTrue: { $sequence: 'launchProjectile_8' },
-          whenFalse: { $sequence: 'createSpatialPointTargets_9' },
+          whenTrue: { $sequence: 'launchProjectile_4' },
+          whenFalse: { $sequence: 'createSpatialPointTargets_5' },
         },
         next: null,
       },
-      findTargets_11: {
+      findTargets_7: {
         action: {
           kind: 'findTargets',
           parameters: {
@@ -2007,16 +2009,16 @@ export const ardeliaChr_0025_ardelia_combo_skillActionGraph = {
             saveToContextKey: 'MainTar',
           },
         },
-        next: 'ifElse_10',
+        next: 'ifElse_6',
       },
-      reachSkillOperableBoundary_12: {
+      reachSkillOperableBoundary_8: {
         action: {
           kind: 'reachSkillOperableBoundary',
           parameters: { skillIds: ['chr_0025_ardelia_normal_skill'] },
         },
         next: null,
       },
-      startTimeDilation_13: {
+      startTimeDilation_9: {
         action: {
           kind: 'startTimeDilation',
           parameters: {
@@ -2039,7 +2041,7 @@ export const ardeliaChr_0025_ardelia_combo_skillActionGraph = {
         },
         next: null,
       },
-      applyBuff_14: {
+      applyBuff_10: {
         action: {
           kind: 'applyBuff',
           parameters: {
@@ -2092,10 +2094,10 @@ export const ardeliaChr_0025_ardelia_combo_skill: SkillDefinition = {
   costFrame: 0,
   scheduledSequences: [
     { startFrame: 0, endFrame: 3, sequence: { $sequence: 'spawnAbilityEntity_1' } },
-    { startFrame: 20, endFrame: 23, sequence: { $sequence: 'findTargets_11' } },
-    { startFrame: 23, endFrame: 40, sequence: { $sequence: 'reachSkillOperableBoundary_12' } },
-    { startFrame: 0, endFrame: 21, sequence: { $sequence: 'startTimeDilation_13' } },
-    { startFrame: 0, endFrame: 160, sequence: { $sequence: 'applyBuff_14' } },
+    { startFrame: 20, endFrame: 23, sequence: { $sequence: 'findTargets_7' } },
+    { startFrame: 23, endFrame: 40, sequence: { $sequence: 'reachSkillOperableBoundary_8' } },
+    { startFrame: 0, endFrame: 21, sequence: { $sequence: 'startTimeDilation_9' } },
+    { startFrame: 0, endFrame: 160, sequence: { $sequence: 'applyBuff_10' } },
   ],
   defaultTarget: 'enemy',
   smartTarget: 'input',
@@ -2820,7 +2822,7 @@ const ardeliaBuff7: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 7, rate: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
   actionGraph: ardeliaBuff7ActionGraph,
 };
 

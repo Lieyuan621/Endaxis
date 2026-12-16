@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const catcherChr_0020_meurs_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2377,7 +2379,7 @@ const catcherBuff3: SkillBuffDefinition = {
   blackboard: { duration: 9999, taken_dmg: 0.1 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'applyBuff_1' }],
+    duringEnable: [{ $sequence: 'applyBuff_1' }],
     finish: [{ $sequence: 'applyBuff_2' }],
   },
   actionGraph: catcherBuff3ActionGraph,
@@ -2425,7 +2427,7 @@ const catcherBuff4: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0.5, taken_dmg: 0.1 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: catcherBuff4ActionGraph,
 };
 
@@ -2545,7 +2547,7 @@ const catcherBuff7: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { weak_duration: 0, weak_scale: 0 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'applyBuff_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_1' }] },
   actionGraph: catcherBuff7ActionGraph,
 };
 

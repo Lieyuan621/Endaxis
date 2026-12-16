@@ -1035,6 +1035,7 @@ describe('PlayerDamageOperationExecutor', () => {
         ...DAMAGE_STEP.parameters,
         attackScale: 0,
         stagger: 10,
+        staggerBeforeDamage: true,
         staggerOnlyWhenCasterControlled: true,
       },
     };
@@ -1043,6 +1044,11 @@ describe('PlayerDamageOperationExecutor', () => {
     sourceControlled = true;
     executor.execute(controlledOnlyStaggerStep);
     expect(targetVitals.poise).toBe(10);
+    expect(receipt.entries.slice(-3).map(entry => entry.event)).toEqual([
+      'DamageApplied',
+      'PoiseApplied',
+      'DamageApplied',
+    ]);
 
     const enhancedBlackboard = new ActionBlackboard({ attackScale: 1 });
     enhancedBlackboard.setArtsIntensityFactor('attackScale', {

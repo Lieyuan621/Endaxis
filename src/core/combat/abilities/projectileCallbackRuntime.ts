@@ -40,6 +40,15 @@ export function bindProjectileCallbackLifecycle(
     invokeScheduledCallback: index => {
       const callback = callbacks[index];
       if (!callback) throw new Error(`unknown projectile callback index ${index}`);
+      // hit 只有通过筛选并实际调用后才记录输入目标，恢复切面也保留这次命中。
+      if (
+        callback.runtimeState.event === 'block' &&
+        hit?.blockOnMiss &&
+        callbacks.some(
+          c => c.runtimeState.event === 'hit' && c.runtimeState.inputTarget !== undefined,
+        )
+      )
+        return;
       if (callback.runtimeState.event !== 'hit') {
         callback.invoke();
         return;

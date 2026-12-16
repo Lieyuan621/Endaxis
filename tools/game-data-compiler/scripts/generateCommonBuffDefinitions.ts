@@ -25,6 +25,7 @@ import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { readGameplayTagPaths } from './generateOperatorActiveSkillRuntime.ts';
 import type { OperatorBuffDefinitions } from '../src/compiler/intermediateDefinitions.ts';
 import type { DefinitionOptimizationMode } from '../src/compiler/optimization/definitionOptimization.ts';
+import { assignGeneratedDamageStepKeys } from '../src/compiler/publication/definitionStepKeys.ts';
 import { finalizeCommonBuffDefinitions } from '../src/compiler/finalizeDefinitions.ts';
 import { readGeneratedTimeDilationPriorities } from '../src/compiler/catalogs/generatedTimeDilationCatalog.ts';
 
@@ -148,7 +149,16 @@ export function collectSystemBuffDefinitions(
   );
   const blocked = systemClosure.diagnostics.filter(item => item.status === 'blocked');
   if (blocked.length) throw new Error(`system Buff roots are blocked: ${JSON.stringify(blocked)}`);
-  collector.add('<system>', systemClosure.definitions);
+  // 系统根也可能由技能的投射物回调直接施加。与干员侧按相同的 Buff ID 和图内路径标注后再比较。
+  collector.add(
+    '<system>',
+    Object.fromEntries(
+      Object.entries(systemClosure.definitions).map(([id, definition]) => [
+        id,
+        assignGeneratedDamageStepKeys(definition, id),
+      ]),
+    ),
+  );
 }
 
 /** 只消费已经收齐的定义，不在渲染过程中追加资源。 */

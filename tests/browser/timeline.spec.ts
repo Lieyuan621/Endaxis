@@ -520,21 +520,17 @@ test('删除锁定技能只提示位置已锁定', async ({ page }) => {
   await expect(block).toBeVisible();
 });
 
-test('普通方案单个技能块与轨道空白处共用标记菜单，已有标记只显示选区操作', async ({ page }) => {
+test('只有空白轨道显示轨道操作，技能块和已有标记只显示选区操作', async ({ page }) => {
   await openProject(page, perlicaProject('battleSkill', 60));
   const lane = page.locator('.track-lane').first();
   await expect(page.locator('#boot-loader')).toHaveCount(0);
   const bounds = await box(lane);
   const group = page.getByRole('group', { name: '轨道操作' });
-  await page.mouse.click(bounds.x + 430, bounds.y + bounds.height - 8, { button: 'right' });
-  const receiveHit = group.getByRole('menuitem', { name: '在此时受击', exact: true });
-  await expect(receiveHit).toBeVisible();
-  const labels = await group.getByRole('menuitem').allTextContents();
   await page.locator('.timeline-action-block').first().click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: '锁定位置' })).toBeVisible();
-  await expect(receiveHit).toBeVisible();
-  expect(await group.getByRole('menuitem').allTextContents()).toEqual(labels);
-  await receiveHit.click();
+  await expect(group).toHaveCount(0);
+  await page.mouse.click(bounds.x + 430, bounds.y + bounds.height - 8, { button: 'right' });
+  await group.getByRole('menuitem', { name: '在此时受击', exact: true }).click();
   const marker = page.locator('.track-lane .receive-hit-marker').first();
   await expect(marker).toBeVisible();
   await marker.click({ button: 'right' });

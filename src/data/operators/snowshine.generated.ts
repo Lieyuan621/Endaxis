@@ -3,8 +3,10 @@
 import type { ActionGraphResourceDefinition } from '../../../packages/game-data-contract/src/actionGraph';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills';
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
+import type {
+  ComboSkillConditionDefinition,
+  OperatorDefinition,
+} from '../../../packages/game-data-contract/src/operators';
 export const snowshineChr_0014_aurora_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2095,7 +2097,7 @@ const snowshineBuff3: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0.05 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'addEntityTags_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'addEntityTags_1' }] },
   actionGraph: snowshineBuff3ActionGraph,
 };
 
@@ -2243,7 +2245,7 @@ const snowshineBuff5: SkillBuffDefinition = {
   blackboard: { duration: 9999, potential_1: 0, taken_dmg: 0.1 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'checkCondition_2' }, { $sequence: 'applyBuff_3' }],
+    duringEnable: [{ $sequence: 'checkCondition_2' }, { $sequence: 'applyBuff_3' }],
     finish: [{ $sequence: 'applyBuff_4' }],
   },
   actionGraph: snowshineBuff5ActionGraph,
@@ -2317,7 +2319,9 @@ const snowshineBuff6: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { duration: 0.5, potential_1: 0, taken_dmg: 0.1 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'checkCondition_2' }, { $sequence: 'applyBuff_3' }] },
+  lifecycleSequences: {
+    duringEnable: [{ $sequence: 'checkCondition_2' }, { $sequence: 'applyBuff_3' }],
+  },
   actionGraph: snowshineBuff6ActionGraph,
 };
 
@@ -2507,7 +2511,7 @@ const snowshineBuff9: SkillBuffDefinition = {
   blackboard: { duration: 5, extra_duration: 0 },
   attributeModifiers: [],
   lifecycleSequences: {
-    enable: [{ $sequence: 'checkCondition_2' }],
+    duringEnable: [{ $sequence: 'checkCondition_2' }],
     trigger: [{ $sequence: 'applyBuff_3' }],
   },
   actionGraph: snowshineBuff9ActionGraph,

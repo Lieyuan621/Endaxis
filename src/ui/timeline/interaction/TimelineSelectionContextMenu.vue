@@ -62,7 +62,6 @@ const colors = [
     @close="$emit('close')"
   >
     <header class="menu-header" :title="label">{{ label }}</header>
-    <slot />
     <TimelineMenuAction
       v-if="canCopy"
       action="copy"

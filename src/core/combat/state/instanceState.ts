@@ -110,7 +110,7 @@ export interface BuffActionHostState {
   readonly eventResponses: BuffEventResponseState[];
   readonly sequenceHost: ActionSequenceHostState;
   readonly targets: RuntimeTargetContextState;
-  enable: ActionSequenceState[] | null;
+  duringEnable: ActionSequenceState[] | null;
   trigger: ActionSequenceState[] | null;
   readonly instantSequences: Map<string, ActionSequenceState[]>;
   scheduled: BuffScheduledActionState | null;
@@ -217,6 +217,7 @@ export interface ProjectileHitTargets {
   readonly targets?: readonly RuntimeTargetRef[];
   readonly onlyHitTargets?: readonly RuntimeTargetRef[];
   readonly hitTagFilter?: ProjectileHitParameters['hitTagFilter'];
+  readonly blockOnMiss?: boolean;
 }
 
 export interface ProjectileLifetimeState {

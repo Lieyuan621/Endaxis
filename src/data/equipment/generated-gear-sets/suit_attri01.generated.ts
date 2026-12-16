@@ -178,7 +178,7 @@ const definition = {
           ],
         },
       ],
-      lifecycleSequences: { enable: [{ $sequence: 'skillAffix_1' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'skillAffix_1' }] },
       actionGraph: {
         main: {
           nodes: {

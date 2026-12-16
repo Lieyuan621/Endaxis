@@ -787,6 +787,7 @@ export function analyzeStepUsage(
     case 'finishBuffsById': {
       const usage = effect([step.parameters.count]);
       return isReadOnlyTargetQuery(step.parameters.targets) &&
+        (!step.parameters.buffSource || isReadOnlyTargetQuery(step.parameters.buffSource)) &&
         (step.parameters.reason === 'other' || isReadOnlyTargetQuery(step.parameters.finishSource))
         ? usage
         : { ...usage, unknownAccess: true };

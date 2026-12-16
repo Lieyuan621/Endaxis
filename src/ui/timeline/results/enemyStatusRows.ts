@@ -3,7 +3,10 @@ import { COUNT_SHIELD_DISPLAY_ID } from '../../../core/projection/countShieldTim
 import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
 import { groupBuffTimelineRuns } from '../../../core/projection/buffTimelineViz';
 import type { EnemyEffectMarker } from '../../../core/projection/enemyEffectViz';
-import { isPhysicalStatusRowBuff } from './physicalStatusDisplay';
+import {
+  isPhysicalStatusRowBuff,
+  isEnemyTimelineBuffVisible,
+} from '../../../core/projection/enemyStatusVisibility';
 
 const physicalIconPriority: Readonly<Record<string, number>> = {
   buff_physical_do_fracture: 500,
@@ -12,11 +15,6 @@ const physicalIconPriority: Readonly<Record<string, number>> = {
   buff_physical_crushed: 200,
   buff_physical_no_guard: 100,
 };
-
-/** 原生明确排除头顶两栏的内部效果不画敌方持续条；无路由元数据的自定义段仍保留。 */
-export function isEnemyTimelineBuffVisible(buff: BuffTimelineSegment): boolean {
-  return !(buff.showInHeadBarCommon === false && buff.showInHeadBarAttached === false);
-}
 
 /** 展示分区，不推导战斗状态。四种物理异常和破防使用明确的系统身份，附着身份来自 role。
  * 分区顺序：物理异常与破防、附着、法术异常、普通状态。

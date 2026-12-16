@@ -127,3 +127,20 @@ it('明河末段命中延迟两帧，不在发射时伪造阻挡回调', () => {
     ],
   });
 });
+
+it('未命中时的阻挡回调必须存在且晚于碰撞帧', () => {
+  const config = {
+    endFrame: 14,
+    hitKind: 'collisionOrBlock' as const,
+    callbacks: { hit: [8], block: [14] },
+  };
+  expect(() => resolveProjectileScheduleConfiguration(config, 'test', ['hit'])).toThrow(
+    'collisionOrBlock',
+  );
+  expect(() =>
+    resolveProjectileScheduleConfiguration(
+      { ...config, callbacks: { hit: [8], block: [8] } },
+      'test',
+    ),
+  ).toThrow('collisionOrBlock');
+});

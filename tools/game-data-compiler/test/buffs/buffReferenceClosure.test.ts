@@ -180,6 +180,27 @@ it.each([false, true])('外部检查消费关键词候选并扫描子 Buff 的�
   expect(result.mentionedKeys.has('angle')).toBe(true);
 });
 
+it('内部 CreateBuff 未覆盖关键词子 Buff 时读取载体声明，额外外部来路仍须单独证明', () => {
+  const data = keywordData(false, '');
+  const creator = rootBuff();
+  const event = requireRecord(requireArray(creator.buffEventAction, 'events')[0], 'event');
+  const sequence = requireRecord(requireArray(event.actions, 'actions')[0], 'sequence');
+  const action = requireRecord(requireArray(sequence.actionData, 'actions')[0], 'action');
+  const entry = requireRecord(requireArray(action.buffs, 'buffs')[0], 'buff');
+  entry.buffId = 'buff_common_affixes_shelter';
+  const defs = { ...data, root: creator };
+  expect([...collectBuffRuntimeClosure(['root'], defs).keys()]).toEqual([
+    'root',
+    'buff_common_affixes_shelter',
+    'child',
+  ]);
+  expect(() => collectBuffRuntimeClosure(['root', 'buff_common_affixes_shelter'], defs)).toThrow(
+    /dynamic Buff references/,
+  );
+  action.inheritSkillIdList = ['other_skill'];
+  expect(() => collectBuffRuntimeClosure(['root'], defs)).toThrow(/dynamic Buff references/);
+});
+
 it('后来出现普通创建来路会推翻原来的关键词默认值证明', () => {
   const data = keywordData(false, '');
   const proof = new ExternalBuffReferenceProof();

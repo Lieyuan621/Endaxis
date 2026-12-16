@@ -1123,6 +1123,14 @@ export class BuffOperationExecutor {
             : Math.trunc(resolveActionValueOperand(step.parameters.count, context.blackboard)),
         skillCastInfo: context.skillCastInfo ?? null,
       };
+      let buffSourceId: string | undefined;
+      if (step.parameters.buffSource) {
+        const applier = firstRuntimeEntityTarget(
+          this.dependencies.queryTargets(step.parameters.buffSource, context),
+        );
+        if (!applier) return true;
+        buffSourceId = runtimeTargetEntityId(applier);
+      }
       for (const ref of targets) {
         if (runtimeTargetEntityId(ref) === undefined) continue;
         if (step.kind === 'finishBuffsByTag') {
@@ -1130,12 +1138,15 @@ export class BuffOperationExecutor {
             this.dependencies.resolvePartBuffSource?.(ref) ?? ref,
           );
           const { buffTags, tagQueryType } = step.parameters;
-          target.container.finishMatching({ kind: 'tag', buffTags, tagQueryType }, options);
+          target.container.finishMatching(
+            { kind: 'tag', buffTags, tagQueryType, buffSourceId },
+            options,
+          );
         } else {
           // 按配置顺序逐 ID 结束，不把多个 ID 合成一次筛选。
           const target = this.#resolveContextTarget(ref);
           for (const id of step.parameters.buffIds)
-            target.container.finishMatching({ kind: 'id', buffIds: [id] }, options);
+            target.container.finishMatching({ kind: 'id', buffIds: [id], buffSourceId }, options);
         }
       }
       return true;

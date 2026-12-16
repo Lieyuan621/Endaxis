@@ -1845,7 +1845,7 @@ describe('CombatRuntimeAssembly', () => {
         'hidden-buff': {
           stackingType: 'unique',
           lifecycleSequences: {
-            enable: [
+            duringEnable: [
               chainEntry('hidden-buff-enable', [
                 {
                   kind: 'modifyActionValue',
@@ -2098,7 +2098,7 @@ describe('CombatRuntimeAssembly', () => {
     const parentDefinition = {
       stackingType: 'unique' as const,
       lifecycleSequences: {
-        enable: [
+        duringEnable: [
           chainEntry('source-parent-enable', [
             {
               kind: 'applyBuff' as const,

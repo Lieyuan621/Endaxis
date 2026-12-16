@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const pogranichnikChr_0029_pograni_attack1ActionGraph = {
   main: {
     nodes: {
@@ -3320,7 +3320,7 @@ const pogranichnikBuff8: SkillBuffDefinition = {
   attributeModifiers: [],
   lifecycleSequences: {
     start: [{ $sequence: 'applyBuff_2' }],
-    enable: [{ $sequence: 'aura_1' }],
+    duringEnable: [{ $sequence: 'aura_1' }],
     finish: [{ $sequence: 'finishBuffsById_3' }],
   },
   actionGraph: pogranichnikBuff8ActionGraph,

@@ -107,8 +107,10 @@ export type SkillBuffPresentation = CombatBuffPresentation;
 export interface SkillBuffLifecycleSequences {
   /** Buff 第一次启用时执行一次，早于修正注册。 */
   start?: readonly ActionGraphReference[];
-  /** Buff 每次由停用转为启用后执行，晚于修正注册。 */
+  /** 每次启用时，在修正注册后立即执行一次。 */
   enable?: readonly ActionGraphReference[];
+  /** enable 执行完毕后启动，启用期间持续推进，停用或结束时撤销。 */
+  duringEnable?: readonly ActionGraphReference[];
   /** Buff 暂停生效、准备注销修正前执行。 */
   disable?: readonly ActionGraphReference[];
   /** 同组 Buff 即将增加强化层数前执行。 */

@@ -1,6 +1,5 @@
 import { operatorTimelineInteractions } from '../../../config/operatorTimelineInteractions.ts';
 import { abilityEntityPresentations } from '../../../config/abilityEntityPresentations.ts';
-import { parseReferenceAwareSkillActionGraphSource } from '../../source/referenceGraph.ts';
 import type { CompiledAbilityEntityTemplateCatalogSource } from '../../compiler/abilities/abilityEntityCatalog.ts';
 import { compileAbilityEntityTemplateCatalogSource } from '../../compiler/abilities/abilityEntityCatalog.ts';
 import { compileAbilityEntityDefinitionSource } from '../../compiler/abilities/abilityEntityDefinition.ts';
@@ -8,11 +7,17 @@ import {
   compileTargetGroupAbilityEntityQuerySource,
   compileTargetReferenceAbilityEntityQuerySource,
 } from '../../compiler/abilities/abilityEntityQuery.ts';
-import { readActionGraphChain } from '../../compiler/actions/actionGraphBuilder.ts';
+import { BUFF_ACTION_CONTEXT } from '../../compiler/combatProjectionCommon.ts';
+import type { CompiledBuffStepSource } from '../../compiler/actions/combatActionProjectionTypes.ts';
+import {
+  createActionGraphBuilder,
+  readActionGraphChain,
+} from '../../compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffDefinitionSource } from '../../compiler/buffs/buffProjectionTypes.ts';
 import { collectBuffRuntimeClosure } from '../../compiler/buffs/buffReferenceClosure.ts';
 import { collectCombatInvisibleBuffClosureIds } from '../../compiler/buffs/combatInvisibleBuffClosure.ts';
 import {
+  type BuffProjectileApplication,
   compileStandardStumpBuffClosure,
   planStandardStumpBuffPruning,
 } from '../../compiler/buffs/standardStumpBuffClosure.ts';
@@ -42,6 +47,8 @@ import {
   collectCompiledAbilityEntitySpawns,
   collectCompiledBuffApplications,
   mergeCapturedBuffTargetGroups,
+  resolveCompiledBuffTargets,
+  type FixedBuffTarget,
   type CompiledAbilityEntitySpawnReference,
   collectCompiledBuffIdentityReadIds,
   collectCompiledBuffIds,
@@ -337,26 +344,11 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
   }
   let preliminaryBuffSources: ReadonlyMap<string, BuffRuntimeSource> = new Map();
   let changed = true;
-  const visitedBuffProjectileSkills = new Set<string>();
-  function bindProjectileCallbackEntities(skillId: string): boolean {
-    if (visitedBuffProjectileSkills.has(skillId)) return false;
-    visitedBuffProjectileSkills.add(skillId);
-    const graph = parseReferenceAwareSkillActionGraphSource(input.loadSkill(skillId), skillId, {});
-    let added = false;
-    for (const timeline of graph.actionGroup.timelineActions) {
-      for (const node of collectNativeActionNodes(timeline.sequence)) {
-        if (!node.metadata.enabled || node.body.kind !== 'leaf') continue;
-        const leaf = node.body.value;
-        if (leaf.family === 'abilityEntity' && leaf.action.kind === 'abilityEntitySpawn')
-          added = addEntityBinding({ ...leaf.action, sourcePath: node.sourcePath }) || added;
-        if (leaf.family === 'projectile')
-          for (const callback of leaf.action.callbacks)
-            if (callback.enabled && callback.skillId)
-              added = bindProjectileCallbackEntities(callback.skillId) || added;
-      }
-    }
-    return added;
-  }
+  // Buff 发射的投射物与普通技能共用回调投影。保留施加对象、来源和内嵌子技能，
+  // 让下轮闭包能沿实际创建动作继续查找 Buff 和能力实体。
+  const buffLaunches: CompiledBuffStepSource[] = [];
+  const visitedLaunches = new Set<string>();
+  const projectileApplications = new Map<string, BuffProjectileApplication[]>();
   while (changed) {
     changed = false;
     if (input.loadAbilityEntity !== undefined) {
@@ -379,7 +371,10 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
       changed = addEntityBinding(spawn) || changed;
     }
     const roots = [
-      ...new Set([...baseRoots, ...collectCompiledBuffIds(preliminaryAbilityEntityDefinitions)]),
+      ...new Set([
+        ...baseRoots,
+        ...collectCompiledBuffIds([preliminaryAbilityEntityDefinitions, buffLaunches]),
+      ]),
     ];
     preliminaryBuffSources = collectBuffRuntimeClosure(
       roots,
@@ -388,9 +383,11 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
       collectCompiledDefaultKeywordCarrierIds([
         ...skillDefinitions,
         preliminaryAbilityEntityDefinitions,
+        buffLaunches,
       ]),
       dashBlackboards,
     );
+    let compileLaunch: CombatActionProjectionExtensionsSource['compileProjectileLaunch'];
     for (const source of preliminaryBuffSources.values()) {
       const sequences = [
         ...(buffShowsTimelineActions(source)
@@ -431,11 +428,39 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
           if (
             node.metadata.enabled &&
             node.body.kind === 'leaf' &&
-            node.body.value.family === 'projectile'
-          )
-            for (const callback of node.body.value.action.callbacks)
-              if (callback.enabled && callback.skillId)
-                changed = bindProjectileCallbackEntities(callback.skillId) || changed;
+            node.body.value.family === 'projectile' &&
+            !visitedLaunches.has(node.sourcePath)
+          ) {
+            visitedLaunches.add(node.sourcePath);
+            compileLaunch ??= input.createBuffProjectionExtensions?.(
+              preliminaryBuffSources,
+              new Set(),
+            )?.compileProjectileLaunch;
+            if (!compileLaunch)
+              throw new Error(`${node.sourcePath}: missing Buff projectile projection`);
+            const launches = compileLaunch(node.body.value.action, node.sourcePath, {
+              ...BUFF_ACTION_CONTEXT,
+              graph: createActionGraphBuilder<CompiledBuffStepSource>(),
+              abilityEntityQueries: {
+                catalog: entityCatalog,
+                gameplayTagRegistry: input.gameplayTagRegistry,
+              },
+            });
+            for (const spawn of collectCompiledAbilityEntitySpawns(launches))
+              addEntityBinding(spawn);
+            for (const launch of launches) {
+              const entries = projectileApplications.get(source.graph.buffId) ?? [];
+              for (const application of collectCompiledBuffApplications(launch)) {
+                entries.push({
+                  ...application,
+                  projectileSource: launch.parameters.source ?? 'actionSource',
+                });
+              }
+              projectileApplications.set(source.graph.buffId, entries);
+              buffLaunches.push(launch);
+              changed = true;
+            }
+          }
           if (
             node.metadata.enabled &&
             node.body.kind === 'forEach' &&
@@ -533,6 +558,7 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
   const preliminaryEntityBuffIds = collectCompiledBuffIds(preliminaryAbilityEntityDefinitions);
   const programBuffIdentityReads = collectCompiledBuffIdentityReadIds([
     preliminaryAbilityEntityDefinitions,
+    buffLaunches,
     ...skillDefinitions,
     talents,
     potentials,
@@ -561,9 +587,9 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
   const provenDefaultKeywordCarrierRootIds = collectCompiledDefaultKeywordCarrierIds([
     ...skillDefinitions,
     compiledAbilityEntityDefinitions,
+    buffLaunches,
   ]);
-  type FixedBuffTarget = 'caster' | 'enemy' | 'currentAbilityEntity';
-  const rootBuffOwnerTargets = new Map<string, 'caster' | 'enemy' | 'currentAbilityEntity'>();
+  const rootBuffOwnerTargets = new Map<string, FixedBuffTarget>();
   const rootBuffOwnerTargetConflicts = new Set<string>();
   const rootBuffSourceTargets = new Map<string, FixedBuffTarget>();
   const rootBuffSourceTargetConflicts = new Set<string>();
@@ -601,34 +627,10 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
     input.comboSkillConditions ?? [],
   ]);
   for (const application of applications) {
-    // 编译后的 `caster` 在 Buff 生命周期中绑定实际 Buff 宿主。所有干员集合目标都会
-    // 为每个命中的干员各建一份实例，因此其固定宿主种类同样是 operator/caster；
-    // 这不表示原施法者独占该 Buff，也不会丢掉运行时逐实例 owner 身份。
-    const target =
-      application.target === 'enemy'
-        ? ('enemy' as const)
-        : application.target === 'currentAbilityEntity'
-          ? ('currentAbilityEntity' as const)
-          : application.target === 'caster' ||
-              application.target === 'controlledOperator' ||
-              application.target === 'party' ||
-              application.target === 'partyExceptCaster' ||
-              application.target === 'partyExceptCasterAndSameCharacterType' ||
-              application.target === 'casterAndControlledOperator' ||
-              application.target === 'casterAndLowestHealthRatioOperatorExceptCaster'
-            ? ('caster' as const)
-            : null;
+    const { target, source } = resolveCompiledBuffTargets(application, 'caster');
     // 动态目标不影响来源的确定性；两种绑定必须独立收集。
-    if (target !== null) registerRootBuffOwner(application.buffId, target);
-    const source =
-      application.source === 'enemy'
-        ? ('enemy' as const)
-        : application.source === 'currentAbilityEntity'
-          ? ('currentAbilityEntity' as const)
-          : application.source === undefined || application.source === 'caster'
-            ? ('caster' as const)
-            : null;
-    if (source !== null) registerRootBuffSource(application.buffId, source);
+    if (target !== undefined) registerRootBuffOwner(application.buffId, target);
+    if (source !== undefined) registerRootBuffSource(application.buffId, source);
   }
   let skillSlotReplacements: ReadonlyMap<string, readonly SkillBuffSlotReplacement[]> = new Map();
   const buffClosure = compileStandardStumpBuffClosure(
@@ -667,10 +669,14 @@ export function assembleOperatorDefinition(input: OperatorDefinitionAssemblyInpu
     input.gameplayTagRegistry,
     rootBuffSourceTargets,
     provenDefaultKeywordCarrierRootIds,
-    mergeCapturedBuffTargetGroups(applications),
+    mergeCapturedBuffTargetGroups([
+      ...applications,
+      ...[...projectileApplications.values()].flat(),
+    ]),
     dashBlackboards,
     input.externalBuffBlackboardReads,
     input.predefinedTagQueries,
+    projectileApplications,
   );
   const blocked = buffClosure.diagnostics.filter(item => item.status === 'blocked');
   if (blocked.length) throw new Error(`operator Buff closure blocked: ${JSON.stringify(blocked)}`);

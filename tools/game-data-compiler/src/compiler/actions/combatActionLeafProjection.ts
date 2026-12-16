@@ -704,9 +704,9 @@ export function compileActionNode(
       targetQuery(action.owner, 'buffOwner');
       return [];
     }
-    if (action.limitSource) {
-      throw new Error(`${sourcePath}: limited-source Buff finish is not supported`);
-    }
+    const limit = action.limitSource
+      ? { buffSource: targetQuery(action.buffSource, 'buffSource') }
+      : {};
     if (
       action.kind === 'buffFinishByQuery' &&
       action.settings.checkType === 'Tag' &&
@@ -726,6 +726,7 @@ export function compileActionNode(
           kind: 'finishBuffsByTag',
           parameters: {
             targets,
+            ...limit,
             finishSource,
             tagQueryType: action.settings.tagQuery.queryType,
             buffTags: projectGameplayTags(action.settings.tagQuery.tagIds, context, sourcePath),
@@ -746,6 +747,7 @@ export function compileActionNode(
     if (
       action.kind === 'buffFinishByQuery' &&
       action.settings.checkType === 'Environment' &&
+      !action.limitSource &&
       action.owner.targetSource === 'Owner' &&
       context.actionOwnerTarget === 'buffOwner' &&
       action.finishAll &&
@@ -781,6 +783,7 @@ export function compileActionNode(
           // TargetSettings：Buff 环境 Owner 是 Buff 接收者，
           // Source 是 Buff 来源。这里保持二者身份，不因多数样本使用 Owner 而合并。
           targets,
+          ...limit,
           finishSource,
           buffIds,
           reason: action.isFinishedEarly
@@ -2084,18 +2087,22 @@ const ACTION_VALUE_OPERATIONS: Readonly<
 /** 光环参数与原生回调分开投影；回调由序列编译器保留为入口。 */
 /** 空间简化仅影响范围候选；全局光环按已出生、存活的敌人集合查询。 */
 export function projectAuraTargets(aura: {
-  target: 'enemy' | 'party' | 'partyExceptOwner';
+  target: 'enemy' | 'party' | 'partyExceptOwner' | 'mainCharacter';
   global?: boolean;
   excludeOwner?: boolean;
 }): Extract<CompiledBuffStepSource, { kind: 'aura' }>['parameters']['targets'] {
   const excludeOwner = aura.excludeOwner === true || aura.target === 'partyExceptOwner';
-  if (aura.target !== 'enemy') return { kind: 'characterTeam', excludeOwner };
-  const targets = {
-    kind: 'enemyByTags' as const,
-    tagQueryType: 'hasAll' as const,
-    tags: [],
-    ...(aura.global === true ? { scope: 'global' as const } : {}),
-  };
+  if (aura.target === 'party' || aura.target === 'partyExceptOwner')
+    return { kind: 'characterTeam', excludeOwner };
+  const targets =
+    aura.target === 'mainCharacter'
+      ? { kind: 'mainCharacter' as const }
+      : {
+          kind: 'enemyByTags' as const,
+          tagQueryType: 'hasAll' as const,
+          tags: [],
+          ...(aura.global === true ? { scope: 'global' as const } : {}),
+        };
   return excludeOwner ? { kind: 'exclude', targets, excludeTargets: { kind: 'owner' } } : targets;
 }
 

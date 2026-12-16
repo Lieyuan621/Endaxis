@@ -59,9 +59,7 @@ export function projectTimelineHitReceipts(
   damages = projectTimelineEffects(
     entries,
     entries.reduce((maximum, entry) => Math.max(maximum, entry.frame), 0),
-    undefined,
-    [],
-    origins,
+    { targetIds: [], origins },
   ).skillDamages,
 ) {
   return {

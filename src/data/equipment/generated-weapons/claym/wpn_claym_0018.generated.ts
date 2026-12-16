@@ -211,7 +211,7 @@ const definition = {
       extendTags: [],
       blackboard: { duration: 0, imbue_scale: 0 },
       attributeModifiers: [],
-      lifecycleSequences: { enable: [{ $sequence: 'applyBuff_2' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'applyBuff_2' }] },
       actionGraph: {
         main: {
           nodes: {
@@ -264,7 +264,7 @@ const definition = {
           ],
         },
       ],
-      lifecycleSequences: { enable: [{ $sequence: 'skillAffix_1' }] },
+      lifecycleSequences: { duringEnable: [{ $sequence: 'skillAffix_1' }] },
       actionGraph: {
         main: {
           nodes: {

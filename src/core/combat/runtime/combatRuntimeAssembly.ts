@@ -2182,9 +2182,7 @@ export class CombatRuntimeAssembly {
     request: Parameters<LaunchProjectile>[0],
   ): ProjectileHitTargets | undefined {
     if (!request.hit) return undefined;
-    const arrival = request.schedule.callbacks.some(
-      callback => callback.event === 'hit' && callback.hitKind === 'arrival',
-    );
+    const hitKind = request.schedule.callbacks.find(callback => callback.event === 'hit')?.hitKind;
     let targets: readonly RuntimeTargetRef[] | undefined;
     switch (request.hit.target) {
       case 'allOperators':
@@ -2204,7 +2202,7 @@ export class CombatRuntimeAssembly {
         break;
     }
     // 到达命中保留发射时目标，不应用碰撞筛选。没有目标也保存为空，避免恢复时改选。
-    if (arrival)
+    if (hitKind === 'arrival')
       return {
         targets: targets ?? singleTargetList(request.hitTarget ?? this.#defaultAttackTarget()),
       };
@@ -2212,6 +2210,7 @@ export class CombatRuntimeAssembly {
       targets,
       onlyHitTargets: request.onlyHitTargets,
       hitTagFilter: request.hit.hitTagFilter,
+      blockOnMiss: hitKind === 'collisionOrBlock',
     };
   }
 

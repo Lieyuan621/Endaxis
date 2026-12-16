@@ -118,10 +118,12 @@ export interface DealDamageParameters {
   tags: readonly DamageTag[];
   /** DamageUnit.damageTags 携带的原生 GameplayTag；与 damageDecorateMask 分类位分开。 */
   gameplayTags?: readonly GameplayTag[];
-  /** 同一次命中在生命伤害之后结算的失衡伤害；原生同样允许从动作黑板读取。 */
+  /** 同一次命中的失衡伤害，支持从动作黑板读取。 */
   stagger?: LevelValues | ActionValueOperand;
   /** DefiniteValueCalculation.applyScale 启用时在失衡基础值之后乘用的倍率。 */
   staggerMultiplier?: LevelValues | ActionValueOperand;
+  /** 原生 Poise 单元排在 Hp 之前时先结算失衡。缺省先结算生命伤害。 */
+  staggerBeforeDamage?: boolean;
   /** 原生 Poise 单元 onlyEnableForMainChar；生命伤害仍正常结算。 */
   staggerOnlyWhenCasterControlled?: boolean;
   /** 原生 DamageUnit.damageProcessors 中只对当前伤害包生效的属性修正。 */
@@ -870,6 +872,8 @@ export interface CombatStepParameters {
   finishBuffsByTag: {
     /** 按原生查询顺序逐个结束 Buff 的接收者；不另建遍历动作。 */
     targets: ActionTargetQuery;
+    /** 仅结束由该查询首个实体施加的 Buff。省略时不限施加者。 */
+    buffSource?: ActionTargetQuery;
     /** Early/Absorbed 读取此查询的第一个对象；Other 不求值。 */
     finishSource: ActionTargetQuery;
     /** 标签集合匹配方式。 */
@@ -885,6 +889,8 @@ export interface CombatStepParameters {
   finishBuffsById: {
     /** 按原生查询顺序逐个结束 Buff 的接收者；不另建遍历动作。 */
     targets: ActionTargetQuery;
+    /** 仅结束由该查询首个实体施加的 Buff。省略时不限施加者。 */
+    buffSource?: ActionTargetQuery;
     /** Early/Absorbed 读取此查询的第一个对象；Other 不求值。 */
     finishSource: ActionTargetQuery;
     /** 每个接收者按列表顺序处理，不排序或去重。 */

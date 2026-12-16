@@ -6,8 +6,8 @@ import type { SkillBuffDefinition } from '../../../packages/game-data-contract/s
 import type {
   OperatorPassiveSkillDefinition,
   ComboSkillConditionDefinition,
+  OperatorDefinition,
 } from '../../../packages/game-data-contract/src/operators';
-import type { OperatorDefinition } from '../../../packages/game-data-contract/src/operators';
 export const fluoriteChr_0022_bounda_attack1ActionGraph = {
   main: {
     nodes: {
@@ -2392,7 +2392,7 @@ const fluoriteBuff3: SkillBuffDefinition = {
   extendTags: [],
   blackboard: { CD: 1, reduce: 1 },
   attributeModifiers: [],
-  lifecycleSequences: { enable: [{ $sequence: 'aura_1' }] },
+  lifecycleSequences: { duringEnable: [{ $sequence: 'aura_1' }] },
   actionGraph: fluoriteBuff3ActionGraph,
 };
 

@@ -3532,6 +3532,98 @@
         "sourceCharacterId": "chr_0040_sweetpie",
         "comboSkillGroupKey": "comboSkill"
       }
+    },
+    {
+      "slug": "mimino",
+      "exportName": "miminoGeneratedSource",
+      "gameId": "MIMINO",
+      "charId": "chr_0039_mimino",
+      "skillGroups": [
+        {
+          "key": "basicAttack",
+          "operationType": "basicAttack",
+          "skillKeys": [
+            "chr_0039_mimino_attack1",
+            "chr_0039_mimino_attack2",
+            "chr_0039_mimino_attack3",
+            "chr_0039_mimino_attack4",
+            "chr_0039_mimino_attack5"
+          ]
+        },
+        {
+          "key": "finisher",
+          "operationType": "finisher",
+          "skillKeys": ["chr_0039_mimino_power_attack"]
+        },
+        {
+          "key": "plungingAttack",
+          "operationType": "plungingAttack",
+          "skillKeys": ["chr_0039_mimino_plunging_attack_end"]
+        },
+        {
+          "key": "battleSkill",
+          "operationType": "battleSkill",
+          "skillKeys": ["chr_0039_mimino_normal_skill", "chr_0039_mimino_normal_skillcombo"],
+          "replacementPlacements": {
+            "chr_0039_mimino_normal_skillcombo": "sequence"
+          }
+        },
+        {
+          "key": "comboSkill",
+          "operationType": "comboSkill",
+          "skillKeys": ["chr_0039_mimino_combo_skill"]
+        },
+        {
+          "key": "ultimate",
+          "operationType": "ultimate",
+          "skillKeys": ["chr_0039_mimino_ultimate_skill"]
+        }
+      ],
+      "skills": [
+        {
+          "skillType": "basicAttack",
+          "levelSource": "basicAttack",
+          "sources": [
+            "chr_0039_mimino_attack1.json",
+            "chr_0039_mimino_attack2.json",
+            "chr_0039_mimino_attack3.json",
+            "chr_0039_mimino_attack4.json",
+            "chr_0039_mimino_attack5.json"
+          ]
+        },
+        {
+          "skillType": "finisher",
+          "levelSource": "basicAttack",
+          "source": "chr_0039_mimino_power_attack.json"
+        },
+        {
+          "skillType": "plungingAttack",
+          "levelSource": "basicAttack",
+          "source": "chr_0039_mimino_plunging_attack_end.json"
+        },
+        {
+          "skillType": "battleSkill",
+          "levelSource": "battleSkill",
+          "sources": ["chr_0039_mimino_normal_skill.json", "chr_0039_mimino_normal_skillcombo.json"]
+        },
+        {
+          "skillType": "comboSkill",
+          "levelSource": "comboSkill",
+          "source": "chr_0039_mimino_combo_skill.json"
+        },
+        {
+          "skillType": "ultimate",
+          "levelSource": "ultimate",
+          "source": "chr_0039_mimino_ultimate_skill.json"
+        }
+      ],
+      "runtimeTemplate": {
+        "sourceFile": "CharacterData/chr_0039_mimino.runtime-template.json",
+        "sourceSha256": "4fe0cb79ec969cf6d8aeec602390e4a6835d1878a4adb135e35f20493090dcfc",
+        "sourceCharacterId": "chr_0039_mimino",
+        "comboSkillGroupKey": "comboSkill"
+      },
+      "runtimeReplacementSkillKeys": ["chr_0039_mimino_normal_skillcombo"]
     }
   ]
 }

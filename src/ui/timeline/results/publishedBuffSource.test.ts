@@ -195,10 +195,12 @@ it('does not invent names without a publication or matching source', () => {
 
 it('发布后改动原技能块和移除轨道不会改变已发布命中的来源', () => {
   const scene = structuredClone(scenario);
-  const { resolve } = createCombatSources(scene, operators);
+  const { resolve, hasSkillCast } = createCombatSources(scene, operators);
   const track = scene.tracks[0]!;
   track.skillCasts.length = 0;
   scene.tracks[0] = null;
+  expect(hasSkillCast('cast')).toBe(true);
+  expect(hasSkillCast('passive:passive-t')).toBe(false);
   expect(resolve({ sourceActionId: 'cast' })).toEqual({
     kind: 'skill',
     slug: 'native',

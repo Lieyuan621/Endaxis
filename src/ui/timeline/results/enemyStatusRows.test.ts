@@ -4,11 +4,8 @@ import {
   layoutBuffTimelineSegments,
   mergeOverlappingBuffTimelineSegments,
 } from '../../../core/projection/buffTimelineViz';
-import {
-  isEnemyTimelineBuffVisible,
-  layoutEnemyStatusRows,
-  layoutEnemyOverviewStatuses,
-} from './enemyStatusRows';
+import { isEnemyTimelineBuffVisible } from '../../../core/projection/enemyStatusVisibility';
+import { layoutEnemyStatusRows, layoutEnemyOverviewStatuses } from './enemyStatusRows';
 
 const attachmentIds = new Set(['electric', 'heat']);
 function buff(buffId: string, extras: Partial<BuffTimelineSegment> = {}): BuffTimelineSegment {
