@@ -30,6 +30,7 @@ function snapshotReceipt(
   if (entry.subject) record.subject = Object.freeze({ ...entry.subject });
   if (entry.producedBy) record.producedBy = Object.freeze({ ...entry.producedBy });
   if (entry.runtimeSource) record.runtimeSource = Object.freeze({ ...entry.runtimeSource });
+  if (entry.damageTags) record.damageTags = Object.freeze([...entry.damageTags]);
   if (entry.data)
     record.data = Object.freeze(dataOwnership === 'take' ? entry.data : { ...entry.data });
   if (entry.buffDamageEffects)

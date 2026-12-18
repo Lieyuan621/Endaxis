@@ -2,6 +2,15 @@ import { expect, it } from 'vitest';
 import { CombatReceiptCollector } from './combatReceipt';
 import { createReceiptPrefixLookup, restoreCombatReceiptView } from './combatReceiptHistory';
 
+it('命中标签随回执冻结，后续修改伤害包不改变既有命中分类', () => {
+  const collector = new CombatReceiptCollector();
+  const damageTags: 'comboSkill'[] = ['comboSkill'];
+  collector.record({ event: 'DamageApplied', frame: 0, time: 0, damageTags }, 'take');
+  damageTags.length = 0;
+  expect(collector.entries[0]!.damageTags).toEqual(['comboSkill']);
+  expect(Object.isFrozen(collector.entries[0]!.damageTags)).toBe(true);
+});
+
 it('freezes nested skill multiplier provenance at the receipt boundary', () => {
   const collector = new CombatReceiptCollector();
   const source = {

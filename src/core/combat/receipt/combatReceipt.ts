@@ -3,6 +3,7 @@
  * 运行时只能追加已发生事实；本地化文本和面向 UI 的聚合结果不得写入回执。
  */
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
+import type { DamageTag } from '../../game-data/operatorDefinition';
 import type {
   ActionValueCalculation,
   AppliedDamageModifier,
@@ -56,6 +57,8 @@ export interface CombatReceiptEntry {
   /** 原生实体 Source，与直接创建者分别保存。 */
   readonly runtimeSource?: RuntimeTargetRef;
   readonly data?: Readonly<Record<string, CombatReceiptValue>>;
+  /** 命中自身的伤害标签，与触发这次伤害的施放类型分别记录。 */
+  readonly damageTags?: readonly DamageTag[];
   /** 本次命中冻结的技能倍率运算链，不属于可重算的 UI 投影。 */
   readonly skillMultiplierCalculation?: ActionValueCalculation;
   readonly appliedDamageModifiers?: readonly AppliedDamageModifier[];
@@ -128,6 +131,7 @@ export class CombatReceiptCollector implements CombatReceiptSink {
       entry.producedBy !== undefined ||
       entry.buffDamageEffects !== undefined ||
       entry.runtimeSource !== undefined ||
+      entry.damageTags !== undefined ||
       entry.skillMultiplierCalculation !== undefined ||
       entry.appliedDamageModifiers !== undefined ||
       entry.buffAttributeEffects !== undefined

@@ -85,9 +85,6 @@ export interface HealthDamageReceiptDetail extends Readonly<
   readonly buffInstanceId?: number;
   readonly buffOwnerId?: string;
   readonly sourceActionId?: string;
-  /** 本次伤害的明确爆发分类；来自伤害标签或旧兼容执行器，不通过同帧事件推测。 */
-  readonly spellBurstType?: string;
-  readonly spellBurstEnhanceFactor?: number;
   readonly skillType?: string;
   readonly attack?: number;
   readonly attackDetailOperatorBase?: number;
@@ -213,6 +210,7 @@ export function executeHealthDamage(input: ExecuteHealthDamageInput): HealthDama
           frame: input.clock.frame,
           time: input.clock.time,
           event: 'DamageApplied',
+          ...(input.tags.length ? { damageTags: input.tags } : {}),
           ...(input.appliedDamageModifiers?.length
             ? { appliedDamageModifiers: input.appliedDamageModifiers }
             : {}),

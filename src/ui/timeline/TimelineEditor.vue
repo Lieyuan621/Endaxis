@@ -6196,7 +6196,6 @@ function setMobileGuideFrame(frame: number | null): void {
     :initial-sequence="typeof hitDetailTarget === 'number' ? hitDetailTarget : undefined"
     :contribution-source-label="hitDetailContributionSourceLabel"
     :damage-type-label="damageElementLabel"
-    :skill-type-label="skillTypeLabel"
     :buff-stack-source-label="hitBuffStackLabel"
     @close="hitDetailTarget = null"
   />

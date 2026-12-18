@@ -1,3 +1,4 @@
+import type { DamageTag } from '../../../core/game-data/operatorDefinition';
 import { attackDetailLabels } from '../statDetailRows';
 
 export type BuffStackLabel = (kind: 'id' | 'tag', key: string) => string | undefined;
@@ -24,7 +25,12 @@ export function hitDetailLabels(
     result: t('hitDetail.result'),
     base: t('hitDetail.base'),
     multipliers: t('hitDetail.multipliers'),
-    skillType: t('hitDetail.skillType'),
+    damageCategory: t('hitDetail.damageCategory'),
+    triggeredBy: t('hitDetail.triggeredBy'),
+    damageTag: (tag: DamageTag) => t(`timeline.skillEditing.damageTagNames.${tag}`),
+    physicalStatus: t('effects.group.physical'),
+    artsReaction: t('effects.group.status'),
+    artsBurst: t('effects.group.burst'),
     element: t('hitDetail.element'),
     expectedDamage: t('hitDetail.expectedDamage'),
     actualDamage: t('hitDetail.actualDamage'),
@@ -50,7 +56,6 @@ export function hitDetailLabels(
     criticalRate: t('hitDetail.rawCritRate'),
     criticalRateStat: t('stats.crit_rate'),
     criticalDamageStat: t('stats.crit_dmg'),
-    rawCriticalRate: t('hitDetail.rawCritRate'),
     criticalRateCap: t('hitDetail.critRateCap'),
     criticalHit: t('hitDetail.criticalHit'),
     nonCriticalHit: t('hitDetail.nonCriticalHit'),

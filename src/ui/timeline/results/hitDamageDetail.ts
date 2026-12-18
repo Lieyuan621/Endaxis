@@ -7,6 +7,8 @@ import {
 } from '../../../../packages/game-data-contract/src/modifiers';
 import { ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE } from '../../../core/combat/attributes/operatorAttackAttributes';
 import { POISE_BREAK_BUFF_ID } from '../../../core/combat/buffs/poiseBreakBuffRuntime';
+import { isPhysicalInflictionDamage } from '../../../core/combat/damage/damageDecorationGroups';
+import { classifyDamageTags } from '../../../core/combat/damage/damageScaleAttributes';
 import {
   DAMAGE_SCALE_ZONES,
   type AppliedDamageModifier,
@@ -15,6 +17,7 @@ import {
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import type { ActionValueCalculation } from '../../../core/combat/state/foundationState';
 import type { OperatorPanelContributionReceipt } from '../../../core/compiler/resolveOperatorPanel';
+import type { DamageTag } from '../../../core/game-data/operatorDefinition';
 import { hitAttackBreakdown, type AttackBreakdown } from '../../../core/projection/attackBreakdown';
 import type { HitDetailLabels } from './hitDetailLabels';
 
@@ -22,13 +25,12 @@ export interface HitDamageSources {
   randomMode: 'expected' | 'sampled';
   sourceDescription?: (entry: CombatReceiptEntry) => string | undefined;
   buffLabel?: (item: AppliedDamageModifier) => string;
-  objects?: Pick<CombatObjectView, 'operatorLabel' | 'actionPresentation'>;
+  objects?: CombatObjectView;
   contributionSourceLabel: (
     entry: Pick<OperatorPanelContributionReceipt, 'source'>,
     sequence?: number,
   ) => string;
   damageTypeLabel: (value: string) => string;
-  skillTypeLabel: (value: string) => string;
 }
 
 interface DetailRow {
@@ -42,7 +44,6 @@ interface DetailRow {
 }
 
 interface DamageDetail {
-  readonly attackFormulaTooltip?: string;
   readonly attributeSources: Readonly<Record<string, readonly DetailRow[]>>;
   readonly formulaTooltip?: string;
   readonly key: number;
@@ -422,6 +423,41 @@ export function skillMultiplierCalculationRows(
   );
 }
 
+/** 沿用增伤结算的分类，同一命中可以有多种分类。施放类型不参与判断。 */
+function damageCategory(tags: readonly DamageTag[], labels: HitDetailLabels): string {
+  const categories = new Set<string>();
+  for (const type of classifyDamageTags(tags)) {
+    if (type.endsWith('Burst')) categories.add(labels.artsBurst);
+    else if (type === 'cryoAbnormal' && tags.includes('shatter'))
+      categories.add(labels.damageTag('shatter'));
+    else if (type.endsWith('Abnormal')) categories.add(labels.artsReaction);
+    else categories.add(labels.damageTag(type));
+  }
+  if (isPhysicalInflictionDamage(tags)) categories.add(labels.physicalStatus);
+  if (!categories.size && tags.includes('talentDamage'))
+    categories.add(labels.damageTag('talentDamage'));
+  if (!categories.size && tags.includes('dot')) categories.add(labels.damageTag('dot'));
+  return [...categories].join(' / ');
+}
+
+function hitTriggerName(entry: CombatReceiptEntry, objects?: CombatObjectView) {
+  const producer = entry.producedBy;
+  if (!objects?.actionPresentation || !producer || typeof entry.data?.castId !== 'string') return;
+  // 引爆者可能不是伤害归属者，只查本次命中明确关联的施放。
+  const { origins } = objects;
+  const hit = origins.get({ kind: 'receipt', sequence: entry.sequence });
+  const cast = origins.relations(hit, entry.sequence).find(link => link.relation === 'originCast')
+    ?.target.ref;
+  if (cast?.kind !== 'action') return;
+  if (
+    producer.kind === 'action' &&
+    producer.ownerId === cast.ownerId &&
+    producer.actionId === cast.actionId
+  )
+    return;
+  return objects.actionPresentation(cast.ownerId, cast.actionId)?.name;
+}
+
 /** 只展开当前命中页的冻结数值，详情不读取当前构筑或活动战斗状态。 */
 export function projectHitDamageDetail(
   entry: CombatReceiptEntry,
@@ -433,7 +469,6 @@ export function projectHitDamageDetail(
   const expectedDamage = finiteNumber(data.expectedDamage, actualValue);
   const nonCriticalDamage = finiteNumber(data.nonCriticalDamage, actualValue);
   const criticalDamage = finiteNumber(data.criticalDamage, actualValue);
-  const skillType = typeof data.skillType === 'string' ? data.skillType : null;
   const damageType = typeof data.damageType === 'string' ? data.damageType : null;
   const standardCalculation = data.standardCalculation === true;
   const damageScaleMultiplier = finiteNumber(data.damageScaleMultiplier, 1);
@@ -458,12 +493,11 @@ export function projectHitDamageDetail(
   if (sourceDescription) {
     contextRows.push({ label: labels.sourceLabel, value: sourceDescription });
   }
-  if (
-    skillType !== null &&
-    data.reactionDamageKind === undefined &&
-    data.spellBurstType === undefined
-  ) {
-    contextRows.push({ label: labels.skillType, value: props.skillTypeLabel(skillType) });
+  const category = damageCategory(entry.damageTags ?? [], labels);
+  if (category) contextRows.push({ label: labels.damageCategory, value: category });
+  const trigger = hitTriggerName(entry, props.objects);
+  if (trigger && trigger !== sourceDescription) {
+    contextRows.push({ label: labels.triggeredBy, value: trigger });
   }
   if (damageType !== null) {
     contextRows.push({ label: labels.element, value: props.damageTypeLabel(damageType) });
@@ -771,7 +805,6 @@ export function projectHitDamageDetail(
   ) as Record<AttributeModifierSlot, DetailRow[]>;
   return {
     formulaTooltip,
-    attackFormulaTooltip: attackDetail?.formula,
     attributeSources: Object.fromEntries(
       (attackDetail?.attributeContributions ?? []).map(row => [
         row.key,

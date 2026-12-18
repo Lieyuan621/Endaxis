@@ -1,6 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { reactive, effectScope, nextTick } from 'vue';
+import { createI18n } from 'vue-i18n';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import zh from '../../../i18n/locales/zh-CN/common.json';
 import {
   projectHitDamageDetail,
   skillMultiplierCalculationRows,
@@ -13,7 +16,6 @@ const sources: HitDamageSources = {
   randomMode: 'expected',
   contributionSourceLabel: () => '',
   damageTypeLabel: String,
-  skillTypeLabel: String,
 };
 const labels = {
   ...hitDetailLabels(
@@ -22,6 +24,99 @@ const labels = {
   ),
   damageZoneLabel: String,
 };
+
+const { t, te } = createI18n({ legacy: false, locale: 'zh', messages: { zh } }).global;
+const zhLabels = hitDetailLabels(t, te);
+const hit: CombatReceiptEntry = {
+  sequence: 1,
+  frame: 91,
+  time: 91 / 30,
+  event: 'DamageApplied',
+  sourceId: 'owner',
+  producedBy: { kind: 'buff', ownerId: 'enemy', instanceId: 1 },
+  data: { castId: 'cast', skillType: 'battleSkill' },
+};
+
+it.each<[NonNullable<CombatReceiptEntry['damageTags']>, string]>([
+  [['normalAttack', 'powerAttack'], '普通攻击'],
+  [['normalSkill', 'canBreakWeakness'], '战技'],
+  [['ultimateSkill'], '终结技'],
+  [['natureAbnormal'], '法术异常'],
+  [['fireAbnormal', 'dot'], '法术异常'],
+  [['crush'], '物理异常'],
+  [['natureBurst'], '法术爆发'],
+  [['shatter'], '碎冰'],
+  [['dot', 'remainArea'], '持续伤害'],
+  [['talentDamage'], '天赋伤害'],
+  [['normalSkill', 'comboSkill'], '战技 / 连携技'],
+])('根据命中标签 %j 展示伤害分类，不套用触发技能类型', (damageTags, value) => {
+  const detail = projectHitDamageDetail({ ...hit, damageTags }, sources, zhLabels);
+  expect(detail.contextRows).toEqual([{ label: '伤害分类', value }]);
+});
+
+it('从实际施放记录区分引爆者与结晶归属，直接命中不重复显示触发来源', () => {
+  const cast: CombatReceiptEntry = {
+    sequence: 0,
+    frame: 80,
+    time: 80 / 30,
+    event: 'SkillStarted',
+    sourceId: 'trigger',
+    data: { castId: 'cast' },
+  };
+  const crystal: CombatReceiptEntry = {
+    ...hit,
+    damageTags: ['comboSkill'],
+    data: {
+      ...hit.data,
+      damageType: '物理',
+      standardCalculation: true,
+      baseDamage: 3200,
+      skillMultiplierPercent: 400,
+    },
+  };
+  const direct: CombatReceiptEntry = {
+    ...hit,
+    sequence: 2,
+    sourceId: 'trigger',
+    damageTags: ['normalSkill'],
+    producedBy: { kind: 'action', ownerId: 'trigger', actionId: 'cast' },
+  };
+  const objects = {
+    origins: new CombatObjectOrigins([cast, crystal, direct]),
+    operatorLabel: String,
+    actionPresentation: (id: string, action: string) =>
+      id === 'trigger' && action === 'cast' ? { name: '引爆者 · 战技名', kind: '技能' } : undefined,
+  };
+  const detail = projectHitDamageDetail(
+    crystal,
+    {
+      ...sources,
+      objects,
+      sourceDescription: () => '管理员 · 源石结晶',
+    },
+    zhLabels,
+  );
+  expect(detail.contextRows).toEqual([
+    { label: '来源', value: '管理员 · 源石结晶' },
+    { label: '伤害分类', value: '连携技' },
+    { label: '触发来源', value: '引爆者 · 战技名' },
+    { label: '伤害属性', value: '物理' },
+  ]);
+  expect(detail.baseRows[0]).toMatchObject({ label: '伤害倍率', value: '400%' });
+  expect(detail.formulaTooltip).toContain('× 伤害倍率（4）');
+  expect(projectHitDamageDetail(direct, { ...sources, objects }, zhLabels).contextRows).toEqual([
+    { label: '伤害分类', value: '战技' },
+  ]);
+});
+
+it('缺少伤害分类和施放事实时，不能用技能类型或推测的技能名补齐', () => {
+  const objects = {
+    origins: new CombatObjectOrigins([hit]),
+    operatorLabel: String,
+    actionPresentation: () => ({ name: '未证实', kind: '技能' }),
+  };
+  expect(projectHitDamageDetail(hit, { ...sources, objects }, zhLabels).contextRows).toEqual([]);
+});
 
 it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次', () => {
   const entry: CombatReceiptEntry = {
@@ -97,7 +192,10 @@ it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次'
     entry,
     {
       ...sources,
-      objects: { operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id) },
+      objects: {
+        origins: new CombatObjectOrigins([entry]),
+        operatorLabel: id => (id === 'enemy:second' ? '第二目标' : id),
+      },
     },
     {
       ...labels,
@@ -387,7 +485,7 @@ it('projects expandable crit rows from the frozen hit facts', () => {
   };
   const testLabels: HitDetailLabels = {
     ...labels,
-    skillMultiplier: 'Skill Multiplier',
+    skillMultiplier: 'Damage Multiplier',
     baseMultiplier: '基础倍率',
     fixedMultiplier: '额外倍率',
     hitFraction: '本次命中占比',
@@ -450,7 +548,7 @@ it('projects expandable crit rows from the frozen hit facts', () => {
   }
   expect(detail.baseRows[0]).toMatchObject({
     kind: 'skillMultiplier',
-    label: 'Skill Multiplier',
+    label: 'Damage Multiplier',
     value: '324%',
   });
   expect(detail.skillMultiplierSources).toEqual([

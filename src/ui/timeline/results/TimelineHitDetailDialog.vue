@@ -123,7 +123,7 @@ const criticalLabel = computed(() => {
       <div v-if="detail" :key="detail.key" class="ea-detail-breakdown">
         <template v-if="detail.contextRows.length > 0">
           <div class="section-label">{{ labels.context }}</div>
-          <table class="stat-table">
+          <table class="stat-table hit-context">
             <tbody>
               <tr v-for="row in detail.contextRows" :key="row.label">
                 <td class="label-cell">{{ row.label }}</td>
@@ -198,8 +198,8 @@ const criticalLabel = computed(() => {
                 </el-icon>
                 {{ labels.attack }}
                 <EaTooltip
-                  v-if="detail.attackFormulaTooltip"
-                  :content="detail.attackFormulaTooltip"
+                  v-if="detail.attackDetail"
+                  :content="detail.attackDetail.formula"
                   placement="top"
                   :show-after="80"
                   popper-class="hit-detail-source-tooltip"
@@ -311,7 +311,7 @@ const criticalLabel = computed(() => {
                   <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
                 </tr>
                 <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
-                  <td class="label-cell indent-2">{{ labels.rawCriticalRate }}</td>
+                  <td class="label-cell indent-2">{{ labels.criticalRate }}</td>
                   <td class="value-cell">{{ pct(detail.criticalRateRaw) }}</td>
                 </tr>
                 <tr
@@ -387,6 +387,14 @@ const criticalLabel = computed(() => {
 </template>
 
 <style scoped>
+.hit-context .label-cell {
+  white-space: nowrap;
+  padding-right: var(--ea-space-2);
+}
+.hit-context .value-cell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .hit-detail-marks {
   gap: var(--ea-space-2);
 }
