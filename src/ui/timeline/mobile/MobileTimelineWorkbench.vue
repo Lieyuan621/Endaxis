@@ -33,6 +33,7 @@ import { useI18n } from 'vue-i18n';
 import {
   EaButton,
   EaCloseButton,
+  EaDeleteIcon,
   EaDrawer,
   EaNumberInput,
   EaPlusIcon,
@@ -48,7 +49,7 @@ import {
 } from '../../../core/project/schema';
 import type { TimelineDamageAnalysis } from '../results/timelineDamageAnalysis';
 import TimelineCursorOverlay from '../components/TimelineCursorOverlay.vue';
-import TimelineAppearanceIcon from '../components/TimelineAppearanceIcon.vue';
+import TimelinePreferenceRows from '../components/TimelinePreferenceRows.vue';
 import { formatTimelineFrame } from '../timeFormatting';
 import { TOUCH_DRAG_HOLD_MS, useLibraryTouchDrag } from '../../interaction/useLibraryTouchDrag';
 
@@ -303,7 +304,6 @@ const ticks = computed(() => {
   }
   return result;
 });
-const mobileRailWidth = 48;
 const operationLayout = computed(() => {
   const laneBottoms: number[] = [];
   const placed = [...props.operationHints]
@@ -358,13 +358,31 @@ const freezeBandsByCast = computed(() => {
   }
   return bands;
 });
+// 只移动读数，色带保持实际起止位置。
+function freezeLabelOffset(center: number): number {
+  const tickHeight = 1 + 2 + 10; // 刻度线、间距和文字
+  const minGap = (tickHeight + 11) / 2 + 2;
+  for (const tick of ticks.value) {
+    const distance = center - (tick.top + tickHeight / 2);
+    if (distance <= -minGap) break;
+    if (distance < minGap) return (distance < 0 ? -minGap : minGap) - distance;
+  }
+  return 0;
+}
 const activeFreezeBands = computed(() => {
+  if (!showFreezeEffects.value) return [];
   const castId = drag.value?.dragging
     ? drag.value.id
     : inspectorOpen.value
       ? props.selectedCastId
       : null;
-  return castId === null ? [] : (freezeBandsByCast.value.get(castId) ?? []);
+  if (castId === null) return [];
+  return (freezeBandsByCast.value.get(castId) ?? []).map(band => {
+    const top = frameY(band.startFrame);
+    const height = Math.max(2, frameY(band.endFrame) - top);
+    const labelOffset = freezeLabelOffset(top + height / 2);
+    return { top, height, labelOffset, duration: band.endFrame - band.startFrame };
+  });
 });
 const selectedCastDamage = computed(() =>
   props.selectedDamage.hitMarkers.reduce((sum, hit) => sum + hit.damage, 0),
@@ -780,7 +798,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             trigger="click"
             placement="bottom-end"
             :teleported="true"
-            :width="260"
+            :width="336"
             :show-arrow="true"
             popper-class="mobile-more-popper"
           >
@@ -808,18 +826,14 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 </svg>
               </EaButton>
             </template>
-            <div class="mobile-more-panel">
+            <div class="mobile-more-panel" data-keyboard-shortcut-scope="overlay">
               <section class="mobile-more-section">
                 <h4 class="mobile-more-section__title">
                   {{ t('timeline.header.sectionProject') }}
                 </h4>
                 <div class="mobile-project-actions">
                   <TimelineProjectFiles :menu="menu" mobile @close="moreOpen = false" />
-                  <EaButton
-                    size="sm"
-                    class="mobile-project-action mobile-project-action--wide"
-                    @click="openRecordingReplay"
-                  >
+                  <EaButton size="sm" class="mobile-project-action" @click="openRecordingReplay">
                     <VideoPlay width="14" height="14" aria-hidden="true" /><span>{{
                       t('battleInput.replay')
                     }}</span>
@@ -848,6 +862,13 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     :tick-width="2"
                     @click="displayPrefs[option] = !displayPrefs[option]"
                   />
+                  <TimelineToggleRow
+                    v-if="canCollapsePrep"
+                    :checked="prepExpanded"
+                    @click="emit('togglePrep')"
+                    :tick-width="2"
+                    :label="t('timeline.mobile.timeSettings.expandPrep')"
+                  />
                 </div>
               </section>
               <section class="mobile-more-section">
@@ -860,7 +881,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ><span class="mobile-time-setting-row__control"
                       ><EaNumberInput
                         :model-value="prepFrames / PROJECT_FPS"
-                        size="sm"
                         :disabled="scenarioReadOnly"
                         :min="0"
                         :step="0.5"
@@ -874,7 +894,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ><span class="mobile-time-setting-row__control"
                       ><EaNumberInput
                         :model-value="durationFrames / PROJECT_FPS"
-                        size="sm"
                         :disabled="scenarioReadOnly"
                         :max="MAX_BATTLE_DURATION_FRAMES / PROJECT_FPS"
                         :min="1"
@@ -886,107 +905,32 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                     ></label
                   >
                 </div>
-
-                <TimelineToggleRow
-                  v-if="canCollapsePrep"
-                  class="mobile-prep-setting"
-                  :checked="prepExpanded"
-                  @click="emit('togglePrep')"
-                  :tick-width="2"
-                  :label="t('timeline.mobile.timeSettings.expandPrep')"
-                />
               </section>
               <section class="mobile-more-section">
                 <h4 class="mobile-more-section__title">{{ t('timeline.header.sectionPrefs') }}</h4>
-                <h5 class="mobile-more-subtitle">{{ t('common.language') }}</h5>
-                <div class="mobile-locale" role="group" :aria-label="t('common.language')">
-                  <EaButton
-                    size="sm"
-                    class="mobile-locale__btn"
-                    :pressed="locale === 'zh-CN'"
-                    @click="emit('setLocale', 'zh-CN')"
-                    >{{ t('locale.zhCN') }}</EaButton
-                  ><EaButton
-                    size="sm"
-                    class="mobile-locale__btn"
-                    :pressed="locale === 'en'"
-                    @click="emit('setLocale', 'en')"
-                    >{{ t('locale.en') }}</EaButton
-                  >
-                </div>
-                <div class="mobile-appearance-row">
-                  <span class="mobile-appearance-row__label">{{ t('common.appearance') }}</span>
-                  <div
-                    class="mobile-appearance-row__btns"
-                    role="group"
-                    :aria-label="t('common.appearance')"
-                  >
-                    <EaButton
-                      size="sm"
-                      class="mobile-appearance-btn"
-                      :pressed="appearance === 'light'"
-                      :title="t('common.appearanceLight')"
-                      :aria-label="t('common.appearanceLight')"
-                      @click="emit('setAppearance', 'light')"
-                      ><TimelineAppearanceIcon mode="light" /></EaButton
-                    ><EaButton
-                      size="sm"
-                      class="mobile-appearance-btn"
-                      :pressed="appearance === 'dark'"
-                      :title="t('common.appearanceDark')"
-                      :aria-label="t('common.appearanceDark')"
-                      @click="emit('setAppearance', 'dark')"
-                      ><TimelineAppearanceIcon mode="dark"
-                    /></EaButton>
-                  </div>
-                </div>
-                <h5 class="mobile-more-subtitle mobile-more-subtitle--spaced">
-                  {{ t('display.keycapMode') }}
-                </h5>
-                <EaSelect
-                  size="sm"
-                  :model-value="keycapMode"
-                  :options="[
-                    { label: t('display.keyboardKeycaps'), value: 'keyboard' },
-                    { label: t('display.gamepadKeycaps'), value: 'gamepad' },
-                  ]"
-                  @change="
-                    value => {
-                      if (typeof value === 'string')
-                        emit('setKeycapMode', value as 'keyboard' | 'gamepad');
-                    }
-                  "
+                <TimelinePreferenceRows
+                  :keycap-mode="keycapMode"
+                  :locale="locale"
+                  :appearance="appearance"
+                  @set-keycap-mode="emit('setKeycapMode', $event)"
+                  @set-locale="emit('setLocale', $event)"
+                  @set-appearance="emit('setAppearance', $event)"
                 />
               </section>
               <section class="mobile-more-section">
-                <div class="mobile-project-actions mobile-project-actions--danger">
-                  <EaButton
-                    :disabled="projectReadOnly"
-                    size="sm"
-                    variant="danger"
-                    class="mobile-project-action"
-                    @click="
-                      moreOpen = false;
-                      menu.reset();
-                    "
-                    ><svg
-                      viewBox="0 0 24 24"
-                      width="14"
-                      height="14"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <polyline points="3 6 5 6 21 6" />
-                      <path
-                        d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
-                      /></svg
-                    ><span>{{ t('common.reset') }}</span></EaButton
-                  >
-                </div>
+                <EaButton
+                  :disabled="projectReadOnly"
+                  size="sm"
+                  variant="danger"
+                  class="mobile-project-action"
+                  @click="
+                    moreOpen = false;
+                    menu.reset();
+                  "
+                >
+                  <EaDeleteIcon />
+                  <span>{{ t('common.reset') }}</span>
+                </EaButton>
               </section>
             </div>
           </EaPopover>
@@ -1075,12 +1019,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
       <EaButton size="sm" @click="placement = null">{{ t('common.cancel') }}</EaButton>
     </div>
 
-    <div
-      v-if="view === 'timeline'"
-      ref="mobileScroll"
-      class="mobile-scroll"
-      :style="{ '--mobile-rail-width': `${mobileRailWidth}px` }"
-    >
+    <div v-if="view === 'timeline'" ref="mobileScroll" class="mobile-scroll">
       <div class="mobile-tracks-header">
         <span class="mobile-time-head">{{ t('timeline.mobile.time') }}</span>
         <div
@@ -1148,6 +1087,16 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             </div>
           </div>
         </div>
+        <div
+          v-for="(band, index) in activeFreezeBands"
+          :key="index"
+          class="mobile-freeze-band"
+          :style="{ top: `${band.top}px`, height: `${band.height}px` }"
+        >
+          <span :style="{ marginTop: `${band.labelOffset}px` }">{{
+            formatFrame(band.duration)
+          }}</span>
+        </div>
         <div class="mobile-timeline">
           <div
             v-if="prepFrames > 0"
@@ -1174,19 +1123,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             ></EaButton>
           </div>
           <div class="mobile-battle-start-line" :style="{ top: `${frameY(0)}px` }" />
-          <div v-if="showFreezeEffects && activeFreezeBands.length" class="mobile-freeze-layer">
-            <div
-              v-for="(band, index) in activeFreezeBands"
-              :key="index"
-              class="mobile-freeze-band"
-              :style="{
-                top: `${frameY(band.startFrame)}px`,
-                height: `${Math.max(1, frameY(band.endFrame) - frameY(band.startFrame))}px`,
-              }"
-            >
-              <span>{{ formatFrame(band.endFrame - band.startFrame) }}</span>
-            </div>
-          </div>
           <div
             v-for="track in tracks"
             :key="track.index"
@@ -1739,105 +1675,43 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .mobile-more-trigger.ea-button {
   width: 34px;
   min-width: 34px;
-  height: 24px;
-  padding: 0;
-  border-radius: 0;
 }
 :global(.mobile-more-popper) {
-  max-height: min(78vh, 640px);
-  overflow-y: auto;
+  max-width: calc(100vw - 24px);
 }
 .mobile-more-panel {
-  display: flex;
-  flex-direction: column;
+  --preference-size: 34px;
+  --preference-width: 140px;
+  max-height: calc(100dvh - 88px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  margin-right: -6px;
+  padding-right: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .mobile-more-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ea-space-2);
 }
 .mobile-more-section + .mobile-more-section {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--ea-border);
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ea-border-soft);
 }
 .mobile-more-section__title {
   margin: 0;
-  color: color-mix(in srgb, var(--ea-gold) 90%, transparent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-}
-.mobile-more-subtitle {
-  margin: 0;
   color: var(--ea-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
-.mobile-more-subtitle--spaced {
-  margin-top: 4px;
+.mobile-more-section :deep(.header-more-check-row) {
+  min-height: var(--preference-size);
+  height: auto;
+  font-size: 12px;
 }
-.mobile-locale {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-}
-.mobile-locale__btn.ea-button,
-.mobile-appearance-btn.ea-button {
-  min-width: 0;
-  --ea-control-bg: var(--ea-fill-soft);
-  --ea-control-border: var(--ea-border);
-  --ea-control-fg: var(--ea-fg-secondary);
-  --ea-control-bg-hover: var(--ea-btn-primary-hover-bg);
-  --ea-control-border-hover: var(--ea-btn-primary-border);
-  --ea-control-fg-hover: var(--ea-btn-primary-fg);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-.mobile-locale__btn.ea-button {
-  width: 100%;
-  padding: 5px 4px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.mobile-locale__btn.ea-button[aria-pressed='true'],
-.mobile-appearance-btn.ea-button[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--ea-gold) 50%, transparent);
-  background: color-mix(in srgb, var(--ea-gold) 10%, transparent);
-  color: #ffe38a;
-}
-:global(html[data-theme='light'] .mobile-locale__btn.ea-button[aria-pressed='true']),
-:global(html[data-theme='light'] .mobile-appearance-btn.ea-button[aria-pressed='true']) {
-  border-color: color-mix(in srgb, var(--ea-selection) 55%, transparent);
-  background: color-mix(in srgb, var(--ea-selection) 10%, transparent);
-  color: var(--ea-selection);
-}
-.mobile-appearance-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  margin-top: 2px;
-}
-.mobile-appearance-row__label {
-  color: var(--ea-fg-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.mobile-appearance-row__btns {
-  display: inline-grid;
-  grid-template-columns: repeat(2, 28px);
-  gap: 4px;
-}
-.mobile-appearance-btn.ea-button {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
+.mobile-more-section :deep(.header-more-check-row span) {
+  white-space: normal;
+  line-height: 1.25;
 }
 .mobile-time-settings {
   display: flex;
@@ -1856,7 +1730,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 }
 .mobile-time-setting-row__control {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 0 0 var(--preference-width);
   align-items: center;
   gap: 6px;
   color: var(--ea-fg-muted);
@@ -1866,18 +1740,14 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
     monospace;
 }
 .mobile-time-setting-row__control :deep(.ea-number-input) {
-  width: 116px;
-}
-.mobile-prep-setting {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 .mobile-project-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-.mobile-project-actions--danger {
-  grid-template-columns: minmax(0, 1fr);
 }
 :deep(.mobile-project-action--wide) {
   grid-column: 1 / -1;
@@ -1885,10 +1755,9 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 :deep(.mobile-project-action.ea-button) {
   width: 100%;
   min-width: 0;
+  min-height: var(--preference-size);
   justify-content: flex-start;
-  --ea-control-bg: var(--ea-fill-soft);
-  --ea-control-border: var(--ea-border);
-  --ea-control-fg: var(--ea-fg-secondary);
+  font-size: 12px;
 }
 .mobile-rename {
   min-width: 0;
@@ -1990,6 +1859,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   color: var(--ea-fg-muted);
 }
 .mobile-scroll {
+  --mobile-rail-width: 48px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2287,18 +2157,12 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   height: 21px;
   flex: 0 0 21px;
 }
-.mobile-freeze-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-}
 .mobile-freeze-band {
   position: absolute;
-  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  left: var(--mobile-rail-width);
   right: 0;
-  min-height: 2px;
-  box-sizing: border-box;
   border-block: 1px dashed color-mix(in srgb, var(--ea-fg) 24%, transparent);
   background: color-mix(in srgb, var(--ea-panel) 52%, transparent);
   box-shadow: inset 0 0 14px color-mix(in srgb, #000 38%, transparent);
@@ -2306,16 +2170,19 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .mobile-freeze-band span {
   position: absolute;
   top: 50%;
-  right: 4px;
+  right: calc(100% + 2px);
   transform: translateY(-50%);
-  color: var(--ea-fg-muted);
-  font-size: 9px;
+  color: var(--ea-freeze-fg);
+  text-shadow: 0 0 2px var(--ea-fill-muted);
+  font-size: 11px;
   font-weight: 800;
+  line-height: 1;
   white-space: nowrap;
 }
 :global(html[data-theme='light'] .mobile-freeze-band) {
-  background: rgb(209 223 241 / 45%);
-  box-shadow: inset 0 0 14px rgb(52 75 103 / 12%);
+  border-block-color: var(--ea-freeze-edge);
+  background: var(--ea-freeze-band);
+  box-shadow: none;
 }
 .mobile-stagger-layer {
   position: absolute;

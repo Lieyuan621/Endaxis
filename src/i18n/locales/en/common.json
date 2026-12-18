@@ -787,7 +787,6 @@
       "shortcutsLabel": "Shortcuts",
       "shortcutsTooltip": "View all keyboard shortcuts",
       "languageTooltip": "Language",
-      "languageLabel": "Language",
       "languageLoadFailed": "Could not switch languages. Check your connection and try again.",
       "loadTooltip": "Import a project, operator preset, or input recording JSON, or a PNG containing project data",
       "receiveTooltip": "Paste data code to import project",
@@ -856,7 +855,7 @@
     },
     "mobile": {
       "time": "Time",
-      "import": "Import",
+      "import": "Paste code",
       "undo": "Undo",
       "redo": "Redo",
       "loadout": {
@@ -887,7 +886,7 @@
         "showDurationBars": "Duration bars",
         "showFreezeEffects": "Freeze effects",
         "showStaggerBreaks": "Stagger breaks",
-        "showOperationHints": "Operation keycaps"
+        "showOperationHints": "Key prompts"
       },
       "actionInfo": {
         "title": "Skill Info",

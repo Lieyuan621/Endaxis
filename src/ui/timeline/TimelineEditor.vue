@@ -1476,7 +1476,7 @@ const mobileTracks = computed<MobileTrack[]>(() =>
           visualStartFrame,
           durationFrames: endFrame - visualStartFrame,
           color: cast.color ?? skillAccentColor(cast.operationType, track.operatorElement),
-          isAttack: cast.operationType === 'basicAttack',
+          operationType: cast.operationType,
           disabled: cast.disabled,
           locked: cast.locked,
           combatBadges: statuses.map(({ segment, icon }) => ({
@@ -2764,6 +2764,7 @@ const GAUGE_ELEMENT_COLORS: Readonly<Record<string, string>> = {
 };
 
 function gaugeColorFor(element: TimelineTrackViewModel['operatorElement']): string {
+  if (element === 'physical' && appearance.value === 'light') return 'var(--ea-fg-muted)';
   return GAUGE_ELEMENT_COLORS[element ?? ''] ?? '#00e5ff';
 }
 
@@ -6280,6 +6281,29 @@ function setMobileGuideFrame(frame: number | null): void {
 </template>
 
 <style>
+.time-dilation-segment {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .time-dilation-segment::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 200%;
+    animation: time-dilation-shimmer 1.5s linear infinite;
+  }
+}
+@keyframes time-dilation-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(50%);
+  }
+}
 .recorded-keycap-pulse {
   --keycap-peak-brightness: 1.75;
   z-index: 5 !important;

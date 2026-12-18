@@ -227,6 +227,94 @@ test.describe('移动端操作', () => {
     await expect(page.locator('.mobile-scenario-select')).toContainText('新方案');
   });
 
+  for (const [skill, theme] of [
+    ['comboSkill', 'dark'],
+    ['ultimate', 'light'],
+  ] as const) {
+    test(`${skill} 冷却条在手机和桌面的线色、文字色和透明度一致`, async ({ page }) => {
+      await page.addInitScript(
+        value => localStorage.setItem('endaxis:appearance:v1', value),
+        theme,
+      );
+      await openProject(page, perlicaProject(skill, 90));
+      const mobile = page.locator('.mobile-duration-bar.is-cooldown');
+      await expect(mobile).toBeVisible();
+      const line = await mobile
+        .locator('.mobile-duration-bar__line')
+        .evaluate(el => getComputedStyle(el).backgroundColor);
+      const text = await mobile
+        .locator('.mobile-duration-bar__text')
+        .evaluate(el => getComputedStyle(el).color);
+      const opacity = await mobile.evaluate(el => getComputedStyle(el).opacity);
+      await page.setViewportSize({ width: 1440, height: 960 });
+      const desktop = page.locator('.cooldown-timeline-bar');
+      await expect(desktop).toHaveCSS('background-color', line);
+      await expect(desktop.locator('.duration-bar__duration')).toHaveCSS('color', text);
+      await expect(desktop).toHaveCSS('opacity', opacity);
+    });
+  }
+
+  test('窄屏长按最右轨道时，冻屏时长在时间栏内避开整秒刻度', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.addInitScript(() => localStorage.setItem('endaxis:appearance:v1', 'light'));
+    // 让冻屏中点落在第 1 秒的刻度文字上。
+    const project = perlicaProject('comboSkill', 22);
+    const tracks = project.scenarios[0]!.tracks;
+    [tracks[0], tracks[3]] = [tracks[3]!, tracks[0]!];
+    await openProject(page, project);
+    const skill = page.locator('.mobile-track-col').last().locator('.mobile-action-block');
+    const segment = skill.locator('.time-dilation-segment');
+    await expect(segment).toBeVisible();
+    expect(await segment.evaluate(el => getComputedStyle(el, '::after').animationName)).not.toBe(
+      'none',
+    );
+    const rail = await box(page.locator('.mobile-time-rail'));
+    const duration = page.locator('.mobile-freeze-band span');
+    await skill.hover();
+    await page.mouse.down();
+    const label = await box(duration);
+    const tick = await box(page.locator('.mobile-time-label').nth(1));
+    expect(label.y + label.height <= tick.y || label.y >= tick.y + tick.height).toBe(true);
+    await expect(duration).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.mouse.up();
+    expect(label.x).toBeGreaterThanOrEqual(rail.x);
+    expect(label.x + label.width).toBeLessThanOrEqual(rail.x + rail.width);
+    await expect(duration).toBeHidden();
+  });
+
+  test('窄屏更多菜单切换键位、语言与主题，显示开关不影响冷却分类', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await openProject(page, perlicaProject('comboSkill'));
+    const cooldown = page.locator('.mobile-duration-bar.is-cooldown');
+    await expect(cooldown).toBeVisible();
+    await page.locator('.mobile-more-trigger').tap();
+    const menu = page.locator('.mobile-more-panel');
+    await menu.getByRole('button', { name: '持续时间' }).tap();
+    await expect(cooldown).toBeHidden();
+    await menu.getByRole('button', { name: '持续时间' }).tap();
+    await expect(cooldown).toBeVisible();
+    await menu.getByRole('button', { name: '手柄' }).tap();
+    await menu.getByRole('button', { name: '浅色' }).tap();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(cooldown).toHaveCSS('color', 'rgb(118, 84, 17)');
+    await menu.getByRole('button', { name: 'EN', exact: true }).tap();
+    await expect(menu.getByRole('button', { name: 'Gamepad' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(await menu.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const clipped = await menu
+      .locator('.header-more-check-row span')
+      .evaluateAll(labels =>
+        labels.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent),
+      );
+    expect(clipped).toEqual([]);
+    await menu.getByRole('button', { name: 'Paste code' }).tap();
+    await expect(menu).toBeHidden();
+    await expect(page.getByText('Paste the data code', { exact: false })).toBeVisible();
+  });
+
   test('干员状态按钮仍能打开独立编辑窗口', async ({ page }) => {
     await openProject(page, perlicaProject());
     await expect(page.locator('.mobile-viewer-root')).toBeVisible();

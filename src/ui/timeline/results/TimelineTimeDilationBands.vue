@@ -40,7 +40,6 @@ const visibleBands = computed(() =>
 <style scoped>
 .time-dilation-bands {
   position: absolute;
-  z-index: 5;
   inset: 60px 0 0;
   overflow: hidden;
   pointer-events: none;
@@ -50,36 +49,44 @@ const visibleBands = computed(() =>
   position: absolute;
   top: 0;
   bottom: 0;
-  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: visible;
+}
+
+.time-dilation-band::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
   border-inline: 1px dashed rgba(255, 255, 255, 0.2);
   background: rgba(0, 0, 0, 0.3);
   box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.5);
-  animation: time-dilation-fade-in 0.2s ease-out;
 }
 
 .time-dilation-duration {
-  color: rgba(255, 255, 255, 0.4);
+  /* 只把读数放到轨道分隔线之上，色带仍在时间标记下方。 */
+  z-index: 41;
+  color: var(--ea-freeze-fg);
+  text-shadow: 0 0 2px var(--ea-bg);
   font:
-    700 10px/1 'Roboto Mono',
+    700 11px/1 'Roboto Mono',
     monospace;
   white-space: nowrap;
-  text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
   user-select: none;
 }
 
-html[data-theme='light'] .time-dilation-band {
-  border-inline-color: var(--ea-border-strong);
-  background: color-mix(in srgb, var(--ea-accent) 10%, transparent);
-  box-shadow: inset 0 0 20px var(--ea-shadow);
+html[data-theme='light'] .time-dilation-band::before {
+  border-inline-color: var(--ea-freeze-edge);
+  background: var(--ea-freeze-band);
+  box-shadow: none;
 }
 
-html[data-theme='light'] .time-dilation-duration {
-  color: var(--ea-primary-fg);
-  text-shadow: 0 0 4px var(--ea-workbench-panel);
+@media (prefers-reduced-motion: no-preference) {
+  .time-dilation-band::before,
+  .time-dilation-duration {
+    animation: time-dilation-fade-in 0.2s ease-out;
+  }
 }
 
 @keyframes time-dilation-fade-in {

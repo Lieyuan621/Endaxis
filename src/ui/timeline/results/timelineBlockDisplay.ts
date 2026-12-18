@@ -1,3 +1,7 @@
+import type { OperationType } from '../../../core/game-data/operatorDefinition';
+import type { Appearance } from '../../appearance/appearance';
+import { lightTrackColors } from '../../gameColors';
+
 export interface TimelineBlockDisplay {
   label: string;
   warningText: string;
@@ -85,4 +89,11 @@ export function skillTypeColor(operation: string | null) {
     default:
       return '#8c8c8c';
   }
+}
+
+/** 冷却按操作类型着色，不跟随干员属性或技能块的自定义颜色。 */
+export function skillCooldownColor(operation: OperationType | null, appearance: Appearance) {
+  if (operation === 'comboSkill') return 'var(--ea-gold-ink, var(--ea-gold))';
+  const color = operation === 'ultimate' ? skillTypeColor(operation) : '#ff6fae';
+  return appearance === 'light' ? lightTrackColors(color).ink : color;
 }

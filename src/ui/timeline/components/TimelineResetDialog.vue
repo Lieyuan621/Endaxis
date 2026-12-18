@@ -316,10 +316,8 @@ function confirm() {
 }
 
 :global(html[data-theme='light'] .timeline-reset-dialog) {
-  --ea-panel-bg: #fff;
-  --ea-fg: #202020;
-  --ea-text-muted: #676767;
-  --ea-border: rgba(0, 0, 0, 0.16);
+  --ea-panel-bg: var(--ea-dialog-bg);
+  --ea-text-muted: var(--ea-fg-muted);
 }
 
 :global(html[data-theme='light'] .timeline-reset-option__radio) {
@@ -329,6 +327,6 @@ function confirm() {
 :global(
   html[data-theme='light'] .timeline-reset-option[aria-checked='true'] .timeline-reset-option__radio
 ) {
-  box-shadow: inset 0 0 0 3px #fff;
+  box-shadow: inset 0 0 0 3px var(--ea-dialog-bg);
 }
 </style>

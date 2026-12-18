@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { TimelineAxis } from '../timelineGeometry';
 /**
- * 干员轨道上的终结技能量曲线（对齐旧版 GaugeOverlay 的最终视觉）。
- * 曲线只在 50px 技能带内绘制：普通低透明折线 + 满能量双层高亮线，不画面积填充。
+ * 干员轨道上的终结技能量曲线。
+ * 曲线只在 50px 技能带内绘制。满能量时加粗，深色主题额外叠加发光层。
  */
 import { computed } from 'vue';
 import type { OperatorUltimateEnergyCurve } from '../../../core/projection/resourceCurves';
@@ -14,7 +14,6 @@ const props = defineProps<{
   durationFrames: number;
 }>();
 
-/** 旧版 GaugeOverlay 的 50px 曲线带。根容器外框 54px 并垂直居中，SVG 自身保持 50px。 */
 const CHART_HEIGHT = 50;
 const chart = computed(() => {
   const { curve, axis, durationFrames } = props;
@@ -40,24 +39,11 @@ const chart = computed(() => {
   }
   return { path, fullSegments, endX };
 });
-
-/** 曲线身份为空时仍给 SVG filter 一个稳定 id；有曲线时按 operatorId 保持唯一。 */
-const glowFilterId = computed(() => `glow-${props.curve?.operatorId ?? 'none'}`);
 </script>
 
 <template>
   <div class="track-gauge">
     <svg class="track-gauge-svg" :height="CHART_HEIGHT" :width="chart.endX">
-      <defs v-if="curve !== null">
-        <filter :id="glowFilterId" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="1.5" result="coloredBlur" />
-          <feMerge>
-            <feMergeNode in="coloredBlur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
       <path
         v-if="chart.path"
         :d="chart.path"
@@ -90,7 +76,6 @@ const glowFilterId = computed(() => `glow-${props.curve?.operatorId ?? 'none'}`)
         :y2="1"
         :stroke="color"
         class="full-gauge-glow no-events"
-        :filter="`url(#${glowFilterId})`"
       />
     </svg>
   </div>
@@ -132,6 +117,10 @@ const glowFilterId = computed(() => `glow-${props.curve?.operatorId ?? 'none'}`)
   transform: translateY(1px);
   will-change: opacity, transform;
   animation: glow 2s ease-in-out infinite alternate;
+}
+
+html[data-theme='light'] .full-gauge-glow {
+  display: none;
 }
 
 @keyframes glow {

@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { lightTrackColors } from '../../gameColors';
-import { type MobileCast, formatMobileSeconds, PX_PER_FRAME } from './mobileCastPresentation';
+import { skillCooldownColor } from '../results/timelineBlockDisplay';
+import {
+  type MobileCast,
+  type MobileDurationBar,
+  formatMobileSeconds,
+  PX_PER_FRAME,
+} from './mobileCastPresentation';
 
 const props = defineProps<{
   cast: MobileCast;
@@ -15,6 +21,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ start: [event: PointerEvent]; select: []; open: [] }>();
 
+const isAttack = computed(() => props.cast.operationType === 'basicAttack');
 const castColors = computed(() => {
   const { cast, appearance } = props;
   if (appearance !== 'light') return { '--mobile-cast-color': cast.color };
@@ -22,9 +29,15 @@ const castColors = computed(() => {
   return {
     '--mobile-cast-color': edge,
     borderColor: edge,
-    background: cast.isAttack ? attackFill : fill,
+    background: isAttack.value ? attackFill : fill,
   };
 });
+
+function durationColor(bar: MobileDurationBar) {
+  if (bar.kind === 'cooldown')
+    return skillCooldownColor(props.cast.operationType, props.appearance);
+  return props.appearance === 'light' ? lightTrackColors(bar.color).ink : bar.color;
+}
 
 // 预览位置只由正在拖动的技能块读取，避免每次移动都刷新整条轨道。
 const top = computed(() => {
@@ -57,11 +70,12 @@ const bands = computed(() => {
     v-show="showDurationBars"
     :key="`${cast.id}-${bar.id}`"
     class="mobile-duration-bar"
+    :class="{ 'is-cooldown': bar.kind === 'cooldown' }"
     :style="{
       top: `${frameY(bar.startFrame)}px`,
       height: `${Math.max(10, frameY(bar.endFrame) - frameY(bar.startFrame))}px`,
       right: `${2 + bar.lane * 10}px`,
-      color: appearance === 'light' ? lightTrackColors(bar.color).ink : bar.color,
+      color: durationColor(bar),
     }"
   >
     <span class="mobile-duration-bar__start" />
@@ -77,7 +91,7 @@ const bands = computed(() => {
       'is-selected': selected,
       'is-dragging': drag,
       'is-disabled': cast.disabled,
-      'is-attack': cast.isAttack,
+      'is-attack': isAttack,
       'has-multiple-badges': showAnomalies && cast.combatBadges.length > 1,
     }"
     :style="{
@@ -94,14 +108,13 @@ const bands = computed(() => {
     @keydown.enter.prevent="emit('open')"
     @keydown.space.prevent="emit('open')"
   >
-    <div
+    <span
       v-for="(band, index) in bands"
       :key="`${cast.id}-freeze-${index}`"
-      class="mobile-action-freeze"
+      class="time-dilation-segment"
       :style="{ top: `${band.top}px`, height: `${band.height}px` }"
-    >
-      <span class="mobile-action-freeze__shimmer" />
-    </div>
+      aria-hidden="true"
+    />
     <span class="mobile-action-text">{{ cast.label }}</span>
     <small v-if="drag" class="mobile-action-drag-time">{{
       formatMobileSeconds(drag.previewFrame)
@@ -172,7 +185,7 @@ const bands = computed(() => {
   opacity: 0.45;
 }
 :global(html[data-theme='light'] .mobile-action-block) {
-  box-shadow: none;
+  box-shadow: var(--ea-action-highlight);
 }
 :global(html[data-theme='light'] .mobile-action-block:is(.is-selected, .is-dragging)) {
   outline-color: var(--ea-selection);
@@ -181,36 +194,15 @@ const bands = computed(() => {
 :global(html[data-theme='light'] .mobile-action-block.is-disabled) {
   opacity: 0.65;
 }
-.mobile-action-freeze {
-  position: absolute;
+.time-dilation-segment {
   left: 0;
   right: 0;
-  z-index: 1;
   max-height: calc(100% - 1px);
-  overflow: hidden;
-  border-bottom: 1px solid color-mix(in srgb, var(--ea-fg) 30%, transparent);
-  background: color-mix(in srgb, var(--ea-fg) 6%, transparent);
-  pointer-events: none;
+  border-bottom: 1px solid var(--ea-freeze-edge, color-mix(in srgb, var(--ea-fg) 30%, transparent));
+  background: var(--ea-freeze-fill, color-mix(in srgb, var(--ea-fg) 6%, transparent));
 }
-.mobile-action-freeze__shimmer {
-  position: absolute;
-  inset: 0;
-  width: 200%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--ea-fg) 16%, transparent),
-    transparent
-  );
-  animation: mobile-freeze-shimmer 1.5s linear infinite;
-}
-@keyframes mobile-freeze-shimmer {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(50%);
-  }
+.time-dilation-segment::after {
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 15%), transparent);
 }
 .mobile-action-icons {
   position: absolute;
@@ -304,10 +296,15 @@ const bands = computed(() => {
   width: 2px;
   pointer-events: none;
 }
+.mobile-duration-bar.is-cooldown {
+  opacity: var(--ea-cooldown-opacity);
+}
 .mobile-duration-bar__line {
   flex: 1 1 auto;
   width: 2px;
   background: currentColor;
+}
+.mobile-duration-bar:not(.is-cooldown) .mobile-duration-bar__line {
   opacity: 0.9;
 }
 .mobile-duration-bar__start,

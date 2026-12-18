@@ -287,7 +287,7 @@ function prepareDrag(event: PointerEvent) {
 }
 
 html[data-theme='light'] .skill-card {
-  background: var(--ea-workbench-panel);
+  background: var(--ea-workbench-main);
   border-color: var(--ea-border);
 }
 html[data-theme='light'] .card-body,

@@ -14,7 +14,7 @@ import { EditPen } from '@element-plus/icons-vue';
 import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import { PROJECT_FPS } from '../../../core/project/schema';
 import { useAppearance } from '../../appearance/useAppearance';
-import { hexToRgba, lightenColor, lightTrackColors } from '../../gameColors';
+import { hexToRgba, lightTrackColors } from '../../gameColors';
 import type { ConnectionPreview } from './useTimelineConnectionDrag';
 import type { TimelineConnectionPort } from './timelineConnections';
 import {
@@ -24,6 +24,7 @@ import {
 
 import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
 import {
+  skillCooldownColor,
   skillTypeColor,
   type TimelineBlockDisplay,
   type TimelineDurationBar,
@@ -109,7 +110,6 @@ const blockStyle = computed(() => {
   const light = appearance.value === 'light';
   const palette = light ? lightTrackColors(accent) : null;
   const fill = operationType === 'basicAttack' ? palette?.attackFill : palette?.fill;
-  const cooldown = operationType === 'ultimate' ? skillTypeColor(operationType) : '#ff6fae';
   const warningOffset = props.warning ? 14 : 0;
   const disabledOffset = props.showDecorations && props.disabled ? 14 : 0;
   const style: Record<string, string> = {
@@ -117,26 +117,22 @@ const blockStyle = computed(() => {
     zIndex: `calc(${props.moving ? 20000 : props.selected ? 10000 : 10} + ${props.stackOrder})`,
     '--action-accent': palette?.edge ?? accent,
     '--action-fill': fill ?? hexToRgba(accent, 0.15),
-    '--cooldown-accent':
-      operationType === 'comboSkill'
-        ? 'var(--ea-gold-ink, var(--ea-gold))'
-        : light
-          ? lightTrackColors(cooldown).ink
-          : cooldown,
+    '--cooldown-accent': skillCooldownColor(operationType, appearance.value),
     '--enhancement-accent': light ? lightTrackColors('#b37feb').ink : '#b37feb',
     '--disabled-mark-right': `${2 + warningOffset}px`,
     '--edited-mark-right': `${2 + warningOffset + disabledOffset}px`,
   };
   if (operationType === 'basicAttack') {
-    style['--action-attack-border'] = palette?.edge ?? hexToRgba(accent, 0.4);
+    style['--action-attack-border'] = light
+      ? 'color-mix(in srgb, var(--action-accent) 86%, white)'
+      : hexToRgba(accent, 0.4);
   }
-  if (operationType === 'comboSkill' || operationType === 'ultimate') {
-    style['--action-glow'] = hexToRgba(accent, light ? 0.1 : 0.5);
+  if (!light && (operationType === 'comboSkill' || operationType === 'ultimate')) {
+    style['--action-glow'] = hexToRgba(accent, 0.5);
   }
-  if (operationType === 'ultimate') {
-    style['--action-ultimate-center'] = light ? lightenColor(accent, 0.65) : hexToRgba(accent, 0.5);
-    style['--action-ultimate-middle'] = palette?.fill ?? hexToRgba(accent, 0.2);
-    style['--action-ultimate-edge'] = light ? lightenColor(accent, 0.86) : hexToRgba(accent, 0.1);
+  if (!light && operationType === 'ultimate') {
+    style['--action-ultimate-middle'] = hexToRgba(accent, 0.2);
+    style['--action-ultimate-edge'] = hexToRgba(accent, 0.1);
   }
   return style;
 });
@@ -218,9 +214,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
         class="time-dilation-segment"
         :style="{ left: `${segment.left}px`, width: `${segment.width}px` }"
         aria-hidden="true"
-      >
-        <span class="time-dilation-shimmer"></span>
-      </span>
+      />
     </template>
     <span class="action-label">{{ displayLabel }}</span>
     <template v-if="showDecorations && operationType === 'ultimate' && !disabled">
@@ -374,7 +368,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
   background-color: var(--action-surface);
   background-image: linear-gradient(var(--action-fill), var(--action-fill));
   color: var(--ea-action-fg, rgba(255, 255, 255, 0.9));
-  box-shadow: var(--action-edge-ring, none);
+  box-shadow: var(--ea-action-highlight, none);
   font-family: inherit;
   font-size: inherit;
   font-weight: 700;
@@ -393,14 +387,13 @@ function durationBarStyle(bar: TimelineDurationBar) {
 @media (hover: hover) and (pointer: fine) {
   .timeline-action-block:hover:not(:disabled) {
     border: 2px dashed var(--action-accent);
-    background-image: linear-gradient(var(--action-fill), var(--action-fill));
     color: var(--ea-action-fg, rgba(255, 255, 255, 0.9));
     filter: brightness(1.2);
   }
 
-  .timeline-action-block[data-selected='true']:hover:not(:disabled) {
+  :where(html[data-theme='dark'])
+    .timeline-action-block[data-selected='true']:hover:not(:disabled) {
     border: 2px dashed var(--ea-selection, #fff);
-    background-image: linear-gradient(var(--action-fill), var(--action-fill));
     color: var(--ea-action-fg, rgba(255, 255, 255, 0.9));
     box-shadow: 0 0 10px color-mix(in srgb, var(--action-accent) 50%, transparent);
   }
@@ -408,21 +401,12 @@ function durationBarStyle(bar: TimelineDurationBar) {
   .timeline-action-block:not([data-selected='true']):not(
       .is-disabled
     )[data-operation-type='basicAttack']:hover:not(:disabled) {
-    border: 1.5px solid color-mix(in srgb, var(--action-accent) 40%, transparent);
+    border: 1.5px solid var(--action-attack-border);
   }
 
   .timeline-action-block:not(.is-disabled)[data-operation-type='comboSkill']:hover:not(:disabled),
   .timeline-action-block:not(.is-disabled)[data-operation-type='ultimate']:hover:not(:disabled) {
     border: 1.5px solid var(--action-accent);
-  }
-
-  .timeline-action-block:not(.is-disabled)[data-operation-type='ultimate']:hover:not(:disabled) {
-    background-image: radial-gradient(
-      circle at center,
-      var(--action-ultimate-center) 0%,
-      var(--action-ultimate-middle) 70%,
-      var(--action-ultimate-edge) 100%
-    );
   }
 
   .timeline-action-block.is-disabled:hover:not(:disabled) {
@@ -436,7 +420,6 @@ function durationBarStyle(bar: TimelineDurationBar) {
 
 .timeline-action-block[data-selected='true'] {
   border: 2px dashed var(--ea-selection, #fff);
-  background-image: linear-gradient(var(--action-fill), var(--action-fill));
   color: var(--ea-action-fg, rgba(255, 255, 255, 0.9));
   box-shadow: 0 0 10px color-mix(in srgb, var(--action-accent) 50%, transparent);
 }
@@ -471,12 +454,8 @@ function durationBarStyle(bar: TimelineDurationBar) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .timeline-action-block.is-perfect-combo::after,
-  .time-dilation-shimmer {
-    animation: none;
-  }
-
   .timeline-action-block.is-perfect-combo::after {
+    animation: none;
     opacity: 1;
   }
 }
@@ -596,11 +575,20 @@ function durationBarStyle(bar: TimelineDurationBar) {
 .timeline-action-block:not(.is-disabled)[data-operation-type='ultimate'] {
   padding-right: 6px;
   padding-left: 6px;
+}
+
+.timeline-action-block:not(.is-disabled)[data-operation-type='ultimate'],
+.timeline-action-block:not(.is-disabled)[data-operation-type='comboSkill'] {
   border: 1.5px solid var(--action-accent);
   border-radius: 2px;
+  box-shadow: var(--ea-action-highlight, none);
+}
+
+:where(html[data-theme='dark'])
+  .timeline-action-block:not(.is-disabled)[data-operation-type='ultimate'] {
   background-image: radial-gradient(
     circle at center,
-    var(--action-ultimate-center) 0%,
+    var(--action-glow) 0%,
     var(--action-ultimate-middle) 70%,
     var(--action-ultimate-edge) 100%
   );
@@ -613,14 +601,8 @@ function durationBarStyle(bar: TimelineDurationBar) {
   border: 1.5px solid var(--action-attack-border);
 }
 
-.timeline-action-block:not(.is-disabled)[data-operation-type='comboSkill'] {
-  border: 1.5px solid var(--action-accent);
-  border-radius: 2px;
-  background-image: linear-gradient(var(--action-fill), var(--action-fill));
-  box-shadow: var(--action-edge-ring, none);
-}
-
-.timeline-action-block:not(.is-disabled)[data-operation-type='comboSkill'][data-selected='true'] {
+:where(html[data-theme='dark'])
+  .timeline-action-block:not(.is-disabled)[data-operation-type='comboSkill'][data-selected='true'] {
   box-shadow: 0 0 8px var(--action-glow);
 }
 
@@ -676,8 +658,8 @@ function durationBarStyle(bar: TimelineDurationBar) {
 }
 
 .cooldown-timeline-bar {
-  --bar-color: var(--cooldown-accent, #ff6fae);
-  opacity: 0.6;
+  --bar-color: var(--cooldown-accent);
+  opacity: var(--ea-cooldown-opacity);
 }
 
 .enhancement-timeline-bar {
@@ -710,36 +692,20 @@ function durationBarStyle(bar: TimelineDurationBar) {
 }
 
 .time-dilation-segment {
-  position: absolute;
-  z-index: 1;
   top: 0;
   bottom: 0;
-  overflow: hidden;
-  border-right: 1px solid rgba(255, 255, 255, 0.3);
-  pointer-events: none;
+  border-right: 1px solid var(--ea-freeze-edge, rgba(255, 255, 255, 0.3));
+  background: var(--ea-freeze-fill, transparent);
 }
 
-.time-dilation-shimmer {
-  position: absolute;
-  inset: 0;
-  width: 200%;
+.time-dilation-segment::after {
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0) 0%,
-    rgba(255, 255, 255, 0.15) 50%,
-    rgba(255, 255, 255, 0) 100%
+    rgb(255 255 255 / 0%),
+    rgb(255 255 255 / 15%),
+    rgb(255 255 255 / 0%)
   );
   will-change: transform;
-  animation: time-dilation-shimmer 1.5s infinite linear;
-}
-
-@keyframes time-dilation-shimmer {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(50%);
-  }
 }
 
 .status-mark {
@@ -833,22 +799,24 @@ function durationBarStyle(bar: TimelineDurationBar) {
   }
 }
 
-:global(html[data-theme='light'] .timeline-action-block) {
-  --action-edge-ring: 0 0 0 1px rgb(52 75 103 / 10%);
+:where(html[data-theme='light']) .timeline-action-block {
   --action-perfect-shadow: 0 0 0 1px var(--ea-gold-line);
+  background: var(--action-fill);
 }
 
-:global(html[data-theme='light'] .timeline-action-block:is([data-selected='true'], .is-moving)) {
+html[data-theme='light'] .timeline-action-block:is([data-selected='true'], .is-moving) {
   outline: 1px solid var(--ea-selection);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ea-selection) 35%, transparent);
   filter: none;
 }
 
-:global(
-  html[data-theme='light']
-    .timeline-action-block
-    :is(.cooldown-timeline-bar, .enhancement-timeline-bar)
-) {
+html[data-theme='light'] .duration-bar__duration {
+  text-shadow:
+    0 0 2px #fff,
+    0 0 2px #fff;
+}
+
+:global(html[data-theme='light'] .timeline-action-block .enhancement-timeline-bar) {
   opacity: 1;
 }
 
@@ -882,8 +850,7 @@ html[data-theme='light'] .timeline-action-block.is-disabled:hover:not(:disabled)
     45deg,
     transparent,
     transparent 5px,
-    rgb(52 75 103 / 9%) 5px,
-    rgb(52 75 103 / 9%) 10px
+    color-mix(in srgb, var(--ea-fg-secondary) 9%, transparent) 5px 10px
   );
   color: var(--ea-fg-muted);
   backdrop-filter: none;

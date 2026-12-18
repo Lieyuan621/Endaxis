@@ -787,7 +787,6 @@
       "shortcutsLabel": "快捷键",
       "shortcutsTooltip": "查看全部快捷键",
       "languageTooltip": "切换语言",
-      "languageLabel": "语言",
       "languageLoadFailed": "切换语言失败，当前语言未更改。请检查网络连接后重试。",
       "loadTooltip": "导入项目、干员预设或按键录制 JSON，也可读取带项目数据的 PNG",
       "receiveTooltip": "粘贴数据码导入项目",
@@ -856,7 +855,7 @@
     },
     "mobile": {
       "time": "时间",
-      "import": "导入",
+      "import": "粘贴数据码",
       "undo": "撤销",
       "redo": "重做",
       "loadout": {
@@ -887,7 +886,7 @@
         "showDurationBars": "持续时间",
         "showFreezeEffects": "冻屏效果",
         "showStaggerBreaks": "失衡",
-        "showOperationHints": "操作键位"
+        "showOperationHints": "按键提示"
       },
       "actionInfo": {
         "title": "技能信息",

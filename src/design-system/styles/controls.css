@@ -273,7 +273,7 @@ html[data-theme='light'] .ea-activity-rail-button[aria-pressed='true'] {
 html[data-theme='light']
   .ea-activity-rail-button[aria-pressed='true']
   .ea-activity-rail-button__icon {
-  filter: brightness(0) invert(35%) sepia(24%) saturate(1225%) hue-rotate(172deg) brightness(94%);
+  filter: brightness(0) opacity(0.82);
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -8,6 +8,7 @@ import TimelinePointerTooltip from './TimelinePointerTooltip.vue';
 import TimelineStatusIcon from './TimelineStatusIcon.vue';
 import TimelineStatusDuration from './TimelineStatusDuration.vue';
 import TimelineAttachmentContinuation from './TimelineAttachmentContinuation.vue';
+import { NEUTRAL_DURATION_COLOR } from './durationBarColor';
 
 withDefaults(
   defineProps<{
@@ -22,7 +23,6 @@ withDefaults(
     endColor?: string;
     attachment?: boolean;
     count?: number | string | null;
-    active?: boolean;
     interactive?: boolean;
     iconWidth?: number;
     iconHeight?: number;
@@ -39,10 +39,7 @@ const emit = defineEmits<{
 <template>
   <span
     class="timeline-status-segment"
-    :class="{
-      'is-active': active,
-      'is-interactive': interactive,
-    }"
+    :class="{ 'is-interactive': interactive }"
     :style="{
       left: `${left}px`,
       top: `${top}px`,
@@ -82,9 +79,12 @@ const emit = defineEmits<{
         <TimelineStatusDuration
           v-else-if="width > 0"
           class="timeline-status-segment__duration"
-          :style="{ width: `${width}px`, backgroundColor: durationColor }"
-        >
-        </TimelineStatusDuration>
+          :class="{ 'is-neutral': durationColor === NEUTRAL_DURATION_COLOR }"
+          :style="{
+            width: `${width}px`,
+            backgroundColor: durationColor && `var(--duration-fill, ${durationColor})`,
+          }"
+        />
       </span>
     </TimelinePointerTooltip>
   </span>
@@ -117,10 +117,6 @@ const emit = defineEmits<{
   display: grid;
   place-items: center;
   overflow: hidden;
-}
-
-.timeline-status-segment.is-active .timeline-status-segment__duration {
-  background: color-mix(in srgb, var(--ea-gold) 55%, #555);
 }
 
 .timeline-status-segment__body:hover .timeline-status-segment__duration,

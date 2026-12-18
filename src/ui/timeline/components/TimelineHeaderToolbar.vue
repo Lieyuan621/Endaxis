@@ -18,7 +18,7 @@ import {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import TimelineDurationBarColorControls from '../results/TimelineDurationBarColorControls.vue';
-import TimelineAppearanceIcon from './TimelineAppearanceIcon.vue';
+import TimelinePreferenceRows from './TimelinePreferenceRows.vue';
 import ComboSkillPrioritySettings from './ComboSkillPrioritySettings.vue';
 import { resolveScenarioTabsScrollMask } from '../scenarioTabsScrollMask';
 import type { BattleSettingsCommands } from '../interaction/battleSettingsEditor';
@@ -126,11 +126,6 @@ const { renaming, renameDraft, beginRename, finishRename, cancelRename } = useSc
   },
 );
 
-const localeIds = ['zh-CN', 'en'] as const;
-function localeLabel(id: (typeof localeIds)[number]): string {
-  return id === 'zh-CN' ? t('locale.zhCNShort') : t('locale.enShort');
-}
-
 watch(
   () => props.menu.scenarios.length,
   async () => {
@@ -162,7 +157,6 @@ onBeforeUnmount(() => {
           trigger="click"
           :width="280"
           :show-arrow="true"
-          popper-class="header-more-popper"
         >
           <template #reference>
             <EaButton
@@ -417,7 +411,6 @@ onBeforeUnmount(() => {
         trigger="click"
         :width="280"
         :show-arrow="true"
-        popper-class="header-more-popper"
       >
         <template #reference>
           <EaButton
@@ -470,7 +463,6 @@ onBeforeUnmount(() => {
         trigger="click"
         :width="320"
         :show-arrow="true"
-        popper-class="header-more-popper timeline-display-popper"
       >
         <template #reference>
           <EaButton
@@ -600,7 +592,6 @@ onBeforeUnmount(() => {
         trigger="click"
         :width="320"
         :show-arrow="true"
-        popper-class="header-more-popper"
       >
         <template #reference>
           <EaButton
@@ -721,73 +712,14 @@ onBeforeUnmount(() => {
                 </svg>
               </EaButton>
             </div>
-            <div class="header-more-mode-row header-more-pref-row">
-              <span>{{ t('display.keycapMode') }}</span>
-              <div class="header-more-segment" role="group" :aria-label="t('display.keycapMode')">
-                <EaButton
-                  v-for="mode in ['keyboard', 'gamepad'] as const"
-                  :key="mode"
-                  type="button"
-                  @click="$emit('setKeycapMode', mode)"
-                  :pressed="keycapMode === mode"
-                >
-                  {{
-                    mode === 'keyboard' ? t('display.keyboardKeycaps') : t('display.gamepadKeycaps')
-                  }}
-                </EaButton>
-              </div>
-            </div>
-            <div class="header-more-pref-row">
-              <span class="header-more-pref-label">{{ t('timeline.header.languageLabel') }}</span>
-              <div
-                class="header-more-locale"
-                role="group"
-                :aria-label="t('timeline.header.languageLabel')"
-                :title="t('timeline.header.languageTooltip')"
-              >
-                <EaButton
-                  size="sm"
-                  v-for="localeId in localeIds"
-                  :key="localeId"
-                  type="button"
-                  class="header-more-locale__btn"
-                  :title="t(`locale.${localeId === 'zh-CN' ? 'zhCN' : localeId}`)"
-                  @click="$emit('setLocale', localeId)"
-                  :pressed="locale === localeId"
-                >
-                  {{ localeLabel(localeId) }}
-                </EaButton>
-              </div>
-            </div>
-            <div class="header-more-pref-row">
-              <span class="header-more-pref-label">{{ t('common.appearance') }}</span>
-              <div class="header-more-appearance">
-                <EaButton
-                  size="sm"
-                  icon-only
-                  type="button"
-                  class="header-more-appearance__btn"
-                  :title="t('common.appearanceLight')"
-                  :aria-label="t('common.appearanceLight')"
-                  @click="$emit('setAppearance', 'light')"
-                  :pressed="appearance === 'light'"
-                >
-                  <TimelineAppearanceIcon mode="light" />
-                </EaButton>
-                <EaButton
-                  size="sm"
-                  icon-only
-                  type="button"
-                  class="header-more-appearance__btn"
-                  :title="t('common.appearanceDark')"
-                  :aria-label="t('common.appearanceDark')"
-                  @click="$emit('setAppearance', 'dark')"
-                  :pressed="appearance === 'dark'"
-                >
-                  <TimelineAppearanceIcon mode="dark" />
-                </EaButton>
-              </div>
-            </div>
+            <TimelinePreferenceRows
+              :keycap-mode="keycapMode"
+              :locale="locale"
+              :appearance="appearance"
+              @set-keycap-mode="emit('setKeycapMode', $event)"
+              @set-locale="emit('setLocale', $event)"
+              @set-appearance="emit('setAppearance', $event)"
+            />
           </section>
         </div>
       </EaPopover>
@@ -1107,62 +1039,12 @@ onBeforeUnmount(() => {
   width: 126px;
 }
 
-.header-more-locale {
-  display: inline-grid;
-  grid-template-columns: repeat(2, 28px);
-  gap: 4px;
-}
-
-.header-tools-panel .header-more-pref-row {
-  min-height: 28px;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-}
-
-.header-more-pref-label {
-  color: var(--ea-fg-muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.header-more-appearance {
-  display: inline-grid;
-  grid-template-columns: repeat(2, 28px);
-  gap: 4px;
-}
-
-.header-more-locale__btn.ea-button,
-.header-more-appearance__btn.ea-button {
-  width: 100%;
-  min-width: 0;
-  padding: 5px 0;
-  font-size: 11px;
-  --ea-control-bg: var(--ea-fill-soft);
-  --ea-control-border: var(--ea-border);
-  --ea-control-fg: var(--ea-fg-secondary);
-}
-
-.header-more-appearance__btn.ea-button {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  padding: 0;
-  justify-content: center;
-}
-
 .header-more-action--icon.ea-button {
   width: 28px;
   min-width: 28px;
   height: 28px;
   padding: 0;
   justify-content: center;
-}
-
-.header-more-locale__btn.ea-button[aria-pressed='true'],
-.header-more-appearance__btn.ea-button[aria-pressed='true'] {
-  border-color: color-mix(in srgb, var(--ea-gold) 50%, transparent);
-  background: color-mix(in srgb, var(--ea-gold) 10%, transparent);
-  color: #ffe38a;
 }
 
 .timeline-display-menu {
@@ -1297,31 +1179,7 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-.header-more-popper {
-  padding: 12px;
-}
-
-.timeline-display-popper .timeline-display-menu .header-more-checklist--grid {
-  gap: 2px 6px;
-  border: 0;
-  background: transparent;
-}
-
-.timeline-display-popper
-  .timeline-display-menu
-  .header-more-checklist--grid
-  .header-more-check-row {
-  min-height: 28px;
-  padding: 4px 6px;
-  border: 0;
-}
-
 html[data-theme='light'] .ts-tab-item[aria-pressed='true'] {
   box-shadow: none;
-}
-
-html[data-theme='light'] .header-more-locale__btn.ea-button[aria-pressed='true'],
-html[data-theme='light'] .header-more-appearance__btn.ea-button[aria-pressed='true'] {
-  color: var(--ea-primary-fg);
 }
 </style>

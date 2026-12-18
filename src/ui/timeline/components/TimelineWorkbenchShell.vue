@@ -455,6 +455,14 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
   border-color: var(--ea-border);
 }
 
+/* 降低常驻面板的亮度，保留输入框、菜单和弹窗的独立底色。 */
+html[data-theme='light'] .workbench-panel,
+html[data-theme='light'] .bottom-panel {
+  --ea-workbench-panel: #f1f2f2;
+  --ea-fill-soft: var(--ea-workbench-main);
+  --ea-border-soft: var(--ea-border);
+}
+
 html[data-theme='light'] .left-panel {
   box-shadow: 1px 0 var(--ea-border);
 }

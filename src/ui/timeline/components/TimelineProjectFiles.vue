@@ -28,7 +28,7 @@ function run(action: (typeof files)[number]['action']) {
     size="sm"
     :class="
       mobile
-        ? ['mobile-project-action', { 'mobile-project-action--wide': action === 'export' }]
+        ? 'mobile-project-action'
         : [
             'header-more-action',
             'header-project-action',

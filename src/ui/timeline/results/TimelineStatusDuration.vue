@@ -10,6 +10,7 @@ withDefaults(defineProps<{ as?: 'span' | 'button' }>(), { as: 'span' });
   z-index: 1;
   height: 16px;
   margin-left: 2px;
+  padding: 0;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -49,7 +50,13 @@ withDefaults(defineProps<{ as?: 'span' | 'button' }>(), { as: 'span' });
   /* 固定小图案尺寸，长持续条无需重新生成整段宽度的渐变。 */
   background-size: 17px 17px;
 }
-.anomaly-duration-bar {
-  padding: 0;
+html[data-theme='light'] .anomaly-duration-bar {
+  box-shadow: none;
+}
+html[data-theme='light'] .anomaly-duration-bar.is-neutral {
+  --duration-fill: #c4c7cb;
+}
+html[data-theme='light'] .anomaly-duration-bar::after {
+  opacity: 0.55;
 }
 </style>

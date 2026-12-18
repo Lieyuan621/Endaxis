@@ -742,6 +742,10 @@ html[data-theme='light'] .resource-control-row {
   color: var(--ea-fg-muted);
 }
 
+html[data-theme='light'] .curve-fill {
+  opacity: 0.55;
+}
+
 html[data-theme='light'] .guide-line {
   stroke: var(--ea-divider);
 }

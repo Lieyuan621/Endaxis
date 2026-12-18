@@ -2,6 +2,7 @@
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 export const DURATION_COLOR_SOURCES = ['anomaly', 'weapon', 'gearSet', 'operator'] as const;
 export const DURATION_COLOR_SURFACES = ['track', 'enemy'] as const;
+export const NEUTRAL_DURATION_COLOR = '#8c8c8c';
 export type DurationColorSource = (typeof DURATION_COLOR_SOURCES)[number];
 export type DurationColorSurface = (typeof DURATION_COLOR_SURFACES)[number];
 /** 原生异常颜色语义，不枚举 Buff ID；同一异常的不同工厂输出共享颜色。 */
@@ -99,13 +100,12 @@ export function resolveDurationBarColor(
   },
   anomalyColor = attachmentColors[buff.buffId] ?? ANOMALY_COLORS[buff.abnormalColorType ?? ''],
 ): string {
-  const neutral = '#8c8c8c';
-  if (!prefs.enabled || !prefs.surfaces[surface]) return neutral;
+  if (!prefs.enabled || !prefs.surfaces[surface]) return NEUTRAL_DURATION_COLOR;
   const source = durationColorSource(buff.sourceActionId);
   // Preserve upstream precedence: equipment dye does not fall through to operator dye.
   const anomaly = source === 'operator' && anomalyColor !== undefined;
   if (!prefs.sources[anomaly ? 'anomaly' : source])
-    return anomaly ? neutral : (anomalyColor ?? neutral);
+    return anomaly ? NEUTRAL_DURATION_COLOR : (anomalyColor ?? NEUTRAL_DURATION_COLOR);
   const base = anomaly
     ? anomalyColor!
     : source === 'weapon'

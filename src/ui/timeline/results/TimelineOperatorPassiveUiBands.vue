@@ -150,7 +150,6 @@ const hitItems = computed(() =>
             ? item.value
             : null
       "
-      :active="item.kind === 'numeric' && item.active"
       :icon-width="item.iconWidth"
       interactive
       @activate="emit('open-detail', item, item.name)"

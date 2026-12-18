@@ -1,3 +1,4 @@
+import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import type { TrackGearSlot } from '../../../core/project/trackEquipment';
 import type { TimelineSkillWindow } from '../timelineSkillWindows';
 import { PROJECT_FPS, type TrackIndex } from '../../../core/project/schema';
@@ -16,6 +17,13 @@ export function formatMobileSeconds(frame: number): string {
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}s`;
 }
 
+export type MobileDurationBar = {
+  id: string;
+  startFrame: number;
+  endFrame: number;
+  lane: number;
+} & ({ kind: 'effect'; color: string } | { kind: 'cooldown' });
+
 export interface MobileCast {
   id: string;
   label: string;
@@ -23,17 +31,11 @@ export interface MobileCast {
   visualStartFrame: number;
   durationFrames: number;
   color: string;
-  isAttack: boolean;
+  operationType: OperationType | null;
   disabled: boolean;
   locked: boolean;
   combatBadges: readonly { id: string; icon: string; title: string; layers: number }[];
-  durationBars: readonly {
-    id: string;
-    startFrame: number;
-    endFrame: number;
-    lane: number;
-    color: string;
-  }[];
+  durationBars: readonly MobileDurationBar[];
 }
 
 export interface MobileTrack {
@@ -148,11 +150,12 @@ export function mobileDurationBars(
   offset: number,
   cooldowns: readonly { startFrame: number; endFrame: number }[] = [],
 ): MobileCast['durationBars'] {
-  const bars: MobileCast['durationBars'][number][] = [];
+  const bars: MobileDurationBar[] = [];
   for (const { segment } of statuses) {
     if (attachments.has(segment.buffId) || duration(segment) <= 0) continue;
     bars.push({
       id: `effect-${segment.buffId}`,
+      kind: 'effect',
       startFrame: segment.startFrame,
       endFrame: segment.durationEndFrame ?? segment.endFrame,
       lane: bars.length,
@@ -163,10 +166,10 @@ export function mobileDurationBars(
   for (const [i, bar] of cooldowns.entries()) {
     bars.push({
       id: `cooldown-${i}`,
+      kind: 'cooldown',
       startFrame: bar.startFrame + offset,
       endFrame: bar.endFrame + offset,
       lane,
-      color: '#ff6fae',
     });
   }
   return bars;

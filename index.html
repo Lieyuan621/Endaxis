@@ -41,8 +41,9 @@
 
       html[data-theme='light'],
       html[data-theme='light'] body,
-      html[data-theme='light'] #app {
-        background: #f0f0f0;
+      html[data-theme='light'] #app,
+      html[data-theme='light'] .boot-loader {
+        background: var(--ea-bg, #f4f4f3);
       }
 
       /* Keep the boot view's dimensions stable before the app's global CSS arrives. */
@@ -62,7 +63,6 @@
         justify-content: center;
         align-items: center;
         background: #1e1f22;
-        color: #00e5ff;
         font-family:
           'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
           'Courier New', monospace;
@@ -98,18 +98,23 @@
         color: #00e5ff;
       }
 
-      /* Match the surface revealed after the initial view is ready. */
-      html[data-theme='light'] .boot-loader {
-        background: #e0e0e0;
+      html[data-theme='light'] .boot-loader .panel {
+        border-color: var(--ea-border, #dedfe0);
+        background: var(--ea-panel-elevated, #fff);
+      }
+
+      html[data-theme='light'] .boot-loader .message {
+        color: var(--ea-fg-secondary, #414449);
+      }
+
+      html[data-theme='light'] .boot-loader .spinner {
+        border-color: var(--ea-border, #dedfe0);
+        border-top-color: var(--ea-accent, #51555b);
       }
 
       @media (max-width: 768px) and (pointer: coarse) {
         .boot-loader {
           background: #18181c;
-        }
-
-        html[data-theme='light'] .boot-loader {
-          background: #f0f0f0;
         }
       }
 
