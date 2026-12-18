@@ -844,7 +844,7 @@ function description(tag: ContingencyContractTagPresentation): string {
   --ea-floating-border: color-mix(in srgb, #c62828 35%, var(--ea-dialog-border, #d8dbe0));
 }
 :global(html[data-theme='light'] .cc-tag-tooltip-popper .cc-tag-tooltip-no-effect) {
-  color: color-mix(in srgb, var(--ea-fg, #1a1b1e) 55%, transparent);
+  color: var(--ea-fg-muted);
 }
 :global(html[data-theme='light'] .cc-tag-tooltip),
 :global(html[data-theme='light'] .cc-tag-tooltip-desc) {
@@ -861,7 +861,7 @@ function description(tag: ContingencyContractTagPresentation): string {
   filter: brightness(0) opacity(0.72);
 }
 :global(html[data-theme='light'] .cc-panel .cc-tag[aria-pressed='true']) {
-  background: #c62828;
+  background: var(--ea-danger);
   border-color: #8a1c1c;
 }
 :global(html[data-theme='light'] .cc-panel .cc-tag[aria-pressed='true'] img) {
@@ -875,8 +875,28 @@ function description(tag: ContingencyContractTagPresentation): string {
     box-shadow: none;
   }
   :global(html[data-theme='light'] .cc-panel .cc-tag[aria-pressed='true']:hover:not(:disabled)) {
-    background: #c62828;
+    background: var(--ea-danger);
     border-color: #8a1c1c;
   }
+}
+
+html[data-theme='light'] .cc-tag-score,
+html[data-theme='light'] .cc-total-score strong,
+html[data-theme='light'] .cc-selected-title b,
+html[data-theme='light'] .cc-selected-remove {
+  color: var(--ea-danger);
+}
+html[data-theme='light'] .cc-tag-lock,
+:global(html[data-theme='light'] .cc-tag-tooltip-state) {
+  color: var(--ea-gold-ink);
+}
+html[data-theme='light']
+  .cc-tag[aria-pressed='true']
+  :is(.cc-tag-roman, .cc-tag-score, .cc-tag-lock) {
+  color: var(--ea-on-danger);
+}
+html[data-theme='light'] .cc-total-score img,
+html[data-theme='light'] .cc-selected-row > img {
+  filter: brightness(0) opacity(0.72);
 }
 </style>

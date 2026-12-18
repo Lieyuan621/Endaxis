@@ -330,9 +330,13 @@
 }
 
 .header-rarity-6 .rarity-line {
-  height: 2px;
-  background: linear-gradient(90deg, #ff4500 0%, #ff8c00 30%, var(--ea-gold) 60%, transparent 100%);
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  background: linear-gradient(
+    90deg,
+    #ff4500,
+    #ff8c00 30%,
+    var(--ea-gold-line, var(--ea-gold)) 60%,
+    transparent
+  );
   opacity: 0.7;
 }
 
@@ -542,20 +546,40 @@
 }
 
 /* Light theme: selection dialogs (operator / weapon / equipment) */
-html[data-theme='light'] .rarity-header {
-  border-bottom-color: var(--ea-dialog-divider, #e6e8ec);
+html[data-theme='light'] .rarity-label {
+  color: color-mix(in srgb, currentColor 34%, var(--ea-fg));
+}
+
+html[data-theme='light'] .header-rarity-6 .rarity-label {
+  background-image: linear-gradient(45deg, var(--ea-gold-ink), var(--ea-orange), var(--ea-danger));
 }
 
 html[data-theme='light'] .card-avatar-wrapper {
   background: var(--ea-chip-fill) !important;
-  border-color: rgba(26, 27, 30, 0.14);
+  border-color: var(--ea-border);
 }
 
 html[data-theme='light'] .rarity-6-style .card-avatar-wrapper,
 html[data-theme='light'] .card-avatar-wrapper.is-six-star {
   background:
     linear-gradient(var(--ea-chip-fill), var(--ea-chip-fill)) padding-box,
-    linear-gradient(135deg, var(--ea-gold), #ff8c00, #ff4500) border-box !important;
+    linear-gradient(135deg, var(--ea-gold-line), #ff8c00, #ff4500) border-box !important;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-theme='light'] .equipment-roster-card .card-avatar-wrapper.is-ability-match-both {
+  box-shadow: 0 0 0 2px var(--ea-selection);
+}
+
+html[data-theme='light'] .equipment-filter-tag {
+  border-color: color-mix(in srgb, var(--ea-gear-accent) 50%, var(--ea-border));
+  background: color-mix(in srgb, var(--ea-gear-accent) 8%, var(--ea-workbench-panel));
+  color: var(--ea-gear-accent-fg);
+}
+
+html[data-theme='light'] .equipment-filter-tag:hover {
+  border-color: var(--ea-gear-accent);
 }
 
 html[data-theme='light'] .element-badge {
@@ -568,22 +592,38 @@ html[data-theme='light'] .element-badge img {
 }
 
 html[data-theme='light'] .card-name {
-  color: rgba(26, 27, 30, 0.62);
+  color: var(--ea-fg-secondary);
+}
+
+/* 名字保留在已上场、已装备的遮罩上方。 */
+html[data-theme='light'] .roster-card[aria-pressed='true'] .card-name {
+  z-index: 6;
+  color: var(--ea-primary-fg);
 }
 
 html[data-theme='light'] .in-team-tag {
   background: rgba(255, 255, 255, 0.82);
-  border-color: rgba(180, 140, 0, 0.55);
-  color: var(--ea-gold);
+  border-color: var(--ea-accent);
+  color: var(--ea-primary-fg);
 }
 
 html[data-theme='light'] .equipment-tier-picker .tier-label,
 html[data-theme='light'] .empty-roster {
-  color: rgba(26, 27, 30, 0.45);
+  color: var(--ea-fg-muted);
 }
 
 html[data-theme='light'] .eq-affix-icon-img {
-  filter: drop-shadow(0 1px 1px rgba(26, 27, 30, 0.25));
+  filter: brightness(0) opacity(0.78) drop-shadow(0 1px 1px white);
+}
+
+html[data-theme='light'] .eq-affix-icon-hollow {
+  color: var(--ea-fg);
+  filter: drop-shadow(0 1px 1px white);
+}
+
+html[data-theme='light'] .eq-affix-icon-dot {
+  border-color: var(--ea-fg);
+  box-shadow: 0 1px 1px white;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -605,7 +645,7 @@ html[data-theme='light'] .eq-affix-icon-img {
   }
 
   html[data-theme='light'] .roster-card:hover .card-name {
-    color: #1a1b1e;
+    color: var(--ea-primary-fg);
   }
 }
 

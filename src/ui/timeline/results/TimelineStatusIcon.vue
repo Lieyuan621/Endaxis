@@ -88,4 +88,29 @@ withDefaults(
   font-size: 10px;
   font-weight: 700;
 }
+html[data-theme='light'] .status-fallback {
+  color: var(--status-fallback-fg, var(--ea-fg));
+}
+
+/* 状态图多数是透明底白色线稿。共用此组件的敌人头像沿用原底色和选中框。 */
+html[data-theme='light'] .anomaly-icon-box:not(.life-avatar, .enemy-overview__avatar *) {
+  --status-fallback-fg: var(--ea-on-accent);
+  background-color: var(--ea-fg-secondary);
+  border-color: var(--ea-fg);
+}
+html[data-theme='light'] .effect-marker.timeline-hit--marked {
+  outline-color: var(--ea-gold-fill);
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-theme='light'] .anomaly-icon-box:not(.life-avatar, .enemy-overview__avatar *):hover {
+    filter: none;
+    border-color: var(--ea-on-accent);
+    box-shadow: 0 0 0 1px var(--ea-selection);
+  }
+  html[data-theme='light']
+    .anomaly-icon-box:not(.life-avatar, .enemy-overview__avatar *):hover
+    :deep(img) {
+    filter: none;
+  }
+}
 </style>

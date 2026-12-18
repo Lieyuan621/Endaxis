@@ -116,15 +116,6 @@ export function lightenColor(hex: string, amount: number): string {
   return toHexRgb(rgb.r + (255 - rgb.r) * a, rgb.g + (255 - rgb.g) * a, rgb.b + (255 - rgb.b) * a);
 }
 
-/**
- * Opaque pastel fill for light timeline tracks.
- * Translucent rgba bleeds into cool-gray chrome and grid lines — use solid tints instead.
- * @param wash 0–1 how much white to mix (higher = paler)
- */
-export function solidFillForLightTrack(hex: string, wash = 0.5): string {
-  return lightenColor(hex, wash);
-}
-
 /** Darken a hex color by mixing with black. Amount 0–1. */
 function darkenColor(hex: string, amount: number): string {
   const rgb = parseHexRgb(hex);
@@ -165,4 +156,28 @@ export function adaptColorForLightSurface(hex: string): string {
   }
   adaptColorForLightSurfaceCache.set(key, next);
   return next;
+}
+
+const lightTrackCache = new Map<
+  string,
+  Readonly<{ fill: string; attackFill: string; edge: string; ink: string }>
+>();
+
+/** Keep the chosen hue, using a pale surface and darker strokes and duration labels. */
+export function lightTrackColors(hex: string) {
+  const cached = lightTrackCache.get(hex);
+  if (cached) return cached;
+
+  const luminance = relativeLuminance(hex);
+  // Approximate the sRGB transfer curve, leaving headroom for channel rounding.
+  const shade = (limit: number) =>
+    luminance <= limit ? hex : darkenColor(hex, 1 - Math.sqrt(limit / luminance));
+  const colors = {
+    fill: lightenColor(adaptColorForLightSurface(hex), 0.76),
+    attackFill: lightenColor(hex, 0.84),
+    edge: shade(0.25),
+    ink: shade(0.13),
+  };
+  lightTrackCache.set(hex, colors);
+  return colors;
 }

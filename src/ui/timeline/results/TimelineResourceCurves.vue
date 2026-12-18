@@ -445,7 +445,7 @@ const spWarnings = computed(() => {
 }
 
 .curve-row--sp {
-  color: var(--ea-gold);
+  color: var(--ea-gold-line, var(--ea-gold));
 }
 
 .curve-row--poise {
@@ -502,7 +502,8 @@ const spWarnings = computed(() => {
 }
 
 .curve-row--sp .curve-label {
-  border-left: 3px solid var(--ea-gold);
+  border-left: 3px solid var(--ea-gold-line, currentColor);
+  color: var(--ea-gold-ink, var(--ea-gold));
   justify-content: center;
   overflow-y: auto;
   scrollbar-width: none;
@@ -648,7 +649,7 @@ const spWarnings = computed(() => {
 }
 
 .curve-point.is-negative {
-  fill: #ff4d4f;
+  fill: var(--ea-danger);
 }
 
 .curve-row--poise .curve-point,
@@ -657,7 +658,7 @@ const spWarnings = computed(() => {
 }
 
 .sp-negative-zone {
-  fill: #ff4d4f;
+  fill: var(--ea-danger);
   fill-opacity: 0.09;
 }
 
@@ -702,7 +703,7 @@ const spWarnings = computed(() => {
   border-radius: 4px;
   background: rgb(0 0 0 / 80%);
   box-shadow: 0 2px 8px rgb(0 0 0 / 50%);
-  color: #ff4d4f;
+  color: var(--ea-danger);
   font-size: 10px;
   line-height: 1;
   white-space: nowrap;
@@ -716,6 +717,48 @@ const spWarnings = computed(() => {
   stroke-width: 3;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+html[data-theme='light'] .curve-row--enemyHealth {
+  color: var(--ea-danger);
+}
+
+html[data-theme='light'] .curve-row--poise {
+  --poise-line: #c16417;
+  color: var(--poise-line);
+}
+
+html[data-theme='light'] .curve-row--poise .curve-label {
+  color: var(--ea-orange);
+  border-left-color: var(--poise-line);
+}
+
+html[data-theme='light'] .poise-maximum-line {
+  background: color-mix(in srgb, var(--ea-orange) 35%, transparent);
+}
+
+html[data-theme='light'] .label-value-max,
+html[data-theme='light'] .resource-control-row {
+  color: var(--ea-fg-muted);
+}
+
+html[data-theme='light'] .guide-line {
+  stroke: var(--ea-divider);
+}
+
+html[data-theme='light'] .guide-label {
+  fill: var(--ea-fg-secondary);
+}
+
+html[data-theme='light'] .poise-broken-label {
+  fill: var(--ea-orange);
+  text-shadow: 0 0 2px var(--ea-workbench-panel);
+}
+
+html[data-theme='light'] .sp-warning-tag {
+  border-color: color-mix(in srgb, var(--ea-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--ea-danger) 6%, var(--ea-workbench-panel));
+  box-shadow: 0 2px 8px var(--ea-shadow);
 }
 
 @keyframes poise-broken-flash {

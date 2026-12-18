@@ -79,6 +79,10 @@ async function copyError() {
   line-height: 16px;
 }
 
+html[data-theme='light'] .simulation-error-notice strong {
+  color: var(--ea-danger);
+}
+
 .simulation-error-notice textarea {
   width: 100%;
   min-height: 0;

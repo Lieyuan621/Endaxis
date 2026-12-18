@@ -598,7 +598,7 @@ header {
   display: flex;
   align-items: center;
   padding: 0 0 0 8px;
-  border-left: 3px solid #ff7875;
+  border-left: 3px solid currentColor;
   border-right: 1px solid var(--ea-divider, rgb(255 255 255 / 16%));
   background: var(--ea-workbench-panel, #252526);
   color: #ff7875;
@@ -807,6 +807,29 @@ header {
 }
 .enemy-overview__row.is-drop-after::after {
   bottom: 0;
+}
+
+html[data-theme='light'] header,
+html[data-theme='light'] .enemy-overview__death {
+  color: var(--ea-danger);
+}
+html[data-theme='light'] .enemy-overview__avatar:hover,
+html[data-theme='light'] .enemy-overview__row.is-drop-before,
+html[data-theme='light'] .enemy-overview__row.is-drop-after {
+  background: var(--ea-hover-fill);
+}
+html[data-theme='light'] .enemy-overview__row.is-selected .enemy-overview__lane {
+  background: var(--ea-track-lane-active);
+}
+html[data-theme='light'] .enemy-overview__segment.is-main-target:not(.absent)::before {
+  background: var(--ea-gear-accent);
+}
+html[data-theme='light'] .enemy-overview__poise {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ea-orange) 65%, transparent) 0 2px,
+    color-mix(in srgb, var(--ea-orange) 12%, transparent) 2px 10px
+  );
 }
 .enemy-overview__avatar[draggable='true'] {
   cursor: grab;

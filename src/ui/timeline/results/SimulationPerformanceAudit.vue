@@ -147,6 +147,9 @@ function formatMs(value: number | null): string {
 
 <style scoped>
 .performance-audit {
+  --audit-danger: #ff7875;
+  --audit-simulation: #36cfc9;
+  --audit-projection: #ffc53d;
   height: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -155,6 +158,12 @@ function formatMs(value: number | null): string {
   background: var(--ea-workbench-panel);
   color: var(--ea-fg);
   font-size: 13px;
+}
+
+html[data-theme='light'] .performance-audit {
+  --audit-danger: var(--ea-danger);
+  --audit-simulation: var(--ea-info);
+  --audit-projection: var(--ea-gold-line);
 }
 
 .performance-audit__metrics {
@@ -188,7 +197,7 @@ function formatMs(value: number | null): string {
 }
 
 .performance-audit__metrics dd.is-over-budget {
-  color: #ff7875;
+  color: var(--audit-danger);
 }
 
 .performance-audit__chart-section {
@@ -220,7 +229,7 @@ function formatMs(value: number | null): string {
 }
 
 .performance-audit__budget-line {
-  stroke: #ff7875;
+  stroke: var(--audit-danger);
   stroke-width: 1;
   stroke-dasharray: 3 3;
   vector-effect: non-scaling-stroke;
@@ -228,16 +237,16 @@ function formatMs(value: number | null): string {
 }
 
 .performance-audit__bar--simulation {
-  fill: #36cfc9;
+  fill: var(--audit-simulation);
 }
 
 .performance-audit__bar--projection {
-  fill: #ffc53d;
+  fill: var(--audit-projection);
 }
 
 .performance-audit__bar-error {
   fill: none;
-  stroke: #ff4d4f;
+  stroke: var(--ea-danger);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -270,10 +279,10 @@ function formatMs(value: number | null): string {
 }
 
 .legend-dot--simulation {
-  background: #36cfc9;
+  background: var(--audit-simulation);
 }
 
 .legend-dot--projection {
-  background: #ffc53d;
+  background: var(--audit-projection);
 }
 </style>

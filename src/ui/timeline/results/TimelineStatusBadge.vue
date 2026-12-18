@@ -12,7 +12,7 @@
   padding: 0 2px;
   border-radius: 2px;
   background: rgb(19 20 22 / 92%);
-  color: var(--ea-gold);
+  color: var(--ea-gold-fill, var(--ea-gold));
   font:
     700 8px/10px 'Roboto Mono',
     Consolas,

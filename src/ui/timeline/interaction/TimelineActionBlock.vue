@@ -14,7 +14,7 @@ import { EditPen } from '@element-plus/icons-vue';
 import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import { PROJECT_FPS } from '../../../core/project/schema';
 import { useAppearance } from '../../appearance/useAppearance';
-import { adaptColorForLightSurface, hexToRgba, solidFillForLightTrack } from '../../gameColors';
+import { hexToRgba, lightenColor, lightTrackColors } from '../../gameColors';
 import type { ConnectionPreview } from './useTimelineConnectionDrag';
 import type { TimelineConnectionPort } from './timelineConnections';
 import {
@@ -78,7 +78,6 @@ const { scenarioReadOnly } = useTimelineEditorAccess();
 const connectionPorts: readonly TimelineConnectionPort[] = ['top', 'right', 'bottom', 'left'];
 const hovered = ref(false);
 const { appearance } = useAppearance();
-const isLightAppearance = computed(() => appearance.value === 'light');
 
 const TYPE_SHORTHAND: Readonly<Partial<Record<OperationType, string>>> = {
   basicAttack: 'A',
@@ -95,10 +94,6 @@ const displayLabel = computed(() => {
   return props.operationType === null ? '?' : (TYPE_SHORTHAND[props.operationType] ?? '?');
 });
 
-const paintedAccent = computed(() => {
-  const color = props.color || skillTypeColor(props.operationType);
-  return isLightAppearance.value ? adaptColorForLightSurface(color) : color;
-});
 const showConnectionPorts = computed(() => {
   if (scenarioReadOnly.value) return false;
   if (props.connectionDrag) {
@@ -108,52 +103,42 @@ const showConnectionPorts = computed(() => {
   return hovered.value || props.selected === true;
 });
 
-const blockStyle = computed<Record<string, string>>(() => {
-  const accent = paintedAccent.value;
-  const light = isLightAppearance.value;
-  const cooldown =
-    props.operationType === 'comboSkill' || props.operationType === 'ultimate'
-      ? skillTypeColor(props.operationType)
-      : '#ff6fae';
-  const surface = 'var(--ea-workbench-main, #18181c)';
+const blockStyle = computed(() => {
+  const { operationType } = props;
+  const accent = props.color || skillTypeColor(operationType);
+  const light = appearance.value === 'light';
+  const palette = light ? lightTrackColors(accent) : null;
+  const fill = operationType === 'basicAttack' ? palette?.attackFill : palette?.fill;
+  const cooldown = operationType === 'ultimate' ? skillTypeColor(operationType) : '#ff6fae';
   const warningOffset = props.warning ? 14 : 0;
   const disabledOffset = props.showDecorations && props.disabled ? 14 : 0;
-  return {
+  const style: Record<string, string> = {
     width: `${props.width}px`,
     zIndex: `calc(${props.moving ? 20000 : props.selected ? 10000 : 10} + ${props.stackOrder})`,
-    '--action-accent': accent,
-    '--action-surface': surface,
-    '--action-fill': light
-      ? solidFillForLightTrack(accent, props.operationType === 'basicAttack' ? 0.7 : 0.48)
-      : hexToRgba(accent, 0.15),
-    '--action-ultimate-center': light
-      ? solidFillForLightTrack(accent, 0.32)
-      : hexToRgba(accent, 0.5),
-    '--action-ultimate-middle': light
-      ? solidFillForLightTrack(accent, 0.5)
-      : hexToRgba(accent, 0.2),
-    '--action-ultimate-edge': light ? solidFillForLightTrack(accent, 0.64) : hexToRgba(accent, 0.1),
-    '--action-selected': light ? '#1a1b1e' : '#ffffff',
-    '--action-edge-ring': light ? '0 0 0 1px rgb(26 27 30 / 22%)' : 'none',
-    '--action-backdrop-filter': light ? 'none' : 'blur(4px)',
-    '--action-glow': hexToRgba(accent, light ? 0.18 : 0.5),
-    '--action-attack-border': light ? accent : hexToRgba(accent, 0.4),
-    '--action-perfect-fill': light
-      ? solidFillForLightTrack('#c8a000', 0.55)
-      : 'rgba(255, 236, 122, 0.18)',
-    '--action-perfect-color': light ? 'var(--ea-gold)' : '#fff7cf',
-    '--action-perfect-shadow': light
-      ? '0 0 0 1px rgba(140, 110, 0, 0.55), 0 0 10px rgba(180, 140, 0, 0.22)'
-      : '0 0 0 1px rgba(255, 242, 168, 0.75), 0 0 14px color-mix(in srgb, var(--ea-gold) 55%, transparent)',
-    '--cooldown-accent': light
-      ? adaptColorForLightSurface(cooldown)
-      : props.operationType === 'comboSkill'
-        ? 'var(--ea-gold)'
-        : cooldown,
-    '--enhancement-accent': light ? adaptColorForLightSurface('#b37feb') : '#b37feb',
+    '--action-accent': palette?.edge ?? accent,
+    '--action-fill': fill ?? hexToRgba(accent, 0.15),
+    '--cooldown-accent':
+      operationType === 'comboSkill'
+        ? 'var(--ea-gold-ink, var(--ea-gold))'
+        : light
+          ? lightTrackColors(cooldown).ink
+          : cooldown,
+    '--enhancement-accent': light ? lightTrackColors('#b37feb').ink : '#b37feb',
     '--disabled-mark-right': `${2 + warningOffset}px`,
     '--edited-mark-right': `${2 + warningOffset + disabledOffset}px`,
   };
+  if (operationType === 'basicAttack') {
+    style['--action-attack-border'] = palette?.edge ?? hexToRgba(accent, 0.4);
+  }
+  if (operationType === 'comboSkill' || operationType === 'ultimate') {
+    style['--action-glow'] = hexToRgba(accent, light ? 0.1 : 0.5);
+  }
+  if (operationType === 'ultimate') {
+    style['--action-ultimate-center'] = light ? lightenColor(accent, 0.65) : hexToRgba(accent, 0.5);
+    style['--action-ultimate-middle'] = palette?.fill ?? hexToRgba(accent, 0.2);
+    style['--action-ultimate-edge'] = light ? lightenColor(accent, 0.86) : hexToRgba(accent, 0.1);
+  }
+  return style;
 });
 
 function beginMove(event: PointerEvent): void {
@@ -368,9 +353,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
 
 <style scoped>
 .timeline-action-block {
-  --action-accent: #a5a5a8;
   --action-surface: var(--ea-workbench-main, #18181c);
-  --action-fill: color-mix(in srgb, var(--action-accent) 15%, transparent);
   position: absolute;
   left: 0;
   /* 与旧版 actions-container 一致：技能块盖住挤入技能区域的 Buff 效果条。 */
@@ -416,7 +399,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
   }
 
   .timeline-action-block[data-selected='true']:hover:not(:disabled) {
-    border: 2px dashed var(--action-selected, #fff);
+    border: 2px dashed var(--ea-selection, #fff);
     background-image: linear-gradient(var(--action-fill), var(--action-fill));
     color: var(--ea-action-fg, rgba(255, 255, 255, 0.9));
     box-shadow: 0 0 10px color-mix(in srgb, var(--action-accent) 50%, transparent);
@@ -433,13 +416,6 @@ function durationBarStyle(bar: TimelineDurationBar) {
     border: 1.5px solid var(--action-accent);
   }
 
-  .timeline-action-block.is-perfect-combo:hover:not(:disabled) {
-    border-color: #fff2a8;
-    background-image: linear-gradient(var(--action-perfect-fill), var(--action-perfect-fill));
-    color: var(--action-perfect-color);
-    box-shadow: var(--action-perfect-shadow);
-  }
-
   .timeline-action-block:not(.is-disabled)[data-operation-type='ultimate']:hover:not(:disabled) {
     background-image: radial-gradient(
       circle at center,
@@ -450,16 +426,6 @@ function durationBarStyle(bar: TimelineDurationBar) {
   }
 
   .timeline-action-block.is-disabled:hover:not(:disabled) {
-    border: 2px dashed #555;
-    background-color: rgb(40 40 40 / 30%);
-    background-image: repeating-linear-gradient(
-      45deg,
-      transparent,
-      transparent 5px,
-      rgb(0 0 0 / 50%) 5px,
-      rgb(0 0 0 / 50%) 10px
-    );
-    color: #777;
     filter: brightness(1.08);
   }
 
@@ -469,7 +435,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
 }
 
 .timeline-action-block[data-selected='true'] {
-  border: 2px dashed var(--action-selected, var(--ea-action-fg));
+  border: 2px dashed var(--ea-selection, #fff);
   background-image: linear-gradient(var(--action-fill), var(--action-fill));
   color: var(--ea-action-fg, rgba(255, 255, 255, 0.9));
   box-shadow: 0 0 10px color-mix(in srgb, var(--action-accent) 50%, transparent);
@@ -531,7 +497,8 @@ function durationBarStyle(bar: TimelineDurationBar) {
   pointer-events: none;
 }
 
-.timeline-action-block.is-disabled {
+.timeline-action-block.is-disabled,
+.timeline-action-block.is-disabled:hover:not(:disabled) {
   border: 2px dashed #555;
   background-color: rgb(40 40 40 / 30%);
   background-image: repeating-linear-gradient(
@@ -543,7 +510,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
   );
   color: #777;
   opacity: 0.6;
-  backdrop-filter: var(--action-backdrop-filter, blur(4px));
+  backdrop-filter: blur(4px);
 }
 
 .timeline-action-block.is-locked {
@@ -657,11 +624,17 @@ function durationBarStyle(bar: TimelineDurationBar) {
   box-shadow: 0 0 8px var(--action-glow);
 }
 
-.timeline-action-block:not(.is-disabled).is-perfect-combo {
-  border-color: #fff2a8;
+.timeline-action-block:not(.is-disabled).is-perfect-combo,
+.timeline-action-block:not(.is-disabled).is-perfect-combo:hover {
+  --action-perfect-fill: var(--ea-gold-fill, rgb(255 236 122 / 18%));
+  border-color: var(--ea-gold-line, #fff2a8);
   background-image: linear-gradient(var(--action-perfect-fill), var(--action-perfect-fill));
-  color: var(--action-perfect-color);
-  box-shadow: var(--action-perfect-shadow);
+  color: var(--ea-gold-ink, #fff7cf);
+  box-shadow: var(
+    --action-perfect-shadow,
+    0 0 0 1px rgb(255 242 168 / 75%),
+    0 0 14px color-mix(in srgb, var(--ea-gold) 55%, transparent)
+  );
 }
 
 .action-label {
@@ -811,7 +784,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
   justify-content: center;
   width: 12px;
   height: 12px;
-  color: #ff4d4f;
+  color: var(--ea-danger);
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 80%));
   cursor: default;
 }
@@ -861,41 +834,64 @@ function durationBarStyle(bar: TimelineDurationBar) {
 }
 
 :global(html[data-theme='light'] .timeline-action-block) {
-  color: var(--ea-action-fg, #1a1b1e);
-  text-shadow: none;
+  --action-edge-ring: 0 0 0 1px rgb(52 75 103 / 10%);
+  --action-perfect-shadow: 0 0 0 1px var(--ea-gold-line);
 }
 
-:global(html[data-theme='light'] .timeline-action-block.is-disabled) {
-  border-color: #9aa0a8;
-  background-color: rgb(26 27 30 / 8%);
+:global(html[data-theme='light'] .timeline-action-block:is([data-selected='true'], .is-moving)) {
+  outline: 1px solid var(--ea-selection);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ea-selection) 35%, transparent);
+  filter: none;
+}
+
+:global(
+  html[data-theme='light']
+    .timeline-action-block
+    :is(.cooldown-timeline-bar, .enhancement-timeline-bar)
+) {
+  opacity: 1;
+}
+
+:global(
+  html[data-theme='light'] .timeline-action-block :is(.status-mark, .edited-mark, .warning-mark)
+) {
+  filter: none;
+}
+
+:global(html[data-theme='light'] .timeline-action-block .hit-marker:not(:hover)) {
+  background: #ef776e;
+  border-color: var(--ea-danger);
+  box-shadow: none;
+}
+
+:global(html[data-theme='light'] .timeline-action-block .hit-marker.is-triggered:not(:hover)) {
+  background: #ffbf58;
+  border-color: var(--ea-orange);
+}
+
+:global(html[data-theme='light'] .timeline-action-block .hit-marker.is-link-buffed:not(:hover)) {
+  background: #73c5e7;
+  border-color: var(--ea-info);
+}
+
+html[data-theme='light'] .timeline-action-block.is-disabled,
+html[data-theme='light'] .timeline-action-block.is-disabled:hover:not(:disabled) {
+  border-color: #8898aa;
+  background-color: var(--ea-workbench-header);
   background-image: repeating-linear-gradient(
     45deg,
     transparent,
     transparent 5px,
-    rgb(26 27 30 / 12%) 5px,
-    rgb(26 27 30 / 12%) 10px
+    rgb(52 75 103 / 9%) 5px,
+    rgb(52 75 103 / 9%) 10px
   );
-  color: #7a7f88;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  :global(html[data-theme='light'] .timeline-action-block.is-disabled:hover:not(:disabled)) {
-    border-color: #9aa0a8;
-    background-color: rgb(26 27 30 / 8%);
-    background-image: repeating-linear-gradient(
-      45deg,
-      transparent,
-      transparent 5px,
-      rgb(26 27 30 / 12%) 5px,
-      rgb(26 27 30 / 12%) 10px
-    );
-    color: #7a7f88;
-  }
+  color: var(--ea-fg-muted);
+  backdrop-filter: none;
 }
 
 :global(html[data-theme='light'] .timeline-action-block.is-perfect-combo::after) {
-  border-color: rgb(140 110 0 / 70%);
-  box-shadow: 0 0 10px rgb(180 140 0 / 22%);
+  border-color: var(--ea-gold-line);
+  box-shadow: 0 0 10px rgb(195 154 32 / 20%);
 }
 
 :global(.timeline-warning-tooltip) {

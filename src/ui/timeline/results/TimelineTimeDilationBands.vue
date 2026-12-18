@@ -71,6 +71,17 @@ const visibleBands = computed(() =>
   user-select: none;
 }
 
+html[data-theme='light'] .time-dilation-band {
+  border-inline-color: var(--ea-border-strong);
+  background: color-mix(in srgb, var(--ea-accent) 10%, transparent);
+  box-shadow: inset 0 0 20px var(--ea-shadow);
+}
+
+html[data-theme='light'] .time-dilation-duration {
+  color: var(--ea-primary-fg);
+  text-shadow: 0 0 4px var(--ea-workbench-panel);
+}
+
 @keyframes time-dilation-fade-in {
   from {
     opacity: 0;

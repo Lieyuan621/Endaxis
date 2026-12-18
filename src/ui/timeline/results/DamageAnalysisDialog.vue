@@ -31,6 +31,7 @@ function formatNumber(value: number): string {
     <EaDialog
       model-value
       width="90vw"
+      scroll-mode="body"
       append-to-body
       class="damage-analysis-dialog custom-dialog"
       @update:model-value="!$event && $emit('close')"
@@ -123,6 +124,7 @@ function formatNumber(value: number): string {
 }
 
 .analysis-content {
+  container-type: inline-size;
   min-height: 400px;
 }
 
@@ -135,7 +137,7 @@ function formatNumber(value: number): string {
 }
 
 .warning-text {
-  color: #c47a10;
+  color: #ffab40;
   font-size: 13px;
   line-height: 1.5;
 }
@@ -147,8 +149,8 @@ function formatNumber(value: number): string {
   line-height: 1.5;
 }
 
-:global(html[data-theme='dark']) .warning-text {
-  color: #ffab40;
+html[data-theme='light'] .warning-text {
+  color: var(--ea-orange);
 }
 
 .empty-state {
@@ -172,6 +174,11 @@ function formatNumber(value: number): string {
   border: 1px solid var(--ea-border);
   border-radius: var(--ea-control-radius);
   background: color-mix(in srgb, var(--ea-fg) 5%, var(--ea-dialog-bg));
+}
+
+html[data-theme='light'] .chart-card,
+html[data-theme='light'] .summary-item {
+  background: var(--ea-workbench-main);
 }
 
 .chart-card {
@@ -202,6 +209,7 @@ function formatNumber(value: number): string {
 
 .summary-item {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -217,6 +225,8 @@ function formatNumber(value: number): string {
 }
 
 .summary-value {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--ea-gold);
   font-size: 24px;
   font-weight: 700;
@@ -264,18 +274,41 @@ function formatNumber(value: number): string {
   white-space: pre-line;
 }
 
-@media (max-width: 900px) {
+@container (max-width: 910px) {
   .charts-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
+  .chart-card {
+    padding: 12px;
+  }
+}
 
+@container (max-width: 590px) {
   .summary-row {
     flex-direction: column;
+    gap: 8px;
   }
 
   .summary-item {
     width: 100%;
-    box-sizing: border-box;
+    flex-direction: row;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+  .summary-value {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 380px) {
+  :global(.el-dialog.damage-analysis-dialog) {
+    --ea-dialog-padding-x: 8px;
+  }
+
+  .chart-card {
+    padding-inline: 6px;
   }
 }
 </style>

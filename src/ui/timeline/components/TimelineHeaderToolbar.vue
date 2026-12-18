@@ -1315,4 +1315,13 @@ onBeforeUnmount(() => {
   padding: 4px 6px;
   border: 0;
 }
+
+html[data-theme='light'] .ts-tab-item[aria-pressed='true'] {
+  box-shadow: none;
+}
+
+html[data-theme='light'] .header-more-locale__btn.ea-button[aria-pressed='true'],
+html[data-theme='light'] .header-more-appearance__btn.ea-button[aria-pressed='true'] {
+  color: var(--ea-primary-fg);
+}
 </style>

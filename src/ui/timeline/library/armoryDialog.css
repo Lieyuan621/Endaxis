@@ -4,7 +4,6 @@
 }
 html[data-theme='light'] .next-armory-dialog {
   --armory-pad: var(--ea-workbench-panel);
-  --armory-rarity-border: var(--ea-border-strong);
   --armory-header-bg: transparent;
 }
 .armory-dialog .portrait-frame,
@@ -148,10 +147,10 @@ html[data-theme='light'] .next-armory-dialog {
 }
 .armory-build-layout .rarity-6-style.portrait-frame {
   box-shadow: 0 4px 12px rgba(255, 140, 0, 0.2);
-  border: 2px solid var(--armory-rarity-border, transparent);
+  border: 2px solid transparent;
   background:
     linear-gradient(var(--armory-pad), var(--armory-pad)) padding-box,
-    linear-gradient(135deg, var(--ea-gold), #ff8c00, #ff4500) border-box;
+    linear-gradient(135deg, var(--ea-gold-line, var(--ea-gold)), #ff8c00, #ff4500) border-box;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -241,6 +240,18 @@ html[data-theme='light'] .next-armory-dialog {
   }
 }
 
+html[data-theme='light'] .armory-build-layout .rarity-6-style.portrait-frame {
+  box-shadow: none;
+}
+html[data-theme='light'] .armory-build-layout .header-rarity-6.stars {
+  background-image: linear-gradient(45deg, var(--ea-gold-ink), var(--ea-orange), var(--ea-danger));
+}
+html[data-theme='light'] .armory-build-layout .stars:not(.header-rarity-6),
+html[data-theme='light'] .armory-build-layout .tag[style],
+html[data-theme='light'] .build-progression-bar__action[style],
+html[data-theme='light'] .gear-loadout-dialog .slot-tag[style] {
+  -webkit-text-fill-color: color-mix(in srgb, currentColor 34%, var(--ea-fg));
+}
 html[data-theme='light'] .armory-dialog .section {
   background: var(--ea-surface-sunken);
   border-color: var(--ea-border, #d8dbe0);
@@ -249,28 +260,28 @@ html[data-theme='light'] .armory-dialog .section {
 html[data-theme='light'] .armory-dialog .section .ea-button,
 html[data-theme='light'] .armory-dialog .section .ea-button:disabled {
   --ea-control-bg: var(--ea-chip-fill);
-  --ea-control-border: rgba(26, 27, 30, 0.14);
-  --ea-control-fg: #3a3d44;
+  --ea-control-border: var(--ea-border);
+  --ea-control-fg: var(--ea-fg-secondary);
   --ea-control-bg-hover: var(--ea-chip-fill-hover);
   background: var(--ea-chip-fill);
-  border-color: rgba(26, 27, 30, 0.14);
-  color: #3a3d44;
+  border-color: var(--ea-border);
+  color: var(--ea-fg-secondary);
   box-shadow: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
   html[data-theme='light'] .armory-dialog .section .ea-button:hover:not(:disabled) {
     --ea-control-bg: var(--ea-chip-fill-hover);
-    --ea-control-border: rgba(26, 27, 30, 0.28);
-    border-color: rgba(26, 27, 30, 0.28);
+    --ea-control-border: var(--ea-border-strong);
+    border-color: var(--ea-border-strong);
     background: var(--ea-chip-fill-hover);
-    color: #1a1b1e;
+    color: var(--ea-fg);
   }
 }
 
 html[data-theme='light'] .armory-dialog .skill-controls {
   gap: 0;
-  border: 1px solid rgba(26, 27, 30, 0.14);
+  border: 1px solid var(--ea-border);
   background: var(--ea-chip-fill);
   overflow: hidden;
 }
@@ -287,8 +298,8 @@ html[data-theme='light'] .armory-dialog .skill-rank {
   min-width: 36px;
   padding: 0 6px;
   background: transparent;
-  border-left: 1px solid rgba(26, 27, 30, 0.12);
-  border-right: 1px solid rgba(26, 27, 30, 0.12);
+  border-left: 1px solid var(--ea-border);
+  border-right: 1px solid var(--ea-border);
   color: var(--ea-fg, #1a1b1e);
   line-height: 28px;
 }
@@ -296,7 +307,7 @@ html[data-theme='light'] .armory-dialog .skill-rank {
 html[data-theme='light'] .armory-dialog .skill-icon-frame,
 html[data-theme='light'] .armory-dialog .talent-node {
   background: color-mix(in srgb, var(--ea-surface-sunken) 55%, var(--ea-panel-elevated));
-  border-color: rgba(26, 27, 30, 0.22);
+  border-color: var(--ea-border-strong);
 }
 
 /* 浅色面板将白色天赋图形转为深色，透明度只在图标上调整。 */
@@ -305,18 +316,17 @@ html[data-theme='light'] .armory-dialog .talent-icon {
   filter: brightness(0) opacity(0.72);
 }
 
-html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='false'] {
-  opacity: 0.62;
+html[data-theme='light'] .armory-dialog .talent-node[aria-pressed] {
+  opacity: 1;
   filter: none;
 }
 
 html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='false'] .talent-icon {
-  filter: brightness(0) opacity(0.42);
+  filter: brightness(0) opacity(0.5);
 }
 
 html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='true'] {
-  opacity: 1;
-  filter: none;
+  background: var(--ea-track-row-active);
 }
 
 html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='true'] .talent-icon {
@@ -324,7 +334,7 @@ html[data-theme='light'] .armory-dialog .talent-node[aria-pressed='true'] .talen
 }
 
 html[data-theme='light'] .armory-dialog .talent-node.disabled {
-  opacity: 0.32;
+  opacity: 0.65;
 }
 
 html[data-theme='light'] .gear-loadout-dialog .gear-slot-card,

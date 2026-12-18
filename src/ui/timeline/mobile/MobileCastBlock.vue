@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { lightTrackColors } from '../../gameColors';
 import { type MobileCast, formatMobileSeconds, PX_PER_FRAME } from './mobileCastPresentation';
 
 const props = defineProps<{
   cast: MobileCast;
+  appearance: 'light' | 'dark';
   frameY: (frame: number) => number;
   selected: boolean;
   drag?: { previewFrame: number };
@@ -12,6 +14,17 @@ const props = defineProps<{
   freezeBands?: readonly { startFrame: number; endFrame: number }[];
 }>();
 const emit = defineEmits<{ start: [event: PointerEvent]; select: []; open: [] }>();
+
+const castColors = computed(() => {
+  const { cast, appearance } = props;
+  if (appearance !== 'light') return { '--mobile-cast-color': cast.color };
+  const { edge, fill, attackFill } = lightTrackColors(cast.color);
+  return {
+    '--mobile-cast-color': edge,
+    borderColor: edge,
+    background: cast.isAttack ? attackFill : fill,
+  };
+});
 
 // 预览位置只由正在拖动的技能块读取，避免每次移动都刷新整条轨道。
 const top = computed(() => {
@@ -48,7 +61,7 @@ const bands = computed(() => {
       top: `${frameY(bar.startFrame)}px`,
       height: `${Math.max(10, frameY(bar.endFrame) - frameY(bar.startFrame))}px`,
       right: `${2 + bar.lane * 10}px`,
-      color: bar.color,
+      color: appearance === 'light' ? lightTrackColors(bar.color).ink : bar.color,
     }"
   >
     <span class="mobile-duration-bar__start" />
@@ -70,7 +83,7 @@ const bands = computed(() => {
     :style="{
       top: `${top}px`,
       height: `${Math.max(16, cast.durationFrames * PX_PER_FRAME)}px`,
-      '--mobile-cast-color': cast.color,
+      ...castColors,
     }"
     role="button"
     tabindex="0"
@@ -158,6 +171,16 @@ const bands = computed(() => {
 .mobile-action-block.is-disabled {
   opacity: 0.45;
 }
+:global(html[data-theme='light'] .mobile-action-block) {
+  box-shadow: none;
+}
+:global(html[data-theme='light'] .mobile-action-block:is(.is-selected, .is-dragging)) {
+  outline-color: var(--ea-selection);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ea-selection) 35%, transparent);
+}
+:global(html[data-theme='light'] .mobile-action-block.is-disabled) {
+  opacity: 0.65;
+}
 .mobile-action-freeze {
   position: absolute;
   left: 0;
@@ -235,7 +258,7 @@ const bands = computed(() => {
   min-width: 10px;
   padding: 0 2px;
   background: var(--ea-stack-bg);
-  color: var(--ea-gold);
+  color: var(--ea-gold-fill, var(--ea-gold));
   font-size: 8px;
   font-weight: 800;
   text-align: center;

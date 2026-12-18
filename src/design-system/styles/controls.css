@@ -89,6 +89,10 @@
   min-width: 64px;
 }
 
+html[data-theme='light'] .ea-button--primary {
+  --ea-control-bg: var(--ea-btn-primary-bg);
+}
+
 .ea-button--danger {
   border-color: color-mix(in srgb, var(--ea-danger) 55%, transparent);
   background: color-mix(in srgb, var(--ea-danger) 12%, transparent);
@@ -259,13 +263,17 @@
 
 html[data-theme='light'] .ea-activity-rail-button__icon {
   opacity: 1;
-  filter: brightness(0) opacity(0.72);
+  filter: brightness(0) opacity(0.64);
+}
+
+html[data-theme='light'] .ea-activity-rail-button[aria-pressed='true'] {
+  background: var(--ea-workbench-panel);
 }
 
 html[data-theme='light']
   .ea-activity-rail-button[aria-pressed='true']
   .ea-activity-rail-button__icon {
-  filter: brightness(0) opacity(0.92);
+  filter: brightness(0) invert(35%) sepia(24%) saturate(1225%) hue-rotate(172deg) brightness(94%);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -329,6 +337,10 @@ html[data-theme='light']
     border-color: var(--ea-danger);
     background: color-mix(in srgb, var(--ea-danger) 22%, transparent);
     color: var(--ea-on-danger);
+  }
+
+  html[data-theme='light'] .ea-button--danger:hover:not(:disabled) {
+    color: var(--ea-danger-dark);
   }
 
   .ea-button[aria-pressed='true']:hover:not(:disabled) {

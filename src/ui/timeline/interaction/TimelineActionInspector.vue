@@ -427,6 +427,16 @@ function setInitialValue(key: string, value: number | undefined) {
   background: var(--ea-fill-soft);
 }
 
+html[data-theme='light'] .section-container {
+  border-color: var(--ea-border-soft);
+  border-left-color: var(--ea-primary-border);
+}
+
+html[data-theme='light'] .panel-tag-mini {
+  color: var(--ea-fg-secondary);
+  background: var(--ea-workbench-panel);
+}
+
 .empty-hint {
   padding: 6px 0;
   color: var(--ea-fg-muted);

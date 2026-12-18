@@ -23,7 +23,7 @@
   content: '';
   flex: 0 0 4px;
   height: 18px;
-  background: var(--ea-gold);
+  background: var(--ea-accent);
 }
 .heading-row h3 {
   min-width: 0;
@@ -50,5 +50,10 @@
   margin-top: 3px;
   background: linear-gradient(90deg, var(--ea-gold), transparent);
   opacity: 0.3;
+}
+
+html[data-theme='light'] .panel-header::after {
+  background: var(--ea-border);
+  opacity: 0.65;
 }
 </style>

@@ -96,7 +96,7 @@ function updateHover(event: PointerEvent): void {
 }
 .enemy-health-mini__zero {
   fill: none;
-  stroke: rgb(255 255 255 / 12%);
+  stroke: var(--ea-border);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
@@ -106,5 +106,9 @@ function updateHover(event: PointerEvent): void {
   stroke-width: 1.5;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+}
+
+html[data-theme='light'] .enemy-health-mini__line {
+  stroke: var(--ea-danger);
 }
 </style>

@@ -455,15 +455,12 @@ watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
   border-color: var(--ea-border);
 }
 
-:global(html[data-theme='light'] .workbench-panel) {
-  box-shadow: inset 0 0 0 1px var(--ea-border-soft);
+html[data-theme='light'] .left-panel {
+  box-shadow: 1px 0 var(--ea-border);
 }
 
-:global(html[data-theme='light'] .left-panel),
-:global(html[data-theme='light'] .right-panel) {
-  box-shadow:
-    inset 0 0 0 1px var(--ea-border-soft),
-    0 0 0 1px var(--ea-border);
+html[data-theme='light'] .right-panel {
+  box-shadow: -1px 0 var(--ea-border);
 }
 
 .left-panel {

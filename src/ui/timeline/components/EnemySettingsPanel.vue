@@ -1178,46 +1178,63 @@ function addKnotThreshold(): void {
   font-size: 13px;
 }
 
-:global(html[data-theme='light'] .next-enemy-selector .enemy-card) {
+html[data-theme='light'] .enemy-level-badge,
+html[data-theme='light'] .click-hint {
+  color: var(--ea-primary-fg);
+  opacity: 1;
+}
+
+html[data-theme='light'] .enemy-settings-panel .summary-row {
+  background: var(--ea-surface-row);
+}
+
+/* 抗性和阶级沿用数据颜色，在浅底上加深文字，保留图标与边线的原色。 */
+html[data-theme='light'] .res-value,
+html[data-theme='light'] .stats-header .tag[style] {
+  -webkit-text-fill-color: color-mix(in srgb, currentColor 34%, var(--ea-fg));
+}
+
+html[data-theme='light'] .next-enemy-selector .enemy-card {
   border-color: var(--ea-border);
   background: var(--ea-surface-row);
 }
 
-:global(html[data-theme='light'] .next-enemy-selector .enemy-card:hover:not(:disabled)) {
-  background: rgb(180 140 0 / 10%);
+html[data-theme='light'] .next-enemy-selector .enemy-card.has-tier {
+  border-left-color: var(--tier-color);
 }
 
-:global(html[data-theme='light'] .next-enemy-selector .enemy-card[aria-pressed='true']) {
-  border-top-color: rgb(180 140 0 / 35%);
-  border-right-color: rgb(180 140 0 / 35%);
-  border-bottom-color: rgb(180 140 0 / 35%);
-  background: rgb(180 140 0 / 14%);
+html[data-theme='light'] .next-enemy-selector .enemy-card.has-tier strong {
+  color: color-mix(in srgb, var(--tier-color) 32%, var(--ea-fg));
 }
 
-:global(html[data-theme='light'] .enemy-settings-panel .summary-row) {
-  background: var(--ea-surface-row);
+html[data-theme='light'] .next-enemy-selector .tier-strip {
+  background: var(--ea-workbench-panel);
+  color: color-mix(in srgb, var(--tier-color) 34%, var(--ea-fg));
+  text-shadow: none;
 }
 
-:global(html[data-theme='light'] .next-enemy-selector .enemy-filter-rows) {
+html[data-theme='light'] .next-enemy-selector .enemy-card:hover:not(:disabled) {
+  background: var(--ea-select-hover-bg);
+}
+
+html[data-theme='light'] .next-enemy-selector .enemy-card.ea-button[aria-pressed='true'],
+html[data-theme='light']
+  .next-enemy-selector
+  .enemy-card.ea-button[aria-pressed='true']:hover:not(:disabled) {
+  border-top-color: var(--ea-accent);
+  border-right-color: var(--ea-accent);
+  border-bottom-color: var(--ea-accent);
+  background: var(--ea-track-row-active);
+}
+
+html[data-theme='light'] .next-enemy-selector .enemy-filter-rows {
   background: var(--ea-surface-sunken);
 }
 
-:global(html[data-theme='light'] .enemy-settings-panel .enemy-avatar-box),
-:global(html[data-theme='light'] .next-enemy-selector .card-avatar) {
-  border-color: rgb(26 27 30 / 14%);
+html[data-theme='light'] .enemy-settings-panel .enemy-avatar-box,
+html[data-theme='light'] .next-enemy-selector .card-avatar {
+  border-color: var(--ea-border);
   background: var(--ea-chip-fill);
-}
-@media (hover: hover) and (pointer: fine) {
-  :global(
-    html[data-theme='light']
-      .next-enemy-selector
-      .enemy-card[aria-pressed='true']:hover:not(:disabled)
-  ) {
-    border-top-color: rgb(180 140 0 / 35%);
-    border-right-color: rgb(180 140 0 / 35%);
-    border-bottom-color: rgb(180 140 0 / 35%);
-    background: rgb(180 140 0 / 14%);
-  }
 }
 </style>
 

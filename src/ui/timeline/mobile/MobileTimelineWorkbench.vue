@@ -25,6 +25,7 @@ import {
   watch,
 } from 'vue';
 import { useDisplayPreference } from '../../useDisplayPreference';
+import { lightTrackColors } from '../../gameColors';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { preferenceFields } from '../../../data/browserPreferences';
@@ -1206,6 +1207,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
               v-for="cast in track.casts"
               :key="cast.id"
               :cast="cast"
+              :appearance="appearance"
               :frame-y="frameY"
               :selected="inspectorOpen && cast.id === selectedCastId"
               :drag="drag?.id === cast.id && drag.dragging ? drag : undefined"
@@ -1304,7 +1306,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
             v-for="entry in library"
             :key="entry.entryKey"
             class="skill-library-item"
-            :style="{ '--skill-accent': entry.color }"
+            :style="{
+              '--skill-accent':
+                appearance === 'light' ? lightTrackColors(entry.color).edge : entry.color,
+            }"
           >
             <EaButton
               :disabled="scenarioReadOnly"
@@ -1803,9 +1808,9 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 }
 :global(html[data-theme='light'] .mobile-locale__btn.ea-button[aria-pressed='true']),
 :global(html[data-theme='light'] .mobile-appearance-btn.ea-button[aria-pressed='true']) {
-  border-color: rgba(180, 140, 0, 0.55);
-  background: rgba(180, 140, 0, 0.12);
-  color: var(--ea-gold);
+  border-color: color-mix(in srgb, var(--ea-selection) 55%, transparent);
+  background: color-mix(in srgb, var(--ea-selection) 10%, transparent);
+  color: var(--ea-selection);
 }
 .mobile-appearance-row {
   display: flex;
@@ -2152,7 +2157,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   top: -3px;
   width: 4px;
   height: 4px;
-  background: var(--ea-gold);
+  background: var(--ea-gold-line, var(--ea-gold));
 }
 .mobile-timeline {
   position: relative;
@@ -2195,6 +2200,9 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   font-weight: 900;
   letter-spacing: 2px;
   pointer-events: auto;
+}
+:global(html[data-theme='light'] .mobile-prep-center-label.ea-button) {
+  color: var(--ea-fg-secondary);
 }
 .mobile-prep-zone.is-collapsed .mobile-prep-center-label {
   min-height: 18px;
@@ -2305,6 +2313,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   font-weight: 800;
   white-space: nowrap;
 }
+:global(html[data-theme='light'] .mobile-freeze-band) {
+  background: rgb(209 223 241 / 45%);
+  box-shadow: inset 0 0 14px rgb(52 75 103 / 12%);
+}
 .mobile-stagger-layer {
   position: absolute;
   inset: 0;
@@ -2321,6 +2333,12 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   background:
     repeating-linear-gradient(135deg, rgba(255, 213, 145, 0.58) 0 2px, transparent 2px 10px),
     rgba(255, 156, 110, 0.1);
+}
+:global(html[data-theme='light'] .mobile-stagger-band) {
+  border-color: rgb(153 82 12 / 42%);
+  background:
+    repeating-linear-gradient(135deg, rgb(207 117 37 / 26%) 0 2px, transparent 2px 10px),
+    rgb(255 177 84 / 12%);
 }
 .mobile-replay-drawer {
   position: relative;

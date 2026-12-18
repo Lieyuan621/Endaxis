@@ -411,6 +411,10 @@ const criticalLabel = computed(() => {
   cursor: help;
   vertical-align: baseline;
 }
+html[data-theme='light'] .hint-icon {
+  color: var(--ea-fg-muted);
+  opacity: 1;
+}
 .hit-detail-pager {
   display: flex;
   justify-content: flex-end;
@@ -438,7 +442,7 @@ const criticalLabel = computed(() => {
   font-weight: 600;
 }
 .damage-value {
-  color: #e25555;
+  color: var(--ea-danger);
   font-family: monospace;
   font-size: 20px;
   font-weight: 700;
@@ -449,7 +453,7 @@ const criticalLabel = computed(() => {
   gap: 4px;
 }
 .damage-value.forced {
-  color: var(--ea-gold);
+  color: var(--ea-gold-ink, var(--ea-gold));
   text-shadow: none;
 }
 .mult-detail {
@@ -458,7 +462,7 @@ const criticalLabel = computed(() => {
   font-size: 11px;
 }
 .mult-value {
-  color: #3b82c4;
+  color: var(--ea-primary-fg);
 }
 .hit-detail-empty {
   padding: 24px 0 18px;

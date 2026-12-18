@@ -289,7 +289,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
           <EaFilterChip
             v-for="preset in TIMELINE_BATTLE_LOG_PRESETS"
             :key="preset.id"
-            accent="#7dd3fc"
+            accent="var(--log-preset-accent)"
             :selected="activePreset === preset.id"
             @click="applyPreset(preset.id)"
           >
@@ -502,6 +502,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
 <style scoped>
 .simlog-panel {
   --right-panel-container-radius: 0;
+  --log-preset-accent: #7dd3fc;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -590,7 +591,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
 }
 .simlog-presets > .simlog-filter-label {
   margin-top: 5px;
-  color: #7dd3fc;
+  color: var(--log-preset-accent);
 }
 .simlog-presets__list,
 .simlog-types {
@@ -757,7 +758,7 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
   --section-accent: var(--ea-info, #38bdf8);
 }
 .group-section--sp {
-  --section-accent: var(--ea-gold);
+  --section-accent: var(--ea-gold-ink, var(--ea-gold));
 }
 .group-section--gauge {
   --section-accent: #f59e0b;
@@ -865,16 +866,6 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
   background: rgba(125, 211, 252, 0.08);
   color: #7dd3fc;
 }
-:global(html[data-theme='light']) .event-pill--skill {
-  color: #b42318;
-  border-color: rgba(180, 35, 24, 0.28);
-  background: rgba(180, 35, 24, 0.08);
-}
-:global(html[data-theme='light']) .event-pill--effect {
-  color: #0b6e99;
-  border-color: rgba(11, 110, 153, 0.28);
-  background: rgba(11, 110, 153, 0.08);
-}
 .event-value {
   color: var(--ea-fg, rgba(255, 255, 255, 0.9));
   font:
@@ -918,5 +909,60 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
   padding: 24px 12px;
   text-align: center;
   color: var(--ea-fg-muted, #777);
+}
+
+html[data-theme='light'] .simlog-panel {
+  --log-preset-accent: var(--ea-primary-fg);
+}
+html[data-theme='light'] .simlog-block {
+  border-color: var(--ea-border);
+  background: var(--ea-workbench-main);
+  box-shadow: 0 2px 6px var(--ea-shadow);
+}
+html[data-theme='light'] .simlog-presets {
+  border-color: var(--ea-border);
+  background: var(--ea-workbench-header);
+}
+html[data-theme='light'] .group {
+  border-left-color: color-mix(in srgb, var(--group-accent) 62%, var(--ea-fg-muted));
+}
+html[data-theme='light'] .group__summary,
+html[data-theme='light'] .group-section,
+html[data-theme='light'] .event-item + .event-item {
+  border-color: var(--ea-border-soft);
+}
+html[data-theme='light'] .group__summary:hover,
+html[data-theme='light'] .event-row.is-jumpable:hover {
+  background: var(--ea-hover-fill);
+}
+html[data-theme='light'] .group__action {
+  color: color-mix(in srgb, var(--group-accent) 32%, var(--ea-fg));
+  text-shadow: none;
+}
+html[data-theme='light'] .group-section--damage {
+  --section-accent: var(--ea-danger);
+}
+html[data-theme='light'] .group-section--gauge {
+  --section-accent: var(--ea-accent);
+}
+html[data-theme='light'] .group-section--stagger {
+  --section-accent: var(--ea-orange);
+}
+html[data-theme='light'] .group-section--other {
+  --section-accent: var(--ea-fg-muted);
+}
+html[data-theme='light'] .event-pill--skill {
+  color: var(--ea-danger);
+}
+html[data-theme='light'] .event-pill--effect {
+  color: var(--ea-info);
+}
+html[data-theme='light'] .event-pill--skill,
+html[data-theme='light'] .event-pill--effect {
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+html[data-theme='light'] .event-raw pre {
+  background: var(--ea-workbench-header);
 }
 </style>

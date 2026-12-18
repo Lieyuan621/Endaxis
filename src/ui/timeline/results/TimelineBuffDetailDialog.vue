@@ -248,6 +248,10 @@ function endReasonText(instance: BuffDetailInstance): string {
   opacity: 0.55;
 }
 
+html[data-theme='light'] .buff-detail__icon {
+  color: var(--ea-fg);
+}
+
 .buff-detail__suppressed-hint {
   margin: var(--ea-space-3) 0 0;
   color: var(--ea-fg-muted);
@@ -268,7 +272,7 @@ function endReasonText(instance: BuffDetailInstance): string {
   padding: 0 3px;
   border-radius: 2px;
   background: rgb(19 20 22 / 94%);
-  color: var(--ea-gold);
+  color: var(--ea-gold-fill, var(--ea-gold));
   font:
     700 10px/13px 'Roboto Mono',
     Consolas,

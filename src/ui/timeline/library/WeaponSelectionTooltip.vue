@@ -86,17 +86,17 @@ const preview = computed(() => ({
 }
 
 :global(html[data-theme='light'] .weapon-selection-preview__name) {
-  border-bottom-color: rgba(26, 27, 30, 0.12);
-  color: #1a1b1e;
+  border-bottom-color: var(--ea-border);
+  color: var(--ea-fg);
 }
 
 :global(html[data-theme='light'] .weapon-selection-preview__meta),
 :global(html[data-theme='light'] .weapon-selection-preview__skill-heading span) {
-  color: rgba(26, 27, 30, 0.55);
+  color: var(--ea-fg-muted);
 }
 
 :global(html[data-theme='light'] .weapon-selection-preview__skill) {
-  color: rgba(26, 27, 30, 0.84);
+  color: var(--ea-fg-secondary);
 }
 
 :global(.weapon-selection-preview) {
@@ -144,5 +144,14 @@ const preview = computed(() => ({
   color: rgba(255, 255, 255, 0.58);
   font-size: 12px;
   text-align: center;
+}
+
+:global(html[data-theme='light'] .weapon-selection-preview__meta strong) {
+  color: var(--ea-gold-ink);
+}
+
+:global(html[data-theme='light'] .weapon-selection-preview__potential-hint) {
+  border-color: var(--ea-border);
+  color: var(--ea-fg-muted);
 }
 </style>

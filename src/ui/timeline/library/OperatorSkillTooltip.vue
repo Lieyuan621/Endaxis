@@ -442,10 +442,10 @@ html[data-theme='light'] .operator-skill-tooltip-form {
 }
 
 html[data-theme='light'] .operator-skill-tooltip-form[aria-pressed='true'] {
-  color: var(--ea-fg, #1a1b1e) !important;
-  border-bottom-color: var(--ea-fg, #1a1b1e) !important;
-  background: linear-gradient(180deg, #ffffff, var(--ea-surface-soft)) !important;
-  box-shadow: inset 0 -2px 0 var(--ea-fg, #1a1b1e) !important;
+  color: var(--ea-primary-fg) !important;
+  border-bottom-color: var(--ea-accent) !important;
+  background: var(--ea-track-row-active) !important;
+  box-shadow: inset 0 -2px 0 var(--ea-accent) !important;
 }
 
 html[data-theme='light'] .operator-skill-tooltip-form[data-active='true'] {
@@ -454,5 +454,15 @@ html[data-theme='light'] .operator-skill-tooltip-form[data-active='true'] {
 
 html[data-theme='light'] .operator-skill-tooltip-desc .game-rich-text {
   color: var(--ea-dialog-body);
+}
+
+html[data-theme='light'] .operator-skill-tooltip-hint {
+  border-color: var(--ea-border);
+  color: var(--ea-fg-muted);
+}
+html[data-theme='light'] .operator-skill-tooltip-form-badge {
+  background: var(--ea-gold-fill);
+  color: var(--ea-gold-ink);
+  box-shadow: none;
 }
 </style>

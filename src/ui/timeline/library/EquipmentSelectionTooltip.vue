@@ -50,21 +50,22 @@ const { t, locale } = useI18n();
 }
 
 :global(html[data-theme='light'] .equipment-selection-preview__name) {
-  border-bottom-color: rgba(26, 27, 30, 0.12);
-  color: #1a1b1e;
+  border-bottom-color: var(--ea-border);
+  color: var(--ea-fg);
 }
 
 :global(html[data-theme='light'] .equipment-selection-preview__label),
 :global(html[data-theme='light'] .equipment-selection-preview__set-bonus) {
-  color: rgba(26, 27, 30, 0.86);
+  color: var(--ea-fg-secondary);
 }
 
 :global(html[data-theme='light'] .equipment-selection-preview__marker) {
-  color: rgba(26, 27, 30, 0.72);
+  color: var(--ea-fg-muted);
+  filter: none;
 }
 
 :global(html[data-theme='light'] .equipment-selection-preview__set-heading span) {
-  color: rgba(26, 27, 30, 0.55);
+  color: var(--ea-fg-muted);
 }
 
 :global(.equipment-selection-preview) {
@@ -148,5 +149,17 @@ const { t, locale } = useI18n();
 
 :global(.equipment-selection-preview__set-heading strong) {
   color: #2dd4bf;
+}
+
+:global(html[data-theme='light'] .equipment-selection-preview__value) {
+  color: var(--ea-gold-ink);
+}
+
+:global(html[data-theme='light'] .equipment-selection-preview__set-heading strong) {
+  color: var(--ea-gear-accent-fg);
+}
+
+:global(html[data-theme='light'] .equipment-selection-preview__icon) {
+  filter: brightness(0) opacity(0.72);
 }
 </style>

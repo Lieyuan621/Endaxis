@@ -2024,31 +2024,31 @@ defineExpose({
   cursor: grabbing;
 }
 :global(html[data-theme='light'] .action-graph-canvas) {
-  --graph-canvas-bg: #e8eaed;
-  --graph-grid-dot: #c6cbd2;
-  --graph-text: #28313d;
-  --graph-muted: #647386;
-  --graph-toolbar-bg: #fffffff2;
-  --graph-toolbar-border: #bdc5ce;
-  --graph-toolbar-text: #526171;
-  --graph-node-bg: #ffffff;
-  --graph-node-border: #9eacba;
-  --graph-node-header: #dce8f3;
+  --graph-canvas-bg: var(--ea-bg);
+  --graph-grid-dot: #ccd7e5;
+  --graph-text: var(--ea-fg);
+  --graph-muted: var(--ea-fg-muted);
+  --graph-toolbar-bg: var(--ea-dialog-bg);
+  --graph-toolbar-border: var(--ea-border-strong);
+  --graph-toolbar-text: var(--ea-fg-secondary);
+  --graph-node-bg: var(--ea-workbench-panel);
+  --graph-node-border: #9fb2ca;
+  --graph-node-header: #deeaf7;
   --graph-node-header-border: #afc3d7;
-  --graph-header-title: #203449;
-  --graph-header-id: #63778e;
+  --graph-header-title: var(--ea-fg);
+  --graph-header-id: #425b76;
   --graph-entry-header: #f1dfe3;
   --graph-entry-header-border: #cca4af;
-  --graph-row-bg: #fafbfc;
-  --graph-row-alt-bg: #f2f5f8;
-  --graph-row-border: #d3dce6;
-  --graph-row-selected-bg: #fff6d9;
-  --graph-row-hover: #e4eef7;
-  --graph-entry-text: #28384b;
-  --graph-entry-number: #64778c;
-  --graph-entry-title: #205b88;
-  --graph-entry-subtitle: #52677c;
-  --graph-operation-bg: linear-gradient(#ffffff, #e7ebef);
+  --graph-row-bg: var(--ea-workbench-main);
+  --graph-row-alt-bg: var(--ea-surface-row);
+  --graph-row-border: var(--ea-border);
+  --graph-row-selected-bg: var(--ea-track-row-active);
+  --graph-row-hover: var(--ea-hover-fill);
+  --graph-entry-text: var(--ea-fg-secondary);
+  --graph-entry-number: var(--ea-fg-muted);
+  --graph-entry-title: var(--ea-primary-fg);
+  --graph-entry-subtitle: var(--ea-fg-muted);
+  --graph-operation-bg: linear-gradient(var(--graph-node-bg), var(--ea-fill-muted));
   --graph-variable-bg: linear-gradient(#f2faf6, #e0eee7);
   --graph-variable-text: #245846;
   --graph-boolean-header: #ede2e5;
@@ -2062,15 +2062,17 @@ defineExpose({
   --graph-data-wire: #24866b;
   --graph-boolean-wire: #bd4f60;
   --graph-string-wire: #8751ad;
-  --graph-highlight: #a67000;
+  --graph-highlight: var(--ea-selection);
   --graph-pending-wire: #267da8;
-  --graph-hover-wire: #b18014;
+  --graph-hover-wire: var(--ea-selection);
   --graph-port: #61778d;
   --graph-port-connected: #527da5;
   --graph-menu-hover: var(--ea-menu-hover-bg);
-  --graph-help-bg: #ffffffde;
-  --graph-status-bg: #deeffb;
-  --graph-status-text: #245777;
+  --graph-help-bg: var(--ea-tooltip-bg);
+  --graph-status-bg: var(--ea-btn-primary-bg);
+  --graph-status-text: var(--ea-primary-fg);
+  --graph-available-port: var(--ea-info);
+  --graph-error: var(--ea-danger);
 }
 .canvas-toolbar {
   position: absolute;
@@ -2225,7 +2227,7 @@ defineExpose({
   cursor: default;
 }
 .graph-node.execution-current {
-  outline: 3px solid #f4d74c;
+  outline: 3px solid var(--ea-gold-line, #f4d74c);
   outline-offset: 3px;
 }
 .graph-node.selected {
@@ -2431,7 +2433,7 @@ defineExpose({
   box-shadow: 0 0 7px #60c7ff99;
 }
 .input-port.available {
-  color: #8bd7ff;
+  color: var(--graph-available-port, #8bd7ff);
 }
 .canvas-help,
 .layout-error,
@@ -2454,7 +2456,7 @@ defineExpose({
   left: 16px;
   top: 16px;
   max-width: 40%;
-  color: #efbf77;
+  color: var(--graph-error, #efbf77);
 }
 .empty-graph {
   left: 50%;

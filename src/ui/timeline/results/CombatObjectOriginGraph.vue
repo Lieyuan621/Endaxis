@@ -546,7 +546,6 @@ function changeSummary(node: CombatObjectNode): string | undefined {
   --origin-edge-owned: #69ad8a;
   --origin-grid-dot: rgba(255, 255, 255, 0.13);
   --origin-node-default: #8999ad;
-  --origin-node-buff: var(--ea-gold);
   --origin-node-ability: #a78bfa;
   --origin-node-operator: #69ad8a;
   display: grid;
@@ -557,14 +556,14 @@ function changeSummary(node: CombatObjectNode): string | undefined {
   border-radius: var(--ea-control-radius);
   overflow: hidden;
 }
-:global(html[data-theme='light'] .graph-workspace) {
-  --origin-edge-default: #68798c;
-  --origin-edge-produced: #356b9d;
-  --origin-edge-owned: #367859;
-  --origin-grid-dot: rgba(26, 27, 30, 0.14);
-  --origin-node-default: #68798c;
-  --origin-node-ability: #7954b6;
-  --origin-node-operator: #367859;
+html[data-theme='light'] .graph-workspace {
+  --origin-edge-default: var(--ea-fg-muted);
+  --origin-edge-produced: var(--ea-accent);
+  --origin-edge-owned: var(--ea-success);
+  --origin-grid-dot: var(--ea-grid-line);
+  --origin-node-default: var(--ea-fg-muted);
+  --origin-node-ability: var(--ea-purple);
+  --origin-node-operator: var(--ea-success);
 }
 .graph-canvas {
   position: relative;
@@ -630,7 +629,7 @@ function changeSummary(node: CombatObjectNode): string | undefined {
 }
 .graph-node[data-kind='buff'],
 .graph-node[data-kind='globalBuff'] {
-  border-left-color: var(--origin-node-buff);
+  border-left-color: var(--ea-gold-line, var(--ea-gold));
 }
 .graph-node[data-kind='abilityEntity'] {
   border-left-color: var(--origin-node-ability);

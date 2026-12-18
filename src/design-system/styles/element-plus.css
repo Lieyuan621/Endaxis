@@ -9,6 +9,17 @@ html.dark {
 }
 
 html[data-theme='light'] {
+  --el-color-primary: var(--ea-selection);
+  --el-color-primary-light-9: var(--ea-menu-hover-bg);
+  --el-color-danger: var(--ea-danger);
+  --el-color-warning: var(--ea-orange);
+  --el-color-success: var(--ea-success);
+  --el-text-color-primary: var(--ea-fg);
+  --el-text-color-regular: var(--ea-fg-secondary);
+  --el-text-color-secondary: var(--ea-fg-muted);
+  --el-text-color-placeholder: var(--ea-fg-faint);
+  --el-border-color: var(--ea-border);
+  --el-border-color-light: var(--ea-border-soft);
   --el-bg-color-overlay: var(--ea-popover-bg) !important;
   --el-dialog-bg-color: var(--ea-dialog-bg) !important;
   --el-fill-color-blank: var(--ea-surface-soft) !important;

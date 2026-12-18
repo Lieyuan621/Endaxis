@@ -836,7 +836,7 @@ function startReorder(event: DragEvent): void {
 }
 
 .gear-slot:hover:not(:disabled) {
-  border-color: #2dd4bf;
+  border-color: var(--ea-gear-accent);
   background: var(--ea-keycap-skill-bg, var(--ea-fill-soft));
 }
 
@@ -895,7 +895,7 @@ function startReorder(event: DragEvent): void {
 
 .gear-slot:hover:not(:disabled) .gear-placeholder::before,
 .gear-slot:hover:not(:disabled) .gear-placeholder::after {
-  background: #2dd4bf;
+  background: var(--ea-gear-accent);
 }
 
 .weapon-slot {
@@ -908,20 +908,49 @@ function startReorder(event: DragEvent): void {
   height: 22px;
 }
 
-:global(html[data-theme='light'] .track-header .initial-gauge-button) {
-  color: #0b6e99;
+html[data-theme='light'] .track-header.is-reorder-target {
+  border-color: var(--ea-selection);
+  background: var(--ea-track-row-active);
 }
 
-:global(html[data-theme='light'] .track-header .stat-detail-button) {
-  border-color: color-mix(in srgb, var(--ea-gold) 45%, transparent);
-  background: #fff;
-  color: var(--ea-gold);
-  box-shadow: 0 1px 2px rgb(26 27 30 / 8%);
+html[data-theme='light'] .initial-gauge-button,
+html[data-theme='light'] .operator-form-badge {
+  color: var(--ea-info);
+  text-shadow: none;
 }
 
-:global(html[data-theme='light'] .track-header .stat-detail-button:hover:not(:disabled)) {
-  background: color-mix(in srgb, var(--ea-gold) 14%, #fff);
-  border-color: var(--ea-gold);
-  color: var(--ea-gold-hover);
+html[data-theme='light'] .initial-gauge-button:hover:not(:disabled),
+html[data-theme='light'] .initial-gauge-button[aria-expanded='true'] {
+  border-color: var(--ea-info);
+  background: var(--ea-select-hover-bg);
+}
+
+html[data-theme='light'] .set-bonus-hint {
+  color: var(--ea-gear-accent-fg);
+  opacity: 1;
+}
+
+html[data-theme='light'] .operator-presets-button img {
+  filter: brightness(0) opacity(0.7);
+}
+
+html[data-theme='light'] .weapon-slot.empty:not(:hover),
+html[data-theme='light'] .gear-slot.empty:not(:hover) {
+  border-color: var(--ea-border);
+  background: transparent;
+}
+
+html[data-theme='light'] .stat-detail-button,
+html[data-theme='light'] .loadout-adjust-button {
+  border-color: color-mix(in srgb, var(--ea-accent) 40%, var(--ea-border-soft));
+  background: var(--ea-workbench-panel);
+  color: var(--ea-primary-fg);
+}
+
+html[data-theme='light'] .stat-detail-button:hover:not(:disabled),
+html[data-theme='light'] .loadout-adjust-button:hover:not(:disabled) {
+  background: var(--ea-track-row-active);
+  border-color: var(--ea-accent);
+  color: var(--ea-selection);
 }
 </style>

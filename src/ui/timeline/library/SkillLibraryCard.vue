@@ -286,21 +286,49 @@ function prepareDrag(event: PointerEvent) {
   clip-path: polygon(100% 0, 0 100%, 100% 100%);
 }
 
-:global(html[data-theme='light'] .skill-card) {
-  background: #fff;
-  border-color: var(--ea-border-strong);
-  box-shadow: 0 1px 2px var(--ea-shadow);
+html[data-theme='light'] .skill-card {
+  background: var(--ea-workbench-panel);
+  border-color: var(--ea-border);
 }
-:global(html[data-theme='light'] .skill-primary) {
-  color: var(--ea-fg);
+html[data-theme='light'] .card-body,
+html[data-theme='light'] .card-edge,
+html[data-theme='light'] .attack-segment-chip::before {
+  box-shadow: none;
 }
-:global(html[data-theme='light'] .skill-secondary) {
+html[data-theme='light'] .card-edge,
+html[data-theme='light'] .attack-segment-chip::before {
+  background-color: color-mix(in srgb, var(--accent-color) 75%, var(--ea-accent));
+}
+html[data-theme='light'] .skill-secondary,
+html[data-theme='light'] .skill-time {
   color: var(--ea-fg-secondary);
 }
-:global(html[data-theme='light'] .weapon-icon-inner) {
+html[data-theme='light'] .card-bg-deco {
+  background: linear-gradient(
+    135deg,
+    transparent 20%,
+    color-mix(in srgb, var(--accent-color) 50%, var(--ea-bg))
+  );
+}
+html[data-theme='light'] .weapon-icon-inner {
   filter: brightness(0) opacity(0.72);
   opacity: 1;
 }
+html[data-theme='light'] .attack-segment-chip:not(.is-last)::after {
+  color: var(--ea-fg-muted);
+}
+html[data-theme='light'] .skill-card.is-selected,
+html[data-theme='light'] .attack-segment-chip.is-selected {
+  border-color: var(--ea-selection);
+  background: var(--ea-track-row-active);
+  color: var(--ea-primary-fg);
+  box-shadow: none;
+}
+html[data-theme='light'] .skill-card.is-selected .skill-primary {
+  color: var(--ea-primary-fg);
+}
+html[data-theme='light'] .skill-card:focus-visible,
+html[data-theme='light'] .attack-segment-chip:focus-visible,
 .skill-card:focus-visible,
 .attack-segment-chip:focus-visible {
   outline: none;
@@ -326,10 +354,13 @@ function prepareDrag(event: PointerEvent) {
     transform: scale(1.1);
     opacity: 1;
   }
-  :global(html[data-theme='light'] .skill-card:hover) {
-    background: var(--ea-surface-soft);
+  html[data-theme='light'] .skill-card:hover:not(.is-selected),
+  html[data-theme='light'] .attack-segment-chip:hover:not(.is-selected) {
+    background: var(--ea-select-hover-bg);
+    border-color: var(--ea-accent);
+    color: var(--ea-primary-fg);
   }
-  :global(html[data-theme='light'] .skill-card:hover .weapon-icon-inner) {
+  html[data-theme='light'] .skill-card:hover .weapon-icon-inner {
     filter: brightness(0) opacity(0.92);
   }
 }

@@ -47,12 +47,13 @@ function formatNumber(value: number | null): string {
 
 <style scoped>
 .enemy-hud-snapshot {
+  --health-fg: #ff7875;
   width: 180px;
   height: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
   border-right: 1px solid var(--ea-divider, rgb(255 255 255 / 16%));
-  border-left: 3px solid #ff7875;
+  border-left: 3px solid var(--health-fg);
   background: var(--ea-workbench-panel, #252526);
   color: var(--ea-fg);
   font-family:
@@ -65,6 +66,10 @@ function formatNumber(value: number | null): string {
   overflow: hidden;
 }
 
+html[data-theme='light'] .enemy-hud-snapshot {
+  --health-fg: var(--ea-danger);
+}
+
 header {
   display: flex;
   align-items: baseline;
@@ -75,7 +80,7 @@ header {
 header strong {
   min-width: 0;
   overflow: hidden;
-  color: #ff7875;
+  color: var(--health-fg);
   font-size: 11px;
   line-height: 1;
   text-overflow: ellipsis;
@@ -85,11 +90,10 @@ header strong {
 .gauge {
   position: relative;
   display: contents;
-  color: #ff7875;
+  color: var(--health-fg);
 }
 
 .gauge__value {
-  color: #ff7875;
   font:
     700 12px/1.1 'Roboto Mono',
     monospace;
@@ -99,6 +103,10 @@ header strong {
 .gauge__value-max {
   color: var(--ea-fg-faint, rgb(255 255 255 / 45%));
   font-weight: 600;
+}
+
+html[data-theme='light'] .gauge__value-max {
+  color: var(--ea-fg-muted);
 }
 
 .gauge__track {

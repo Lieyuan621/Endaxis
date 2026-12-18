@@ -544,6 +544,17 @@ onBeforeUnmount(() => {
   z-index: 3;
   color: #ed7272;
 }
+html[data-theme='light'] .life-marker {
+  color: var(--ea-gold-ink);
+}
+html[data-theme='light'] .life-marker:hover,
+html[data-theme='light'] .life-target {
+  color: var(--ea-primary-fg);
+  filter: none;
+}
+html[data-theme='light'] .life-marker.is-actual-death {
+  color: var(--ea-danger);
+}
 .target-cursor {
   width: calc(var(--enemy-icon-size, 28px) * 0.4);
   height: 100%;

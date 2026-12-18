@@ -532,4 +532,39 @@ function seek(event: MouseEvent): void {
   top: 6px;
   transform: translateX(-100%);
 }
+
+html[data-theme='light'] .key-cap {
+  box-shadow: none;
+  opacity: 1;
+}
+
+html[data-theme='light'] .key-cap--combo {
+  border-color: var(--ea-gold-line);
+  background: var(--ea-gold-fill);
+  color: var(--ea-gold-ink);
+}
+
+html[data-theme='light'] .key-cap--combo.is-perfect {
+  --keycap-peak-brightness: 0.9;
+  box-shadow: 0 0 0 1px var(--ea-gold-line);
+}
+
+html[data-theme='light'] .key-cap--switch {
+  border-color: color-mix(in srgb, var(--ea-purple) 55%, var(--ea-border));
+  background: color-mix(in srgb, var(--ea-purple) 9%, var(--ea-workbench-panel));
+  color: var(--ea-purple);
+}
+
+html[data-theme='light'] .tick--minor .tick-label {
+  color: var(--ea-fg-muted);
+}
+
+html[data-theme='light'] .axis-boundary--end::before {
+  background: var(--ea-info);
+}
+
+html[data-theme='light'] .axis-boundary b {
+  color: var(--ea-info);
+  text-shadow: none;
+}
 </style>

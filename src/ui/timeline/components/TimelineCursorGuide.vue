@@ -152,7 +152,7 @@ withDefaults(
 
 .guide-enemy-hp-label {
   margin-top: 2px;
-  color: #ff4d4f;
+  color: var(--ea-danger);
 }
 
 .guide-gauge-panel {
@@ -202,7 +202,7 @@ withDefaults(
 
 .guide-gauge-title {
   margin-bottom: 2px;
-  color: #00e5ff;
+  color: var(--ea-info);
 }
 
 .guide-gauge-grid {
@@ -344,5 +344,23 @@ withDefaults(
   border: 1px solid var(--ea-keycap-skill-border, #999);
   background: var(--ea-keycap-skill-bg, #333);
   pointer-events: auto;
+}
+
+html[data-theme='light'] .guide-stagger-label {
+  color: var(--ea-danger);
+}
+html[data-theme='light'] .guide-enemy-effect span {
+  background: var(--ea-gold-fill);
+  color: var(--ea-gold-ink);
+}
+html[data-theme='light'] .guide-gauge-max,
+html[data-theme='light'] .guide-gauge-sep {
+  color: var(--ea-fg-muted);
+  opacity: 1;
+}
+html[data-theme='light'] .guide-gauge-name,
+html[data-theme='light'] .guide-gauge-current {
+  -webkit-text-fill-color: color-mix(in srgb, currentColor 34%, var(--ea-fg));
+  text-shadow: none;
 }
 </style>

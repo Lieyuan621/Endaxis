@@ -6388,6 +6388,15 @@ button:disabled {
   font-size: 14px;
 }
 
+html[data-theme='light'] .library-section-title {
+  border-color: var(--ea-border-strong);
+}
+
+html[data-theme='light'] .operator-form-badge {
+  color: var(--ea-info);
+  text-shadow: none;
+}
+
 .library-section-title span {
   color: var(--ea-fg-secondary);
   font-size: 10px;
@@ -6755,8 +6764,8 @@ button:disabled {
   position: absolute;
   top: calc(var(--timeline-action-top) + 57px);
   height: 2px;
-  background: var(--ea-gold);
-  color: var(--ea-gold);
+  background: var(--ea-gold-line, var(--ea-gold));
+  color: var(--ea-gold-ink, var(--ea-gold));
   opacity: 0.9;
   pointer-events: none;
   z-index: 14;
@@ -6793,6 +6802,30 @@ button:disabled {
 .team-event-marker.selected > b {
   color: #fff;
   text-shadow: 0 0 2px rgb(255 255 255 / 80%);
+}
+
+html[data-theme='light'] .team-event-marker {
+  --combo-control-color: #a12e5a;
+}
+
+html[data-theme='light'] .team-event-marker.is-ready {
+  --combo-control-color: #08736c;
+}
+
+html[data-theme='light'] .team-event-marker > span {
+  color: #fff;
+  box-shadow: none;
+}
+
+html[data-theme='light'] .team-event-marker > b {
+  color: var(--combo-control-color);
+  text-shadow: none;
+}
+
+html[data-theme='light'] .team-event-marker.selected,
+html[data-theme='light'] .team-event-marker.selected > span {
+  background: var(--ea-selection);
+  box-shadow: none;
 }
 
 .simulation-panel {
@@ -6889,6 +6922,17 @@ button:disabled {
 .track-row.selected .track-lane::before {
   border-color: var(--ea-border-strong);
   border-style: dashed;
+}
+
+html[data-theme='light']
+  .track-row:has(.timeline-action-block[data-selected='true'])
+  .track-identity {
+  background: var(--ea-track-row-active);
+  box-shadow: inset 3px 0 var(--ea-selection);
+}
+
+html[data-theme='light'] .track-row:has(.timeline-action-block[data-selected='true']) .track-lane {
+  background-color: var(--ea-track-lane-active);
 }
 
 .track-row-resizer {
@@ -6995,7 +7039,7 @@ button:disabled {
 }
 
 .contract-side-title {
-  color: #ff4d4f;
+  color: var(--ea-danger);
   font-size: 13px;
   font-weight: 900;
   text-align: center;

@@ -114,4 +114,30 @@ defineProps<{
   color: var(--line-color);
   text-shadow: 0 0 2px color-mix(in srgb, var(--line-color) 50%, transparent);
 }
+
+html[data-theme='light'] .boundary-line {
+  --badge-text: var(--ea-on-accent);
+  background: var(--line-color);
+  box-shadow: none;
+}
+html[data-theme='light'] .boundary-line[data-boundary-kind='simulationStart'] {
+  --boundary-color: var(--ea-success);
+}
+html[data-theme='light'] .boundary-line[data-boundary-kind='simulationEnd'] {
+  --boundary-color: var(--ea-danger);
+}
+html[data-theme='light'] .boundary-line[data-boundary-kind='cycleBoundary'] {
+  --boundary-color: var(--ea-purple);
+}
+html[data-theme='light'] .boundary-line.selected,
+html[data-theme='light'] .boundary-line:focus-visible {
+  --line-color: var(--ea-selection);
+  box-shadow: var(--ea-focus-ring);
+}
+html[data-theme='light'] .boundary-label > span {
+  box-shadow: none;
+}
+html[data-theme='light'] .boundary-label > b {
+  text-shadow: none;
+}
 </style>

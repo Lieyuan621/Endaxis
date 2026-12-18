@@ -16,7 +16,7 @@ const props = defineProps<{
 }>();
 
 /** 旧版连携窗口固定使用连携技主题金色，不跟随干员属性色。 */
-const COMBO_WINDOW_COLOR = '#fdd900';
+const COMBO_WINDOW_COLOR = 'var(--ea-gold-line, #fdd900)';
 const ACTION_HEIGHT = 50;
 
 const items = computed(() =>
@@ -124,5 +124,10 @@ const items = computed(() =>
   height: 2px;
   border-bottom: none;
   background: var(--cw-color);
+}
+
+html[data-theme='light'] .cw-duration-text {
+  color: var(--ea-gold-ink);
+  text-shadow: 0 1px 2px var(--ea-workbench-main);
 }
 </style>

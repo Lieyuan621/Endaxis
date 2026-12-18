@@ -82,7 +82,7 @@ const zeroX = computed(() => pointX(0));
 }
 
 .monitor-grid__prep {
-  fill: rgb(255 255 255 / 4%);
+  fill: var(--ea-prep-fill);
 }
 
 .monitor-grid__line {
@@ -96,5 +96,13 @@ const zeroX = computed(() => pointX(0));
   stroke: rgb(255 255 255 / 38%);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
+}
+
+html[data-theme='light'] .monitor-grid__line {
+  stroke: var(--ea-grid-line);
+}
+
+html[data-theme='light'] .monitor-grid__zero {
+  stroke: var(--ea-mark-strong);
 }
 </style>

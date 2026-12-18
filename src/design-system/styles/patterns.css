@@ -372,6 +372,14 @@ html[data-theme='light'] .ea-compact-number-popover--energy {
   font-size: 12px;
 }
 
+html[data-theme='light'] .ea-detail-breakdown .dim {
+  opacity: 1;
+}
+
+html[data-theme='light'] .ea-detail-breakdown .dim :is(.label-cell, .value-cell) {
+  color: var(--ea-fg-muted);
+}
+
 .ea-detail-breakdown .indent-1 {
   padding-left: 16px !important;
 }

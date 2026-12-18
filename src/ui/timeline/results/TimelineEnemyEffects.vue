@@ -353,6 +353,10 @@ function scrollEffects(event: WheelEvent) {
 .enemy-overview-return:focus-visible {
   outline: 1px solid var(--ea-gold);
 }
+html[data-theme='light'] .enemy-overview-return:hover,
+html[data-theme='light'] .enemy-overview-return:focus-visible {
+  background: var(--ea-hover-fill);
+}
 
 .enemy-hud {
   position: absolute;

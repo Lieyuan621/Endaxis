@@ -488,4 +488,15 @@ function applyGaugeDraft(): void {
     color: #7dd3fc;
   }
 }
+
+html[data-theme='light'] .corner-controls .mini-tool-button.is-gauge-custom[aria-pressed='true'] {
+  border-color: var(--ea-info);
+  background: color-mix(in srgb, var(--ea-info) 8%, var(--ea-workbench-panel));
+  color: var(--ea-info);
+}
+
+html[data-theme='light'] .zoom-info .zoom-value {
+  color: var(--ea-primary-fg);
+  opacity: 1;
+}
 </style>
