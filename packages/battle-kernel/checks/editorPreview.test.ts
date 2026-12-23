@@ -11,7 +11,10 @@ import type { ScenarioDocument } from '../../../src/core/project/schema';
 import { createGameDataRepository } from '../../../src/data/createGameDataRepository';
 import { createProjectGameDataRepository } from '../../../src/data/projectGameDataRepository';
 import { IndependentBattle } from '../bridge/battle.mjs';
-import { compileTimelineReplacement } from '../../../src/application/simulation/battlePreview';
+import {
+  compileTimelineReplacement,
+  type PreviewProgram,
+} from '../../../src/application/simulation/battlePreview';
 import { prepareEditableBattle } from '../bridge/plan.mjs';
 
 let module: WebAssembly.Module;
@@ -47,6 +50,50 @@ function editor(source: ScenarioDocument) {
 }
 
 describe('Wasm 编辑器预览', () => {
+  it('后台交付程序后仍能重跑，主线程按新帧和标记独立推进，构筑不匹配时重新编译', async () => {
+    const scenario = mingheThunderScenario(repository);
+    const end = scenario.battle.durationFrames;
+    const { service: worker } = editor(scenario);
+    const local = new EditorSimulation(repository, module);
+    const samples: ScenarioSimulationPerformanceSample[] = [];
+    worker.subscribePerformance(sample => samples.push(sample));
+    local.subscribePerformance(sample => samples.push(sample));
+    try {
+      let prepared: PreviewProgram | undefined;
+      await worker.simulate(structuredClone(scenario), end, undefined, {
+        onCompiled: program => {
+          prepared = structuredClone(program, { transfer: [program.plan.data.buffer] });
+        },
+      });
+      expect(prepared).toBeDefined();
+      const track = scenario.tracks[0]!;
+      track.skillCasts[3]!.placement = { startFrame: 472 };
+      const moved = await worker.simulate(scenario, end, undefined, { fromStart: true });
+      expect(samples.at(-1)).toMatchObject({ compiledProgram: false, resumedFromFrame: null });
+      const drag = await local.simulate(scenario, end, undefined, { prepared });
+      expect(samples.at(-1)?.compiledProgram).toBe(false);
+      expect(drag.receiptHistory.toArray()).toEqual(moved.receiptHistory.toArray());
+      scenario.markers.push({
+        id: 'dash',
+        kind: 'dodge',
+        mode: { kind: 'dodge' },
+        direction: 'forward',
+        owner: { scope: 'operator', trackId: track.id },
+        frame: 420,
+      });
+      const marked = await local.simulate(scenario, end);
+      expect(samples.at(-1)?.compiledProgram).toBe(false);
+      const reference = await worker.simulate(scenario, end);
+      expect(marked.receiptHistory.toArray()).toEqual(reference.receiptHistory.toArray());
+      scenario.battle.resourceRules.initialSp -= 1;
+      await local.simulate(scenario, end, undefined, { prepared });
+      expect(samples.at(-1)?.compiledProgram).toBe(true);
+    } finally {
+      worker.clearCache();
+      local.clearCache();
+    }
+  });
+
   it.each(['expected', 'sampled'] as const)(
     '重复移动不同技能，回退和延长终止线后保留公共回执前缀（%s）',
     async mode => {

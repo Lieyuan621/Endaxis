@@ -20,6 +20,17 @@ export class TimelineCompiler {
     this.keys = keys;
     this.items = items;
   }
+  // 跨线程只传重排所需的索引。字符串和来源必须与所加载程序的元数据共用。
+  snapshot() {
+    const { keys, items, bindings, originIds } = this;
+    return { keys, items, bindings, originIds };
+  }
+  static restore(meta, { keys, items, bindings, originIds }) {
+    const compiler = new TimelineCompiler(meta, keys, items);
+    compiler.bindings = bindings;
+    compiler.originIds = originIds;
+    return compiler;
+  }
   key(text) {
     return symbolKey(this.keys, this.meta.strings, text);
   }

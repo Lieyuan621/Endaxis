@@ -4,6 +4,7 @@ import type {
   ScenarioSimulationPerformanceSample,
 } from './editorSimulation';
 import type { TimelineChunk, TimelinePreviewPayload } from './timelinePreviewTransfer';
+import type { PreviewProgram } from './battlePreview';
 import type { TimelineAnswer, TimelineCommand } from './timelineQueries';
 import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
 import type { ScenarioDocument } from '../../core/project/schema';
@@ -45,6 +46,7 @@ export interface SimulationWorkerRequest {
   readonly previewBuild?: boolean;
   /** 编辑器只订阅绘制时间轴所需的事实，明细由对应的发布单独提供。 */
   readonly timeline?: true;
+  readonly fromStart?: true;
   /** 仅在主线程仍持有该次预览的历史时提供。 */
   readonly receiptBaseId?: number;
   readonly scenario: ScenarioDocument;
@@ -59,7 +61,7 @@ export interface SimulationWorkerRequest {
 /** 拖动时只更新上次已经发布的方案。换仓库、试排和回放始终发送完整请求。 */
 export type SimulationWorkerInput =
   | SimulationWorkerRequest
-  | (Pick<SimulationWorkerRequest, 'id' | 'revision' | 'endFrame' | 'timeline'> & {
+  | (Pick<SimulationWorkerRequest, 'id' | 'revision' | 'endFrame' | 'timeline' | 'fromStart'> & {
       readonly receiptBaseId: number;
       readonly moves: readonly SkillAnchorMove[];
     });
@@ -73,6 +75,7 @@ export type EditorWorkerMessage =
       readonly id: number;
       readonly ok: true;
       readonly preview: TimelinePreviewPayload;
+      readonly program?: PreviewProgram;
       readonly samples: readonly ScenarioSimulationPerformanceSample[];
     };
 

@@ -6,6 +6,7 @@ import { createGameDataRepository } from '../../data/createGameDataRepository';
 
 import { InteractiveTimelinePreview } from './interactiveTimelinePreview';
 import type { ScenarioSimulationPerformanceSample } from './editorSimulation';
+import type { PreviewProgram } from './battlePreview';
 
 function harness() {
   const scenario = createEmptyScenario('drag', '拖动');
@@ -21,10 +22,16 @@ function harness() {
     ),
   );
   const background = createNodeSimulation(repository);
-  const workerRun = vi.fn((s: ScenarioDocument, end: number) => background.simulate(s, end));
+  const workerRun = vi.fn((s: ScenarioDocument, end: number, options?: { fromStart?: boolean }) =>
+    background.simulate(s, end, undefined, options),
+  );
   const localRun = vi.spyOn(local, 'simulate');
   const prepare = vi.fn(async () => local);
-  let report!: (sample: ScenarioSimulationPerformanceSample, source?: ScenarioDocument) => void;
+  let report!: (
+    sample: ScenarioSimulationPerformanceSample,
+    source?: ScenarioDocument,
+    program?: PreviewProgram,
+  ) => void;
   const service = new InteractiveTimelinePreview(
     {
       previewTimeline: workerRun,
@@ -40,7 +47,16 @@ function harness() {
     ms: number,
     start: 'compile' | 'restart' | number = 'compile',
     preview = true,
+    compilationMs = 0,
   ) {
+    let program: PreviewProgram | undefined;
+    if (compilationMs) {
+      await background.simulate(scenario, 30, undefined, {
+        onCompiled: value => {
+          program = structuredClone(value, { transfer: [value.plan.data.buffer] });
+        },
+      });
+    }
     report(
       {
         endFrame: 30,
@@ -51,8 +67,10 @@ function harness() {
         receiptCount: 0,
         resumedFromFrame: typeof start === 'number' ? start : null,
         compiledProgram: start === 'compile',
+        compilationMs,
       },
       preview ? scenario : undefined,
+      program,
     );
     await Promise.resolve();
   }
@@ -98,7 +116,7 @@ it('主线程超时后从下个落点转到后台，本次拖动不再切回', a
   h.setDuration(51);
   await h.run();
   await h.run();
-  await h.measure(2);
+  await h.measure(2, 'restart');
   await h.run();
   expect(h.localRun).toHaveBeenCalledOnce();
   expect(h.workerRun).toHaveBeenCalledTimes(2);
@@ -108,13 +126,54 @@ it('主线程超时后从下个落点转到后台，本次拖动不再切回', a
   h.service.dispose();
 });
 
-it('快速续算、复用程序重跑、试排和其他构筑均不能单独证明主线程能按时完成', async () => {
+it('后台已交付编译结果时，只扣除主线程实际省去的编译时间', async () => {
+  const h = harness();
+  const samples: ScenarioSimulationPerformanceSample[] = [];
+  h.service.subscribePerformance(sample => samples.push(sample));
+  await h.measure(105, 'compile', true, 55);
+  expect(samples[0]?.totalMs).toBe(105);
+  h.begin();
+  await h.run();
+  expect(h.localRun).toHaveBeenCalledOnce();
+  expect(samples[1]?.compiledProgram).toBe(false);
+  // 闲置回收主线程的会话后，下一次拖动也无需在主线程编译。
+  h.local.clearCache();
+  h.begin();
+  await h.run();
+  expect(samples[2]?.compiledProgram).toBe(false);
+  h.service.dispose();
+});
+
+it('冷启动超时后用真实落点重测，快速整轴重跑允许下次拖动恢复同步', async () => {
+  const h = harness();
+  await h.measure(105, 'compile', true, 54);
+  expect(h.prepare).not.toHaveBeenCalled();
+  h.begin();
+  await h.run();
+  expect(h.workerRun.mock.lastCall?.[2]?.fromStart).toBe(true);
+  await h.measure(54, 'restart');
+  await h.run();
+  expect(h.workerRun.mock.lastCall?.[2]?.fromStart).toBe(false);
+  await h.measure(12, 25);
+  expect(h.prepare).not.toHaveBeenCalled();
+  h.begin();
+  await h.run();
+  expect(h.workerRun.mock.lastCall?.[2]?.fromStart).toBe(true);
+  await h.measure(8, 'restart');
+  await h.run();
+  expect(h.workerRun).toHaveBeenCalledTimes(4);
+  h.begin();
+  await h.run();
+  expect(h.localRun).toHaveBeenCalledOnce();
+  h.service.dispose();
+});
+
+it('快速续算、试排和其他构筑不能单独证明主线程能按时完成', async () => {
   const h = harness();
   h.begin();
   await h.run();
   await h.measure(50.1);
   await h.measure(1, 25);
-  await h.measure(8, 'restart');
   await h.measure(1, 'compile', false);
   h.begin();
   await h.run();

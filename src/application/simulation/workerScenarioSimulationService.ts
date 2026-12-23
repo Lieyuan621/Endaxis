@@ -4,6 +4,7 @@ import {
 } from '../../core/combat/receipt/combatReceiptHistory';
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
+import type { PreviewProgram } from './battlePreview';
 import type { ScenarioDocument } from '../../core/project/schema';
 import type { RecursiveSkillChain } from './recursiveSkillChain';
 import type {
@@ -37,6 +38,7 @@ import { TimelineQueries } from './timelineQueries';
 type WorkerPerformanceSubscriber = (
   sample: ScenarioSimulationPerformanceSample,
   preview?: ScenarioDocument,
+  program?: PreviewProgram,
 ) => void;
 
 type Pending = {
@@ -182,7 +184,11 @@ export class WorkerScenarioSimulationService {
         for (const sample of response.samples) {
           for (const listener of this.subscribers) {
             if (obsolete()) return current.reject(abort());
-            listener(sample, current.request.timeline ? current.request.scenario : undefined);
+            listener(
+              sample,
+              current.request.timeline ? current.request.scenario : undefined,
+              'preview' in response ? response.program : undefined,
+            );
           }
         }
         if (obsolete()) return current.reject(abort());
@@ -241,11 +247,12 @@ export class WorkerScenarioSimulationService {
   previewTimeline(
     scenario: ScenarioDocument,
     endFrame: number,
-    signal?: AbortSignal,
+    options: { signal?: AbortSignal; fromStart?: boolean } = {},
   ): Promise<TimelineSimulationRun> {
     const { inputRecording: _recording, ...inputs } = scenario;
-    return this.enqueue(inputs, endFrame, signal, {
+    return this.enqueue(inputs, endFrame, options.signal, {
       timeline: true,
+      ...(options.fromStart ? { fromStart: true } : {}),
     }) as Promise<TimelineSimulationRun>;
   }
   async planSkillChain(
@@ -310,7 +317,7 @@ export class WorkerScenarioSimulationService {
     operation?:
       | { plan: NonNullable<SimulationWorkerRequest['plan']> }
       | { replay: RecordingReplayRequest }
-      | { timeline: true },
+      | { timeline: true; fromStart?: true },
   ) {
     if (this.disposed || signal?.aborted) return Promise.reject(abort());
     return new Promise<TimelineSimulationRun | SimulationPlan | RecordedPlayerActions>(
@@ -383,6 +390,7 @@ export class WorkerScenarioSimulationService {
               endFrame: task.request.endFrame,
               receiptBaseId: previous.id,
               ...(task.request.timeline ? { timeline: true } : {}),
+              ...(task.request.fromStart ? { fromStart: true } : {}),
               moves,
             }
           : {

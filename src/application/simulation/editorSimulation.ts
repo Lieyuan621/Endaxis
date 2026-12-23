@@ -1,4 +1,4 @@
-import { BattlePreview } from './battlePreview';
+import { BattlePreview, type BattlePreviewOptions } from './battlePreview';
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
 import type { ActionExecutionTrace } from '../../core/combat/actions/actionExecutionTrace';
 
@@ -22,6 +22,8 @@ export type ScenarioSimulationPerformanceOutcome = 'completed' | 'aborted' | 'fa
 export interface ScenarioSimulationPerformanceSample {
   /** 本次耗时包含战斗程序的编译和加载。仅从首帧重跑时仍可能沿用已有程序。 */
   readonly compiledProgram?: boolean;
+  /** 生成程序的耗时。接收已编译程序的线程仍要自行加载和推进。 */
+  readonly compilationMs?: number;
   readonly resumedFromFrame?: number | null;
   readonly totalMs: number;
   readonly simulationMs: number;
@@ -227,7 +229,7 @@ export class EditorSimulation {
     scenario: ScenarioDocument,
     endFrame: number,
     signal?: AbortSignal,
-    publishBuild?: (attributes: ScenarioBuildAttributes) => void,
+    options?: BattlePreviewOptions,
   ): Promise<ScenarioSimulationRun> {
     const startedAt = this.#performanceNow();
     let simulationStartedAt: number | null = null;
@@ -237,11 +239,8 @@ export class EditorSimulation {
     try {
       assertNotAborted(signal);
       simulationStartedAt = startedAt;
-      const { result, compiledProgram, resumedFromFrame } = this.#battle.runSimulation(
-        scenario,
-        endFrame,
-        publishBuild,
-      );
+      const { result, compiledProgram, compilationMs, resumedFromFrame } =
+        this.#battle.runSimulation(scenario, endFrame, options);
       simulationEndedAt = this.#performanceNow();
       projectionStartedAt = simulationEndedAt;
       receiptCount = result.receiptHistory.length;
@@ -259,6 +258,7 @@ export class EditorSimulation {
         projectionMs: endedAt - projectionStartedAt,
         outcome: 'completed',
         compiledProgram,
+        compilationMs,
         resumedFromFrame,
         endFrame,
         receiptCount,

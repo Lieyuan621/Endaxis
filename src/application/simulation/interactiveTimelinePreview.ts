@@ -1,4 +1,5 @@
 import type { ScenarioDocument } from '../../core/project/schema';
+import type { PreviewProgram } from './battlePreview';
 import { previewEndFrame, sameSimulationSetup } from './scenarioSimulationInputs';
 import type {
   ScenarioSimulationPerformanceSample,
@@ -19,6 +20,9 @@ type WorkerPreview = Pick<
 /** 主线程在本次指针事件的绘制前交付完整结果。后台预览沿用 Worker 的分批传输和详情查询。 */
 export class InteractiveTimelinePreview {
   private fastScenario?: ScenarioDocument;
+  // 只保留最近一次编译的程序，主线程闲置释放战斗会话后仍可直接加载。
+  private prepared?: PreviewProgram;
+  private measureFromStart = false;
   private local?: LocalSimulation;
   private preparing?: Promise<LocalSimulation>;
   private readonly backgroundDrags = new WeakSet<object>();
@@ -31,11 +35,16 @@ export class InteractiveTimelinePreview {
     private readonly createLocal: () => Promise<LocalSimulation>,
     private readonly currentDrag: () => object | null,
   ) {
-    this.unsubscribeWorker = worker.subscribePerformance((sample, scenario) => {
+    this.unsubscribeWorker = worker.subscribePerformance((sample, scenario, program) => {
       if (scenario) {
-        // 两个线程独立编译。复用程序或切面的耗时只能维持已有判断，不能作为首次接手的依据。
-        const measured = sample.compiledProgram || this.canRunLocally(scenario);
-        this.fastScenario = measured && withinBudget(sample) ? scenario : undefined;
+        if (sample.compiledProgram) this.prepared = program;
+        // 主线程收到程序时只省去编译。复用程序从头跑完后也能重新评估，切面只代表后半段。
+        const measured = sample.resumedFromFrame === null || this.canRunLocally(scenario);
+        const savedMs = program ? (sample.compilationMs ?? 0) : 0;
+        this.fastScenario = measured && withinBudget(sample, savedMs) ? scenario : undefined;
+        // 冷启动超时或只有快速续算样本时，下次拖动用一个真实落点测整轴。
+        this.measureFromStart =
+          !this.fastScenario && (sample.compiledProgram === true || withinBudget(sample));
         if (this.fastScenario) this.prepareLocal();
       }
       this.publishSample(sample);
@@ -61,7 +70,10 @@ export class InteractiveTimelinePreview {
         this.preparing = undefined;
         this.local = local;
         this.unsubscribeLocal = local.subscribePerformance(sample => {
-          if (!withinBudget(sample)) this.fastScenario = undefined;
+          if (!withinBudget(sample)) {
+            this.fastScenario = undefined;
+            this.measureFromStart = true;
+          }
           this.publishSample(sample);
         });
       },
@@ -74,15 +86,17 @@ export class InteractiveTimelinePreview {
 
   simulate(scenario: ScenarioDocument, endFrame: number): Promise<TimelineSimulationRun> {
     const drag = this.currentDrag();
+    let fromStart = false;
     if (drag && !this.backgroundDrags.has(drag)) {
       if (this.local && this.canRunLocally(scenario)) {
         const { inputRecording: _recording, ...inputs } = scenario;
-        return this.local.simulate(inputs, endFrame);
+        return this.local.simulate(inputs, endFrame, undefined, { prepared: this.prepared });
       }
       // 本次拖动一旦转到后台，即使下一次很快，也只在下一次手势重新选择。
       this.backgroundDrags.add(drag);
+      fromStart = this.measureFromStart;
     }
-    return this.worker.previewTimeline(scenario, endFrame);
+    return this.worker.previewTimeline(scenario, endFrame, { fromStart });
   }
 
   private publishSample(sample: ScenarioSimulationPerformanceSample) {
@@ -96,6 +110,8 @@ export class InteractiveTimelinePreview {
 
   clearCache() {
     this.fastScenario = undefined;
+    this.prepared = undefined;
+    this.measureFromStart = false;
     this.preparing = undefined;
     this.unsubscribeLocal?.();
     this.unsubscribeLocal = undefined;
@@ -110,6 +126,8 @@ export class InteractiveTimelinePreview {
   }
 }
 
-function withinBudget(sample: ScenarioSimulationPerformanceSample) {
-  return sample.outcome === 'completed' && sample.totalMs <= INTERACTIVE_SIMULATION_BUDGET_MS;
+function withinBudget(sample: ScenarioSimulationPerformanceSample, savedMs = 0) {
+  return (
+    sample.outcome === 'completed' && sample.totalMs - savedMs <= INTERACTIVE_SIMULATION_BUDGET_MS
+  );
 }

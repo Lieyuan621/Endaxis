@@ -23,7 +23,7 @@ import { IndependentBattle } from '../../../packages/battle-kernel/bridge/battle
 import type { ActionExecutionTrace } from '../../core/combat/actions/actionExecutionTrace';
 import { diagnoseExecution } from '../../../packages/battle-kernel/bridge/diagnose.mjs';
 import { prepareEditableBattle } from '../../../packages/battle-kernel/bridge/plan.mjs';
-import type { TimelineCompiler } from '../../../packages/battle-kernel/bridge/timeline.mjs';
+import { TimelineCompiler } from '../../../packages/battle-kernel/bridge/timeline.mjs';
 
 interface Anchor {
   readonly id: string;
@@ -37,6 +37,21 @@ interface SavedBattle {
 }
 
 type BattleInputs = ReturnType<typeof describeBattle>;
+
+/** 同一构筑首次编译的程序和排程索引。两个线程各自加载，不传运行状态或切面。 */
+export interface PreviewProgram {
+  readonly plan: ReturnType<typeof prepareEditableBattle>['plan'];
+  readonly timeline: ReturnType<TimelineCompiler['snapshot']>;
+  readonly inputs: BattleInputs;
+}
+
+export interface BattlePreviewOptions {
+  readonly publishBuild?: (attributes: ScenarioBuildAttributes) => void;
+  /** 复用程序但从头推进，测量另一个线程没有切面时的开销。 */
+  readonly fromStart?: boolean;
+  readonly prepared?: PreviewProgram;
+  readonly onCompiled?: (program: PreviewProgram) => void;
+}
 
 /** 构筑和程序目录决定可以执行哪些技能。帧位、声明顺序、种子与接续关系属于当次排程。 */
 function describeBattle(scenario: ScenarioDocument) {
@@ -135,7 +150,7 @@ export class BattlePreview {
   constructor(
     private readonly repository: GameDataRepository,
     private readonly module: WebAssembly.Module,
-    now: () => number,
+    private readonly now: () => number,
   ) {
     this.#checkpoints = new PreviewCheckpoints(
       now,
@@ -233,12 +248,12 @@ export class BattlePreview {
   runSimulation(
     scenario: ScenarioDocument,
     endFrame: number,
-    publishBuild?: (attributes: ScenarioBuildAttributes) => void,
+    { publishBuild, fromStart, prepared, onCompiled }: BattlePreviewOptions = {},
   ) {
     assertScenarioSimulationEndFrame(scenario, endFrame);
 
     const inputs = describeBattle(scenario);
-    const changed = firstChangedFrame(this.#previous, inputs);
+    const changed = firstChangedFrame(fromStart ? undefined : this.#previous, inputs);
     const run = this.#checkpoints.run(
       inputs.frames,
       inputs.initialFrame,
@@ -246,13 +261,28 @@ export class BattlePreview {
       changed,
       saved => {
         const battle = (this.#battle ??= new IndependentBattle(this.module));
+        const importing =
+          prepared &&
+          this.#loaded?.inputs.setup !== inputs.setup &&
+          prepared.inputs.setup === inputs.setup;
+        if (importing) {
+          battle.load(prepared.plan);
+          this.#loaded = {
+            inputs: prepared.inputs,
+            compiler: TimelineCompiler.restore(prepared.plan.meta, prepared.timeline),
+          };
+        }
         const loaded = this.#loaded;
+        let compilationMs = 0;
         const compiledProgram = !loaded || loaded.inputs.setup !== inputs.setup;
         if (compiledProgram) {
           try {
+            const start = this.now();
             const { plan, compiler } = prepareEditableBattle(this.repository, scenario);
+            compilationMs = this.now() - start;
             battle.load(plan);
             this.#loaded = { inputs, compiler };
+            onCompiled?.({ inputs, plan, timeline: compiler.snapshot() });
           } catch (error) {
             // 轴上某个技能配置无效时，构筑面板仍能独立显示，时间轴照常报告编译错误。
             if (publishBuild) publishBuild(resolveScenarioBuildAttributes(scenario, this));
@@ -260,7 +290,7 @@ export class BattlePreview {
           }
         } else {
           if (saved) battle.restore(saved.checkpoint.token);
-          else battle.reset();
+          else if (!importing) battle.reset();
           const restored = saved?.checkpoint.inputs ?? loaded.inputs;
           if (canRetime(restored, inputs, scenario.battle.durationFrames)) {
             // 旧切面只知道保存时的帧位，还要补齐此后的全部平移。
@@ -284,6 +314,7 @@ export class BattlePreview {
           collectResult: () => ({
             result: battle.collectResult(),
             compiledProgram,
+            compilationMs,
             resumedFromFrame: saved?.frame ?? null,
           }),
         };

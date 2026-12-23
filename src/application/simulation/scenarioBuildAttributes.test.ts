@@ -181,7 +181,7 @@ it('开场构筑包含合约，忽略预备帧、切人和敌人出入场，正�
   const service = createNodeSimulation(gameDataRepository);
   const publish = vi.fn();
   const runReceipts = (
-    await service.simulate(scenario, 120, undefined, publish)
+    await service.simulate(scenario, 120, undefined, { publishBuild: publish })
   ).receiptHistory.toArray();
   expect(publish).toHaveBeenCalledExactlyOnceWith(result);
   const changes = runReceipts.filter(e => e.event === 'EnemyLifecycleChanged');
@@ -196,9 +196,9 @@ it('技能块无法编译时仍发布构筑，并报告原错误', async () => {
   cast.presentation = { disabled: false };
   const publish = vi.fn();
   const service = createNodeSimulation(gameDataRepository);
-  await expect(service.simulate(scenario, 120, undefined, publish)).rejects.toThrow(
-    "has no skill 'missing'",
-  );
+  await expect(
+    service.simulate(scenario, 120, undefined, { publishBuild: publish }),
+  ).rejects.toThrow("has no skill 'missing'");
   expect(publish).toHaveBeenCalledExactlyOnceWith(attributesFor(scenario));
 });
 

@@ -10,6 +10,7 @@ import type {
 } from './scenarioSimulationWorkerProtocol';
 import { postSimulationResult, resolveSimulationRequest } from './scenarioSimulationWorkerProtocol';
 import type { ScenarioSimulationPerformanceSample, EditorSimulation } from './editorSimulation';
+import type { PreviewProgram } from './battlePreview';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { TimelineArchives } from './timelineQueries';
 import { packTimelinePreview } from './timelinePreviewTransfer';
@@ -63,6 +64,7 @@ self.onmessage = async (event: MessageEvent<EditorWorkerInput>) => {
         samples,
       } satisfies SimulationWorkerResponse);
     } else {
+      let program: PreviewProgram | undefined;
       const result = request.plan
         ? await currentService.planSkillChain(
             request.scenario,
@@ -72,12 +74,15 @@ self.onmessage = async (event: MessageEvent<EditorWorkerInput>) => {
             request.plan.mode,
             request.plan.extension,
           )
-        : await currentService.simulate(
-            request.scenario,
-            request.endFrame,
-            undefined,
+        : await currentService.simulate(request.scenario, request.endFrame, undefined, {
             publishBuild,
-          );
+            fromStart: request.fromStart,
+            onCompiled: request.timeline
+              ? value => {
+                  program = value;
+                }
+              : undefined,
+          });
       let receiptPrefix = 0;
       if ('receiptHistory' in result) {
         if (session.sent && request.receiptBaseId === session.sent.id) {
@@ -92,14 +97,16 @@ self.onmessage = async (event: MessageEvent<EditorWorkerInput>) => {
           const { payload, transfer } = packTimelinePreview(result, receiptPrefix, timelineChunk =>
             self.postMessage({ id: request.id, timelineChunk } satisfies EditorWorkerMessage),
           );
+          // 内核已经将程序读入自己的内存。首次预览把输入缓冲交给主线程，后续平移不再传输。
           self.postMessage(
             {
               id: request.id,
               ok: true,
               preview: payload,
+              program,
               samples,
             } satisfies EditorWorkerMessage,
-            { transfer },
+            { transfer: program ? [...transfer, program.plan.data.buffer] : transfer },
           );
           archives.retain(request.id, request.scenario, result.receiptHistory);
           return;
