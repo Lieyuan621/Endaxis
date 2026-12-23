@@ -4,14 +4,11 @@ import {
   type BattleInputFrame,
   type BattleInputRecording,
 } from '../../core/input-recording/battleInputRecording';
-import type { RecordedSkillButtonEvent } from '../../core/combat/skills/recordedSkillButtons';
-import type { RecordedAttackButtonChange } from '../../core/combat/skills/recordedAttackInput';
 import { COMBAT_FRAMES_PER_SECOND } from '../../core/combat/time/combatClock';
 import { MAX_BATTLE_DURATION_FRAMES, type ScenarioDocument } from '../../core/project/schema';
-import { resolveScenarioInitialFrame } from '../../core/project/skillCastPlacement';
-import type { ScheduledCombatFrameInput } from './combatInputSchedule';
-import { assertScenarioSimulationEndFrame } from './runStandardPlayerDamageScenarioSimulation';
-import type { ScenarioSimulationService } from './scenarioSimulationService';
+import { markersOfKind } from '../../core/project/scenarioMarkers';
+import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
+import { assertScenarioSimulationEndFrame } from './scenarioSimulationInputs';
 import {
   jumpKey,
   projectRecordedPlayerActions,
@@ -26,13 +23,46 @@ export interface BattleInputReplayOptions {
   readonly linkedPlungeStartFrames?: Readonly<Record<string, number>>;
 }
 
-/** 在同一逐帧会话中执行手排内容与录制输入，从战斗回执读取实际受理的操作。 */
-export function replayBattleInputRecording(
-  service: ScenarioSimulationService,
+type RecordedSkillButtonEvent = { readonly pressIndex: number; readonly timeUs: number } & (
+  | { readonly kind: 'press' | 'release' | 'cancel' | 'ultimate'; readonly operatorId: string }
+  | { readonly kind: 'combo' }
+);
+type RecordedAttackButtonChange =
+  { readonly kind: 'press'; readonly pressIndex: number } | { readonly kind: 'release' | 'reset' };
+
+interface RecordedFrame {
+  readonly frame: number;
+  readonly recordedJump?: { readonly pressIndex: number };
+  readonly attackButtonChanges?: readonly RecordedAttackButtonChange[];
+  /** 已由重推起点之前的下落攻击消费的按压。 */
+  readonly consumedAttackPresses?: readonly number[];
+  readonly skillButtonEvents?: readonly RecordedSkillButtonEvent[];
+  /** 键位映射指向的队员。本帧至多受理一次，pressIndex 指向实际按下的采样。 */
+  readonly recordedControlSwitch?: (
+    { readonly operatorId: string } | { readonly rotation: readonly string[] }
+  ) & { readonly pressIndex: number };
+  readonly recordedDodge?: {
+    readonly dodgeId: string;
+    readonly pressIndex: number;
+    readonly hasMovementInput: boolean;
+  };
+}
+
+export interface RecordingPass {
+  readonly scenario: ScenarioDocument;
+  readonly inputs: readonly RecordedFrame[];
+  readonly fromFrame: number;
+  readonly endFrame: number;
+  readonly probe?: ReadonlyMap<string, { operatorId: string; frame: number }>;
+}
+
+/** 采样和裁剪只处理录制的边沿输入，手排技能和标记由战斗程序统一调度。 */
+export function projectBattleInputRecording(
   scenario: ScenarioDocument,
   recording: BattleInputRecording,
-  offsetFrames = 0,
-  options: BattleInputReplayOptions = {},
+  offsetFrames: number,
+  options: BattleInputReplayOptions,
+  execute: (pass: RecordingPass) => CombatReceiptView,
 ) {
   if (!Number.isSafeInteger(offsetFrames) || Math.abs(offsetFrames) > MAX_BATTLE_DURATION_FRAMES)
     throw new RangeError('录制偏移超出时间轴范围');
@@ -49,14 +79,20 @@ export function replayBattleInputRecording(
   const jumpFrames = new Set(
     samples.filter(sample => sample.jumpPressed).map(sample => sample.frame + offsetFrames),
   );
-  const run = (document: ScenarioDocument, pass: ReplayPass) =>
-    runRecording(
-      service,
+  const run = (document: ScenarioDocument, pass: ReplayPass) => {
+    const request = prepareRecording(
       document,
       { recording, samples, offsetFrames, fromFrame, endFrame },
       pass,
     );
-  const plungeAnchors = new Map<string, number>();
+    const history = execute(request);
+    const actions = projectRecordedPlayerActions(history);
+    if (!pass.probe)
+      actions.skills = actions.skills.filter(skill => recordedSkillBlockStart(skill) >= fromFrame);
+    actions.jumps = actions.jumps.filter(jump => jump.frame >= fromFrame);
+    return { history, actions };
+  };
+  const plungeAnchors = new Map<string, { operatorId: string; frame: number }>();
   const probeCastIds = new Set<string>();
   if (fromFrame > 0) {
     for (const track of scenario.tracks) {
@@ -71,7 +107,7 @@ export function replayBattleInputRecording(
           cast.source.kind === 'operatorSkill' &&
           cast.source.skillGroupKey === 'plungingAttack'
         ) {
-          plungeAnchors.set(jumpKey(track.id, start), start);
+          plungeAnchors.set(jumpKey(track.id, start), { operatorId: track.id, frame: start });
           probeCastIds.add(cast.id);
         }
       }
@@ -88,7 +124,7 @@ export function replayBattleInputRecording(
         : cast,
     );
     const probe = run(probeScenario, { probe: plungeAnchors });
-    for (const entry of probe.session.runtime.readHistory().entries()) {
+    for (const entry of probe.history) {
       if (
         entry.event === 'PlayerJumpAccepted' &&
         entry.sourceId &&
@@ -97,21 +133,20 @@ export function replayBattleInputRecording(
         pairedJumps.add(entry.frame);
       }
     }
-    consumed = probe.skills.filter(
+    consumed = probe.actions.skills.filter(
       s => s.jumpFrame !== undefined && plungeAnchors.has(jumpKey(s.operatorId, s.jumpFrame)),
     );
   }
-  return run(scenario, { consumed, pairedJumps });
+  return run(scenario, { consumed, pairedJumps }).actions;
 }
 
 interface ReplayPass {
   readonly consumed?: readonly RecordedSkillAction[];
   readonly pairedJumps?: ReadonlySet<number>;
-  readonly probe?: ReadonlyMap<string, number>;
+  readonly probe?: RecordingPass['probe'];
 }
 
-function runRecording(
-  service: ScenarioSimulationService,
+function prepareRecording(
   scenario: ScenarioDocument,
   {
     recording,
@@ -127,16 +162,11 @@ function runRecording(
     endFrame: number;
   },
   { consumed = [], pairedJumps, probe }: ReplayPass,
-) {
-  const plan = service.compileInputSchedule(scenario);
-  const frames = new Map<number, ScheduledCombatFrameInput>(
-    plan.inputs.map(input => [input.frame, input]),
-  );
+): RecordingPass {
+  const frames = new Map<number, RecordedFrame>();
   const recordedChanges = new Map<number, RecordedAttackButtonChange[]>();
-  const probeFrames = probe && new Set(probe.values());
-  const authoredDodgeIds = new Set(
-    plan.inputs.flatMap(input => (input.dodges ?? []).map(dodge => dodge.dodgeId)),
-  );
+  const probeFrames = probe && new Set(Array.from(probe.values(), jump => jump.frame));
+  const authoredDodgeIds = new Set(markersOfKind(scenario, 'dodge').map(marker => marker.id));
   function append(frame: number, change: RecordedAttackButtonChange) {
     const changes = recordedChanges.get(frame);
     if (changes) changes.push(change);
@@ -290,30 +320,5 @@ function runRecording(
     }
   }
   const inputs = [...frames.values()].sort((a, b) => a.frame - b.frame);
-  const firstFrame = Math.min(resolveScenarioInitialFrame(scenario), inputs[0]?.frame ?? 0);
-  const schedule = service.createScheduledCombat(
-    scenario,
-    { ...plan, inputs },
-    firstFrame,
-    endFrame,
-  );
-  const { session } = schedule;
-  if (fromFrame > firstFrame)
-    schedule.advanceToFrame(Math.min(endFrame, fromFrame - 1), probe ? 'airAttackProbe' : true);
-  if (probe) {
-    while (
-      session.runtime.frame < endFrame &&
-      scenario.tracks.some(track => {
-        if (!track) return false;
-        const start = session.runtime.freeJumpStartFrame(track.id);
-        return start !== undefined && probe.has(jumpKey(track.id, start));
-      })
-    )
-      schedule.advanceToFrame(session.runtime.frame + 1);
-  } else schedule.advanceToFrame(endFrame);
-  const actions = projectRecordedPlayerActions(session.runtime.readHistory().entries());
-  if (!probe)
-    actions.skills = actions.skills.filter(skill => recordedSkillBlockStart(skill) >= fromFrame);
-  actions.jumps = actions.jumps.filter(jump => jump.frame >= fromFrame);
-  return { session, ...actions };
+  return { scenario, inputs, fromFrame, endFrame, probe };
 }

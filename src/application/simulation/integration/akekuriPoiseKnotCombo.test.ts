@@ -22,15 +22,17 @@ it('秋栗在敌人跨过中间失衡节点时开窗，无需完全失衡', asyn
       },
     ],
   });
-  const run = await createEditorSimulationService().simulate(scenario, 120);
-  const knot = run.receiptEntries.find(entry => entry.event === 'PoiseKnotBroken');
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 120)
+  ).receiptHistory.toArray();
+  const knot = runReceipts.find(entry => entry.event === 'PoiseKnotBroken');
   expect(knot).toBeDefined();
-  const windows = run.receiptEntries.filter(entry => entry.event === 'ComboWindowOpened');
+  const windows = runReceipts.filter(entry => entry.event === 'ComboWindowOpened');
   expect(windows).toHaveLength(1);
   expect(windows[0]?.data?.nextSkillKey).toBe('chr_0019_karin_combo_skill');
   expect(windows[0]!.frame).toBeGreaterThanOrEqual(knot!.frame);
   expect(
-    run.receiptEntries
+    runReceipts
       .filter(entry => entry.event === 'PoiseApplied')
       .some(entry => entry.data?.brokePoise === true),
   ).toBe(false);

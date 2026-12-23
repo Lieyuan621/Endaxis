@@ -33,7 +33,7 @@ await withProjectSimulation(readFileSync(resolve(input), 'utf8'), async (project
       structuredClone(result);
       const cloneMs = performance.now() - start;
       const receiptHash = createHash('sha256')
-        .update(JSON.stringify(result.receiptEntries))
+        .update(JSON.stringify(result.receiptHistory.toArray()))
         .digest('hex');
       const resultHash = createHash('sha256').update(JSON.stringify(result)).digest('hex');
       samples.push({ offsetFrames: offset, timing, cloneMs, receiptHash, resultHash });

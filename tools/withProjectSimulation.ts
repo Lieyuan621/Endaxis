@@ -1,5 +1,5 @@
 import { createServer, type ViteDevServer } from 'vite';
-import type { ScenarioSimulationService } from '../src/application/simulation/scenarioSimulationService.ts';
+import type { EditorSimulation } from '../src/application/simulation/editorSimulation.ts';
 import type { EndaxisProjectDocument } from '../src/core/project/schema.ts';
 import type { GameDataRepository } from '../src/core/game-data/gameDataRepository.ts';
 
@@ -8,18 +8,19 @@ export async function withProjectSimulation(
   content: string,
   run: (
     project: EndaxisProjectDocument,
-    service: ScenarioSimulationService,
+    service: EditorSimulation,
     server: ViteDevServer,
+    repository: GameDataRepository,
   ) => Promise<void>,
 ): Promise<void> {
   await withSimulationServer(async server => {
     const { project, repository } = await loadSimulationProject(server, content);
-    const { createEditorSimulationService } = await server.ssrLoadModule(
-      '/src/application/simulation/editorSimulationService.ts',
+    const { createNodeSimulation } = await server.ssrLoadModule(
+      '/src/application/simulation/nodeSimulation.ts',
     );
-    const service: ScenarioSimulationService = createEditorSimulationService(repository);
+    const service: EditorSimulation = createNodeSimulation(repository);
     try {
-      await run(project, service, server);
+      await run(project, service, server, repository);
     } finally {
       service.clearCache();
     }

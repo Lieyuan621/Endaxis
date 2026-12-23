@@ -18,19 +18,7 @@ export async function checkCandidateGameAssets(args: CandidateAssetCheckArgument
   const publicRoot = (await exists(candidatePublicRoot))
     ? candidatePublicRoot
     : path.join(projectRoot, 'public');
-  const references = new Map<string, Set<string>>();
-  for (const relativePath of args.replacementPaths) {
-    const root = path.resolve(candidateRoot, relativePath);
-    if (!isWithin(candidateRoot, root) || !(await exists(root))) continue;
-    for (const file of await walkFiles(root)) {
-      if (!/\.(?:json|[cm]?ts|tsx)$/u.test(file)) continue;
-      for (const publicPath of readGameIconReferences(await fs.readFile(file, 'utf8'))) {
-        const owners = references.get(publicPath) ?? new Set<string>();
-        owners.add(path.relative(candidateRoot, file).replaceAll('\\', '/'));
-        references.set(publicPath, owners);
-      }
-    }
-  }
+  const references = await collectGameAssetReferences(candidateRoot, args.replacementPaths);
   const missing: string[] = [];
   for (const publicPath of references.keys()) {
     const target = path.resolve(publicRoot, `.${publicPath}`);
@@ -47,6 +35,26 @@ export async function checkCandidateGameAssets(args: CandidateAssetCheckArgument
     referencedAssetCount: references.size,
     referencingFileCount: new Set([...references.values()].flatMap(owners => [...owners])).size,
   };
+}
+
+export async function collectGameAssetReferences(
+  candidateRoot: string,
+  replacementPaths: readonly string[],
+) {
+  const references = new Map<string, Set<string>>();
+  for (const relativePath of replacementPaths) {
+    const root = path.resolve(candidateRoot, relativePath);
+    if (!isWithin(candidateRoot, root) || !(await exists(root))) continue;
+    for (const file of await walkFiles(root)) {
+      if (!/\.(?:json|[cm]?ts|tsx)$/u.test(file)) continue;
+      for (const publicPath of readGameIconReferences(await fs.readFile(file, 'utf8'))) {
+        const owners = references.get(publicPath) ?? new Set<string>();
+        owners.add(path.relative(candidateRoot, file).replaceAll('\\', '/'));
+        references.set(publicPath, owners);
+      }
+    }
+  }
+  return references;
 }
 
 async function walkFiles(root: string): Promise<string[]> {

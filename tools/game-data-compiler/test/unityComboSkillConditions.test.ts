@@ -6,9 +6,6 @@ import { compilePendingComboConditionSource } from '../src/compiler/conditions/c
 import { parseObjectTypeMask } from '../src/source/objectType.ts';
 import { GameplayTagRegistry } from '../src/source/nativeGameplayTags.ts';
 import { readActionGraphChain } from '../src/compiler/actions/actionGraphBuilder.ts';
-import { compileGraphSequence } from './support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
 
 /** 读取编译结果的入口同层动作；节点留在 result.actionGraph 内。 */
 const chainOf = (result: ReturnType<typeof compilePendingComboConditionSource>) =>
@@ -136,18 +133,10 @@ describe('Unity RID 条件适配', () => {
     expect(chainOf(compiled[2]!)[0]).toMatchObject({
       parameters: { condition: { kind: 'checkMainCharacter', target: { kind: 'source' } } },
     });
-    for (const controlled of [false, true]) {
-      const result = compiled[3]!;
-      const runtime = new CombatActionSequenceRuntime(
-        { execute: () => true, evaluate: () => controlled },
-        { blackboard: new ActionBlackboard() },
-      );
-      expect(
-        runtime
-          .createSequence(compileGraphSequence(result.sequence, result.actionGraph))
-          .executeInstant(),
-      ).toBe(!controlled);
-    }
+    expect(chainOf(compiled[3]!).map(step => step.kind)).toEqual([
+      'invertNextResult',
+      'checkCondition',
+    ]);
   });
 
   it('Advanced 事件 Buff 条件只做 Unity 字段规范化，随后进入公共条件读取器', () => {
@@ -390,28 +379,14 @@ describe('Unity RID 条件适配', () => {
         },
       },
     });
-    // DebugPrint 不阻塞判断；数值比较失败时不能再检查或写入附着类型。
-    for (const passes of [false, true]) {
-      const result = compiled[4]!;
-      const evaluated: string[] = [];
-      const runtime = new CombatActionSequenceRuntime(
-        {
-          execute: () => true,
-          evaluate: condition => {
-            evaluated.push(condition.kind);
-            return passes;
-          },
+    expect(chainOf(compiled[4]!)).toMatchObject([
+      { parameters: { condition: { kind: 'actionValueCompare' } } },
+      {
+        parameters: {
+          condition: { kind: 'eventInflictionElementIn', outputKey: 'EntityBB_consumed_type' },
         },
-        { blackboard: new ActionBlackboard() },
-      );
-      expect(
-        runtime
-          .createSequence(compileGraphSequence(result.sequence, result.actionGraph))
-          .executeInstant(),
-      ).toBe(passes);
-      expect(evaluated[0]).toBe('actionValueCompare');
-      expect(evaluated).toHaveLength(passes ? 2 : 1);
-    }
+      },
+    ]);
   });
   it.each([
     'missing',

@@ -1,10 +1,10 @@
+import { createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
-import { skillSettings } from '../../../data/combat/skillSettings';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import {
   mergeOverlappingBuffTimelineSegments,
   projectBuffTimelineViz,
@@ -56,22 +56,13 @@ it.each(['repeat', 'convert', 'consume'])(
         scenario.tracks[2] = third;
       }
     }
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources: {
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecoveryPauseDuration: 1.5,
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-      },
-    });
-    const run = await service.simulate(scenario, 240);
+    const service = createNodeSimulation(gameDataRepository);
+    const runReceipts = (await service.simulate(scenario, 240)).receiptHistory.toArray();
     if (mode !== 'repeat') {
-      const viz = projectEnemyEffectViz(run.receiptEntries, 240);
+      const viz = projectEnemyEffectViz(runReceipts, 240);
       const conversions = viz.attachmentConversions ?? [];
       expect(conversions).toHaveLength(1);
-      const allSegments = projectBuffTimelineViz(run.receiptEntries, 240);
+      const allSegments = projectBuffTimelineViz(runReceipts, 240);
       const links = projectAttachmentConversionLinks(allSegments, conversions);
       expect(links.size).toBe(1);
       const [head, tail] = [...links][0]!;
@@ -85,7 +76,7 @@ it.each(['repeat', 'convert', 'consume'])(
         },
       ]);
       if (mode === 'consume') {
-        const finished = run.receiptEntries.filter(
+        const finished = runReceipts.filter(
           entry =>
             entry.event === 'BuffFinished' &&
             entry.data?.buffId === tail.buffId &&
@@ -104,9 +95,7 @@ it.each(['repeat', 'convert', 'consume'])(
         .filter(buff => buff.role?.kind === 'elementalAttachment')
         .map(buff => buff.id),
     );
-    const raw = projectBuffTimelineViz(run.receiptEntries, 240).filter(segment =>
-      ids.has(segment.buffId),
-    );
+    const raw = projectBuffTimelineViz(runReceipts, 240).filter(segment => ids.has(segment.buffId));
     const segments = mergeOverlappingBuffTimelineSegments(raw);
     expect(raw.filter(segment => segment.startFrame === segment.endFrame)).toEqual([
       expect.objectContaining({ startReason: 'stackChanged', endReason: 'reapplied', layers: 2 }),

@@ -19,8 +19,8 @@ import type {
 import type {
   AttackComponents,
   OperatorPanelContributionSource,
-} from '../combat/state/foundationState';
-export type { OperatorPanelContributionSource } from '../combat/state/foundationState';
+} from '../combat/receipt/combatFacts';
+export type { OperatorPanelContributionSource } from '../combat/receipt/combatFacts';
 import { resolveActiveOperatorUpgrades } from './compileOperatorUpgrades';
 import { compileEquipmentModifiers } from './compileScenarioEquipment';
 import type { ResolvedScenarioBuild } from './resolveScenarioBuilds';

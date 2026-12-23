@@ -1,25 +1,39 @@
 import type { AttributeModifier } from '../../../packages/game-data-contract/src/modifiers.ts';
-import { CombatAttributeSet, attributeModifierValues } from '../combat/attributes/combatAttributes';
+import { ATTRIBUTE_MODIFIER_IDENTITY } from '../combat/attributes/combatAttributes';
 
-/** 出生面板使用与战斗 Buff 相同的八槽聚合核心，不维护另一套属性公式。 */
+/** 只计算敌人选择器中的静态出生面板。战斗属性及条件修正由内核处理。 */
 export function applyEnemyBirthAttribute(
   attribute: string,
   value: number,
   modifiers: readonly AttributeModifier[],
 ): number {
-  const selected = modifiers.filter(modifier => modifier.attribute === attribute);
-  if (!selected.length) return value;
-  const attributes = new CombatAttributeSet<string>();
-  // 这些属性的原生元数据下限为零，其余出生面板属性无上下限。
-  attributes.define(
+  const slots = { ...ATTRIBUTE_MODIFIER_IDENTITY };
+  let modified = false;
+  for (const modifier of modifiers) {
+    if (modifier.attribute !== attribute) continue;
+    if (!Number.isFinite(modifier.value))
+      throw new TypeError('attribute modifier value must be finite');
+    const { slot } = modifier;
+    if (slot === 'baseFinalMultiplier' || slot === 'finalMultiplier') slots[slot] *= modifier.value;
+    else slots[slot] += modifier.value;
+    modified = true;
+  }
+  if (!modified) return value;
+  if (!Number.isFinite(value)) throw new TypeError('raw attribute value must be finite');
+  const minimum = ['MaxHp', 'BreakingAttackDamageTakenScalar', 'PoiseRecTimeScalar'].includes(
     attribute,
-    value,
-    ['MaxHp', 'BreakingAttackDamageTakenScalar', 'PoiseRecTimeScalar'].includes(attribute)
-      ? { minimum: 0 }
-      : {},
+  )
+    ? 0
+    : -Infinity;
+  const base = Math.max(minimum, value + slots.baseAddition);
+  const armed = Math.max(
+    minimum,
+    (base * Math.max(0, 1 + slots.baseMultiplier) + slots.baseFinalAddition) *
+      slots.baseFinalMultiplier,
   );
-  return attributes.getWithAdditionalModifiers(
-    attribute,
-    selected.map(modifier => attributeModifierValues(modifier.slot, modifier.value)),
+  return Math.max(
+    minimum,
+    ((armed + slots.addition) * Math.max(0, 1 + slots.multiplier) + slots.finalAddition) *
+      slots.finalMultiplier,
   );
 }

@@ -3,7 +3,7 @@ import {
   baseAttackFactor,
 } from '../combat/attributes/operatorAttackAttributes';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
-import type { AttackComponents } from '../combat/state/foundationState';
+import type { AttackComponents } from '../combat/receipt/combatFacts';
 import type { ResolvedOperatorPanel } from '../compiler/resolveOperatorPanel';
 import { OPERATOR_ATTRIBUTES, type OperatorAttribute } from '../game-data/operatorDefinition';
 

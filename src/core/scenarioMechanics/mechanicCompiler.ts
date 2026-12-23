@@ -1,8 +1,8 @@
-/**
- * 项目机制选择与战斗程序之间的编译边界。调用方需同时提供版本化定义和对应 Adapter，
- * 编译失败说明规则证据或数据契约还没做通，不能静默跳过。
- */
-import type { ResolvedSkillBuffDefinition } from '../compiler/combatProgram';
+import type {
+  CompiledInitializationProgram,
+  ResolvedActionSequence,
+  ResolvedSkillBuffDefinition,
+} from '../compiler/combatProgram';
 import type {
   GameDataRepository,
   MechanicDefinitionRef,
@@ -14,11 +14,6 @@ import type {
   MechanicSelectionDocument,
   ScenarioMechanicsDocument,
 } from '../project/schema';
-import type {
-  CompiledMechanicContribution,
-  MechanicContribution,
-  MechanicGameLevelEvent,
-} from './mechanicContribution';
 
 /** Adapter 编译一次用户机制选择时获得的完整只读输入。 */
 export interface MechanicAdapterInput {
@@ -27,24 +22,26 @@ export interface MechanicAdapterInput {
   readonly parameters: Readonly<Record<string, MechanicParameterValue>>;
 }
 
-/** 数据源专用代码可以解析原始表，但只能返回核心原语。 */
+/** 每个已启用的词条按顺序提供开场动作。后续事件由它施加的 Buff 监听。 */
 export interface MechanicAdapter {
   readonly family: MechanicFamily;
   readonly revision: string;
-  compile(input: MechanicAdapterInput): readonly MechanicContribution[];
+  compile(input: MechanicAdapterInput): readonly ResolvedActionSequence[];
 }
 
-/** 一组机制选择编译后的来源版本和可执行贡献。 */
+interface MechanicSource {
+  readonly selectionId: string;
+  readonly mechanicId: string;
+  readonly definitionRevision: string;
+  readonly adapterRevision: string;
+}
+
+/** 按方案中的选择顺序保留来源与初始化程序。 */
 export interface CompiledMechanics {
   /** 机制初始化与后续行为使用的普通 Buff 资源。 */
   readonly buffDefinitions?: Readonly<Record<string, ResolvedSkillBuffDefinition>>;
-  readonly sources: readonly {
-    readonly selectionId: string;
-    readonly mechanicId: string;
-    readonly definitionRevision: string;
-    readonly adapterRevision: string;
-  }[];
-  readonly contributions: readonly CompiledMechanicContribution[];
+  readonly sources: readonly MechanicSource[];
+  readonly initializations: readonly CompiledInitializationProgram[];
 }
 
 type MechanicRepository = Pick<GameDataRepository, 'getMechanic'>;
@@ -76,8 +73,13 @@ function resolveParameters(
   return resolved;
 }
 
-function levelEventKey(event: MechanicGameLevelEvent): string {
-  return event.kind;
+/** 初始化来源键也用于回执归属。同一词条的多条序列用序号区分。 */
+export function mechanicInitialization(
+  selectionId: string,
+  index: number,
+  sequence: ResolvedActionSequence,
+): CompiledInitializationProgram {
+  return { key: `mechanic:${selectionId}:${index}`, sequence };
 }
 
 function assertDataOnly(value: unknown, path: string, ancestors = new Set<object>()): void {
@@ -86,15 +88,15 @@ function assertDataOnly(value: unknown, path: string, ancestors = new Set<object
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
-      throw new MechanicCompilationError('contribution contains a non-finite number', path);
+      throw new MechanicCompilationError('initialization contains a non-finite number', path);
     }
     return;
   }
   if (typeof value !== 'object') {
-    throw new MechanicCompilationError('contribution must contain data only', path);
+    throw new MechanicCompilationError('initialization must contain data only', path);
   }
   if (ancestors.has(value)) {
-    throw new MechanicCompilationError('contribution contains a circular reference', path);
+    throw new MechanicCompilationError('initialization contains a circular reference', path);
   }
   ancestors.add(value);
   if (Array.isArray(value)) {
@@ -105,31 +107,6 @@ function assertDataOnly(value: unknown, path: string, ancestors = new Set<object
     }
   }
   ancestors.delete(value);
-}
-
-function validateContribution(
-  contribution: MechanicContribution,
-  path: string,
-  occupiedLevelEvents: Set<string>,
-): void {
-  assertDataOnly(contribution, path);
-  if (contribution.kind === 'battleInitializationSequence') return;
-  if (contribution.kind === 'combatEventSequence') {
-    if (!Number.isInteger(contribution.priority)) {
-      throw new MechanicCompilationError('event priority must be an integer', `${path}.priority`);
-    }
-    // 同级事件允许共存，保留 selection/contribution 顺序供执行器依次注册。
-    return;
-  }
-
-  const key = levelEventKey(contribution.event);
-  if (occupiedLevelEvents.has(key)) {
-    throw new MechanicCompilationError(
-      'cross-mechanic level-event registration order is not recovered; combine the source actions into one sequence',
-      path,
-    );
-  }
-  occupiedLevelEvents.add(key);
 }
 
 /** 按机制 family 装配唯一 Adapter；应用启动时注册，模拟期间保持稳定。 */
@@ -163,14 +140,8 @@ export function compileMechanics(
     throw new MechanicCompilationError(issue.message, issue.path);
   }
 
-  const sources: {
-    selectionId: string;
-    mechanicId: string;
-    definitionRevision: string;
-    adapterRevision: string;
-  }[] = [];
-  const contributions: CompiledMechanicContribution[] = [];
-  const occupiedLevelEvents = new Set<string>();
+  const sources: MechanicSource[] = [];
+  const initializations: CompiledInitializationProgram[] = [];
 
   mechanics.selections.forEach((selection, selectionIndex) => {
     if (!selection.enabled) return;
@@ -193,18 +164,14 @@ export function compileMechanics(
       selectionId: selection.id,
       parameters: resolveParameters(selection, definition),
     });
-    compiled.forEach((contribution, contributionIndex) => {
-      const path = `$.mechanics.selections[${selectionIndex}].contributions[${contributionIndex}]`;
-      validateContribution(contribution, path, occupiedLevelEvents);
-      contributions.push({
-        selectionId: selection.id,
-        mechanicId: selection.mechanicId,
-        selectionIndex,
-        contributionIndex,
-        contribution,
-      });
+    compiled.forEach((sequence, index) => {
+      assertDataOnly(
+        sequence,
+        `$.mechanics.selections[${selectionIndex}].initializations[${index}]`,
+      );
+      initializations.push(mechanicInitialization(selection.id, index, sequence));
     });
   });
 
-  return { sources, contributions };
+  return { sources, initializations };
 }

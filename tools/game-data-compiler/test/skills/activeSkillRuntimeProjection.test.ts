@@ -1,7 +1,5 @@
 import { collectCompiledBuffApplications } from '../../src/compiler/references/compiledReferences.ts';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard';
-import { compileGraphSequence } from '../support/graphSequence.ts';
+
 import { parseTargetReferenceSource } from '../../src/source/target.ts';
 import { parseSkillPatchSource, resolveSkillElement } from '../../src/source/skillPatch.ts';
 import { readResourceActions, graphBranch } from '../support/graphAssertions.ts';
@@ -28,8 +26,10 @@ import {
 import { compileAbilityEntityTemplateCatalogSource } from '../../src/compiler/abilities/abilityEntityCatalog.ts';
 import { gameplayTagIdFromPath } from '../../src/source/nativeGameplayTags.ts';
 
-import { createActionGraphBuilder } from '../../src/compiler/actions/actionGraphBuilder.ts';
-import { readActionGraphChain } from '../../src/compiler/actions/actionGraphBuilder.ts';
+import {
+  createActionGraphBuilder,
+  readActionGraphChain,
+} from '../../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../../src/compiler/actions/combatActionProjectionTypes.ts';
 
 const ACTIVE_CONTEXT = {
@@ -3387,24 +3387,7 @@ describe('主动技能正式时间轴投影', () => {
     const retained = actions[0]!;
     expect(retained.kind).toBe('playAnimation');
     if (retained.kind !== 'playAnimation') throw new Error('missing animation callback');
-    const order: string[] = [];
-    const runtime = new CombatActionSequenceRuntime(
-      {
-        execute: step => {
-          order.push(step.kind);
-          return true;
-        },
-        evaluate: () => {
-          order.push('check');
-          return false;
-        },
-      },
-      { blackboard: new ActionBlackboard() },
-    );
-    const callback = runtime.createSequence(
-      compileGraphSequence(retained.onEnd, result.actionGraph!),
-    );
-    expect(callback.executeInstant()).toBe(false);
-    expect(order).toEqual(['finishOwner', 'check']);
+    const callback = readResourceActions(result, retained.onEnd);
+    expect(callback.map(step => step.kind)).toEqual(['finishOwner', 'checkCondition']);
   });
 });

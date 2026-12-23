@@ -24,8 +24,18 @@ const server = await createServer({
 });
 try {
   const { gameDataRepository } = await server.ssrLoadModule('/src/data/gameDataRepository.ts');
-  const { convertLegacyTimeline } = await server.ssrLoadModule('/src/application/legacyTimeline/convert.ts');
-  const result = convertLegacyTimeline(input, gameDataRepository, mappings);
+  const { convertLegacyTimeline } = await server.ssrLoadModule(
+    '/src/application/legacyTimeline/convert.ts',
+  );
+  const { createNodeSimulation } = await server.ssrLoadModule(
+    '/src/application/simulation/nodeSimulation.ts',
+  );
+  const result = convertLegacyTimeline(
+    input,
+    gameDataRepository,
+    createNodeSimulation(gameDataRepository),
+    mappings,
+  );
   await mkdir(output); // 必须使用新目录；失败不覆盖已有结果。
   await writeFile(resolve(output, 'report.json'), JSON.stringify(result.report, null, 2), {
     flag: 'wx',

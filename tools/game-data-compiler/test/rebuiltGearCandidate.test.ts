@@ -1,3 +1,5 @@
+import { createGameDataRepository } from '../../../src/data/createGameDataRepository';
+import { createNodeSimulation } from '../../../src/application/simulation/nodeSimulation';
 import { firstScenarioEnemy } from '../../../src/core/project/level';
 import { equipmentFixture } from './sourceFixtures.ts';
 import fs from 'node:fs/promises';
@@ -19,9 +21,8 @@ import type { GearDefinition } from '../../../src/core/game-data/equipmentDefini
 import { OPERATOR_ATTRIBUTES } from '../../../packages/game-data-contract/src/primitives.ts';
 import { commonBuffDefinitions } from '../../../src/data/buffs/commonDefinitions';
 import { perlica } from '../../../src/data/operators/perlica.generated';
-import { skillSettings } from '../../../src/data/combat/skillSettings';
+
 import { placeSkillGroup } from '../../../src/application/editor/skillGroupPlacement';
-import { ScenarioSimulationService } from '../../../src/application/simulation/scenarioSimulationService';
 
 // 配装兼容性门禁：干员/公共规则仍用已验证正式基线，不冒充全资源无旧数据重建。
 // 默认用构造的最小装备表行；指定完整报告时逐件验证该批候选，不复制其文件到正式目录。
@@ -68,6 +69,7 @@ const candidates: readonly GearDefinition[] = batch.definitions;
 if (!candidates.length) throw new Error('empty gear candidate cannot pass coverage');
 const candidateById = new Map(candidates.map(gear => [gear.slug, gear]));
 const index = {
+  ...createGameDataRepository({ revision: 'gear-candidate' }),
   actionPrograms: new ActionGraphDefinitionRepository(),
   getCommonDefinitionSources: () => [{ id: 'shared', buffDefinitions: commonBuffDefinitions }],
   getOperator: (slug: string) => (slug === perlica.slug ? perlica : null),
@@ -147,19 +149,12 @@ describe('重建单件装备候选与当前运行时兼容性（不证明新版�
       startFrame: 1,
       ids: { allocate: kind => `${kind}:${++nextId}` },
     }).scenario;
-    const service = new ScenarioSimulationService({
-      index,
-      resources: {
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecoveryPauseDuration: 1.5,
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-      },
-      spellInflictionSettings: skillSettings,
-    });
+    const service = createNodeSimulation(index);
     const result = await service.simulate(placed, 300);
     expect(Number.isFinite(result.finalEnemyHealth)).toBe(true);
     expect(result.finalEnemyHealth).toBeLessThan(firstScenarioEnemy(scenario).enemy.editable.hp);
-    expect(result.receiptEntries.some(entry => entry.event === 'DamageApplied')).toBe(true);
+    expect(result.receiptHistory.toArray().some(entry => entry.event === 'DamageApplied')).toBe(
+      true,
+    );
   });
 });

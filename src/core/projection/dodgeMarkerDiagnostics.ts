@@ -1,6 +1,24 @@
 /** 将闪避回执归拢为标签结果；不重新判断窗口，也不推测未发生的成功效果。 */
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
-import { DODGE_FORCED_REASONS, DODGE_UNKNOWN_REASONS } from '../combat/skills/dodgeInputRuntime';
+const DODGE_FORCED_REASONS = [
+  'duringPresentation',
+  'operatorNotControlled',
+  'perfectDodgeDashBlocked',
+  'repeatDashTooEarly',
+  'multiDashLimitReached',
+  'ultimateCannotDash',
+  'inImmobilized',
+  'inDisableDash',
+  'hasSuperArmor',
+  'playerActionDisabled',
+  'movementGaitTooLow',
+  'isInAir',
+] as const;
+const DODGE_UNKNOWN_REASONS = [
+  'missingDashTiming',
+  'missingDodgeProgram',
+  'missingDashTagRules',
+] as const;
 
 export type DodgeMarkerMessageCode =
   | (typeof DODGE_FORCED_REASONS)[number]

@@ -7,7 +7,7 @@ interface SimulationReader {
     scenario: ScenarioDocument,
     endFrame: number,
   ): Promise<{
-    readonly receiptEntries: readonly CombatReceiptEntry[];
+    readonly receiptHistory: Iterable<CombatReceiptEntry>;
   }>;
 }
 
@@ -178,7 +178,8 @@ export async function auditScenarioSimulation(
     configuredEndFrame === fullEndFrame
       ? configuredRun
       : await service.simulate(scenario, fullEndFrame);
-  const summarize = (endFrame: number, receipts: readonly CombatReceiptEntry[]) => {
+  const summarize = (endFrame: number, history: Iterable<CombatReceiptEntry>) => {
+    const receipts = Array.from(history);
     const entries = damageEntries(receipts);
     return {
       endFrame,
@@ -192,9 +193,9 @@ export async function auditScenarioSimulation(
       diagnostics: summarizeDiagnostics(receipts),
     };
   };
-  const configured = summarize(configuredEndFrame, configuredRun.receiptEntries);
+  const configured = summarize(configuredEndFrame, configuredRun.receiptHistory);
   const fullDuration =
-    configuredRun === fullRun ? configured : summarize(fullEndFrame, fullRun.receiptEntries);
+    configuredRun === fullRun ? configured : summarize(fullEndFrame, fullRun.receiptHistory);
   return {
     scenarioId: scenario.id,
     name: scenario.name,

@@ -1,12 +1,23 @@
+import { createNodeSimulation } from '../simulation/nodeSimulation';
 import { controlSwitchInputs, dodgeInputs } from '../../core/project/scenarioMarkers';
 import { firstScenarioEnemy } from '../../core/project/level';
 import { expect, it, vi } from 'vitest';
-import { CombatRuntimeSession } from '../../core/combat/runtime/combatRuntimeSession';
-import { convertLegacyTimeline, resolveLegacyRuntimeReplacementSource } from './convert';
+import { IndependentBattle } from '../../../packages/battle-kernel/bridge/battle.mjs';
+import { convertLegacyTimeline as convert } from './convert';
+import { resolveLegacyRuntimeReplacementSource } from './preservedInputs';
+
 import { gameDataRepository } from '../../data/gameDataRepository';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
 import realAxisMappings from './mappings.json';
 import type { ConversionMappings } from './sourcePreparation';
+
+function convertLegacyTimeline(
+  input: unknown,
+  repository: Parameters<typeof convert>[1],
+  mappings?: ConversionMappings,
+) {
+  return convert(input, repository, createNodeSimulation(repository), mappings);
+}
 
 it('保留时间允许同轴重叠，不保存切面且不改变原始输入', () => {
   const input = fixture();
@@ -28,7 +39,7 @@ it('保留时间允许同轴重叠，不保存切面且不改变原始输入', (
       ],
     },
   };
-  const save = vi.spyOn(CombatRuntimeSession.prototype, 'save');
+  const save = vi.spyOn(IndependentBattle.prototype, 'save');
   let preserved: ReturnType<typeof convertLegacyTimeline>;
   try {
     preserved = convertLegacyTimeline(input, gameDataRepository, mappings);

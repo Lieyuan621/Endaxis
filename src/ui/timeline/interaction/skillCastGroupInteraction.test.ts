@@ -286,7 +286,6 @@ describe('连续组执行事实', () => {
         ids,
         new Map(),
         new Map(),
-        {},
         () => '',
       );
       return ['b', 'c'].map(id => forCast({ id, hitMarkers: [] })?.hits);

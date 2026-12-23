@@ -37,12 +37,3 @@ export function resolveControlledOperator(
 
   return match < 0 ? null : segments[match]!.operatorId;
 }
-
-/** 判断指定运行时干员在该帧是否为主控。 */
-export function isOperatorControlledAt(
-  timeline: OperatorControlTimeline,
-  operatorId: string,
-  frame: number,
-): boolean {
-  return resolveControlledOperator(timeline, frame) === operatorId;
-}

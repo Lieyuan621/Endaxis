@@ -33,6 +33,11 @@ __pycache__/
 /tmp/
 *audit.json
 
+# 独立战斗内核的可重建产物、测试项目及本地分析记录。
+/packages/battle-kernel/compiled/
+/packages/battle-kernel/analysis/
+/packages/battle-kernel/examples/
+
 # 每台开发机自己的路径、工作树、服务和连接信息。
 /.local/
 

@@ -3,7 +3,7 @@ import type {
   MechanicAdapter,
   MechanicAdapterInput,
 } from '../../core/scenarioMechanics/mechanicCompiler';
-import type { MechanicContribution } from '../../core/scenarioMechanics/mechanicContribution';
+import type { ResolvedActionSequence } from '../../core/compiler/combatProgram';
 import { ActionGraphDefinitionRepository } from '../../core/compiler/actionGraphDefinitionRepository';
 import {
   contingencyContractInitializationPlans,
@@ -54,7 +54,7 @@ export const contingencyContractMechanicDefinitions: readonly MechanicDefinition
 export const contingencyContractMechanicAdapter: MechanicAdapter = Object.freeze({
   family: 'contingencyContract',
   revision: 'builtin',
-  compile(input: MechanicAdapterInput): readonly MechanicContribution[] {
+  compile(input: MechanicAdapterInput): readonly ResolvedActionSequence[] {
     const plan = planByMechanicId.get(input.definition.id);
     if (plan === undefined) {
       const tagId = Number(input.definition.id.slice(CONTINGENCY_CONTRACT_MECHANIC_PREFIX.length));
@@ -71,15 +71,12 @@ export const contingencyContractMechanicAdapter: MechanicAdapter = Object.freeze
       field => values[field.key] !== field.defaultValue,
     );
     return [
-      {
-        kind: 'battleInitializationSequence',
-        sequence: programs
-          .compile(
-            changed ? withContractInitialVariables(plan.actionGraph, values) : plan.actionGraph,
-            0,
-          )
-          .compileEntry(plan.sequence, `ContingencyContract.${plan.tagId}.initialization`),
-      },
+      programs
+        .compile(
+          changed ? withContractInitialVariables(plan.actionGraph, values) : plan.actionGraph,
+          0,
+        )
+        .compileEntry(plan.sequence, `ContingencyContract.${plan.tagId}.initialization`),
     ];
   },
 });

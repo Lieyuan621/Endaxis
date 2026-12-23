@@ -114,6 +114,7 @@ const emit = defineEmits<{
   setDurationFrames: [frames: number];
   togglePrep: [];
   effectDetail: [sequence: number];
+  analysisVisible: [visible: boolean];
   hitDetail: [castId: string, hitId: string, executionFrame?: number];
   guideFrame: [frame: number | null];
   replayFrom: [frame: number];
@@ -251,6 +252,7 @@ watch(libraryOpen, open => {
   if (!open && !libraryDrag.value) libraryTouch.cancel();
 });
 watch(view, next => {
+  emit('analysisVisible', next === 'analysis');
   if (next === 'analysis') {
     timelineDrag.cancel();
     libraryTouch.cancel();

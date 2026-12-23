@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest';
 import { CombatReceiptCollector } from '../../../core/combat/receipt/combatReceipt';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import { projectCombatOriginGraph } from '../../../core/projection/combatOriginGraph';
 import { layoutCombatOriginGraph } from './combatOriginGraphLayout';
+
+function layout(...args: Parameters<typeof projectCombatOriginGraph>) {
+  return layoutCombatOriginGraph(structuredClone(projectCombatOriginGraph(...args)));
+}
 
 it('合法 DAG 的分支和三条平行关系也必须能布局，不能只覆盖成环用例', () => {
   const c = new CombatReceiptCollector();
@@ -23,7 +28,7 @@ it('合法 DAG 的分支和三条平行关系也必须能布局，不能只覆�
     producedBy: entity,
     runtimeSource: { kind: 'operator', operatorId: 'other' },
   });
-  const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 1, 'all');
+  const graph = layout(new CombatObjectOrigins(c.entries), 1, 'all');
   expect(graph.nodes).toHaveLength(4);
   expect(graph.edges).toHaveLength(5);
   expect(graph.routes).toHaveLength(5);
@@ -65,7 +70,7 @@ it.each(['buffChanges', 'all'] as const)(
       data: { instanceId: 1, previousLayers: 1, layers: 2, delta: 1 },
     });
     c.record({ event: 'DamageApplied', frame: 0, time: 0, producedBy: first });
-    const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 5, filter);
+    const graph = layout(new CombatObjectOrigins(c.entries), 5, filter);
     const states = graph.nodes.map(node => node.object.fact?.sequence);
     expect(states).toEqual(expect.arrayContaining([1, 3, 4, 5]));
     // 同一实例的两个状态分别参与布局；被多条关系引用的早期状态仍只画一次。
@@ -119,7 +124,7 @@ it('同帧一层到二层到三层按回执串联，选中二层不含三层', (
       data: { instanceId: 1, buffId: 'attachment', previousLayers: layers - 1, layers, delta: 1 },
     });
   const origins = new CombatObjectOrigins(c.entries);
-  const graph = layoutCombatOriginGraph(origins, 3, 'buffChanges', 128, buff);
+  const graph = layout(origins, 3, 'buffChanges', buff);
   const transitions = graph.edges
     .filter(edge => edge.relation === 'previousState')
     .map(edge => [
@@ -130,7 +135,7 @@ it('同帧一层到二层到三层按回执串联，选中二层不含三层', (
     [3, 2],
     [2, 1],
   ]);
-  const earlier = layoutCombatOriginGraph(origins, 2, 'buffChanges', 128, buff);
+  const earlier = layout(origins, 2, 'buffChanges', buff);
   expect(earlier.nodes[0]!.object.fact!.data!.layers).toBe(2);
   expect(earlier.nodes.some(node => node.object.fact?.sequence === 3)).toBe(false);
 });
@@ -164,7 +169,7 @@ it('转化产物追溯被消耗附着和实际叠层，不展开截止后的增�
     data: { instanceId: 2, previousLayers: 1, layers: 2, delta: 1 },
   });
   const origins = new CombatObjectOrigins(c.entries);
-  const graph = layoutCombatOriginGraph(origins, 3, 'buffChanges', 128, output);
+  const graph = layout(origins, 3, 'buffChanges', output);
   expect(graph.edges.map(edge => edge.relation)).toEqual(
     expect.arrayContaining(['convertedBy', 'consumedBuff', 'previousState']),
   );
@@ -173,9 +178,7 @@ it('转化产物追溯被消耗附着和实际叠层，不展开截止后的增�
     graph.nodes.some(node => node.object.ref.kind === 'receipt' && node.object.ref.sequence === 4),
   ).toBe(false);
   expect(
-    layoutCombatOriginGraph(origins, 2, 'buffChanges', 128, output).edges.some(
-      edge => edge.relation === 'convertedBy',
-    ),
+    layout(origins, 2, 'buffChanges', output).edges.some(edge => edge.relation === 'convertedBy'),
   ).toBe(false);
 });
 
@@ -204,7 +207,7 @@ it('从指定 Buff 实例开始追溯，不依赖命中或同名 Buff', () => {
     [first, 'a'],
     [second, 'b'],
   ] as const) {
-    const graph = layoutCombatOriginGraph(origins, 1, 'buffChanges', 128, root);
+    const graph = layout(origins, 1, 'buffChanges', root);
     expect(graph.nodes[0]!.object.ref).toEqual(root);
     expect(graph.nodes.filter(node => node.object.ref.kind === 'buff')).toHaveLength(1);
     expect(
@@ -234,7 +237,7 @@ it('将同实例的修正收进 Buff 节点，同名不同实例保持独立且�
     })),
   });
   for (const filter of ['buffChanges', 'all', 'modifiedBy'] as const) {
-    const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 2, filter);
+    const graph = layout(new CombatObjectOrigins(c.entries), 2, filter);
     expect(graph.nodes.some(node => node.object.ref.kind === 'modifier')).toBe(false);
     const buffNodes = graph.nodes.filter(node => node.object.ref.kind === 'buff');
     expect(buffNodes.map(node => node.modifiers.length)).toEqual([2, 1]);
@@ -270,7 +273,7 @@ it('includes actual modifiers and their operator in the default graph without tr
     ],
   });
   const origins = new CombatObjectOrigins(c.entries);
-  const graph = layoutCombatOriginGraph(origins, 0, 'buffChanges');
+  const graph = layout(origins, 0, 'buffChanges');
   expect(graph.edges.map(edge => edge.relation)).toEqual(
     expect.arrayContaining(['producedBy', 'modifiedBy', 'providedBy', 'ownedBy']),
   );
@@ -278,7 +281,7 @@ it('includes actual modifiers and their operator in the default graph without tr
     kind: 'operator',
     operatorId: 'support',
   });
-  const production = layoutCombatOriginGraph(origins, 0, 'producedBy');
+  const production = layout(origins, 0, 'producedBy');
   expect(production.nodes.some(node => node.object.ref.kind === 'modifier')).toBe(false);
   expect(production.nodes.map(node => node.object.ref)).not.toContainEqual({
     kind: 'operator',
@@ -307,7 +310,7 @@ it('does not expand downstream events from an upstream cast or Buff, even in all
   });
   c.record({ event: 'DamageApplied', frame: 0, time: 0, producedBy: buff });
   for (const filter of ['buffChanges', 'all'] as const) {
-    const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 3, filter);
+    const graph = layout(new CombatObjectOrigins(c.entries), 3, filter);
     expect(graph.nodes.filter(node => node.object.fact?.event === 'BuffConsumed')).toHaveLength(0);
     expect(graph.edges.some(edge => ['castEvent', 'buffEvent'].includes(edge.relation))).toBe(
       false,
@@ -336,7 +339,7 @@ it('共用上游对象保留多种关系，但自身引用不画成来源环', (
     producedBy: entity,
     runtimeSource: entity,
   });
-  const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 1, 'all');
+  const graph = layout(new CombatObjectOrigins(c.entries), 1, 'all');
   expect(graph.nodes).toHaveLength(2);
   expect(graph.edges).toEqual([
     { from: 0, to: 1, relation: 'producedBy' },
@@ -355,14 +358,14 @@ it('ends an action chain at its actual owner without mixing modifier provenance'
     runtimeSource: { kind: 'operator', operatorId: 'operator-b' },
   });
   const origins = new CombatObjectOrigins(c.entries);
-  const graph = layoutCombatOriginGraph(origins, 0, 'producedBy');
+  const graph = layout(origins, 0, 'producedBy');
   expect(graph.nodes.map(n => n.object.ref)).toEqual([
     { kind: 'receipt', sequence: 0 },
     { kind: 'action', ownerId: 'operator-a', actionId: 'skill' },
     { kind: 'operator', operatorId: 'operator-a' },
   ]);
   expect(graph.edges.map(e => e.relation)).toEqual(['producedBy', 'ownedBy']);
-  expect(layoutCombatOriginGraph(origins, 0, 'producedBy', 2).limited).toBe(true);
+  expect(layout(origins, 0, 'producedBy', undefined, 2).limited).toBe(true);
 });
 
 it('does not expand a future birth when inspecting an earlier hit', () => {
@@ -376,7 +379,7 @@ it('does not expand a future birth when inspecting an earlier hit', () => {
     subject: entity,
     producedBy: { kind: 'action', ownerId: 'later', actionId: 'later' },
   });
-  const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 0, 'all');
+  const graph = layout(new CombatObjectOrigins(c.entries), 0, 'all');
   expect(graph.nodes).toHaveLength(2);
   expect(graph.edges).toHaveLength(1);
 });
@@ -393,7 +396,7 @@ it('places shared sources after their longest dependency path and separates para
     producedBy: owner,
   });
   c.record({ event: 'DamageApplied', frame: 1, time: 1, producedBy: entity, runtimeSource: owner });
-  const graph = layoutCombatOriginGraph(new CombatObjectOrigins(c.entries), 1, 'all');
+  const graph = layout(new CombatObjectOrigins(c.entries), 1, 'all');
   for (const edge of graph.edges) {
     expect(graph.nodes[edge.to]!.x).toBeGreaterThan(graph.nodes[edge.from]!.x);
   }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseAbilitySystemBlackboardsSource } from '../../../tools/game-data-compiler/src/source/abilitySystemBlackboards.ts';
 import { compileAbilitySystemBlackboardsSource } from '../../../tools/game-data-compiler/src/compiler/abilities/abilitySystemBlackboards.ts';
-import { ActionBlackboard } from '../combat/actions/actionBlackboard';
 
 const pair = (key: string, valueDouble = 0, valueStr = '') => ({
   key,
@@ -32,18 +31,7 @@ describe('公共模板黑板安装投影', () => {
       EntityBB_ult_hit: 0,
       EntityBB_wisd_greater_will: 1,
     });
-    const entity = new ActionBlackboard(compiled.entityInitialValues);
-    const first = new ActionBlackboard(compiled.comboConditionInitialValues!, entity);
-    const second = new ActionBlackboard(compiled.comboConditionInitialValues!, entity);
-    first.assignDynamic('consumed_type', 3);
-    first.assignDynamic('EntityBB_consumed_type', 2);
-    expect(second.getNumber('consumed_type')).toBe(0);
-    expect(second.getNumber('EntityBB_consumed_type')).toBe(2);
-    expect(compiled.entityInitialValues.EntityBB_consumed_type).toBe(0);
-    expect(compiled.comboConditionInitialValues!.consumed_type).toBe(0);
-    const newEntity = new ActionBlackboard(compiled.entityInitialValues);
-    expect(newEntity.getNumber('EntityBB_consumed_type')).toBe(0);
-    expect(newEntity.getNumber('consumed_type')).toBeUndefined();
+    expect(compiled.comboConditionInitialValues).toEqual({ consumed_layer: 0, consumed_type: 0 });
   });
 
   it('禁用条件板与启用空板不同，源声明仍完整保留', () => {

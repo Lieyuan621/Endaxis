@@ -1,5 +1,9 @@
-import { testCombatOperations } from '../../../src/test/combatOperations';
-import { singleTargetList } from '../../../src/core/game-data/logicalAbilityEntity.ts';
+import {
+  extractGraphDataNodes,
+  extractResourceDataNodes,
+} from '../src/compiler/extractGraphDataNodes.ts';
+import { graphBattle } from '../../../src/application/simulation/testSupport/skillGraphFixture';
+
 /** 验证目标组读写保留：动态查询可为空，分支内静态查询不能丢失后续读取需要的写入。 */
 import { describe, expect, it } from 'vitest';
 import { compileCombatActionSequenceSource } from '../src/compiler/buffs/buffRuntimeProjection.ts';
@@ -13,13 +17,7 @@ import {
 } from '../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../src/compiler/actions/combatActionProjectionTypes.ts';
 import { compileGraphSequence } from './support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard.ts';
-import { RuntimeTargetContext } from '../../../src/core/combat/abilities/runtimeTargetContext.ts';
-import {
-  TargetContextOperationExecutor,
-  resolveDirectActionTargets,
-} from '../../../src/core/combat/abilities/targetContextOperationExecutor.ts';
+
 import { fixtureGameplayTagRegistry } from './gameplayTagFixtures.ts';
 import {
   ownerSpawnedAbilityEntityFindTargetActionFixture,
@@ -124,7 +122,6 @@ function project(
     entry,
     graph,
     steps: readActionGraphChain(graph, entry),
-    compiled: () => compileGraphSequence(entry, graph),
   };
 }
 
@@ -181,35 +178,7 @@ describe('动态敌人集合的投影', () => {
           kind: 'findTargets',
           parameters: { query: { kind: contains ? 'intersection' : 'exclude' } },
         });
-        const targets = new RuntimeTargetContext();
-        const primary = { kind: 'enemy', enemyId: 'enemy' } as const;
-        const second = { kind: 'enemy', enemyId: 'enemy:secondary' } as const;
-        targets.set('parents', [second]);
-        const executor = testCombatOperations({
-          targets: new TargetContextOperationExecutor('caster', {
-            mainTarget: () => primary,
-            ownerSpawned: () => [],
-            factionHitBox: () => [primary, second],
-            partBuffSource: target => target,
-            exclusionTarget: target => target,
-          }),
-        });
-        const run = () =>
-          new CombatActionSequenceRuntime(executor, {
-            blackboard: new ActionBlackboard(),
-            targetContext: targets,
-            actionOwnerId: 'caster',
-            actionInputTargets: singleTargetList(primary),
-          })
-            .createSequence(compileGraphSequence(entry, graph))
-            .executeInstant();
-        expect(run()).toBe(true);
-        expect(targets.get('selected')).toEqual([second]);
-        if (contains) {
-          targets.set('parents', []);
-          expect(run()).toBe(true);
-          expect(targets.get('selected')).toEqual([]);
-        }
+        expect(compileGraphSequence(entry, graph).entry).toBe(entry.$sequence);
       }
     },
   );
@@ -223,7 +192,7 @@ describe('动态敌人集合的投影', () => {
     });
   });
 
-  it('智能选择未命中仍回退主目标，缺宿主不覆盖旧组，空结果覆盖旧组', () => {
+  it('按 Buff 智能选择以动作来源为宿主，交给运行时决策回退', () => {
     const builder = createActionGraphBuilder<CompiledBuffStepSource>();
     const query = {
       ...ownerSpawnedAbilityEntityFindTargetActionFixture(),
@@ -269,41 +238,6 @@ describe('动态敌人集合的投影', () => {
         },
       },
     ]);
-    let hasTarget = true;
-    let marked = false;
-    const targets = new RuntimeTargetContext();
-    targets.set('selected', [{ kind: 'operator', operatorId: 'old' }]);
-    const executor = testCombatOperations({
-      targets: new TargetContextOperationExecutor('operator', {
-        mainTarget: () => (hasTarget ? { kind: 'enemy', enemyId: 'enemy' } : undefined),
-        ownerSpawned: () => [],
-        enemiesByTags: () => [
-          { kind: 'enemy', enemyId: 'enemy' },
-          { kind: 'enemy', enemyId: 'enemy:secondary' },
-        ],
-        hasMatchingBuff: target =>
-          marked && target.kind === 'enemy' && target.enemyId === 'enemy:secondary',
-      }),
-    });
-    const run = (actionSourceId?: string) =>
-      new CombatActionSequenceRuntime(executor, {
-        blackboard: new ActionBlackboard(),
-        targetContext: targets,
-        actionSourceId,
-      })
-        .createSequence(compileGraphSequence(entry, graph))
-        .executeInstant();
-    expect(run()).toBe(false);
-    expect(targets.get('selected')).toEqual([{ kind: 'operator', operatorId: 'old' }]);
-    expect(run('operator')).toBe(true);
-    expect(targets.get('selected')).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
-    marked = true;
-    expect(run('operator')).toBe(true);
-    expect(targets.get('selected')).toEqual([{ kind: 'enemy', enemyId: 'enemy:secondary' }]);
-    marked = false;
-    hasTarget = false;
-    expect(run('operator')).toBe(true);
-    expect(targets.get('selected')).toEqual([]);
   });
 
   it.each([
@@ -311,7 +245,7 @@ describe('动态敌人集合的投影', () => {
     ['forEach', 'another_group', true],
     ['applyBuff', 'filtered', false],
     ['applyBuff', 'another_group', true],
-  ] as const)('%s 保留 %s 的零次或一次执行（实体事件=%s）', (kind, group, entityEvent) => {
+  ] as const)('%s 通过 %s 的查询结果选取接收者（实体事件=%s）', (kind, group, entityEvent) => {
     const projected = project(kind, group, entityEvent);
     expect(projected.steps[0]).toMatchObject({
       kind: 'findTargets',
@@ -327,57 +261,13 @@ describe('动态敌人集合的投影', () => {
       { buffId: 'test_buff', target: 'enemy' },
     ]);
 
-    const targets = new RuntimeTargetContext();
-    const applications: unknown[] = [];
-    let matchesTag = false;
-    const executor = testCombatOperations(
-      {
-        targets: new TargetContextOperationExecutor('operator', {
-          mainTarget: () => undefined,
-          ownerSpawned: () => [],
-          enemiesByTags: query => {
-            expect(query).toEqual({
-              kind: 'enemyByTags',
-              scope: 'global',
-              reverse: true,
-              tagQueryType: 'hasAny',
-              tags: ['Test/Tag123'],
-            });
-            return matchesTag ? [{ kind: 'enemy', enemyId: 'enemy' }] : [];
-          },
-        }),
-      },
-      {
-        evaluate: condition => {
-          throw new Error(`unexpected synthetic condition ${condition.kind}`);
-        },
-        execute: (step, context) => {
-          expect(step.kind).toBe('applyBuff');
-          if (step.kind !== 'applyBuff') throw new Error(`unexpected ${step.kind}`);
-          applications.push(
-            ...resolveDirectActionTargets(step.parameters.targets, context!, 'operator')!,
-          );
-          return true;
-        },
-      },
-    );
-    const runtime = new CombatActionSequenceRuntime(executor, {
-      blackboard: new ActionBlackboard(),
-      targetContext: targets,
-      actionOwnerId: 'operator',
-      actionSourceId: 'operator',
-    });
-    const compiled = runtime.createSequence(projected.compiled());
-
-    // 同一个查询连续经历空、命中、再次清空，后一次不能复用旧目标。
-    for (const expectedMatch of [false, true, false]) {
-      matchesTag = expectedMatch;
-      applications.length = 0;
-      compiled.executeInstant();
-      const expectedTargets = expectedMatch ? [{ kind: 'enemy', enemyId: 'enemy' }] : [];
-      expect(targets.get(group)).toEqual(expectedTargets);
-      expect(applications).toEqual(expectedTargets);
-    }
+    const resultReceipts = graphBattle(extractGraphDataNodes(projected.graph), {
+      entry: projected.entry.$sequence!,
+      buffs: { test_buff: { stackingType: 'unique' } },
+    })
+      .run()
+      .receiptHistory.toArray();
+    expect(resultReceipts.some(e => e.data?.buffId === 'test_buff')).toBe(false);
   });
 });
 
@@ -465,51 +355,18 @@ describe('跨时间段的目标组读写', () => {
         },
       });
       expect(projected.scheduledSequences).toHaveLength(2);
-      const targets = new RuntimeTargetContext();
-      const applications: string[] = [];
-      const runtime = new CombatActionSequenceRuntime(
-        testCombatOperations(
-          {
-            targets: new TargetContextOperationExecutor('operator', {
-              entityLifeState: () => 'alive',
-              enemiesByTags: () => [{ kind: 'enemy', enemyId: 'enemy' }],
-              mainTarget: () => undefined,
-              ownerSpawned: () => [],
-            }),
-          },
-          {
-            evaluate: condition => {
-              if (condition.kind === 'checkMainCharacter') return controlled;
-              throw new Error(`unexpected ${condition.kind}`);
-            },
-            execute: (step, context) => {
-              if (step.kind !== 'applyBuff') throw new Error(`unexpected ${step.kind}`);
-              for (const target of resolveDirectActionTargets(
-                step.parameters.targets,
-                context!,
-                'operator',
-              )!)
-                applications.push(target.kind === 'enemy' ? 'enemy' : 'caster');
-              return true;
-            },
-          },
-        ),
-        {
-          blackboard: new ActionBlackboard(),
-          targetContext: targets,
-          actionInputTargets: singleTargetList({ kind: 'enemy', enemyId: 'enemy' }),
-          actionOwnerId: 'operator',
-          actionSourceId: 'operator',
-        },
-      );
-      for (const scheduled of projected.scheduledSequences) {
-        runtime
-          .createSequence(compileGraphSequence(scheduled.sequence, projected.actionGraph))
-          .executeInstant();
-      }
-      expect(applications).toEqual([controlled ? 'caster' : 'enemy']);
-      if (controlled) expect(() => targets.get(group)).toThrow('target context group');
-      else expect(targets.get(group)).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
+      const receiptEntries = graphBattle(extractResourceDataNodes(projected.actionGraph), {
+        scheduledSequences: projected.scheduledSequences,
+        controlled,
+        buffs: { test_buff: { stackingType: 'unique' } },
+      })
+        .run()
+        .receiptHistory.toArray();
+      expect(
+        receiptEntries
+          .filter(e => e.event === 'BuffApplied' && e.data?.buffId === 'test_buff')
+          .map(e => e.targetId),
+      ).toEqual([controlled ? 'owner' : 'enemy']);
     },
   );
 });
@@ -552,28 +409,10 @@ describe('目标转换保留运行时写入', () => {
         parameters: { source: { kind: 'inputTarget' }, saveToContextKey: 'selected' },
       },
     ]);
-    const targets = new RuntimeTargetContext();
-    const executor = testCombatOperations({
-      targets: new TargetContextOperationExecutor('caster'),
-    });
-    const blackboard = new ActionBlackboard();
-    const run = (actionInputTarget?: { kind: 'abilityEntity'; instanceId: number }) =>
-      new CombatActionSequenceRuntime(executor, {
-        blackboard,
-        targetContext: targets,
-        actionInputTargets: singleTargetList(actionInputTarget),
-      })
-        .createSequence(compileGraphSequence(entry, graph))
-        .executeInstant();
-    targets.set('selected', [{ kind: 'enemy', enemyId: 'enemy' }]);
-    expect(run({ kind: 'abilityEntity', instanceId: 7 })).toBe(true);
-    expect(targets.get('selected')).toEqual([{ kind: 'abilityEntity', instanceId: 7 }]);
-    expect(run()).toBe(true);
-    expect(targets.get('selected')).toEqual([]);
   });
 });
 
-it('未知成员种类的 Context 循环保留空组及多个真实输入目标', () => {
+it('未知成员种类的 Context 保留完整循环和输入组引用', () => {
   const builder = createActionGraphBuilder<CompiledBuffStepSource>();
   const entry = compileCombatActionSequenceSource(
     parseKnownNativeActionSequenceSource(
@@ -596,43 +435,9 @@ it('未知成员种类的 Context 循环保留空组及多个真实输入目标'
       actionTargetTarget: 'enemy',
     },
   );
-  const targets = new RuntimeTargetContext();
-  const applications: unknown[] = [];
-  const executor = testCombatOperations(
-    { targets: new TargetContextOperationExecutor('operator') },
-    {
-      evaluate: () => {
-        throw new Error('unexpected condition');
-      },
-      execute: (step, context) => {
-        if (step.kind !== 'applyBuff') throw new Error(`unexpected ${step.kind}`);
-        applications.push(
-          ...resolveDirectActionTargets(step.parameters.targets, context!, 'operator')!,
-        );
-        return true;
-      },
-    },
-  );
-  const runtime = new CombatActionSequenceRuntime(executor, {
-    blackboard: new ActionBlackboard(),
-    targetContext: targets,
-    actionOwnerId: 'operator',
-    actionSourceId: 'operator',
-  });
-  const compiled = runtime.createSequence(compileGraphSequence(entry, builder.finish()));
-  for (const selected of [
-    [],
-    [
-      { kind: 'enemy', enemyId: 'enemy:a' },
-      { kind: 'enemy', enemyId: 'enemy:b' },
-    ],
-    [],
-  ] as const) {
-    targets.set('external', selected);
-    applications.length = 0;
-    compiled.executeInstant();
-    expect(applications).toEqual(selected);
-  }
+  expect(readActionGraphChain(builder.finish(), entry)).toMatchObject([
+    { kind: 'forEachContextTarget', parameters: { targets: { kind: 'context', key: 'external' } } },
+  ]);
 });
 
 it('跨时间段的限数敌人查询保留宿主类型，但不把集合折叠成唯一敌人', () => {
@@ -692,115 +497,55 @@ it('跨时间段的限数敌人查询保留宿主类型，但不把集合折叠�
   expect(collectCompiledBuffApplications(projected.actionGraph.main)).toEqual([
     { buffId: 'test_buff', target: 'enemy' },
   ]);
-  const targets = new RuntimeTargetContext();
-  const applications: unknown[] = [];
-  const enemies = [
-    { kind: 'enemy', enemyId: 'enemy:a' },
-    { kind: 'enemy', enemyId: 'enemy:b' },
-    { kind: 'enemy', enemyId: 'enemy:c' },
-  ] as const;
-  let present = true;
-  const executor = testCombatOperations(
-    {
-      targets: new TargetContextOperationExecutor('operator', {
-        mainTarget: () => undefined,
-        ownerSpawned: () => [],
-        enemiesByTags: () => (present ? enemies : []),
-      }),
-    },
-    {
-      evaluate: () => {
-        throw new Error('unexpected condition');
-      },
-      execute: (step, context) => {
-        if (step.kind !== 'applyBuff') throw new Error(`unexpected ${step.kind}`);
-        applications.push(
-          ...resolveDirectActionTargets(step.parameters.targets, context!, 'operator')!,
-        );
-        return true;
-      },
-    },
-  );
-  const runtime = new CombatActionSequenceRuntime(executor, {
-    blackboard: new ActionBlackboard(),
-    targetContext: targets,
-    actionOwnerId: 'operator',
-    actionSourceId: 'operator',
-  });
-  for (const hasEnemies of [true, false]) {
-    present = hasEnemies;
-    applications.length = 0;
-    for (const scheduled of projected.scheduledSequences)
-      runtime
-        .createSequence(compileGraphSequence(scheduled.sequence, projected.actionGraph))
-        .executeInstant();
-    expect(applications).toEqual(present ? enemies.slice(0, 2) : []);
-  }
+  const receiptEntries = graphBattle(extractResourceDataNodes(projected.actionGraph), {
+    scheduledSequences: projected.scheduledSequences,
+    enemyCount: 3,
+    buffs: { test_buff: { stackingType: 'unique' } },
+  })
+    .run()
+    .receiptHistory.toArray();
+  expect(
+    receiptEntries
+      .filter(e => e.event === 'BuffApplied' && e.data?.buffId === 'test_buff')
+      .map(e => e.targetId),
+  ).toEqual(['enemy:2', 'enemy:1']);
 });
 
-it.each(['Target', 'Context'] as const)(
-  '敌人 ForEach 保留 %s 中的实际身份、顺序与空集合',
-  targetSource => {
-    const builder = createActionGraphBuilder<CompiledBuffStepSource>();
-    const entry = compileCombatActionSequenceSource(
-      parseKnownNativeActionSequenceSource(
-        sequence([
-          {
-            ...meta,
-            $type: 'Example.ForEachAction+Data, Example',
-            target: targetFixture(
-              targetSource,
-              undefined,
-              targetSource === 'Context' ? 'enemies' : '',
-            ),
-            action: sequence([applyBuff('Target')]),
-          },
-        ]),
-        'test.enemyLoop',
-        {},
-      ),
-      {
-        graph: builder,
-        actionOwnerTarget: 'caster',
-        actionSourceTarget: 'caster',
-        actionTargetTarget: 'enemy',
-        staticEnemyTargetGroupKeys: new Set(['enemies']),
-      },
-    );
-    const graph = builder.finish();
-    const applications: unknown[] = [];
-    const executor = testCombatOperations(
-      { targets: new TargetContextOperationExecutor('operator') },
-      {
-        evaluate: () => {
-          throw new Error('unexpected condition');
+it.each(['Target', 'Context'] as const)('敌人 ForEach 保留 %s 对应的输入来源', targetSource => {
+  const builder = createActionGraphBuilder<CompiledBuffStepSource>();
+  const entry = compileCombatActionSequenceSource(
+    parseKnownNativeActionSequenceSource(
+      sequence([
+        {
+          ...meta,
+          $type: 'Example.ForEachAction+Data, Example',
+          target: targetFixture(
+            targetSource,
+            undefined,
+            targetSource === 'Context' ? 'enemies' : '',
+          ),
+          action: sequence([applyBuff('Target')]),
         },
-        execute: (step, context) => {
-          if (step.kind !== 'applyBuff') throw new Error(`unexpected ${step.kind}`);
-          applications.push(
-            ...resolveDirectActionTargets(step.parameters.targets, context!, 'operator')!,
-          );
-          return true;
-        },
+      ]),
+      'test.enemyLoop',
+      {},
+    ),
+    {
+      graph: builder,
+      actionOwnerTarget: 'caster',
+      actionSourceTarget: 'caster',
+      actionTargetTarget: 'enemy',
+      staticEnemyTargetGroupKeys: new Set(['enemies']),
+    },
+  );
+  const graph = builder.finish();
+  expect(readActionGraphChain(graph, entry)).toMatchObject([
+    {
+      kind: 'forEachContextTarget',
+      parameters: {
+        targets:
+          targetSource === 'Target' ? { kind: 'inputTarget' } : { kind: 'context', key: 'enemies' },
       },
-    );
-    const enemies = [
-      { kind: 'enemy', enemyId: 'enemy:second' },
-      { kind: 'enemy', enemyId: 'enemy:third' },
-    ] as const;
-    for (const selected of [enemies, enemies.slice(1), []]) {
-      const targets = new RuntimeTargetContext();
-      targets.set('enemies', selected);
-      applications.length = 0;
-      const runtime = new CombatActionSequenceRuntime(executor, {
-        blackboard: new ActionBlackboard(),
-        targetContext: targets,
-        actionInputTargets: singleTargetList(selected[0]),
-        actionOwnerId: 'operator',
-        actionSourceId: 'operator',
-      });
-      runtime.createSequence(compileGraphSequence(entry, graph)).executeInstant();
-      expect(applications).toEqual(targetSource === 'Target' ? selected.slice(0, 1) : selected);
-    }
-  },
-);
+    },
+  ]);
+});

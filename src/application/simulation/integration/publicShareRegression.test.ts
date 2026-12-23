@@ -1,8 +1,10 @@
+import { restoreAndAdvance } from '../testSupport/battleFixture';
+import { createNodeSimulation, createNodeBattle } from '../nodeSimulation';
 import { expect, it } from 'vitest';
 import { createLowStarShareRegressionScenario } from '../testSupport/publicShareRegressionFixture';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { skillSettings } from '../../../data/combat/skillSettings';
+
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 import { findBuffDamageSegment } from '../../../ui/timeline/results/enemyBuffDamageHits';
@@ -35,18 +37,9 @@ it('伊冯重击的同步连携检查可进入，但不插入本图步进且不�
   ];
   for (const other of scenario.tracks.slice(1)) if (other) other.skillCasts = [];
   scenario.battle.durationFrames = 90;
-  const service = new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources: {
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecoveryPauseDuration: 1.5,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-    },
-  });
+  const service = createNodeSimulation(gameDataRepository);
   const trace = new ActionExecutionTrace('trace-heavy');
-  const result = service.diagnoseExecution(scenario, trace);
+  const resultReceipts = service.diagnoseExecution(scenario, trace).receiptHistory.toArray();
   const index = indexExecutionTrace(
     trace.records,
     r => getCompiledGraphLocation(r.program, r.nodeId)?.resource === skill.actionGraph,
@@ -77,9 +70,7 @@ it('伊冯重击的同步连携检查可进入，但不插入本图步进且不�
   expect(
     calls.some(call => call.records.some(r => r.observations.some(o => o.kind === 'condition'))),
   ).toBe(true);
-  const direct = trace.records.flatMap(r =>
-    directTraceReceipts(r, trace.records, result.receiptEntries),
-  );
+  const direct = trace.records.flatMap(r => directTraceReceipts(r, trace.records, resultReceipts));
   expect(new Set(direct.map(r => r.sequence)).size).toBe(direct.length);
 });
 
@@ -96,29 +87,21 @@ it('runs the public low-star action sequence with native definitions without rew
   const { scenario, quantization } = createLowStarShareRegressionScenario();
   expect(quantization.every(row => Math.abs(row.errorSeconds) <= 1 / 60 + 1e-12)).toBe(true);
   const before = JSON.stringify(scenario);
-  const service = new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources: {
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecoveryPauseDuration: 1.5,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-    },
-  });
+  const service = createNodeSimulation(gameDataRepository);
   const run = await service.simulate(scenario, scenario.battle.durationFrames);
+  const runReceipts = run.receiptHistory.toArray();
   const trace = new ActionExecutionTrace(scenario.tracks[0]!.skillCasts[0]!.id);
-  const diagnosed = service.diagnoseExecution(scenario, trace);
-  expect(diagnosed.receiptEntries).toEqual(run.receiptEntries);
+  const diagnosedReceipts = service.diagnoseExecution(scenario, trace).receiptHistory.toArray();
+  expect(diagnosedReceipts).toEqual(runReceipts);
   expect(trace.records.some(record => record.phase === 'execute')).toBe(true);
   expect(trace.records.some(record => record.receiptEnd > record.receiptStart)).toBe(true);
   expect(JSON.stringify(scenario)).toBe(before);
-  expect(run.receiptEntries.some(entry => entry.event === 'DamageApplied')).toBe(true);
+  expect(runReceipts.some(entry => entry.event === 'DamageApplied')).toBe(true);
   const { id, enemy } = firstScenarioEnemy(scenario);
-  const physical = projectPhysicalStatusDisplay(run.receiptEntries, run.frame, target =>
+  const physical = projectPhysicalStatusDisplay(runReceipts, run.frame, target =>
     target === id ? enemy.editable.superArmor : undefined,
   );
-  const effects = projectTimelineEffects(run.receiptEntries, run.frame, {
+  const effects = projectTimelineEffects(runReceipts, run.frame, {
     targetIds: [id],
     physicalStatuses: physical,
   });
@@ -167,24 +150,9 @@ it('runs the public low-star action sequence with native definitions without rew
 
 it('公开轴动作序列从中途检查点续算与从头运行完全一致', () => {
   const { scenario } = createLowStarShareRegressionScenario();
-  const service = new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources: {
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecoveryPauseDuration: 1.5,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-    },
-  });
-  const original = service.createCombatSession(scenario);
+  const original = createNodeBattle(gameDataRepository, scenario);
   const checkpointFrame = Math.floor(scenario.battle.durationFrames / 2);
-  original.advanceToFrame(checkpointFrame);
-  const checkpoint = original.runtime.save();
-  const restored = original.fork(checkpoint);
-
-  original.advanceToFrame(scenario.battle.durationFrames);
-  restored.advanceToFrame(scenario.battle.durationFrames);
-
-  expect(restored.collectResult()).toEqual(original.collectResult());
+  original.advance(checkpointFrame);
+  const uninterrupted = restoreAndAdvance(original, scenario.battle.durationFrames);
+  expect(original.collectResult()).toEqual(uninterrupted);
 });

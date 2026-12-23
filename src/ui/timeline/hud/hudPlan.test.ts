@@ -5,9 +5,39 @@ import type {
   TimelineSkillCastViewModel,
   TimelineTrackViewModel,
 } from '../timelineEditorViewModel';
+import { projectTimelineReceipt } from '@/core/projection/timelineReceipts';
+import { projectHudSpCosts } from './hudCueProjection';
 import { buildHudPlan } from './hudPlan';
 
 describe('HUD 计划投影', () => {
+  it('预览保留技能的实际扣费，但原始序号中断时不合并同帧的另一笔技力变化', () => {
+    const stamp = { frame: 12, time: 0.4, sourceId: 'op' };
+    const skill = { castId: 'c', skillId: 's' };
+    const debit = {
+      ...stamp,
+      event: 'SpChanged',
+      data: {
+        ...skill,
+        recipient: 'team',
+        baseValue: -30,
+        requestedValue: -30,
+        actualValue: -30,
+        previousValue: 90,
+        currentValue: 60,
+      },
+    };
+    const entries: CombatReceiptEntry[] = [
+      { ...debit, sequence: 1 },
+      { ...stamp, sequence: 2, event: 'CombatStepReached' },
+      { ...debit, sequence: 3, data: { ...debit.data, previousValue: 60, currentValue: 30 } },
+      { ...stamp, sequence: 4, event: 'SkillCostApplied', data: skill },
+    ];
+    const preview = entries.flatMap(e => projectTimelineReceipt(e) ?? []);
+    expect(preview.map(e => e.sequence)).toEqual([1, 3, 4]);
+    expect(projectHudSpCosts(preview)).toEqual(projectHudSpCosts(entries));
+    expect(projectHudSpCosts(preview).get('c')).toBe(30);
+  });
+
   it('沿用模拟时间并在终止线截断，保留槽位、同帧顺序和资源回执', () => {
     const expectedName = '轴'.repeat(511);
     const scenario = createEmptyScenario('scenario', `${expectedName}😀`);
@@ -204,7 +234,7 @@ describe('HUD 计划投影', () => {
       tracks,
       {
         frame: 30,
-        receiptEntries: receipts,
+        rows: receipts,
         resourceCurves: {
           sp: {
             resource: 'sp',

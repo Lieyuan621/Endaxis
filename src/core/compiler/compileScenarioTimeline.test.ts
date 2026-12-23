@@ -1,10 +1,14 @@
-import { compileSkillCastPlayerInput } from './compileScenarioInputs';
+import { boundEntity } from '../../test/compiledGraphEntry';
 import { createTestTrack } from '../project/fixtures/track';
 import { skillFixture } from '../../test/skillFixture';
-import type { AbilityEntityDefinition } from '../../../packages/game-data-contract/src/skills.ts';
+import type {
+  AbilityEntityDefinition,
+  SkillDefinition,
+} from '../../../packages/game-data-contract/src/skills.ts';
 import type { OperatorPassiveSkillDefinition } from '../../../packages/game-data-contract/src/operators.ts';
-import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills.ts';
 import { compileTimeline } from '../../test/compileTimeline';
+import { createNodeBattle } from '../../application/simulation/nodeSimulation';
+import { gameDataRepository } from '../../data/gameDataRepository';
 
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
 import { rootActionSteps } from './actionProgramInspection';
@@ -35,15 +39,13 @@ it('展示组重命名、重排不改变技能养成、费用或原生连携条�
   };
   const repository = new ActionGraphDefinitionRepository();
   const compile = (operator: OperatorDefinition) =>
-    compileOperatorSkills({ operatorId: 'track:0', build, operator, programs: repository })
-      .definitionSkillPrograms.map(({ skillGroupKey: _presentation, ...program }) => program)
-      .sort((a, b) => a.skillId.localeCompare(b.skillId));
-  // 编译图 revision 是按编译次序分配的内存缓存身份，不属于执行语义；Map 内容仍完整比较。
-  const semanticData = (value: unknown) =>
-    JSON.stringify(value, (key, item) =>
-      key === 'revision' ? undefined : item instanceof Map ? [...item] : item,
-    );
-  expect(semanticData(compile(regrouped))).toBe(semanticData(compile(typhoeus)));
+    compileOperatorSkills({
+      operatorId: 'track:0',
+      build,
+      operator,
+      programs: repository,
+    }).skills.toSorted((a, b) => a.skillId.localeCompare(b.skillId));
+  expect(compile(regrouped)).toEqual(compile(typhoeus));
   expect(compileOperatorComboSkillConditions(regrouped, build, { programs: repository })).toEqual(
     compileOperatorComboSkillConditions(typhoeus, build, { programs: repository }),
   );
@@ -130,7 +132,7 @@ describe('compileResolvedScenarioTimeline', () => {
         macros: {},
       },
     });
-    const program = compileTimeline(scenario, index()).operators[0]!.skillCasts!.find(
+    const program = compileTimeline(scenario, index()).operators[0]!.skillCasts.find(
       binding => binding.castId === cast.id,
     )!.program;
     const step = rootActionSteps(program.timelineActions[0]!.sequence)[0]!;
@@ -239,10 +241,12 @@ describe('compileResolvedScenarioTimeline', () => {
       getCommonDefinitionSources: () => [],
     });
 
-    expect(compiled.operators[0]?.skillCasts?.[0]?.program.abilityEntityDefinitions).toEqual({
-      generated: { lifetime: { kind: 'limited', durationSeconds: 3 } },
-      custom: { lifetime: { kind: 'infinite' } },
+    const graph = compiled.operators[0]!.skillCasts[0]!.program.timelineActions[0]!.sequence.graph;
+    expect(boundEntity(graph, 'generated').lifetime).toEqual({
+      kind: 'limited',
+      durationSeconds: 3,
     });
+    expect(boundEntity(graph, 'custom').lifetime).toEqual({ kind: 'infinite' });
   });
 
   it('同一技能的重复放置共用已编译动作，不同技能块保留独立施放身份和自定义覆盖', () => {
@@ -262,16 +266,12 @@ describe('compileResolvedScenarioTimeline', () => {
       },
     );
     const operator = compileTimeline(scenario, index()).operators[0]!;
-    const [original, repeat, custom] = operator.skillCasts!;
-    const fixed = operator.definitionSkillPrograms!.find(
-      skill => skill.skillId === original!.program.skillId,
-    )!;
-    expect(operator.skillCasts!.map(item => item.castId)).toEqual([first.id, 'repeat', 'custom']);
-    for (const cast of [original!, repeat!]) {
-      expect(cast.program.timelineActions).toBe(fixed.timelineActions);
-      expect(cast.program.initialBlackboard).toBe(fixed.initialBlackboard);
-      expect(cast.program.skillGroupKey).toBe('battleSkill');
-    }
+    const [original, repeat, custom] = operator.skillCasts;
+    const fixed = operator.skills.find(skill => skill.skillId === original!.program.skillId)!;
+    expect(operator.skillCasts.map(item => item.castId)).toEqual([first.id, 'repeat', 'custom']);
+    expect(original!.program).toBe(fixed);
+    expect(repeat!.program).toBe(fixed);
+    expect(custom!.program).not.toBe(fixed);
     expect(custom!.program.initialBlackboard.custom_marker).toBe(42);
     expect(fixed.initialBlackboard).not.toHaveProperty('custom_marker');
   });
@@ -300,7 +300,7 @@ describe('compileResolvedScenarioTimeline', () => {
       getCommonDefinitionSources: () => [],
     });
 
-    expect(compiled.inputs).toEqual([
+    expect(compiled.inputs).toMatchObject([
       {
         frame: 60,
         operatorId: 'track:0',
@@ -311,7 +311,7 @@ describe('compileResolvedScenarioTimeline', () => {
       },
     ]);
     expect(
-      compiled.operators[0]!.skillCasts?.map(binding => [binding.program.skillId, binding.castId]),
+      compiled.operators[0]!.skillCasts.map(binding => [binding.program.skillId, binding.castId]),
     ).toEqual([['chr_0004_pelica_normal_skill', 'skillCast:1']]);
     expect(compiled.operators[0]!.skillSlotGroups).toContainEqual(
       expect.objectContaining({
@@ -336,7 +336,10 @@ describe('compileResolvedScenarioTimeline', () => {
       getOperator: slug => (slug === operator.slug ? operator : null),
       getCommonDefinitionSources: () => [],
     });
-    expect(explicitCompiled.inputs).toContainEqual({
+    const [original, replacement] = explicitCompiled.inputs;
+    expect(replacement?.bindingKey).not.toBe(original?.bindingKey);
+    expect(replacement).toMatchObject({
+      declarationOrder: 1,
       frame: 90,
       operatorId: 'track:0',
       skillId: 'battleSkillVariant',
@@ -412,7 +415,7 @@ describe('compileResolvedScenarioTimeline', () => {
       getCommonDefinitionSources: () => [],
     });
 
-    expect(compiled.operators[0]!.skillSlotGroups?.map(slot => slot.key)).toEqual(
+    expect(compiled.operators[0]!.skillSlotGroups.map(slot => slot.key)).toEqual(
       operator.skillSlots?.map(slot => slot.key),
     );
     expect(compiled.operators[0]!.skillSlotGroups).not.toContainEqual(
@@ -481,12 +484,11 @@ describe('compileResolvedScenarioTimeline', () => {
       getOperator: slug => (slug === operator.slug ? operator : null),
       getCommonDefinitionSources: () => [],
     });
-    const variant = compiled.operators[0]!.skillCasts!.find(
+    const variant = compiled.operators[0]!.skillCasts.find(
       binding => binding.program.skillId === 'battleSkillRoutedToCombo',
     )!.program;
 
     expect(variant).toMatchObject({
-      skillGroupKey: 'battleSkill',
       skillType: 'comboSkill',
       costs: [{ resource: 'sp', value: 70 }],
 
@@ -510,8 +512,9 @@ describe('compileResolvedScenarioTimeline', () => {
     let scenario = place(createScenario(), 'battleSkill', 60);
     scenario = place(scenario, 'ultimate', 60);
 
-    expect(compileTimeline(scenario, index()).inputs).toEqual([
+    expect(compileTimeline(scenario, index()).inputs).toMatchObject([
       {
+        declarationOrder: 0,
         frame: 60,
         operatorId: 'track:0',
         skillId: 'chr_0004_pelica_normal_skill',
@@ -523,6 +526,7 @@ describe('compileResolvedScenarioTimeline', () => {
         frame: 60,
         operatorId: 'track:0',
         skillId: 'chr_0004_pelica_ultimate_skill',
+        declarationOrder: 1,
         castId: 'skillCast:2',
         action: 'ultimate',
         operationType: 'ultimate',
@@ -534,8 +538,9 @@ describe('compileResolvedScenarioTimeline', () => {
     const scenario = place(createScenario(), 'basicAttack', 30);
     const casts = scenario.tracks[0]!.skillCasts;
 
-    expect(compileTimeline(scenario, index()).inputs).toEqual(
-      casts.map(cast => ({
+    expect(compileTimeline(scenario, index()).inputs).toMatchObject(
+      casts.map((cast, declarationOrder) => ({
+        declarationOrder,
         frame: cast.placement.startFrame,
         operatorId: 'track:0',
         skillId: cast.source.kind === 'operatorSkill' ? cast.source.skillKey : '',
@@ -571,11 +576,13 @@ describe('compileResolvedScenarioTimeline', () => {
       const before = structuredClone(scenario);
       const compiled = compileTimeline(scenario, index());
       const enabled = casts.filter(cast => !cast.presentation?.disabled);
-      expect(compiled.inputs.map(input => input.castId)).toEqual(enabled.map(cast => cast.id));
+      expect(compiled.inputs.map(input => [input.castId, input.declarationOrder])).toEqual(
+        enabled.map(cast => [cast.id, casts.indexOf(cast)]),
+      );
       expect(compiled.inputs.every(input => input.frame === -12)).toBe(true);
       expect(compiled.skillInputGroups).toEqual(
         enabled.length === 0
-          ? undefined
+          ? []
           : [
               {
                 anchorCastId: casts[0]!.id,
@@ -583,7 +590,7 @@ describe('compileResolvedScenarioTimeline', () => {
               },
             ],
       );
-      expect((compiled.operators[0]!.skillCasts ?? []).map(binding => binding.castId)).toEqual(
+      expect(compiled.operators[0]!.skillCasts.map(binding => binding.castId)).toEqual(
         enabled.map(cast => cast.id),
       );
       expect(scenario).toEqual(before);
@@ -636,7 +643,7 @@ describe('compileResolvedScenarioTimeline', () => {
       getOperator: slug => (slug === operator.slug ? operator : null),
       getCommonDefinitionSources: () => [],
     });
-    const ultimate = compiled.operators[0]!.skillCasts?.find(
+    const ultimate = compiled.operators[0]!.skillCasts.find(
       binding => binding.program.skillId === 'chr_0004_pelica_ultimate_skill',
     )?.program;
 
@@ -659,7 +666,7 @@ describe('compileResolvedScenarioTimeline', () => {
     };
 
     const compiled = compileTimeline(scenario, index());
-    const binding = compiled.operators[0]!.skillCasts![0]!;
+    const binding = compiled.operators[0]!.skillCasts[0]!;
     const program = binding.program;
 
     expect(binding.castId).toBe(cast.id);
@@ -736,7 +743,7 @@ describe('compileResolvedScenarioTimeline', () => {
       },
     });
 
-    const program = compileTimeline(scenario, index()).operators[0]!.skillCasts![0]!.program;
+    const program = compileTimeline(scenario, index()).operators[0]!.skillCasts[0]!.program;
     const root = rootActionSteps(program.timelineActions[0]!.sequence)[0]!;
     const spawn = rootActionSteps(program.timelineActions[0]!.sequence)[1]!;
     expect(root.key).toBe('root-hit');
@@ -781,7 +788,7 @@ describe('compileResolvedScenarioTimeline', () => {
       getCommonDefinitionSources: () => [],
     });
 
-    expect(compiled.operators[0]!.skillCasts![0]!.program.costs).toEqual([
+    expect(compiled.operators[0]!.skillCasts[0]!.program.costs).toEqual([
       { resource: 'ultimateEnergy', value: 85 },
     ]);
   });
@@ -821,6 +828,20 @@ it('场景中的技能、Buff 和实体各自编译自己的图', () => {
       macros: {},
     },
   });
+  const track = scenario.tracks[0]!;
+  track.operator!.skillLevels.basicAttack = 2;
+  const basicKey = 'chr_0004_pelica_attack1';
+  track.skillCasts.push({
+    id: 'basic',
+    placement: { startFrame: 150 },
+    source: { kind: 'operatorSkill', skillGroupKey: 'basicAttack', skillKey: basicKey },
+    customDefinition: skillFixture({
+      key: basicKey,
+      timelineBlockFrames: 1,
+      scheduledSequences: independentSkill.scheduledSequences,
+      actionGraph: independentSkill.actionGraph,
+    }),
+  });
   const graphOperator: OperatorDefinition = {
     ...perlica,
     abilityEntityDefinitions: {
@@ -842,7 +863,10 @@ it('场景中的技能、Buff 和实体各自编译自己的图', () => {
             main: {
               nodes: {
                 localEntityAction: {
-                  action: { kind: 'dealStagger' as const, parameters: { value: 2 } },
+                  action: {
+                    kind: 'dealStagger' as const,
+                    parameters: { value: Array.from({ length: 12 }, (_, i) => i + 1) },
+                  },
                   next: null,
                 },
               },
@@ -879,13 +903,13 @@ it('场景中的技能、Buff 和实体各自编译自己的图', () => {
     getOperator: slug => (slug === perlica.slug ? graphOperator : null),
     getCommonDefinitionSources: () => [],
   });
-  const cast = compiled.operators[0]!.skillCasts![0]!.program;
+  const cast = compiled.operators[0]!.skillCasts[0]!.program;
   expect(cast.skillId).toBe(sourceSkill.key);
   expect(cast.timelineActions.length).toBeGreaterThan(0);
   const sequence = cast.timelineActions[0]!.sequence;
   if ('steps' in sequence) throw new Error('expected compiled graph entry');
   expect([...sequence.graph.nodes.keys()].some(id => id.startsWith('[null,'))).toBe(true);
-  const localChild = sequence.graph.abilityEntityDefinitions.localChild;
+  const localChild = boundEntity(sequence.graph, 'localChild');
   const childEntry = localChild?.childSkill?.timelineActions[0]?.sequence;
   expect(childEntry?.entry).toBe('[null,"localEntityAction"]');
   expect(childEntry?.graph).not.toBe(sequence.graph);
@@ -895,6 +919,22 @@ it('场景中的技能、Buff 和实体各自编译自己的图', () => {
   expect(buffStart.graph.nodes.get(buffStart.entry!)!.action).toMatchObject({
     parameters: { value: 3 },
   });
+  // 两个技能引用同名的能力实体，实际子技能使用各自施放时的等级。
+  const battle = createNodeBattle(
+    {
+      ...gameDataRepository,
+      getOperator: slug =>
+        slug === graphOperator.slug ? graphOperator : gameDataRepository.getOperator(slug),
+    },
+    scenario,
+    200,
+  );
+  const entries = battle.run().receiptHistory.toArray();
+  expect(
+    entries
+      .filter(entry => entry.event === 'PoiseApplied')
+      .map(entry => entry.data!.calculationValue),
+  ).toEqual([12, 2]);
 });
 
 it('不含过渡总图的干员能分别编译主动技能与常驻被动', () => {
@@ -940,27 +980,27 @@ it('不含过渡总图的干员能分别编译主动技能与常驻被动', () =
     getOperator: slug => (slug === perlica.slug ? graphlessOperator : null),
     getCommonDefinitionSources: () => [],
   });
-  const entry = compiled.operators[0]!.skillCasts![0]!.program.timelineActions[0]!.sequence;
+  const entry = compiled.operators[0]!.skillCasts[0]!.program.timelineActions[0]!.sequence;
   expect('steps' in entry).toBe(false);
   if ('steps' in entry) return;
   expect(entry.graph.nodes.size).toBeGreaterThan(0);
-  const passive = compiled.operators[0]!.passivePrograms![0]!.enableSequence;
+  const passive = compiled.operators[0]!.passivePrograms[0]!.enableSequence;
   expect('steps' in passive).toBe(false);
   if ('steps' in passive) return;
   expect(passive.graph).not.toBe(entry.graph);
   expect(passive.graph.nodes.get(passive.entry!)!.action).toMatchObject({
     parameters: { value: 7 },
   });
-  expect(
-    rootActionSteps(compiled.operators[0]!.initializationPrograms![0]!.sequence),
-  ).toMatchObject([
-    {
-      kind: 'applyBuff',
-      parameters: {
-        buffs: [{ buffId: 'native-buff', blackboardAssignments: { power: { value: 7 } } }],
+  expect(rootActionSteps(compiled.operators[0]!.initializationPrograms[0]!.sequence)).toMatchObject(
+    [
+      {
+        kind: 'applyBuff',
+        parameters: {
+          buffs: [{ buffId: 'native-buff', blackboardAssignments: { power: { value: 7 } } }],
+        },
       },
-    },
-  ]);
+    ],
+  );
 });
 
 it('binds graph timeline casts and custom overrides without losing cast or input identity', () => {
@@ -984,14 +1024,9 @@ it('binds graph timeline casts and custom overrides without losing cast or input
       programs: new ActionGraphDefinitionRepository(),
     },
     casts,
-    'casts',
   ).skillCasts;
   expect(programs.map(binding => binding.castId)).toEqual([source.id, 'custom-cast']);
   expect(programs[1]!.program.initialBlackboard.custom_marker).toBe(42);
-  expect(compileSkillCastPlayerInput(track.id, casts[0]!, perlica, 30)).toMatchObject({
-    frame: 30,
-    castId: source.id,
-  });
   for (const binding of programs)
     for (const action of binding.program.timelineActions)
       expect('steps' in action.sequence).toBe(false);
@@ -1022,41 +1057,22 @@ it('keeps a routed cast custom graph and blackboard instead of substituting the 
       actionGraph: { main: { nodes: {} }, macros: {} },
     },
   };
-  const [binding] = compileOperatorSkills(
+  const { skills, skillCasts } = compileOperatorSkills(
     {
       operatorId: track.id,
       build: track.operator!,
       operator,
       programs: new ActionGraphDefinitionRepository(),
     },
-    [cast],
-    'casts',
-  ).skillCasts;
+    [cast, { ...cast, id: 'regular', customDefinition: undefined }],
+  );
+  const [binding, placed] = skillCasts;
+  const fixed = skills.find(program => program.skillId === wrapper.key)!;
   expect(binding!.program.initialBlackboard.custom_marker).toBe(42);
   expect(binding!.program.timelineActions).toEqual([]);
   expect(binding!.program.executionSkillId).toBe(requireSingleSkill('comboSkill').key);
-  const programs = new ActionGraphDefinitionRepository();
-  const fixed = compileOperatorSkills({
-    operatorId: track.id,
-    build: track.operator!,
-    operator,
-    programs,
-  }).definitionSkillPrograms.find(program => program.skillId === wrapper.key)!;
-  const [placed] = compileOperatorSkills(
-    { operatorId: track.id, build: track.operator!, operator, programs },
-    [{ ...cast, customDefinition: undefined }],
-    'casts',
-  ).skillCasts;
-  // 独立编译允许不同修订身份，但不能改变路由技能及其调度入口。
-  expect(placed!.program.executionSkillId).toBe(fixed.executionSkillId);
-  const schedule = (program: typeof fixed) =>
-    program.timelineActions.map(action => ({
-      startFrame: action.startFrame,
-      endFrame: action.endFrame,
-      entry: action.sequence.entry,
-      callSite: action.sequence.callSite,
-    }));
-  expect(schedule(fixed)).toEqual(schedule(placed!.program));
+  expect(placed!.program).toBe(fixed);
+  expect(fixed.executionSkillId).toBe(binding!.program.executionSkillId);
   expect(fixed.timelineActions[0]!.sequence.callSite).toContain(
     requireSingleSkill('comboSkill').key,
   );
@@ -1125,7 +1141,6 @@ it('keeps common ability entity child programs in their own graph across ID coll
   const compiled = compileTimeline(scenario, {
     actionPrograms: new ActionGraphDefinitionRepository(),
     getOperator: slug => (slug === perlica.slug ? graphOperator : null),
-    getCommonAbilityEntityDefinitions: () => externalEntity,
     getCommonDefinitionSources: () => [
       {
         id: 'entities',
@@ -1153,11 +1168,10 @@ it('keeps common ability entity child programs in their own graph across ID coll
       },
     ],
   });
-  const cast = compiled.operators[0]!.skillCasts![0]!;
+  const cast = compiled.operators[0]!.skillCasts[0]!;
   const entry = cast.program.timelineActions[0]!.sequence;
   if ('steps' in entry) throw new Error('unexpected tree');
-  const child =
-    entry.graph.abilityEntityDefinitions.external!.childSkill!.timelineActions[0]!.sequence;
+  const child = boundEntity(entry.graph, 'external').childSkill!.timelineActions[0]!.sequence;
   expect(child.graph).not.toBe(entry.graph);
   expect(child.graph.nodes.get(child.entry!)!.action).toMatchObject({ parameters: { value: 7 } });
   expect(entry.graph.nodes.get(entry.entry!)!.action.kind).toBe('spawnAbilityEntity');

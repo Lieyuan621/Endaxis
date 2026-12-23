@@ -58,5 +58,5 @@ it('附着转换把明确后继的颜色传到共享连接线，并遵循面板�
         }),
     }),
   );
-  expect(html).toContain(`stop-color="${from.endColor}"`);
+  expect(html).toContain(`--end-color:${from.endColor};`);
 });

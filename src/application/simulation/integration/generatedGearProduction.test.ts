@@ -1,19 +1,16 @@
+import { simulateFixture } from '../testSupport/battleFixture';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { projectPhysicalStatusDisplay } from '../../../ui/timeline/results/physicalStatusDisplay';
 import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
 import { describe, expect, it } from 'vitest';
 
-import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { ScenarioDocument, TrackDocument } from '../../../core/project/schema';
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { perlica as perlicaGeneratedOperator } from '../../../data/operators/perlica.generated';
-import { pogranichnik as pogranichnikGeneratedOperator } from '../../../data/operators/pogranichnik.generated';
-import { liino } from '../../../data/operators/liino.generated';
-import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
+import { perlica, pogranichnik, liino } from '../../../data/operators';
+
 import { placeSkillGroup } from '../../editor/skillGroupPlacement';
-import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
 
 const CANONICAL_GEAR_SLUG = 'item_equip_t4_suit_burst01_edc_02';
 
@@ -28,7 +25,7 @@ describe('generated gear production integration', () => {
   it.each([false, true])(
     'refunds SP only for a real battle skill, with Liino termination=%s',
     withTermination => {
-      const operator = withTermination ? liino : pogranichnikGeneratedOperator;
+      const operator = withTermination ? liino : pogranichnik;
       const endFrame = withTermination ? 650 : 300;
       const scenario = createEmptyScenario('scenario:ultimate-set', '终结技能量套生产回归');
       scenario.battle.durationFrames = endFrame;
@@ -97,7 +94,7 @@ describe('generated gear production integration', () => {
         }).scenario;
       }
 
-      const result = runStandardPlayerDamageScenarioSimulation({
+      const resultReceipts = simulateFixture({
         scenario: placed,
         options: {
           index: gameDataRepository,
@@ -109,17 +106,10 @@ describe('generated gear production integration', () => {
           },
         },
         endFrame,
-        criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 200 }, () => 1)),
-        elementalInflictionDocument: elementalAttachments,
-        resolveNonRandomRuntimeSnapshot: () => ({
-          runtimeExtensionMultiplier: 1,
-          appliesIgniteDamageMultiplier: false,
-          appliesPhysicalInflictionDamageMultiplier: false,
-        }),
-      });
+      }).receiptHistory.toArray();
 
       expect(
-        result.receiptEntries.filter(
+        resultReceipts.filter(
           entry =>
             entry.event === 'SpChanged' &&
             entry.data?.gainKind === 'refund' &&
@@ -127,14 +117,14 @@ describe('generated gear production integration', () => {
         ),
       ).toHaveLength(1);
       if (withTermination) {
-        const refunds = result.receiptEntries.filter(
+        const refunds = resultReceipts.filter(
           entry =>
             entry.event === 'SpChanged' &&
             entry.data?.gainKind === 'refund' &&
             entry.data?.baseValue === 50,
         );
         expect(refunds[0]?.frame).toBe(300);
-        const weaponProcFrames = result.receiptEntries
+        const weaponProcFrames = resultReceipts
           .filter(
             entry =>
               entry.event === 'BuffApplied' &&
@@ -144,7 +134,7 @@ describe('generated gear production integration', () => {
         expect(weaponProcFrames[0]).toBe(300);
         expect(weaponProcFrames).toContain(540);
         expect(weaponProcFrames).not.toContain(180);
-        expect(result.receiptEntries).toContainEqual(
+        expect(resultReceipts).toContainEqual(
           expect.objectContaining({
             event: 'SkillTimelineJumped',
             frame: 180,
@@ -164,7 +154,7 @@ describe('generated gear production integration', () => {
     scenario.tracks[0] = {
       id: 'track:pogranichnik',
       operator: {
-        operatorSlug: pogranichnikGeneratedOperator.slug,
+        operatorSlug: pogranichnik.slug,
         level: 90,
         promoted: true,
         potential: 0,
@@ -197,14 +187,14 @@ describe('generated gear production integration', () => {
       placed = placeSkillGroup({
         scenario: placed,
         trackIndex: 0,
-        operator: pogranichnikGeneratedOperator,
+        operator: pogranichnik,
         skillGroupKey: 'battleSkill',
         startFrame,
         ids: { allocate: kind => `${kind}:physical-set:${++nextId}` },
       }).scenario;
     }
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const resultReceipts = simulateFixture({
       scenario: placed,
       options: {
         index: gameDataRepository,
@@ -216,15 +206,8 @@ describe('generated gear production integration', () => {
         },
       },
       endFrame: 260,
-      criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 40 }, () => 1)),
-      elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-    });
-    const setProcDamage = result.receiptEntries.filter(
+    }).receiptHistory.toArray();
+    const setProcDamage = resultReceipts.filter(
       entry =>
         entry.event === 'DamageApplied' &&
         entry.data?.castId === 'upgrade-initialization:gear-set:suit_phy01',
@@ -237,7 +220,7 @@ describe('generated gear production integration', () => {
       targetId: 'enemy',
       data: { damageType: 'physical', skillMultiplierPercent: 250 },
     });
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'PoiseApplied',
         sourceId: 'track:pogranichnik',
@@ -256,7 +239,7 @@ describe('generated gear production integration', () => {
     scenario.tracks[0] = {
       id: 'track:pogranichnik',
       operator: {
-        operatorSlug: pogranichnikGeneratedOperator.slug,
+        operatorSlug: pogranichnik.slug,
         level: 90,
         promoted: true,
         potential: 0,
@@ -289,14 +272,14 @@ describe('generated gear production integration', () => {
       placed = placeSkillGroup({
         scenario: placed,
         trackIndex: 0,
-        operator: pogranichnikGeneratedOperator,
+        operator: pogranichnik,
         skillGroupKey: 'battleSkill',
         startFrame,
         ids: { allocate: kind => `${kind}:crush-fracture-set:${++nextId}` },
       }).scenario;
     }
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const resultReceipts = simulateFixture({
       scenario: placed,
       options: {
         index: gameDataRepository,
@@ -308,22 +291,15 @@ describe('generated gear production integration', () => {
         },
       },
       endFrame: 260,
-      criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 40 }, () => 1)),
-      elementalInflictionDocument: elementalAttachments,
-      resolveNonRandomRuntimeSnapshot: () => ({
-        runtimeExtensionMultiplier: 1,
-        appliesIgniteDamageMultiplier: false,
-        appliesPhysicalInflictionDamageMultiplier: false,
-      }),
-    });
+    }).receiptHistory.toArray();
 
     const physical = projectPhysicalStatusDisplay(
-      result.receiptEntries,
+      resultReceipts,
       260,
       () => firstScenarioEnemy(placed).enemy.editable.superArmor,
     );
     expect(physical.some(segment => segment.buffId === 'buff_physical_do_fracture')).toBe(true);
-    const effects = projectTimelineEffects(result.receiptEntries, 260, {
+    const effects = projectTimelineEffects(resultReceipts, 260, {
       physicalStatuses: physical,
     });
     const physicalHits = layoutEnemyEffects(
@@ -336,7 +312,7 @@ describe('generated gear production integration', () => {
     expect(physicalHits.length).toBeGreaterThan(0);
     expect(physicalHits.every(position => position.row === 0 && !position.standalone)).toBe(true);
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'BuffApplied',
         sourceId: 'track:pogranichnik',
@@ -356,13 +332,13 @@ function runWithGear(gearSlug: string, damageTraitLevel: number) {
   const placed = placeSkillGroup({
     scenario,
     trackIndex: 0,
-    operator: perlicaGeneratedOperator,
+    operator: perlica,
     skillGroupKey: 'basicAttack',
     startFrame: 1,
     ids: { allocate: (kind: string) => `${kind}:generated-gear:${++nextCastId}` },
   }).scenario;
 
-  return runStandardPlayerDamageScenarioSimulation({
+  return simulateFixture({
     scenario: placed,
     options: {
       index: gameDataRepository,
@@ -374,12 +350,6 @@ function runWithGear(gearSlug: string, damageTraitLevel: number) {
       },
     },
     endFrame: 100,
-    criticalSamples: new ExplicitCriticalSampleSource(Array.from({ length: 20 }, () => 1)),
-    resolveNonRandomRuntimeSnapshot: () => ({
-      runtimeExtensionMultiplier: 1,
-      appliesIgniteDamageMultiplier: false,
-      appliesPhysicalInflictionDamageMultiplier: false,
-    }),
   });
 }
 
@@ -400,7 +370,7 @@ function createScenarioWithGear(
   scenario.tracks[0] = {
     id: 'track:0',
     operator: {
-      operatorSlug: perlicaGeneratedOperator.slug,
+      operatorSlug: perlica.slug,
       level: 90,
       promoted: true,
       potential: 0,

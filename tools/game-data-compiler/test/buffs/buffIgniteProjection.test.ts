@@ -1,5 +1,5 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
-import { TargetContextOperationExecutor } from '../../../../src/core/combat/abilities/targetContextOperationExecutor';
+import { sequenceOutcome } from '../support/projectedBattle.ts';
+
 import { fixtureGameplayTagRegistry } from '../gameplayTagFixtures.ts';
 import { describe, expect, it } from 'vitest';
 import { parseKnownNativeActionLeafSource } from '../../src/source/actionLeaf.ts';
@@ -11,13 +11,6 @@ import {
   readActionGraphChain,
 } from '../../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../../src/compiler/actions/combatActionProjectionTypes.ts';
-import { compileGraphSequence } from '../support/graphSequence.ts';
-import { BuffDefinitionOperationTarget } from '../../../../src/core/combat/buffs/buffDefinitionOperationTarget';
-import { BuffOperationExecutor } from '../../../../src/core/combat/buffs/buffOperationExecutor';
-import { CombatBuffContainer } from '../../../../src/core/combat/buffs/combatBuffs';
-import { CombatAttributeSet } from '../../../../src/core/combat/attributes/combatAttributes';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard';
 
 const meta = { isEnable: true, priorityLevel: 'Default', priorityOffset: 0, serverActionIndex: 0 };
 const rawIgnite = () => ({
@@ -58,7 +51,6 @@ function project(
     entry,
     graph,
     steps: readActionGraphChain(graph, entry),
-    compiled: () => compileGraphSequence(entry, graph),
   };
 }
 
@@ -80,53 +72,8 @@ describe('公共 Buff 点燃投影', () => {
     ]);
   });
 
-  it('来源到正式运行时保留施法信息；没有匹配响应仍是成功动作', () => {
-    const source = new CombatBuffContainer('caster', new CombatAttributeSet());
-    const owner = new CombatBuffContainer('enemy', new CombatAttributeSet());
-    const cast = {
-      skillCastId: 31,
-      originSkillId: 'battle',
-      originSkillType: 'battleSkill' as const,
-      nonReturnedSpCost: 0,
-    };
-    const calls: unknown[] = [];
-    owner.add(
-      {
-        id: 'listener',
-        stackingType: 'unique',
-        actions: {
-          ignite: (_buff, type, sourceId, skillCastInfo) => {
-            calls.push({ type, sourceId, skillCastInfo });
-            return false;
-          },
-        },
-      },
-      'other',
-    );
-    const caster = new BuffDefinitionOperationTarget(source, { get: () => undefined });
-    const enemy = new BuffDefinitionOperationTarget(owner, { get: () => undefined });
-    const executor = testCombatOperations({
-      buffs: new BuffOperationExecutor({
-        sourceId: 'caster',
-        queryTargets: (query, ctx) =>
-          new TargetContextOperationExecutor('caster').queryTargets(query, ctx),
-        resolveTarget: () => caster,
-        resolveEventTarget: id => {
-          expect(id).toBe('enemy');
-          return enemy;
-        },
-      }),
-    });
-    const runtime = new CombatActionSequenceRuntime(executor, {
-      blackboard: new ActionBlackboard(),
-      buffOwnerId: 'enemy',
-      actionOwnerId: 'enemy',
-      actionSourceId: 'caster',
-      buffSourceId: 'caster',
-      skillCastInfo: cast,
-    });
-    expect(runtime.createSequence(project([rawIgnite()]).compiled()).executeInstant()).toBe(true);
-    expect(calls).toEqual([{ type: 'PhysicalStatus', sourceId: 'caster', skillCastInfo: cast }]);
+  it('没有匹配的点燃响应时仍能继续执行后续动作', () => {
+    expect(sequenceOutcome(project([rawIgnite()]), {})).toBe(100);
   });
 
   it('Target 复用当前动作输入目标，忽略不参与原生解析的序列化组名', () => {

@@ -40,7 +40,11 @@ export function rootAction(key: string): { ownerId: string; actionId: string } |
 
 /** 每个运行分支独立计数。对相同父对象、类型和宿主使用从零开始的出现次数。 */
 export class DerivedObjectOccurrences {
-  readonly #counts = new Map<string, number>();
+  readonly #counts: Map<string, number>;
+
+  constructor(previous?: DerivedObjectOccurrences) {
+    this.#counts = new Map(previous && previous.#counts);
+  }
 
   child(
     parent: string,
@@ -61,17 +65,6 @@ export class DerivedObjectOccurrences {
     const index = this.#counts.get(group) ?? 0;
     this.#counts.set(group, index + 1);
     return `${group.slice(0, -2)},${index}]]`;
-  }
-
-  /** 嵌套命中可能晚分配、先写入账本，恢复时按同组最大序号续计。 */
-  restoreHit(key: string): void {
-    const chain = readChain(key);
-    const step = chain?.at(-1);
-    if (!Array.isArray(step) || step[0] !== 'hit') throw new Error('invalid hit identity');
-    const index = step.pop();
-    if (!Number.isSafeInteger(index) || index < 0) throw new Error('invalid hit occurrence');
-    const group = JSON.stringify(chain);
-    this.#counts.set(group, Math.max(this.#counts.get(group) ?? 0, index + 1));
   }
 }
 

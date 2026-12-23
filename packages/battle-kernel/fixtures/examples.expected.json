@@ -1,0 +1,26 @@
+{
+  "0": {
+    "entries": 939,
+    "hits": 3,
+    "damage": 13569.25367,
+    "poise": 280,
+    "sp": 300,
+    "digest": "tKZ+9eqXAtiK4aDq+tLGhS4G1snHLk9EYmI5ArEOBiQ="
+  },
+  "1": {
+    "entries": 1464,
+    "hits": 22,
+    "damage": 115129.81436,
+    "poise": 222,
+    "sp": 223.51418,
+    "digest": "EPgpmfTAnRAZ4FNqPqEeqIPHdbm9nhjP6CbmQl9td+E="
+  },
+  "2": {
+    "entries": 982,
+    "hits": 11,
+    "damage": 78431.2999,
+    "poise": 235,
+    "sp": 300,
+    "digest": "kYQIWLMKO2otmyIA4AC9CVEgvfEGpgcMRNyJQrC+K3Q="
+  }
+}

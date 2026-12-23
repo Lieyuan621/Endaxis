@@ -1,8 +1,5 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
-import { compileGraphSequence } from '../support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard.ts';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
+import { readAfter } from '../support/projectedBattle';
+
 import { describe, expect, it } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -138,22 +135,10 @@ describe('图侧序列优化', () => {
     );
     const graph = { nodes: f.nodes };
     const result = optimize(graph, entry);
-    const execute = (graph: ActionGraphDefinition, entry: ActionGraphReference) => {
-      const blackboard = new ActionBlackboard();
-      const runtime = new CombatActionSequenceRuntime(
-        testCombatOperations(
-          { blackboard: new ActionBlackboardOperationExecutor() },
-          { evaluate: () => false, execute: () => true },
-        ),
-        { blackboard },
-      );
-      const program = runtime.createSequence(compileGraphSequence(entry, graph));
-      program.reset();
-      program.executeInstant();
-      return blackboard.snapshot();
-    };
-    expect(execute(result.graph, result.entry)).toEqual(execute(graph, entry));
-    expect(execute(result.graph, result.entry)).toEqual({ selected: 2 });
+    for (const controlled of [true, false]) {
+      expect(readAfter({ graph, entry }, ['selected'], controlled)).toEqual([controlled ? 1 : 2]);
+      expect(readAfter(result, ['selected'], controlled)).toEqual([controlled ? 1 : 2]);
+    }
     const first = result.graph.nodes[result.entry.$sequence!]!.action;
     expect(first).toMatchObject({ kind: 'ifElse', whenTrue: { $sequence: null } });
   });
@@ -220,21 +205,7 @@ describe('图侧序列优化', () => {
     );
     const graph = { nodes: f.nodes };
     const result = optimize(graph, entry);
-    const execute = (graph: ActionGraphDefinition, entry: ActionGraphReference) => {
-      const blackboard = new ActionBlackboard();
-      const runtime = new CombatActionSequenceRuntime(
-        testCombatOperations(
-          { blackboard: new ActionBlackboardOperationExecutor() },
-          { evaluate: () => false, execute: () => true },
-        ),
-        { blackboard },
-      );
-      const program = runtime.createSequence(compileGraphSequence(entry, graph));
-      program.reset();
-      program.executeInstant();
-      return blackboard.snapshot();
-    };
-    expect(execute(result.graph, result.entry)).toEqual(execute(graph, entry));
+    expect(readAfter(result, ['after'])).toEqual(readAfter({ graph, entry }, ['after']));
     const branch = Object.values(result.graph.nodes).find(node => node.action.kind === 'ifElse');
     expect(branch?.action).toMatchObject({ condition: actionResult({ $sequence: null }) });
   });
@@ -258,27 +229,9 @@ describe('图侧序列优化', () => {
     );
     const graph = { nodes: f.nodes };
     const result = optimize(graph, entry);
-    const execute = (graph: ActionGraphDefinition, entry: ActionGraphReference) => {
-      const blackboard = new ActionBlackboard();
-      const runtime = new CombatActionSequenceRuntime(
-        testCombatOperations(
-          { blackboard: new ActionBlackboardOperationExecutor() },
-          {
-            evaluate: () => true,
-            execute: () => true,
-          },
-        ),
-        { blackboard },
-      );
-      const program = runtime.createSequence(compileGraphSequence(entry, graph));
-      program.reset();
-      program.executeInstant();
-      return blackboard.snapshot();
-    };
-    expect(execute(result.graph, result.entry)).toEqual(execute(graph, entry));
-    expect(execute(result.graph, result.entry)).toEqual(
-      Object.fromEntries(writes.map((_, index) => [`value${index}`, index + 1])),
-    );
+    const keys = writes.map((_, index) => `value${index}`);
+    expect(readAfter(result, keys)).toEqual(readAfter({ graph, entry }, keys));
+    expect(readAfter(result, keys)).toEqual(writes.map((_, index) => index + 1));
     expect(Object.values(result.graph.nodes).some(node => node.action.kind === 'ifElse')).toBe(
       count > 1,
     );

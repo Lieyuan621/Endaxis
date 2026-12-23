@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CombatResourceSnapshot } from '../combat/resources/combatResources';
-import type { ResourceChangePoint } from './resourceChangePoints';
-import { projectResourceCurves, projectResourceCurvesFromReceipt } from './resourceCurves';
+import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
+import { projectResourceCurvesFromReceipt as curvesOf } from './resourceCurves';
 
 function snapshot(): CombatResourceSnapshot {
   return {
@@ -24,55 +24,62 @@ function snapshot(): CombatResourceSnapshot {
   };
 }
 
-describe('projectResourceCurves', () => {
-  it('生成稀疏曲线并保留同帧顺序及未生效的终结技能量记录', () => {
-    const changes: ResourceChangePoint[] = [
+const sp: CombatReceiptEntry = {
+  event: 'SpChanged',
+  frame: 10,
+  time: 1 / 3,
+  sequence: 4,
+  data: {
+    recipient: 'team',
+    baseValue: -30,
+    requestedValue: -30,
+    actualValue: -30,
+    previousValue: 100,
+    currentValue: 70,
+  },
+};
+const energy: CombatReceiptEntry = {
+  event: 'UltimateEnergyChanged',
+  frame: 12,
+  time: 0.4,
+  sequence: 6,
+  sourceId: 'other',
+  targetId: 'perlica',
+  data: {
+    recipient: 'operator',
+    applied: false,
+    baseValue: 10,
+    requestedValue: 10,
+    actualValue: 0,
+    previousValue: 20,
+    currentValue: 20,
+  },
+};
+
+describe('projectResourceCurvesFromReceipt', () => {
+  it('保留同帧技力扣费和回复、自动回复来源及未生效的终结技能量记录', () => {
+    const curves = curvesOf(snapshot(), [
+      sp,
       {
-        resource: 'sp',
-        recipient: 'team',
-        frame: 10,
-        time: 1 / 3,
-        sequence: 4,
-        baseValue: -30,
-        requestedValue: -30,
-        actualValue: -30,
-        previousValue: 100,
-        currentValue: 70,
-      },
-      {
-        resource: 'sp',
-        recipient: 'team',
-        frame: 10,
-        time: 1 / 3,
+        ...sp,
         sequence: 5,
-        baseValue: 10,
-        requestedValue: 10,
-        actualValue: 10,
-        previousValue: 70,
-        currentValue: 80,
+        data: {
+          recipient: 'team',
+          source: 'autoRecovery',
+          baseValue: 10,
+          requestedValue: 10,
+          actualValue: 10,
+          previousValue: 70,
+          currentValue: 80,
+        },
       },
-      {
-        resource: 'ultimateEnergy',
-        recipient: 'operator',
-        targetId: 'perlica',
-        applied: false,
-        frame: 12,
-        time: 0.4,
-        sequence: 6,
-        baseValue: 10,
-        requestedValue: 10,
-        actualValue: 0,
-        previousValue: 20,
-        currentValue: 20,
-      },
-    ];
-
-    const curves = projectResourceCurves(snapshot(), changes);
-
+      energy,
+      { ...energy, sequence: 7, event: 'EnergyRecoveryRejected' },
+    ]);
     expect(curves.sp.points).toEqual([
       { frame: 0, time: 0, sequence: null, value: 100 },
       { frame: 10, time: 1 / 3, sequence: 4, value: 70 },
-      { frame: 10, time: 1 / 3, sequence: 5, value: 80 },
+      { frame: 10, time: 1 / 3, sequence: 5, value: 80, source: 'autoRecovery' },
     ]);
     expect(curves.ultimateEnergy[0]!.points).toEqual([
       { frame: 0, time: 0, sequence: null, value: 20 },
@@ -80,66 +87,16 @@ describe('projectResourceCurves', () => {
     ]);
   });
 
-  it('拒绝与初始快照不连续的变化点和未知干员', () => {
-    const base: ResourceChangePoint = {
-      resource: 'ultimateEnergy',
-      recipient: 'operator',
-      targetId: 'perlica',
-      applied: true,
-      frame: 1,
-      time: 1 / 30,
-      sequence: 0,
-      baseValue: 10,
-      requestedValue: 10,
-      actualValue: 10,
-      previousValue: 0,
-      currentValue: 10,
-    };
-
-    expect(() => projectResourceCurves(snapshot(), [base])).toThrow('is discontinuous');
+  it('拒绝与初始快照不连续、接收者未知或顺序倒置的资源变化', () => {
     expect(() =>
-      projectResourceCurves(snapshot(), [
-        { ...base, targetId: 'unknown', previousValue: 0, currentValue: 10 },
-      ]),
-    ).toThrow("targets unknown operator 'unknown'");
-  });
-
-  it('复用回执解析生成曲线，并拒绝倒置的变化点顺序', () => {
-    const curves = projectResourceCurvesFromReceipt(snapshot(), [
-      {
-        sequence: 2,
-        frame: 3,
-        time: 0.1,
-        event: 'SpChanged',
-        data: {
-          recipient: 'team',
-          baseValue: -20,
-          requestedValue: -20,
-          actualValue: -20,
-          previousValue: 100,
-          currentValue: 80,
-        },
-      },
-    ]);
-    expect(curves.sp.points.at(-1)).toMatchObject({ frame: 3, sequence: 2, value: 80 });
-
-    const first: ResourceChangePoint = {
-      resource: 'sp',
-      recipient: 'team',
-      frame: 5,
-      time: 1 / 6,
-      sequence: 2,
-      baseValue: -10,
-      requestedValue: -10,
-      actualValue: -10,
-      previousValue: 100,
-      currentValue: 90,
-    };
-    expect(() =>
-      projectResourceCurves(snapshot(), [
-        first,
-        { ...first, frame: 4, sequence: 3, previousValue: 90, currentValue: 80 },
-      ]),
-    ).toThrow('precedes frame');
+      curvesOf(snapshot(), [{ ...energy, data: { ...energy.data, previousValue: 0 } }]),
+    ).toThrow('is discontinuous');
+    expect(() => curvesOf(snapshot(), [{ ...energy, targetId: 'unknown' }])).toThrow(
+      "targets unknown operator 'unknown'",
+    );
+    expect(() => curvesOf(snapshot(), [sp, { ...energy, frame: 9 }])).toThrow('precedes frame');
+    expect(() => curvesOf(snapshot(), [sp, { ...energy, sequence: sp.sequence }])).toThrow(
+      'not strictly increasing',
+    );
   });
 });

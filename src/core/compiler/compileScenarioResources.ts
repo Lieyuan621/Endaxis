@@ -4,12 +4,12 @@
  * 本模块只负责编译全新战斗的初始账本，不读取定义、面板或 Buff。调用方必须先解析项目中
  * 没有保存的原生规则。
  */
-import type { CombatResourceSnapshot } from '../combat/resources/combatResources';
-import type { SharedSpGainSettings } from '../combat/resources/sharedSpGainModifiers';
 import type {
+  CombatResourceSnapshot,
+  SharedSpGainSettings,
   NormalSkillUltimateEnergySettings,
   OperatorResourceSnapshot,
-} from '../combat/state/environmentState';
+} from '../combat/resources/combatResources';
 import type { GameplayTag } from '../combat/tags/gameplayTags';
 import type { ScenarioDocument, TrackDocument } from '../project/schema';
 

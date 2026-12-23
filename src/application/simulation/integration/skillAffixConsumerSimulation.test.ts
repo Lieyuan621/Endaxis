@@ -1,13 +1,13 @@
+import { restoreAndAdvance, simulateFixture } from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
-import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
+
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { yvonne } from '../../../data/operators/yvonne.generated';
 import { placeSkillGroup } from '../../editor/skillGroupPlacement';
-import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
-import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 it.each([false, true])('伊冯正式战技 SkillAffix 生命周期 interruption=%s', interrupted => {
   const scenario = createEmptyScenario('affix:yvonne', '伊冯 SkillAffix 生命周期');
@@ -32,15 +32,9 @@ it.each([false, true])('伊冯正式战技 SkillAffix 生命周期 interruption=
       startFrame: 10,
       ids: { allocate: kind => `${kind}:yvonne:interrupt:${++nextInterruptCastId}` },
     }).scenario;
-  const result = runStandardPlayerDamageScenarioSimulation({
+  const resultReceipts = simulateFixture({
     scenario: placed,
     endFrame: 300,
-    criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-    resolveNonRandomRuntimeSnapshot: () => ({
-      runtimeExtensionMultiplier: 1,
-      appliesIgniteDamageMultiplier: false,
-      appliesPhysicalInflictionDamageMultiplier: false,
-    }),
     options: {
       index: gameDataRepository,
       resources: {
@@ -50,8 +44,8 @@ it.each([false, true])('伊冯正式战技 SkillAffix 生命周期 interruption=
         normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
       },
     },
-  });
-  const entries = result.receiptEntries;
+  }).receiptHistory.toArray();
+  const entries = resultReceipts;
   const listenerEvents = entries.filter(
     entry => entry.data?.buffId === 'buff_chr_0017_yvonne_normal_skill_listener',
   );
@@ -102,16 +96,8 @@ it.each([false, true])('伊冯正式战技 SkillAffix 生命周期 interruption=
     expect(finished!.frame).toBe(ends[0]!.frame);
   }
   expect(ends[0]!.frame).toBe(interrupted ? 10 : 151);
-  const session = createEditorSimulationService().createCombatSession(placed, 300);
-  session.advanceToFrame(launches[0]!.frame);
-  expect(
-    [...session.runtime.readState().instances.projectiles.instances.values()].some(
-      projectile => projectile.resetListeners.size > 0,
-    ),
-  ).toBe(true);
-  const checkpoint = session.runtime.save();
-  session.advanceToFrame(300);
-  const restored = session.fork(checkpoint);
-  restored.advanceToFrame(300);
-  expect(restored.collectResult()).toEqual(session.collectResult());
+  const session = createNodeBattle(gameDataRepository, placed, 300);
+  session.advance(launches[0]!.frame);
+  const uninterrupted = restoreAndAdvance(session, 300);
+  expect(session.collectResult()).toEqual(uninterrupted);
 });

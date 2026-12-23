@@ -1,3 +1,4 @@
+import { createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { describe, expect, it } from 'vitest';
@@ -6,11 +7,11 @@ import type { WeaponDefinition } from '../../../core/game-data/equipmentDefiniti
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { TrackDocument } from '../../../core/project/schema';
-import { skillSettings } from '../../../data/combat/skillSettings';
+
 import { generatedWeaponDefinitions } from '../../../data/equipment/generated-weapons/index.generated';
 import { createGameDataRepository, gameDataRepository } from '../../../data/gameDataRepository';
 import { placeSkillGroup } from '../../editor/skillGroupPlacement';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import { staticEquipmentContribution } from '../testSupport/staticEquipmentContribution';
 
 // 候选定义必须实际经过生产编译/战斗环境；不借用旧武器行为，也不依赖本地原始资源。
@@ -24,14 +25,16 @@ const repository = createGameDataRepository({
 
 describe('生成武器的正式模拟门禁', () => {
   it('明日之星在装备者施加附着时增伤全队，再次触发时刷新且不叠加', async () => {
-    const { receiptEntries } = await simulateWeapon(
-      repository.getWeapon('wpn_pistol_0013')!,
-      repository.getOperator('wulfgard')!,
-      ['battleSkill', 'battleSkill'],
-      undefined,
-      [repository.getOperator('chen-qianyu')!],
-      { ownerStartFrames: [5, 160], teammateStartFrame: 300 },
-    );
+    const receiptEntries = (
+      await simulateWeapon(
+        repository.getWeapon('wpn_pistol_0013')!,
+        repository.getOperator('wulfgard')!,
+        ['battleSkill', 'battleSkill'],
+        undefined,
+        [repository.getOperator('chen-qianyu')!],
+        { ownerStartFrames: [5, 160], teammateStartFrame: 300 },
+      )
+    ).receiptHistory.toArray();
     const triggers = receiptEntries
       .filter(e => e.event === 'ElementalInflictionApplied')
       .map(e => e.frame);
@@ -84,6 +87,7 @@ describe('生成武器的正式模拟门禁', () => {
     };
     const levels = weapon.traits.map(() => tier);
     const active = await simulateWeapon(weapon, operator, ['comboSkill', 'comboSkill'], levels);
+    const activeReceipts = active.receiptHistory.toArray();
     const baseline = await simulateWeapon(
       { ...weapon, traits: weapon.traits.map(staticEquipmentContribution) },
       operator,
@@ -91,39 +95,39 @@ describe('生成武器的正式模拟门禁', () => {
       levels,
     );
     const burst = (run: typeof active) =>
-      run.receiptEntries.find(
-        e => e.event === 'DamageApplied' && e.data?.spellBurstType === 'Cryst',
-      );
+      run.receiptHistory
+        .toArray()
+        .find(e => e.event === 'DamageApplied' && e.data?.spellBurstType === 'Cryst');
     const hit = burst(active);
     expect(hit).toBeDefined();
-    const buff = active.receiptEntries.find(
-      e => e.event === 'BuffApplied' && e.data?.buffId === buffId,
-    );
+    const buff = activeReceipts.find(e => e.event === 'BuffApplied' && e.data?.buffId === buffId);
     expect(buff).toBeDefined();
     expect(buff!.frame).toBe(hit!.frame);
-    expect(active.receiptEntries.indexOf(buff!)).toBeLessThan(active.receiptEntries.indexOf(hit!));
+    expect(activeReceipts.indexOf(buff!)).toBeLessThan(activeReceipts.indexOf(hit!));
     expect(active.executionDiagnostics).toEqual([]);
     expect(hit!.data?.damageScaleMultiplier).toBeCloseTo(1 + bonus);
     expect(burst(baseline)?.data?.damageScaleMultiplier).toBeCloseTo(1);
     expect(burst(baseline)?.data?.attack).toBe(hit!.data?.attack);
     expect(
-      baseline.receiptEntries.some(
-        e => e.event === 'BuffApplied' && String(e.data?.buffId).startsWith(`buff_${slug}`),
-      ),
+      baseline.receiptHistory
+        .toArray()
+        .some(e => e.event === 'BuffApplied' && String(e.data?.buffId).startsWith(`buff_${slug}`)),
     ).toBe(false);
     expect(baseline.executionDiagnostics).toEqual([]);
   });
   it('艾维文娜连续排轴：三次连携的九把枪由战技回收并执行正式回调伤害', async () => {
     const weapon = candidates.find(item => item.slug === 'wpn_lance_0006')!;
-    const result = await simulateWeapon(
-      weapon,
-      repository.getOperator('avywenna')!,
-      ['comboSkill', 'comboSkill', 'comboSkill', 'battleSkill', 'basicAttack'],
-      weapon.traits.map(() => 1),
-      [],
-      { ownerStartFrames: [1, 151, 301, 451, 701] },
-    );
-    const returnHits = result.receiptEntries.filter(
+    const resultReceipts = (
+      await simulateWeapon(
+        weapon,
+        repository.getOperator('avywenna')!,
+        ['comboSkill', 'comboSkill', 'comboSkill', 'battleSkill', 'basicAttack'],
+        weapon.traits.map(() => 1),
+        [],
+        { ownerStartFrames: [1, 151, 301, 451, 701] },
+      )
+    ).receiptHistory.toArray();
+    const returnHits = resultReceipts.filter(
       entry =>
         entry.event === 'DamageApplied' &&
         entry.sourceId === 'track:weapon-owner' &&
@@ -157,9 +161,13 @@ describe('生成武器的正式模拟门禁', () => {
         ...weapon,
         traits: weapon.traits.map(staticEquipmentContribution),
       };
-      const result = await simulateWeapon(weapon, owner, groups, levels, [teammate], options);
-      const baseline = await simulateWeapon(disabled, owner, groups, levels, [teammate], options);
-      const activations = result.receiptEntries.filter(
+      const resultReceipts = (
+        await simulateWeapon(weapon, owner, groups, levels, [teammate], options)
+      ).receiptHistory.toArray();
+      const baselineReceipts = (
+        await simulateWeapon(disabled, owner, groups, levels, [teammate], options)
+      ).receiptHistory.toArray();
+      const activations = resultReceipts.filter(
         entry =>
           entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_pistol_0005_valid',
       );
@@ -173,12 +181,12 @@ describe('生成武器的正式模拟门禁', () => {
           sourceActionId: expect.stringContaining('weapon-trait:'),
         },
       });
-      const end = result.receiptEntries.find(
+      const end = resultReceipts.find(
         entry =>
           entry.event === 'BuffFinished' && entry.data?.buffId === 'buff_wpn_pistol_0005_valid',
       )!;
       expect(end.time - activations[0]!.time).toBeCloseTo(15, 1);
-      const hits = result.receiptEntries.filter(
+      const hits = resultReceipts.filter(
         entry =>
           entry.event === 'DamageApplied' &&
           entry.sourceId === 'track:weapon-owner' &&
@@ -188,7 +196,7 @@ describe('生成武器的正式模拟门禁', () => {
       expect(hits.some(hit => hit.frame < 1001)).toBe(true);
       expect(hits.some(hit => hit.frame >= 1001)).toBe(true);
       for (const hit of hits) {
-        const reference = baseline.receiptEntries.find(
+        const reference = baselineReceipts.find(
           entry => entry.event === 'DamageApplied' && entry.data?.hitId === hit.data?.hitId,
         )!;
         expect(reference).toBeDefined();
@@ -207,11 +215,11 @@ describe('生成武器的正式模拟门禁', () => {
         else expect(hit.data?.nonCriticalDamage).toBe(reference.data?.nonCriticalDamage);
       }
       // 队友只负责触发，不能错误取得武器增益。
-      const otherHits = result.receiptEntries.filter(
+      const otherHits = resultReceipts.filter(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:teammate:0',
       );
       for (const hit of otherHits) {
-        const reference = baseline.receiptEntries.find(
+        const reference = baselineReceipts.find(
           entry => entry.event === 'DamageApplied' && entry.data?.hitId === hit.data?.hitId,
         )!;
         expect(hit.data?.damageScaleMultiplier).toBe(reference.data?.damageScaleMultiplier);
@@ -222,15 +230,15 @@ describe('生成武器的正式模拟门禁', () => {
 
   it('仅寒冷附着不冒充冻结，不能触发反应武器光环', async () => {
     const weapon = candidates.find(item => item.slug === 'wpn_pistol_0005')!;
-    const result = await simulateWeapon(weapon, repository.getOperator('tangtang')!, [
-      'battleSkill',
-      'basicAttack',
-    ]);
-    expect(result.receiptEntries.some(entry => entry.event === 'ElementalInflictionApplied')).toBe(
-      true,
-    );
+    const resultReceipts = (
+      await simulateWeapon(weapon, repository.getOperator('tangtang')!, [
+        'battleSkill',
+        'basicAttack',
+      ])
+    ).receiptHistory.toArray();
+    expect(resultReceipts.some(entry => entry.event === 'ElementalInflictionApplied')).toBe(true);
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry =>
           entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_pistol_0005_valid',
       ),
@@ -252,9 +260,13 @@ describe('生成武器的正式模拟门禁', () => {
       traits: weapon.traits.map(staticEquipmentContribution),
     };
     const teammates = [repository.getOperator('perlica')!, teammate];
-    const result = await simulateWeapon(weapon, owner, groups, levels, teammates, options);
-    const baseline = await simulateWeapon(disabled, owner, groups, levels, teammates, options);
-    const applied = result.receiptEntries.filter(
+    const resultReceipts = (
+      await simulateWeapon(weapon, owner, groups, levels, teammates, options)
+    ).receiptHistory.toArray();
+    const baselineReceipts = (
+      await simulateWeapon(disabled, owner, groups, levels, teammates, options)
+    ).receiptHistory.toArray();
+    const applied = resultReceipts.filter(
       entry => entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_sword_0010_valid',
     );
     expect(applied).toHaveLength(1);
@@ -263,11 +275,11 @@ describe('生成武器的正式模拟门禁', () => {
       targetId: 'track:weapon-owner',
       data: { showInSquadIcon: true, icon: 'endaxis:icons/icon_battle_buff_atk_up' },
     });
-    const end = result.receiptEntries.find(
+    const end = resultReceipts.find(
       entry => entry.event === 'BuffFinished' && entry.data?.buffId === 'buff_wpn_sword_0010_valid',
     )!;
     expect(end.time - applied[0]!.time).toBeCloseTo(20, 1);
-    const hits = result.receiptEntries.filter(
+    const hits = resultReceipts.filter(
       entry =>
         entry.event === 'DamageApplied' &&
         entry.sourceId === 'track:weapon-owner' &&
@@ -276,7 +288,7 @@ describe('生成武器的正式模拟门禁', () => {
     );
     expect(hits.length).toBeGreaterThan(0);
     for (const hit of hits) {
-      const reference = baseline.receiptEntries.find(
+      const reference = baselineReceipts.find(
         entry => entry.event === 'DamageApplied' && entry.data?.hitId === hit.data?.hitId,
       )!;
       expect(
@@ -300,12 +312,14 @@ describe('生成武器的正式模拟门禁', () => {
     const options = { ownerStartFrames: [1, 400] };
     const active = await simulateWeapon(weapon, operator, skillGroups, undefined, [], options);
     const baseline = await simulateWeapon(disabled, operator, skillGroups, undefined, [], options);
-    const extra = active.receiptEntries.filter(
-      entry =>
-        entry.event === 'DamageApplied' &&
-        typeof entry.data?.sourceActionId === 'string' &&
-        entry.data.sourceActionId.includes(weapon.slug),
-    );
+    const extra = active.receiptHistory
+      .toArray()
+      .filter(
+        entry =>
+          entry.event === 'DamageApplied' &&
+          typeof entry.data?.sourceActionId === 'string' &&
+          entry.data.sourceActionId.includes(weapon.slug),
+      );
     expect(extra.length).toBeGreaterThan(0);
     for (const hit of extra) {
       expect(hit.sourceId).toBe('track:weapon-owner');
@@ -322,8 +336,8 @@ describe('生成武器的正式模拟门禁', () => {
   it('入战武器 Buff 结束后即使满血仍治疗，并保留来源与数值', async () => {
     const weapon = candidates.find(item => item.slug === 'wpn_sword_0026')!;
     const operator = repository.getOperators().find(item => item.weaponType === weapon.weaponType)!;
-    const result = await simulateWeapon(weapon, operator, []);
-    const heals = result.receiptEntries.filter(entry => entry.event === 'HealingApplied');
+    const resultReceipts = (await simulateWeapon(weapon, operator, [])).receiptHistory.toArray();
+    const heals = resultReceipts.filter(entry => entry.event === 'HealingApplied');
     expect(heals).toHaveLength(1);
     expect(heals[0]).toMatchObject({
       sourceId: 'track:weapon-owner',
@@ -355,10 +369,12 @@ describe('生成武器的正式模拟门禁', () => {
     ]);
     expect(active.finalEnemyHealth).toBeLessThan(baseline.finalEnemyHealth);
     expect(
-      active.receiptEntries.filter(
-        entry =>
-          entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_claym_0016_dmgup',
-      ),
+      active.receiptHistory
+        .toArray()
+        .filter(
+          entry =>
+            entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_claym_0016_dmgup',
+        ),
     ).toHaveLength(3);
   });
 
@@ -375,13 +391,14 @@ describe('生成武器的正式模拟门禁', () => {
         slug === 'xaihi' && index === 0 ? 1 : trait.levelCount,
       );
       const result = await simulateWeapon(weapon, operator, ['basicAttack'], traitLevels);
+      const resultReceipts = result.receiptHistory.toArray();
       const attributes = result.operatorPanels[0]!.attributes;
       expect(attributes.intellect >= attributes.will).toBe(slug === 'perlica');
-      const applied = result.receiptEntries.filter(entry => entry.event === 'BuffApplied');
+      const applied = resultReceipts.filter(entry => entry.event === 'BuffApplied');
       expect(applied.some(entry => entry.data?.buffId === chosen && entry.frame === 0)).toBe(true);
       expect(applied.some(entry => entry.data?.buffId === rejected)).toBe(false);
       expect(
-        result.receiptEntries.some(
+        resultReceipts.some(
           entry => entry.event === 'BuffFinished' && entry.data?.buffId === chosen,
         ),
       ).toBe(false);
@@ -399,7 +416,8 @@ describe('生成武器的正式模拟门禁', () => {
     ]);
     expect(result.finalEnemyHealth).toBeLessThan(result.enemyVitals.initialHealth);
     expect(
-      result.receiptEntries
+      result.receiptHistory
+        .toArray()
         .filter(entry => entry.event === 'ElementalInflictionApplied')
         .map(entry => entry.data?.requestedElement),
     ).toEqual(['heat']);
@@ -415,16 +433,17 @@ describe('生成武器的正式模拟门禁', () => {
       'battleSkill',
       'comboSkill',
     ]);
-    const combo = result.receiptEntries.find(
+    const resultReceipts = result.receiptHistory.toArray();
+    const combo = resultReceipts.find(
       entry =>
         entry.event === 'SkillStarted' && entry.data?.skillId === 'chr_0032_lizhiyan_combo_skill',
     )!;
-    const inflictions = result.receiptEntries.filter(
+    const inflictions = resultReceipts.filter(
       entry =>
         entry.event === 'ElementalInflictionApplied' && entry.data?.castId === combo.data?.castId,
     );
     expect(inflictions.map(entry => entry.data?.requestedElement)).toEqual(['nature']);
-    expect(result.receiptEntries.some(entry => entry.event === 'ComboWindowOpened')).toBe(true);
+    expect(resultReceipts.some(entry => entry.event === 'ComboWindowOpened')).toBe(true);
     expect(result.finalEnemyHealth).toBeLessThan(result.enemyVitals.initialHealth);
     // 仅移除动态条件作反事实对照，面板/动作/模板初值不变：应回退到初始火元素并改变伤害结果。
     const baseline = await simulateWeapon(
@@ -432,12 +451,13 @@ describe('生成武器的正式模拟门禁', () => {
       { ...repository.getOperator('arcane')!, comboSkillConditions: [] },
       ['battleSkill', 'comboSkill'],
     );
-    const baselineCombo = baseline.receiptEntries.find(
+    const baselineReceipts = baseline.receiptHistory.toArray();
+    const baselineCombo = baselineReceipts.find(
       entry =>
         entry.event === 'SkillStarted' && entry.data?.skillId === 'chr_0032_lizhiyan_combo_skill',
     )!;
     expect(
-      baseline.receiptEntries
+      baselineReceipts
         .filter(
           entry =>
             entry.event === 'ElementalInflictionApplied' &&
@@ -458,16 +478,19 @@ describe('生成武器的正式模拟门禁', () => {
     };
     const active = await simulateWeapon(weapon, owner, ['ultimate'], undefined, teammates);
     const baseline = await simulateWeapon(disabled, owner, ['ultimate'], undefined, teammates);
-    const recipients = active.receiptEntries.filter(
-      entry =>
-        entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_funnel_0005_atk_up',
-    );
+    const recipients = active.receiptHistory
+      .toArray()
+      .filter(
+        entry =>
+          entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_funnel_0005_atk_up',
+      );
     expect(recipients.map(entry => entry.targetId).sort()).toEqual([
       'track:teammate:1',
       'track:teammate:2',
     ]);
     const damageBy = (result: typeof active, sourceId: string) =>
-      result.receiptEntries
+      result.receiptHistory
+        .toArray()
         .filter(entry => entry.event === 'DamageApplied' && entry.sourceId === sourceId)
         .reduce((sum, entry) => sum + Number(entry.data?.value), 0);
     for (const trackId of ['track:weapon-owner', 'track:teammate:0']) {
@@ -489,15 +512,16 @@ describe('生成武器的正式模拟门禁', () => {
       traits: weapon.traits.map(staticEquipmentContribution),
     };
     const active = await simulateWeapon(weapon, operator, ['battleSkill', 'basicAttack']);
+    const activeReceipts = active.receiptHistory.toArray();
     const baseline = await simulateWeapon(disabled, operator, ['battleSkill', 'basicAttack']);
     expect(active.operatorPanels[0]!.attack).toBe(baseline.operatorPanels[0]!.attack);
     expect(active.finalEnemyHealth).toBeLessThan(baseline.finalEnemyHealth);
-    const applied = active.receiptEntries
+    const applied = activeReceipts
       .filter(
         entry => entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_claym_0003',
       )
       .at(-1);
-    const ended = active.receiptEntries.find(
+    const ended = activeReceipts.find(
       entry => entry.event === 'BuffFinished' && entry.data?.buffId === 'buff_wpn_claym_0003',
     );
     expect(applied).toBeDefined();
@@ -508,35 +532,28 @@ describe('生成武器的正式模拟门禁', () => {
   it('战技开始创建的武器 Buff 随本次技能结束，不残留到下一次战技', async () => {
     const weapon = candidates.find(item => item.slug === 'wpn_lance_0006')!;
     const operator = repository.getOperator('avywenna')!;
-    const result = await simulateWeapon(
-      weapon,
-      operator,
-      ['battleSkill', 'battleSkill'],
-      undefined,
-      [],
-      {
+    const resultReceipts = (
+      await simulateWeapon(weapon, operator, ['battleSkill', 'battleSkill'], undefined, [], {
         ownerStartFrames: [1, 601],
-      },
-    );
-    const applied = result.receiptEntries.filter(
+      })
+    ).receiptHistory.toArray();
+    const applied = resultReceipts.filter(
       entry =>
         entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_lance_0006_skill_pulse01',
     );
-    const finished = result.receiptEntries.filter(
+    const finished = resultReceipts.filter(
       entry =>
         entry.event === 'BuffFinished' &&
         entry.data?.buffId === 'buff_wpn_lance_0006_skill_pulse01',
     );
-    const skillEnds = result.receiptEntries.filter(entry => entry.event === 'SkillEnded');
+    const skillEnds = resultReceipts.filter(entry => entry.event === 'SkillEnded');
     expect(applied).toHaveLength(2);
     expect(finished).toHaveLength(2);
     expect(skillEnds).toHaveLength(2);
     for (const [index, entry] of finished.entries()) {
       expect(entry.data?.reason).toBe('other');
       expect(entry.frame).toBe(skillEnds[index]!.frame);
-      expect(result.receiptEntries.indexOf(entry)).toBeLessThan(
-        result.receiptEntries.indexOf(skillEnds[index]!),
-      );
+      expect(resultReceipts.indexOf(entry)).toBeLessThan(resultReceipts.indexOf(skillEnds[index]!));
       expect(entry.time).toBeGreaterThan(applied[index]!.time);
     }
     expect(finished[0]!.time).toBeLessThan(applied[1]!.time);
@@ -548,9 +565,12 @@ describe('生成武器的正式模拟门禁', () => {
     const combo = await simulateWeapon(weapon, operator, ['comboSkill']);
     const battle = await simulateWeapon(weapon, operator, ['battleSkill']);
     const activations = (result: typeof combo) =>
-      result.receiptEntries.filter(
-        entry => entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_lance_0016_heal',
-      );
+      result.receiptHistory
+        .toArray()
+        .filter(
+          entry =>
+            entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_lance_0016_heal',
+        );
     expect(activations(combo).length).toBeGreaterThan(0);
     expect(activations(battle)).toHaveLength(0);
   });
@@ -567,14 +587,19 @@ describe('生成武器的正式模拟门禁', () => {
     const baseline = await simulateWeapon(disabled, operator, groups);
     const battleOnly = await simulateWeapon(weapon, operator, ['battleSkill', 'battleSkill']);
     const activations = (result: typeof active) =>
-      result.receiptEntries.filter(
-        entry =>
-          entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_pistol_0004_atk_up',
-      );
+      result.receiptHistory
+        .toArray()
+        .filter(
+          entry =>
+            entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_wpn_pistol_0004_atk_up',
+        );
     expect(
-      active.receiptEntries.some(
-        entry => entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string',
-      ),
+      active.receiptHistory
+        .toArray()
+        .some(
+          entry =>
+            entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string',
+        ),
     ).toBe(true);
     expect(activations(active).length).toBeGreaterThan(0);
     expect(activations(baseline)).toHaveLength(0);
@@ -658,18 +683,10 @@ async function simulateWeapon(
       ids: { allocate: kind => `${kind}:generated-audit:${id++}` },
     }).scenario;
   }
-  return new ScenarioSimulationService({
-    index: {
-      ...repository,
-      getWeapon: slug => (slug === weapon.slug ? weapon : repository.getWeapon(slug)),
-      getOperator: slug => (slug === operator.slug ? operator : repository.getOperator(slug)),
-    },
-    resources: {
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecoveryPauseDuration: 1.5,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-    },
-    spellInflictionSettings: skillSettings,
+  return createNodeSimulation({
+    ...gameDataRepository,
+    ...repository,
+    getWeapon: slug => (slug === weapon.slug ? weapon : repository.getWeapon(slug)),
+    getOperator: slug => (slug === operator.slug ? operator : repository.getOperator(slug)),
   }).simulate(scenario, 1800);
 }

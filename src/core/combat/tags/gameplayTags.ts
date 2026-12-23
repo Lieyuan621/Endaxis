@@ -1,13 +1,9 @@
-import {
-  type GameplayTag,
-  type GameplayTagMatchType,
-} from '../../../../packages/game-data-contract/src/gameplayTags.ts';
-export { GAMEPLAY_TAG_QUERY_TYPES } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
-export { assertGameplayTag } from '../../game-data/definitionGuards.ts';
-export type {
+import type {
   GameplayTag,
-  GameplayTagQueryType,
+  GameplayTagMatchType,
 } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
+export { assertGameplayTag } from '../../game-data/definitionGuards.ts';
+export type { GameplayTag } from '../../../../packages/game-data-contract/src/gameplayTags.ts';
 
 /** 非精确匹配允许子路径命中父标签。相同前缀必须以路径分隔符为界。 */
 export function matchesGameplayTag(

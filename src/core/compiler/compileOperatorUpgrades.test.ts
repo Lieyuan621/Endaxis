@@ -101,13 +101,11 @@ it('被动能力事件按所属技能等级编译，不在编译期执行或改�
 
 function program(
   skillId: string,
-  skillGroupKey: string,
   resource: 'sp' | 'ultimateEnergy',
   value: number,
 ): CompiledSkillProgram {
   return {
     operatorId: 'operator:1',
-    skillGroupKey,
     skillId,
     skillType: resource === 'sp' ? 'battleSkill' : 'ultimate',
     skillLevel: 12,
@@ -196,9 +194,9 @@ describe('operator upgrade compilation', () => {
 
   it('applies cost multipliers in declaration order to explicitly selected skills', () => {
     const source = [
-      program('ultimate-a', 'ultimate', 'ultimateEnergy', 100),
-      program('ultimate-b', 'ultimate', 'ultimateEnergy', 120),
-      program('battle-skill', 'battleSkill', 'sp', 100),
+      program('ultimate-a', 'ultimateEnergy', 100),
+      program('ultimate-b', 'ultimateEnergy', 120),
+      program('battle-skill', 'sp', 100),
     ];
     const upgrades = [
       {
@@ -255,8 +253,8 @@ describe('operator upgrade compilation', () => {
 
   it('can target one player-facing skill without modifying a runtime-only replacement in the same group', () => {
     const source = [
-      program('ultimate', 'ultimate', 'ultimateEnergy', 100),
-      { ...program('ultimateEnd', 'ultimate', 'ultimateEnergy', 0), costs: [] },
+      program('ultimate', 'ultimateEnergy', 100),
+      { ...program('ultimateEnd', 'ultimateEnergy', 0), costs: [] },
     ];
     const patched = applyOperatorUpgradeSkillPatches(source, [
       {
@@ -285,14 +283,14 @@ describe('operator upgrade compilation', () => {
   it('patches initial skill blackboards with add, multiply and assign operations', () => {
     const source = [
       {
-        ...program('battle-a', 'battleSkill', 'sp', 100),
+        ...program('battle-a', 'sp', 100),
         initialBlackboard: { atb: 40, pulse_up: 0.0005, count: 3 },
       },
       {
-        ...program('battle-b', 'battleSkill', 'sp', 100),
+        ...program('battle-b', 'sp', 100),
         initialBlackboard: { atb: 35, pulse_up: 0.0008, count: 3 },
       },
-      program('ultimate', 'ultimate', 'ultimateEnergy', 100),
+      program('ultimate', 'ultimateEnergy', 100),
     ];
     const patched = applyOperatorUpgradeSkillPatches(source, [
       {
@@ -366,8 +364,8 @@ describe('operator upgrade compilation', () => {
 
   it('adds an unconditional cooldown delta only to the selected skill variant', () => {
     const source = [
-      { ...program('combo-a', 'comboSkill', 'sp', 0), cooldownFrames: 600 },
-      { ...program('combo-b', 'comboSkill', 'sp', 0), cooldownFrames: 480 },
+      { ...program('combo-a', 'sp', 0), cooldownFrames: 600 },
+      { ...program('combo-b', 'sp', 0), cooldownFrames: 480 },
     ];
     const patched = applyOperatorUpgradeSkillPatches(source, [
       {
@@ -395,7 +393,7 @@ describe('operator upgrade compilation', () => {
   it('applies conditional Blackboard and cooldown patches from final build attributes', () => {
     const source = [
       {
-        ...program('combo', 'comboSkill', 'sp', 0),
+        ...program('combo', 'sp', 0),
         cooldownFrames: 600,
         initialBlackboard: { rate: 0.1 },
       },
@@ -481,8 +479,8 @@ describe('operator upgrade compilation', () => {
 
   it('does not leak a variant-specific blackboard patch to sibling skill programs', () => {
     const source = [
-      { ...program('variant-a', 'comboSkill', 'sp', 0), initialBlackboard: { value: 1 } },
-      { ...program('variant-b', 'comboSkill', 'sp', 0), initialBlackboard: { value: 2 } },
+      { ...program('variant-a', 'sp', 0), initialBlackboard: { value: 1 } },
+      { ...program('variant-b', 'sp', 0), initialBlackboard: { value: 2 } },
     ];
     const patched = applyOperatorUpgradeSkillPatches(source, [
       {
@@ -644,7 +642,7 @@ describe('operator upgrade compilation', () => {
 
   it('重复放置的替换技能按槽位改费用与冷却，按实际执行体改黑板和技能属性', () => {
     const make = (slot: string, executionSkillId: string) => ({
-      ...program(slot, 'comboSkill', 'sp', 100),
+      ...program(slot, 'sp', 100),
       executionSkillId,
       cooldownFrames: 300,
       initialBlackboard: { amount: 5 },
@@ -696,16 +694,7 @@ describe('operator upgrade compilation', () => {
     expect(applyOperatorCostPatches(source, upgrades).map(p => p.costs)).toEqual(
       patched.map(p => p.costs),
     );
-    expect(
-      applyOperatorUpgradeSkillPatches(source.slice(0, 1), upgrades, {
-        skipUncompiledSkills: true,
-      }),
-    ).toEqual(patched.slice(0, 1));
     expect(source[1]).toEqual(make('a', 'y'));
-    const untouched = make('c', 'z');
-    expect(
-      applyOperatorUpgradeSkillPatches([untouched], upgrades, { skipUncompiledSkills: true })[0],
-    ).toBe(untouched);
   });
 
   it('养成项按顺序修正后声明的被动，保留声明顺序，忽略未启用的天赋', () => {
@@ -772,7 +761,7 @@ describe('operator upgrade compilation', () => {
   });
 
   it('fails closed for missing targets and unsupported active modifiers', () => {
-    const source = [program('ultimate', 'ultimate', 'ultimateEnergy', 100)];
+    const source = [program('ultimate', 'ultimateEnergy', 100)];
     expect(() =>
       applyOperatorUpgradeSkillPatches(source, [
         {

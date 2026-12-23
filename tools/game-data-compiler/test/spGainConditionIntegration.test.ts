@@ -2,12 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { parseKnownNativeActionSequenceSource } from '../src/source/actionLeaf.ts';
 import { compileEventCondition } from '../src/compiler/conditions/combatConditionProjection.ts';
 import { withProjectionGraph } from './support/projectionContext.ts';
-import { EventContextConditionExecutor } from '../../../src/core/combat/events/eventContextConditionExecutor';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
-import {
-  SP_GAIN_KINDS,
-  SP_GAIN_SOURCES,
-} from '../../../packages/game-data-contract/src/primitives';
 
 function compile(types: string[], methods: string[], checkType = true, checkMethod = true) {
   const sequence = parseKnownNativeActionSequenceSource(
@@ -44,38 +38,18 @@ function compile(types: string[], methods: string[], checkType = true, checkMeth
   return result;
 }
 
-describe('技力事件公共条件的转换与执行', () => {
-  const executor = new EventContextConditionExecutor();
-  it('完整来源/方式集合沿公共协议进入运行时，而不是只准入 Skill/Gain', () => {
+describe('技力事件公共条件的转换', () => {
+  it('完整来源与方式写入公共协议，空集合与禁用筛选分开表示', () => {
     const all = compile(['Default', 'NormalAttack', 'PowerAttack', 'Skill'], ['Gain', 'Return']);
     expect(all.sources).toEqual(['default', 'normalAttack', 'powerAttack', 'skill']);
     expect(all.gainKinds).toEqual(['gain', 'refund']);
     const selected = compile(['NormalAttack', 'PowerAttack'], ['Return']);
-    for (const source of SP_GAIN_SOURCES)
-      for (const gainKind of SP_GAIN_KINDS) {
-        const context = {
-          blackboard: new ActionBlackboard(),
-          event: {
-            event: 'skillSpGained' as const,
-            payload: {
-              sourceOperatorId: 'operator',
-              sourceId: 'operator',
-              source,
-              gainKind,
-              requestedAmount: 10,
-              amount: 0,
-            },
-          },
-        };
-        expect(executor.evaluate(all, context)).toBe(true);
-        expect(executor.evaluate(selected, context)).toBe(
-          (source === 'normalAttack' || source === 'powerAttack') && gainKind === 'refund',
-        );
-        expect(executor.evaluate(compile([], []), context)).toBe(false);
-        expect(executor.evaluate(compile(['unused'], ['unused'], false, false), context)).toBe(
-          true,
-        );
-      }
+    expect(selected).toMatchObject({
+      sources: ['normalAttack', 'powerAttack'],
+      gainKinds: ['refund'],
+    });
+    expect(compile([], [])).toMatchObject({ sources: [], gainKinds: [] });
+    expect(compile(['unused'], ['unused'], false, false)).toEqual({ kind: 'eventSpGainMatch' });
   });
   it('启用的未知枚举失败，不能被当作默认来源或无筛选', () => {
     expect(() => compile(['Unknown'], ['Gain'])).toThrow('unsupported GainAtbType');

@@ -1,9 +1,10 @@
+import { createNodeBattle } from '../nodeSimulation';
+import { gameDataRepository } from '../../../data/gameDataRepository';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { contingencyContractMechanicId } from '../../../data/contingencyContract/contingencyContractCatalog';
-import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
 const makeTrack = (
   slug: string,
@@ -30,14 +31,15 @@ it('失温叠满中断技能，冻结切面恢复后仅由对应属性的队友�
     enabled: true,
     parameters: {},
   }));
-  const session = createEditorSimulationService().createCombatSession(scenario, 450);
-  session.advanceToFrame(250);
-  const cold = session.runtime.save();
-  session.advanceToFrame(300);
-  const frozen = session.runtime.save();
-  session.advanceToFrame(450);
+  const session = createNodeBattle(gameDataRepository, scenario, 450);
+  session.advance(250);
+  const cold = session.save();
+  session.advance(300);
+  const frozen = session.save();
+  session.advance(450);
   const result = session.collectResult();
-  const freeze = result.receiptEntries.filter(
+  const resultReceipts = result.receiptHistory.toArray();
+  const freeze = resultReceipts.filter(
     entry => entry.data?.buffId === 'buff_common_enemy_spell_cryst_triggered_frozen',
   );
   expect(freeze.filter(entry => entry.event === 'BuffApplied').map(entry => entry.frame)).toEqual([
@@ -47,26 +49,26 @@ it('失温叠满中断技能，冻结切面恢复后仅由对应属性的队友�
     400,
   ]);
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       entry =>
         entry.event === 'SkillInterrupted' && entry.sourceId === 'perlica' && entry.frame === 283,
     ),
   ).toBe(true);
   // 人工放置的非法输入保留执行，并让技能块显示无法行动的告警。
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       entry => entry.event === 'SkillInputBlockedByCommonTag' && entry.data?.castId === 'perlica-4',
     ),
   ).toBe(true);
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       entry => entry.event === 'SkillStarted' && entry.data?.castId === 'perlica-4',
     ),
   ).toBe(true);
   for (const checkpoint of [cold, frozen]) {
-    const branch = session.fork(checkpoint);
-    branch.advanceToFrame(450);
-    expect(branch.collectResult()).toEqual(result);
+    session.restore(checkpoint);
+    session.advance(450);
+    expect(session.collectResult()).toEqual(result);
   }
 });
 
@@ -82,14 +84,14 @@ it('受控回血合约按敌人生命账本治疗，冻结后的切面保持治�
       parameters: {},
     },
   ];
-  const session = createEditorSimulationService().createCombatSession(scenario, 240);
-  session.advanceToFrame(160);
-  const checkpoint = session.runtime.save();
-  session.advanceToFrame(240);
+  const session = createNodeBattle(gameDataRepository, scenario, 240);
+  session.advance(160);
+  const checkpoint = session.save();
+  session.advance(240);
   const result = session.collectResult();
-  const heals = result.receiptEntries.filter(
-    entry => entry.event === 'HealingApplied' && entry.targetId === 'enemy',
-  );
+  const heals = result.receiptHistory
+    .toArray()
+    .filter(entry => entry.event === 'HealingApplied' && entry.targetId === 'enemy');
   expect(heals.length).toBeGreaterThan(1);
   for (const heal of heals) {
     expect(heal.sourceId).toBe('enemy');
@@ -99,9 +101,9 @@ it('受控回血合约按敌人生命账本治疗，冻结后的切面保持治�
     );
   }
   expect(heals.some(heal => Number(heal.data?.actualHealing) > 0)).toBe(true);
-  const branch = session.fork(checkpoint);
-  branch.advanceToFrame(240);
-  expect(branch.collectResult()).toEqual(result);
+  session.restore(checkpoint);
+  session.advance(240);
+  expect(session.collectResult()).toEqual(result);
 });
 
 it.each([0, 1])('萤石终结技按正式天赋配置驱散合约寒冷，切面恢复一致：天赋 %i', talent => {
@@ -119,21 +121,23 @@ it.each([0, 1])('萤石终结技按正式天赋配置驱散合约寒冷，切面
       parameters: {},
     },
   ];
-  const session = createEditorSimulationService().createCombatSession(scenario, 260);
-  session.advanceToFrame(110);
-  const checkpoint = session.runtime.save();
-  session.advanceToFrame(260);
+  const session = createNodeBattle(gameDataRepository, scenario, 260);
+  session.advance(110);
+  const checkpoint = session.save();
+  session.advance(260);
   const result = session.collectResult();
-  const cold = result.receiptEntries.filter(
-    entry =>
-      entry.data?.buffId === 'buff_common_enemy_spell_cryst_attached' &&
-      entry.targetId === 'perlica',
-  );
+  const cold = result.receiptHistory
+    .toArray()
+    .filter(
+      entry =>
+        entry.data?.buffId === 'buff_common_enemy_spell_cryst_attached' &&
+        entry.targetId === 'perlica',
+    );
   expect(cold.some(entry => entry.event === 'BuffApplied')).toBe(true);
   expect(
     cold.some(entry => entry.event === 'BuffFinished' && entry.data?.reason === 'dispelled'),
   ).toBe(talent === 1);
-  const branch = session.fork(checkpoint);
-  branch.advanceToFrame(260);
-  expect(branch.collectResult()).toEqual(result);
+  session.restore(checkpoint);
+  session.advance(260);
+  expect(session.collectResult()).toEqual(result);
 });

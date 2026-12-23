@@ -34,7 +34,7 @@ it('创建链按父来源、定义和归属计数，不依赖实例流水号或�
   const second = a.receipt.nextHitIdentity(a.buff, 'operator', 'enemy')!;
   expect(JSON.parse(key).at(-1).at(-1)).toBe(0);
   expect(JSON.parse(second).at(-1).at(-1)).toBe(1);
-  // 回执可能先记录嵌套命中，恢复按已发布序号最大值推进。
+  // 嵌套命中的回执顺序不影响切面中的分配顺序。
   for (const identity of [second, key])
     a.receipt.record({
       frame: 1,
@@ -42,7 +42,7 @@ it('创建链按父来源、定义和归属计数，不依赖实例流水号或�
       event: 'DamageApplied',
       data: { hitIdentity: identity },
     });
-  const restored = new CombatReceiptCollector(a.receipt.history.snapshot());
+  const restored = new CombatReceiptCollector(a.receipt);
   expect(restored.nextHitIdentity(a.buff, 'operator', 'enemy')).toBe(
     a.receipt.nextHitIdentity(a.buff, 'operator', 'enemy'),
   );
@@ -97,7 +97,7 @@ it('投射物按资源各自计数，局部序号在切面恢复后连续', () =
   const spear = 'spear",2]]';
   const first = launch(receipt, 1, spear);
   launch(receipt, 2, 'arrow');
-  const saved = new CombatReceiptCollector(receipt.history.snapshot());
+  const saved = new CombatReceiptCollector(receipt);
   const next = launch(saved, 3, spear);
   expect(first).toEqual(
     JSON.stringify([

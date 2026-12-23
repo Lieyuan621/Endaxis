@@ -4,21 +4,17 @@ import type {
   ActionGraphReference,
   ActionGraphResourceDefinition,
 } from '../../../packages/game-data-contract/src/actionGraph';
-import type { AbilityEntityDefinition } from '../game-data/operatorDefinition';
+import type { CombatCondition } from '../../../packages/game-data-contract/src/conditions';
 import { EMPTY_GRAPH_IMPORTS, type ActionGraphImports } from './actionGraphImports';
-import type {
-  CompiledGraphEntry,
-  ResolvedAbilityEntityDefinition,
-  CompiledAbilityEntityChildSkillProgram,
-} from './combatProgram';
+import type { CompiledGraphEntry, CompiledAbilityEntityChildSkillProgram } from './combatProgram';
 import {
   compileGraphData,
   type CompiledDataNode,
-  type CompiledInputs,
+  type CompiledConditionInput,
   type CompiledValueInput,
 } from './compiledGraphData';
 import { createActionCompiler, type CompiledGraphAction } from './compileAction';
-import { createProgramDefinitionCompiler } from './compileProgramDefinitions';
+import { createAbilityEntityCompiler } from './compileAbilityEntity';
 
 export type { CompiledGraphOperation } from './compileAction';
 
@@ -43,15 +39,9 @@ export interface CompiledActionGraphNode {
 
 export interface CompiledActionGraph {
   readonly skillLevel: number;
-  /** 由定义仓库提供的修订身份；修改程序后必须更换，不能只用技能名称。 */
-  readonly revision: string;
   readonly nodes: ReadonlyMap<string, CompiledActionGraphNode>;
   readonly dataNodes: Readonly<Record<string, CompiledDataNode>>;
-  readonly abilityEntityDefinitions: Readonly<Record<string, ResolvedAbilityEntityDefinition>>;
 }
-
-// 切面只恢复到原编译程序；身份必须与程序绑定，不能把整个定义序列化进每个调用状态。
-let nextCompiledProgramIdentity = 1;
 
 /** 诊断定位共享编译来源；不复制到执行状态或序列化的结果中。 */
 const compiledGraphDefinitions = new WeakMap<
@@ -72,76 +62,61 @@ export function getCompiledGraphLocation(program: CompiledActionGraph, nodeId: s
 
 export interface ActionGraphCompilation {
   readonly program: CompiledActionGraph;
-  compileInputs<T>(value: T): CompiledInputs<T>;
+  compileCondition(value: CombatCondition): CompiledConditionInput;
   compileEntry(entry: ActionGraphReference, callSite: string): CompiledGraphEntry;
-  bindEntityDefinition(
-    id: string,
-    definition: AbilityEntityDefinition,
-    target?: ResolvedAbilityEntityDefinition,
-  ): ResolvedAbilityEntityDefinition;
-  compileEntityDefinition(
-    id: string,
-    definition: AbilityEntityDefinition,
-  ): ResolvedAbilityEntityDefinition;
-  finish(): void;
   compileAll(): CompiledActionGraph;
 }
 
-function graphRequiresResourceImports(
-  definition: ActionGraphDefinition | ActionGraphResourceDefinition,
-): boolean {
-  const pending: object[] = [definition];
-  const visited = new WeakSet<object>();
-  while (pending.length) {
-    const value = pending.pop()!;
-    if (visited.has(value)) continue;
-    visited.add(value);
-    if (
-      'kind' in value &&
-      (value.kind === 'spawnAbilityEntity' || value.kind === 'launchProjectile')
-    )
-      return true;
-    // 外部回调、实体子技能和 Buff 自有图也可能生成实体。
-    for (const child of Object.values(value))
-      if (child !== null && typeof child === 'object') pending.push(child);
-  }
-  return false;
-}
-
-/** 图结构准备与等级、实体导入无关；调用方只可对已冻结的定义复用结果。 */
+/** 嵌套资源可能间接引用外部实体或外层技能，按资源结构识别一次。 */
 export function prepareActionGraphDefinition(
   definition: ActionGraphDefinition | ActionGraphResourceDefinition,
 ) {
-  return {
-    requiresResourceImports: graphRequiresResourceImports(definition),
-    graph: compileGraphData(definition),
-  };
+  const pending: object[] = [definition];
+  const visited = new WeakSet<object>();
+  let requiresEntities = false;
+  let requiresCallbacks = false;
+  while (pending.length && !(requiresEntities && requiresCallbacks)) {
+    const value = pending.pop()!;
+    if (visited.has(value)) continue;
+    visited.add(value);
+    if ('kind' in value && value.kind === 'spawnAbilityEntity') requiresEntities = true;
+    if ('$skill' in value) requiresCallbacks = true;
+    for (const child of Object.values(value))
+      if (child !== null && typeof child === 'object') pending.push(child);
+  }
+  return { requiresEntities, requiresCallbacks, graph: compileGraphData(definition) };
 }
+
+type CallbackScope = ReadonlyMap<string, CompiledAbilityEntityChildSkillProgram>;
 
 /** 同一来源图与等级的一份编译目录；入口按需加入，共享节点只解析一次。 */
 export function createActionGraphCompilation(
   definition: ActionGraphDefinition | ActionGraphResourceDefinition,
   skillLevel: number,
-  revision: string = `compiled-program:${nextCompiledProgramIdentity++}`,
-  abilityEntityDefinitions: Readonly<Record<string, AbilityEntityDefinition>> = {},
-  resourceImports: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
-  childResources = new WeakMap<ActionGraphResourceDefinition, ActionGraphCompilation>(),
-  prepare: typeof prepareActionGraphDefinition = prepareActionGraphDefinition,
-  callbackSkills: ReadonlyMap<string, CompiledAbilityEntityChildSkillProgram> = new Map(),
+  {
+    resourceImports = EMPTY_GRAPH_IMPORTS,
+    prepared = prepareActionGraphDefinition(definition),
+    bindChild,
+    callbackSkills = new Map(),
+  }: {
+    resourceImports?: ActionGraphImports;
+    prepared?: ReturnType<typeof prepareActionGraphDefinition>;
+    bindChild?: (
+      graph: ActionGraphResourceDefinition,
+      scope: CallbackScope,
+    ) => ActionGraphCompilation['compileEntry'];
+    callbackSkills?: CallbackScope;
+  } = {},
 ): ActionGraphCompilation {
-  if (!revision) throw new Error('action graph requires a revision');
   if (!Number.isInteger(skillLevel) || skillLevel < 0)
     throw new Error('action graph requires a non-negative integer skill level');
-  const { graph } = prepare(definition);
+  const { graph } = prepared;
   const pending = new Set<string>();
   const nodes = new Map<string, CompiledActionGraphNode>();
-  const entities: Record<string, ResolvedAbilityEntityDefinition> = Object.create(null);
   const program: CompiledActionGraph = {
     skillLevel,
-    revision: JSON.stringify([revision, skillLevel]),
     nodes,
     dataNodes: graph.dataNodes,
-    abilityEntityDefinitions: entities,
   };
   compiledGraphDefinitions.set(program, definition);
   const bindNode = (nodeId: string | null, path: string): CompiledGraphEntry => {
@@ -156,59 +131,18 @@ export function createActionGraphCompilation(
     bindNode(entry.$sequence, path);
   const bindResource = (
     graph: ActionGraphResourceDefinition,
-    _path: string,
-    scope: ReadonlyMap<string, CompiledAbilityEntityChildSkillProgram> = callbackSkills,
-  ) => {
-    // 引用外层回调的资源依赖词法作用域；普通独立资源继续使用原有缓存。
-    const scoped = containsCallbackSkillReference(graph);
-    let child = scoped ? undefined : childResources.get(graph);
-    if (!child) {
-      child = createActionGraphCompilation(
-        graph,
-        skillLevel,
-        undefined,
-        abilityEntityDefinitions,
-        resourceImports,
-        childResources,
-        prepare,
-        scope,
-      );
-      if (!scoped) childResources.set(graph, child);
-    }
-    return child.compileEntry;
-  };
-  const definitions = createProgramDefinitionCompiler(
-    skillLevel,
-    bindInternalEntry,
-    bindResource,
-    callbackSkills,
-  );
-  const rootDefinitions = createProgramDefinitionCompiler(
-    skillLevel,
-    bindEntry,
-    bindResource,
-    callbackSkills,
-  );
-  const resolveEntity = (id: string, path: string) => {
-    if (Object.hasOwn(entities, id)) return;
-    const source = Object.hasOwn(abilityEntityDefinitions, id)
-      ? abilityEntityDefinitions[id]
-      : undefined;
-    if (Object.hasOwn(resourceImports.abilityEntities, id)) {
-      if (source) throw new Error(`${path}: duplicate imported AbilityEntity definition '${id}'`);
-      // Imported templates retain entries bound to their owning compiled program.
-      entities[id] = resourceImports.abilityEntities[id]!;
-      return;
-    }
-    if (!source) throw new Error(`${path}: AbilityEntity definition '${id}' does not exist`);
-    // 这里只绑定入口。生成实体可以再次引用同一实体模板，不是程序递归调用。
-    entities[id] = definitions.entity(source, `abilityEntityDefinitions.${JSON.stringify(id)}`);
-  };
+    scope: CallbackScope = callbackSkills,
+  ) =>
+    bindChild
+      ? bindChild(graph, scope)
+      : createActionGraphCompilation(graph, skillLevel, { resourceImports, callbackSkills: scope })
+          .compileEntry;
+  const definitions = createAbilityEntityCompiler(skillLevel, bindResource, callbackSkills);
   const compileAction = createActionCompiler(
     skillLevel,
     definitions,
     bindInternalEntry,
-    resolveEntity,
+    resourceImports,
   );
   function compilePending(): void {
     while (pending.size > 0) {
@@ -221,7 +155,7 @@ export function createActionGraphCompilation(
         const target = node.action.resource;
         action = {
           kind: 'callResource',
-          entry: bindResource(target.actionGraph, target.id)(target.entry, target.id),
+          entry: bindResource(target.actionGraph)(target.entry, target.id),
         };
       } else if (node.action.kind === 'callMacro') {
         if (!graph.macroEntry)
@@ -251,42 +185,24 @@ export function createActionGraphCompilation(
       throw error;
     }
   };
-  const bindEntityDefinition: ActionGraphCompilation['bindEntityDefinition'] = (
-    id,
-    definition,
-    target,
-  ) => {
-    if (!id) throw new Error('AbilityEntity definition ID must not be empty');
-    if (!Object.hasOwn(entities, id)) {
-      const compiled = rootDefinitions.entity(
-        definition,
-        `abilityEntityDefinitions.${JSON.stringify(id)}`,
-      );
-      if (target !== undefined) {
-        Object.assign(target, compiled);
-        entities[id] = target;
-      } else {
-        entities[id] = compiled;
-      }
-    }
-    return entities[id]!;
-  };
   return {
     program,
-    compileInputs: graph.bind,
+    compileCondition(value) {
+      const result = graph.bind(value);
+      // 技能旁路和装备响应的条件由宿主直接读取，没有图内消费节点代为引入动作依赖。
+      if (value.kind === 'conditionNode') {
+        const calls = graph.dataCalls.get(value.nodeId);
+        if (calls) {
+          for (const id of calls) bindNode(graph.entry(id), value.nodeId);
+          flush();
+        }
+      }
+      return result;
+    },
     compileEntry(entry, callSite) {
       const bound = bindEntry(entry, callSite);
       flush();
       return bound;
-    },
-    bindEntityDefinition,
-    compileEntityDefinition(id, definition) {
-      const entity = bindEntityDefinition(id, definition);
-      flush();
-      return entity;
-    },
-    finish() {
-      flush();
     },
     compileAll() {
       for (const id of Object.keys(graph.nodes)) pending.add(id);
@@ -294,17 +210,4 @@ export function createActionGraphCompilation(
       return program;
     },
   };
-}
-
-const callbackReferencePresence = new WeakMap<object, boolean>();
-function containsCallbackSkillReference(value: object): boolean {
-  const cached = callbackReferencePresence.get(value);
-  if (cached !== undefined) return cached;
-  const result =
-    '$skill' in value ||
-    Object.values(value).some(
-      child => child !== null && typeof child === 'object' && containsCallbackSkillReference(child),
-    );
-  callbackReferencePresence.set(value, result);
-  return result;
 }

@@ -11,6 +11,7 @@ import {
   projectHitDamageReceipts,
   projectHitInflictionReceipts,
 } from '../../../core/projection/hitEffectProjection';
+import { hasLinkBuff } from '../../../core/projection/timelineReceipts';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
 
@@ -47,8 +48,6 @@ export interface TimelineHitOccurrence {
   label: TimelineHitEffectLabel;
   entityInstanceId?: number;
 }
-
-const COMBO_BUFF_DAMAGE_MODIFIER_ID = 'buff_common_affixes_skillimbue_atk';
 
 export type TimelineHitReceipts = ReturnType<typeof projectTimelineHitReceipts>;
 
@@ -129,11 +128,7 @@ export function projectTimelineHitOccurrences(projected: TimelineHitReceipts, ta
       stepKey: hit.stepKey,
       frame: hit.frame,
       hasOverride: sources.some(source => source.fact !== undefined && hasHitOverride(source.fact)),
-      linkBuffed: sources.some(source =>
-        source.fact?.appliedDamageModifiers?.some(
-          modifier => modifier.buffId === COMBO_BUFF_DAMAGE_MODIFIER_ID,
-        ),
-      ),
+      linkBuffed: sources.some(source => source.fact && hasLinkBuff(source.fact)),
       label: {
         damage: group.map(({ targetId, value, damageType, isCritical }) => ({
           targetId,

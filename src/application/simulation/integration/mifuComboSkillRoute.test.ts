@@ -31,7 +31,8 @@ it.each([
     });
     const before = structuredClone(scenario);
     const run = await createEditorSimulationService().simulate(scenario, frame + 200);
-    const applied = run.receiptEntries.find(
+    const runReceipts = run.receiptHistory.toArray();
+    const applied = runReceipts.find(
       e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_chr_0031_mifu_normalskill_2',
     );
     expect(applied).toBeDefined();
@@ -47,14 +48,13 @@ it.each([
       });
     // 告警不阻止操作，也不把用户明确放置的第一段隐式替换掉。
     expect(
-      run.receiptEntries.find(e => e.event === 'SkillInputProcessed' && e.data?.castId === castId)
-        ?.data,
+      runReceipts.find(e => e.event === 'SkillInputProcessed' && e.data?.castId === castId)?.data,
     ).toMatchObject({ skillId: battleSkill, accepted: true });
-    expect(
-      run.receiptEntries.some(e => e.event === 'DamageApplied' && e.data?.castId === castId),
-    ).toBe(true);
+    expect(runReceipts.some(e => e.event === 'DamageApplied' && e.data?.castId === castId)).toBe(
+      true,
+    );
     if (frame === 900) {
-      const expired = run.receiptEntries.find(
+      const expired = runReceipts.find(
         e =>
           e.event === 'BuffFinished' &&
           e.data?.buffId === 'buff_chr_0031_mifu_normalskill_2' &&

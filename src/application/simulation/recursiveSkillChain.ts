@@ -1,7 +1,7 @@
-import { skillInputIssues } from '../../core/combat/skills/combatInputExecution';
+import { skillInputIssues } from '../../core/projection/skillInputIssues';
 import type { ScenarioDocument } from '../../core/project/schema';
 import type { CombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
-import type { ContinuationPlan } from '../../core/combat/runtime/combatInputRuntime';
+import type { ContinuationPlan } from '../../core/combat/inputs/combatInputs';
 
 /** 编辑建议使用预留的文档身份；不进入存档，不改技能定义。 */
 export interface RecursiveSkillChain {
@@ -67,7 +67,7 @@ export function planRecursiveSkillChain(input: {
   );
   // 只写回真实受理且没有输入诊断的连续前缀，失败也保留原来的首段。
   let next = 0;
-  for (const entry of run.entries()) {
+  for (const entry of run) {
     const id = planIds[next];
     if (id === undefined || entry.data?.castId !== id) continue;
     // 预备阶段仍要模拟至第 0 帧，不能把停止点之后的输入写回。

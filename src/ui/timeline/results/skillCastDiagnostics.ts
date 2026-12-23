@@ -1,6 +1,7 @@
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
+import { timelineReceiptGroups } from './timelineReceiptGroups';
 import type { ScenarioDocument } from '../../../core/project/schema';
-import type { ScenarioSimulationRun } from '../../../application/simulation/scenarioSimulationService';
+import type { TimelineSimulationRun } from '../../../application/simulation/timelinePreview';
 import type {
   SkillAvailabilityDiagnosticReason,
   SkillExecutionDiagnosticReason,
@@ -25,7 +26,7 @@ export type TimelineSkillDiagnosticReason =
   | `skillInterruptUnknown: ${string}`;
 
 function availabilityReasons(
-  diagnostic: ScenarioSimulationRun['availabilityDiagnostics'][number],
+  diagnostic: TimelineSimulationRun['availabilityDiagnostics'][number],
 ): readonly TimelineSkillDiagnosticReason[] {
   return diagnostic.reasons.map(reason => {
     if (reason === 'skillCommonTagUnavailable' || reason === 'skillTypeTagUnavailable') {
@@ -47,7 +48,7 @@ function availabilityReasons(
 /** 以实际释放身份定位技能块。没有释放 ID 的回执才按轨道、技能与输入帧匹配。 */
 export function projectSkillCastDiagnostics(
   scenario: ScenarioDocument,
-  run: ScenarioSimulationRun,
+  run: TimelineSimulationRun,
 ): ReadonlyMap<string, readonly TimelineSkillDiagnosticReason[]> {
   const byCastId = new Map<string, TimelineSkillDiagnosticReason[]>();
   function add(castId: string, reasons: readonly TimelineSkillDiagnosticReason[]) {
@@ -57,7 +58,7 @@ export function projectSkillCastDiagnostics(
   }
   const inputFrames = new Map<string, number>();
   const blocked: CombatReceiptEntry[] = [];
-  for (const entry of run.receiptHistory.entries()) {
+  for (const entry of timelineReceiptGroups(run.receiptHistory).actions) {
     if (entry.event === 'SkillInputProcessed' && typeof entry.data?.castId === 'string')
       inputFrames.set(entry.data.castId, entry.frame);
     else if (entry.event === 'SkillInputGroupBlocked') blocked.push(entry);

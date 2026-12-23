@@ -21,8 +21,10 @@ it('赛希连携先检查已有寒冷附着再施加本次附着；到期后不�
       startFrame,
       ids: { allocate: kind => `${kind}:${++id}` },
     }).scenario;
-  const run = await createEditorSimulationService().simulate(scenario, 1300);
-  const entries = run.receiptEntries;
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 1300)
+  ).receiptHistory.toArray();
+  const entries = runReceipts;
   const inflictions = entries.filter(e => e.event === 'ElementalInflictionApplied');
   expect(inflictions.map(e => e.data?.outcomeKind)).toEqual([
     'attachmentOnly',

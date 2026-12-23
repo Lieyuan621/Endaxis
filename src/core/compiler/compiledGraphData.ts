@@ -1,9 +1,9 @@
+import { compiledNodeId } from '../combat/timeline/deriveHitId';
 /**
  * 编译后数据连线直接引用共享节点定义。绑定只解析身份，不读取战斗状态；
  * 每次消费输入都重新求值，节点和引用不进入可恢复的执行状态。
  */
 import type {
-  ActionTargetQuery,
   ActionValueExpression,
   CombatConditionExpression,
 } from '../../../packages/game-data-contract/src/conditions';
@@ -72,11 +72,6 @@ export type CompiledGraphStepForKind<K extends CombatStepKind> = CompiledInputs<
 
 type GraphNode = CompiledInputs<ActionGraphDefinition['nodes'][string]>;
 
-/** 主图使用 null，字符串一律属于宏，宏名可以合法地叫 main。 */
-function qualified(scope: string | null, id: string) {
-  return JSON.stringify([scope, id]);
-}
-
 /** 校验得到各图内部的顺序，绑定时直接限定身份，不再拼装一张临时大图。 */
 export function compileGraphData(
   definition: ActionGraphDefinition | ActionGraphResourceDefinition,
@@ -90,7 +85,7 @@ export function compileGraphData(
     order: ReturnType<typeof validateActionGraph>,
     scope?: string | null,
   ) {
-    const key = (id: string) => (scope === undefined ? id : qualified(scope, id));
+    const key = (id: string) => (scope === undefined ? id : compiledNodeId(scope, id));
     const entry = (id: string | null) => (id === null ? null : key(id));
     function bind<T>(value: T): CompiledInputs<T> {
       if (!value || typeof value !== 'object' || 'actionGraph' in value)
@@ -144,7 +139,7 @@ export function compileGraphData(
                 ...(action.nodeBindings && {
                   nodeBindings: Object.fromEntries(
                     Object.entries(action.nodeBindings).map(([name, identity]) => [
-                      qualified(action.macroId, name),
+                      compiledNodeId(action.macroId, name),
                       key(identity),
                     ]),
                   ),
@@ -153,35 +148,22 @@ export function compileGraphData(
             : bind(action),
       };
     }
-    return { bind, entry };
+    return { bind, entry, dataCalls: order.dataCalls };
   }
   if (!('main' in definition)) {
-    const { bind, entry } = add(definition, validateActionGraph(definition));
-    return { nodes, dataNodes, dependencies, bind, entry, macroEntry: undefined };
+    const main = add(definition, validateActionGraph(definition));
+    return { nodes, dataNodes, dependencies, ...main, macroEntry: undefined };
   }
   const order = validateActionGraphResource(definition);
-  const { bind, entry } = add(definition.main, order.main, null);
+  const main = add(definition.main, order.main, null);
   for (const [name, local] of order.macros) add(definition.macros[name]!.graph, local, name);
   const macroEntry = (id: string) => {
     const target = definition.macros[id]!.entry.$sequence;
-    return target === null ? null : qualified(id, target);
+    return target === null ? null : compiledNodeId(id, target);
   };
-  return { nodes, dataNodes, dependencies, bind, entry, macroEntry };
+  return { nodes, dataNodes, dependencies, ...main, macroEntry };
 }
 
-/** 找到数值输入的读取操作；不会读取变量或缓存其值。 */
-export function valueInputExpression(
-  input: CompiledValueInput,
-): Exclude<ActionValueExpression, { kind: 'valueNode' }> {
-  let expression: CompiledNumberNode['expression'] = input;
-  while (expression.kind === 'valueNode') expression = expression.node.expression;
-  return expression;
-}
-export function valueInputBlackboardKey(input: CompiledValueInput | number): string | undefined {
-  if (typeof input === 'number') return undefined;
-  const expression = valueInputExpression(input);
-  return expression.kind === 'blackboard' ? expression.key : undefined;
-}
 export function stringInputExpression(
   input: CompiledStringInput,
 ): Exclude<ActionStringExpression, { kind: 'stringNode' }> {
@@ -196,20 +178,3 @@ export function conditionInputExpression(
   while (input.kind === 'conditionNode') input = input.node.expression;
   return input;
 }
-
-const actionResultDependencies = new WeakMap<object, boolean>();
-/** 只检查编译定义的调用依赖，不求值；普通条件保留原宿主的求值和诊断路径。 */
-export function conditionInvokesAction(input: CompiledCondition): boolean {
-  const cached = actionResultDependencies.get(input);
-  if (cached !== undefined) return cached;
-  const expression = conditionInputExpression(input);
-  const result =
-    expression.kind === 'checkActionResult' ||
-    (expression.kind === 'not' && conditionInvokesAction(expression.condition)) ||
-    ((expression.kind === 'all' || expression.kind === 'any') &&
-      expression.conditions.some(conditionInvokesAction));
-  actionResultDependencies.set(input, result);
-  return result;
-}
-
-export type CompiledTargetQuery = CompiledInputs<ActionTargetQuery>;

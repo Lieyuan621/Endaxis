@@ -41,18 +41,15 @@ describe('passive UI receipt compression', () => {
     );
   });
 
-  it('rebuilds independently from a lossless imported prefix across nested forks and resets', () => {
-    const prefix = [value(0, 0), value(1, 2), value(2, 2)].map((entry, sequence) => ({
-      ...entry,
-      sequence,
-    }));
-    const saved = restoreCombatReceiptView(structuredClone(prefix));
-    const parent = new CombatReceiptCollector(saved);
-    const a = new CombatReceiptCollector(saved);
-    const b = new CombatReceiptCollector(saved);
+  it('isolates deduplication state across nested forks and resets', () => {
+    const parent = new CombatReceiptCollector();
+    for (const entry of [value(0, 0), value(1, 1), value(2, 2)]) parent.record(entry);
+    const prefix = parent.entries;
+    const a = new CombatReceiptCollector(parent);
+    const b = new CombatReceiptCollector(parent);
     a.record(value(3, 2));
     a.record(value(4, 0));
-    const nested = new CombatReceiptCollector(a.history.snapshot());
+    const nested = new CombatReceiptCollector(a);
     nested.record(value(5, 0));
     nested.record(value(6, 3));
     b.record(value(3, 2));
@@ -69,7 +66,6 @@ describe('passive UI receipt compression', () => {
       { ...value(4, 3, 'other-source'), sequence: 3 },
       { ...value(5, 3), sequence: 4 },
     ]);
-    expect(saved.toArray()).toEqual(prefix);
     const restored = restoreCombatReceiptView(structuredClone(nested.entries));
     expect(restored.toArray()).toEqual(nested.entries);
     const fresh = new CombatReceiptCollector();

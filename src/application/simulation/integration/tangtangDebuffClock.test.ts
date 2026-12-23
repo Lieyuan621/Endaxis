@@ -46,8 +46,10 @@ it('汤汤法术脆弱与落草承伤按全局时钟到期，被队友终结技�
         ids: { allocate: kind => `${kind}:${++id}` },
       }).scenario;
     }
-    const run = await createEditorSimulationService().simulate(scenario, 1100);
-    const entries = run.receiptEntries;
+    const runReceipts = (
+      await createEditorSimulationService().simulate(scenario, 1100)
+    ).receiptHistory.toArray();
+    const entries = runReceipts;
     expect(entries.some(e => e.event === 'TimeDilationStarted' && e.frame >= 250)).toBe(
       withUltimate,
     );

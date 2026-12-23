@@ -2,9 +2,7 @@
  * 属性快照与七区间伤害倍率之间的原生映射层。
  * 只接受同一伤害包已经冻结的快照；调用过程中修改属性会破坏阶段语义。
  */
-import type { DamageTag, DamageType } from '../../game-data/operatorDefinition';
-import type { DamageScaleSide, DamageScaleZone } from './damageScale';
-import { DamageScaleAccumulator } from './damageScale';
+import type { DamageTag } from '../../game-data/operatorDefinition';
 
 export const DAMAGE_SCALE_CLASSIFICATIONS = [
   'normalAttack',
@@ -58,124 +56,6 @@ export const DAMAGE_SCALE_ATTRIBUTE_KEYS = [
 ] as const;
 /** 能够被映射进七区间累加器的属性键。 */
 export type DamageScaleAttributeKey = (typeof DAMAGE_SCALE_ATTRIBUTE_KEYS)[number];
-/** 单次命中冻结的完整伤害相关属性快照。 */
-export type DamageScaleAttributeSnapshot = Readonly<Record<DamageScaleAttributeKey, number>>;
-
-/** 将双方属性和命中分类注入倍率累加器的完整输入。 */
-export interface InjectDamageScaleAttributesInput {
-  readonly damageType: DamageType;
-  readonly classifications: readonly DamageScaleClassification[];
-  readonly attacker: DamageScaleAttributeSnapshot;
-  readonly defender: DamageScaleAttributeSnapshot;
-  readonly defenderStaggered: boolean;
-}
-
-const SKILL_CLASSIFICATION_ATTRIBUTES: Partial<
-  Record<DamageScaleClassification, DamageScaleAttributeKey>
-> = {
-  normalAttack: 'normalAttackDamageIncrease',
-  normalSkill: 'normalSkillDamageIncrease',
-  comboSkill: 'comboSkillDamageIncrease',
-  ultimateSkill: 'ultimateSkillDamageIncrease',
-};
-
-const ABNORMAL_CLASSIFICATION_ATTRIBUTES: Partial<
-  Record<DamageScaleClassification, DamageScaleAttributeKey>
-> = {
-  fireBurst: 'fireBurstDamageIncrease',
-  electricBurst: 'electricBurstDamageIncrease',
-  cryoBurst: 'cryoBurstDamageIncrease',
-  natureBurst: 'natureBurstDamageIncrease',
-  fireAbnormal: 'fireAbnormalDamageIncrease',
-  electricAbnormal: 'electricAbnormalDamageIncrease',
-  cryoAbnormal: 'cryoAbnormalDamageIncrease',
-  natureAbnormal: 'natureAbnormalDamageIncrease',
-};
-
-const TYPED_ATTRIBUTES: Partial<
-  Record<
-    DamageType,
-    {
-      readonly damageIncrease: DamageScaleAttributeKey;
-      readonly enhanced: DamageScaleAttributeKey;
-      readonly vulnerability: DamageScaleAttributeKey;
-    }
-  >
-> = {
-  physical: {
-    damageIncrease: 'physicalDamageIncrease',
-    enhanced: 'physicalEnhancedDamageIncrease',
-    vulnerability: 'physicalVulnerabilityIncrease',
-  },
-  heat: {
-    damageIncrease: 'heatDamageIncrease',
-    enhanced: 'heatEnhancedDamageIncrease',
-    vulnerability: 'heatVulnerabilityIncrease',
-  },
-  electric: {
-    damageIncrease: 'electricDamageIncrease',
-    enhanced: 'electricEnhancedDamageIncrease',
-    vulnerability: 'electricVulnerabilityIncrease',
-  },
-  cryo: {
-    damageIncrease: 'cryoDamageIncrease',
-    enhanced: 'cryoEnhancedDamageIncrease',
-    vulnerability: 'cryoVulnerabilityIncrease',
-  },
-  nature: {
-    damageIncrease: 'natureDamageIncrease',
-    enhanced: 'natureEnhancedDamageIncrease',
-    vulnerability: 'natureVulnerabilityIncrease',
-  },
-  ether: {
-    damageIncrease: 'etherDamageIncrease',
-    enhanced: 'etherEnhancedDamageIncrease',
-    vulnerability: 'etherVulnerabilityIncrease',
-  },
-};
-
-/** 将已还原的属性到区间映射应用到现有累加器。 */
-export function injectDamageScaleAttributes(
-  accumulator: DamageScaleAccumulator,
-  input: InjectDamageScaleAttributesInput,
-  record?: (
-    side: DamageScaleSide,
-    zone: DamageScaleZone,
-    attribute: DamageScaleAttributeKey,
-  ) => void,
-): void {
-  const inject = (
-    side: DamageScaleSide,
-    zone: DamageScaleZone,
-    attribute: DamageScaleAttributeKey,
-  ) => {
-    accumulator.modify(side, zone, input[side][attribute]);
-    record?.(side, zone, attribute);
-  };
-  const typed = getTypedAttributes(input.damageType);
-  if (typed !== undefined) {
-    inject('attacker', 'normal', typed.damageIncrease);
-  }
-
-  for (const classification of input.classifications) {
-    const skillAttribute = SKILL_CLASSIFICATION_ATTRIBUTES[classification];
-    if (skillAttribute !== undefined) {
-      inject('attacker', 'normal', skillAttribute);
-    }
-    const abnormalAttribute = ABNORMAL_CLASSIFICATION_ATTRIBUTES[classification];
-    if (abnormalAttribute !== undefined) {
-      inject('attacker', 'abnormalAndBurst', abnormalAttribute);
-    }
-  }
-
-  if (input.defenderStaggered) {
-    inject('attacker', 'normal', 'damageToStaggeredEnemyIncrease');
-  }
-  if (typed !== undefined) {
-    inject('attacker', 'enhanced', typed.enhanced);
-    inject('defender', 'vulnerable', typed.vulnerability);
-  }
-}
 
 /** 转换新版干员 DSL 表达的主动技能分类。 */
 export function classifyDamageTags(
@@ -202,14 +82,4 @@ export function classifyDamageTags(
     classifications.push('cryoAbnormal');
   if (tags.includes('natureAbnormal')) classifications.push('natureAbnormal');
   return classifications;
-}
-
-function getTypedAttributes(damageType: DamageType):
-  | {
-      readonly damageIncrease: DamageScaleAttributeKey;
-      readonly enhanced: DamageScaleAttributeKey;
-      readonly vulnerability: DamageScaleAttributeKey;
-    }
-  | undefined {
-  return TYPED_ATTRIBUTES[damageType];
 }

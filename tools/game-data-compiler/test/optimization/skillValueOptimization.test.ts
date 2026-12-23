@@ -1,5 +1,5 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
-import { createNativeEventFixture } from '../../../../src/core/combat/events/nativeEventTestFixture';
+import { skillSpChanges } from '../support/projectedBattle';
+
 import { skillFixture } from '../../../../src/test/skillFixture';
 import { extractResourceDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
 /** 验证黑板裁剪的真实读取、缺键错误、跨入口保留和序列生命周期。 */
@@ -13,13 +13,6 @@ import type {
 } from '../../src/compiler/intermediateDefinitions.ts';
 import { pruneUnusedGraphSkillValues } from '../../src/compiler/optimization/graphValueOptimization.ts';
 import { optimizeResourceGraphs } from '../../src/compiler/optimization/resourceGraphOptimization.ts';
-import { compileGraphSequence } from '../support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import {
-  ActionBlackboard,
-  resolveActionValueOperand,
-} from '../../../../src/core/combat/actions/actionBlackboard.ts';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
 
 const literal = (value: number) => ({ kind: 'constant' as const, value });
 const board = (key: string) => ({ kind: 'blackboard' as const, key });
@@ -85,52 +78,6 @@ function skill(
 }
 const single = (actions: readonly ActionGraphStep[]) =>
   skill(nodes => [{ startFrame: 0, sequence: chain(nodes, 'main', actions) }], undefined);
-
-/** 用同一正式序列运行时执行全部入口，让 scopeKey 复用和父/实体板查找按实际规则发生。 */
-function executeSkillPrograms(input: SkillDefinition): readonly number[] {
-  const blackboard = new ActionBlackboard(
-    Object.fromEntries(
-      Object.entries(input.blackboard ?? {}).map(([key, value]) => [
-        key,
-        typeof value === 'number' ? value : value[0]!,
-      ]),
-    ),
-    new ActionBlackboard(),
-  );
-  const observed: number[] = [];
-  const operations = testCombatOperations(
-    { blackboard: new ActionBlackboardOperationExecutor() },
-    {
-      execute(step, context) {
-        if (step.kind === 'changeResource') {
-          observed.push(
-            typeof step.parameters.amount === 'number'
-              ? step.parameters.amount
-              : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-          );
-        }
-        if (step.kind === 'createSpatialPointTargets') {
-          observed.push(resolveActionValueOperand(step.parameters.count, context!.blackboard));
-        }
-        return true;
-      },
-      evaluate: () => true,
-    },
-  );
-  const runtime = new CombatActionSequenceRuntime(
-    operations,
-    { blackboard },
-    {},
-    createNativeEventFixture().semanticEvents,
-    'fixture',
-  );
-  for (const entry of input.scheduledSequences) {
-    const program = runtime.createSequence(compileGraphSequence(entry.sequence, input.actionGraph));
-    program.reset();
-    program.executeInstant();
-  }
-  return observed;
-}
 
 describe('技能黑板和算术写入裁剪', () => {
   it.each([
@@ -258,8 +205,13 @@ describe('技能黑板和算术写入裁剪', () => {
     expect(actions.some(action => action.kind === 'modifyActionValue')).toBe(dynamic);
     expect(actions.some(action => action.kind === 'createSpatialPointTargets')).toBe(dynamic);
     if (!dynamic) expect(result.blackboard).not.toHaveProperty('distance');
-    expect(executeSkillPrograms(input)).toEqual([dynamic ? 3 : 1]);
-    expect(executeSkillPrograms(result)).toEqual(dynamic ? [3] : []);
+    if (dynamic) {
+      const point = actions.find(action => action.kind === 'createSpatialPointTargets');
+      expect(point?.parameters.count).toEqual(board('distance'));
+      expect(
+        actions.filter(a => a.kind === 'modifyActionValue').map(a => a.parameters.value),
+      ).toEqual(expect.arrayContaining([literal(3), literal(4)]));
+    }
   });
 
   it.each([false, true])('动画结束回调的无用写入可删空，后续读取仍保留：%s', readAfter => {
@@ -267,6 +219,7 @@ describe('技能黑板和算术写入裁剪', () => {
       nodes => [
         {
           startFrame: 0,
+          endFrame: 45,
           sequence: chain(nodes, 'main', [
             {
               kind: 'playAnimation',
@@ -296,23 +249,7 @@ describe('技能黑板和算术写入裁剪', () => {
       expect(result.blackboard).not.toHaveProperty('value');
       return;
     }
-    const boardState = new ActionBlackboard({ value: 0 });
-    const runtime = new CombatActionSequenceRuntime(
-      testCombatOperations(
-        { blackboard: new ActionBlackboardOperationExecutor() },
-        {
-          execute: () => true,
-          evaluate: () => true,
-        },
-      ),
-      { blackboard: boardState },
-    );
-    const action = runtime.createSequence(
-      compileGraphSequence(result.scheduledSequences[0]!.sequence, result.actionGraph),
-    );
-    action.tryExecute();
-    action.tick(1);
-    expect(boardState.getNumber('value')).toBe(7);
+    expect(skillSpChanges(result)).toEqual([7]);
   });
 
   it.each([
@@ -368,7 +305,7 @@ describe('技能黑板和算术写入裁剪', () => {
       { local: 1 },
     );
     const result = pruneUnusedGraphSkillValues(input).skill;
-    expect(executeSkillPrograms(result)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result)).toEqual(skillSpChanges(input));
     expect(
       Object.values(result.actionGraph.main.nodes).some(
         node =>
@@ -397,7 +334,7 @@ describe('技能黑板和算术写入裁剪', () => {
     );
     const result = pruneUnusedGraphSkillValues(input);
     expect(result.report.removedWrites).toHaveLength(alwaysNext ? 1 : 0);
-    expect(executeSkillPrograms(result.skill)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(input));
   });
 
   it('异步读取保护共享值，但不阻止同步区域的独立死写入删除', () => {
@@ -434,7 +371,7 @@ describe('技能黑板和算术写入裁剪', () => {
     expect(result.report.removedWrites.map(item => item.key)).toEqual(['local']);
     // 延后执行同一变量板上的事件入口，验证注册之后的写入仍能被观察。
     const executeWithResponse = (value: SkillDefinition) =>
-      executeSkillPrograms({
+      skillSpChanges({
         ...value,
         scheduledSequences: [...value.scheduledSequences, { startFrame: 1, sequence: response! }],
       });
@@ -464,8 +401,8 @@ describe('技能黑板和算术写入裁剪', () => {
       { value: 3 },
     );
     const result = pruneUnusedGraphSkillValues(input);
-    expect(executeSkillPrograms(result.skill)).toEqual([3, 7]);
-    expect(executeSkillPrograms(result.skill)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result.skill)).toEqual([3, 7]);
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(input));
     expect(result.report.removedWrites.map(item => item.path)).toEqual([
       'scheduledSequences[0].sequence→main-2',
     ]);
@@ -487,7 +424,7 @@ describe('技能黑板和算术写入裁剪', () => {
       { local: 3, shared: 1 },
     );
     const result = pruneUnusedGraphSkillValues(input);
-    expect(executeSkillPrograms(result.skill)).toEqual([3, 7]);
+    expect(skillSpChanges(result.skill)).toEqual([3, 7]);
     expect(result.report.removedWrites.map(item => item.key)).toEqual(['local']);
   });
 
@@ -515,8 +452,8 @@ describe('技能黑板和算术写入裁剪', () => {
       { value: 3 },
     );
     const result = pruneUnusedGraphSkillValues(input);
-    expect(executeSkillPrograms(result.skill)).toEqual(readAfter ? [3, 7] : [3]);
-    expect(executeSkillPrograms(result.skill)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result.skill)).toEqual(readAfter ? [3, 7] : [3]);
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(input));
     expect(result.report.removedWrites).toHaveLength(readAfter ? 0 : 1);
   });
 
@@ -538,7 +475,7 @@ describe('技能黑板和算术写入裁剪', () => {
     );
     const result = pruneUnusedGraphSkillValues(input);
     expect(result.report.removedWrites).toEqual([]);
-    expect(executeSkillPrograms(result.skill)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(input));
   });
 
   it('保留读取之前的写入，删除同一入口最后一次读取之后的写入', () => {
@@ -547,7 +484,7 @@ describe('技能黑板和算术写入裁剪', () => {
       blackboard: { value: 0 },
     };
     const result = pruneUnusedGraphSkillValues(input);
-    expect(executeSkillPrograms(result.skill)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(input));
     expect(result.report.removedWrites).toEqual([
       { path: 'scheduledSequences[0].sequence→main-2', key: 'value' },
     ]);
@@ -562,7 +499,7 @@ describe('技能黑板和算术写入裁剪', () => {
       ],
       { value: 3 },
     );
-    expect(executeSkillPrograms(pruneUnusedGraphSkillValues(input).skill)).toEqual([3, 7]);
+    expect(skillSpChanges(pruneUnusedGraphSkillValues(input).skill)).toEqual([3, 7]);
     const protectedInput = {
       ...single([spend('value'), assign('value', 7)]),
       blackboard: { value: 3 },
@@ -578,13 +515,13 @@ describe('技能黑板和算术写入裁剪', () => {
       blackboard: { value: 0 },
     };
     const result = pruneUnusedGraphSkillValues(input);
-    expect(executeSkillPrograms(result.skill)).toEqual([1]);
+    expect(skillSpChanges(result.skill)).toEqual([1]);
     expect(result.report.removedWrites).toEqual([]);
     const withoutFirst = {
       ...single([assign('value', 1.000005), spend('value')]),
       blackboard: { value: 0 },
     };
-    expect(executeSkillPrograms(withoutFirst)[0]).not.toBe(1);
+    expect(skillSpChanges(withoutFirst)[0]).not.toBe(1);
   });
 
   it('投射物实体赋值是发射动作的输入，不依赖额外作用域节点保留来源', () => {
@@ -813,7 +750,7 @@ describe('技能黑板和算术写入裁剪', () => {
     expect(result.report.retainedLifetimePaths).toEqual([]);
     expect(result.skill.scheduledSequences[0]!.sequence.$sequence).toBeNull();
     expect(result.skill.blackboard).toEqual({});
-    expect(executeSkillPrograms(result.skill)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(input));
   });
 });
 
@@ -883,7 +820,7 @@ describe('无效初值裁剪', () => {
       };
       const result = prune(input);
       expect(Object.hasOwn(result.blackboard!, 'value')).toBe(initial === 3.000005);
-      expect(executeSkillPrograms(result)).toEqual(executeSkillPrograms(input));
+      expect(skillSpChanges(result)).toEqual(skillSpChanges(input));
       expect(Object.keys(result.actionGraph.main.nodes)).toHaveLength(2);
     }
     const augmented = {
@@ -925,7 +862,7 @@ describe('无效初值裁剪', () => {
     );
     const result = prune(input);
     expect(Object.hasOwn(result.blackboard!, 'value')).toBe(!both);
-    expect(executeSkillPrograms(result)).toEqual(executeSkillPrograms(input));
+    expect(skillSpChanges(result)).toEqual(skillSpChanges(input));
   });
 
   it('其他调度、外部事件或养成补丁仍可能消费初值时保留', () => {

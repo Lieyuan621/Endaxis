@@ -1,27 +1,15 @@
-import type { CombatRuntimeEnvironmentOptions } from '../combat/runtime/combatRuntimeEnvironment';
-import { testCombatEffects } from '../../test/combatOperations';
+import { createNodeBattle } from '../../application/simulation/nodeSimulation';
+import { skillCast } from '../../application/simulation/testSupport/battleFixture';
+import { gameDataRepository } from '../../data/gameDataRepository';
 import { createTestTrack } from '../project/fixtures/track';
 import { operatorOwner } from '../project/scenarioMarkers';
 import { firstScenarioEnemy } from '../project/level';
-import { GAMEPLAY_TAG_PREDEFINE } from '../../data/combat/gameplayTagPredefine.generated';
-import { GameplayTagPredefine } from '../combat/tags/gameplayTagPredefine';
-import { actionSteps } from '../../test/actionProgramMatchers';
-import type { EnemyPrograms } from '../combat/runtime/combatRuntimeProgram';
-import { createEnemyCombatVitals } from '../combat/resources/combatVitalsFactory';
-import { emptyBuffContainer, createTestBuffReference } from '../combat/buffs/buffTestFixtures';
 
-import { createActionGraphCompilation } from './compileActionGraph';
-import type { ActionGraphNode } from '../../../packages/game-data-contract/src/actionGraph';
+import { actionSteps } from '../../test/actionProgramMatchers';
+
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
 import { describe, expect, it, vi } from 'vitest';
-import { CombatRuntimeAssembly } from '../combat/runtime/combatRuntimeAssembly';
-import {
-  getCombatRuntimeProgram,
-  type EnemyBuffRuntime,
-  type OperatorBuffRuntime,
-  type OperatorEffectContext,
-} from '../combat/runtime/combatRuntimeEnvironment';
-import type { CompiledSkillProgram } from './combatProgram';
+
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { createEmptyScenario } from '../project/createProject';
 import type { ScenarioDocument } from '../project/schema';
@@ -33,7 +21,6 @@ import type {
 } from '../game-data/equipmentDefinition';
 import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
 import {
-  compileScenarioCustomSkillCastPrograms,
   compileOperatorEntityBlackboardInitialValues,
   compileScenarioRuntimeAssembly,
   type CompileScenarioRuntimeAssemblyOptions,
@@ -54,16 +41,7 @@ it('逐帧自定义技能在图干员上保留技能块身份和覆盖黑板', (
     ...skill,
     blackboard: { ...skill.blackboard, custom_marker: 42 },
   };
-  const graphScenario: ScenarioDocument = placed;
-  const programs = compileScenarioCustomSkillCastPrograms(graphScenario, {
-    getOperator: () => perlica,
-    getWeapon: () => null,
-    getGear: () => null,
-    getGearSet: () => null,
-    getGlobalEffect: () => null,
-    getCommonDefinitionSources: () => [],
-    actionPrograms: new ActionGraphDefinitionRepository(),
-  });
+  const programs = compileScenarioRuntimeAssembly(placed, options()).operators[0]!.skillCasts;
   expect(programs).toHaveLength(1);
   expect(programs[0]!.castId).toBe('cast:custom-graph');
   expect(programs[0]!.program.initialBlackboard.custom_marker).toBe(42);
@@ -81,18 +59,6 @@ function createScenario(): ScenarioDocument {
     spRecoveryPerSecond: 10,
   };
   return scenario;
-}
-
-function enemyBuffRuntime(): EnemyBuffRuntime {
-  return {
-    ownerId: 'enemy',
-    advanceFrame: () => undefined,
-    releaseAll: () => {},
-    container: {
-      ...emptyBuffContainer,
-      holdByIds: () => ({ release() {} }),
-    },
-  };
 }
 
 function options(): CompileScenarioRuntimeAssemblyOptions {
@@ -115,19 +81,6 @@ function options(): CompileScenarioRuntimeAssemblyOptions {
   };
 }
 
-function testEnvironment(programs: EnemyPrograms): CombatRuntimeEnvironmentOptions {
-  const enemyVitals = createEnemyCombatVitals(programs.get('enemy')!);
-  return {
-    skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
-    bindEnemyHealthChanged: (_id, listener) => enemyVitals.bindHealthChangeObserver(listener),
-    comboSkillPendingInterval: 5,
-    enemyInstances: new Map([['enemy', { buffRuntime: enemyBuffRuntime(), vitals: enemyVitals }]]),
-    createOperatorEffects: () => testCombatEffects(() => true),
-    registerComboSkillCondition: () => ({ dispose: () => undefined }),
-    comboConditionEligibility: { isAlive: () => true, isSilenced: () => false },
-  };
-}
-
 describe('compileScenarioRuntimeAssembly', () => {
   it('首轨与后续敌人使用相同的实际模拟起点，显式出生时间独立保留', () => {
     const scenario = createScenario();
@@ -145,15 +98,18 @@ describe('compileScenarioRuntimeAssembly', () => {
         },
       ],
     };
-    const compiled = compileScenarioRuntimeAssembly(scenario, {
-      ...options(),
-      liveInputStart: { frame: -12 },
+    scenario.markers.push({
+      kind: 'controlSwitch',
+      id: 'start',
+      frame: -12,
+      owner: operatorOwner(scenario, 0),
     });
+    const compiled = compileScenarioRuntimeAssembly(scenario, options());
     expect(
       [...compiled.enemyPrograms].map(([id, program]) => [
         id,
         program.id,
-        program.lifecycle?.spawnFrame,
+        program.lifecycle.spawnFrame,
       ]),
     ).toEqual([
       ['enemy', 'enemy', -12],
@@ -163,6 +119,10 @@ describe('compileScenarioRuntimeAssembly', () => {
     scenario.level.enemies[1]!.id = first.id;
     expect(() => compileScenarioRuntimeAssembly(scenario, options())).toThrow(
       'duplicate enemy instance',
+    );
+    scenario.level.enemies[1]!.id = 'track:1';
+    expect(() => compileScenarioRuntimeAssembly(scenario, options())).toThrow(
+      'invalid enemy instance id',
     );
   });
   it('连续组进入正式装配，禁用原组头也只按该锚点启动准备期', () => {
@@ -189,20 +149,16 @@ describe('compileScenarioRuntimeAssembly', () => {
     expect(compiled.skillInputGroups).toEqual([
       { anchorCastId: casts[0]!.id, castIds: casts.slice(1).map(cast => cast.id) },
     ]);
-    expect(compiled.inputs?.map(input => input.frame)).toEqual([-12, -12, -12]);
+    expect(compiled.inputs.map(input => input.frame)).toEqual([-12, -12, -12]);
   });
 
   it('空轴也编译静态连携槽位、冷却和内部技能，但不执行定义动作或虚构施法', () => {
-    const settings = options();
-    const execute = vi.fn(() => true);
-    const createOperatorEffects = vi.fn(() => testCombatEffects(execute));
-    const compiled = compileScenarioRuntimeAssembly(createScenario(), {
-      ...settings,
-    });
+    const scenario = createScenario();
+    const compiled = compileScenarioRuntimeAssembly(scenario, options());
     expect(compiled.squadSlotCount).toBe(4);
     expect(compiled.operators).toHaveLength(1);
     const operator = compiled.operators[0]!;
-    expect(operator.skills).toEqual([]);
+    expect(operator.skillCasts).toEqual([]);
     expect(compiled.inputs).toEqual([]);
     expect(operator.skillSlotGroups).toContainEqual(
       expect.objectContaining({
@@ -212,7 +168,7 @@ describe('compileScenarioRuntimeAssembly', () => {
         replacementSkillKeys: [],
       }),
     );
-    const combo = operator.definitionSkillPrograms!.find(
+    const combo = operator.skills.find(
       program => program.skillId === 'chr_0004_pelica_combo_skill',
     );
     expect(combo).toMatchObject({
@@ -222,17 +178,10 @@ describe('compileScenarioRuntimeAssembly', () => {
     });
     expect(combo?.cooldownFrames).toBeGreaterThan(0);
     expect(combo).not.toHaveProperty('castId');
-    expect(operator).not.toHaveProperty('skillCooldownPrograms');
-    const assembly = new CombatRuntimeAssembly({
-      ...compiled,
-      ...testEnvironment(compiled.enemyPrograms),
-      createOperatorEffects,
-    });
-    assembly.advanceFrames(10);
-    // 静态技能留作内部路由目标，空轴不应为它们建立伤害执行器。
-    expect(createOperatorEffects).not.toHaveBeenCalled();
-    expect(execute).not.toHaveBeenCalled();
-    expect(assembly.receipt.entries.some(entry => entry.event === 'SkillStarted')).toBe(false);
+    const resultReceipts = createNodeBattle(gameDataRepository, scenario, 10)
+      .run()
+      .receiptHistory.toArray();
+    expect(resultReceipts.some(entry => entry.event === 'SkillStarted')).toBe(false);
   });
 
   it('未放置的基础与替换冷却同样解析技能等级和潜能修正', () => {
@@ -271,11 +220,10 @@ describe('compileScenarioRuntimeAssembly', () => {
       ...settings,
       index: { ...settings.index, getOperator: () => operator },
     });
-    expect(compiled.operators[0]!.skills).toEqual([]);
     expect(
-      compiled.operators[0]!.definitionSkillPrograms!.filter(
-        program => program.skillType === 'comboSkill',
-      ).map(program => [program.skillId, program.cooldownFrames]),
+      compiled.operators[0]!.skills.filter(program => program.skillType === 'comboSkill').map(
+        program => [program.skillId, program.cooldownFrames],
+      ),
     ).toEqual([
       ['chr_0004_pelica_combo_skill', 75],
       ['replacement', 165],
@@ -306,96 +254,75 @@ describe('compileScenarioRuntimeAssembly', () => {
       cooldownFrames: 123,
     };
     const compiled = compileScenarioRuntimeAssembly(scenario, options());
-    expect(compiled.operators[0]!.skillCasts![0]!.program.cooldownFrames).toBe(123);
+    expect(compiled.operators[0]!.skillCasts[0]!.program.cooldownFrames).toBe(123);
     expect(
-      compiled.operators[0]!.definitionSkillPrograms!.find(
+      compiled.operators[0]!.skills.find(
         program => program.skillId === 'chr_0004_pelica_combo_skill',
       )!.cooldownFrames,
     ).not.toBe(123);
-    expect(
-      () => new CombatRuntimeAssembly({ ...compiled, ...testEnvironment(compiled.enemyPrograms) }),
-    ).not.toThrow();
   });
   it('shares installed template values across real skill starts but not across battles', () => {
-    const settings = options();
-    const observed: unknown[] = [];
-    const make = () => {
-      const compiled = compileScenarioRuntimeAssembly(createScenario(), {
-        ...settings,
-        index: {
-          ...settings.index,
-          getOperator: () => ({
-            ...perlica,
-            entityBlackboard: { EntityBB_type: 2, label: 'template' },
-          }),
-        },
-      });
-      const probeNodes: Record<string, ActionGraphNode> = {
-        'step-0': {
-          action: {
-            kind: 'dealDamage',
-            parameters: { damageType: 'physical', attackScale: 1, tags: [] },
-          },
-          next: 'step-1',
-        },
-        'step-1': {
-          action: {
-            kind: 'modifyActionValue',
-            parameters: {
-              key: 'EntityBB_type',
-              operation: 'assign',
-              value: { kind: 'constant', value: 3 },
-            },
-          },
-          next: null,
-        },
-      };
-      const program: CompiledSkillProgram = {
-        operatorId: 'track:0',
-        skillGroupKey: 'battleSkill',
-        skillId: 'probe',
-        skillType: 'battleSkill',
-        skillLevel: 1,
-        initialBlackboard: { consumed_type: 5 },
-        costs: [],
-        timelineBlockFrames: 1,
-        timelineActions: [
-          {
-            startFrame: 0,
-            sequence: {
-              graph: createActionGraphCompilation({ nodes: probeNodes }, 1, 'probe').compileAll(),
-              entry: 'step-0',
-              callSite: 'probe',
-            },
-          },
-        ],
-      };
-      return new CombatRuntimeAssembly({
-        ...compiled,
-        ...testEnvironment(compiled.enemyPrograms),
-        inputs: [],
-        operators: [{ ...compiled.operators[0]!, skills: [program] }],
-        createOperatorEffects: () =>
-          testCombatEffects((_step, context) => {
-            observed.push([
-              context!.blackboard.getNumber('EntityBB_type'),
-              context!.blackboard.getNumber('consumed_type'),
-              context!.blackboard.getString('label'),
-            ]);
-            return true;
-          }),
-      });
+    const scenario = createScenario();
+    const definition = perlica.skills[0]!;
+    const operator: OperatorDefinition = {
+      ...perlica,
+      entityBlackboard: { ...perlica.entityBlackboard, EntityBB_type: 2 },
     };
-    const first = make();
-    expect(first.tryStartSkill('track:0', 'probe')).toBe(true);
-    first.advanceFrames(2);
-    expect(first.tryStartSkill('track:0', 'probe')).toBe(true);
-    expect(make().tryStartSkill('track:0', 'probe')).toBe(true);
-    expect(observed).toEqual([
-      [2, 5, 'template'],
-      [3, 5, 'template'],
-      [2, 5, 'template'],
-    ]);
+    const attack: typeof definition = {
+      ...definition,
+      actionGraph: {
+        main: {
+          nodes: {
+            hit: {
+              action: {
+                kind: 'dealDamage',
+                parameters: {
+                  damageType: 'physical',
+                  attackScale: { kind: 'valueNode', nodeId: 'scale' },
+                  tags: [],
+                },
+              },
+              next: 'set',
+            },
+            set: {
+              action: {
+                kind: 'modifyActionValue',
+                parameters: {
+                  key: 'EntityBB_type',
+                  operation: 'assign',
+                  value: { kind: 'constant', value: 3 },
+                },
+              },
+              next: null,
+            },
+          },
+          dataNodes: {
+            scale: { type: 'number', expression: { kind: 'blackboard', key: 'EntityBB_type' } },
+          },
+        },
+        macros: {},
+      },
+      scheduledSequences: [{ startFrame: 0, endFrame: 0, sequence: { $sequence: 'hit' } }],
+    };
+    scenario.tracks[0]!.skillCasts = [0, 30].map(frame => ({
+      ...skillCast('probe:' + frame, 'basicAttack', definition.key, frame),
+      customDefinition: attack,
+    }));
+    const repository = {
+      ...gameDataRepository,
+      actionPrograms: new ActionGraphDefinitionRepository(),
+      getOperator: () => operator,
+    };
+    for (let i = 0; i < 2; i++) {
+      const receiptEntries = createNodeBattle(repository, scenario, 50)
+        .run()
+        .receiptHistory.toArray();
+      expect(
+        receiptEntries
+          .filter(e => e.event === 'DamageApplied')
+          .map(e => e.data?.skillMultiplierPercent),
+      ).toEqual([200, 300]);
+    }
   });
 
   it('installs template literals before Deck writes without leaking them into skill direct values', () => {
@@ -427,13 +354,10 @@ describe('compileScenarioRuntimeAssembly', () => {
       EntityBB_type: 0,
       label: 'template',
     });
-    expect(
-      () => new CombatRuntimeAssembly({ ...compiled, ...testEnvironment(compiled.enemyPrograms) }),
-    ).not.toThrow();
     expect(operator.entityBlackboard.EntityBB_form).toBe(7);
     for (const skill of [
-      ...(compiled.operators[0]!.definitionSkillPrograms ?? []),
-      ...(compiled.operators[0]!.skillCasts ?? []).map(binding => binding.program),
+      ...compiled.operators[0]!.skills,
+      ...compiled.operators[0]!.skillCasts.map(binding => binding.program),
     ])
       expect(skill.initialBlackboard).not.toHaveProperty('EntityBB_type');
   });
@@ -445,14 +369,14 @@ describe('compileScenarioRuntimeAssembly', () => {
     { invalid: Infinity },
     { invalid: NaN },
   ])('rejects invalid or panel-reserved template values %j', entityBlackboard => {
-    const panel = compileScenarioRuntimeAssembly(createScenario(), options()).operators[0]!.panel!;
+    const panel = compileScenarioRuntimeAssembly(createScenario(), options()).operators[0]!.panel;
     expect(() =>
       compileOperatorEntityBlackboardInitialValues({ ...perlica, entityBlackboard }, panel),
     ).toThrow('entityBlackboard');
   });
 
   it('derives entity blackboard values from final deck attributes, including equality', () => {
-    const panel = compileScenarioRuntimeAssembly(createScenario(), options()).operators[0]!.panel!;
+    const panel = compileScenarioRuntimeAssembly(createScenario(), options()).operators[0]!.panel;
     const operator = {
       ...perlica,
       entityBlackboardInitializers: [
@@ -520,7 +444,7 @@ describe('compileScenarioRuntimeAssembly', () => {
       criticalRate: 0.05,
       combatModifiers: [],
     });
-    expect(compiled.operators[0]!.buffDefinitions?.['scenario:custom-values']).toMatchObject({
+    expect(compiled.operators[0]!.buffDefinitions['scenario:custom-values']).toMatchObject({
       presentation: { visible: false },
       attributeModifiers: [
         { attribute: 'criticalRate', slot: 'baseAddition', value: 0.2 },
@@ -530,7 +454,7 @@ describe('compileScenarioRuntimeAssembly', () => {
   });
 
   it('rejects duplicate entity blackboard initializer keys', () => {
-    const panel = compileScenarioRuntimeAssembly(createScenario(), options()).operators[0]!.panel!;
+    const panel = compileScenarioRuntimeAssembly(createScenario(), options()).operators[0]!.panel;
     const initializer = {
       key: 'EntityBB_form',
       condition: {
@@ -578,13 +502,7 @@ describe('compileScenarioRuntimeAssembly', () => {
       defense: 0,
     });
     expect(compiled.inputs).toEqual([]);
-    expect(compiled.isOperatorControlled?.('track:0', 0)).toBe(true);
-    expect(compiled.isOperatorControlled?.('track:0', 30)).toBe(true);
-    expect(compiled).not.toHaveProperty('enemyInstances');
-    expect(compiled).not.toHaveProperty('createOperatorEffects');
-    expect(
-      () => new CombatRuntimeAssembly({ ...compiled, ...testEnvironment(compiled.enemyPrograms) }),
-    ).not.toThrow();
+    expect(compiled.operatorControl.initialOperatorId).toBe('track:0');
   });
 
   it('derives the controlled operator from scenario switch events', () => {
@@ -604,9 +522,10 @@ describe('compileScenarioRuntimeAssembly', () => {
 
     const compiled = compileScenarioRuntimeAssembly(scenario, options());
 
-    expect(compiled.isOperatorControlled?.('track:0', 29)).toBe(true);
-    expect(compiled.isOperatorControlled?.('track:0', 30)).toBe(false);
-    expect(compiled.isOperatorControlled?.('track:1', 30)).toBe(true);
+    expect(compiled.operatorControl).toMatchObject({
+      initialOperatorId: 'track:0',
+      scheduledSwitches: [{ frame: 30, operatorId: 'track:1' }],
+    });
   });
 
   it('starts at a preparation-frame control switch instead of applying it at frame zero', () => {
@@ -628,8 +547,7 @@ describe('compileScenarioRuntimeAssembly', () => {
     const compiled = compileScenarioRuntimeAssembly(scenario, options());
 
     expect(compiled.initialFrame).toBe(-90);
-    expect(compiled.operatorControl?.initialOperatorId).toBe('track:1');
-    expect(compiled.isOperatorControlled?.('track:1', -90)).toBe(true);
+    expect(compiled.operatorControl.initialOperatorId).toBe('track:1');
   });
 
   it('compiles combo cooldown markers to stable operator instances in timeline order', () => {
@@ -771,7 +689,7 @@ describe('compileScenarioRuntimeAssembly', () => {
     );
   });
 
-  it('delivers compiled equipment contributions to the runtime operation executor', () => {
+  it('同一武器按装备者结算属性和事件变量，只有监听器的词条不产生开场动作', () => {
     const scenario = createScenario();
     const weapon: WeaponDefinition = {
       slug: 'runtime-weapon',
@@ -784,62 +702,78 @@ describe('compileScenarioRuntimeAssembly', () => {
           levelCount: 1,
           modifiers: [{ kind: 'attribute', attribute: 'main', operation: 'flat', value: 12 }],
         },
+        {
+          key: 'bonus',
+          levelCount: 2,
+          blackboard: { sp: [11, 17] },
+          eventHandlers: [
+            { key: 'opening', abilityEvent: 'enterFight', sequence: { $sequence: 'gain' } },
+          ],
+          actionGraph: {
+            main: {
+              dataNodes: {
+                gainAmount: { type: 'number', expression: { kind: 'blackboard', key: 'sp' } },
+              },
+              nodes: {
+                gain: {
+                  action: {
+                    kind: 'changeResource',
+                    parameters: {
+                      resource: 'sp',
+                      amount: { kind: 'valueNode', nodeId: 'gainAmount' },
+                      source: { kind: 'fixed', target: 'caster' },
+                      targets: { kind: 'fixed', target: 'caster' },
+                    },
+                  },
+                  next: null,
+                },
+              },
+            },
+            macros: {},
+          },
+        },
       ],
     };
-
-    scenario.tracks[0]!.weapon = {
-      weaponSlug: weapon.slug,
-      level: 90,
-      tuned: true,
-      potential: 0,
-      traitLevels: [1],
+    for (const i of [0, 1]) {
+      scenario.tracks[i] = createTestTrack('track:' + i, perlica.slug, {
+        weapon: {
+          weaponSlug: weapon.slug,
+          level: 90,
+          tuned: true,
+          potential: 0,
+          traitLevels: [1, i + 1],
+        },
+      });
+    }
+    const repository = {
+      ...gameDataRepository,
+      getWeapon: (slug: string) => (slug === weapon.slug ? weapon : null),
     };
-    // 用实际施放块核对装备贡献，避免误命中同一干员的其他技能。
-    let nextId = 0;
-    const placed = placeSkillGroup({
-      scenario,
-      trackIndex: 0,
-      operator: perlica,
-      skillGroupKey: 'battleSkill',
-      startFrame: 60,
-      ids: { allocate: kind => `${kind}:${++nextId}` },
-    }).scenario;
-    const settings = options();
-    const createOperatorEffects = vi.fn((_context: OperatorEffectContext) =>
-      testCombatEffects(() => true),
-    );
-    const compiled = compileScenarioRuntimeAssembly(placed, {
-      ...settings,
-      index: {
-        ...settings.index,
-        getWeapon: slug => (slug === weapon.slug ? weapon : null),
-      },
-    });
+    const compiled = compileScenarioRuntimeAssembly(scenario, { ...options(), index: repository });
 
-    const assembly = new CombatRuntimeAssembly({
-      ...compiled,
-      ...testEnvironment(compiled.enemyPrograms),
-      createOperatorEffects,
-    });
-    const { program, castId } = compiled.operators[0]!.skillCasts![0]!;
-    expect(assembly.tryStartSkill(program.operatorId, program.skillId, castId)).toBe(true);
-    const context = createOperatorEffects.mock.calls.find(
-      ([effect]) => effect.castId === castId,
-    )?.[0];
-    expect(compiled.operators[0]!.equipmentContributions).toHaveLength(1);
-    expect(context?.enemy).toBe(compiled.enemyPrograms.get('enemy'));
-    expect(context?.equipmentContributions[0]!.modifiers[0]).toEqual({
-      kind: 'attribute',
-      attribute: perlica.mainAttribute,
+    expect(compiled.operators[0]!.panel.receipt).toContainEqual({
+      source: {
+        kind: 'equipment',
+        contribution: { kind: 'weaponTrait', slug: weapon.slug, traitKey: 'main-attribute' },
+      },
+      stat: perlica.mainAttribute,
       operation: 'flat',
       value: 12,
     });
-    expect(context?.panel).toBe(compiled.operators[0]!.panel);
-  });
-
-  it('does not require empty runtime binding records', () => {
-    const settings = options();
-    expect(() => compileScenarioRuntimeAssembly(createScenario(), settings)).not.toThrow();
+    const entries = createNodeBattle(repository, scenario, 0).run().receiptHistory.toArray();
+    expect(
+      entries.filter(e => e.event === 'SpChanged').map(e => [e.sourceId, e.data?.requestedValue]),
+    ).toEqual([
+      ['track:0', 11],
+      ['track:1', 17],
+    ]);
+    expect(
+      entries.some(
+        e =>
+          e.event === 'OperatorUpgradeInitialized' &&
+          e.data?.key === 'weapon-trait:runtime-weapon:bonus',
+      ),
+    ).toBe(false);
   });
 
   it('merges active equipment Buff blueprints and frame-zero installation programs', () => {
@@ -908,12 +842,12 @@ describe('compileScenarioRuntimeAssembly', () => {
       },
     });
 
-    expect(compiled.operators[0]!.buffDefinitions?.['buff.runtime-set']).toMatchObject({
+    expect(compiled.operators[0]!.buffDefinitions['buff.runtime-set']).toMatchObject({
       stackingType: 'unique',
     });
-    expect(compiled.operators[0]!.initializationPrograms?.at(-1)).toMatchObject({
+    expect(compiled.operators[0]!.initializationPrograms.at(-1)).toMatchObject({
       key: 'gear-set:runtime-set',
-      equipmentContributionIndex: compiled.operators[0]!.equipmentContributions!.length - 1,
+      source: { kind: 'gearSet', slug: gearSet.slug },
       enableSequence: actionSteps([
         {
           kind: 'changeResource',
@@ -925,51 +859,10 @@ describe('compileScenarioRuntimeAssembly', () => {
           },
         },
       ]),
-      sequence: actionSteps([
+      initializationSequence: actionSteps([
         { kind: 'applyBuff', parameters: { buffs: [{ buffId: 'buff.runtime-set' }] } },
       ]),
     });
-  });
-
-  it('跨分支只共享编译结果，不保留原分支的容器、执行器和控制查询', () => {
-    const settings = options();
-    const runtime = {
-      buffRuntime: { ...enemyBuffRuntime(), ownerId: 'track:0' },
-      actionRuntime: { advanceFrame: vi.fn() },
-    };
-    const compiled = compileScenarioRuntimeAssembly(createScenario(), {
-      ...settings,
-      operatorRuntimeBindings: new Map([['track:0', runtime]]),
-    });
-    const assembly = {
-      ...testEnvironment(compiled.enemyPrograms),
-      ...compiled,
-      resolveDashControllerState: vi.fn(),
-    };
-    const program = getCombatRuntimeProgram(assembly);
-    expect(program.enemyPrograms).toBe(compiled.enemyPrograms);
-    expect(compiled.operators[0]!.buffRuntime).toBe(runtime.buffRuntime);
-    expect(program.operators[0]!.skills).toBe(compiled.operators[0]!.skills);
-    expect(program.operators[0]).not.toHaveProperty('buffRuntime');
-    expect(program.operators[0]).not.toHaveProperty('actionRuntime');
-    expect(program).not.toHaveProperty('isOperatorControlled');
-    expect(program).not.toHaveProperty('resolveDashControllerState');
-    expect(program).not.toHaveProperty('enemyInstances');
-    expect(program).not.toHaveProperty('createOperatorEffects');
-  });
-
-  it('fails when runtime bindings reference an inactive operator', () => {
-    const settings = options();
-
-    expect(() =>
-      compileScenarioRuntimeAssembly(createScenario(), {
-        ...settings,
-        operatorRuntimeBindings: new Map([
-          ['track:0', {}],
-          ['inactive', {}],
-        ]),
-      }),
-    ).toThrow("runtime bindings reference inactive operator build 'inactive'");
   });
 
   it('propagates child compiler failures instead of supplying missing rules', () => {
@@ -993,7 +886,6 @@ describe('compileScenarioRuntimeAssembly', () => {
 });
 
 it('无干员总图时，完整运行时使用独立技能和声明式附着 Buff', () => {
-  const appliedBuffs: string[] = [];
   const placed = placeSkillGroup({
     scenario: createScenario(),
     trackIndex: 0,
@@ -1026,58 +918,35 @@ it('无干员总图时，完整运行时使用独立技能和声明式附着 Buf
     entityBlackboardInitializers: [],
   };
   const base = options();
-  const compiled = compileScenarioRuntimeAssembly(placed as unknown as ScenarioDocument, {
-    ...base,
-    index: {
-      ...base.index,
-      getOperator: slug => (slug === perlica.slug ? operator : null),
-      getCommonDefinitionSources: () => [],
-      actionPrograms: new ActionGraphDefinitionRepository(),
-    },
-  });
-  const environment: CombatRuntimeEnvironmentOptions = {
-    ...testEnvironment(compiled.enemyPrograms),
-    createOperatorBuffRuntime: ownerId => {
-      return {
-        ownerId,
-        advanceFrame: () => undefined,
-        apply: buff => {
-          appliedBuffs.push(buff.buffId);
-          return true;
-        },
-        applyScoped: buff => {
-          appliedBuffs.push(buff.buffId);
-          return {
-            isRecycled: false,
-            reference: createTestBuffReference(),
-            finish: () => true,
-          };
-        },
-        container: {
-          ...emptyBuffContainer,
-          holdByIds: () => ({ release() {} }),
-        },
-      } satisfies OperatorBuffRuntime;
-    },
+  const index = {
+    ...base.index,
+    getOperator: (slug: string) => (slug === perlica.slug ? operator : null),
   };
-  const sequence = compiled.operators[0]!.skillCasts![0]!.program.timelineActions[0]!.sequence;
+  const compiled = compileScenarioRuntimeAssembly(placed, { ...base, index });
+  const sequence = compiled.operators[0]!.skillCasts[0]!.program.timelineActions[0]!.sequence;
   expect('steps' in sequence).toBe(false);
-  expect('steps' in compiled.operators[0]!.initializationPrograms![0]!.sequence).toBe(false);
-  expect(compiled.operators[0]!.skills).toHaveLength(0);
-  const runtime = new CombatRuntimeAssembly({ ...compiled, ...environment });
-  runtime.advanceFrames(60);
-  expect(appliedBuffs).toContain('native-buff');
-  expect(runtime.receipt.entries.length).toBeGreaterThan(0);
-  const graphScenario = placed as unknown as ScenarioDocument;
-  graphScenario.tracks[0]!.skillCasts[0]!.customDefinition = {
+  const upgrade = compiled.operators[0]!.initializationPrograms[0]!;
+  if (!('sequence' in upgrade)) throw new Error('missing talent initialization');
+  expect('steps' in upgrade.sequence).toBe(false);
+  const battle = createNodeBattle(
+    {
+      ...gameDataRepository,
+      ...index,
+      getCommonDefinitionSources: gameDataRepository.getCommonDefinitionSources,
+    },
+    placed,
+    60,
+  );
+  expect(battle.run().receiptHistory.toArray()).toContainEqual(
+    expect.objectContaining({
+      event: 'BuffApplied',
+      data: expect.objectContaining({ buffId: 'native-buff' }),
+    }),
+  );
+  placed.tracks[0]!.skillCasts[0]!.customDefinition = {
     ...skill,
     blackboard: { ...skill.blackboard, custom_marker: 42 },
   };
-  const custom = compileScenarioCustomSkillCastPrograms(graphScenario, {
-    ...base.index,
-    getOperator: slug => (slug === perlica.slug ? operator : null),
-    getCommonDefinitionSources: () => [],
-    actionPrograms: new ActionGraphDefinitionRepository(),
-  });
-  expect(custom[0]!.program.initialBlackboard.custom_marker).toBe(42);
+  const custom = compileScenarioRuntimeAssembly(placed, { ...base, index });
+  expect(custom.operators[0]!.skillCasts[0]!.program.initialBlackboard.custom_marker).toBe(42);
 });

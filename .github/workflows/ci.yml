@@ -27,6 +27,7 @@ jobs:
             node: '22.12.0'
     env:
       HUSKY: '0'
+      RUSTUP_TOOLCHAIN: '1.87.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,6 +38,9 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Prepare Rust and Wasm target
+        run: rustup toolchain install 1.87.0 --profile minimal --target wasm32-unknown-unknown
+      - run: npm run build:battle
       - name: Check application types
         run: npm run type-check
       - name: Check game data contract
@@ -63,3 +67,32 @@ jobs:
         run: npm run test:tools -- --maxWorkers=1
       - name: Build
         run: npm run build
+
+  battle-kernel:
+    name: Rust and Wasm battle conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HUSKY: '0'
+      RUSTUP_TOOLCHAIN: '1.87.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: '22.12.0'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Prepare Rust toolchain and browser
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown --component rustfmt,clippy
+          npx playwright install --with-deps --only-shell chromium
+      - name: Check native code
+        working-directory: packages/battle-kernel
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --features coverage -- -D warnings
+      - name: Check native and Wasm results, editor and Workers
+        run: npm run test:wasm-battle -- --chrome --edits

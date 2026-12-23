@@ -1,3 +1,5 @@
+import { restoreAndAdvance } from './testSupport/battleFixture';
+import { createNodeBattle } from './nodeSimulation';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
@@ -9,7 +11,7 @@ import { gameDataRepository } from '../../data/gameDataRepository';
 import { withProjectDefinitions } from '../../core/project/projectDefinitionLibrary';
 import { createEmptyProject } from '../../core/project/createProject';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
-import { createScenarioSimulationService } from './createScenarioSimulationService';
+
 import { ScenarioGameDataSelection } from './scenarioSimulationGameData';
 
 it('方案自定义局部图保存重开、Worker 传输和执行中切面恢复保持相同结果', () => {
@@ -123,25 +125,22 @@ it('方案自定义局部图保存重开、Worker 传输和执行中切面恢复
   if (!loaded.ok) throw new Error(JSON.stringify(loaded));
   const restoredScenario = loaded.value.scenarios[0]!;
   expect(projectTimelineEditor(restoredScenario, repository).tracks[0]!.issues).toEqual([]);
-  const direct = createScenarioSimulationService(repository).createCombatSession(restoredScenario);
-  direct.advanceToFrame(60);
-  const fork = direct.fork(direct.runtime.save());
-  direct.advanceToFrame(120);
-  fork.advanceToFrame(120);
+  const direct = createNodeBattle(repository, restoredScenario);
+  direct.advance(60);
+  const uninterrupted = restoreAndAdvance(direct, 120);
   const expected = direct.collectResult();
   expect(
-    expected.receiptEntries
+    expected.receiptHistory
+      .toArray()
       .filter(entry => entry.event === 'DamageApplied')
       .map(entry => entry.frame),
   ).toEqual([0, 75, 90]);
-  expect(fork.collectResult()).toEqual(expected);
+  expect(uninterrupted).toEqual(expected);
 
   const packet = structuredClone(
     new ScenarioGameDataSelection(restoredScenario).capture(repository),
   );
-  const worker = createScenarioSimulationService(
-    createGameDataRepository(packet),
-  ).createCombatSession(restoredScenario);
-  worker.advanceToFrame(120);
+  const worker = createNodeBattle(createGameDataRepository(packet), restoredScenario);
+  worker.advance(120);
   expect(worker.collectResult()).toEqual(expected);
 });

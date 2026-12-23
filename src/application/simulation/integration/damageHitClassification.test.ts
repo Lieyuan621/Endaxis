@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { createTestTrack } from '../../../core/project/fixtures/track';
+import { firstScenarioEnemy } from '../../../core/project/level';
 import type { SkillCastDocument } from '../../../core/project/schema';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 
@@ -26,8 +27,10 @@ async function detonateCrystal(trigger: SkillCastDocument) {
     artificingLevels: [3, 3],
   };
   scenario.tracks[0] = track;
-  const run = await createEditorSimulationService().simulate(scenario, 220);
-  const hits = run.receiptEntries.filter(
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 220)
+  ).receiptHistory.toArray();
+  const hits = runReceipts.filter(
     entry => entry.event === 'DamageApplied' && entry.data?.castId === trigger.id,
   );
   const crystal = hits.find(hit => hit.data?.buffId === 'buff_common_originum_frozen');
@@ -58,6 +61,60 @@ it('终结技引爆同一结晶时按终结技结算，不获得连携加成', a
   expect(crystal?.damageTags).not.toContain('comboSkill');
 });
 
+it('击碎源石结晶致死时，首次增强回调中的破防实例尚未登记，不能被提前释放', async () => {
+  const scenario = createEmptyScenario('crystal', '源石结晶');
+  scenario.battle.enemyAutomaticDeath = true;
+  firstScenarioEnemy(scenario).enemy.editable.hp = 1000;
+  scenario.tracks[0] = createTestTrack('endministrator', 'endministrator', {
+    skillCasts: [cast('comboSkill', 'chr_0003_endminf_combo_skill', 1)],
+  });
+  scenario.tracks[1] = createTestTrack('gilberta', 'gilberta', {
+    skillCasts: [cast('comboSkill', 'chr_0013_aglina_combo_skill', 50)],
+  });
+  const { receiptHistory } = await createEditorSimulationService().simulate(scenario, 120);
+  const events = receiptHistory
+    .toArray()
+    .filter(
+      row =>
+        row.data?.buffId === 'buff_physical_no_guard' ||
+        (row.event === 'EnemyLifecycleChanged' && row.data?.current === 'dead') ||
+        (row.event === 'DamageApplied' && row.data?.buffId === 'buff_common_originum_frozen'),
+    );
+  expect(events.map(row => row.event)).toEqual([
+    'BuffCreated',
+    'BuffEnabledChanged',
+    'DamageApplied',
+    'EnemyLifecycleChanged',
+    'BuffEnhanceAttempted',
+    'BuffApplied',
+  ]);
+});
+
+it('寒冷爆发致死并释放宿主后，同一动作序列不再追加顿帧', async () => {
+  const scenario = createEmptyScenario('burst', '寒冷爆发');
+  scenario.battle.enemyAutomaticDeath = true;
+  firstScenarioEnemy(scenario).enemy.editable.hp = 3200;
+  scenario.battle.resourceRules.initialSp = 300;
+  scenario.tracks[0] = createTestTrack('tangtang', 'tangtang', {
+    skillCasts: [3, 79].map(frame => cast('battleSkill', 'chr_0027_tangtang_normal_skill', frame)),
+  });
+  const { receiptHistory } = await createEditorSimulationService().simulate(scenario, 150);
+  const rows = receiptHistory.toArray();
+  const hit = rows.find(
+    row =>
+      row.event === 'DamageApplied' && row.data?.buffId === 'buff_common_cryst_cryst_triggered',
+  )!;
+  const death = rows.find(
+    row => row.event === 'EnemyLifecycleChanged' && row.data?.current === 'dead',
+  )!;
+  expect(death.frame).toBe(hit.frame);
+  expect(
+    rows
+      .slice(death.sequence)
+      .some(row => row.event === 'TimeDilationStarted' && row.targetId === death.targetId),
+  ).toBe(false);
+});
+
 it('诀战技触发腐蚀时，异常伤害不继承战技本体的伤害标签', async () => {
   const scenario = createEmptyScenario('corrosion', '腐蚀');
   scenario.battle.resourceRules = { ...scenario.battle.resourceRules, initialSp: 300 };
@@ -66,8 +123,10 @@ it('诀战技触发腐蚀时，异常伤害不继承战技本体的伤害标签'
   });
   const trigger = cast('battleSkill', 'chr_0032_lizhiyan_normal_skill', 228);
   scenario.tracks[1] = createTestTrack('arcane', 'arcane', { skillCasts: [trigger] });
-  const run = await createEditorSimulationService().simulate(scenario, 400);
-  const hits = run.receiptEntries.filter(
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 400)
+  ).receiptHistory.toArray();
+  const hits = runReceipts.filter(
     entry => entry.event === 'DamageApplied' && entry.data?.castId === trigger.id,
   );
   const corrosion = hits.find(

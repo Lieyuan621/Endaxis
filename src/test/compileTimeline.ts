@@ -6,10 +6,7 @@ import type { ScenarioDocument } from '../core/project/schema';
 
 type TimelineTestIndex = Pick<
   GameDataRepository,
-  | 'actionPrograms'
-  | 'getOperator'
-  | 'getCommonDefinitionSources'
-  | 'getCommonAbilityEntityDefinitions'
+  'actionPrograms' | 'getOperator' | 'getCommonDefinitionSources'
 > &
   Partial<Pick<GameDataRepository, 'getWeapon' | 'getGear' | 'getGearSet'>>;
 
@@ -22,10 +19,7 @@ export function compileTimeline(scenario: ScenarioDocument, index: TimelineTestI
       getGearSet: () => null,
       ...index,
     }).map(build => ({ ...build, panel: resolveOperatorPanel(build) })),
-    index.getCommonAbilityEntityDefinitions?.(),
-    {
-      programs: index.actionPrograms,
-      commonDefinitionSources: index.getCommonDefinitionSources(),
-    },
+    index.actionPrograms,
+    index.actionPrograms.compileCommonDefinitions(index.getCommonDefinitionSources()),
   );
 }

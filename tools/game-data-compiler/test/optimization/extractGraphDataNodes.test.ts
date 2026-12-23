@@ -1,13 +1,11 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
-import { expect, it, vi } from 'vitest';
+import { graphBattle } from '../../../../src/application/simulation/testSupport/skillGraphFixture';
+
+import { expect, it } from 'vitest';
 import type { ActionGraphDefinition } from '../../src/compiler/intermediateDefinitions';
 import { extractGraphDataNodes } from '../../src/compiler/extractGraphDataNodes';
 import { finalizeDefinitionResources } from '../../src/compiler/finalizeDefinitions';
 import type { ActionGraphResourceDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
 import { createActionGraphCompilation } from '../../../../src/core/compiler/compileActionGraph';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor';
-import { ExplicitProbabilitySampleSource } from '../../../../src/core/combat/random/probabilitySampleSource';
 
 it('原生条件中的行为保留为求值时调用，IfElse 只消费布尔输入', () => {
   const graph = extractGraphDataNodes({
@@ -105,18 +103,18 @@ it.each(['off', 'report'] as const)(
       'conditionNode',
       'conditionNode',
     ]);
-    const samples = new ExplicitProbabilitySampleSource([0.25, 0.75]);
-    const sample = vi.spyOn(samples, 'nextProbabilitySample');
-    const executor = testCombatOperations({
-      blackboard: new ActionBlackboardOperationExecutor({ probabilitySamples: samples }),
-    });
-    const blackboard = new ActionBlackboard({ count: 0 });
-    expect(executor.evaluate(condition, { blackboard })).toBe(false);
-    expect(sample).not.toHaveBeenCalled();
-    blackboard.assignDynamic('count', 1);
-    expect(executor.evaluate(second.parameters.condition, { blackboard })).toBe(true);
-    expect(executor.evaluate(condition, { blackboard })).toBe(false);
-    expect(sample).toHaveBeenCalledTimes(2);
+    for (const count of [0, 1]) {
+      const battle = graphBattle(graph, {
+        blackboard: { count },
+        endFrame: 3,
+        scheduledSequences: [
+          { startFrame: 0, sequence: { $sequence: 'branch' } },
+          { startFrame: 1, sequence: { $sequence: 'second' } },
+        ],
+      });
+      battle.run();
+      expect(battle.sampleCounts().probability).toBe(count * 2);
+    }
     expect(source.nodes.branch!.action).not.toEqual(graph.nodes.branch!.action);
   },
 );

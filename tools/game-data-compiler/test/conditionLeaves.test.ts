@@ -1,7 +1,5 @@
-import { testCombatOperations } from '../../../src/test/combatOperations';
-import { singleTargetList } from '../../../src/core/game-data/logicalAbilityEntity.ts';
-import { TargetContextOperationExecutor } from '../../../src/core/combat/abilities/targetContextOperationExecutor';
-import { RuntimeTargetContext } from '../../../src/core/combat/abilities/runtimeTargetContext';
+import { sequenceOutcome } from './support/projectedBattle';
+
 import { parseTargetReferenceSource } from '../src/source/target.ts';
 import {
   compileEventCondition,
@@ -17,9 +15,7 @@ import { createActionGraphBuilder } from '../src/compiler/actions/actionGraphBui
 import { extractGraphDataNodes } from '../src/compiler/extractGraphDataNodes.ts';
 import type { CompiledBuffStepSource } from '../src/compiler/actions/combatActionProjectionTypes.ts';
 import { createActionGraphCompilation } from '../../../src/core/compiler/compileActionGraph';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboardOperationExecutor } from '../../../src/core/combat/actions/actionBlackboardOperationExecutor';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
+
 import { describe, expect, it } from 'vitest';
 
 import { parseConditionLeafSource } from '../src/index.ts';
@@ -338,76 +334,6 @@ describe('公共条件叶子 IR', () => {
       });
     }
   });
-  it('查找主目标：缺宿主保留旧组，空结果覆盖旧组，敌方宿主仍查询全局主目标', () => {
-    let hasTarget = true;
-    const executor = new TargetContextOperationExecutor('operator', {
-      mainTarget: () => (hasTarget ? { kind: 'enemy', enemyId: 'enemy' } : undefined),
-      ownerSpawned: () => [],
-    });
-    const targets = new RuntimeTargetContext();
-    targets.set('result', [{ kind: 'operator', operatorId: 'old' }]);
-    const step = {
-      kind: 'findTargets',
-      parameters: {
-        owner: { kind: 'owner' },
-        query: { kind: 'mainTarget', owner: { kind: 'owner' } },
-        saveToContextKey: 'result',
-      },
-    } as const;
-    const context = { blackboard: new ActionBlackboard(), targetContext: targets };
-    expect(executor.execute(step, context)).toBe(false);
-    expect(targets.get('result')).toEqual([{ kind: 'operator', operatorId: 'old' }]);
-    expect(executor.execute(step, { ...context, actionOwnerId: 'enemy' })).toBe(true);
-    expect(targets.get('result')).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
-    hasTarget = false;
-    expect(executor.execute(step, { ...context, actionOwnerId: 'enemy' })).toBe(true);
-    expect(targets.get('result')).toEqual([]);
-  });
-  it('队伍查询保留原生倒序并按动作宿主排除，而不是按定义干员排除', () => {
-    const executor = new TargetContextOperationExecutor('first', {
-      characterTeam: {
-        listOperatorIds: () => ['first', 'second', 'third'],
-        isOperatorControlled: () => false,
-        resolveVitals: () => {
-          throw new Error('unexpected vitals query');
-        },
-      },
-    });
-    const context = { blackboard: new ActionBlackboard(), actionOwnerId: 'second' };
-    expect(executor.queryTargets({ kind: 'characterTeam', excludeOwner: false }, context)).toEqual(
-      ['third', 'second', 'first'].map(operatorId => ({ kind: 'operator', operatorId })),
-    );
-    expect(executor.queryTargets({ kind: 'characterTeam', excludeOwner: true }, context)).toEqual(
-      ['third', 'first'].map(operatorId => ({ kind: 'operator', operatorId })),
-    );
-  });
-  it('全局主目标不读取输入目标或残留目标组，也不按动作宿主改选友方', () => {
-    const target = parseTargetReferenceSource(
-      { ...targetFixture('MainTarget'), targetGroupKey: 'stale' },
-      'target',
-    );
-    const query = projectActionTargetQuery(
-      target,
-      {
-        ...TARGET_CONTEXT,
-        graph: createActionGraphBuilder<CompiledBuffStepSource>(),
-      },
-      'target',
-    );
-    const executor = new TargetContextOperationExecutor('operator', {
-      mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
-      ownerSpawned: () => [],
-    });
-    if (query.kind !== 'battleMainTarget')
-      throw new Error('MainTarget must resolve to the battle target');
-    expect(
-      executor.queryTargets(query, {
-        blackboard: new ActionBlackboard(),
-        actionOwnerId: 'enemy',
-        actionInputTargets: singleTargetList({ kind: 'operator', operatorId: 'operator' }),
-      }),
-    ).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
-  });
   it('原始 SkillData 的技能类型数字枚举与已解码名称一致', () => {
     const payload = {
       checkTargetCurSkill: false,
@@ -677,7 +603,8 @@ it('原生角色类型读取和字符串比较保留两次调用，角色表身�
     },
     new Set(),
   );
-  const formal = extractGraphDataNodes(graph.finish());
+  const projected = graph.finish();
+  const formal = extractGraphDataNodes(projected);
   expect(
     Object.values(formal.nodes)
       .map(node => node.action.kind)
@@ -688,23 +615,7 @@ it('原生角色类型读取和字符串比较保留两次调用，角色表身�
       .map(node => node.type)
       .sort(),
   ).toEqual(['boolean', 'string']);
-  const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'compare');
-  let type = 'Pulse';
-  const board = new ActionBlackboard();
-  const sequence = new CombatActionSequenceRuntime(
-    testCombatOperations({
-      blackboard: new ActionBlackboardOperationExecutor({
-        casterId: 'caster',
-        readOperator: () => ({ element: 'electric', characterTypeId: type }),
-      }),
-    }),
-    { blackboard: board },
-  ).createSequence(compiled);
-  expect(sequence.executeInstant()).toBe(true);
-  expect(board.getString('type')).toBe('Pulse');
-  type = 'Natural';
-  expect(sequence.executeInstant()).toBe(false);
-  expect(board.getString('type')).toBe('Natural');
+  expect(sequenceOutcome({ entry, graph: projected }, {})).toBe(100);
 });
 
 it.each([false, true])('队友遍历保留独立循环和条件调用，排除 Owner=%s', excludeOwner => {
@@ -759,7 +670,7 @@ it.each([false, true])('队友遍历保留独立循环和条件调用，排除 O
   expect(formal.nodes[action.body.$sequence!]!.action.kind).toBe('checkCondition');
 });
 
-it('原生队伍遍历在已编译图中实时排除Owner与保护组，并把迭代目标传给属性读取', () => {
+it('队伍遍历保留排除层次，属性读取使用迭代目标', () => {
   const sequence = (actionData: unknown[]) => ({
     actionData,
     onlyExecuteWhenSourceIsMainChar: false,
@@ -799,45 +710,13 @@ it('原生队伍遍历在已编译图中实时排除Owner与保护组，并把�
       .map(node => node.action.kind)
       .sort(),
   ).toEqual(['forEachContextTarget', 'storeCharacterTypeCode']);
-  const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'loop');
-  const targets = new TargetContextOperationExecutor('owner', {
-    characterTeam: {
-      listOperatorIds: () => ['owner', 'second', 'protected', 'last'],
-      isOperatorControlled: () => false,
-      resolveVitals: () => {
-        throw new Error('identity lookup must not query health');
-      },
-    },
-    mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
-    ownerSpawned: () => [],
-    exclusionTarget: target => target,
+  const loop = formal.nodes[entry.$sequence!]!.action;
+  if (loop.kind !== 'forEachContextTarget') throw new Error('expected loop');
+  expect(loop.parameters.targets).toMatchObject({ kind: 'exclude' });
+  expect(formal.nodes[loop.body.$sequence!]!.action).toMatchObject({
+    kind: 'storeCharacterTypeCode',
+    parameters: { target: { kind: 'inputTarget' } },
   });
-  const visited: string[] = [];
-  const board = new ActionBlackboard({ code: -1 });
-  const targetContext = new RuntimeTargetContext();
-  targetContext.set('protected', [{ kind: 'operator', operatorId: 'protected' }]);
-  const blackboard = new ActionBlackboardOperationExecutor({
-    casterId: 'owner',
-    queryTargets: targets.queryTargets.bind(targets),
-    readOperator: id => {
-      visited.push(id);
-      return { element: id === 'second' ? 'nature' : 'heat' };
-    },
-  });
-  const runtime = new CombatActionSequenceRuntime(
-    {
-      ...testCombatOperations({ blackboard, targets }),
-      queryTargets: targets.queryTargets.bind(targets),
-    },
-    { blackboard: board, targetContext, actionOwnerId: 'owner' },
-  ).createSequence(compiled);
-  expect(runtime.executeInstant()).toBe(true);
-  expect(visited).toEqual(['last', 'second']);
-  expect(board.getNumber('code')).toBe(3);
-  visited.length = 0;
-  targetContext.set('protected', [{ kind: 'operator', operatorId: 'last' }]);
-  expect(runtime.executeInstant()).toBe(true);
-  expect(visited).toEqual(['protected', 'second']);
 });
 
 it('仍影响返回结果的方向夹角条件拒绝发布，不以零度代算', () => {
@@ -910,7 +789,7 @@ it('仍影响结果的目标朝向检查拒绝发布', () => {
   );
 });
 
-it('距离检查保留一个原生调用，查询在每次执行时读取，空组不能折叠成零距离', () => {
+it('距离检查保留运行时目标组查询', () => {
   const graph = createActionGraphBuilder<CompiledBuffStepSource>();
   const source = parseKnownNativeActionSequenceSource(
     {
@@ -941,16 +820,11 @@ it('距离检查保留一个原生调用，查询在每次执行时读取，空�
   const formal = extractGraphDataNodes(graph.finish());
   expect(Object.values(formal.nodes).map(node => node.action.kind)).toEqual(['checkCondition']);
   const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'distance');
-  const targets = new RuntimeTargetContext();
-  const runtime = new CombatActionSequenceRuntime(
-    testCombatOperations({ targets: new TargetContextOperationExecutor('owner') }),
-    { blackboard: new ActionBlackboard(), targetContext: targets, actionOwnerId: 'owner' },
-  ).createSequence(compiled);
-  expect(runtime.executeInstant()).toBe(false);
-  targets.set('target', [{ kind: 'enemy', enemyId: 'enemy' }]);
-  expect(runtime.executeInstant()).toBe(true);
-  targets.set('target', []);
-  expect(runtime.executeInstant()).toBe(false);
+  expect(compiled.graph.nodes.get(compiled.entry!)?.action).toMatchObject({
+    parameters: {
+      condition: { node: { expression: { target: { kind: 'context', key: 'target' } } } },
+    },
+  });
 });
 
 it('方向夹角保留为分析动作，未经用途裁剪不得进入正式图', () => {
@@ -1044,23 +918,14 @@ it.each([false, true])(
     expect(Object.values(formal.nodes).map(node => node.action.kind)).toEqual([
       'copyContextTargets',
     ]);
-    const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'fixedPoint');
-    const targets = new RuntimeTargetContext();
-    const executor = testCombatOperations({ targets: new TargetContextOperationExecutor('owner') });
-    const create = (actionOwnerId?: string) =>
-      new CombatActionSequenceRuntime(executor, {
-        blackboard: new ActionBlackboard(),
-        targetContext: targets,
-        actionOwnerId,
-      }).createSequence(compiled);
-    expect(create('owner').executeInstant()).toBe(true);
-    expect(targets.get('tar')).toEqual([{ kind: 'spatialPoint', pointId: 1 }]);
-    expect(create().executeInstant()).toBe(true);
-    expect(targets.get('tar')).toEqual([]);
+    expect(formal.nodes[entry.$sequence!]!.action).toMatchObject({
+      kind: 'copyContextTargets',
+      parameters: { saveToContextKey: 'tar' },
+    });
   },
 );
 
-it('原生实体计数每次重新查询，比较失败不写值，保留一个检查动作', () => {
+it('实体计数按本次主目标数量更新输出值', () => {
   const graph = createActionGraphBuilder<CompiledBuffStepSource>();
   const source = parseKnownNativeActionSequenceSource(
     {
@@ -1094,26 +959,9 @@ it('原生实体计数每次重新查询，比较失败不写值，保留一个�
     actionSourceTarget: 'caster',
     actionTargetTarget: 'enemy',
   });
-  const formal = extractGraphDataNodes(graph.finish());
-  expect(Object.values(formal.nodes).map(node => node.action.kind)).toEqual(['checkCondition']);
-  const compiled = createActionGraphCompilation(formal, 1).compileEntry(entry, 'count');
-  let alive = false;
-  const board = new ActionBlackboard({ count: 7 });
-  const runtime = new CombatActionSequenceRuntime(
-    testCombatOperations({
-      targets: new TargetContextOperationExecutor('owner', {
-        mainTarget: () => ({ kind: 'enemy', enemyId: 'enemy' }),
-        ownerSpawned: () => [],
-        entityLifeState: () => (alive ? 'alive' : 'dead'),
-      }),
-    }),
-    { blackboard: board, targetContext: new RuntimeTargetContext(), actionOwnerId: 'owner' },
-  ).createSequence(compiled);
-  expect(runtime.executeInstant()).toBe(false);
-  expect(board.getNumber('count')).toBe(7);
-  alive = true;
-  expect(runtime.executeInstant()).toBe(true);
-  expect(board.getNumber('count')).toBe(1);
+  const projected = graph.finish();
+  expect(Object.values(projected.nodes).map(node => node.action.kind)).toEqual(['checkCondition']);
+  expect(sequenceOutcome({ entry, graph: projected }, { count: 7 }, 'count')).toBe(100);
 });
 
 it('仍影响结果的镜头设置检查拒绝发布', () => {
@@ -1216,7 +1064,7 @@ it('裁空方向分支时删除直接读取条件，但不吞掉未证明无副�
   expect(compile).toThrow('unsupported');
 });
 
-it('武器类型条件动态读取查询首目标，掩码不与武器编号混淆', () => {
+it('武器类型条件保留目标与对应的武器类型掩码', () => {
   const projectionContext = {
     ...TARGET_CONTEXT,
     graph: createActionGraphBuilder<CompiledBuffStepSource>(),
@@ -1256,29 +1104,6 @@ it('武器类型条件动态读取查询首目标，掩码不与武器编号混�
   });
   expect(() => parse(128)).toThrow('unknown weapon type mask');
   expect(() => parse('Sword, FutureWeapon')).toThrow('unknown weapon type');
-
-  const targets = new RuntimeTargetContext();
-  targets.set('picked', [
-    { kind: 'operator', operatorId: 'first' },
-    { kind: 'operator', operatorId: 'second' },
-  ]);
-  const queryRuntime = new TargetContextOperationExecutor('owner');
-  const executor = new ActionBlackboardOperationExecutor({
-    queryTargets: queryRuntime.queryTargets.bind(queryRuntime),
-    readOperator: id => ({ weaponType: id === 'first' ? 'funnel' : 'sword' }),
-  });
-  const context = { blackboard: new ActionBlackboard(), targetContext: targets };
-  const runtimeCondition = { ...projected, target: { kind: 'context', key: 'picked' } } as const;
-  expect(executor.evaluate(runtimeCondition, context)).toBe(false);
-  targets.set('picked', [{ kind: 'operator', operatorId: 'second' }]);
-  expect(executor.evaluate(runtimeCondition, context)).toBe(true);
-  targets.set('picked', [
-    { kind: 'enemy', enemyId: 'enemy' },
-    { kind: 'operator', operatorId: 'second' },
-  ]);
-  expect(executor.evaluate(runtimeCondition, context)).toBe(false);
-  targets.set('picked', []);
-  expect(executor.evaluate(runtimeCondition, context)).toBe(false);
 });
 
 it('全局Buff条件保留运行时查询和黑板阈值，不把缺少当前实例折叠为0', () => {

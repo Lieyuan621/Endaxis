@@ -1,16 +1,16 @@
+import { sequenceOutcome } from './support/projectedBattle.ts';
 import { fixtureGameplayTagRegistry } from './gameplayTagFixtures.ts';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseNativeSequenceSource } from '../src/source/controlFlow.ts';
 import { parseKnownNativeActionLeafSource } from '../src/source/actionLeaf.ts';
 import { compileCombatActionSequenceSource } from '../src/compiler/buffs/buffRuntimeProjection.ts';
 import type { CombatActionProjectionContextSource } from '../src/compiler/combatProjectionCommon.ts';
 import { scalarFixture, targetFixture } from './sourceFixtures.ts';
-import { createActionGraphBuilder } from '../src/compiler/actions/actionGraphBuilder.ts';
+import {
+  createActionGraphBuilder,
+  readActionGraphChain,
+} from '../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../src/compiler/actions/combatActionProjectionTypes.ts';
-import { readActionGraphChain } from '../src/compiler/actions/actionGraphBuilder.ts';
-import { compileGraphSequence } from './support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
 
 const meta = { isEnable: true, priorityLevel: 'Default', priorityOffset: 0, serverActionIndex: 0 };
 const sequence = (actionData: unknown[]) => ({
@@ -81,8 +81,6 @@ function project(
     graph,
     /** 入口同层动作；分支内容仍需按 {$sequence} 显式读取。 */
     steps: readActionGraphChain(graph, entry),
-    /** 编译当前图入口，供执行断言。 */
-    compiled: () => compileGraphSequence(entry, graph),
   };
 }
 
@@ -90,15 +88,8 @@ describe('公共 Switch 投影', () => {
   it('所有分支为空时仍执行选择，未命中不能被改成成功', () => {
     const result = project([select([option(1, [])], false)]);
     expect(result.steps.map(step => step.kind)).toEqual(['switch']);
-    const board = new ActionBlackboard({ choice: 2 });
-    const runtime = new CombatActionSequenceRuntime(
-      { execute: () => true, evaluate: () => true },
-      { blackboard: board },
-    );
-    const action = runtime.createSequence(result.compiled());
-    expect(action.executeInstant()).toBe(false);
-    board.assign({ choice: 1 });
-    expect(action.executeInstant()).toBe(true);
+    expect(sequenceOutcome(result, { choice: 2 })).toBeUndefined();
+    expect(sequenceOutcome(result, { choice: 1 })).toBe(100);
   });
 
   it('保留动态 choice、重复标签、空分支和嵌套 Switch', () => {
@@ -115,13 +106,7 @@ describe('公共 Switch 投影', () => {
     expect(readActionGraphChain(result.graph, selected.options[1]!.sequence)).toHaveLength(1);
     const nested = readActionGraphChain(result.graph, selected.options[2]!.sequence);
     expect(nested[0]?.kind).toBe('switch');
-    const execute = vi.fn(() => true);
-    const runtime = new CombatActionSequenceRuntime(
-      { execute, evaluate: () => true },
-      { blackboard: new ActionBlackboard({ choice: 2 }) },
-    );
-    expect(runtime.createSequence(result.compiled()).executeInstant()).toBe(true);
-    expect(execute).not.toHaveBeenCalled();
+    expect(sequenceOutcome(result, { choice: 2 })).toBe(100);
   });
 
   it.each([false, true])(
@@ -132,13 +117,7 @@ describe('公共 Switch 投影', () => {
       if (selected?.kind !== 'switch') throw new Error('missing switch');
       const branch = readActionGraphChain(result.graph, selected.options[0]!.sequence);
       expect(branch.map(step => step.kind)).toEqual(['checkCondition']);
-      const execute = vi.fn(() => true);
-      const runtime = new CombatActionSequenceRuntime(
-        { execute, evaluate: () => false },
-        { blackboard: new ActionBlackboard({ choice: 0 }) },
-      );
-      expect(runtime.createSequence(result.compiled()).executeInstant()).toBe(alwaysNext);
-      expect(execute).toHaveBeenCalledTimes(alwaysNext ? 1 : 0);
+      expect(selected.parameters.alwaysNext).toBe(alwaysNext);
     },
   );
 

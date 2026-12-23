@@ -5,6 +5,7 @@ import { enemyTargetInputs } from '../../../core/project/scenarioMarkers';
 import type { EnemyInstanceDocument } from '../../../core/project/schema';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { projectEnemyTimelines } from './enemyTimelines';
+import { timelineReceiptGroups } from './timelineReceiptGroups';
 import {
   projectPoiseCurve,
   readPoiseChanges,
@@ -18,7 +19,7 @@ export function projectPublishedEnemies(published: PublishedScenarioSimulation) 
   const enemies = levelEnemies(scenario.level);
   const initialFrame = -scenario.battle.prepFrames;
   const timelines = projectEnemyTimelines(
-    run.receiptHistory.toArray(),
+    timelineReceiptGroups(run.receiptHistory).vitals,
     { order: enemies.map(e => e.id), switches: enemyTargetInputs(scenario) },
     initialFrame,
     run.frame,

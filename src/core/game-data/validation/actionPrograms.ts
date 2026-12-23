@@ -10,7 +10,6 @@ import {
   ACTION_VALUE_CALCULATION_OPERATIONS,
   ACTION_VALUE_OPERATIONS,
   BUFF_SINGLE_TARGETS,
-  COMBAT_STEP_KINDS,
   type CombatStepKind,
   DAMAGE_CALCULATIONS,
   OPERATOR_ATTRIBUTES,
@@ -84,12 +83,10 @@ import {
   validateHealerSelection,
   validateTargetQuery,
 } from './combatConditions';
-import { validateActionGraph } from '../../action-graph/actionGraphValidation';
+import { isCombatStepKind, validateActionGraph } from '../../action-graph/actionGraphValidation';
 import type { ActionGraphDefinition } from '../../../../packages/game-data-contract/src/actionGraph';
 import { ActionGraphEntries, validateActionGraphReference } from './actionGraphEntries';
 import { validateBuffApplication } from './buffApplication';
-
-const STEP_KINDS = new Set<string>(COMBAT_STEP_KINDS);
 
 const MULTIPLY_ATTRIBUTE_CALCULATION_ATTRIBUTES_SET = new Set<string>([
   ...OPERATOR_ATTRIBUTES,
@@ -337,10 +334,6 @@ const damageTargetFields = {
     else oneOf(['enemy', 'actionInputTarget'])(value, path, out);
   }),
 };
-
-function isCombatStepKind(kind: string): kind is CombatStepKind {
-  return STEP_KINDS.has(kind);
-}
 
 const validateGlobalBuffDefinition = objectFields({
   stackingType: oneOf(['unlimited', 'stack']),

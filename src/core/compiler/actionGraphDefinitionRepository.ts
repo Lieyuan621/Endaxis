@@ -1,4 +1,8 @@
-import { EMPTY_GRAPH_IMPORTS, type ActionGraphImports } from './actionGraphImports';
+import {
+  createEntityImports,
+  EMPTY_GRAPH_IMPORTS,
+  type ActionGraphImports,
+} from './actionGraphImports';
 export type { ActionGraphImports } from './actionGraphImports';
 import type {
   ActionGraphDefinition,
@@ -7,7 +11,7 @@ import type {
 import type { OperatorAbilityEntityDefinitions } from '../game-data/operatorDefinition';
 import type { CommonDefinitionSource } from '../game-data/gameDataRepository';
 import { compileCommonDefinitionSources } from './compileCommonDefinitionSources';
-import { compileIndependentAbilityEntityDefinitions } from './compileCommonAbilityEntityImports';
+import type { CompiledAbilityEntityChildSkillProgram } from './combatProgram';
 import {
   createActionGraphCompilation,
   prepareActionGraphDefinition,
@@ -29,10 +33,6 @@ export class ActionGraphDefinitionRepository {
     OperatorAbilityEntityDefinitions,
     WeakMap<ActionGraphImports, Map<number, ActionGraphImports>>
   >();
-  readonly #mergedImports = new WeakMap<
-    ActionGraphImports,
-    WeakMap<ActionGraphImports, ActionGraphImports>
-  >();
 
   /** 公共资源集合随定义仓库发布，不随场景或技能落点重新建立。 */
   compileCommonDefinitions(sources: readonly CommonDefinitionSource[]) {
@@ -46,13 +46,21 @@ export class ActionGraphDefinitionRepository {
     return compiled;
   }
 
-  /** 同一份本地定义、外部依赖和等级共享模板；实体实例仍由运行时独立创建。 */
+  importsFor(
+    definitions: OperatorAbilityEntityDefinitions | undefined,
+    external?: (level: number) => ActionGraphImports,
+  ): (level: number) => ActionGraphImports {
+    return level => this.compileAbilityEntities(definitions, level, external?.(level));
+  }
+
+  /** 模板按所属定义、外部依赖和技能等级隔离，实体实例由战斗内核创建。 */
   compileAbilityEntities(
     definitions: OperatorAbilityEntityDefinitions = EMPTY_ENTITIES,
     level: number,
     external: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
   ): ActionGraphImports {
     if (!Number.isSafeInteger(level) || level < 0) throw new Error('invalid entity skill level');
+    if (definitions === EMPTY_ENTITIES) return external;
     this.#publish(definitions);
     Object.freeze(external);
     let contexts = this.#entityDefinitions.get(definitions);
@@ -61,34 +69,15 @@ export class ActionGraphDefinitionRepository {
     if (!levels) contexts.set(external, (levels = new Map()));
     let compiled = levels.get(level);
     if (!compiled) {
-      compiled = compileIndependentAbilityEntityDefinitions(definitions, level, this, external);
+      compiled = createEntityImports(definitions, level, this, external);
       levels.set(level, compiled);
     }
     return compiled;
   }
 
-  /** 保留两侧资源自身的身份，仅复用供引用查找的合并表。 */
-  mergeResourceImports(
-    external: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
-    local: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
-  ): ActionGraphImports {
-    Object.freeze(external);
-    Object.freeze(local);
-    let locals = this.#mergedImports.get(external);
-    if (!locals) this.#mergedImports.set(external, (locals = new WeakMap()));
-    let merged = locals.get(local);
-    if (!merged) {
-      merged = Object.freeze({
-        abilityEntities: Object.freeze({ ...external.abilityEntities, ...local.abilityEntities }),
-      });
-      locals.set(local, merged);
-    }
-    return merged;
-  }
-
   readonly #graphs = new WeakMap<
     ActionGraphDefinition | ActionGraphResourceDefinition,
-    WeakMap<object, WeakMap<object, Map<number, ActionGraphCompilation>>>
+    WeakMap<ActionGraphImports, Map<number, ActionGraphCompilation>>
   >();
   readonly #published = new WeakSet<object>();
   readonly #prepared = new WeakMap<
@@ -105,47 +94,33 @@ export class ActionGraphDefinitionRepository {
     return prepared;
   };
 
-  /** 是否引用外部资源由图结构决定，与技能等级和摆放位置无关。 */
-  requiresResourceImports(graph: ActionGraphResourceDefinition): boolean {
-    return this.#prepare(graph).requiresResourceImports;
-  }
-
   compile(
     graph: ActionGraphDefinition | ActionGraphResourceDefinition,
     level: number,
-    entities: OperatorAbilityEntityDefinitions = EMPTY_ENTITIES,
     imports: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
+    callbacks?: ReadonlyMap<string, CompiledAbilityEntityChildSkillProgram>,
   ): ActionGraphCompilation {
-    this.#publish(graph);
-    this.#publish(entities);
+    const prepared = this.#prepare(graph);
+    const resources = prepared.requiresEntities ? imports : EMPTY_GRAPH_IMPORTS;
+    const create = () =>
+      createActionGraphCompilation(graph, level, {
+        prepared,
+        resourceImports: resources,
+        callbackSkills: prepared.requiresCallbacks ? callbacks : undefined,
+        bindChild: (child, scope) => this.compile(child, level, resources, scope).compileEntry,
+      });
+    // $skill 指向外层的回调实例，不能跨调用位置共享。
+    if (prepared.requiresCallbacks && callbacks?.size) return create();
     let contexts = this.#graphs.get(graph);
     if (!contexts) {
       contexts = new WeakMap();
       this.#graphs.set(graph, contexts);
     }
-    let importsByContext = contexts.get(entities);
-    if (!importsByContext) {
-      importsByContext = new WeakMap();
-      contexts.set(entities, importsByContext);
-    }
-    // Only freeze the import directory. Compiled graphs lazily fill their own node maps.
-    Object.freeze(imports);
-    let levels = importsByContext.get(imports);
-    if (!levels) {
-      levels = new Map();
-      importsByContext.set(imports, levels);
-    }
+    let levels = contexts.get(resources);
+    if (!levels) contexts.set(resources, (levels = new Map()));
     let compilation = levels.get(level);
     if (!compilation) {
-      compilation = createActionGraphCompilation(
-        graph,
-        level,
-        undefined,
-        entities,
-        imports,
-        undefined,
-        this.#prepare,
-      );
+      compilation = create();
       levels.set(level, compilation);
     }
     return compilation;

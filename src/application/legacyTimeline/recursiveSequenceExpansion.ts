@@ -7,7 +7,7 @@
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
 import type { EndaxisProjectDocument } from '../../core/project/schema';
 import type { RecursiveSkillChain } from '../simulation/recursiveSkillChain';
-import type { ScenarioSimulationService } from '../simulation/scenarioSimulationService';
+import type { EditorSimulation } from '../simulation/editorSimulation';
 import { resolveSkillGroupPlacementSkills } from '../editor/skillGroupPlacement';
 
 type UnknownRecord = Record<string, unknown>;
@@ -35,7 +35,7 @@ export function expandLegacyRecursiveSkillSequences(
   project: EndaxisProjectDocument,
   preparedSource: unknown,
   repository: GameDataRepository,
-  simulation: ScenarioSimulationService,
+  simulation: Pick<EditorSimulation, 'planRecursiveSkillChain'>,
 ): { expansions: LegacySequenceExpansion[]; issues: { path: string; message: string }[] } {
   const root = record(preparedSource);
   const sourceScenarios = records(root?.scenarioList);

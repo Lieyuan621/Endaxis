@@ -1,3 +1,4 @@
+import { boundEntity } from '../../test/compiledGraphEntry';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -5,7 +6,10 @@ import type {
   ActionGraphResourceDefinition,
   ActionGraphStep,
 } from '../../../packages/game-data-contract/src/actionGraph';
-import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs.ts';
+import type {
+  CombatBuffDefinitionEntry,
+  SkillBuffDefinition,
+} from '../../../packages/game-data-contract/src/buffs.ts';
 import type {
   AbilityEntityDefinition,
   SkillDefinition,
@@ -17,12 +21,8 @@ import { ActionGraphDefinitionRepository } from './actionGraphDefinitionReposito
 import { rootActionSteps } from './actionProgramInspection';
 import type { ResolvedCombatStep, ResolvedCombatStepForKind } from './combatProgram';
 import { createActionGraphCompilation } from './compileActionGraph';
-import { createIndependentAbilityEntityImportResolver } from './compileCommonAbilityEntityImports';
-import {
-  compileIndependentAbilityEntityResource,
-  compileIndependentBuffResource,
-  compileSkill,
-} from './compileSkill';
+import { compileCatalogBuff, compileIndependentBuffResource } from './compileBuff';
+import { compileSkill } from './compileSkill';
 
 /**
  * 把一条纯线性 ActionGraphStep 链铺成同图节点并返回入口身份。
@@ -77,7 +77,7 @@ it('keeps step kind, parameters and sequence fields correlated through the publi
   >();
   expectTypeOf<ResolvedCombatStepForKind<'once'>>().not.toBeNever();
   const emptyBody = {
-    graph: createActionGraphCompilation({ nodes: {} }, 1, 'test').compileAll(),
+    graph: createActionGraphCompilation({ nodes: {} }, 1).compileAll(),
     entry: null,
     callSite: 'test',
   };
@@ -136,7 +136,7 @@ describe('compileSkill', () => {
     };
     const programs = new ActionGraphDefinitionRepository();
     const compiledBuff = compileIndependentBuffResource(buff, 'buff', programs);
-    const compiledEntity = compileIndependentAbilityEntityResource(entity, 'entity', 1, programs);
+    const compiledEntity = programs.compileAbilityEntities({ entity }, 1).getEntity('entity')!;
     expect(compiledEntity.childSkill?.normalSkillSubType).toBe('additionalNormalSkill');
     const buffEntry = compiledBuff.lifecycleSequences?.start?.[0];
     const entityEntry = compiledEntity.childSkill?.timelineActions[0]?.sequence;
@@ -185,13 +185,10 @@ describe('compileSkill', () => {
         },
       },
     };
-    const resolve = createIndependentAbilityEntityImportResolver(
-      { self: entity },
-      new ActionGraphDefinitionRepository(),
-    );
-    const compiled = resolve(1).abilityEntities.self!;
+    const resolve = new ActionGraphDefinitionRepository().importsFor({ self: entity });
+    const compiled = resolve(1).getEntity('self')!;
     const entry = compiled.childSkill!.timelineActions[0]!.sequence;
-    expect(entry.graph.abilityEntityDefinitions.self).toBe(compiled);
+    expect(boundEntity(entry.graph, 'self')).toBe(compiled);
   });
 
   it('两份独立能力实体可以相互引用，且相同节点名不串图', () => {
@@ -228,18 +225,18 @@ describe('compileSkill', () => {
         },
       },
     });
-    const resolve = createIndependentAbilityEntityImportResolver(
-      { first: entity('first', 'second'), second: entity('second', 'first') },
-      new ActionGraphDefinitionRepository(),
-    );
+    const resolve = new ActionGraphDefinitionRepository().importsFor({
+      first: entity('first', 'second'),
+      second: entity('second', 'first'),
+    });
     const definitions = resolve(1);
     const firstGraph =
-      definitions.abilityEntities.first!.childSkill!.timelineActions[0]!.sequence.graph;
+      definitions.getEntity('first')!.childSkill!.timelineActions[0]!.sequence.graph;
     const secondGraph =
-      definitions.abilityEntities.second!.childSkill!.timelineActions[0]!.sequence.graph;
+      definitions.getEntity('second')!.childSkill!.timelineActions[0]!.sequence.graph;
     expect(firstGraph).not.toBe(secondGraph);
-    expect(firstGraph.abilityEntityDefinitions.second).toBe(definitions.abilityEntities.second);
-    expect(secondGraph.abilityEntityDefinitions.first).toBe(definitions.abilityEntities.first);
+    expect(boundEntity(firstGraph, 'second')).toBe(definitions.getEntity('second'));
+    expect(boundEntity(secondGraph, 'first')).toBe(definitions.getEntity('first'));
     expect(resolve(1)).toBe(definitions);
   });
 
@@ -265,7 +262,6 @@ describe('compileSkill', () => {
     });
     const program = compileSkill({
       operatorId: 'owner',
-      skillGroupKey: 'battleSkill',
       skillType: 'battleSkill',
       skillLevel: 1,
       skill,
@@ -297,7 +293,6 @@ describe('compileSkill', () => {
     });
     const program = compileSkill({
       operatorId: 'owner',
-      skillGroupKey: 'battleSkill',
       skillType: 'battleSkill',
       skillLevel: 1,
       skill,
@@ -324,7 +319,6 @@ describe('compileSkill', () => {
     ] as const;
     const compiled = compileSkill({
       operatorId: 'fixture',
-      skillGroupKey: 'battleSkill',
       skillType: 'battleSkill',
       skillLevel: 2,
       skill: linearSkill({
@@ -395,7 +389,6 @@ describe('compileSkill', () => {
     });
     const compiled = compileSkill({
       operatorId: 'antal',
-      skillGroupKey: 'comboSkill',
       skillType: 'comboSkill',
       skillLevel: 2,
       skill,
@@ -515,7 +508,6 @@ describe('compileSkill', () => {
       rootActionSteps(
         compileSkill({
           operatorId: 'fixture',
-          skillGroupKey: 'comboSkill',
           skillType: 'comboSkill',
           skillLevel: 2,
           skill,
@@ -577,7 +569,6 @@ describe('compileSkill', () => {
 
     const program = compileSkill({
       operatorId: 'fixture',
-      skillGroupKey: 'combo',
       skillType: 'comboSkill',
       skillLevel: 2,
       skill,
@@ -657,13 +648,9 @@ describe('compileSkill', () => {
         },
       },
     };
-    const imports = createIndependentAbilityEntityImportResolver(
-      templates,
-      new ActionGraphDefinitionRepository(),
-    )(2);
+    const imports = new ActionGraphDefinitionRepository().importsFor(templates)(2);
     const program = compileSkill({
       operatorId: 'fixture',
-      skillGroupKey: 'combo',
       skillType: 'comboSkill',
       skillLevel: 2,
       skill,
@@ -671,7 +658,7 @@ describe('compileSkill', () => {
       resourceImports: imports,
     });
 
-    expect(rootActionSteps(program.timelineActions[0]?.sequence!)[0]).toEqual({
+    expect(rootActionSteps(program.timelineActions[0]?.sequence!)[0]).toMatchObject({
       kind: 'spawnAbilityEntity',
       parameters: {
         abilityEntityId: 'entity',
@@ -679,7 +666,7 @@ describe('compileSkill', () => {
         dieWhenSourceDies: false,
       },
     });
-    const child = program.abilityEntityDefinitions!.entity!.childSkill!;
+    const child = boundEntity(program.timelineActions[0]!.sequence.graph, 'entity').childSkill!;
     expect(child.initialBlackboard).toEqual({ coefficient: 2 });
     expect(rootActionSteps(child.timelineActions[0]!.sequence)).toMatchObject([
       { kind: 'dealDamage', parameters: { attackScale: 5 } },
@@ -712,7 +699,6 @@ describe('compileSkill', () => {
     expect(() =>
       compileSkill({
         operatorId: 'fixture',
-        skillGroupKey: 'battleSkill',
         skillType: 'battleSkill',
         skillLevel: 1,
         skill,
@@ -742,7 +728,6 @@ describe('compileSkill', () => {
 
     const program = compileSkill({
       operatorId: 'fixture',
-      skillGroupKey: 'finisher',
       skillType: 'finisher',
       skillLevel: 2,
       skill,
@@ -764,7 +749,6 @@ describe('compileSkill', () => {
     expect(() =>
       compileSkill({
         operatorId: 'fixture',
-        skillGroupKey: 'comboSkill',
         skillType: 'comboSkill',
         skillLevel: 1,
         skill,
@@ -794,7 +778,6 @@ describe('compileSkill', () => {
 
     const program = compileSkill({
       operatorId: 'fixture',
-      skillGroupKey: 'comboSkill',
       skillType: 'comboSkill',
       skillLevel: 2,
       skill,
@@ -824,7 +807,6 @@ describe('compileSkill', () => {
     expect(() =>
       compileSkill({
         operatorId: 'fixture',
-        skillGroupKey: 'battleSkill',
         skillType: 'battleSkill',
         skillLevel: 1,
         skill: incomplete,
@@ -839,7 +821,6 @@ describe('compileSkill', () => {
     expect(() =>
       compileSkill({
         operatorId: perlica.slug,
-        skillGroupKey: 'battleSkill',
         skillType: 'battleSkill',
         skillLevel: 13,
         skill,
@@ -862,7 +843,6 @@ describe('compileSkill', () => {
     expect(() =>
       compileSkill({
         operatorId: 'fixture',
-        skillGroupKey: 'battleSkill',
         skillType: 'battleSkill',
         skillLevel: 1,
         skill: incomplete,
@@ -898,4 +878,30 @@ describe('compileSkill', () => {
       ]),
     );
   });
+});
+
+it('同一份目录定义的编译结果保留表现、修正和标签', () => {
+  const entry: CombatBuffDefinitionEntry = {
+    id: 'buff.visible',
+    stackingType: 'refresh',
+    presentation: {
+      nameKey: 'buff.visible.name',
+      icon: 'endaxis:icons/icon_buff_visible',
+      visible: true,
+      showInSquadIcon: true,
+    },
+    attributeModifiers: [{ attribute: 'MaxHp', slot: 'multiplier', value: 0.2 }],
+    applyTags: ['Buff/Visible'],
+  };
+  const result = compileCatalogBuff(entry);
+  expect(result).toMatchObject({
+    presentation: entry.presentation,
+    attributeModifiers: entry.attributeModifiers,
+    applyTags: entry.applyTags,
+  });
+});
+it('生命周期回调不能引用不存在的动作图', () => {
+  expect(() =>
+    compileCatalogBuff({ id: 'buff.missing', stackingType: 'refresh', lifecycleSequences: {} }),
+  ).toThrow('require their own action graph');
 });

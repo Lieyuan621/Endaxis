@@ -29,9 +29,9 @@ import type {
 } from '../game-data/operatorDefinition';
 import type { ResolvedActionSequence, ResolvedSkillBuffDefinition } from './combatProgram';
 import { resolveBlackboardValues, resolveLevelValue } from './compileActionValues';
-import { compileIndependentBuffResource } from './compileSkill';
-import type { EquipmentContributionSource } from '../combat/state/foundationState';
-export type { EquipmentContributionSource } from '../combat/state/foundationState';
+import { compileIndependentBuffResource } from './compileBuff';
+import type { EquipmentContributionSource } from '../combat/receipt/combatFacts';
+export type { EquipmentContributionSource } from '../combat/receipt/combatFacts';
 
 /** 等级值已展开、可交给 Build Resolver 聚合的常驻修正。 */
 export type ResolvedEquipmentModifier =
@@ -72,8 +72,7 @@ export type ResolvedEquipmentModifier =
 /** 动作序列已解析，但尚未注册到事件总线的一项配装监听器。 */
 interface CompiledEquipmentEventHandlerBase {
   readonly key: string;
-  /** 编译器始终写入；可选只为兼容外部测试/装配端口的旧记录。 */
-  readonly priority?: number;
+  readonly priority: number;
   readonly condition?: CompiledCondition;
   readonly sequence: ResolvedActionSequence;
 }
@@ -94,6 +93,14 @@ export interface CompiledEquipmentContribution {
   readonly blackboard?: Readonly<Record<string, number>>;
   readonly enableSequence?: ResolvedActionSequence;
   readonly initializationSequence?: ResolvedActionSequence;
+}
+
+/** 仅有事件响应的装备也有自己的变量，但没有启用动作或开场动作。 */
+export interface CompiledEquipmentAbility extends Pick<
+  CompiledEquipmentContribution,
+  'source' | 'eventHandlers' | 'blackboard' | 'enableSequence' | 'initializationSequence'
+> {
+  readonly key: string;
 }
 
 /** 面板只需静态修正；不为它编译装备内部的行为图和 Buff 程序。 */
@@ -127,7 +134,7 @@ function graphPrograms(
   return {
     condition: (condition: CombatCondition, level: number) => {
       if (graph === undefined) throw new Error('equipment condition has no owned action graph');
-      return repository.compile(graph, level).compileInputs(condition);
+      return repository.compile(graph, level).compileCondition(condition);
     },
     sequence: (entry: ActionGraphReference, level: number, path: string) => {
       if (graph === undefined)

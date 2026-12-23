@@ -3,6 +3,7 @@ import StatDetailRows from '../StatDetailRows.vue';
 import { attackDetailRows } from '../statDetailRows';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { computed } from 'vue';
+import { useTimelineQuery } from './useTimelineQuery';
 import { useI18n } from 'vue-i18n';
 import { ElIcon } from 'element-plus';
 import {
@@ -64,8 +65,12 @@ const {
   toggle,
   onClose,
 } = useHitDetailSelection(props, emit);
+const fullEntry = useTimelineQuery(() => {
+  const hit = selectedEntry.value;
+  return hit && props.objects.details ? props.objects.details.damage(hit.sequence) : hit;
+});
 const detail = computed(
-  () => selectedEntry.value && projectHitDamageDetail(selectedEntry.value, props, labels.value),
+  () => fullEntry.value && projectHitDamageDetail(fullEntry.value, props, labels.value),
 );
 const attackRows = computed(() => {
   const hit = detail.value;

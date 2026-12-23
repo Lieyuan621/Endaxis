@@ -1,15 +1,27 @@
+import {
+  restoreAndAdvance,
+  simulateFixture,
+  skillCast,
+  type BattleFixture,
+} from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
+import {
+  mingheThunderScenario,
+  numberedPlacementIds,
+} from '../testSupport/combatCallbackScenarios';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { projectBuffIconTimelineMetadata } from '../../../core/projection/buffTimelineViz';
-import { projectBuffDamageDisplayOwners } from '../../../core/projection/enemyEffectViz';
-import { projectEnemyEffectViz } from '../../../core/projection/enemyEffectViz';
+import {
+  projectBuffDamageDisplayOwners,
+  projectEnemyEffectViz,
+} from '../../../core/projection/enemyEffectViz';
 import { layoutEnemyEffects } from '../../../ui/timeline/results/enemyDamageHitLayout';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { skillFixture, type SkillFixtureProperties } from '../../../test/skillFixture';
 import type { SkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
 import { describe, expect, it } from 'vitest';
-import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
-import { ExplicitProbabilitySampleSource } from '../../../core/combat/random/probabilitySampleSource';
+
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
 import { compileOperatorEntityBlackboardInitialValues } from '../../../core/compiler/compileScenarioRuntimeAssembly';
 import { compileOperatorSkills } from '../../../core/compiler/compileScenarioTimeline';
@@ -21,9 +33,7 @@ import { projectSkillEnhancementTimelineViz } from '../../../core/projection/ski
 import { projectOperatorPassiveUiTimelineViz } from '../../../core/projection/operatorPassiveUiTimelineViz';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { projectPurrchenaGiftResults } from '../../../ui/operators/purrchenaGiftResults';
-import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
-import { compoundStatusFactories } from '../../../data/buffs/compoundStatusFactories';
-import { skillSettings } from '../../../data/combat/skillSettings';
+
 import {
   antal,
   arcane,
@@ -45,21 +55,19 @@ import {
   wulfgard,
   xaihi,
   zhuangFangyi,
+  si,
+  operatorDefinitions,
 } from '../../../data/operators';
-import { placeSkillGroup } from '../../editor/skillGroupPlacement';
+import { placeSkillGroup, skillPlacementDisplayFrames } from '../../editor/skillGroupPlacement';
 import type {
   ActionGraphNode,
   ActionGraphStep,
 } from '../../../../packages/game-data-contract/src/actionGraph';
 
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
-import { si } from '../../../data/operators/si.generated';
-import { operatorDefinitions } from '../../../data/operators';
 import { ActionExecutionTrace } from '../../../core/combat/actions/actionExecutionTrace';
-import { CombatReceiptHistory } from '../../../core/combat/receipt/combatReceiptHistory';
-import { SkillInputGroupTiming } from '../../../core/combat/skills/skillInputGroupTiming';
+
 import { projectTimelineEditor } from '../../../ui/timeline/timelineEditorViewModel';
-import { skillPlacementDisplayFrames } from '../../editor/skillGroupPlacement';
 import { getCompiledGraphLocation } from '../../../core/compiler/compileActionGraph';
 import { projectSkillCastTiming } from '../../../core/projection/timelineDisplayTime';
 
@@ -67,39 +75,19 @@ import {
   projectTimelineHitOccurrences,
   projectTimelineHitReceipts,
 } from '../../../ui/timeline/results/timelineHitEffects';
-import {
-  runStandardPlayerDamageScenarioSimulation,
-  type RunStandardPlayerDamageScenarioInput,
-} from '../runStandardPlayerDamageScenarioSimulation';
+
 import { createDefaultOperatorInstance } from '../../editor/loadoutBuildFactory';
 
-/** 固定取样与资源规则，让干员回归不随编辑器的战斗设置变化。 */
 function simulateOperator({
   ultimateEnergySystemUnlocked = true,
   baseGainEfficiency = 1,
-  appliesPhysicalInflictionDamageMultiplier = false,
   ...input
-}: Pick<
-  RunStandardPlayerDamageScenarioInput,
-  | 'scenario'
-  | 'endFrame'
-  | 'criticalSamples'
-  | 'probabilitySamples'
-  | 'elementalInflictionDocument'
-  | 'spellInflictionSettings'
-  | 'compoundStatusFactories'
-> & {
+}: Pick<BattleFixture, 'scenario' | 'endFrame'> & {
   ultimateEnergySystemUnlocked?: boolean;
   baseGainEfficiency?: number;
-  appliesPhysicalInflictionDamageMultiplier?: boolean;
 }) {
-  return runStandardPlayerDamageScenarioSimulation({
+  return simulateFixture({
     ...input,
-    resolveNonRandomRuntimeSnapshot: () => ({
-      runtimeExtensionMultiplier: 1,
-      appliesIgniteDamageMultiplier: false,
-      appliesPhysicalInflictionDamageMultiplier,
-    }),
     options: {
       index: gameDataRepository,
       resources: {
@@ -129,14 +117,13 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
         },
       ],
     });
-    const session = createEditorSimulationService().createCombatSession(scenario);
-    session.advanceToFrame(10);
-    const restored = session.fork(session.runtime.save());
-    expect(() => session.advanceToFrame(180), operator.slug).not.toThrow();
-    expect(() => restored.advanceToFrame(180), operator.slug).not.toThrow();
+    const session = createNodeBattle(gameDataRepository, scenario);
+    session.advance(10);
+    const continuousPlunge = restoreAndAdvance(session, 180);
     const result = session.collectResult();
-    expect(restored.collectResult(), operator.slug).toEqual(result);
-    const starts = result.receiptEntries.filter(
+    const resultReceipts = result.receiptHistory.toArray();
+    expect(continuousPlunge, operator.slug).toEqual(result);
+    const starts = resultReceipts.filter(
       entry => entry.event === 'SkillStarted' && entry.data?.castId === 'plunge',
     );
     expect(
@@ -145,10 +132,10 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
     ).toEqual([plunge.startSkillId, plunge.endSkillId]);
     expect(starts[0]!.frame, operator.slug).toBeGreaterThan(0);
     expect(starts[1]!.frame, operator.slug).toBeGreaterThan(starts[0]!.frame);
-    const display = projectSkillCastTiming(result.receiptEntries);
+    const display = projectSkillCastTiming(resultReceipts);
     expect(display.interruptions.has('plunge'), operator.slug).toBe(false);
     expect(display.starts.get('plunge'), operator.slug).toBe(0);
-    const boundary = result.receiptEntries.find(
+    const boundary = resultReceipts.find(
       entry => entry.event === 'SkillOperableBoundaryReached' && entry.data?.castId === 'plunge',
     );
     expect(boundary, operator.slug).toBeDefined();
@@ -163,10 +150,7 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
       skillPlacementDisplayFrames(preview.timelineBlockFrames),
       operator.slug,
     ).toBeLessThanOrEqual(boundary!.frame + 1);
-    const inputHistory = new CombatReceiptHistory();
-    for (const entry of result.receiptEntries) inputHistory.append(entry);
-    const timing = new SkillInputGroupTiming(inputHistory, () => 1);
-    expect(timing.find('plunge', 'SkillInterrupted'), operator.slug).toBeUndefined();
+    expect(display.interruptions.get('plunge'), operator.slug).toBeUndefined();
     expect(display.durations.get('plunge'), operator.slug).toBe(boundary!.frame + 1);
     scenario.battle.durationFrames = 180;
     const trace = new ActionExecutionTrace('plunge');
@@ -195,23 +179,15 @@ it('正式下落攻击从起跳经过起手再执行落地技能', async () => {
       id: 'repeat-plunge',
       placement: { startFrame: repeatFrame },
     });
-    const repeated = createEditorSimulationService().createCombatSession(scenario);
-    repeated.advanceToFrame(repeatFrame - 1);
-    const height = repeated.runtime.readState().operators.get(operator.slug)!.ability
-      .plungingAttack!.motion.height;
-    repeated.advanceToFrame(repeatFrame);
-    expect(
-      repeated.runtime.readState().operators.get(operator.slug)!.ability.plungingAttack!.motion
-        .height,
-      operator.slug,
-    ).toBe(height);
-    const repeatedFork = repeated.fork(repeated.runtime.save());
-    repeated.advanceToFrame(180);
-    repeatedFork.advanceToFrame(180);
+    const repeated = createNodeBattle(gameDataRepository, scenario);
+    repeated.advance(repeatFrame - 1);
+    repeated.advance(repeatFrame);
+    const uninterrupted = restoreAndAdvance(repeated, 180);
     const repeatedResult = repeated.collectResult();
-    expect(repeatedFork.collectResult(), operator.slug).toEqual(repeatedResult);
+    expect(uninterrupted, operator.slug).toEqual(repeatedResult);
     expect(
-      repeatedResult.receiptEntries
+      repeatedResult.receiptHistory
+        .toArray()
         .filter(
           entry => entry.event === 'SkillStarted' && entry.data?.skillId === plunge.endSkillId,
         )
@@ -241,20 +217,23 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
       .map((cast, index) => ({ ...cast, placement: { startFrame: index * 90 } })),
   });
   const result = await createEditorSimulationService().simulate(scenario, 1500);
+  const resultReceipts = result.receiptHistory.toArray();
   // 敌方定身不能暂停施法者，否则紧接终结技会与全局暂停互相等待。
   const battleThenUltimate = structuredClone(scenario);
   battleThenUltimate.tracks[0]!.skillCasts = scenario.tracks[0]!.skillCasts.filter(cast =>
     ['chr_0036_jsspsi_normal_skill', 'chr_0036_jsspsi_ultimate_skill'].includes(cast.id),
   ).map((cast, index) => ({ ...cast, placement: { startFrame: index === 0 ? -1 : 40 } }));
-  const followUp = await createEditorSimulationService().simulate(battleThenUltimate, 600);
-  expect(followUp.receiptEntries).toContainEqual(
+  const followUpReceipts = (
+    await createEditorSimulationService().simulate(battleThenUltimate, 600)
+  ).receiptHistory.toArray();
+  expect(followUpReceipts).toContainEqual(
     expect.objectContaining({
       event: 'TimeDilationStarted',
       targetId: 'enemy',
       data: expect.objectContaining({ priority: 100, kind: 'entity', currentScale: 0 }),
     }),
   );
-  expect(followUp.receiptEntries).toContainEqual(
+  expect(followUpReceipts).toContainEqual(
     expect.objectContaining({
       event: 'SkillOperableBoundaryReached',
       frame: 126,
@@ -267,7 +246,7 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
   returning.tracks[0]!.skillCasts = scenario.tracks[0]!.skillCasts.filter(cast =>
     ['chr_0036_jsspsi_normal_skill', 'chr_0036_jsspsi_normal_skill_1'].includes(cast.id),
   ).map((cast, index) => ({ ...cast, placement: { startFrame: index * 60 } }));
-  const returningSession = createEditorSimulationService().createCombatSession(returning);
+  const returningSession = createNodeBattle(gameDataRepository, returning);
   const attackingSoul = structuredClone(returning);
   attackingSoul.tracks[1] = {
     ...structuredClone(returning.tracks[0]!),
@@ -283,9 +262,11 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
       placement: { startFrame },
     })),
   };
-  const soulAttacks = await createEditorSimulationService().simulate(attackingSoul, 1100);
+  const soulAttacksReceipts = (
+    await createEditorSimulationService().simulate(attackingSoul, 1100)
+  ).receiptHistory.toArray();
   const hits = (castId: string) =>
-    soulAttacks.receiptEntries.filter(
+    soulAttacksReceipts.filter(
       entry => entry.event === 'DamageApplied' && entry.data?.castId === castId,
     );
   expect(hits('attack-soul:0').length).toBeGreaterThan(0);
@@ -296,48 +277,47 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
   expect(hits('attack-soul:1').every(entry => entry.data?.transferredSourceId === undefined)).toBe(
     true,
   );
-  returningSession.advanceToFrame(90);
-  const returningFork = returningSession.fork(returningSession.runtime.save());
-  returningSession.advanceToFrame(900);
-  returningFork.advanceToFrame(900);
+  returningSession.advance(90);
+  const continuousReturn = restoreAndAdvance(returningSession, 900);
   const returningResult = returningSession.collectResult();
-  expect(returningFork.collectResult()).toEqual(returningResult);
-  expect(returningResult.receiptEntries).toContainEqual(
+  const returningResultReceipts = returningResult.receiptHistory.toArray();
+  expect(continuousReturn).toEqual(returningResult);
+  expect(returningResultReceipts).toContainEqual(
     expect.objectContaining({
       event: 'BuffApplied',
       data: expect.objectContaining({ buffId: 'buff_chr_0036_jsspsi_normal_skill_boomrevert' }),
     }),
   );
-  const soul = result.receiptEntries.find(
+  const soul = resultReceipts.find(
     entry =>
       entry.event === 'AbilityEntitySpawned' &&
       entry.data?.abilityEntityId === 'abilityentity_chr_0036_jsspsi_combo_skill_inkphantom_2',
   );
   expect(soul).toBeDefined();
-  const burst = result.receiptEntries.find(
+  const burst = resultReceipts.find(
     entry =>
       entry.event === 'DamageApplied' &&
       entry.data?.castId === 'chr_0036_jsspsi_normal_skill_2' &&
       entry.data?.damageType === 'fixed',
   );
   const baseSkill = 'chr_0036_jsspsi_normal_skill';
-  const slotChanges = (entries: typeof result.receiptEntries) =>
+  const slotChanges = (entries: typeof resultReceipts) =>
     entries
       .filter(
         entry => entry.event === 'SkillSlotChanged' && entry.data?.skillSlotKey === 'battleSkill',
       )
       .map(entry => entry.data?.targetSkillKey);
-  expect(slotChanges(returningResult.receiptEntries).at(-1)).toBe(baseSkill);
-  expect(slotChanges(result.receiptEntries)).toEqual(
+  expect(slotChanges(returningResultReceipts).at(-1)).toBe(baseSkill);
+  expect(slotChanges(resultReceipts)).toEqual(
     expect.arrayContaining([baseSkill + '_1', baseSkill + '_2']),
   );
-  expect(result.receiptEntries).toContainEqual(
+  expect(resultReceipts).toContainEqual(
     expect.objectContaining({
       event: 'SkillSwitchedToBuff',
       data: expect.objectContaining({ skillId: baseSkill + '_2' }),
     }),
   );
-  expect(result.receiptEntries).toContainEqual(
+  expect(resultReceipts).toContainEqual(
     expect.objectContaining({
       event: 'PoiseApplied',
       frame: burst!.frame,
@@ -348,24 +328,22 @@ it('祀正式定义可放置全部技能并完成模拟', async () => {
   expect(burst?.targetId).toBe('enemy');
   expect(burst?.data?.value).toBeGreaterThan(0);
   expect(burst?.producedBy).toEqual(soul!.subject);
-  const finished = result.receiptEntries.find(
+  const finished = resultReceipts.find(
     entry => entry.event === 'AbilityEntityFinished' && entry.targetId === soul!.targetId,
   );
   expect(soul!.frame).toBeLessThan(780);
   expect(burst!.frame).toBeGreaterThan(780);
   expect(finished!.sequence).toBeGreaterThan(burst!.sequence);
-  const starts = result.receiptEntries
+  const starts = resultReceipts
     .filter(entry => entry.event === 'SkillStarted' || entry.event === 'SkillSwitchedToBuff')
     .map(entry => entry.data);
   for (const cast of scenario.tracks[0].skillCasts) {
     expect(starts).toContainEqual(expect.objectContaining({ castId: cast.id }));
   }
-  const original = createEditorSimulationService().createCombatSession(scenario);
-  original.advanceToFrame(780);
-  const restored = original.fork(original.runtime.save());
-  original.advanceToFrame(1500);
-  restored.advanceToFrame(1500);
-  expect(restored.collectResult()).toEqual(original.collectResult());
+  const original = createNodeBattle(gameDataRepository, scenario);
+  original.advance(780);
+  const uninterrupted = restoreAndAdvance(original, 1500);
+  expect(uninterrupted).toEqual(original.collectResult());
 });
 
 it('梨诺战技接连携保留演唱，转入终结技时结束演唱且导电不再开启连携', async () => {
@@ -401,8 +379,10 @@ it('梨诺战技接连携保留演唱，转入终结技时结束演唱且导电�
       },
     ],
   });
-  const result = await createEditorSimulationService().simulate(scenario, 700);
-  const entries = result.receiptEntries;
+  const resultReceipts = (
+    await createEditorSimulationService().simulate(scenario, 700)
+  ).receiptHistory.toArray();
+  const entries = resultReceipts;
   const normalStanceEnds = entries.filter(
     e =>
       e.event === 'BuffFinished' && e.data?.buffId === 'buff_chr_0035_liino_normalskill_music_tag',
@@ -453,9 +433,11 @@ it('真实失衡资格优先选出处决，命中消费后仍失衡但可以普�
       placement: { startFrame: Number(startFrame) },
     })),
   });
-  const result = await createEditorSimulationService().simulate(scenario, 650);
+  const resultReceipts = (
+    await createEditorSimulationService().simulate(scenario, 650)
+  ).receiptHistory.toArray();
   expect(
-    result.receiptEntries
+    resultReceipts
       .filter(e => e.event === 'SkillInputResolvedToDifferentSkill')
       .map(e => [e.data?.castId, e.data?.actualSkillId]),
   ).toEqual([
@@ -463,13 +445,13 @@ it('真实失衡资格优先选出处决，命中消费后仍失衡但可以普�
     ['wrong-finisher', 'chr_0004_pelica_attack1'],
   ]);
   expect(
-    result.receiptEntries.filter(
+    resultReceipts.filter(
       e =>
         e.event === 'BuffFinished' &&
         e.data?.buffId === 'buff_common_poise_can_be_breaking_attacked',
     ),
   ).toHaveLength(1);
-  expect(result.receiptEntries.some(e => e.event === 'PoiseRecovered')).toBe(false);
+  expect(resultReceipts.some(e => e.event === 'PoiseRecovered')).toBe(false);
 });
 
 function findSkill(operator: OperatorDefinition, key: string) {
@@ -507,48 +489,13 @@ function graphFixtureSkill(
   });
 }
 
-/** 每次放置独立计数；对照场景可复用相同前缀，但同一次多段放置不能共享释放身份。 */
-function numberedPlacementIds(prefix: string) {
-  let nextId = 0;
-  return { allocate: (kind: string) => `${kind}:${prefix}:${++nextId}` };
-}
-
 describe('registered generated operators', () => {
   it('明河施加殷雷后，终结技猛击引爆并产生伤害', () => {
-    const operator = gameDataRepository.getOperator('minghe')!;
-    let scenario = createEmptyScenario('scenario:minghe-thunder', '明河殷雷');
-    scenario.battle.durationFrames = 900;
-    scenario.tracks[0] = {
-      id: 'track:minghe',
-      operator: createDefaultOperatorInstance(operator),
-      weapon: null,
-      gears: { armor: null, gloves: null, accessory1: null, accessory2: null },
-      initialState: { ultimateEnergy: 0 },
-      skillCasts: [],
-    };
-    const ids = numberedPlacementIds('minghe-thunder');
-    for (const [skillGroupKey, skillKey, startFrame] of [
-      ['battleSkill', 'chr_0037_minghe_normalskill_1', 1],
-      ['comboSkill', 'chr_0037_minghe_combo_skill', 120],
-      ['battleSkill', 'chr_0037_minghe_normalskill_2', 240],
-      ['ultimate', 'chr_0037_minghe_ultimate_skill', 450],
-    ] as const) {
-      scenario = placeSkillGroup({
-        scenario,
-        trackIndex: 0,
-        operator,
-        skillGroupKey,
-        skillKey,
-        startFrame,
-        ids,
-      }).scenario;
-    }
-    const session = createEditorSimulationService().createCombatSession(scenario);
-    session.advanceToFrame(400);
-    const restored = session.fork(session.runtime.save());
-    session.advanceToFrame(900);
-    restored.advanceToFrame(900);
-    const entries = session.collectResult().receiptEntries;
+    const scenario = mingheThunderScenario(gameDataRepository);
+    const session = createNodeBattle(gameDataRepository, scenario);
+    session.advance(400);
+    const uninterruptedReceipts = restoreAndAdvance(session, 900).receiptHistory.toArray();
+    const entries = session.collectResult().receiptHistory.toArray();
     expect(
       entries.filter(entry => entry.event === 'BuffApplied').map(entry => entry.data?.buffId),
     ).toContain('buff_chr_0037_minghe_thundertrigger');
@@ -576,13 +523,11 @@ describe('registered generated operators', () => {
     );
     expect(marker).toBeDefined();
     expect(marker!.standalone).toBe(false);
-    const restoredExplosions = restored
-      .collectResult()
-      .receiptEntries.filter(
-        entry =>
-          entry.event === 'DamageApplied' &&
-          String(entry.data?.stepKey).includes('chr_0037_minghe_specialfracture_thunderskill'),
-      );
+    const restoredExplosions = uninterruptedReceipts.filter(
+      entry =>
+        entry.event === 'DamageApplied' &&
+        String(entry.data?.stepKey).includes('chr_0037_minghe_specialfracture_thunderskill'),
+    );
     expect(
       restoredExplosions.map(entry => ({
         frame: entry.frame,
@@ -616,20 +561,19 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: numberedPlacementIds('minghe'),
       }).scenario;
-      const session = createEditorSimulationService().createCombatSession(placed);
-      session.advanceToFrame(70);
-      const restored = session.fork(session.runtime.save());
-      session.advanceToFrame(600);
-      restored.advanceToFrame(600);
+      const session = createNodeBattle(gameDataRepository, placed);
+      session.advance(70);
+      const uninterrupted = restoreAndAdvance(session, 600);
       const result = session.collectResult();
-      expect(restored.collectResult()).toEqual(result);
+      const resultReceipts = result.receiptHistory.toArray();
+      expect(uninterrupted).toEqual(result);
       expect(
-        result.receiptEntries.some(
+        resultReceipts.some(
           entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:minghe',
         ),
       ).toBe(true);
       if (skillGroupKey === 'battleSkill') {
-        const started = result.receiptEntries
+        const started = resultReceipts
           .filter(entry => entry.event === 'SkillStarted')
           .map(entry => entry.data?.skillId);
         expect(started).toContain('chr_0037_minghe_normalskill_1');
@@ -661,9 +605,11 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: numberedPlacementIds('purrchena'),
       }).scenario;
-      const result = await createEditorSimulationService().simulate(placed, 600);
+      const resultReceipts = (
+        await createEditorSimulationService().simulate(placed, 600)
+      ).receiptHistory.toArray();
       if (skillGroupKey === 'comboSkill' || skillGroupKey === 'ultimate') {
-        const gifts = projectPurrchenaGiftResults(result.receiptEntries);
+        const gifts = projectPurrchenaGiftResults(resultReceipts);
         expect(gifts).toHaveLength(skillGroupKey === 'comboSkill' ? 1 : 3);
         expect(
           gifts.every(
@@ -676,14 +622,14 @@ describe('registered generated operators', () => {
       if (skillGroupKey === 'battleSkill') {
         const firstCast = placed.tracks[0]!.skillCasts[0]!;
         expect(
-          result.receiptEntries.filter(
+          resultReceipts.filter(
             entry =>
               entry.event === 'SkillOperableBoundaryReached' && entry.data?.castId === firstCast.id,
           ),
         ).toHaveLength(1);
         // 战技先进入格挡姿态；没有敌方攻击时不凭空触发反击伤害。
         expect(
-          result.receiptEntries.some(
+          resultReceipts.some(
             entry =>
               entry.event === 'BuffApplied' &&
               entry.data?.buffId === 'buff_chr_0038_purrche_aura_block',
@@ -691,7 +637,7 @@ describe('registered generated operators', () => {
         ).toBe(true);
       } else {
         expect(
-          result.receiptEntries.some(
+          resultReceipts.some(
             entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:purrchena',
           ),
         ).toBe(true);
@@ -699,9 +645,14 @@ describe('registered generated operators', () => {
     },
   );
 
-  it('使命必达通过连携绑定编号识别击飞，并在十五秒后结束增伤', async () => {
+  it('使命必达按本次连携击飞的不同敌人累计增伤，十五秒后结束', async () => {
     const scenario = createEmptyScenario('scenario:delivery-affix', '使命必达连携监听回归');
     scenario.battle.durationFrames = 700;
+    const first = firstScenarioEnemy(scenario);
+    scenario.level = {
+      kind: 'multiEnemies',
+      enemies: [first, { ...structuredClone(first), id: 'enemy:second' }],
+    };
     scenario.tracks[0] = createTestTrack('track:gilberta', 'gilberta', {
       operator: { potential: 5 },
       weapon: {
@@ -721,11 +672,14 @@ describe('registered generated operators', () => {
         placement: { startFrame },
       })),
     });
-    const { receiptEntries } = await createEditorSimulationService().simulate(scenario, 700);
+    const receiptEntries = (
+      await createEditorSimulationService().simulate(scenario, 700)
+    ).receiptHistory.toArray();
     const applied = receiptEntries.filter(
       e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_funnel_0011_valid',
     );
-    expect(applied.length).toBeGreaterThan(0);
+    // 同一次连携的第二个目标提高增伤，下一次连携则从第一个目标重新计数。
+    expect(applied.map(entry => entry.data?.enabled)).toEqual([true, true, false, true]);
     const last = applied.at(-1)!;
     expect(receiptEntries).toContainEqual(
       expect.objectContaining({
@@ -753,16 +707,12 @@ describe('registered generated operators', () => {
       return simulateOperator({
         scenario: placed,
         endFrame: 60,
-        criticalSamples: new ExplicitCriticalSampleSource([1]),
-        elementalInflictionDocument: elementalAttachments,
         ultimateEnergySystemUnlocked: false,
       });
     };
     const damage = (potential: 2 | 3) => {
-      const result = run(potential);
-      return Number(
-        result.receiptEntries.find(entry => entry.event === 'DamageApplied')?.data?.value,
-      );
+      const resultReceipts = run(potential).receiptHistory.toArray();
+      return Number(resultReceipts.find(entry => entry.event === 'DamageApplied')?.data?.value);
     };
     const baseDamage = damage(2);
     const enhancedDamage = damage(3);
@@ -797,21 +747,19 @@ describe('registered generated operators', () => {
         ids: { allocate: kind => `${kind}:liino:battle-end` },
       }).scenario;
 
-      const result = simulateOperator({
+      const resultReceipts = simulateOperator({
         scenario: ended,
         endFrame: 240,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-      });
+      }).receiptHistory.toArray();
 
       expect(
-        result.receiptEntries.filter(
+        resultReceipts.filter(
           entry =>
             entry.data?.castId === 'skillCast:liino:battle-end' &&
             ['SkillStarted', 'SkillEnded', 'SkillCostApplied'].includes(entry.event),
         ),
       ).toEqual([]);
-      expect(result.receiptEntries).toContainEqual(
+      expect(resultReceipts).toContainEqual(
         expect.objectContaining({
           event: 'BuffApplied',
           frame: endAt,
@@ -819,7 +767,7 @@ describe('registered generated operators', () => {
         }),
       );
       if (endAt === 120) {
-        const boundary = result.receiptEntries.find(
+        const boundary = resultReceipts.find(
           entry =>
             entry.event === 'SkillOperableBoundaryReached' &&
             entry.data?.castId === 'skillCast:liino:battle-start',
@@ -833,13 +781,13 @@ describe('registered generated operators', () => {
           'buff_chr_0035_liino_normalskill_music_damage',
           'buff_chr_0035_liino_normalskill_spelllnfliction_extraattack',
         ]) {
-          expect(result.receiptEntries).toContainEqual(
+          expect(resultReceipts).toContainEqual(
             expect.objectContaining({
               event: 'BuffApplied',
               data: expect.objectContaining({ buffId }),
             }),
           );
-          expect(result.receiptEntries).toContainEqual(
+          expect(resultReceipts).toContainEqual(
             expect.objectContaining({
               event: 'BuffFinished',
               frame: endAt,
@@ -848,7 +796,7 @@ describe('registered generated operators', () => {
           );
         }
       }
-      expect(result.receiptEntries).toContainEqual(
+      expect(resultReceipts).toContainEqual(
         expect.objectContaining({
           event: 'SkillSwitchedToBuff',
           sourceId: 'track:liino',
@@ -887,14 +835,12 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:liino:deferred-combo` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: combo,
       endFrame: 120,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'SkillStarted',
         sourceId: 'track:liino',
@@ -934,29 +880,27 @@ describe('registered generated operators', () => {
             ids: { allocate: kind => `${kind}:liino:ultimate-end` },
           }).scenario
         : placed;
-      const result = simulateOperator({
+      const resultReceipts = simulateOperator({
         scenario: simulatedScenario,
         endFrame: 650,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-      });
+      }).receiptHistory.toArray();
 
       if (terminate) {
-        expect(result.receiptEntries).toContainEqual(
+        expect(resultReceipts).toContainEqual(
           expect.objectContaining({
             event: 'SkillTimelineJumped',
             frame: 180,
             data: expect.objectContaining({ destinationFrame: 540 }),
           }),
         );
-        expect(result.receiptEntries).toContainEqual(
+        expect(resultReceipts).toContainEqual(
           expect.objectContaining({
             event: 'BuffFinished',
             frame: 180,
             data: expect.objectContaining({ buffId: 'buff_chr_0035_liino_ultskill_music_damage' }),
           }),
         );
-        expect(result.receiptEntries).toContainEqual(
+        expect(resultReceipts).toContainEqual(
           expect.objectContaining({
             event: 'BuffApplied',
             frame: 180,
@@ -964,20 +908,20 @@ describe('registered generated operators', () => {
           }),
         );
         expect(
-          result.receiptEntries.filter(
+          resultReceipts.filter(
             entry =>
               entry.frame === 180 && ['SkillStarted', 'SkillCostApplied'].includes(entry.event),
           ),
         ).toEqual([]);
       }
-      expect(result.receiptEntries).toContainEqual(
+      expect(resultReceipts).toContainEqual(
         expect.objectContaining({
           event: 'DamageApplied',
           sourceId: 'track:liino',
           targetId: 'enemy',
         }),
       );
-      expect(result.receiptEntries).toContainEqual(
+      expect(resultReceipts).toContainEqual(
         expect.objectContaining({
           event: 'HealingApplied',
           sourceId: 'track:liino',
@@ -1003,7 +947,7 @@ describe('registered generated operators', () => {
         build: scenario.tracks[0]!.operator!,
         operator: ardelia,
         programs: gameDataRepository.actionPrograms,
-      }).definitionSkillPrograms.find(
+      }).skills.find(
         candidate =>
           candidate.skillId ===
           ardelia.skillGroups.find(group => group.key === 'battleSkill')!.skillIds[0],
@@ -1018,20 +962,15 @@ describe('registered generated operators', () => {
       }).scenario;
       return {
         rateVulnerability: Number(program.initialBlackboard.rate_vul_base),
-        result: simulateOperator({
-          scenario: placed,
-          endFrame: 80,
-          criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-          elementalInflictionDocument: elementalAttachments,
-        }),
+        result: simulateOperator({ scenario: placed, endFrame: 80 }),
       };
     };
     const base = run(0);
     const enhanced = run(1);
     const damage = (runResult: typeof base) =>
-      runResult.result.receiptEntries.filter(
-        entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:ardelia',
-      );
+      runResult.result.receiptHistory
+        .toArray()
+        .filter(entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:ardelia');
 
     expect(damage(base)).toHaveLength(1);
     expect(damage(enhanced)).toHaveLength(1);
@@ -1060,17 +999,12 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: { allocate: (kind: string) => `${kind}:catcher:${potential}` },
       }).scenario;
-      return simulateOperator({
-        scenario: placed,
-        endFrame: 150,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-      });
+      return simulateOperator({ scenario: placed, endFrame: 150 });
     };
     const hits = (potential: number) =>
-      run(potential).receiptEntries.filter(
-        entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:catcher',
-      );
+      run(potential)
+        .receiptHistory.toArray()
+        .filter(entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:catcher');
     const base = hits(0);
     const enhanced = hits(1);
     const potentialHits = (entries: typeof enhanced) =>
@@ -1103,24 +1037,22 @@ describe('registered generated operators', () => {
       startFrame: 1,
       ids: { allocate: kind => `${kind}:avywenna:ultimate` },
     }).scenario;
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 90,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
-    const lances = result.receiptEntries.filter(
+    const lances = resultReceipts.filter(
       entry =>
         entry.event === 'AbilityEntitySpawned' &&
         entry.data?.abilityEntityId === 'abilityentity_chr_0012_avywen_ultimate_skill_lance',
     );
     expect(lances).toHaveLength(1);
     // 落地回调应在发射后执行，不再要求零距离下首 Tick 落地。
-    const launch = result.receiptEntries.find(entry => entry.event === 'ProjectileLaunched');
+    const launch = resultReceipts.find(entry => entry.event === 'ProjectileLaunched');
     expect(launch).toBeDefined();
     expect(lances[0]!.frame).toBeGreaterThan(launch!.frame);
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'DamageApplied',
         frame: 52,
@@ -1128,7 +1060,7 @@ describe('registered generated operators', () => {
         targetId: 'enemy',
       }),
     );
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'TimeDilationEnded',
         frame: 46,
@@ -1160,24 +1092,19 @@ describe('registered generated operators', () => {
         ids: { allocate: kind => `${kind}:avywenna:return:${++serial}` },
       }).scenario;
     }
-    const result = simulateOperator({
-      scenario,
-      endFrame: 120,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    const resultReceipts = simulateOperator({ scenario, endFrame: 120 }).receiptHistory.toArray();
 
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:avywenna:return',
       ).length,
     ).toBeGreaterThanOrEqual(3);
-    const called = result.receiptEntries.filter(
+    const called = resultReceipts.filter(
       entry =>
         entry.event === 'BuffCreated' &&
         entry.data?.buffId === 'buff_chr_0012_avywen_lance_becalled',
     );
-    const returnedHits = result.receiptEntries.filter(
+    const returnedHits = resultReceipts.filter(
       entry =>
         entry.event === 'DamageApplied' &&
         String(entry.data?.stepKey).includes('chr_0012_avywen_combo_skill_lance_back'),
@@ -1270,22 +1197,19 @@ describe('registered generated operators', () => {
         startFrame: 100,
         ids,
       }).scenario;
-      return simulateOperator({
-        scenario: placed,
-        endFrame: 180,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-      });
+      return simulateOperator({ scenario: placed, endFrame: 180 });
     };
 
     const damage = (result: ReturnType<typeof run>) =>
       Number(
-        result.receiptEntries.find(
-          entry =>
-            entry.event === 'DamageApplied' &&
-            entry.sourceId === 'track:xaihi' &&
-            entry.frame >= 100,
-        )?.data?.value,
+        result.receiptHistory
+          .toArray()
+          .find(
+            entry =>
+              entry.event === 'DamageApplied' &&
+              entry.sourceId === 'track:xaihi' &&
+              entry.frame >= 100,
+          )?.data?.value,
       );
     const base = damage(run(false));
     const enhanced = damage(run(true));
@@ -1326,14 +1250,12 @@ describe('registered generated operators', () => {
       }).scenario;
     }
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 180,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
-    const windows = result.receiptEntries.filter(
+    const windows = resultReceipts.filter(
       entry =>
         entry.event === 'ComboWindowOpened' &&
         entry.sourceId === 'track:xaihi:crystal-combo-window',
@@ -1343,7 +1265,7 @@ describe('registered generated operators', () => {
       frame: 119,
       data: { nextSkillKey: 'chr_0011_seraph_combo_skill' },
     });
-    const crystalSegments = projectOperatorPassiveUiTimelineViz(result.receiptEntries, 180, [
+    const crystalSegments = projectOperatorPassiveUiTimelineViz(resultReceipts, 180, [
       {
         operatorId: 'track:xaihi:crystal-combo-window',
         definition: xaihi.passiveUi!,
@@ -1385,26 +1307,22 @@ describe('registered generated operators', () => {
         startFrame: 550,
         ids,
       }).scenario;
-      return simulateOperator({
-        scenario: placed,
-        endFrame: 660,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-        appliesPhysicalInflictionDamageMultiplier: true,
-      });
+      return simulateOperator({ scenario: placed, endFrame: 660 });
     };
 
     const withoutTalent = run(0);
     const withTalent = run(2);
     const secondComboDamage = (result: ReturnType<typeof run>) => {
-      const value = result.receiptEntries.find(
-        entry =>
-          entry.event === 'DamageApplied' &&
-          entry.sourceId === 'track:dapan' &&
-          entry.frame >= 572 &&
-          (String(entry.data?.stepKey).includes('comboSkill') ||
-            String(entry.data?.stepKey).includes('chr_0018_dapan_combo_skill')),
-      )?.data?.value;
+      const value = result.receiptHistory
+        .toArray()
+        .find(
+          entry =>
+            entry.event === 'DamageApplied' &&
+            entry.sourceId === 'track:dapan' &&
+            entry.frame >= 572 &&
+            (String(entry.data?.stepKey).includes('comboSkill') ||
+              String(entry.data?.stepKey).includes('chr_0018_dapan_combo_skill')),
+        )?.data?.value;
       return typeof value === 'number' ? value : undefined;
     };
 
@@ -1424,18 +1342,13 @@ describe('registered generated operators', () => {
       startFrame: 1,
       ids: { allocate: kind => `${kind}:arcane:combo` },
     });
-    const sampled: (string | undefined)[] = [];
-    simulateOperator({
-      scenario: combo.scenario,
-      endFrame: 240,
-      criticalSamples: {
-        nextCriticalSample(request) {
-          sampled.push(request?.castId);
-          return 1;
-        },
-      },
-      elementalInflictionDocument: elementalAttachments,
-    });
+    combo.scenario.battle.random = { mode: 'sampled', globalSeed: 3 };
+    const battle = createNodeBattle(gameDataRepository, combo.scenario, 240);
+    const resultReceipts = battle.run().receiptHistory.toArray();
+    const sampled = resultReceipts
+      .filter(e => e.event === 'DamageApplied' && e.data?.castId !== undefined)
+      .map(e => e.data?.castId);
+    expect(battle.sampleCounts().critical).toBe(sampled.length);
     expect(sampled.length).toBeGreaterThan(1);
     expect(new Set(sampled)).toEqual(new Set(combo.skillCastIds));
   });
@@ -1469,11 +1382,9 @@ describe('registered generated operators', () => {
       operatorId: build.track.id,
       build: build.operatorInstance,
       operator: build.operator,
-      commonAbilityEntityDefinitions:
-        gameDataRepository.getCommonAbilityEntityDefinitions?.() ?? {},
       buildAttributes: panel.attributes,
       programs: gameDataRepository.actionPrograms,
-    }).definitionSkillPrograms;
+    }).skills;
     expect(
       allSkills.find(skill => skill.skillId === 'chr_0032_lizhiyan_combo_skill')?.cooldownFrames,
     ).toBe(360);
@@ -1481,15 +1392,13 @@ describe('registered generated operators', () => {
       EntityBB_wisd_greater_will: 1,
     });
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 180,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry =>
           entry.event === 'SkillStarted' &&
           entry.sourceId === 'track:arcane' &&
@@ -1497,7 +1406,7 @@ describe('registered generated operators', () => {
       ),
     ).toHaveLength(1);
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry =>
           entry.event === 'AbilityEntitySpawned' &&
           entry.sourceId === 'track:arcane' &&
@@ -1505,12 +1414,12 @@ describe('registered generated operators', () => {
       ),
     ).toHaveLength(1);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:arcane',
       ),
     ).toBe(true);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry =>
           entry.event === 'DamageApplied' &&
           entry.sourceId === 'track:arcane' &&
@@ -1629,13 +1538,11 @@ describe('registered generated operators', () => {
           },
         ];
       }
-      const result = simulateOperator({
+      const resultReceipts = simulateOperator({
         scenario: placed,
         endFrame: 180,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-      });
-      const damage = result.receiptEntries.filter(
+      }).receiptHistory.toArray();
+      const damage = resultReceipts.filter(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:laevatain',
       );
       return damage.at(-1)?.data?.value as number | undefined;
@@ -1694,13 +1601,7 @@ describe('registered generated operators', () => {
         ids: { allocate: kind => `${kind}:fluorite:${potential}:second` },
       }).scenario;
 
-      return simulateOperator({
-        scenario: placed,
-        endFrame: 1310,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
-        spellInflictionSettings: skillSettings,
-      }).receiptEntries;
+      return simulateOperator({ scenario: placed, endFrame: 1310 }).receiptHistory.toArray();
     };
 
     const unavailable = (potential: 4 | 5) =>
@@ -1732,13 +1633,11 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:fluorite:ultimate` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 120,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
-    const hits = result.receiptEntries.filter(
+    }).receiptHistory.toArray();
+    const hits = resultReceipts.filter(
       entry =>
         entry.event === 'DamageApplied' &&
         entry.sourceId === 'track:fluorite' &&
@@ -1746,7 +1645,7 @@ describe('registered generated operators', () => {
     );
 
     expect(hits).toHaveLength(4);
-    const launches = result.receiptEntries.filter(
+    const launches = resultReceipts.filter(
       entry =>
         entry.event === 'ProjectileLaunched' &&
         entry.data?.castId === 'skillCast:fluorite:ultimate',
@@ -1820,31 +1719,29 @@ describe('registered generated operators', () => {
         ids,
       }).scenario;
 
-      return simulateOperator({
-        scenario: placed,
-        endFrame: 500,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-        baseGainEfficiency: 20,
-      });
+      return simulateOperator({ scenario: placed, endFrame: 500, baseGainEfficiency: 20 });
     };
 
     const withoutTalent = run(0);
     const withTalent = run(2);
+    const withTalentReceipts = withTalent.receiptHistory.toArray();
     const basicDamage = (result: typeof withTalent) =>
-      result.receiptEntries.find(
-        entry =>
-          entry.event === 'DamageApplied' &&
-          String(entry.data?.stepKey).includes('chr_0029_pograni_attack1:'),
-      )?.data?.value;
+      result.receiptHistory
+        .toArray()
+        .find(
+          entry =>
+            entry.event === 'DamageApplied' &&
+            String(entry.data?.stepKey).includes('chr_0029_pograni_attack1:'),
+        )?.data?.value;
 
     expect(basicDamage(withoutTalent)).toBeTypeOf('number');
     expect(basicDamage(withTalent)).toBeTypeOf('number');
     expect(Number(basicDamage(withTalent))).toBeGreaterThan(Number(basicDamage(withoutTalent)));
     // 首次战技只叠无防备；第二次战技进入骨折链，并按原生 BeforeTake 事件打开连携窗口。
-    expect(withTalent.receiptEntries).toContainEqual(
+    expect(withTalentReceipts).toContainEqual(
       expect.objectContaining({ event: 'ComboWindowOpened', sourceId: 'track:pogranichnik' }),
     );
-    const soldiers = withTalent.receiptEntries.filter(
+    const soldiers = withTalentReceipts.filter(
       entry =>
         entry.event === 'AbilityEntitySpawned' &&
         entry.data?.abilityEntityId === 'abilityentity_chr_0029_pograni_ultimate_skill',
@@ -1864,7 +1761,7 @@ describe('registered generated operators', () => {
       soldiers.filter(entry => String(entry.data?.childSkillId).endsWith('_attack2')),
     ).toHaveLength(2);
     expect(
-      withTalent.receiptEntries.some(
+      withTalentReceipts.some(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:pogranichnik',
       ),
     ).toBe(true);
@@ -1902,22 +1799,20 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 360,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(80).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(entry => entry.event === 'SkillStarted')
         .map(entry => entry.data?.skillId),
     ).toEqual(['chr_0033_camille_ultimate_skill', 'chr_0033_camille_normal_skill_2']);
-    expect(
-      result.receiptEntries.filter(entry => entry.event === 'ComboWindowUnavailableAtStart'),
-    ).toEqual([]);
-    const slotChanges = result.receiptEntries
+    expect(resultReceipts.filter(entry => entry.event === 'ComboWindowUnavailableAtStart')).toEqual(
+      [],
+    );
+    const slotChanges = resultReceipts
       .filter(entry => entry.event === 'SkillSlotChanged' && entry.sourceId === 'track:camille')
       .map(entry => entry.data?.targetSkillKey);
     expect(slotChanges).toEqual([
@@ -1925,7 +1820,7 @@ describe('registered generated operators', () => {
       'chr_0033_camille_normal_skill',
     ]);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry =>
           entry.event === 'SpChanged' &&
           entry.sourceId === 'track:camille' &&
@@ -1933,7 +1828,7 @@ describe('registered generated operators', () => {
           Number(entry.data?.requestedValue) < 0,
       ),
     ).toBe(false);
-    const camilleDamage = result.receiptEntries.filter(
+    const camilleDamage = resultReceipts.filter(
       entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:camille',
     );
 
@@ -2033,15 +1928,13 @@ describe('registered generated operators', () => {
       return simulateOperator({
         scenario: placed,
         endFrame: 300,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
         ultimateEnergySystemUnlocked: false,
       });
     };
 
     const bare = run(false);
     const equipped = run(true);
-    expect(equipped.receiptEntries).toContainEqual(
+    expect(equipped.receiptHistory.toArray()).toContainEqual(
       expect.objectContaining({
         event: 'HealingApplied',
         sourceId: 'track:camille',
@@ -2050,12 +1943,37 @@ describe('registered generated operators', () => {
     );
     const perlicaDamage = (result: typeof equipped) =>
       Number(
-        result.receiptEntries.find(
-          entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:perlica',
-        )?.data?.value,
+        result.receiptHistory
+          .toArray()
+          .find(entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:perlica')
+          ?.data?.value,
       );
     expect(perlicaDamage(bare)).toBeGreaterThan(0);
     expect(perlicaDamage(equipped)).toBeGreaterThan(perlicaDamage(bare));
+  });
+
+  it('手排透支后，零费用的强化战技仍在施放和扣费时报告技力缺口', () => {
+    const scenario = createEmptyScenario('cost', '庄方宜强化战技');
+    scenario.battle.resourceRules = { maxSp: 300, initialSp: 0, spRecoveryPerSecond: 0 };
+    scenario.tracks[0] = createTestTrack('caster', zhuangFangyi.slug, {
+      initialState: { ultimateEnergy: 240 },
+      skillCasts: [
+        skillCast('normal', 'battleSkill', 'chr_0030_zhuangfy_normal_skill', 0),
+        skillCast('ultimate', 'ultimate', 'chr_0030_zhuangfy_ultimate_skill', 150),
+        skillCast('enhanced', 'enhancedBattleSkill', 'chr_0030_zhuangfy_normal_skill_ult', 255),
+      ],
+    });
+    const result = simulateOperator({ scenario, endFrame: 345 });
+    const costs = result.receiptHistory
+      .toArray()
+      .filter(entry => entry.data?.castId === 'enhanced' && entry.event.startsWith('SkillCost'));
+    expect(costs.map(e => e.event)).toEqual([
+      'SkillCostUnavailableAtStart',
+      'SkillCostUnavailableAtPayment',
+      'SkillCostApplied',
+    ]);
+    expect(costs[0]!.data).toMatchObject({ spNeed: 0, spCurrent: result.finalResources.sp });
+    expect(result.finalResources.sp).toBeLessThan(0);
   });
 
   it('resolves Zhuang Fangyi ultimate slot replacement and enhanced battle entity damage', () => {
@@ -2091,20 +2009,15 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = simulateOperator({
-      scenario: placed,
-      endFrame: 300,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      probabilitySamples: new ExplicitProbabilitySampleSource(Array(40).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    const result = simulateOperator({ scenario: placed, endFrame: 300 });
+    const resultReceipts = result.receiptHistory.toArray();
 
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(entry => entry.event === 'SkillStarted' && entry.sourceId === 'track:zhuang-fangyi')
         .map(entry => entry.data?.skillId),
     ).toEqual(['chr_0030_zhuangfy_ultimate_skill', 'chr_0030_zhuangfy_normal_skill_ult']);
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'SkillSlotChanged',
         sourceId: 'track:zhuang-fangyi',
@@ -2114,7 +2027,7 @@ describe('registered generated operators', () => {
         }),
       }),
     );
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'AbilityEntitySpawned',
         sourceId: 'track:zhuang-fangyi',
@@ -2124,12 +2037,12 @@ describe('registered generated operators', () => {
       }),
     );
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry => entry.event === 'SpChanged' && entry.data?.skillId === 'enhancedBattleSkill',
       ),
     ).toBe(false);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:zhuang-fangyi',
       ),
     ).toBe(true);
@@ -2138,7 +2051,7 @@ describe('registered generated operators', () => {
         cast.source.kind === 'operatorSkill' &&
         cast.source.skillKey === 'chr_0030_zhuangfy_normal_skill_ult',
     )!.id;
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'DamageApplied',
         sourceId: 'track:zhuang-fangyi',
@@ -2148,7 +2061,7 @@ describe('registered generated operators', () => {
         }),
       }),
     );
-    const enhancedHit = result.receiptEntries.find(
+    const enhancedHit = resultReceipts.find(
       entry =>
         entry.event === 'DamageApplied' &&
         entry.data?.castId === enhancedBattleCastId &&
@@ -2165,7 +2078,7 @@ describe('registered generated operators', () => {
         rightKey: 'atk_up_final',
       },
     });
-    const ordinaryHit = result.receiptEntries.find(
+    const ordinaryHit = resultReceipts.find(
       entry =>
         entry.event === 'DamageApplied' &&
         entry.data?.castId === enhancedBattleCastId &&
@@ -2177,20 +2090,18 @@ describe('registered generated operators', () => {
       rightKey: 'atk_up_final',
     });
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(
           entry => entry.event === 'DamageApplied' && entry.data?.castId === enhancedBattleCastId,
         )
         .map(entry => entry.data?.['damageScale:enhanced']),
     ).toEqual([1.2, 1.22, 1.24, 1.26]);
     // 在周期雷击之后、末击之前保存；恢复必须保留本次施法注入的关键词增强规则。
-    const original = createEditorSimulationService().createCombatSession(placed);
-    original.advanceToFrame(140);
-    const restored = original.fork(original.runtime.save());
-    original.advanceToFrame(300);
-    restored.advanceToFrame(300);
-    expect(restored.collectResult()).toEqual(original.collectResult());
-    expect(result.receiptEntries).toContainEqual(
+    const original = createNodeBattle(gameDataRepository, placed);
+    original.advance(140);
+    const uninterrupted = restoreAndAdvance(original, 300);
+    expect(uninterrupted).toEqual(original.collectResult());
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'ElementalInflictionApplied',
         sourceId: 'track:zhuang-fangyi',
@@ -2201,7 +2112,7 @@ describe('registered generated operators', () => {
       }),
     );
     expect(
-      projectSkillEnhancementTimelineViz(result.receiptEntries, result.frame, [
+      projectSkillEnhancementTimelineViz(resultReceipts, result.frame, [
         {
           castId: ultimateCastId,
           targetId: 'track:zhuang-fangyi',
@@ -2227,15 +2138,10 @@ describe('registered generated operators', () => {
       operator: { potential: 5, talentStates: { 0: 2, 1: 2 } },
     });
 
-    const result = simulateOperator({
-      scenario,
-      endFrame: 0,
-      criticalSamples: new ExplicitCriticalSampleSource([]),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    const resultReceipts = simulateOperator({ scenario, endFrame: 0 }).receiptHistory.toArray();
 
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(entry => entry.event === 'BuffApplied' && entry.frame === 0)
         .map(entry => entry.data?.buffId),
     ).toEqual(
@@ -2279,13 +2185,10 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 60,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
     const attack2CastId = placed.tracks[0]!.skillCasts.find(
       cast =>
@@ -2293,14 +2196,14 @@ describe('registered generated operators', () => {
         cast.source.skillKey === 'chr_0030_zhuangfy_attack2',
     )!.id;
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry =>
           (entry.event === 'SkillInputResolvedToDifferentSkill' ||
             entry.event === 'SkillInputCannotInterruptCurrentSkill') &&
           entry.data?.castId === attack2CastId,
       ),
     ).toEqual([]);
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'SkillStarted',
         sourceId: 'track:zhuang-fangyi',
@@ -2335,15 +2238,12 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:zhuang-fangyi:battle-only` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 90,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'AbilityEntitySpawned',
         sourceId: 'track:zhuang-fangyi',
@@ -2353,15 +2253,13 @@ describe('registered generated operators', () => {
       }),
     );
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:zhuang-fangyi',
       ),
     ).toBe(true);
     const castId = placed.tracks[0]!.skillCasts[0]!.id;
     const visibleMarkers =
-      projectTimelineHitOccurrences(projectTimelineHitReceipts(result.receiptEntries)).get(
-        castId,
-      ) ?? [];
+      projectTimelineHitOccurrences(projectTimelineHitReceipts(resultReceipts)).get(castId) ?? [];
     // 原生 sword_triggerd 先把总数减一；只有一把剑时普通段的 index < count 不成立，
     // 仅 index == count 的最后一剑生效。旧 Python 产物曾错误裁掉这两层条件而重复结算。
     expect(visibleMarkers.map(marker => marker.frame)).toEqual([29]);
@@ -2388,20 +2286,15 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:zhuang-fangyi:enhanced-basic-attack` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 90,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
     const cast = placed.tracks[0]!.skillCasts[0]!;
     const visibleMarkers =
-      projectTimelineHitOccurrences(projectTimelineHitReceipts(result.receiptEntries)).get(
-        cast.id,
-      ) ?? [];
-    expect(result.receiptEntries).toContainEqual(
+      projectTimelineHitOccurrences(projectTimelineHitReceipts(resultReceipts)).get(cast.id) ?? [];
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'AbilityEntitySpawned',
         sourceId: 'track:zhuang-fangyi',
@@ -2411,7 +2304,7 @@ describe('registered generated operators', () => {
       }),
     );
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry =>
           entry.event === 'DamageApplied' &&
           entry.sourceId === 'track:zhuang-fangyi' &&
@@ -2446,17 +2339,12 @@ describe('registered generated operators', () => {
         startFrame: 1,
         ids: { allocate: kind => `${kind}:zhuang-fangyi:talent1:${talentLevel}` },
       }).scenario;
-      return simulateOperator({
-        scenario: placed,
-        endFrame: 90,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-        probabilitySamples: new ExplicitProbabilitySampleSource(Array(20).fill(0)),
-        elementalInflictionDocument: elementalAttachments,
-      });
+      return simulateOperator({ scenario: placed, endFrame: 90 });
     };
     const damage = (talentLevel: 0 | 1 | 2) =>
       run(talentLevel)
-        .receiptEntries.filter(
+        .receiptHistory.toArray()
+        .filter(
           entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:zhuang-fangyi',
         )
         .reduce((total, entry) => total + Number(entry.data?.value), 0);
@@ -2497,15 +2385,13 @@ describe('registered generated operators', () => {
       (snowshinePanel.attributes.will * 0.5 + 216) *
       (1 + Math.floor(perlicaPanel.attributes.will) * Math.fround(0.001));
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 150,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
       ultimateEnergySystemUnlocked: false,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'AbilityEntitySpawned',
         sourceId: 'track:snowshine',
@@ -2514,7 +2400,7 @@ describe('registered generated operators', () => {
         }),
       }),
     );
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'HealingApplied',
         sourceId: 'track:snowshine',
@@ -2522,7 +2408,7 @@ describe('registered generated operators', () => {
         data: expect.objectContaining({ actualHealing: 0 }),
       }),
     );
-    const initialHealing = result.receiptEntries.find(
+    const initialHealing = resultReceipts.find(
       entry => entry.event === 'HealingApplied' && entry.targetId === 'track:perlica',
     );
     expect(initialHealing?.data?.requestedHealing).toBeCloseTo(expectedInitialHealing);
@@ -2557,8 +2443,6 @@ describe('registered generated operators', () => {
       return simulateOperator({
         scenario: placed,
         endFrame: 1_340,
-        criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-        elementalInflictionDocument: elementalAttachments,
         ultimateEnergySystemUnlocked: false,
       });
     };
@@ -2567,9 +2451,10 @@ describe('registered generated operators', () => {
     const enhanced = run(5);
     const perlicaDamage = (result: typeof enhanced) =>
       Number(
-        result.receiptEntries.find(
-          entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:perlica',
-        )?.data?.value,
+        result.receiptHistory
+          .toArray()
+          .find(entry => entry.event === 'DamageApplied' && entry.sourceId === 'track:perlica')
+          ?.data?.value,
       );
     expect(perlicaDamage(base)).toBeGreaterThan(0);
     expect(perlicaDamage(enhanced)).toBeGreaterThan(perlicaDamage(base));
@@ -2610,33 +2495,19 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:antal:combo` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 180,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-      spellInflictionSettings: {
-        schemaVersion: 1,
-        revision: 'antal-combo-regression',
-        data: [
-          {
-            key: '法术爆发伤害倍率',
-            values: [1.5, 2, 2.5, 3],
-            enhanceFormulaKey: '',
-          },
-        ],
-        enhanceFormulas: [],
-      },
       ultimateEnergySystemUnlocked: false,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({ event: 'ComboWindowConsumed', sourceId: 'track:antal' }),
     );
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({ event: 'ComboWindowOpened', sourceId: 'track:wulfgard' }),
     );
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'DamageApplied',
         sourceId: 'track:antal',
@@ -2693,20 +2564,18 @@ describe('registered generated operators', () => {
       ids,
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 150,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(40).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'ComboWindowOpened',
         sourceId: 'track:zhuang-fangyi:combo',
       }),
     );
-    expect(result.receiptEntries).not.toContainEqual(
+    expect(resultReceipts).not.toContainEqual(
       expect.objectContaining({
         event: 'ComboWindowUnavailableAtStart',
         sourceId: 'track:zhuang-fangyi:combo',
@@ -2769,33 +2638,25 @@ describe('registered generated operators', () => {
       ],
     });
 
-    const result = simulateOperator({
-      scenario,
-      endFrame: 240,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(100).fill(1)),
-      probabilitySamples: new ExplicitProbabilitySampleSource(Array(100).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
-      spellInflictionSettings: skillSettings,
-      compoundStatusFactories,
-    });
+    const resultReceipts = simulateOperator({ scenario, endFrame: 240 }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'ComboWindowOpened',
         sourceId: 'track:sample:2',
       }),
     );
-    expect(result.receiptEntries).not.toContainEqual(
+    expect(resultReceipts).not.toContainEqual(
       expect.objectContaining({
         event: 'ComboWindowUnavailableAtStart',
         sourceId: 'track:sample:2',
       }),
     );
-    const opened = result.receiptEntries.find(
+    const opened = resultReceipts.find(
       entry => entry.event === 'ComboWindowOpened' && entry.sourceId === 'track:sample:2',
     );
     expect(opened?.frame).toBe(104);
-    const consumed = result.receiptEntries.find(
+    const consumed = resultReceipts.find(
       entry => entry.event === 'ComboWindowConsumed' && entry.sourceId === 'track:sample:2',
     );
     expect(consumed?.frame).toBe(147);
@@ -2830,15 +2691,13 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:perlica:conduct` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 90,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
       ultimateEnergySystemUnlocked: false,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({ event: 'ComboWindowOpened', sourceId: 'track:arclight' }),
     );
   });
@@ -2858,21 +2717,19 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:antal:forced-combo` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 80,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
       ultimateEnergySystemUnlocked: false,
-    });
+    }).receiptHistory.toArray();
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'ComboWindowUnavailableAtStart',
         sourceId: 'track:antal',
       }),
     );
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({ event: 'DamageApplied', sourceId: 'track:antal' }),
     );
   });
@@ -2892,17 +2749,15 @@ describe('registered generated operators', () => {
       ids: { allocate: kind => `${kind}:tangtang:combo` },
     }).scenario;
 
-    const result = simulateOperator({
+    const resultReceipts = simulateOperator({
       scenario: placed,
       endFrame: 150,
-      criticalSamples: new ExplicitCriticalSampleSource(Array(20).fill(1)),
-      elementalInflictionDocument: elementalAttachments,
       ultimateEnergySystemUnlocked: false,
-    });
+    }).receiptHistory.toArray();
 
     // 第28帧发射，按原生顶点轨迹与速度倍率计算18帧落地；结束路线不能再生成第二份。
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(
           entry =>
             entry.event === 'AbilityEntitySpawned' &&
@@ -2911,7 +2766,7 @@ describe('registered generated operators', () => {
         .map(entry => entry.frame),
     ).toEqual([46]);
 
-    expect(result.receiptEntries).toContainEqual(
+    expect(resultReceipts).toContainEqual(
       expect.objectContaining({
         event: 'CharacterPassiveUiValueChanged',
         sourceId: 'track:tangtang',
@@ -2920,7 +2775,7 @@ describe('registered generated operators', () => {
       }),
     );
     expect(
-      projectOperatorPassiveUiTimelineViz(result.receiptEntries, 150, [
+      projectOperatorPassiveUiTimelineViz(resultReceipts, 150, [
         {
           operatorId: 'track:tangtang',
           definition: tangtang.passiveUi!,

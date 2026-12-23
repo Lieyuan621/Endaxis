@@ -30,8 +30,10 @@ it.each([0, 1, 2])('汤汤预先放 %i 次连携后，战技水体分别独立�
     startFrame: battleFrame,
     ids: { allocate: kind => `${kind}:${++id}` },
   }).scenario;
-  const run = await createEditorSimulationService().simulate(scenario, battleFrame + 250);
-  const hits = run.receiptEntries.filter(
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, battleFrame + 250)
+  ).receiptHistory.toArray();
+  const hits = runReceipts.filter(
     e => e.event === 'DamageApplied' && e.data?.skillType === 'battleSkill',
   );
   const water = hits.filter(e => e.data?.usesAttackSnapshot === true);

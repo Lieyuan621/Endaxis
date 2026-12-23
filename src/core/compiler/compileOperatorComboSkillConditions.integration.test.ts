@@ -10,12 +10,9 @@ import { arcane } from '../../data/operators/arcane.generated';
 import { parseSkillTargetSelectionHeaderSource } from '../../../tools/game-data-compiler/src/source/skillTargetSelection.ts';
 import { compileSkillTargetSelection } from '../../../tools/game-data-compiler/src/compiler/skills/skillTargetSelection.ts';
 import { createGameDataRepository } from '../../data/gameDataRepository';
-import { elementalAttachments } from '../../data/buffs/elementalAttachments';
-import { skillSettings } from '../../data/combat/skillSettings';
-import { GAMEPLAY_TAG_PREDEFINE } from '../../data/combat/gameplayTagPredefine.generated';
-import { GameplayTagPredefine } from '../combat/tags/gameplayTagPredefine';
+
 import { commonBuffDefinitions } from '../../data/buffs/commonDefinitions';
-import { timeDilationRuntimeConfig } from '../../data/combat/timeDilationConfig';
+
 import { createEmptyProject } from '../project/createProject';
 import {
   getProjectDefinitionLibrary,
@@ -27,8 +24,7 @@ import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
 import { validateComboSkillConditions } from '../game-data/validateComboSkillConditions';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { compileScenarioRuntimeAssembly } from './compileScenarioRuntimeAssembly';
-import { StandardPlayerDamageEnvironment } from '../combat/runtime/standardPlayerDamageEnvironment';
-import { CombatRuntimeAssembly } from '../combat/runtime/combatRuntimeAssembly';
+import { createNodeBattle } from '../../application/simulation/nodeSimulation';
 import type { ComboSkillConditionDefinition } from '../../../packages/game-data-contract/src/operators.ts';
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
 import { compileOperatorComboSkillConditions } from './compileOperatorComboSkillConditions';
@@ -276,80 +272,45 @@ describe('原生条件经正式项目定义进入实际附着', () => {
             normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
           },
         });
-        const environment = new StandardPlayerDamageEnvironment({
-          enemyPrograms: compiled.enemyPrograms,
-          criticalSamples: { nextCriticalSample: () => 1 },
-          resolveNonRandomRuntimeSnapshot: () => ({
-            runtimeExtensionMultiplier: 1,
-            appliesIgniteDamageMultiplier: false,
-            appliesPhysicalInflictionDamageMultiplier: false,
-          }),
-          elementalInflictionDocument: elementalAttachments,
-          spellInflictionSettings: skillSettings,
-        });
-        const pending: string[] = [];
         expect(compiled.operators[0]!.initialEntityBlackboard?.EntityBB_wisd_greater_will).toBe(
           deckGate,
         );
         expect(compiled.operators[0]!.comboConditionPrograms).toHaveLength(5);
         expect(
-          compiled.operators[0]!.skillCasts?.some(
+          compiled.operators[0]!.skillCasts.some(
             binding => binding.program.skillType === 'comboSkill',
           ) ?? false,
         ).toBe(actualCombo);
-        const assembly = new CombatRuntimeAssembly({
-          ...compiled,
-          comboSkillPendingInterval: 5,
-          ...environment.runtimeOptions,
-          skillAvailabilityTags: new GameplayTagPredefine(GAMEPLAY_TAG_PREDEFINE),
-          timeDilation: {
-            config: timeDilationRuntimeConfig,
-          },
-          onPendingComboCondition: (operatorId, program, value) => {
-            expect(operatorId).toBe('owner');
-            expect(value.assignPairs).toEqual({ consumed_layer: 0, consumed_type: 0 });
-            expect(value.inputTargets).toEqual([{ kind: 'operator', operatorId: 'owner' }]);
-            expect(value.triggerTargets).toEqual([{ kind: 'enemy', enemyId: 'enemy' }]);
-            pending.push(program.key);
-          },
-        });
-        expect(pending).toEqual([
-          ...(element === 'nature' ? ['condition:0'] : []),
-          ...(deckGate === 0 ? ['condition:4'] : []),
-        ]);
-        pending.length = 0;
-        assembly.advanceFrames(2);
-        expect(pending).toEqual([
-          `condition:${{ nature: 0, heat: 1, electric: 2, cryo: 3 }[element]}`,
-          ...(deckGate === 0 ? ['condition:4'] : []),
-        ]);
+        const receiptEntries = createNodeBattle(
+          repository,
+          restoredScenario,
+          actualCombo ? 600 : 30,
+        )
+          .run()
+          .receiptHistory.toArray();
         expect(
-          environment.runtimeOptions.createOperatorBuffRuntime!(
-            'owner',
-          )!.entityBlackboard!.getNumber('EntityBB_consumed_type'),
-        ).toBe(deckGate === 0 ? { heat: 0, electric: 1, cryo: 2, nature: 3 }[element] : 0);
+          receiptEntries.some(
+            entry => entry.event === 'ComboWindowOpened' && entry.sourceId === 'owner',
+          ),
+        ).toBe(true);
         if (actualCombo) {
-          assembly.advanceFrames(600);
+          expect(receiptEntries.some(entry => entry.event === 'ComboWindowConsumed')).toBe(true);
           expect(
-            assembly.receipt.entries.some(entry => entry.event === 'ComboWindowConsumed'),
-          ).toBe(true);
-          expect(
-            assembly.receipt.entries.some(entry => entry.event === 'ComboWindowUnavailableAtStart'),
+            receiptEntries.some(entry => entry.event === 'ComboWindowUnavailableAtStart'),
           ).toBe(false);
-          const extraInflictions = assembly.receipt.entries.filter(
+          const extraInflictions = receiptEntries.filter(
             entry => entry.event === 'ElementalInflictionApplied' && entry.frame >= 4,
           );
           // 意志分支读取条件写入的真实元素；智识分支不执行这段附着。
           expect(extraInflictions.map(entry => entry.data?.requestedElement)).toEqual(
             deckGate === 0 ? [element] : [],
           );
-          const damage = assembly.receipt.entries.filter(
+          const damage = receiptEntries.filter(
             entry => entry.event === 'DamageApplied' && entry.data?.skillType === 'comboSkill',
           );
           expect(damage.length).toBeGreaterThanOrEqual(2);
           expect(damage.every(entry => Number(entry.data?.value ?? 0) > 0)).toBe(true);
         }
-        assembly.disposeComboSkillConditions();
       }
     },
   );

@@ -1,5 +1,6 @@
+import { isEnemyInstanceId } from '../game-data/logicalAbilityEntity';
 import type { EnemyInstanceDocument } from '../project/schema';
-import type { CombatEnemyProgram } from '../combat/runtime/combatRuntimeProgram';
+import type { CombatEnemyProgram } from './scenarioProgram';
 import { compileScenarioEnemy } from './compileScenarioEnemy';
 import { compileEnemyLifecycle } from './compileEnemyLifecycle';
 
@@ -12,7 +13,7 @@ export function compileScenarioEnemyInstances(
   if (!instances.length) throw new Error('a level requires at least one enemy');
   const result = new Map<string, CombatEnemyProgram>();
   for (const { id, enemy } of instances) {
-    if (!id.trim()) throw new Error('enemy instance requires a non-empty id');
+    if (!isEnemyInstanceId(id)) throw new Error(`invalid enemy instance id '${id}'`);
     if (result.has(id)) throw new Error(`duplicate enemy instance '${id}'`);
     result.set(id, {
       id,

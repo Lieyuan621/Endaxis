@@ -5,61 +5,9 @@ import type { GameDataRepository } from '../../core/game-data/gameDataRepository
 import { resolveScenarioBuilds } from '../../core/compiler/resolveScenarioBuilds';
 import { resolveOperatorMaxUltimateEnergy } from '../../core/compiler/resolveScenarioResourceRules';
 import type { EndaxisProjectDocument } from '../../core/project/schema';
-import {
-  resolveLegacySkillForms,
-  createLegacyPreservedInputRunner,
-  type LegacyRuntimeReplacementResolver,
-} from './preservedInputs';
-import { createScenarioSimulationService } from '../simulation/createScenarioSimulationService';
-
+import { resolveLegacySkillForms } from './preservedInputs';
+import type { EditorSimulation } from '../simulation/editorSimulation';
 import { expandLegacyRecursiveSkillSequences } from './recursiveSequenceExpansion';
-import { listSkillGroupDefinitionBindings } from '../../core/game-data/operatorSkillDefinitions';
-import type { OperatorDefinition } from '../../core/game-data/operatorDefinition';
-
-export function resolveLegacyRuntimeReplacementSource(
-  operator: OperatorDefinition,
-  skillGroupKey: string,
-  expectedSkillKey: string,
-  actualSkillKey: string,
-): { readonly skillGroupKey: string; readonly skillKey: string } | null {
-  const group = operator.skillGroups.find(candidate => candidate.key === skillGroupKey);
-  const slot = operator.skillSlots?.find(candidate => candidate.baseSkillKey === expectedSkillKey);
-  if (
-    group === undefined ||
-    !listSkillGroupDefinitionBindings(group, operator).some(
-      binding => binding.skill.key === expectedSkillKey,
-    ) ||
-    slot === undefined ||
-    expectedSkillKey !== slot.baseSkillKey ||
-    !slot.replacementSkillKeys.includes(actualSkillKey)
-  ) {
-    return null;
-  }
-  const targets = operator.skillGroups.filter(candidate =>
-    listSkillGroupDefinitionBindings(candidate, operator).some(
-      binding => binding.skill.key === actualSkillKey,
-    ),
-  );
-  return targets.length === 1 ? { skillGroupKey: targets[0]!.key, skillKey: actualSkillKey } : null;
-}
-
-function createLegacyRuntimeReplacementResolver(
-  repository: GameDataRepository,
-): LegacyRuntimeReplacementResolver {
-  return ({ scenario, trackIndex, skillGroupKey, expectedSkillKey, actualSkillKey }) => {
-    const build = resolveScenarioBuilds(scenario, repository).find(
-      candidate => candidate.trackIndex === trackIndex,
-    );
-    return build === undefined
-      ? null
-      : resolveLegacyRuntimeReplacementSource(
-          build.operator,
-          skillGroupKey,
-          expectedSkillKey,
-          actualSkillKey,
-        );
-  };
-}
 
 interface LegacyResourceAdjustment {
   readonly path: string;
@@ -187,11 +135,11 @@ function normalizeInitialUltimateEnergy(
 export function convertLegacyTimeline(
   input: unknown,
   repository: GameDataRepository,
+  simulation: EditorSimulation,
   mappings: ConversionMappings = {},
 ) {
   const prepared = prepareLegacySourceBestEffort(input, mappings);
   const result = createLegacyProjectImporter(repository).migrate(prepared.source);
-  const simulation = createScenarioSimulationService(repository);
   const issues = [...prepared.issues];
   const fatalIssues: { path: string; message: string }[] = [];
   let project = result.ok ? result.value : null;
@@ -227,11 +175,7 @@ export function convertLegacyTimeline(
   if (project !== null && fatalIssues.length === 0) {
     const beforeResolution = structuredClone(project);
     try {
-      skillFormAdjustments = resolveLegacySkillForms(
-        project,
-        createLegacyPreservedInputRunner(simulation),
-        createLegacyRuntimeReplacementResolver(repository),
-      );
+      skillFormAdjustments = resolveLegacySkillForms(project, simulation, repository);
     } catch (error) {
       project = beforeResolution;
       issues.push({

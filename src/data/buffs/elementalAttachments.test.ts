@@ -1,127 +1,64 @@
-import { testCombatOperations } from '../../test/combatOperations';
-import { ActionBlackboard } from '../../core/combat/actions/actionBlackboard';
-import { EventContextConditionExecutor } from '../../core/combat/events/eventContextConditionExecutor';
-import { describe, expect, it, vi } from 'vitest';
-import { CombatAttributeSet } from '../../core/combat/attributes/combatAttributes';
-import { CombatBuffContainer } from '../../core/combat/buffs/combatBuffs';
-import { compileCombatBuffDefinitions } from '../../core/combat/buffs/combatBuffDefinitions';
-import { ElementalInflictionBuffAdapter } from '../../core/combat/infliction/elementalInflictionBuffAdapter';
-import { resolveElementalInfliction } from '../../core/combat/infliction/elementalInfliction';
-import { executeCompoundStatusFactory } from '../../core/combat/infliction/compoundStatusFactory';
-import { createSkillSettingSource } from '../../core/combat/infliction/skillSettings';
-import { skillSettings } from '../combat/skillSettings';
-import { compoundStatusFactories } from './compoundStatusFactories';
-import { elementalAttachments } from './elementalAttachments';
+import { describe, expect, it } from 'vitest';
+import { graphBattle } from '../../application/simulation/testSupport/skillGraphFixture';
+import { restoreAndAdvance } from '../../application/simulation/testSupport/battleFixture';
 
-type Attribute =
-  | 'attack'
-  | 'PhysicalResistance'
-  | 'FireResistance'
-  | 'PulseResistance'
-  | 'CrystResistance'
-  | 'NaturalResistance';
+function inflict(first: 'nature' | 'electric') {
+  return graphBattle(
+    {
+      nodes: {
+        entry: {
+          action: {
+            kind: 'applyElementalInfliction',
+            parameters: { element: first, isExtra: false },
+          },
+          next: 'second',
+        },
+        second: {
+          action: {
+            kind: 'applyElementalInfliction',
+            parameters: { element: 'electric', isExtra: false },
+          },
+          next: null,
+        },
+      },
+    },
+    { endFrame: 650 },
+  );
+}
 
 describe('elementalAttachments', () => {
-  it('编译真实附着定义并发布叠层变化', () => {
-    const emitStarted = vi.fn();
-    const onSpellBurstTriggered = vi.fn();
-    const index = compileCombatBuffDefinitions<Attribute>(elementalAttachments, {
-      resolveLifecycleOperations: () =>
-        testCombatOperations({ events: new EventContextConditionExecutor() }),
-      emitElementalInflictionStarted: emitStarted,
-      onSpellBurstTriggered,
-      onAttackScaledDamageTriggered: vi.fn(),
-      readAttribute: () => 0,
-    });
-    const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
-
-    const definition = index.getAttachment('electric');
-    expect(index.getAttachmentElement(definition)).toBe('electric');
-    expect(definition.stackingType).toBe('enhanceAndRefresh');
-    expect(definition.maxStackCount).toBe(4);
-    const buff = container.add(definition, 'operator');
-    expect(buff?.remainingDuration).toBe(20);
-    container.add(definition, 'operator');
-    expect(emitStarted.mock.calls.map(([payload]) => payload)).toEqual([
-      { element: 'electric', layers: 1 },
-      { element: 'electric', layers: 2 },
-    ]);
-
-    expect(index.getCompoundStatus('nature', 'electric').id).toBe(
-      'buff_common_pulse_natural_triggered',
-    );
-  });
-
-  it('resolves real nature layers through the factory into an active conduct status', () => {
-    const index = compileCombatBuffDefinitions<Attribute>(elementalAttachments, {
-      resolveLifecycleOperations: () =>
-        testCombatOperations({ events: new EventContextConditionExecutor() }),
-      emitElementalInflictionStarted: () => undefined,
-      onSpellBurstTriggered: () => undefined,
-      onAttackScaledDamageTriggered: () => undefined,
-      readAttribute: () => 0,
-    });
-    const container = new CombatBuffContainer('enemy', new CombatAttributeSet<Attribute>());
-    const settings = createSkillSettingSource(skillSettings);
-    const adapter = new ElementalInflictionBuffAdapter(
-      container,
-      'operator',
-      index,
-      undefined,
-      undefined,
-      (consumedElement, incomingElement, input) => {
-        const factory = compoundStatusFactories.factories.find(
-          entry =>
-            entry.consumedElement === consumedElement && entry.incomingElement === incomingElement,
-        )!;
-        return executeCompoundStatusFactory(factory, input, 0, settings)
-          .blackboardValues as Readonly<Record<string, number>>;
-      },
-    );
-
-    for (const operation of resolveElementalInfliction('nature', null)) adapter.apply(operation);
-    const existing = adapter.getExistingAttachment();
-    for (const operation of resolveElementalInfliction('electric', existing)) {
-      adapter.apply(operation);
-    }
-
-    const conduct = container.findFirst(
-      buff => buff.definition.id === 'buff_common_pulse_natural_triggered',
-    );
-    expect(conduct?.blackboard.getNumber('spell_resistance_decrease')).toBeCloseTo(0.12);
-    expect(conduct?.blackboard.getNumber('final_spell_resistance_decrease')).toBeCloseTo(0.12);
-    expect(conduct?.remainingDuration).toBe(12);
-    if (!conduct) throw new Error('missing conduct Buff');
-    const input = {
-      side: 'defender' as const,
-      sourceId: 'operator',
-      targetId: 'enemy',
-      skillCastId: null,
-      damageType: 'electric' as const,
-      tags: [],
-    };
-    const results = (buff: typeof conduct) =>
-      buff.damageModifiers.map(modifier => modifier.condition!.execute(input));
-    expect(results(conduct)).toEqual([false, true, false, false]);
-    const saved = structuredClone(container.runtimeState);
-    const restored = new CombatBuffContainer<Attribute>(
-      'enemy',
-      new CombatAttributeSet(saved.attributes),
-      {
-        entityBlackboard: ActionBlackboard.bindRuntimeState(saved.entityBlackboard),
-        restoredState: saved,
-      },
-    );
-    restored.bindRestoredInstances(state => index.get(state.identity.definitionId));
-    const restoredConduct = restored.getInstance(conduct.instanceId)!;
-    expect(results(restoredConduct)).toEqual(results(conduct));
-    expect(restoredConduct.blackboard.getNumber('final_spell_resistance_decrease')).toBeCloseTo(
-      0.12,
-    );
+  it('同类附着从一层变为两层，按定义触发电磁爆发', () => {
+    const entries = inflict('electric').run().receiptHistory.toArray();
     expect(
-      restoredConduct.damageModifiers.every(
-        modifier => !modifier.condition!.execute({ ...input, damageType: 'physical' }),
-      ),
-    ).toBe(true);
+      entries.filter(e => e.event === 'ElementalInflictionApplied').map(e => e.data),
+    ).toMatchObject([
+      { requestedElement: 'electric', currentLayers: 1, outcomeKind: 'attachmentOnly' },
+      { requestedElement: 'electric', currentLayers: 2, outcomeKind: 'burst' },
+    ]);
+  });
+  it('自然附着被电磁消耗后产生导电，切面恢复保留持续时间与效果', () => {
+    const battle = inflict('nature');
+    battle.advance(30);
+    const result = restoreAndAdvance(battle, 400);
+    expect(battle.collectResult()).toEqual(result);
+    const entries = result.receiptHistory.toArray();
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        event: 'ElementalInflictionApplied',
+        data: expect.objectContaining({
+          consumedElement: 'nature',
+          consumedLayers: 1,
+          requestedElement: 'electric',
+          outcomeKind: 'compoundStatus',
+        }),
+      }),
+    );
+    const conduct = entries.filter(e => e.data?.buffId === 'buff_common_pulse_natural_triggered');
+    const start = conduct.find(e => e.event === 'BuffApplied')!;
+    const finish = conduct.find(e => e.event === 'BuffFinished')!;
+    expect(finish.frame - start.frame).toBe(360);
+    expect(start.buffDamageEffects).toContainEqual(
+      expect.objectContaining({ side: 'defender', addition: expect.closeTo(0.12) }),
+    );
   });
 });

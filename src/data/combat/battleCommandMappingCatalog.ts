@@ -1,5 +1,4 @@
 import { COMBAT_FRAMES_PER_SECOND } from '../../core/combat/time/combatClock';
-import type { DashTimingProgram } from '../../core/combat/skills/operatorCenterStateRuntime';
 import { BATTLE_COMMAND_MAPPING_CONFIG } from './battleCommandMappingCatalog.generated';
 import { MOVEMENT_SETTING_DEFAULT } from './movementSettingCatalog.generated';
 
@@ -40,4 +39,22 @@ export function createNativeDashTimingProgram(): DashTimingProgram {
     dashSecondDashIntervalFrames:
       MOVEMENT_SETTING_DEFAULT.dashSecondDashIntervalSeconds * COMBAT_FRAMES_PER_SECOND,
   };
+}
+
+/** 中心状态只消费攻击输入、攻击接续和再次 Dash 的窗口。 */
+export interface CenterDashTiming {
+  readonly blockAttackFramesInDash: number;
+  readonly allowAttackAfterFramesInDash: number;
+  readonly blockAttackFramesInPerfectDodge: number;
+  readonly allowAttackAfterFramesInPerfectDodge: number;
+  readonly blockDashAfterPerfectDodgeFrames: number;
+}
+
+/** 应用层一次装配的原生输入规则，各算法只消费自己负责的字段。 */
+export interface DashTimingProgram extends CenterDashTiming {
+  /** ComboController 的 Dash offset 缓存；不参与中心状态计时。 */
+  readonly dashOffsetFrames: number;
+  readonly skillOffsetFrames: number;
+  readonly dashInputCooldownFrames: number;
+  readonly dashSecondDashIntervalFrames: number;
 }

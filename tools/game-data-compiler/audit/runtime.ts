@@ -5,7 +5,7 @@
 import type { OperatorDefinition } from '../../../src/core/game-data/operatorDefinition';
 import type { TrackDocument } from '../../../src/core/project/schema';
 import { createEmptyScenario } from '../../../src/core/project/createProject';
-import { createScenarioSimulationService } from '../../../src/application/simulation/createScenarioSimulationService';
+import { createNodeSimulation } from '../../../src/application/simulation/nodeSimulation';
 import {
   createGameDataRepository,
   type GameDataRepositoryInput,
@@ -14,7 +14,7 @@ import { commonBuffDefinitions } from '../../../src/data/buffs/generated/commonB
 import { generatedEnemyDefinitions } from '../../../src/data/enemies/generated/index.generated';
 
 export function auditSimulation(data: GameDataRepositoryInput) {
-  return createScenarioSimulationService(
+  return createNodeSimulation(
     createGameDataRepository({
       commonDefinitionSources: [{ id: 'common-buffs', buffDefinitions: commonBuffDefinitions }],
       enemies: generatedEnemyDefinitions,

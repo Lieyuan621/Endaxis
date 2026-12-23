@@ -9,7 +9,7 @@ export interface StateTestSession<State, Input, Result> {
   restore(saved: State): void;
 }
 
-/** 纯数据执行函数的测试夹具；整场切面行为须通过正式 CombatRuntimeSession 验证。 */
+/** 仅用于纯数据函数。整场切面的保存和恢复由正式战斗内核验证。 */
 export function createStateTestSession<State, Input, Result>(
   initial: State,
   execute: (context: StateTestContext<State>, input: Input) => Result,

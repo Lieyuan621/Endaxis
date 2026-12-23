@@ -7,6 +7,10 @@ build
 *.lock
 *.log
 coverage
+packages/battle-kernel/target
+packages/battle-kernel/compiled
+packages/battle-kernel/analysis
+packages/battle-kernel/examples
 package-lock.json
 # The shared game-data formatter keeps level arrays on one line (also run by npm run format).
 src/i18n/game-locales/*/operators.json

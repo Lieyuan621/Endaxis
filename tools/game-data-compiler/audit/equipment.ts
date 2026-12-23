@@ -5,7 +5,7 @@ import type {
 } from '../../../src/core/game-data/equipmentDefinition';
 import type { OperatorDefinition } from '../../../src/core/game-data/operatorDefinition';
 import type { TrackDocument } from '../../../src/core/project/schema';
-import type { ScenarioSimulationRun } from '../../../src/application/simulation/scenarioSimulationService';
+import type { ScenarioSimulationRun } from '../../../src/application/simulation/editorSimulation';
 import { placeSkillGroup } from '../../../src/application/editor/skillGroupPlacement';
 import { generatedWeaponDefinitions as weapons } from '../../../src/data/equipment/generated-weapons/index.generated';
 import { generatedGearDefinitions } from '../../../src/data/equipment/generated/index.generated';
@@ -230,7 +230,7 @@ function observable(run: ScenarioSimulationRun, roots?: ReadonlySet<string>) {
   return {
     operatorPanel: run.operatorPanels[0],
     finalEnemyHealth: run.finalEnemyHealth,
-    receipts: run.receiptEntries.filter(({ event, data }) => {
+    receipts: run.receiptHistory.toArray().filter(({ event, data }) => {
       if (
         (event === 'BuffApplied' || event === 'BuffFinished') &&
         typeof data?.buffId === 'string' &&

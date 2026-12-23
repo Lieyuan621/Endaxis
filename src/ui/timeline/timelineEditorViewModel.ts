@@ -39,7 +39,7 @@ import {
   trackSkillCastChains,
 } from '../../core/project/skillCastPlacement';
 import { resolveOperatorMaxUltimateEnergy } from '../../core/compiler/resolveScenarioResourceRules';
-import { estimatePlungingAttackLandingFrames } from '../../core/combat/skills/plungingAttackMotion';
+import { estimatePlungingAttackLandingFrames } from './plungingAttackPreview';
 import { MOVEMENT_SETTING_DEFAULT } from '../../data/combat/movementSettingCatalog.generated';
 import { PROJECT_FPS, TRACK_INDICES } from '../../core/project/schema';
 

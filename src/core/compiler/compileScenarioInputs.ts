@@ -1,12 +1,12 @@
-/** 固定排程和逐帧会话共用的技能块及标记编译。与动作图和具体执行宿主无关。 */
+/** 将手排技能块和标记编译成按帧排序的输入。 */
 import { resolveBattleSettings } from '../project/battleSettings';
-import type { SkillInputGroup } from '../combat/runtime/combatInputRuntime';
 import type {
+  SkillInputGroup,
   ScheduledSkillInput,
   ScheduledDodgeInput,
   ScheduledExternalCombatEventInput,
   ScheduledConsumableUseInput,
-} from '../combat/state/environmentState';
+} from '../combat/inputs/combatInputs';
 import type { OperatorDefinition } from '../game-data/operatorDefinition';
 import { resolveUniquePlayerActionForSkill } from '../game-data/resolvePlayerActionRoute';
 import type { ScenarioDocument, SkillCastDocument } from '../project/schema';
@@ -14,6 +14,7 @@ import {
   consumableInputs,
   controlSwitchInputs,
   dodgeInputs,
+  enemyTargetInputs,
   interactionMarkers,
   resolveDodgeMarkerLastInputFrame,
   resolveScenarioMarkerTrack,
@@ -21,12 +22,22 @@ import {
 import { getSkillCastPlacementChains } from '../project/skillCastPlacement';
 import { resolveEffectiveSkillDefinition } from './resolveSkillDefinition';
 
-/** 只解析本次操作身份及参数；固定技能定义的编译与输入帧无关。 */
-export function compileSkillCastPlayerInput(
+/** 改动初始变量会改变技能绑定。自定义定义只供自身施放使用。 */
+export function inputBindingKey(trackId: string, cast: SkillCastDocument) {
+  return JSON.stringify([
+    trackId,
+    cast.source,
+    cast.simulationInputs?.initialBlackboard,
+    cast.customDefinition ? cast.id : undefined,
+  ]);
+}
+
+function compileSkillCastPlayerInput(
   operatorId: string,
   cast: SkillCastDocument,
   operator: OperatorDefinition,
   frame: number,
+  declarationOrder: number,
 ): ScheduledSkillInput {
   if (cast.source.kind === 'custom') {
     throw new Error(
@@ -38,6 +49,8 @@ export function compileSkillCastPlayerInput(
     cast.source.action ?? resolveUniquePlayerActionForSkill(operator, resolved.definition.key);
   return {
     frame,
+    declarationOrder,
+    bindingKey: inputBindingKey(operatorId, cast),
     operatorId,
     skillId: resolved.definition.key,
     operationType: resolved.group.operationType,
@@ -59,7 +72,7 @@ export function compileScenarioSkillInputs(
     operator: OperatorDefinition | null;
   }[],
 ) {
-  const inputs: (ScheduledSkillInput & { readonly declarationOrder: number })[] = [];
+  const inputs: ScheduledSkillInput[] = [];
   const groups: SkillInputGroup[] = [];
   let order = 0;
   for (const { track, operator } of tracks) {
@@ -80,14 +93,19 @@ export function compileScenarioSkillInputs(
       const declarationOrder = order++;
       if (cast.presentation?.disabled) continue;
       if (!operator) throw new Error(`track '${track.id}' has no operator definition`);
-      inputs.push({
-        ...compileSkillCastPlayerInput(track.id, cast, operator, anchors.get(cast.id)!),
-        declarationOrder,
-      });
+      inputs.push(
+        compileSkillCastPlayerInput(
+          track.id,
+          cast,
+          operator,
+          anchors.get(cast.id)!,
+          declarationOrder,
+        ),
+      );
     }
   }
   inputs.sort((left, right) => left.frame - right.frame);
-  return { inputs, groups };
+  return { inputs, skillInputGroups: groups };
 }
 
 /** 把轨道引用解析为本场稳定干员实例；不为缺席轨道制造虚拟受击者。 */
@@ -116,7 +134,7 @@ function compileScenarioExternalEventInputs(
     .sort((left, right) => left.frame - right.frame);
 }
 
-export function compileScenarioMarkerInputs(scenario: ScenarioDocument) {
+export function compileDodgeInputs(scenario: ScenarioDocument) {
   const dashes: ScheduledDodgeInput[] = [];
   const successes: ScheduledDodgeInput[] = [];
   for (const marker of dodgeInputs(scenario)) {
@@ -136,7 +154,11 @@ export function compileScenarioMarkerInputs(scenario: ScenarioDocument) {
     }
   }
   // 稳定排序保留同帧声明顺序。同一帧的全部 Dash 都要先于成功事件。
-  const dodges = dashes.concat(successes).sort((a, b) => a.frame - b.frame);
+  return dashes.concat(successes).sort((a, b) => a.frame - b.frame);
+}
+
+export function compileScenarioMarkerInputs(scenario: ScenarioDocument) {
+  const dodges = compileDodgeInputs(scenario);
   const consumableUses: ScheduledConsumableUseInput[] = [];
   for (const track of scenario.tracks) {
     if (!track) continue;
@@ -154,6 +176,7 @@ export function compileScenarioMarkerInputs(scenario: ScenarioDocument) {
   const switches = controlSwitchInputs(scenario);
   return {
     switches,
+    enemyTargetSwitches: enemyTargetInputs(scenario),
     scheduledSwitches: switches.map(marker => ({
       frame: marker.frame,
       operatorId: scenario.tracks[marker.trackIndex]?.id ?? null,

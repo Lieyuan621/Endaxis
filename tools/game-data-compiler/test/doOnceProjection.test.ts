@@ -1,3 +1,5 @@
+import { extractGraphDataNodes } from '../src/compiler/extractGraphDataNodes.ts';
+import { graphBattle } from '../../../src/application/simulation/testSupport/skillGraphFixture';
 import { fixtureGameplayTagRegistry } from './gameplayTagFixtures.ts';
 import { describe, expect, it } from 'vitest';
 import { parseNativeSequenceSource, collectNativeActionNodes } from '../src/source/controlFlow.ts';
@@ -10,9 +12,6 @@ import {
 } from '../src/compiler/actions/actionGraphBuilder.ts';
 import type { CompiledBuffStepSource } from '../src/compiler/actions/combatActionProjectionTypes.ts';
 import type { CombatActionProjectionContextSource } from '../src/compiler/combatProjectionCommon.ts';
-import { compileGraphSequence } from './support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
 
 const meta = { isEnable: true, priorityLevel: 'Default', priorityOffset: 0, serverActionIndex: 0 };
 const sequence = (actionData: unknown[]) => ({
@@ -140,7 +139,6 @@ function compile(
     entry,
     graph,
     steps: readActionGraphChain(graph, entry),
-    compiled: () => compileGraphSequence(entry, graph),
   };
 }
 
@@ -158,29 +156,20 @@ describe('DoOnce 原生动作边界', () => {
     },
   );
 
-  it('转换结果经正式编译执行：重复命中不重复回复，新施法重新获得机会', () => {
-    const compiled = compile(parse(sequence([once(), once()]))).compiled();
-    let calls = 0;
-    const makeRuntime = () =>
-      new CombatActionSequenceRuntime(
-        {
-          execute: () => {
-            calls++;
-            return false;
-          },
-          evaluate: () => true,
-        },
-        { blackboard: new ActionBlackboard({ atb: 5 }) },
-      );
-    const runtime = makeRuntime();
-    const instance = runtime.createSequence(compiled);
-    expect(instance.executeInstant()).toBe(true);
-    expect(instance.executeInstant()).toBe(true);
-    expect(calls).toBe(2);
-    makeRuntime().createSequence(compiled).executeInstant();
-    expect(calls).toBe(4);
-    runtime.createSequence(compiled).executeInstant();
-    expect(calls).toBe(6);
+  it('两个 DoOnce 独立生效，每次施法各有两次技力回复', () => {
+    const { entry, graph } = compile(parse(sequence([once(), once()])));
+    const resultReceipts = graphBattle(extractGraphDataNodes(graph), {
+      entry: entry.$sequence!,
+      blackboard: { atb: 5 },
+      starts: [0, 30],
+    })
+      .run()
+      .receiptHistory.toArray();
+    expect(
+      resultReceipts
+        .filter(e => e.event === 'SpChanged' && (e.frame === 0 || e.frame === 30))
+        .map(e => e.frame),
+    ).toEqual([0, 0, 30, 30]);
   });
 
   it('保留子树，两个原生动作使用不同的实例作用域', () => {

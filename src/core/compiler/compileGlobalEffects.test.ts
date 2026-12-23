@@ -100,7 +100,7 @@ describe('compileGlobalEffects', () => {
     expect(compileGlobalEffects({}, emptyRepository)).toEqual({
       buffDefinitions: {},
       sources: [],
-      contributions: [],
+      initializations: [],
     });
   });
 
@@ -127,9 +127,9 @@ describe('compileGlobalEffects', () => {
     expect(Object.keys(compiled.buffDefinitions!)).not.toContain(
       'scenario:effect:project:globalEffect:second',
     );
-    expect(compiled.contributions.map(entry => entry.selectionId)).toEqual([
-      'scenario:effect:combo-cdr-50',
-      'scenario:effect:project:globalEffect:first',
+    expect(compiled.initializations.map(entry => entry.key)).toEqual([
+      'mechanic:scenario:effect:combo-cdr-50:0',
+      'mechanic:scenario:effect:project:globalEffect:first:0',
     ]);
     const duplicateIssues: { path: string; message: string }[] = [];
     validateGlobalConfig(

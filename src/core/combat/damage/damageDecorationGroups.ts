@@ -7,23 +7,7 @@ const PHYSICAL_INFLICTION_TAGS: ReadonlySet<DamageTag> = new Set([
   'knockDown',
   'fracture',
 ]);
-const IGNITE_DAMAGE_TAGS: ReadonlySet<DamageTag> = new Set([
-  'fireAbnormalInitial',
-  'electricAbnormal',
-  'cryoAbnormal',
-  'natureAbnormal',
-  'fireBurst',
-  'cryoBurst',
-  'electricBurst',
-  'natureBurst',
-  'fireAbnormal',
-  'shatter',
-]);
 
 export function isPhysicalInflictionDamage(tags: readonly DamageTag[]): boolean {
   return tags.some(tag => PHYSICAL_INFLICTION_TAGS.has(tag));
-}
-
-export function isIgniteDamage(tags: readonly DamageTag[]): boolean {
-  return tags.some(tag => IGNITE_DAMAGE_TAGS.has(tag));
 }

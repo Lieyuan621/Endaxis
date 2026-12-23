@@ -1,0 +1,22 @@
+[package]
+name = "endaxis_battle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "rust/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[example]]
+name = "native_check"
+path = "checks/native.rs"
+
+[features]
+coverage = []
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

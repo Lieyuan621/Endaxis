@@ -1,7 +1,7 @@
 import type { CombatObjectRef, CombatReceiptEntry } from '../combat/receipt/combatReceipt';
 import { combatObjectKey } from '../combat/receipt/combatObjectIdentity';
 import { runtimeTargetFromEntityId } from '../game-data/logicalAbilityEntity';
-import type { AppliedDamageModifier } from '../combat/damage/damageScale';
+import type { AppliedDamageModifier } from '../combat/receipt/combatFacts';
 
 /** 图、明细与贡献共用的直接修正事实；索引对应原回执，不按定义名去重。 */
 export interface CombatDirectModifier {

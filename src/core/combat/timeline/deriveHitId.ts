@@ -6,11 +6,33 @@ export function deriveHitId(castId: string, stepKey: string): string {
   return JSON.stringify([castId, stepKey]);
 }
 
-/**
- * 未显式命名的图伤害身份：编译期调用位置路径 + 编译图节点 ID。
- * 运行时（actionGraphExecution 绑定叶节点）与命中预览（timelineHitProjection）
- * 必须用同一规则分配，模拟后的 DamageApplied 回执才能归因到预览标记。
- */
+/** 主图的命名空间为 null，宏的命名空间为宏名。 */
+export function compiledNodeId(scope: string | null, id: string): string {
+  return JSON.stringify([scope, id]);
+}
+
+/** 同一子图可以从不同节点或出口进入，各自的伤害标记需要分开。 */
+export function childCallSite(site: string, node: string, port = 0): string {
+  return `${site}/${encodeURIComponent(node)}:${port}`;
+}
+
+export function buffDefinitionPath(id: string): string {
+  return `buffDefinitions.${JSON.stringify(id)}`;
+}
+
+export function abilityEntityDefinitionPath(id: string): string {
+  return `abilityEntityDefinitions.${JSON.stringify(id)}`;
+}
+
+export function inlineEntityPath(nodePath: string): string {
+  return `${nodePath}.parameters.definition`;
+}
+
+export function abilityEntityChildPath(path: string, key?: string): string {
+  return key === undefined ? `${path}.childSkill` : `${path}.childSkills.${JSON.stringify(key)}`;
+}
+
+/** 未指定伤害名称时，编译和预览都用调用位置与节点 ID 区分命中。 */
 export function deriveAnonymousDamageStepKey(callSite: string, nodeId: string): string {
   return JSON.stringify([callSite, nodeId]);
 }

@@ -4,14 +4,10 @@
  */
 import type { RuntimeTargetRef } from '../../game-data/logicalAbilityEntity';
 import type { DamageTag } from '../../game-data/operatorDefinition';
-import type {
-  ActionValueCalculation,
-  AppliedDamageModifier,
-  CombatObjectRef,
-} from '../state/foundationState';
-import { CombatReceiptHistory, type CombatReceiptView } from './combatReceiptHistory';
+import type { ActionValueCalculation, AppliedDamageModifier, CombatObjectRef } from './combatFacts';
+import { CombatReceiptHistory } from './combatReceiptHistory';
 import { HitIdentityIndex } from './hitIdentity';
-export type { CombatObjectRef } from '../state/foundationState';
+export type { CombatObjectRef } from './combatFacts';
 export type CombatReceiptValue = boolean | number | string | null;
 
 /** Buff 在该时点已经解析的属性槽修正，不包含条件伤害规则或来源链。 */
@@ -66,22 +62,25 @@ export interface CombatReceiptEntry {
   readonly buffDamageEffects?: readonly BuffDamageEffect[];
 }
 
+/** 桥接层投影出的事实，时间和序号由历史一次性补齐。 */
+export type CombatReceiptFact = Omit<CombatReceiptEntry, 'sequence' | 'frame' | 'time'>;
+
 /** take 只接管本次新建的标量 data。嵌套的来源和计算明细仍按快照隔离。 */
 export type ReceiptDataOwnership = 'copy' | 'take';
 
-/** 运行时追加事实的最小端口，投影层只读取其最终结果。 */
-export interface CombatReceiptSink {
-  record(entry: Omit<CombatReceiptEntry, 'sequence'>, dataOwnership?: ReceiptDataOwnership): void;
-  nextHitIdentity?(
-    producer: CombatObjectRef | undefined,
-    ownerId: string,
-    targetId: string,
-  ): string | undefined;
-}
-
 /** 稳定且仅追加的事实记录；本地化与展示均属于投影。 */
-export class CombatReceiptCollector implements CombatReceiptSink {
-  readonly #hitIdentities = new HitIdentityIndex();
+export class CombatReceiptCollector {
+  readonly history: CombatReceiptHistory;
+  readonly #hitIdentities: HitIdentityIndex;
+  readonly #passiveUiValues: Map<string, { sourceId: string; value: number }>;
+
+  /** 分支共享已封存的回执，独立延续创建序号和去重状态。 */
+  constructor(previous?: CombatReceiptCollector) {
+    this.history = new CombatReceiptHistory(previous?.history.snapshot());
+    this.#hitIdentities = new HitIdentityIndex(previous && previous.#hitIdentities);
+    this.#passiveUiValues = new Map(previous && previous.#passiveUiValues);
+  }
+
   nextHitIdentity(
     producer: CombatObjectRef | undefined,
     ownerId: string,
@@ -89,37 +88,44 @@ export class CombatReceiptCollector implements CombatReceiptSink {
   ): string | undefined {
     return this.#hitIdentities.nextHit(producer, ownerId, targetId);
   }
-  readonly history: CombatReceiptHistory;
-  /** 已发布数值的派生索引；恢复时只读固定前缀重建，分支之间不共享。 */
-  readonly #passiveUiValues = new Map<string, { sourceId: string; value: number }>();
-  constructor(saved?: CombatReceiptView) {
-    this.history = saved?.fork() ?? new CombatReceiptHistory();
-    if (saved !== undefined)
-      for (const entry of saved.entries()) {
-        this.#hitIdentities.observeCreation(entry);
-        if (entry.event === 'DamageApplied' && typeof entry.data?.hitIdentity === 'string')
-          this.#hitIdentities.restoreHit(entry.data.hitIdentity);
-        if (entry.event === 'CharacterPassiveUiValueChanged' && entry.targetId !== undefined)
-          this.#recordPassiveUiValue(entry, 'restore');
-      }
-  }
 
   get entries(): readonly CombatReceiptEntry[] {
     return this.history.snapshot().toArray();
   }
 
   record(entry: Omit<CombatReceiptEntry, 'sequence'>, dataOwnership?: ReceiptDataOwnership): void {
-    this.#hitIdentities.observeCreation(entry);
-    if (entry.event === 'CharacterPassiveUiValueChanged' && entry.targetId !== undefined)
-      this.#recordPassiveUiValue(entry, dataOwnership ?? 'copy');
-    else this.history.append(entry, dataOwnership);
+    this.recordAt(entry.frame, entry.time, entry, dataOwnership);
   }
 
-  /** 仅压缩同一目标连续收到的相同原始数值；首次零、换来源和附加证据均保留。 */
-  #recordPassiveUiValue(
-    entry: Omit<CombatReceiptEntry, 'sequence'>,
-    mode: ReceiptDataOwnership | 'restore',
+  recordAt(
+    frame: number,
+    time: number,
+    entry: CombatReceiptFact,
+    ownership?: ReceiptDataOwnership,
   ): void {
+    this.#hitIdentities.observeCreation(entry);
+    if (
+      entry.event === 'CharacterPassiveUiValueChanged' &&
+      entry.targetId !== undefined &&
+      !this.#rememberPassiveUiValue(entry)
+    )
+      return;
+    this.history.append(frame, time, entry, ownership);
+  }
+
+  /** 无目标和创建对象的事件无需更新命中身份或被动显示值。 */
+  recordFields(
+    frame: number,
+    time: number,
+    event: string,
+    data: NonNullable<CombatReceiptEntry['data']>,
+    sourceId?: string,
+  ): void {
+    this.history.appendFields(frame, time, event, data, sourceId);
+  }
+
+  /** 仅压缩同一目标连续收到的相同原始数值，首次零、换来源和附加证据均保留。 */
+  #rememberPassiveUiValue(entry: CombatReceiptFact): boolean {
     const targetId = entry.targetId!;
     const value = entry.data?.value;
     if (
@@ -136,13 +142,12 @@ export class CombatReceiptCollector implements CombatReceiptSink {
       entry.appliedDamageModifiers !== undefined ||
       entry.buffAttributeEffects !== undefined
     ) {
-      if (mode !== 'restore') this.history.append(entry, mode);
       this.#passiveUiValues.delete(targetId);
-      return;
+      return true;
     }
     const previous = this.#passiveUiValues.get(targetId);
-    if (previous?.sourceId === entry.sourceId && Object.is(previous.value, value)) return;
-    if (mode !== 'restore') this.history.append(entry, mode);
+    if (previous?.sourceId === entry.sourceId && Object.is(previous.value, value)) return false;
     this.#passiveUiValues.set(targetId, { sourceId: entry.sourceId, value });
+    return true;
   }
 }

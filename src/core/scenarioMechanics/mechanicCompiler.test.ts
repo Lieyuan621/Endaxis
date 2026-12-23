@@ -35,30 +35,13 @@ function adapter(overrides: Partial<MechanicAdapter> = {}): MechanicAdapter {
   return {
     family: 'seasonTower',
     revision: 'adapter:1',
-    compile: input => [
-      {
-        kind: 'combatEventSequence',
-        event: 'outputDamage',
-        priority: 10,
-        sequence: chainEntry('mechanic-output-damage', [
-          {
-            kind: 'changeResource',
-            parameters: {
-              resource: 'sp',
-              amount: input.parameters.stacks as number,
-              source: { kind: 'fixed' as const, target: 'caster' as const },
-              targets: { kind: 'fixed' as const, target: 'caster' as const },
-            },
-          },
-        ]),
-      },
-    ],
+    compile: () => [chainEntry('opening-1', []), chainEntry('opening-2', [])],
     ...overrides,
   };
 }
 
 describe('compileMechanics', () => {
-  it('resolves defaults and emits only provenance-bearing data contributions', () => {
+  it('resolves defaults and preserves initialization order and source identity', () => {
     let receivedParameters: Readonly<Record<string, boolean | number | string>> | undefined;
     const registry = new MechanicAdapterRegistry([
       adapter({
@@ -80,13 +63,10 @@ describe('compileMechanics', () => {
         adapterRevision: 'adapter:1',
       },
     ]);
-    expect(result.contributions[0]).toMatchObject({
-      selectionId: 'selection:1',
-      mechanicId: definition.id,
-      selectionIndex: 0,
-      contributionIndex: 0,
-      contribution: { kind: 'combatEventSequence', priority: 10 },
-    });
+    expect(result.initializations.map(({ key, sequence }) => [key, sequence.callSite])).toEqual([
+      ['mechanic:selection:1:0', 'opening-1'],
+      ['mechanic:selection:1:1', 'opening-2'],
+    ]);
   });
 
   it('skips disabled selections without invoking their adapter', () => {
@@ -102,7 +82,7 @@ describe('compileMechanics', () => {
         { getMechanic: () => definition },
         new MechanicAdapterRegistry([adapter({ compile })]),
       ),
-    ).toEqual({ sources: [], contributions: [] });
+    ).toEqual({ sources: [], initializations: [] });
   });
 
   it('rejects unsupported mechanic families and unknown parameters before adapters run', () => {
@@ -125,52 +105,9 @@ describe('compileMechanics', () => {
     ).toThrow('unknown mechanic parameter');
   });
 
-  it('preserves equal-priority ability contributions but rejects unresolved level-event ordering', () => {
-    const duplicateAbility = adapter({
-      compile: input => [...adapter().compile(input), ...adapter().compile(input)],
-    });
-    expect(
-      compileMechanics(
-        document(),
-        { getMechanic: () => definition },
-        new MechanicAdapterRegistry([duplicateAbility]),
-      ).contributions.map(entry => entry.contributionIndex),
-    ).toEqual([0, 1]);
-
-    const duplicateLevel = adapter({
-      compile: () => [
-        {
-          kind: 'gameLevelEventSequence',
-          event: { kind: 'spellInflictionStarted' },
-          sequence: chainEntry('mechanic-spell-infliction-1', []),
-        },
-        {
-          kind: 'gameLevelEventSequence',
-          event: { kind: 'spellInflictionStarted' },
-          sequence: chainEntry('mechanic-spell-infliction-2', []),
-        },
-      ],
-    });
-    expect(() =>
-      compileMechanics(
-        document(),
-        { getMechanic: () => definition },
-        new MechanicAdapterRegistry([duplicateLevel]),
-      ),
-    ).toThrow('cross-mechanic level-event registration order is not recovered');
-  });
-
-  it('rejects runtime adapter output that is not finite data', () => {
+  it('rejects callbacks in compiled initialization data', () => {
     const invalid = adapter({
-      compile: () =>
-        [
-          {
-            kind: 'combatEventSequence',
-            event: 'outputDamage',
-            priority: 1,
-            sequence: { $sequence: null, callback: () => undefined },
-          },
-        ] as never,
+      compile: () => [{ ...chainEntry('bad', []), callback: () => undefined }],
     });
 
     expect(() =>
@@ -179,6 +116,6 @@ describe('compileMechanics', () => {
         { getMechanic: () => definition },
         new MechanicAdapterRegistry([invalid]),
       ),
-    ).toThrow('contribution must contain data only');
+    ).toThrow('initialization must contain data only');
   });
 });

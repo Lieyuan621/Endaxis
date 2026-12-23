@@ -96,6 +96,8 @@ Buff 创建与光环使用动作目标查询，来源从执行环境的 Owner／
 
 定义经过结构和领域校验后，场景编译器按定义、等级及构筑绑定运行程序。编辑器和项目保存正式定义，不保存编译结果；运行程序不可变，执行状态另存。编译器共享宏程序，不恢复一棵完整展开的动作树。
 
+实体模板按所属目录和使用它的技能等级解析。公共模板只能引用公共资源，干员模板还能引用该干员的本地资源。编译生成动作时，先为引用的实体登记身份，再绑定子技能入口。这样模板能够直接或间接引用自己，同名实体也能分别保留不同施放等级。独立 Buff 没有技能等级，不会触发同目录中无关技能的等级求值。
+
 调用状态记录独立进度、局部变量、计时和订阅关系。保存切面只记录状态和程序引用，不复制程序，不因恢复重新执行初始化。详情见[战斗切面](checkpoints.md)。
 
 伤害、治疗和失衡修正器的 `condition` 引用所属 Buff 图的动作入口。三者共用动作执行器及数据节点，各自提供独立的计算上下文，保留各自侧别、阶段和处理器顺序。动作的 Target 是本次计算的对方对象，不能用 Buff 来源替代。
@@ -114,17 +116,19 @@ Buff 创建与光环使用动作目标查询，来源从执行环境的 Owner／
 
 当前条件详情提供最终判断和真实黑板读取，尚未逐项解释所有非黑板条件操作数。技能宿主的扣费、启动和打断摘要，以及缺少施法关联的延迟响应，仍需补齐展示连接。
 
-| 位置                                                             | 职责                               |
-| ---------------------------------------------------------------- | ---------------------------------- |
-| `packages/game-data-contract/src/actionGraph.ts`                 | 数据类型                           |
-| `src/core/action-graph/`                                         | 图结构、连线和作用域校验           |
-| `src/core/game-data/validation/actionPrograms.ts`                | 动作参数及使用上下文校验           |
-| `tools/game-data-compiler/src/compiler/optimization/`            | 来源转换后的去重、裁剪和宏提取     |
-| `tools/game-data-compiler/src/compiler/finalizeDefinitions.ts`   | 将内部投影收尾为正式定义           |
-| `tools/game-data-compiler/src/compiler/extractGraphDataNodes.ts` | 将表达式转换为数据节点             |
-| `src/core/compiler/compiledGraphData.ts`                         | 编译时绑定数据节点引用，执行时求值 |
-| `src/core/compiler/compileActionGraph.ts`                        | 编译运行程序                       |
-| `src/core/combat/actions/actionGraphExecution.ts`                | 按调用位置执行并维护状态           |
-| `src/application/editor/`                                        | 不可变编辑和历史                   |
+| 位置                                                                                                                   | 职责                                       |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `packages/game-data-contract/src/actionGraph.ts`                                                                       | 数据类型                                   |
+| `src/core/action-graph/`                                                                                               | 图结构、连线和作用域校验                   |
+| `src/core/game-data/validation/actionPrograms.ts`                                                                      | 动作参数及使用上下文校验                   |
+| `tools/game-data-compiler/src/compiler/optimization/`                                                                  | 来源转换后的去重、裁剪和宏提取             |
+| `tools/game-data-compiler/src/compiler/finalizeDefinitions.ts`                                                         | 将内部投影收尾为正式定义                   |
+| `tools/game-data-compiler/src/compiler/extractGraphDataNodes.ts`                                                       | 将表达式转换为数据节点                     |
+| [compiledGraphData.ts](../../src/core/compiler/compiledGraphData.ts)                                                   | 编译时绑定数据节点引用                     |
+| `src/core/compiler/compileActionGraph.ts`                                                                              | 编译运行程序                               |
+| [commands.mjs](../../packages/battle-kernel/bridge/commands.mjs)                                                       | 编码动作、条件和目标查询                   |
+| [actions.rs](../../packages/battle-kernel/rust/actions.rs) 与 [values.rs](../../packages/battle-kernel/rust/values.rs) | 执行动作序列，按消费时机读取变量和数据节点 |
+| [trace.rs](../../packages/battle-kernel/rust/trace.rs)                                                                 | 记录诊断所需的调用位置、读值和执行结果     |
+| `src/application/editor/`                                                                                              | 不可变编辑和历史                           |
 
 修改共享规则时，既比较生成大小，也比较固定输入下的伤害、资源、状态、来源、诊断与有序记录。重点覆盖重复调用、变量写入前后读取、短路、延迟回调、打断和切面恢复。生成更小或类型检查通过，都不能代替行为一致性验证。

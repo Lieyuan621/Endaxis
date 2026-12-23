@@ -25,9 +25,6 @@ import {
 } from '../../../../src/core/compiler/compileEquipment.ts';
 import { ActionGraphDefinitionRepository } from '../../../../src/core/compiler/actionGraphDefinitionRepository.ts';
 
-import { EquipmentEventRuntime } from '../../../../src/core/combat/abilities/equipmentEventRuntime.ts';
-import { CombatSemanticEventRuntime } from '../../../../src/core/combat/events/combatSemanticEventRuntime.ts';
-
 const modifyOutput: ActionGraphStep = {
   kind: 'modifyActionValue',
   parameters: { key: 'output', operation: 'assign', value: { kind: 'constant', value: 2 } },
@@ -288,7 +285,7 @@ describe('公共 Buff 和装备定义的优化入口', () => {
     expect(finalizeCommonBuffDefinitions({}).report.equipmentValues).toEqual([]);
   });
 
-  it('空入口的无用初值也删除，但仍创建装备宿主并保留注册行为', () => {
+  it('空入口裁去无用初值后仍编译装备入口与事件处理器', () => {
     const emptyGraph = (): ActionGraphResourceDefinition => ({ main: { nodes: {} }, macros: {} });
     const entryDefinitions: readonly EquipmentContributionDefinition[] = [
       { enableSequence: { $sequence: null }, actionGraph: emptyGraph() },
@@ -322,20 +319,10 @@ describe('公共 Buff 和装备定义的优化入口', () => {
         },
         new ActionGraphDefinitionRepository(),
       );
-      const runtime = new EquipmentEventRuntime(
-        new CombatSemanticEventRuntime(),
-        'operator_fixture',
-        [compiled],
-        () => ({ execute: () => true, evaluate: () => true }),
-        () => ({ dispose() {} }),
-      );
-      try {
-        expect(runtime.blackboardFor(0).snapshot()).toEqual({});
-        runtime.enable(0);
-        expect(() => runtime.assertAllEnabled()).not.toThrow();
-      } finally {
-        runtime.dispose();
-      }
+      expect(compiled.blackboard ?? {}).toEqual({});
+      expect(compiled.eventHandlers).toHaveLength(entry.eventHandlers?.length ?? 0);
+      expect(Boolean(compiled.enableSequence)).toBe(Boolean(entry.enableSequence));
+      expect(Boolean(compiled.initializationSequence)).toBe(Boolean(entry.initializationSequence));
     }
   });
 });

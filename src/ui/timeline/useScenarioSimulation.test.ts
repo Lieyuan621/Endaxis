@@ -1,3 +1,8 @@
+import { createNodeSimulation } from '../../application/simulation/nodeSimulation';
+import {
+  TimelinePreview,
+  type TimelineSimulationRun,
+} from '../../application/simulation/timelinePreview';
 import { trackSkillCastChains } from '../../core/project/skillCastPlacement';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { effectScope, nextTick, shallowRef } from 'vue';
@@ -5,9 +10,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ScenarioDocument } from '../../core/project/schema';
 import { createScenarioEditorSession } from '../../test/scenarioEditorSession';
 import { createEmptyScenario } from '../../core/project/createProject';
-import { arclight, perlica, zhuangFangyi } from '../../data/operators';
+import { arclight, perlica } from '../../data/operators';
 import { gameDataRepository } from '../../data/gameDataRepository';
-import { skillSettings } from '../../data/combat/skillSettings';
+
 import { placeSkillGroup } from '../../application/editor/skillGroupPlacement';
 import {
   filterHideUiPlacementReceipts,
@@ -17,9 +22,9 @@ import {
 import { matchPublishedSkillCasts } from './interaction/skillCastGroupInteraction';
 import { projectSkillCastTiming } from '../../core/projection/timelineDisplayTime';
 import {
-  ScenarioSimulationService,
+  EditorSimulation,
   type ScenarioSimulationRun,
-} from '../../application/simulation/scenarioSimulationService';
+} from '../../application/simulation/editorSimulation';
 import {
   PREVIEW_HISTORY_LIMIT,
   PREVIEW_IDLE_MS,
@@ -33,7 +38,6 @@ import {
   CombatReceiptCollector,
   type CombatReceiptEntry,
 } from '../../core/combat/receipt/combatReceipt';
-import { ActionGraphDefinitionRepository } from '../../core/compiler/actionGraphDefinitionRepository';
 
 function historyOf(entries: readonly CombatReceiptEntry[]) {
   const receipt = new CombatReceiptCollector();
@@ -41,24 +45,7 @@ function historyOf(entries: readonly CombatReceiptEntry[]) {
   return receipt.history.snapshot();
 }
 
-const service = new ScenarioSimulationService({
-  index: {
-    getOperator: (slug: string) =>
-      slug === perlica.slug ? perlica : slug === zhuangFangyi.slug ? zhuangFangyi : null,
-    getWeapon: () => null,
-    getGear: () => null,
-    getGearSet: () => null,
-    getGlobalEffect: () => null,
-    actionPrograms: new ActionGraphDefinitionRepository(),
-    getCommonDefinitionSources: () => [],
-  },
-  resources: {
-    sharedSpGain: { baseGainEfficiency: 1 },
-    spRecoveryPauseDuration: 1.5,
-    ultimateEnergySystemUnlocked: true,
-    normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-  },
-});
+const service = createNodeSimulation(gameDataRepository);
 
 async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -132,16 +119,16 @@ describe('useScenarioSimulation', () => {
       move(121);
       expect(result.running.value).toBe(false);
       expect(result.run.value).toBe(run);
-      expect((await service.simulate(scenario.value, 120)).receiptEntries).toEqual(
-        run.receiptEntries,
+      expect((await service.simulate(scenario.value, 120)).receiptHistory.toArray()).toEqual(
+        run.receiptHistory.toArray(),
       );
       move(120);
       expect(result.running.value).toBe(true);
       await result.ensureCurrentSimulation();
       expect(
-        result.run.value?.receiptEntries.some(
-          e => e.event === 'SkillInputProcessed' && e.frame === 120,
-        ),
+        result.run.value?.receiptHistory
+          .toArray()
+          .some(e => e.event === 'SkillInputProcessed' && e.frame === 120),
       ).toBe(true);
       scenario.value = {
         ...scenario.value,
@@ -199,6 +186,63 @@ describe('useScenarioSimulation', () => {
     }
   });
 
+  it('撤销和重做互换发布，过期、丢弃和退出时才释放对应的后台回执', async () => {
+    const initial = createPerlicaScenario();
+    const scenario = shallowRef(initial);
+    const change = withDuration(initial, 155);
+    const scope = effectScope();
+    const releases = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    let count = 0;
+    const simulate = async (
+      doc: ScenarioDocument,
+      frame: number,
+    ): Promise<TimelineSimulationRun> => {
+      const release = releases[count++]!;
+      const run = await service.simulate(doc, frame);
+      const history = new TimelinePreview(
+        { length: 0, prefix: 0, rows: [], frame: 0 },
+        {
+          release,
+          totals: vi.fn(),
+          damage: vi.fn(),
+          originGraph: vi.fn(),
+          history: vi.fn(),
+        },
+      );
+      return { ...run, receiptHistory: history };
+    };
+    vi.useFakeTimers();
+    try {
+      const result = scope.run(() =>
+        useScenarioSimulation({
+          scenario,
+          service: { simulate, subscribePerformance: () => () => undefined },
+        }),
+      )!;
+      await result.ensureCurrentSimulation();
+      scenario.value = change;
+      await result.ensureCurrentSimulation();
+      scenario.value = initial;
+      scenario.value = change;
+      expect(count).toBe(2);
+      expect(releases[0]).not.toHaveBeenCalled();
+      expect(releases[1]).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(PREVIEW_IDLE_MS);
+      expect(releases[0]).toHaveBeenCalledOnce();
+      expect(releases[1]).not.toHaveBeenCalled();
+      scenario.value = initial;
+      result.resetPublication();
+      expect(releases[1]).toHaveBeenCalledOnce();
+      await result.ensureCurrentSimulation();
+      expect(releases[2]).toHaveBeenCalledOnce();
+      expect(releases[3]).not.toHaveBeenCalled();
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+    for (const release of releases) expect(release).toHaveBeenCalledOnce();
+  });
+
   it.each([
     { length: PREVIEW_HISTORY_LIMIT, wait: PREVIEW_IDLE_MS - 1, reuse: true },
     { length: PREVIEW_HISTORY_LIMIT, wait: PREVIEW_IDLE_MS, reuse: false },
@@ -254,7 +298,7 @@ describe('useScenarioSimulation', () => {
           finish = resolve;
         });
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     let result!: UseScenarioSimulationResult;
     scope.run(() => {
@@ -332,7 +376,7 @@ describe('useScenarioSimulation', () => {
         frames.push(current.battle.durationFrames);
         return {};
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() =>
       useScenarioSimulation({
@@ -373,7 +417,7 @@ describe('useScenarioSimulation', () => {
           });
         return Promise.resolve(run);
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     scope.run(() =>
       useScenarioSimulation({
@@ -440,7 +484,6 @@ describe('useScenarioSimulation', () => {
           },
         ];
         return {
-          receiptEntries,
           receiptHistory: historyOf(receiptEntries),
           availabilityDiagnostics: [
             {
@@ -455,7 +498,7 @@ describe('useScenarioSimulation', () => {
           comboWindowDiagnostics: [],
         };
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const harness = createHarness(initial, fakeService);
     try {
       expect(await harness.result.simulateNow()).toBe(true);
@@ -475,7 +518,7 @@ describe('useScenarioSimulation', () => {
     const requests: Array<(value: any) => void> = [];
     const fakeService = {
       simulate: () => new Promise(resolve => requests.push(resolve)),
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() =>
       useScenarioSimulation({
@@ -509,7 +552,7 @@ describe('useScenarioSimulation', () => {
           comboWindowDiagnostics: [],
         };
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() =>
       useScenarioSimulation({ scenario, service: fakeService, debounceMs: 10000 }),
@@ -553,7 +596,7 @@ describe('useScenarioSimulation', () => {
           resolveSecond = resolve;
         });
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() =>
       useScenarioSimulation({ scenario, service: fakeService, debounceMs: 10_000 }),
@@ -599,7 +642,7 @@ describe('useScenarioSimulation', () => {
           else resolveLatest = resolve;
         });
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() => useScenarioSimulation({ scenario, service: fakeService }))!;
     try {
@@ -630,7 +673,7 @@ describe('useScenarioSimulation', () => {
       .mockResolvedValueOnce(updated);
     const harness = createHarness(createPerlicaScenario(), {
       simulate,
-    } as unknown as ScenarioSimulationService);
+    } as unknown as EditorSimulation);
     try {
       await harness.result.ensureCurrentSimulation();
       const cancelled = harness.result.simulateNow();
@@ -663,7 +706,7 @@ describe('useScenarioSimulation', () => {
           rejectReplaced = reject;
         });
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() => useScenarioSimulation({ scenario, service: fakeService }))!;
     try {
@@ -697,7 +740,7 @@ describe('useScenarioSimulation', () => {
           comboWindowDiagnostics: [],
         };
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     const result = scope.run(() =>
       useScenarioSimulation({ scenario, service: fakeService, debounceMs: 10_000 }),
@@ -748,7 +791,9 @@ describe('useScenarioSimulation', () => {
           startFrame,
         );
         const casts = placed.scenario.tracks[0]!.skillCasts;
-        const { durations } = projectSkillCastTiming(harness.result.run.value!.receiptEntries);
+        const { durations } = projectSkillCastTiming(
+          harness.result.run.value!.receiptHistory.toArray(),
+        );
         for (let index = 0; index < casts.length - 1; index++) {
           expect(casts[index]!.placement.startFrame! + durations.get(casts[index]!.id)!).toBe(
             casts[index + 1]!.placement.startFrame,
@@ -811,19 +856,7 @@ describe('useScenarioSimulation', () => {
         ids,
       });
       initial = second.scenario;
-      const harness = createHarness(
-        initial,
-        new ScenarioSimulationService({
-          index: gameDataRepository,
-          spellInflictionSettings: skillSettings,
-          resources: {
-            sharedSpGain: { baseGainEfficiency: 1 },
-            spRecoveryPauseDuration: 1.5,
-            ultimateEnergySystemUnlocked: true,
-            normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-          },
-        }),
-      );
+      const harness = createHarness(initial, createNodeSimulation(gameDataRepository));
       try {
         const succeeded = await harness.result.simulateNow();
         expect(succeeded, String(harness.result.error.value)).toBe(true);
@@ -834,7 +867,7 @@ describe('useScenarioSimulation', () => {
         expect(
           (diagnostics.get(second.skillCastIds[0]!) ?? []).includes('skillInputDuringPresentation'),
         ).toBe(blocked);
-        const entries = harness.result.run.value!.receiptEntries;
+        const entries = harness.result.run.value!.receiptHistory.toArray();
         const firstPresentationEnd = entries.filter(
           entry =>
             entry.event === 'UltimatePresentationChanged' &&
@@ -933,7 +966,7 @@ describe('useScenarioSimulation', () => {
           : new Promise<typeof previewRun>(resolve => {
               resolvePreview = resolve;
             }),
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     let result!: UseScenarioSimulationResult;
     scope.run(() => {
@@ -974,7 +1007,7 @@ describe('useScenarioSimulation', () => {
           comboWindowDiagnostics: [],
         };
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scenario = shallowRef<ScenarioDocument>(initial);
     let result!: UseScenarioSimulationResult;
     const scope = effectScope();
@@ -999,7 +1032,7 @@ describe('useScenarioSimulation', () => {
     };
     const fakeService = {
       simulate: async () => fakeRun,
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     let result!: UseScenarioSimulationResult;
     const scope = effectScope();
     scope.run(() => {
@@ -1089,7 +1122,7 @@ describe('useScenarioSimulation', () => {
           finish = resolve;
         });
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const scope = effectScope();
     let result!: UseScenarioSimulationResult;
     scope.run(() => {
@@ -1126,7 +1159,7 @@ describe('useScenarioSimulation', () => {
           comboWindowDiagnostics: [],
         };
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     let result!: UseScenarioSimulationResult;
     const scope = effectScope();
     scope.run(() => {
@@ -1170,7 +1203,9 @@ describe('useScenarioSimulation', () => {
       );
       await waitFor(
         () =>
-          result.run.value?.receiptEntries.some(entry => entry.event === 'DamageApplied') ?? false,
+          result.run.value?.receiptHistory
+            .toArray()
+            .some(entry => entry.event === 'DamageApplied') ?? false,
       );
       expect(result.stale.value).toBe(false);
     } finally {
@@ -1225,7 +1260,7 @@ describe('useScenarioSimulation', () => {
           resolveSecond = resolve;
         });
       },
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     let result!: UseScenarioSimulationResult;
     const scope = effectScope();
     scope.run(() => {
@@ -1255,7 +1290,6 @@ describe('useScenarioSimulation', () => {
   it('新模拟完成前保留上一份完整诊断，完成后再整体替换', async () => {
     const initial = createPerlicaScenario();
     const fakeRun = {
-      receiptEntries: [],
       receiptHistory: historyOf([]),
       availabilityDiagnostics: [
         {
@@ -1271,7 +1305,7 @@ describe('useScenarioSimulation', () => {
     };
     const fakeService = {
       simulate: async () => fakeRun,
-    } as unknown as ScenarioSimulationService;
+    } as unknown as EditorSimulation;
     const session = createScenarioEditorSession(initial);
     const scenario = shallowRef<ScenarioDocument>(initial);
     session.subscribe(snapshot => {

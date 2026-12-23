@@ -8,8 +8,12 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type ComputedRef, typ
 import type {
   ScenarioSimulationRun,
   ScenarioSimulationPerformanceSample,
-  ScenarioSimulationService,
-} from '../../application/simulation/scenarioSimulationService';
+  EditorSimulation,
+} from '../../application/simulation/editorSimulation';
+import {
+  releaseTimeline,
+  type TimelineSimulationRun,
+} from '../../application/simulation/timelinePreview';
 import type { ScenarioDocument } from '../../core/project/schema';
 import {
   PREVIEW_HISTORY_LIMIT,
@@ -24,23 +28,31 @@ import {
   type TimelineSkillDiagnosticReason,
 } from './results/skillCastDiagnostics';
 
-export interface UseScenarioSimulationOptions {
+export interface UseScenarioSimulationOptions<
+  T extends TimelineSimulationRun = ScenarioSimulationRun,
+> {
   readonly scenario: Ref<ScenarioDocument>;
-  readonly service: Pick<ScenarioSimulationService, 'simulate' | 'subscribePerformance'>;
+  readonly service: Pick<EditorSimulation, 'subscribePerformance'> & {
+    simulate(scenario: ScenarioDocument, endFrame: number): Promise<T>;
+  };
   /** 可选的启动延迟；实时编辑默认立即开始。 */
   readonly debounceMs?: number;
 }
 
 /** 一次成功模拟的完整发布单元；后台计算完成前不会改变。 */
-export interface PublishedScenarioSimulation {
+export interface PublishedScenarioSimulation<
+  T extends TimelineSimulationRun = TimelineSimulationRun,
+> {
   readonly scenario: ScenarioDocument;
-  readonly run: ScenarioSimulationRun;
+  readonly run: T;
 }
 
-export interface UseScenarioSimulationResult {
+export interface UseScenarioSimulationResult<
+  T extends TimelineSimulationRun = ScenarioSimulationRun,
+> {
   /** 上一次成功模拟的完整快照；新模拟成功后整体替换。 */
-  readonly published: ComputedRef<PublishedScenarioSimulation | null>;
-  readonly run: ComputedRef<ScenarioSimulationRun | null>;
+  readonly published: ComputedRef<PublishedScenarioSimulation<T> | null>;
+  readonly run: ComputedRef<T | null>;
   readonly running: Ref<boolean>;
   /** 当前展示的结果是否已经落后于最新场景内容。 */
   readonly stale: Ref<boolean>;
@@ -65,22 +77,28 @@ function isExpectedSimulationAbort(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-export function useScenarioSimulation(
-  options: UseScenarioSimulationOptions,
-): UseScenarioSimulationResult {
+export function useScenarioSimulation<T extends TimelineSimulationRun = ScenarioSimulationRun>(
+  options: UseScenarioSimulationOptions<T>,
+): UseScenarioSimulationResult<T> {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
-  const publishedState = shallowRef<PublishedScenarioSimulation | null>(null);
+  const publishedState = shallowRef<PublishedScenarioSimulation<T> | null>(null);
   // 仅为紧邻的撤销和重做保留一个落点，不把回执挂到项目的撤销栈上。
-  let previousResult: PublishedScenarioSimulation | null = null;
+  let previousResult: PublishedScenarioSimulation<T> | null = null;
   let releasePrevious: ReturnType<typeof setTimeout> | undefined;
-  function forgetPrevious(): void {
+  function forgetPrevious(keep?: T): void {
     if (releasePrevious !== undefined) clearTimeout(releasePrevious);
     releasePrevious = undefined;
+    if (previousResult && previousResult.run !== keep) releaseTimeline(previousResult.run);
     previousResult = null;
   }
-  function publish(scenario: ScenarioDocument, run: ScenarioSimulationRun): void {
-    const current = publishedState.value;
+  function clearResults() {
     forgetPrevious();
+    releaseTimeline(publishedState.value?.run);
+    publishedState.value = null;
+  }
+  function publish(scenario: ScenarioDocument, run: T): void {
+    const current = publishedState.value;
+    forgetPrevious(run);
     if (
       current &&
       current.run.receiptHistory?.length <= PREVIEW_HISTORY_LIMIT &&
@@ -89,7 +107,7 @@ export function useScenarioSimulation(
     ) {
       previousResult = current;
       releasePrevious = setTimeout(forgetPrevious, PREVIEW_IDLE_MS);
-    }
+    } else if (current?.run !== run) releaseTimeline(current?.run);
     publishedState.value = Object.freeze({ scenario, run });
   }
   const published = computed(() => publishedState.value);
@@ -149,7 +167,10 @@ export function useScenarioSimulation(
         runId > lastPublishedRunId &&
         (isCurrent || !rerunRequested) &&
         !returnedToPublishedScenario;
-      if (!canPublish) return false;
+      if (!canPublish) {
+        releaseTimeline(result);
+        return false;
+      }
       publish(isCurrent ? options.scenario.value : scenario, result);
       lastPublishedRunId = runId;
       stale.value = !isCurrent;
@@ -201,8 +222,7 @@ export function useScenarioSimulation(
     error.value = null;
     // 保留旧结果仅适用于同一方案的编辑，不能跨方案展示另一条轴的曲线。
     if (publishedState.value?.scenario.id !== options.scenario.value.id) {
-      forgetPrevious();
-      publishedState.value = null;
+      clearResults();
     }
     // 场景一变化立即标脏，使诊断不再冒充当前结果；展示层仍可保留上一份投影，
     // 等新模拟完成后原子替换，避免时间映射和效果层在等待期间闪回默认状态。
@@ -250,13 +270,12 @@ export function useScenarioSimulation(
   }
 
   function resetPublication(): void {
-    forgetPrevious();
+    clearResults();
     publicationEpoch += 1;
     latestRunId += 1;
     cancelPendingTimer();
     rerunRequested = false;
     for (const resolve of queuedResolvers.splice(0)) resolve(false);
-    publishedState.value = null;
     running.value = activeRunCount > 0;
     error.value = null;
     stale.value = true;
@@ -290,7 +309,7 @@ export function useScenarioSimulation(
   );
 
   onScopeDispose(() => {
-    forgetPrevious();
+    clearResults();
     publicationEpoch += 1;
     stopWatch();
     cancelPendingTimer();

@@ -1,8 +1,8 @@
+import { createNodeBattle } from '../../../../src/application/simulation/nodeSimulation';
 /** 对照摘要必须保留资源限制与随机流等可影响后续战斗的状态。 */
 import { describe, expect, it } from 'vitest';
 import { gameDataRepository } from '../../../../src/data/gameDataRepository.ts';
 import {
-  createOptimizationRandomSamples,
   encodeOptimizationFacts,
   optimizationSimulationFacts,
   optimizationSimulationScenario,
@@ -75,19 +75,20 @@ describe('优化对照的事实摘要', () => {
     );
   });
 
-  it('随机流可复现且变化，一次额外抽样会改变计数及后续样本', () => {
-    const a = createOptimizationRandomSamples();
-    const b = createOptimizationRandomSamples();
-    const values = Array.from({ length: 8 }, () => a.probabilitySamples.nextProbabilitySample());
-    expect(new Set(values).size).toBe(8);
-    expect(Array.from({ length: 8 }, () => b.probabilitySamples.nextProbabilitySample())).toEqual(
-      values,
-    );
-    expect(a.counts()).toEqual(b.counts());
-    b.probabilitySamples.nextProbabilitySample();
-    expect(a.counts()).not.toEqual(b.counts());
-    expect(a.probabilitySamples.nextProbabilitySample()).not.toBe(
-      b.probabilitySamples.nextProbabilitySample(),
-    );
+  it('随机抽样次数随战斗推进，恢复切面时回到原有计数并重放同一结果', () => {
+    const scenario = optimizationSimulationScenario(gameDataRepository.getOperator('si')!, 1, 0);
+    scenario.battle.random = { mode: 'sampled', globalSeed: 17 };
+    const battle = createNodeBattle(gameDataRepository, scenario);
+    battle.advance(0);
+    const start = battle.sampleCounts();
+    const cut = battle.save();
+    const expectedReceipts = battle.run().receiptHistory.toArray();
+    const counts = battle.sampleCounts();
+    expect(counts.critical).toBeGreaterThan(start.critical);
+    battle.restore(cut);
+    expect(battle.sampleCounts()).toEqual(start);
+    expect(battle.run().receiptHistory.toArray()).toEqual(expectedReceipts);
+    expect(battle.sampleCounts()).toEqual(counts);
+    battle.release(cut);
   });
 });

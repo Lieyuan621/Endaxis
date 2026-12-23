@@ -1,3 +1,6 @@
+import { restoreAndAdvance } from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
+import { gameDataRepository } from '../../../data/gameDataRepository';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
@@ -7,8 +10,6 @@ import { tangtang } from '../../../data/operators/tangtang.generated';
 import { placeSkillGroup } from '../../editor/skillGroupPlacement';
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 import { projectSkillCastTiming } from '../../../core/projection/timelineDisplayTime';
-import { CombatReceiptHistory } from '../../../core/combat/receipt/combatReceiptHistory';
-import { SkillInputGroupTiming } from '../../../core/combat/skills/skillInputGroupTiming';
 
 it.each([
   [true, 75, false, 'comboSkill'],
@@ -65,21 +66,14 @@ it.each([
         placement: { startFrame: nextFrame },
       },
     ];
-    const session = createEditorSimulationService().createCombatSession(scenario);
-    session.advanceToFrame(Math.min(40, nextFrame + 1));
-    if (insertedType === 'plungingAttack' && nextFrame <= 30) {
-      const motion = session.runtime.readState().operators.get('tangtang')!.ability.plungingAttack;
-      expect(motion?.cancelled).toBe(true);
-      expect(motion?.motion.stage).toBe(nextFrame === 21 ? 'landed' : 'freeFall');
-      if (nextFrame > 21) expect(motion!.motion.height).toBeGreaterThan(0);
-    }
-    const restored = session.fork(session.runtime.save());
-    session.advanceToFrame(nextFrame + 40);
-    restored.advanceToFrame(nextFrame + 40);
+    const session = createNodeBattle(gameDataRepository, scenario);
+    session.advance(Math.min(40, nextFrame + 1));
+    const uninterrupted = restoreAndAdvance(session, nextFrame + 40);
     const result = session.collectResult();
-    expect(restored.collectResult()).toEqual(result);
+    const resultReceipts = result.receiptHistory.toArray();
+    expect(uninterrupted).toEqual(result);
     if (insertedType === 'plungingAttack') {
-      const starts = result.receiptEntries.filter(
+      const starts = resultReceipts.filter(
         e => e.event === 'SkillStarted' && e.data?.castId === 'combo',
       );
       const cancelled = nextFrame <= 30;
@@ -91,21 +85,12 @@ it.each([
             : ['chr_0027_tangtang_plunging_attack_start', 'chr_0027_tangtang_plunging_attack_end'],
       );
       if (starts.length) expect(starts[0]!.frame).toBeGreaterThan(20);
-      const hits = result.receiptEntries.filter(
+      const hits = resultReceipts.filter(
         e => e.event === 'DamageApplied' && e.data?.castId === 'combo',
       );
       if (cancelled) {
         expect(hits).toHaveLength(0);
-        const history = new CombatReceiptHistory();
-        for (const entry of result.receiptEntries) history.append(entry);
-        const timing = new SkillInputGroupTiming(history, () => 1);
-        expect(timing.find('combo', 'SkillInputInterrupted')?.frame).toBe(nextFrame);
-        expect(projectSkillCastTiming(result.receiptEntries).interruptions.get('combo')).toBe(
-          nextFrame,
-        );
-        expect(
-          session.runtime.readState().operators.get('tangtang')!.ability.plungingAttack?.motion,
-        ).toMatchObject({ stage: 'landed', height: 0, velocity: 0 });
+        expect(projectSkillCastTiming(resultReceipts).interruptions.get('combo')).toBe(nextFrame);
       } else {
         expect(starts[1]!.frame).toBeGreaterThan(starts[0]!.frame + 18);
         expect(hits.length).toBeGreaterThan(0);
@@ -113,7 +98,7 @@ it.each([
       }
     }
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         e => e.event === 'SkillInputResolvedToDifferentSkill' && e.data?.castId === 'a2',
       ),
     ).toBe(mismatch);
@@ -158,8 +143,10 @@ it('汤汤连携造成寒冷伤害，清波独立按全局时钟到期', async (
         ids: { allocate: kind => `${kind}:${++id}` },
       }).scenario;
     }
-    const run = await createEditorSimulationService().simulate(scenario, 1400);
-    const entries = run.receiptEntries;
+    const runReceipts = (
+      await createEditorSimulationService().simulate(scenario, 1400)
+    ).receiptHistory.toArray();
+    const entries = runReceipts;
     const damage = entries.filter(
       e =>
         e.event === 'DamageApplied' &&

@@ -47,10 +47,17 @@ interface Options {
   readonly dropped?: (event: PointerEvent, items: readonly TimelineItem[]) => void;
 }
 
+const MOVE_OWNER = 'timeline-item-move';
+
+export function activeTimelineItemMove(session: InteractionSession) {
+  const current = session.current;
+  return current?.owner === MOVE_OWNER ? current : null;
+}
+
 /** 所有可编辑对象共用一次指针会话、整体预览和一次历史提交。 */
 export function useTimelineItemMove(options: Options) {
   const gesture = shallowRef<MoveGesture | null>(null);
-  const drag = usePointerDrag('timeline-item-move', options.interactionSession);
+  const drag = usePointerDrag(MOVE_OWNER, options.interactionSession);
   let animation: number | null = null;
   let suppressedClick: string | null = null;
 

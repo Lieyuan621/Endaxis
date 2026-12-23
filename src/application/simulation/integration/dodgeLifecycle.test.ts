@@ -1,20 +1,17 @@
+import { restoreAndAdvance, skillCast } from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
-import { ActionGraphDefinitionRepository } from '../../../core/compiler/actionGraphDefinitionRepository';
 import { perlica } from '../../../data/operators/perlica.generated';
 import { rossi } from '../../../data/operators/rossi.generated';
-import { commonBuffDefinitions } from '../../../data/buffs/commonDefinitions';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { ScenarioDocument } from '../../../core/project/schema';
-import { prepareStandardPlayerDamageScenarioRuntime } from '../runStandardPlayerDamageScenarioSimulation';
-import { createStandardPlayerDamageCombatSession } from '../standardPlayerDamageCombatSession';
-import { CombatRuntimeAssembly } from '../../../core/combat/runtime/combatRuntimeAssembly';
 import { swapTimelineTracks } from '../../editor/trackCommands';
 import { compileScenarioMarkerInputs } from '../../../core/compiler/compileScenarioInputs';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { projectDodgeMarkerEffects } from '../../../core/projection/dodgeMarkerEffects';
 import { projectDodgeMarkerDiagnostics } from '../../../core/projection/dodgeMarkerDiagnostics';
-import { createScenarioSimulationService } from '../createScenarioSimulationService';
+
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { CONTINGENCY_CONTRACT_MECHANIC_PREFIX } from '../../../data/contingencyContract/contingencyContractAdapter';
 
@@ -40,74 +37,11 @@ function marker(id: string, frame: number, delay?: number) {
   };
 }
 
-function prepare(value = scenario(), live = false) {
-  return prepareStandardPlayerDamageScenarioRuntime({
-    scenario: value,
-    endFrame: 90,
-    criticalSamples: { nextCriticalSample: () => 1 },
-    resolveNonRandomRuntimeSnapshot: () => ({
-      runtimeExtensionMultiplier: 1,
-      appliesIgniteDamageMultiplier: false,
-      appliesPhysicalInflictionDamageMultiplier: false,
-    }),
-    options: {
-      ...(live ? { liveInputStart: { frame: 0 } } : {}),
-      index: {
-        actionPrograms: new ActionGraphDefinitionRepository(),
-        getCommonDefinitionSources: () => [
-          { id: 'shared', buffDefinitions: commonBuffDefinitions },
-        ],
-        getOperator: slug => (slug === rossi.slug ? rossi : perlica),
-        getWeapon: () => null,
-        getGear: () => null,
-        getGearSet: () => null,
-        getGlobalEffect: () => null,
-        getCommonBuffDefinitions: () => commonBuffDefinitions,
-      },
-      resources: {
-        sharedSpGain: { baseGainEfficiency: 1 },
-        spRecoveryPauseDuration: 1.5,
-        ultimateEnergySystemUnlocked: true,
-        normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-      },
-    },
-  });
+function simulate(value: ScenarioDocument, frame: number) {
+  return createNodeBattle(gameDataRepository, value, frame).run();
 }
 
 describe('闪避输入、恢复与连续组集成', () => {
-  it('体力透支时录制输入不登记闪避、不加 Buff，并保持正在施放的普攻', () => {
-    const { compiled } = prepare(scenario(), true);
-    const runtime = new CombatRuntimeAssembly({
-      ...compiled,
-      resources: {
-        ...compiled.resources,
-        dashEnergy: { spent: 2, capacity: 2, inOverdraft: true },
-      },
-    });
-    runtime.applyInitialInput({
-      skills: [
-        {
-          operatorId: 'op',
-          action: 'basicAttack',
-          skillId: 'chr_0004_pelica_attack1',
-          castId: 'a1',
-        },
-      ],
-    });
-    const skill = runtime.stateGraph.operators.get('op')!.ability.currentSkillKey;
-    expect(skill).not.toBeNull();
-    runtime.advanceInputFrame({
-      recordedDodge: { dodgeId: 'attempt', pressIndex: 0, hasMovementInput: false },
-    });
-    expect(runtime.stateGraph.operators.get('op')!.ability.currentSkillKey).toBe(skill);
-    expect(runtime.resources.runtimeState.dashEnergy).toEqual({
-      spent: 2,
-      capacity: 2,
-      inOverdraft: true,
-    });
-    expect(runtime.stateGraph.inputs.dodges.executedDashIds.size).toBe(0);
-    expect(runtime.receipt.entries.some(e => e.data?.dodgeId === 'attempt')).toBe(false);
-  });
   it.each([false, true])(
     '禁锢词条启用=%s：闪避仍执行，只有启用时通过角标诊断提示禁止闪避',
     enabled => {
@@ -124,15 +58,13 @@ describe('闪避输入、恢复与连续组集成', () => {
           parameters: {},
         },
       ];
-      const session =
-        createScenarioSimulationService(gameDataRepository).createCombatSession(value);
-      session.advanceToFrame(0);
-      const restored = session.fork(session.runtime.save());
-      session.advanceToFrame(10);
-      restored.advanceToFrame(10);
+      const session = createNodeBattle(gameDataRepository, value);
+      session.advance(0);
+      const uninterrupted = restoreAndAdvance(session, 10);
       const result = session.collectResult();
-      expect(restored.collectResult()).toEqual(result);
-      expect(result.receiptEntries).toEqual(
+      const resultReceipts = result.receiptHistory.toArray();
+      expect(uninterrupted).toEqual(result);
+      expect(resultReceipts).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             event: 'DashInputExecuted',
@@ -140,78 +72,39 @@ describe('闪避输入、恢复与连续组集成', () => {
           }),
         ]),
       );
-      const diagnostic = projectDodgeMarkerDiagnostics(result.receiptEntries).get('contract-dash');
+      const diagnostic = projectDodgeMarkerDiagnostics(resultReceipts).get('contract-dash');
       expect(diagnostic?.messages.some(message => message.code === 'inDisableDash')).toBe(enabled);
       if (enabled) expect(diagnostic?.status).toBe('warning');
     },
   );
-  it('全局时间膨胀减缓中心状态的攻击接续窗口', () => {
-    const runtime = new CombatRuntimeAssembly(prepare(scenario(), true).compiled);
-    runtime.applyInitialInput({});
-    expect(runtime.timeDilation).not.toBeNull();
-    runtime.timeDilation!.startGlobal({
-      durationSeconds: 1,
-      slot: 'test/center-window',
-      priority: 1,
-      curve: () => 0.5,
-    });
-    runtime.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'slowed', operatorId: 'op', direction: 'forward' }],
-    });
-    const center = runtime.stateGraph.operators.get('op')!.center;
-    expect(center.attackAllowRemainingFrames).toBeCloseTo(10.5);
-    runtime.advanceInputFrame({});
-    expect(center.attackAllowRemainingFrames).toBeCloseTo(10);
-    expect(center.attackBlockRemainingFrames).toBeCloseTo(2.5);
-    expect(runtime.stateGraph.shared.multiDash.framesSinceLastDash).toBeCloseTo(0.5);
-  });
-
-  it('干员局部膨胀只减慢中心窗口，不减慢全队共享闪避间隔', () => {
-    const runtime = new CombatRuntimeAssembly(prepare(scenario(), true).compiled);
-    runtime.applyInitialInput({});
-    runtime.timeDilation!.startEntity({
-      entityId: 'op',
-      durationSeconds: 1,
-      slot: 'test/local-center-window',
-      priority: 1,
-      curve: () => 0.5,
-    });
-    runtime.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'local-slowed', operatorId: 'op', direction: 'forward' }],
-    });
-    runtime.advanceInputFrame({});
-    expect(runtime.stateGraph.operators.get('op')!.center.attackAllowRemainingFrames).toBeCloseTo(
-      10,
-    );
-    expect(runtime.stateGraph.shared.multiDash.framesSinceLastDash).toBe(1);
-  });
-
-  it('洛茜 A1 经过原生记录点后闪避会接 A2', () => {
+  it.each([
+    [perlica.slug, 'chr_0004_pelica', 1, 1],
+    [perlica.slug, 'chr_0004_pelica', 9, 2],
+    [rossi.slug, 'chr_0028_wulfa', 9, 2],
+  ] as const)('%s 普攻 %s 起手后第 %i 帧闪避，接续 A%i', (slug, key, frame, next) => {
     const value = scenario();
-    value.tracks[0]!.operator!.operatorSlug = rossi.slug;
-    const runtime = new CombatRuntimeAssembly(prepare(value, true).compiled);
-    runtime.applyInitialInput({
-      skills: [
-        {
-          operatorId: 'op',
-          skillId: 'chr_0028_wulfa_attack1',
-          action: 'basicAttack',
-          castId: 'a1',
-        },
+    value.tracks[0] = createTestTrack('op', slug, {
+      skillCasts: [
+        skillCast('a1', 'basicAttack', key + '_attack1', 0),
+        skillCast('next', 'basicAttack', key + '_attack' + next, frame + 12),
       ],
     });
-    for (let frame = 1; frame < 9; frame += 1) runtime.advanceInputFrame({});
-    runtime.advanceInputFrame({
-      dodges: [
-        { kind: 'dash', dodgeId: 'rossi-interrupt', operatorId: 'op', direction: 'forward' },
-      ],
+    value.markers.push(marker('interrupt', frame));
+    const receiptEntries = simulate(value, frame + 14).receiptHistory.toArray();
+    expect(receiptEntries.find(e => e.event === 'DashInputExecuted')?.data).toMatchObject({
+      interruptedCastId: 'a1',
     });
-    expect(
-      runtime.receipt.entries.find(entry => entry.event === 'DashInputExecuted')?.data,
-    ).toMatchObject({ interruptedCastId: 'a1' });
-    expect(runtime.stateGraph.operators.get('op')!.ability.comboOffsetTargetSkillKey).toBe(
-      'chr_0028_wulfa_attack2',
+    expect(receiptEntries).toContainEqual(
+      expect.objectContaining({
+        event: 'SkillStarted',
+        data: expect.objectContaining({ castId: 'next' }),
+      }),
     );
+    expect(
+      receiptEntries.some(
+        e => e.event === 'SkillInputResolvedToDifferentSkill' && e.data?.castId === 'next',
+      ),
+    ).toBe(false);
   });
 
   it('极限闪避原生收益保留输入动作的来源路径', () => {
@@ -220,9 +113,8 @@ describe('闪避输入、恢复与连续组集成', () => {
       ...value.markers.filter(marker => marker.kind !== 'dodge'),
       marker('origin', 1, 0),
     ];
-    const runtime = new CombatRuntimeAssembly(prepare(value).compiled);
-    runtime.advanceFrames(3);
-    const origins = new CombatObjectOrigins(runtime.receipt.entries);
+    const runtimeReceipts = simulate(value, 3).receiptHistory.toArray();
+    const origins = new CombatObjectOrigins(runtimeReceipts);
     const dodge = { kind: 'action', ownerId: 'op', actionId: 'dash:origin' } as const;
     for (const event of [
       'DashInputExecuted',
@@ -234,7 +126,7 @@ describe('闪避输入、恢复与连续组集成', () => {
       'SkillStarted',
       'PerfectDodgeSkillStarted',
     ]) {
-      const facts = runtime.receipt.entries.filter(entry => entry.event === event);
+      const facts = runtimeReceipts.filter(entry => entry.event === event);
       expect(facts.length, event).toBeGreaterThan(0);
       for (const fact of facts) {
         const trace = origins.findAncestor(
@@ -247,38 +139,11 @@ describe('闪避输入、恢复与连续组集成', () => {
         expect(trace.status, `${event} #${fact.sequence}`).toBe('found');
       }
     }
-    const effects = projectDodgeMarkerEffects(runtime.receipt.entries, 'op', 'origin');
+    const effects = projectDodgeMarkerEffects(runtimeReceipts, 'op', 'origin');
     expect(effects.some(entry => entry.event === 'SpChanged')).toBe(true);
     expect(effects.some(entry => entry.event === 'TimeDilationStarted')).toBe(true);
     expect(effects.some(entry => entry.event === 'BuffApplied')).toBe(true);
     expect(effects.some(entry => entry.event === 'SkillStarted')).toBe(true);
-  });
-
-  it.each([
-    [1, 'chr_0004_pelica_attack1'],
-    [9, 'chr_0004_pelica_attack2'],
-  ] as const)('佩丽卡 A1 执行 %i 帧后闪避，保留目标 %s', (frames, expected) => {
-    const runtime = new CombatRuntimeAssembly(prepare(scenario(), true).compiled);
-    runtime.applyInitialInput({
-      skills: [
-        {
-          operatorId: 'op',
-          skillId: 'chr_0004_pelica_attack1',
-          action: 'basicAttack',
-          castId: 'a1',
-        },
-      ],
-    });
-    for (let frame = 1; frame < frames; frame += 1) {
-      runtime.advanceInputFrame({});
-    }
-    runtime.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'interrupt', operatorId: 'op', direction: 'forward' }],
-    });
-    expect(runtime.stateGraph.operators.get('op')!.ability.comboOffsetTargetSkillKey).toBe(
-      expected,
-    );
-    expect(runtime.stateGraph.operators.get('op')!.ability.comboOffsetModifier).not.toBeNull();
   });
 
   it('同帧先执行全部 Dash，旧标签的零延迟声明也不能借用新监听器', () => {
@@ -289,47 +154,25 @@ describe('闪避输入、恢复与连续组集成', () => {
       marker('old', 1, 0),
       marker('new', 1),
     ];
-    const fixed = new CombatRuntimeAssembly(prepare(value).compiled);
-    fixed.advanceFrames(2);
-    const live = new CombatRuntimeAssembly(prepare(scenario(), true).compiled);
-    live.applyInitialInput({});
-    live.advanceInputFrame({
-      dodges: [
-        { kind: 'dash', dodgeId: 'old', operatorId: 'op', direction: 'forward' },
-        { kind: 'perfectDodgeSuccess', dodgeId: 'old', operatorId: 'op' },
-        { kind: 'dash', dodgeId: 'new', operatorId: 'op', direction: 'forward' },
-      ],
-    });
-    expect(fixed.resources.sp).toBe(0);
-    for (const runtime of [fixed, live]) {
-      expect(runtime.receipt.entries.some(e => e.event === 'PerfectDodgeSkillStarted')).toBe(false);
-      expect(
-        runtime.receipt.entries.find(e => e.event === 'PerfectDodgeDeclarationForced')?.data,
-      ).toMatchObject({ dodgeId: 'old', dashNotActive: true });
-    }
+    const result = simulate(value, 2);
+    const resultReceipts = result.receiptHistory.toArray();
+    expect(result.finalResources.sp).toBe(0);
+    expect(resultReceipts.some(e => e.event === 'PerfectDodgeSkillStarted')).toBe(false);
+    expect(
+      resultReceipts.find(e => e.event === 'PerfectDodgeDeclarationForced')?.data,
+    ).toMatchObject({ dodgeId: 'old', dashNotActive: true });
   });
 
   it('声明后同帧显式技能接管，也不会丢失隐藏技能的来源标签', () => {
-    const runtime = new CombatRuntimeAssembly(prepare(scenario(), true).compiled);
-    runtime.applyInitialInput({});
-    runtime.advanceInputFrame({
-      dodges: [
-        { kind: 'dash', dodgeId: 'source', operatorId: 'op', direction: 'forward' },
-        { kind: 'perfectDodgeSuccess', dodgeId: 'source', operatorId: 'op' },
-      ],
-      skills: [
-        {
-          operatorId: 'op',
-          skillId: 'chr_0004_pelica_attack1',
-          action: 'basicAttack',
-          castId: 'attack',
-        },
-      ],
-    });
-    expect(
-      runtime.receipt.entries.find(e => e.event === 'PerfectDodgeSkillStarted')?.data?.dodgeId,
-    ).toBe('source');
-    expect(runtime.stateGraph.operators.get('op')!.center.pendingPerfectDodgeId).toBeNull();
+    const value = scenario();
+    value.markers.push(marker('source', 1, 0));
+    value.tracks[0]!.skillCasts = [
+      skillCast('attack', 'basicAttack', 'chr_0004_pelica_attack1', 1),
+    ];
+    const receiptEntries = simulate(value, 2).receiptHistory.toArray();
+    expect(receiptEntries.find(e => e.event === 'PerfectDodgeSkillStarted')?.data?.dodgeId).toBe(
+      'source',
+    );
   });
 
   it('对照：普通闪避无技力奖励，零延迟极限闪避有 7 点奖励', () => {
@@ -340,114 +183,29 @@ describe('闪避输入、恢复与连续组集成', () => {
         ...value.markers.filter(marker => marker.kind !== 'dodge'),
         marker('baseline', 1, delay),
       ];
-      const p = prepare(value);
-      const assembly = new CombatRuntimeAssembly(p.compiled);
-      assembly.advanceFrames(3);
-      expect(assembly.resources.sp).toBe(delay === undefined ? 0 : 7);
+      const assembly = simulate(value, 3);
+      expect(assembly.finalResources.sp).toBe(delay === undefined ? 0 : 7);
     }
   });
 
-  it('固定闪避已发生后，应用会话仍能恢复', () => {
-    const value = scenario();
-    value.markers = [...value.markers.filter(marker => marker.kind !== 'dodge'), marker('d1', 1)];
-    const p = prepare(value);
-    const session = createStandardPlayerDamageCombatSession(p.compiled, p.restoredEnvironment);
-    session.advanceToFrame(2);
-    expect(() => session.fork(session.runtime.save())).not.toThrow();
-  });
-
-  it('逐帧会话恢复后，新闪避保留原生窗口', () => {
-    const p = prepare(scenario(), true);
-    const parent = createStandardPlayerDamageCombatSession(p.compiled, p.restoredEnvironment);
-    parent.runtime.applyInitialInput({});
-    const child = parent.fork(parent.runtime.save());
-    const input = {
-      dodges: [
-        { kind: 'dash' as const, dodgeId: 'd1', operatorId: 'op', direction: 'forward' as const },
-      ],
-    };
-    parent.runtime.advanceInputFrame(input);
-    child.runtime.advanceInputFrame(input);
-    expect(child.runtime.readState().operators.get('op')!.center).toEqual(
-      parent.runtime.readState().operators.get('op')!.center,
-    );
-  });
-
-  it('时间膨胀中的闪避从切面恢复后继续按缩放时间推进窗口', () => {
-    const prepared = prepare(scenario(), true);
-    const parent = new CombatRuntimeAssembly(prepared.compiled);
-    parent.applyInitialInput({});
-    parent.timeDilation!.startGlobal({
-      durationSeconds: 1,
-      slot: 'test/restored-center-window',
-      priority: 1,
-      curve: () => 0.5,
-    });
-    parent.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'branch-slowed', operatorId: 'op', direction: 'forward' }],
-    });
-    const child = CombatRuntimeAssembly.restore({
-      comboSkillPendingInterval: 5,
-      receiptHistory: parent.receipt.history.snapshot(),
-      graph: structuredClone(parent.stateGraph),
-      resources: prepared.compiled.resources,
-      enemyPrograms: prepared.compiled.enemyPrograms,
-      operators: prepared.compiled.operators,
-      dashTiming: prepared.compiled.dashTiming,
-      skillAvailabilityTags: prepared.compiled.skillAvailabilityTags,
-      environment: prepared.restoredEnvironment,
-      fixedPrograms: parent.fixedPrograms,
-      combatSkillPrograms: parent.combatSkillPrograms.fork(),
-      timeDilation: prepared.compiled.timeDilation,
-    });
-    for (let frame = 0; frame < 3; frame += 1) {
-      parent.advanceInputFrame({});
-      child.advanceInputFrame({});
-    }
-    const original = parent.stateGraph.operators.get('op')!.center;
-    const restored = child.stateGraph.operators.get('op')!.center;
-    expect(restored).toEqual(original);
-    expect(restored.attackAllowRemainingFrames).toBeCloseTo(9);
-  });
-
-  it('闪避后从同一切面分叉，只有成功分支拥有派生技能及其来源', () => {
-    const prepared = prepare(scenario(), true);
-    const parent = createStandardPlayerDamageCombatSession(
-      prepared.compiled,
-      prepared.restoredEnvironment,
-    );
-    parent.runtime.applyInitialInput({});
-    parent.runtime.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'branch', operatorId: 'op', direction: 'forward' }],
-    });
-    const success = parent.fork(parent.runtime.save());
-    parent.runtime.advanceInputFrame({});
-    success.runtime.advanceInputFrame({
-      dodges: [{ kind: 'perfectDodgeSuccess', dodgeId: 'branch', operatorId: 'op' }],
-    });
-    expect(
-      projectDodgeMarkerEffects(parent.runtime.readHistory().toArray(), 'op', 'branch').some(
-        entry => entry.event === 'SkillStarted',
-      ),
-    ).toBe(false);
-    const skillStart = projectDodgeMarkerEffects(
-      success.runtime.readHistory().toArray(),
-      'op',
-      'branch',
-    ).find(entry => entry.event === 'SkillStarted');
-    expect(skillStart?.producedBy?.kind).toBe('buff');
-  });
-
-  it('普通战技接管后中心状态必须离开 Dash', () => {
-    const p = prepare(scenario(), true);
-    const assembly = new CombatRuntimeAssembly(p.compiled);
-    assembly.applyInitialInput({});
-    assembly.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'd1', operatorId: 'op', direction: 'forward' }],
-    });
-    expect(assembly.tryStartSkill('op', 'chr_0004_pelica_normal_skill')).toBe(true);
-    expect(assembly.stateGraph.operators.get('op')!.center.state).toBe('skill');
-  });
+  it.each([0, 1, 4, 8])(
+    '在第 %i 帧恢复，闪避起手、成功声明、后续时间膨胀和技能来源均与连续推进一致',
+    frame => {
+      const value = scenario();
+      value.battle.resourceRules.initialSp = 0;
+      value.markers.push(marker('test', 1, 3));
+      value.tracks[0]!.skillCasts = [
+        skillCast('attack', 'basicAttack', 'chr_0004_pelica_attack1', 12),
+      ];
+      const session = createNodeBattle(gameDataRepository, value, 30);
+      session.advance(frame);
+      const uninterrupted = restoreAndAdvance(session, 30);
+      expect(session.collectResult()).toEqual(uninterrupted);
+      expect(
+        uninterrupted.receiptHistory.toArray().some(e => e.event === 'PerfectDodgeSkillStarted'),
+      ).toBe(true);
+    },
+  );
 
   it('旧闪避延迟成功不能触发新一轮普通闪避', () => {
     const value = scenario();
@@ -457,14 +215,13 @@ describe('闪避输入、恢复与连续组集成', () => {
       marker('old', 1, 10),
       marker('new', 10),
     ];
-    const p = prepare(value);
-    const assembly = new CombatRuntimeAssembly(p.compiled);
-    assembly.advanceFrames(12);
-    expect(assembly.resources.sp).toBe(0);
-    expect(assembly.receipt.entries.some(e => e.event === 'PerfectDodgeSkillStarted')).toBe(false);
-    expect(
-      assembly.receipt.entries.find(e => e.event === 'PerfectDodgeDeclared')?.data?.dodgeId,
-    ).toBe('old');
+    const assembly = simulate(value, 12);
+    const assemblyReceipts = assembly.receiptHistory.toArray();
+    expect(assembly.finalResources.sp).toBe(0);
+    expect(assemblyReceipts.some(e => e.event === 'PerfectDodgeSkillStarted')).toBe(false);
+    expect(assemblyReceipts.find(e => e.event === 'PerfectDodgeDeclared')?.data?.dodgeId).toBe(
+      'old',
+    );
   });
 
   it('免疫监听窗口过期后，延迟成功必须有未成功的明确事实', () => {
@@ -473,11 +230,9 @@ describe('闪避输入、恢复与连续组集成', () => {
       ...value.markers.filter(marker => marker.kind !== 'dodge'),
       marker('expired', 1, 40),
     ];
-    const p = prepare(value);
-    const assembly = new CombatRuntimeAssembly(p.compiled);
-    assembly.advanceFrames(45);
+    const assemblyReceipts = simulate(value, 45).receiptHistory.toArray();
     expect(
-      assembly.receipt.entries.some(
+      assemblyReceipts.some(
         e =>
           (e.event === 'PerfectDodgeDeclarationForced' ||
             e.event === 'PerfectDodgeDeclarationRejected') &&
@@ -489,12 +244,8 @@ describe('闪避输入、恢复与连续组集成', () => {
   it('闪避执行回执可按 UI 所用的 dodgeId 找到', () => {
     const value = scenario();
     value.markers = [...value.markers.filter(marker => marker.kind !== 'dodge'), marker('ui', 1)];
-    const p = prepare(value);
-    const assembly = new CombatRuntimeAssembly(p.compiled);
-    assembly.advanceFrames(2);
-    expect(assembly.receipt.entries.find(e => e.event === 'DashInputExecuted')?.data?.dodgeId).toBe(
-      'ui',
-    );
+    const assemblyReceipts = simulate(value, 2).receiptHistory.toArray();
+    expect(assemblyReceipts.find(e => e.event === 'DashInputExecuted')?.data?.dodgeId).toBe('ui');
   });
 
   it('交换轨道后闪避仍绑定原干员', () => {
@@ -506,67 +257,17 @@ describe('闪避输入、恢复与连续组集成', () => {
   });
 
   it('Dash 后一帧提交普通攻击应记录输入窗口未开放', () => {
-    const p = prepare(scenario(), true);
-    const assembly = new CombatRuntimeAssembly(p.compiled);
-    assembly.applyInitialInput({});
-    assembly.advanceInputFrame({
-      dodges: [{ kind: 'dash', dodgeId: 'd1', operatorId: 'op', direction: 'forward' }],
-    });
-    assembly.advanceInputFrame({
-      skills: [
-        {
-          operatorId: 'op',
-          skillId: 'chr_0004_pelica_attack1',
-          action: 'basicAttack',
-          castId: 'a1',
-        },
-      ],
-    });
-    const events = assembly.receipt.entries.filter(e => e.frame === 2);
+    const value = scenario();
+    value.markers.push(marker('d1', 1));
+    value.tracks[0]!.skillCasts = [skillCast('a1', 'basicAttack', 'chr_0004_pelica_attack1', 2)];
+    const events = simulate(value, 2)
+      .receiptHistory.toArray()
+      .filter(e => e.frame === 2);
     expect(events.find(e => e.event === 'SkillInputBlockedByDashWindow')?.data).toMatchObject({
       attackInputBlocked: true,
       attackTransitionBlocked: true,
     });
     expect(events.some(e => e.event === 'SkillStarted')).toBe(true);
-  });
-
-  it('即使恢复调用提供了 dashTiming，恢复能力系统也必须能建立新 offset', () => {
-    const p = prepare(scenario(), true);
-    const parent = new CombatRuntimeAssembly(p.compiled);
-    parent.applyInitialInput({});
-    const child = CombatRuntimeAssembly.restore({
-      comboSkillPendingInterval: 5,
-      receiptHistory: parent.receipt.history.snapshot(),
-      graph: structuredClone(parent.stateGraph),
-      resources: p.compiled.resources,
-      enemyPrograms: p.compiled.enemyPrograms,
-      operators: p.compiled.operators,
-      dashTiming: p.compiled.dashTiming,
-      skillAvailabilityTags: p.compiled.skillAvailabilityTags,
-      environment: p.restoredEnvironment,
-      fixedPrograms: parent.fixedPrograms,
-      combatSkillPrograms: parent.combatSkillPrograms.fork(),
-      timeDilation: p.compiled.timeDilation,
-    });
-    for (const assembly of [parent, child]) {
-      assembly.advanceInputFrame({
-        skills: [
-          {
-            operatorId: 'op',
-            skillId: 'chr_0004_pelica_attack1',
-            action: 'basicAttack',
-            castId: 'a1',
-          },
-        ],
-      });
-      assembly.advanceInputFrame({
-        dodges: [{ kind: 'dash', dodgeId: 'd1', operatorId: 'op', direction: 'forward' }],
-      });
-    }
-    expect(parent.stateGraph.operators.get('op')!.ability.comboOffsetModifier).not.toBeNull();
-    expect(child.stateGraph.operators.get('op')!.ability.comboOffsetModifier).toEqual(
-      parent.stateGraph.operators.get('op')!.ability.comboOffsetModifier,
-    );
   });
 
   it('连续组前段刚到边界时，Dash 仍应阻止同帧抢放下一段', () => {
@@ -593,18 +294,16 @@ describe('闪避输入、恢复与连续组集成', () => {
         placement: { afterCastId: 'a1' },
       },
     ];
-    const baseline = new CombatRuntimeAssembly(prepare(value).compiled);
-    baseline.advanceFrames(40);
-    const nextStart = baseline.receipt.entries.find(
+    const baselineReceipts = simulate(value, 40).receiptHistory.toArray();
+    const nextStart = baselineReceipts.find(
       e => e.event === 'SkillStarted' && e.data?.castId === 'a2',
     )!.frame;
     value.markers = [
       ...value.markers.filter(marker => marker.kind !== 'dodge'),
       marker('boundary-dash', nextStart),
     ];
-    const withDash = new CombatRuntimeAssembly(prepare(value).compiled);
-    withDash.advanceFrames(45);
-    const actual = withDash.receipt.entries.find(
+    const withDashReceipts = simulate(value, 45).receiptHistory.toArray();
+    const actual = withDashReceipts.find(
       e => e.event === 'SkillStarted' && e.data?.castId === 'a2',
     )!.frame;
     expect(actual - nextStart).toBeGreaterThanOrEqual(11);

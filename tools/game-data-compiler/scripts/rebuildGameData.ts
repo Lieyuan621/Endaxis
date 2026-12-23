@@ -1,4 +1,6 @@
 import { isMain } from './cli.ts';
+import { auditGameDataUpdate } from './auditGameDataUpdate.ts';
+import { splitUpdateOptions, type UpdateOptions } from './updateAudit/options.ts';
 import { prepareContractSources, verifyContractSources } from './contractSources.ts';
 import {
   GAME_LOCALE_FILES,
@@ -80,6 +82,7 @@ export interface RebuildArguments {
   readonly publish: boolean;
   /** 保留已发布的合约定义、文本及图标，其余领域仍完整生成和验收。 */
   readonly skipContingencyContract?: boolean;
+  readonly audit?: UpdateOptions;
 }
 
 export const GAME_DATA_CANDIDATE_TSCONFIG = 'tsconfig.app.json';
@@ -851,6 +854,17 @@ export async function rebuildGameData(args: RebuildArguments, projectRoot = PROJ
       });
     }
   }
+  if (args.audit) {
+    const unavailableStages = stages
+      .filter(stage => stage.status !== 'passed')
+      .map(stage => stage.id);
+    if (unavailableStages.length || args.tablesOnly)
+      stages.push({ id: 'version-comparison', status: 'blocked', detail: { unavailableStages } });
+    else
+      await stage('version-comparison', () =>
+        auditGameDataUpdate(args.audit!, candidateRoot, path.join(runRoot, 'audit', 'update')),
+      );
+  }
   let published = false;
   if (args.publish) {
     const unavailableStages = stages.filter(item => item.status !== 'passed').map(item => item.id);
@@ -1130,7 +1144,8 @@ export async function inspectOperatorRefresh(
   };
 }
 
-export function parseRebuildArguments(values: readonly string[]): RebuildArguments {
+export function parseRebuildArguments(argv: readonly string[]): RebuildArguments {
+  const { args: values, audit } = splitUpdateOptions(argv);
   const entries = new Map<string, string>();
   let tablesOnly = false;
   let publish = false;
@@ -1194,6 +1209,7 @@ export function parseRebuildArguments(values: readonly string[]): RebuildArgumen
     tablesOnly,
     publish,
     skipContingencyContract,
+    audit,
   };
 }
 

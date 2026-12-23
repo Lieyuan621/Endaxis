@@ -1,5 +1,6 @@
 /** 全套游戏资源生成入口；参数与流程说明见 rebuildFromInstalledGame.ts 的文件注释。 */
 import { isMain } from './cli.ts';
+import { splitUpdateOptions, type UpdateOptions } from './updateAudit/options.ts';
 import fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import path from 'node:path';
@@ -240,6 +241,7 @@ export async function rebuildLocalGameData(
   config: LocalRebuildConfig,
   publish: boolean,
   signal: AbortSignal,
+  audit?: UpdateOptions,
 ) {
   await checkLocalRebuildInputs(config, signal);
   const parent = path.join(PROJECT_ROOT, 'tmp/local-game-data');
@@ -320,6 +322,9 @@ export async function rebuildLocalGameData(
         String(config.workers),
         ...(config.nativeJsonSchema ? ['--native-json-schema', config.nativeJsonSchema] : []),
         ...(config.contractValuesRoot ? ['--contract-values-root', config.contractValuesRoot] : []),
+        ...(audit
+          ? ['--audit-base', audit.base, ...audit.timelines.flatMap(file => ['--timelines', file])]
+          : []),
         ...(publish ? ['--publish'] : []),
       ],
       signal,
@@ -334,7 +339,7 @@ export async function rebuildLocalGameData(
 }
 
 if (isMain(import.meta.url)) {
-  const args = process.argv.slice(2);
+  const { args, audit } = splitUpdateOptions(process.argv.slice(2));
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.once('SIGINT', cancel);
@@ -346,7 +351,7 @@ if (isMain(import.meta.url)) {
         args,
         controller.signal,
         (inputs, file, publish, signal) =>
-          rebuildLocalGameData(parseLocalRebuildConfig(inputs, file), publish, signal),
+          rebuildLocalGameData(parseLocalRebuildConfig(inputs, file), publish, signal, audit),
       );
     } else {
       const file = args[0] === '--config' && args[1] ? path.resolve(args[1]) : undefined;
@@ -368,6 +373,7 @@ if (isMain(import.meta.url)) {
           config,
           args.includes('--publish'),
           controller.signal,
+          audit,
         );
     }
   } finally {

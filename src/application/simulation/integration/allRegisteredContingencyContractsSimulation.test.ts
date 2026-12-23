@@ -1,3 +1,4 @@
+import { createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { projectEnemyHealthCurveFromReceipt } from '../../../core/projection/enemyHealthCurves';
 import { firstScenarioEnemy } from '../../../core/project/level';
@@ -6,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { projectBuffTimelineViz } from '../../../core/projection/buffTimelineViz';
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { skillSettings } from '../../../data/combat/skillSettings';
+
 import {
   contingencyContractMechanicId,
   contingencyContractTags,
@@ -15,7 +16,7 @@ import {
   contingencyContractBuffDefinitions,
   contingencyContractInitializationPlans,
 } from '../../../data/contingencyContract/definitions';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import { skillFixture } from '../../../test/skillFixture';
 
 const supportedTags = contingencyContractTags.filter(tag => tag.support === 'supported');
@@ -24,13 +25,6 @@ const initializationTagIds = new Set(
 );
 const contractBuffIds = new Set(Object.keys(contingencyContractBuffDefinitions));
 const operator = gameDataRepository.getOperator('perlica');
-
-const resources = {
-  sharedSpGain: { baseGainEfficiency: 1 },
-  spRecoveryPauseDuration: 1.5,
-  ultimateEnergySystemUnlocked: true,
-  normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-} as const;
 
 function createContractSkillScenario(
   tagId: number,
@@ -116,13 +110,9 @@ describe('危机合约生效词条的开局装配', () => {
         macros: {},
       },
     });
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
-    const result = await service.simulate(scenario, 30);
-    const appliedBuffs = result.receiptEntries.filter(entry => entry.event === 'BuffApplied');
+    const service = createNodeSimulation(gameDataRepository);
+    const resultReceipts = (await service.simulate(scenario, 30)).receiptHistory.toArray();
+    const appliedBuffs = resultReceipts.filter(entry => entry.event === 'BuffApplied');
     expect(
       appliedBuffs.some(entry => entry.data?.buffId === 'buff_cc_chr_dmg_down_after_consume'),
     ).toBe(false);
@@ -134,7 +124,7 @@ describe('危机合约生效词条的开局装配', () => {
     );
     expect(delay).toBeDefined();
     expect(reductionBuff?.frame).toBe(delay!.frame + 3);
-    const damage = result.receiptEntries.filter(entry => entry.event === 'DamageApplied');
+    const damage = resultReceipts.filter(entry => entry.event === 'DamageApplied');
     expect(damage).toHaveLength(3);
     expect(damage[1]!.data?.value).toBe(damage[0]!.data?.value);
     expect(Number(damage[2]!.data?.value)).toBeCloseTo(
@@ -145,18 +135,15 @@ describe('危机合约生效词条的开局装配', () => {
 
   it.each([113701, 113702])('裹附按服务器参数降低对应属性的实际伤害：%s', async tagId => {
     const scenario = createContractSkillScenario(tagId, 'battleSkill', [0, 150, 300]);
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
+    const service = createNodeSimulation(gameDataRepository);
     firstScenarioEnemy(scenario).enemy.editable.hp = 1000000;
     const result = await service.simulate(scenario, 400);
     const without = structuredClone(scenario);
     without.mechanics.selections = [];
     const baseline = await service.simulate(without, 400);
     const damage = (run: typeof result) =>
-      run.receiptEntries
+      run.receiptHistory
+        .toArray()
         .filter(entry => entry.event === 'DamageApplied')
         .map(entry => Number(entry.data?.value ?? 0));
     const actual = damage(result),
@@ -169,26 +156,27 @@ describe('危机合约生效词条的开局装配', () => {
 
   it('回声首次连携扣除50技力，额外连携免费且随后恢复扣费', async () => {
     const scenario = createContractSkillScenario(110502, 'comboSkill', [0, 150, 900]);
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
-    const run = await service.simulate(scenario, 1000);
-    const costs = run.receiptEntries.filter(
+    const service = createNodeSimulation(gameDataRepository);
+    const runReceipts = (await service.simulate(scenario, 1000)).receiptHistory.toArray();
+    const costs = runReceipts.filter(
       entry => entry.event === 'SkillCostApplied' && entry.sourceId === 'echo:operator',
     );
     expect(costs.map(entry => entry.data?.nonReturnedSpCost)).toEqual([50, 0, 50]);
+    const grants = runReceipts.filter(
+      entry =>
+        entry.event === 'BuffCreated' && entry.data?.buffId === 'buff_common_obtain_ultimate_sp',
+    );
+    expect(grants.map(entry => entry.data?.sourceActionId)).toEqual(['echo:0', 'echo:1', 'echo:2']);
     expect(
-      run.receiptEntries
+      runReceipts
         .filter(entry => entry.event === 'SkillCooldownAdjusted')
         .map(entry => entry.frame),
     ).toEqual([0, 900]);
     expect(
-      run.receiptEntries.some(entry => entry.event === 'SkillCooldownReady' && entry.frame === 720),
+      runReceipts.some(entry => entry.event === 'SkillCooldownReady' && entry.frame === 720),
     ).toBe(true);
     expect(
-      run.receiptEntries.filter(
+      runReceipts.filter(
         entry => entry.event === 'SkillStarted' && String(entry.data?.castId).startsWith('echo:'),
       ),
     ).toHaveLength(3);
@@ -207,16 +195,16 @@ describe('危机合约生效词条的开局装配', () => {
       second: 'chr_0036_jsspsi_normal_skill_1',
       blocked: [],
     },
-  ])('沉寂限制普通战技并放行原生后续段：$slug', async ({ slug, first, second, blocked }) => {
+    {
+      // 未替换到战技槽时，技能 2 仍为 ExtraActiveSkill，不能仅凭定义上的追加标记跳过挂锁。
+      slug: 'si',
+      first: 'chr_0036_jsspsi_normal_skill_2',
+      second: 'chr_0036_jsspsi_normal_skill',
+      blocked: [150],
+    },
+  ])('沉寂按运行时类型处理 $first 后的 $second', async ({ slug, first, second, blocked }) => {
     const scenario = createEmptyScenario('preview-locks', 'preview');
-    scenario.mechanics.selections = [113502, 110302].map(id => ({
-      id: String(id),
-      mechanicId: contingencyContractMechanicId(id),
-      enabled: true,
-      parameters: {},
-    }));
-    scenario.tracks[0] = createTestTrack('track:si', slug);
-    // 真实模拟中首发挂锁不误报，第二次释放提示，但仍执行。
+    scenario.tracks[0] = createTestTrack('track:caster', slug);
     scenario.mechanics.selections = [
       {
         id: 'lock',
@@ -226,7 +214,7 @@ describe('危机合约生效词条的开局装配', () => {
       },
     ];
     // 两名干员，避免单人施放后立即解除全队锁。
-    scenario.tracks[1] = { ...structuredClone(scenario.tracks[0]), id: 'track:ally' };
+    scenario.tracks[1] = createTestTrack('track:ally', slug);
     scenario.tracks[0].skillCasts = [0, 150].map((startFrame, i) => ({
       id: `battle:${i}`,
       source: {
@@ -236,11 +224,7 @@ describe('危机合约生效词条的开局装配', () => {
       },
       placement: { startFrame },
     }));
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
+    const service = createNodeSimulation(gameDataRepository);
     const run = await service.simulate(scenario, 180);
     expect(
       run.availabilityDiagnostics
@@ -248,7 +232,9 @@ describe('危机合约生效词条的开局装配', () => {
         .map(d => d.frame),
     ).toEqual(blocked);
     expect(
-      run.receiptEntries.some(e => e.event === 'SkillStarted' && e.data?.castId === 'battle:1'),
+      run.receiptHistory
+        .toArray()
+        .some(e => e.event === 'SkillStarted' && e.data?.castId === 'battle:1'),
     ).toBe(true);
   });
   it('第二期按全队计数挂锁、清空能量并执行敌人回血', async () => {
@@ -298,13 +284,10 @@ describe('危机合约生效词条的开局装配', () => {
       enabled: true,
       parameters: {},
     }));
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
+    const service = createNodeSimulation(gameDataRepository);
     const result = await service.simulate(scenario, 1200);
-    const statusSegments = projectBuffTimelineViz(result.receiptEntries, 1200);
+    const resultReceipts = result.receiptHistory.toArray();
+    const statusSegments = projectBuffTimelineViz(resultReceipts, 1200);
     expect(statusSegments).toContainEqual(
       expect.objectContaining({
         buffId: 'buff_cc_chr_disable_normal_skill',
@@ -318,7 +301,7 @@ describe('危机合约生效词条的开局装配', () => {
         buffId: 'buff_cc_eny_heal_no_inflict',
       }),
     );
-    const locks = projectBuffTimelineViz(result.receiptEntries, 1200).filter(
+    const locks = projectBuffTimelineViz(resultReceipts, 1200).filter(
       segment => segment.buffId === 'buff_cc_chr_combo_lock_instance',
     );
     expect(locks.map(segment => segment.targetId).sort()).toEqual(['track:0', 'track:1']);
@@ -328,9 +311,7 @@ describe('危机合约生效词条的开局装配', () => {
       expect(lock.endFrame).toBeGreaterThan(lock.startFrame);
     }
     const applied = (id: string) =>
-      result.receiptEntries.filter(
-        entry => entry.event === 'BuffApplied' && entry.data?.buffId === id,
-      );
+      resultReceipts.filter(entry => entry.event === 'BuffApplied' && entry.data?.buffId === id);
     expect(
       applied('buff_cc_chr_combo_lock_instance')
         .map(entry => entry.targetId)
@@ -340,14 +321,14 @@ describe('危机合约生效词条的开局装配', () => {
       'track:0',
     ]);
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry =>
           entry.event === 'BuffFinished' &&
           entry.data?.buffId === 'buff_cc_chr_disable_normal_skill',
       ),
     ).toHaveLength(1);
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(
           entry => entry.event === 'UltimateEnergyChanged' && entry.data?.requestedValue === -1000,
         )
@@ -360,7 +341,8 @@ describe('危机合约生效词条的开局装配', () => {
     const baseline = await service.simulate(without, 1200);
     // 实际伤害还受导电和干员天赋影响，确保增伤未只停留在 Buff 展示层。
     const damage = (run: typeof result) =>
-      run.receiptEntries
+      run.receiptHistory
+        .toArray()
         .filter(entry => entry.event === 'DamageApplied')
         .reduce((total, entry) => total + Number(entry.data?.value ?? 0), 0);
     expect(damage(result)).toBeGreaterThan(damage(baseline));
@@ -369,8 +351,8 @@ describe('危机合约生效词条的开局装配', () => {
     healingOnly.mechanics.selections = healingOnly.mechanics.selections.filter(
       entry => entry.mechanicId === contingencyContractMechanicId(110901),
     );
-    const healing = await service.simulate(healingOnly, 240);
-    expect(projectBuffTimelineViz(healing.receiptEntries, 240)).toContainEqual(
+    const healingReceipts = (await service.simulate(healingOnly, 240)).receiptHistory.toArray();
+    expect(projectBuffTimelineViz(healingReceipts, 240)).toContainEqual(
       expect.objectContaining({
         buffId: 'buff_cc_eny_heal_no_inflict_do_heal',
         targetId: 'enemy',
@@ -378,7 +360,7 @@ describe('危机合约生效词条的开局装配', () => {
         showInHeadBarCommon: true,
       }),
     );
-    const heal = healing.receiptEntries.find(
+    const heal = healingReceipts.find(
       entry => entry.event === 'HealingApplied' && entry.targetId === 'enemy',
     );
     expect(heal?.data?.requestedHealing).toBeCloseTo(30000, 1);
@@ -386,8 +368,8 @@ describe('危机合约生效词条的开局装配', () => {
       hp_ratio: 0.07,
       countdown: 1,
     };
-    const customized = await service.simulate(healingOnly, 240);
-    const customHeal = customized.receiptEntries.find(
+    const customizedReceipts = (await service.simulate(healingOnly, 240)).receiptHistory.toArray();
+    const customHeal = customizedReceipts.find(
       entry => entry.event === 'HealingApplied' && entry.targetId === 'enemy',
     );
     expect(customHeal?.data?.requestedHealing).toBeCloseTo(70000, 1);
@@ -419,15 +401,11 @@ describe('危机合约生效词条的开局装配', () => {
         },
       ],
     });
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
-    const run = await service.simulate(scenario, 120);
+    const service = createNodeSimulation(gameDataRepository);
+    const runReceipts = (await service.simulate(scenario, 120)).receiptHistory.toArray();
     const curve = projectEnemyHealthCurveFromReceipt(
       { health: 100, maxHealth: 100 },
-      run.receiptEntries,
+      runReceipts,
       0,
       enemy.id,
     );
@@ -436,11 +414,7 @@ describe('危机合约生效词条的开局装配', () => {
   it('逐项建立真实 Buff 和来源回执，并将可见状态投影到时间轴', async () => {
     if (!operator) throw new Error('repository has no operator');
     expect(supportedTags.length).toBeGreaterThan(0);
-    const service = new ScenarioSimulationService({
-      index: gameDataRepository,
-      resources,
-      spellInflictionSettings: skillSettings,
-    });
+    const service = createNodeSimulation(gameDataRepository);
     let visibleContractBuffCount = 0;
 
     for (const tag of supportedTags) {
@@ -463,9 +437,9 @@ describe('危机合约生效词条的开局装配', () => {
       });
 
       try {
-        const result = await service.simulate(scenario, 0);
+        const resultReceipts = (await service.simulate(scenario, 0)).receiptHistory.toArray();
         const expectedSourceActionId = `upgrade-initialization:mechanic:selection:${tag.tagId}:0`;
-        const contractBuffReceipts = result.receiptEntries.filter(
+        const contractBuffReceipts = resultReceipts.filter(
           entry =>
             entry.event === 'BuffApplied' &&
             typeof entry.data?.buffId === 'string' &&
@@ -481,7 +455,7 @@ describe('危机合约生效词条的开局装配', () => {
             receipt.data?.visible !== false &&
             (receipt.data?.visible === true || typeof receipt.data?.icon === 'string'),
         );
-        const projected = projectBuffTimelineViz(result.receiptEntries, 0);
+        const projected = projectBuffTimelineViz(resultReceipts, 0);
         for (const receipt of contractBuffReceipts.filter(
           receipt => receipt.data?.visible === false,
         )) {

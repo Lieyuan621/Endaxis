@@ -57,7 +57,10 @@ import {
 } from '../../application/editor/projectEditorSession';
 import { ScenarioEditConstraintError } from '../../application/editor/scenarioEditConstraints';
 import { replaceSkillCastDefinition } from '../../application/editor/skillGraphCommands';
+import { TimelinePreview } from '../../application/simulation/timelinePreview';
+import { useTimelineQuery } from './results/useTimelineQuery';
 import { WorkerScenarioSimulationService } from '../../application/simulation/workerScenarioSimulationService';
+import { InteractiveTimelinePreview } from '../../application/simulation/interactiveTimelinePreview';
 import type { OperatorPanelContributionReceipt } from '../../core/compiler/resolveOperatorPanel';
 import type { SkillGraphPresentation } from '../../core/project/graphPresentation';
 import {
@@ -223,6 +226,7 @@ import {
 import { runtimeTargetFromEntityId } from '../../core/game-data/logicalAbilityEntity';
 import type { OperationType, SkillDefinition } from '../../core/game-data/operatorDefinition';
 import { skillTypeLabelKey } from '../skillTypeLabelKey';
+import { createTimelineLabelLookup } from './results/timelineLabelLookup';
 import { createEmptyProject } from '../../core/project/createProject';
 import {
   getProjectDefinitionLibrary,
@@ -357,7 +361,7 @@ import {
   snapTimelineFrame,
 } from './interaction/timelineSnap';
 import { findAdjacentOccupiedTrack } from './interaction/timelineTrackSelection';
-import { useTimelineItemMove } from './interaction/useTimelineItemMove';
+import { activeTimelineItemMove, useTimelineItemMove } from './interaction/useTimelineItemMove';
 import { useTimelineMarqueeGesture } from './interaction/useTimelineMarqueeGesture';
 import { useTimelineViewportPan } from './interaction/useTimelineViewportPan';
 import { useTimelineZoom } from './interaction/useTimelineZoom';
@@ -448,7 +452,10 @@ import ConsumableSelectionDialog from './components/ConsumableSelectionDialog.vu
 import TimelineTrackContextMenu, {
   type TrackMenuCommand,
 } from './interaction/TimelineTrackContextMenu.vue';
-import { projectPublishedTimelineDamageAnalysis } from './results/timelineDamageAnalysis';
+import {
+  projectPublishedTimelineDamageAnalysis,
+  type TimelineDamageSource,
+} from './results/timelineDamageAnalysis';
 import {
   ABILITY_ENTITY_SAMPLE_CAST_ID,
   ABILITY_ENTITY_SAMPLE_TRACK_INDEX,
@@ -573,6 +580,13 @@ const MobileTimelineWorkbench = defineAsyncComponent(
 );
 
 const { t, te, locale } = useI18n({ useScope: 'global' });
+const skillTypeLabel = createTimelineLabelLookup(type => t(skillTypeLabelKey(type)));
+const damageElementLabel = createTimelineLabelLookup(element => {
+  const key = `hitEditor.elements.${element}`;
+  const translated = t(key);
+  return translated === key ? element : translated;
+});
+const hitInflictionSuffix = computed(() => t('timeline.hitInflictionSuffix'));
 const { appearance, setAppearance } = useAppearance();
 const environment = useRuntimeEnvironment();
 const mobileLayout = computed(() => resolveTimelineLayout(environment.value) === 'mobile');
@@ -839,12 +853,10 @@ const scenarioReadOnly = computed(() =>
 );
 provideTimelineEditorAccess({ projectReadOnly, scenarioReadOnly });
 
+const mobileAnalysisVisible = ref(false);
 const damageAnalysis = computed(() =>
   projectPublishedTimelineDamageAnalysis(
-    publishedSimulation.value && {
-      scenario: publishedSimulation.value.scenario,
-      origins: publishedOrigins.value,
-    },
+    analysisSource.value ?? null,
     publishedOperatorName,
     damageElementLabel,
     slug => {
@@ -939,7 +951,7 @@ const unsubscribeProjectSession = projectSession.subscribe(snapshot => {
     projectDefinitionLibrary.value = library;
     operatorDefinitionRevision.value += 1;
     resetSimulationPublication();
-    simulationService.clearCache();
+    clearSimulationCaches();
   }
   const refreshDefinitionsOnly =
     definitionsChanged && sameScenarioSimulationInputs(scenario.value, next);
@@ -1050,7 +1062,7 @@ async function acceptOpenedProject(
     if (activeProjectScenarioId.value === previousId) resetTransientScenarioUi();
     scenarioViewports.value = new Map();
     previewPrepExpanded.value.clear();
-    simulationService.clearCache();
+    clearSimulationCaches();
   }
   resetSimulationPublication();
   activateTrack(0, false);
@@ -1080,70 +1092,82 @@ async function prepareHudPlan() {
     throw new Error(simulationError.value ?? t('timeline.export.hudSimulationFailed'));
   }
   const panels = new Map(published.run.operatorPanels.map(panel => [panel.operatorId, panel]));
-  return buildHudPlan(source, trackModels.value, published.run, {
-    track: track => ({
-      name: operatorName(track.operatorSlug),
-      avatar: track.operatorAssetSlug ? getOperatorAvatarPath(track.operatorAssetSlug) : undefined,
-    }),
-    action: (cast, track) => {
-      const operator =
-        track.operatorSlug === null
-          ? undefined
-          : editorGameDataRepository.getOperator(track.operatorSlug);
-      const element = operator?.element ?? 'physical';
-      if (cast.source.kind === 'custom') {
-        const name = cast.source.name;
-        return { name, actionLabel: name, element: cast.source.element ?? element };
-      }
-
-      const resolved = cast.resolutionIssue ? undefined : cast.resolved;
-      const attributes =
-        track.operatorInstanceId === null
-          ? undefined
-          : panels.get(track.operatorInstanceId)?.attributes;
-      const form =
-        operator && attributes ? resolveOperatorPresentationFormKey(operator, attributes) : null;
-      const skillKey = resolved?.definition.key ?? cast.source.skillKey;
-      const groupKey = resolved?.group.key ?? cast.source.skillGroupKey;
-      const entry = track.skillLibrary.find(
-        candidate =>
-          candidate.skillGroupKey === groupKey &&
-          candidate.variantKey === resolved?.variantKey &&
-          candidate.skills.some(skill => skill.skillKey === skillKey),
-      );
-      const fallback = cast.operationType === null ? skillKey : skillTypeLabel(cast.operationType);
-      const actionLabel = entry
-        ? timelineSkillBlockLabel(entry, skillKey, skillSegmentLabels.value, fallback)
-        : fallback;
-      const slug = track.operatorAssetSlug ?? track.operatorSlug;
-      return {
-        name:
-          slug === null
-            ? actionLabel
-            : getOperatorCombatSkillName(
-                slug,
-                groupKey,
-                locale.value,
-                actionLabel,
-                resolved?.variantKey ?? form,
-              ),
-        actionLabel,
-        element,
-        icon:
-          operator && resolved
-            ? resolveOperatorSkillIcon(
-                {
-                  skill: resolved.definition,
-                  group: resolved.group,
-                },
-                form,
-                operator,
-              )
-            : undefined,
-      };
+  return buildHudPlan(
+    source,
+    trackModels.value,
+    {
+      frame: published.run.frame,
+      resourceCurves: published.run.resourceCurves,
+      rows: publishedReceiptEntries.value,
     },
-    switchName: t('timeline.markerLabels.controlSwitch'),
-  });
+    {
+      track: track => ({
+        name: operatorName(track.operatorSlug),
+        avatar: track.operatorAssetSlug
+          ? getOperatorAvatarPath(track.operatorAssetSlug)
+          : undefined,
+      }),
+      action: (cast, track) => {
+        const operator =
+          track.operatorSlug === null
+            ? undefined
+            : editorGameDataRepository.getOperator(track.operatorSlug);
+        const element = operator?.element ?? 'physical';
+        if (cast.source.kind === 'custom') {
+          const name = cast.source.name;
+          return { name, actionLabel: name, element: cast.source.element ?? element };
+        }
+
+        const resolved = cast.resolutionIssue ? undefined : cast.resolved;
+        const attributes =
+          track.operatorInstanceId === null
+            ? undefined
+            : panels.get(track.operatorInstanceId)?.attributes;
+        const form =
+          operator && attributes ? resolveOperatorPresentationFormKey(operator, attributes) : null;
+        const skillKey = resolved?.definition.key ?? cast.source.skillKey;
+        const groupKey = resolved?.group.key ?? cast.source.skillGroupKey;
+        const entry = track.skillLibrary.find(
+          candidate =>
+            candidate.skillGroupKey === groupKey &&
+            candidate.variantKey === resolved?.variantKey &&
+            candidate.skills.some(skill => skill.skillKey === skillKey),
+        );
+        const fallback =
+          cast.operationType === null ? skillKey : skillTypeLabel(cast.operationType);
+        const actionLabel = entry
+          ? timelineSkillBlockLabel(entry, skillKey, skillSegmentLabels.value, fallback)
+          : fallback;
+        const slug = track.operatorAssetSlug ?? track.operatorSlug;
+        return {
+          name:
+            slug === null
+              ? actionLabel
+              : getOperatorCombatSkillName(
+                  slug,
+                  groupKey,
+                  locale.value,
+                  actionLabel,
+                  resolved?.variantKey ?? form,
+                ),
+          actionLabel,
+          element,
+          icon:
+            operator && resolved
+              ? resolveOperatorSkillIcon(
+                  {
+                    skill: resolved.definition,
+                    group: resolved.group,
+                  },
+                  form,
+                  operator,
+                )
+              : undefined,
+        };
+      },
+      switchName: t('timeline.markerLabels.controlSwitch'),
+    },
+  );
 }
 
 async function renderLongImage(duration: number) {
@@ -1286,6 +1310,7 @@ function openTrackOperator(trackIndex: TrackIndex, event?: MouseEvent): void {
 }
 
 watch(mobileLayout, () => {
+  mobileAnalysisVisible.value = false;
   if (loadoutDialog.value?.kind === 'build') loadoutDialog.value = null;
 });
 
@@ -1337,7 +1362,7 @@ const trackModels = useTrackProjections(committedScenario, (track, index) => {
 });
 const operatorMarkers = computed(() =>
   projectOperatorMarkers(
-    publishedReceiptEntries.value,
+    receiptGroups.value.actions,
     committedTracks.value,
     settings.value.automaticControlSwitches,
   ),
@@ -1651,7 +1676,23 @@ const simulationService = new WorkerScenarioSimulationService(
   selection => selection.capture(editorGameDataRepository),
   buildPreview,
 );
-onScopeDispose(() => simulationService.dispose());
+const timelinePreview = new InteractiveTimelinePreview(
+  simulationService,
+  async () => {
+    const { createEditorSimulationService } =
+      await import('../../application/simulation/editorSimulationService');
+    return createEditorSimulationService(editorGameDataRepository);
+  },
+  () => activeTimelineItemMove(interactionSession),
+);
+function clearSimulationCaches() {
+  simulationService.clearCache();
+  timelinePreview.clearCache();
+}
+onScopeDispose(() => {
+  timelinePreview.dispose();
+  simulationService.dispose();
+});
 const skillPlacementTransaction = new SkillPlacementTransaction(
   simulationService,
   () => projectSnapshot.value.revision,
@@ -1668,7 +1709,7 @@ const {
   resetPublication: resetSimulationPublication,
 } = useScenarioSimulation({
   scenario,
-  service: simulationService,
+  service: timelinePreview,
 });
 let initialReadyEmitted = false;
 watch(
@@ -1684,6 +1725,7 @@ const {
   battleLogSnapshot,
   publishedSources,
   publishedReceiptEntries,
+  receiptGroups,
   operatorStatuses,
   publishedOrigins,
   publishedEnemies,
@@ -1714,9 +1756,24 @@ const {
   },
   { scenario: committedScenario, tracks: trackModels },
 );
+const publishedDetails = computed(() => {
+  const history = publishedSimulation.value?.run.receiptHistory;
+  return history instanceof TimelinePreview ? history.details : undefined;
+});
+const analysisSource = useTimelineQuery<TimelineDamageSource>(() => {
+  if (!showDamageAnalysis.value && !mobileAnalysisVisible.value) return;
+  const scenario = publishedSimulation.value?.scenario;
+  if (!scenario) return;
+  const details = publishedDetails.value;
+  if (!details) return { scenario, origins: publishedOrigins.value };
+  return details
+    .totals(scenario.battle.simulationRange?.startFrame ?? 0)
+    .then(totals => ({ scenario, totals }));
+});
+
 const operatorBuffDisplayNameKeys = computed(() => battleLogSnapshot.value?.buffDisplayNameKeys);
 const dodgeMarkerResults = computed(() =>
-  projectDodgeMarkerDiagnostics(publishedReceiptEntries.value),
+  projectDodgeMarkerDiagnostics(receiptGroups.value.actions),
 );
 const dodgeMarkerDiagnosticsById = computed(
   () =>
@@ -2116,7 +2173,7 @@ const publishedCastMatch = computed(() =>
   matchPublishedSkillCasts(placementChains.value, publishedSimulation.value?.scenario.tracks),
 );
 const compatibleSkillCastReceiptIds = computed(() => publishedCastMatch.value.ids);
-const publishedCastTiming = computed(() => projectSkillCastTiming(publishedReceiptEntries.value));
+const publishedCastTiming = computed(() => projectSkillCastTiming(receiptGroups.value.actions));
 function compatibleFrames(field: keyof TimelineCastTiming) {
   return computed(() => {
     const compatible = compatibleSkillCastReceiptIds.value;
@@ -2192,7 +2249,7 @@ const castSpans = computed(() =>
 const publishedPerfectComboCastIds = computed(() =>
   simulationRun.value === null
     ? new Set<string>()
-    : projectRossiComboSuccessCastIds(publishedReceiptEntries.value),
+    : projectRossiComboSuccessCastIds(receiptGroups.value.actions),
 );
 const perfectComboCastIds = computed(
   () =>
@@ -2229,7 +2286,7 @@ const rulerOperations = computed<TimelineOperationMarkerInput[]>(() => {
   return operations;
 });
 const hideUiPlacementReceipts = computed(() =>
-  filterHideUiPlacementReceipts(publishedReceiptEntries.value, compatibleSkillCastReceiptIds.value),
+  filterHideUiPlacementReceipts(receiptGroups.value.actions, compatibleSkillCastReceiptIds.value),
 );
 function hideUiPlacementIntervals(excluded: ReadonlySet<string> = new Set()) {
   return projectHideUiPlacementIntervals(hideUiPlacementReceipts.value, excluded);
@@ -2253,7 +2310,7 @@ function moveEditableTimelineItems(
 }
 const publishedTimeDilationPreviewFacts = computed(() =>
   prepareTimeDilationDragPreview(
-    publishedReceiptEntries.value,
+    receiptGroups.value.timeDilation,
     publishedTimeDilationBands.value,
     simulationRun.value?.frame ?? 0,
     ultimateTimeDilationCastIds.value,
@@ -2573,7 +2630,7 @@ const skillLibraryReverseIndices = computed(() =>
 );
 
 const skillResourceWarnings = computed(() =>
-  indexSkillResourceWarnings(publishedReceiptEntries.value),
+  indexSkillResourceWarnings(receiptGroups.value.actions),
 );
 
 function castWarningTitle(
@@ -2675,7 +2732,7 @@ const enemyOverviewStatuses = computed(() =>
 );
 
 const operatorSkillOutcomes = computed(() =>
-  projectOperatorSkillOutcomes(publishedReceiptEntries.value),
+  projectOperatorSkillOutcomes(receiptGroups.value.actions),
 );
 
 // 同一条轨道的技能、状态和连线共用一份布局。
@@ -2748,12 +2805,6 @@ function resetCompactTrackLayout(): void {
   compactTrackHeights.value = compactTrackHeights.value.map(() => TIMELINE_TRACK_BASE_HEIGHT);
 }
 
-function damageElementLabel(element: string): string {
-  const key = `hitEditor.elements.${element}`;
-  const translated = t(key);
-  return translated === key ? element : translated;
-}
-
 /** 各干员元素的轨道充能曲线颜色（与旧版 gauge 的干员元素色一致）。 */
 const GAUGE_ELEMENT_COLORS: Readonly<Record<string, string>> = {
   electric: '#ffec3d',
@@ -2808,7 +2859,7 @@ function hitMarkerTitle(label: TimelineHitEffectLabel | undefined): string {
   }
   for (const infliction of label.infliction) {
     parts.push(
-      `${publishedEntityDisplayName(infliction.targetId)}: ${damageElementLabel(infliction.element)}${t('timeline.hitInflictionSuffix')}`,
+      `${publishedEntityDisplayName(infliction.targetId)}: ${damageElementLabel(infliction.element)}${hitInflictionSuffix.value}`,
     );
   }
   return parts.join('\n');
@@ -2826,7 +2877,6 @@ const hitLayout = computed(() =>
     simulationRun.value === null ? null : compatibleSkillCastReceiptIds.value,
     timelineStatuses.value.operatorPassives,
     enemyEffectRows.value.entityLanes,
-    enemyEffectViz.value,
     hitMarkerTitle,
   ),
 );
@@ -2952,7 +3002,7 @@ function hitBuffStackLabel(kind: 'id' | 'tag', key: string) {
       : elementalAttachments.buffs.find(
           buff => buff.role?.kind === 'elementalAttachment' && buff.applyTags?.includes(key),
         )?.id;
-  return id === undefined ? undefined : explicitBuffName(id);
+  return id === undefined ? undefined : buffNames.value(id);
 }
 function damageSourceDescription(entry: CombatReceiptEntry) {
   const name = publishedObjectNames.value.sourceName({ kind: 'receipt', sequence: entry.sequence });
@@ -3153,16 +3203,13 @@ function contingencyContractBuffName(segment: BuffPresentationSource): string | 
     : localizedContingencyContractTagName(presentation.tag, locale.value);
 }
 
-function explicitBuffName(id: string): string | undefined {
-  const name = resolveBuffDisplayName(
-    id,
-    { t, te },
-    undefined,
-    undefined,
-    operatorBuffDisplayNameKeys.value,
-  );
-  return name === id ? undefined : name;
-}
+const buffNames = computed(() => {
+  const keys = operatorBuffDisplayNameKeys.value;
+  return createTimelineLabelLookup(id => {
+    const name = resolveBuffDisplayName(id, { t, te }, undefined, undefined, keys);
+    return name === id ? undefined : name;
+  });
+});
 
 const objectOwnName: CombatObjectOwnName = node => {
   if (node.ref.kind === 'enemy') {
@@ -3170,7 +3217,7 @@ const objectOwnName: CombatObjectOwnName = node => {
     return instance && enemyDisplayName(instance);
   }
   if (node.ref.kind === 'buff' && typeof node.fact?.data?.buffId === 'string')
-    return explicitBuffName(node.fact.data.buffId);
+    return buffNames.value(node.fact.data.buffId);
   if (node.ref.kind === 'abilityEntity' && typeof node.fact?.data?.abilityEntityId === 'string') {
     const key = operatorStatuses.value.entityNames.get(node.fact.data.abilityEntityId);
     return key === undefined ? undefined : t(key);
@@ -3185,6 +3232,7 @@ const objectOwnName: CombatObjectOwnName = node => {
 };
 const publishedObjects = computed(() => ({
   origins: publishedOrigins.value,
+  details: publishedDetails.value,
   operatorLabel: publishedEntityDisplayName,
   objectIcon: publishedObjectIcon.value,
   objectName: objectOwnName,
@@ -3194,8 +3242,12 @@ const publishedObjectNames = computed(() =>
   createCombatObjectNameResolver(publishedOrigins.value, objectOwnName),
 );
 
+const publishedEntityNames = computed(() => {
+  const names = publishedObjectNames.value;
+  return createTimelineLabelLookup(id => names.display(runtimeTargetFromEntityId(id)) ?? id);
+});
 function publishedEntityDisplayName(id: string): string {
-  return publishedObjectNames.value.display(runtimeTargetFromEntityId(id)) ?? id;
+  return publishedEntityNames.value(id);
 }
 
 const buffLabels = { displayName: buffDisplayName, icon: buffIcon, sourceName: buffSourceName };
@@ -3203,7 +3255,7 @@ const trackBuffs = useBuffPresentation(buffLabels, { t, te }, 'track');
 const enemyBuffs = useBuffPresentation(buffLabels, { t, te }, 'enemy');
 
 function buffDisplayName(segment: BuffPresentationSource): string | undefined {
-  const own = segment.buffId === undefined ? undefined : explicitBuffName(segment.buffId);
+  const own = segment.buffId === undefined ? undefined : buffNames.value(segment.buffId);
   if (own !== undefined) return own;
   if (segment.targetId !== undefined && segment.instanceId !== undefined) {
     const name = publishedObjectNames.value.display({
@@ -3341,10 +3393,6 @@ function skillLibraryEntryName(entry: TimelineSkillLibraryEntryViewModel): strin
     undefined,
     nameEntry.variantKey,
   );
-}
-
-function skillTypeLabel(type: string): string {
-  return t(skillTypeLabelKey(type));
 }
 
 const skillSegmentLabels = computed<TimelineSkillSegmentLabels>(() => ({
@@ -5187,6 +5235,7 @@ function setMobileGuideFrame(frame: number | null): void {
     @set-duration-frames="setTimelineDurationFrames($event, PROJECT_FPS)"
     @toggle-prep="setPrepExpanded(!prepExpanded)"
     @hit-detail="openSkillHitDetail"
+    @analysis-visible="mobileAnalysisVisible = $event"
     @effect-detail="hitDetailTarget = $event"
     @guide-frame="setMobileGuideFrame"
     @replay-from="rerunRecording"

@@ -11,7 +11,6 @@ import type {
   CombatStepKind,
   ComboSkillConditionDefinition,
   DamageElement,
-  ElementalReaction,
   NativeSkillType,
   PlayerSkillInput,
   OperatorSkillSlotDefinition,
@@ -21,9 +20,7 @@ import type {
   SkillBuffLifecycleSequences,
   SkillBuffSlotReplacement,
   SkillDefinition,
-  SkillGlobalBuffDefinition,
   SkillType,
-  StatusModifierDefinition,
   UpgradeEvent,
 } from '../game-data/operatorDefinition';
 import type { CompiledActionGraph } from './compileActionGraph';
@@ -134,7 +131,7 @@ interface ResolvedParameters {
     'coefficient'
   >;
   spawnAbilityEntity: Omit<CompiledStepParameters['spawnAbilityEntity'], 'definition'> & {
-    readonly definition?: ResolvedAbilityEntityDefinition;
+    readonly definition: ResolvedAbilityEntityDefinition;
   };
   aura: Omit<CompiledStepParameters['aura'], 'buffs'> & {
     readonly buffs: ResolvedParameters['applyBuff']['buffs'];
@@ -222,164 +219,6 @@ export type ResolvedCombatStepForKind<K extends CombatStepKind> = {
 /** 运行时可直接执行、按 kind 区分类型的单个步骤。 */
 export type ResolvedCombatStep = ResolvedCombatStepForKind<CombatStepKind>;
 
-/** 每种节点必须明确执行归属；新增 kind 不得自动落入操作链。 */
-export const COMBAT_STEP_EXECUTION_ROUTES = {
-  physicsCast: 'targets',
-  copyContextTargets: 'targets',
-  findTargets: 'targets',
-  mergeContextTargets: 'targets',
-  findCharacterTeamTargets: 'targets',
-  blowOffEnemy: 'targets',
-  exitControlledState: 'knockDown',
-  pushBack: 'targets',
-  pull: 'targets',
-  saveTargetDistance: 'targets',
-  createSpatialPointTargets: 'targets',
-  findOwnerSpawnedAbilityEntities: 'abilityEntities',
-  pickContextTarget: 'targets',
-  saveTransferredSource: 'targets',
-  forEachContextTarget: 'sequence',
-  setAbilityEntityRemainingDuration: 'abilityEntities',
-  setAbilityEntityTarget: 'abilityEntities',
-  finishOwner: 'abilityEntities',
-  interruptCurrentSkill: 'skillCasts',
-  startCurrentAbilityEntityChildSkillById: 'abilityEntities',
-  spawnAbilityEntity: 'abilityEntities',
-  triggerCharacterInflictionEvent: 'buffs',
-  applyCharacterInfliction: 'buffs',
-  applyElementalInfliction: 'infliction',
-  triggerSpellBurst: 'infliction',
-  triggerBuffConsumeEvent: 'buffs',
-  triggerCustomAbilityEvent: 'customEvents',
-  castSkillDuringAction: 'skillCasts',
-  applyPhysicalInfliction: 'buffs',
-  forceSpellStatus: 'buffs',
-  dealDamage: 'damage',
-  dealStagger: 'damage',
-  heal: 'recovery',
-  recoverPoise: 'recovery',
-  aura: 'sequence',
-  applyBuff: 'buffs',
-  createGlobalBuff: 'globalBuffs',
-  finishParentGlobalBuff: 'globalBuffs',
-  finishGlobalBuffsById: 'globalBuffs',
-  readSkillSettingData: 'blackboard',
-  readBuffBlackboard: 'buffs',
-  readEventBuffBlackboard: 'buffs',
-  readBuffRemainingDuration: 'buffs',
-  setBuffRemainingDuration: 'buffs',
-  setCurrentBuffRemainingDuration: 'buffs',
-  saveDamageSkillCastId: 'events',
-  refreshCurrentBuffAttributeModifiers: 'buffs',
-  skillAffix: 'buffs',
-  readBuffStackCount: 'buffs',
-  dispelBuffs: 'buffs',
-  finishBuffsByTag: 'buffs',
-  finishBuffsById: 'buffs',
-  finishCurrentBuff: 'buffs',
-  setCurrentBuffTimePaused: 'buffs',
-  igniteBuffs: 'buffs',
-  adjustSkillCooldown: 'cooldowns',
-  holdBuffsById: 'buffs',
-  inheritBuffById: 'buffs',
-  disableNormalSkill: 'buffs',
-  boneAttach: 'buffs',
-  limitMovementGait: 'skillSlots',
-  addEntityTags: 'entityTags',
-  queueComboLock: 'comboWindows',
-  restrictUltimateEnergyRecovery: 'resources',
-  createTimedMarker: 'timedMarkers',
-  setGlobalCooldown: 'timedMarkers',
-  startTimeDilation: 'timeDilation',
-  startUltimateTimeDilation: 'timeDilation',
-  changeOriginSkillToEventContextSkill: 'events',
-  terminateAddingBuff: 'events',
-  storeCollectedBuffValue: 'events',
-  modifyCollectedBuffValue: 'events',
-  hideUi: 'hideUi',
-  setIgnoreGlobalTimeScale: 'timeDilation',
-  storeSquadSlot: 'blackboard',
-  storeProfession: 'blackboard',
-  storeCharacterTypeCode: 'blackboard',
-  storeCharacterTypeId: 'blackboard',
-  findNextAliveCharacterBySquadSlot: 'targets',
-  findCharacterBySquadSlot: 'targets',
-  storeCharacterTypeBySquadSlot: 'blackboard',
-  storeCurrentTimelineFrame: 'blackboard',
-  storeEventSpGainAmount: 'blackboard',
-  storeEventHealValues: 'blackboard',
-  storeEventDamageValue: 'blackboard',
-  storeShieldValue: 'buffs',
-  modifyActionValue: 'blackboard',
-  storeRandomInteger: 'blackboard',
-  calculateActionValue: 'blackboard',
-  storeSourceAttributeValue: 'blackboard',
-  storeEntityPropertyValue: 'blackboard',
-  setHealthFloor: 'blackboard',
-  overrideRawAttributes: 'blackboard',
-  changeResource: 'resources',
-  recoverDashEnergy: 'resources',
-  recordPerfectDodge: 'resources',
-  gainSquadUltimateEnergyFromSkillCost: 'resources',
-  gainFinisherSp: 'resources',
-  jumpTimeline: 'sequence',
-  reachSkillOperableBoundary: 'sequence',
-  markCurrentSkillCanDash: 'sequence',
-  markCurrentSkillCanInterrupt: 'sequence',
-  conditional: 'sequence',
-  checkCondition: 'sequence',
-  invertNextResult: 'sequence',
-  ifElse: 'sequence',
-  anyCondition: 'sequence',
-  switch: 'sequence',
-  once: 'sequence',
-  repeatEachTick: 'sequence',
-  launchProjectile: 'sequence',
-  openComboWindow: 'comboWindows',
-  playAnimation: 'sequence',
-  showComboRingQte: 'sequence',
-  changeSkillSlot: 'skillSlots',
-  overrideBasicAttackMapping: 'skillSlots',
-  overrideMultiDashLimit: 'skillSlots',
-  changePlayerActionMode: 'skillSlots',
-  changeNativeSkillType: 'skillSlots',
-  setCountShieldUi: 'countShieldUi',
-  setCharacterPassiveUiValue: 'passiveUi',
-  inheritSkillCastInfoForBasicAttack: 'skillCastInheritance',
-  startTyphoeaArchery: 'archery',
-  listenForCombatEvents: 'sequence',
-  listenForTagQuery: 'sequence',
-} as const satisfies Record<CombatStepKind, string>;
-
-type CombatOperationKind = {
-  [K in CombatStepKind]: (typeof COMBAT_STEP_EXECUTION_ROUTES)[K] extends 'sequence' ? never : K;
-}[CombatStepKind];
-
-export type CombatOperationDomain = (typeof COMBAT_STEP_EXECUTION_ROUTES)[CombatOperationKind];
-
-/** 监听器与控制流程由序列运行时持有生命周期。 */
-export type ResolvedCombatOperationStep = {
-  [K in CombatOperationKind]: K extends 'physicsCast'
-    ? Omit<ResolvedCombatStepForKind<K>, 'whenHit' | 'whenMiss'>
-    : ResolvedCombatStepForKind<K>;
-}[CombatOperationKind];
-
-/** 每个处理器只能接收自己负责的动作。 */
-export type OperationFor<D extends CombatOperationDomain> = Extract<
-  ResolvedCombatOperationStep,
-  {
-    kind: {
-      [K in CombatOperationKind]: (typeof COMBAT_STEP_EXECUTION_ROUTES)[K] extends D ? K : never;
-    }[CombatOperationKind];
-  }
->;
-
-export function isCombatOperationStep(
-  step: ResolvedCombatStep | ResolvedCombatOperationStep,
-): step is ResolvedCombatOperationStep {
-  return COMBAT_STEP_EXECUTION_ROUTES[step.kind] !== 'sequence';
-}
-
 /** 图入口与只读程序共享；宿主保存引用，不能在此展开或复制节点。 */
 export interface CompiledGraphEntry {
   readonly graph: CompiledActionGraph;
@@ -403,14 +242,9 @@ export interface CompiledOperatorPassiveProgram {
   >[];
 }
 
-/** 构筑启用的养成初始化程序；由战斗装配层执行一次，不伪装成被动技能。 */
-export interface CompiledOperatorInitializationProgram {
-  readonly sourceKind?: 'scenarioMechanic';
+/** 养成和场景机制在开场时执行一次。 */
+export interface CompiledInitializationProgram {
   readonly key: string;
-  /** 本干员 equipmentContributions 内的实例索引（同定义装备也隔离）；直接养成初始化无此所有者。 */
-  readonly equipmentContributionIndex?: number;
-  /** 配装能力启用前程序；与 sequence 共用同一能力黑板，中间开放事件响应。 */
-  readonly enableSequence?: ResolvedActionSequence;
   readonly initialBlackboard?: Readonly<Record<string, number>>;
   readonly sequence: ResolvedActionSequence;
 }
@@ -450,13 +284,10 @@ export interface CompiledSkillEffectSource {
   readonly operatorId: string;
   readonly skillId: string;
   /** 路由包装器的行为养成补丁按真实执行体身份匹配；费用和冷却仍使用槽位身份。 */
-
   readonly executionSkillId?: string;
   /** 只有玩家操作、伤害分类或对应事件确实需要时才存在；原生实体技能不得伪造。 */
   readonly skillType?: SkillType;
   readonly statModifiers?: CompiledSkillStatModifiers;
-  /** 当前技能等级下实际引用到的能力实体闭包；支持子技能递归生成同一蓝图。 */
-  readonly abilityEntityDefinitions?: Readonly<Record<string, ResolvedAbilityEntityDefinition>>;
 }
 
 /** 已解析等级的执行程序；非时间轴宿主不需要伪造分组、养成等级或块宽。 */
@@ -491,27 +322,12 @@ export interface CompiledSkillExecutionProgram
   };
 }
 
-/** 时间轴编译产物保留完整编辑身份；运行实例仅消费其执行程序部分。 */
+/** 同一构筑下的技能程序。技能库分组与施放身份由放置记录保留。 */
 export interface CompiledSkillProgram extends CompiledSkillExecutionProgram {
-  readonly skillGroupKey: string;
   readonly skillLevel: number;
   readonly skillType: SkillType;
   readonly timelineBlockFrames: number;
 }
-
-/** 与放置实例无关的单等级冷却配置；不携带动作、命中或施放身份。 */
-export type CompiledSkillCooldownProgram = Pick<
-  CompiledSkillProgram,
-  | 'operatorId'
-  | 'skillGroupKey'
-  | 'skillId'
-  | 'executionSkillId'
-  | 'nativeSkillType'
-  | 'normalSkillSubType'
-  | 'skillType'
-  | 'cooldownFrames'
-  | 'costFrame'
->;
 
 /** 原生技能槽及成员关系，不是技能库展示组。换槽只影响后续输入选择。 */
 export interface CompiledSkillSlotGroup extends OperatorSkillSlotDefinition {
@@ -531,7 +347,3 @@ export interface CompiledComboSkillConditionProgram {
   readonly initialValues: Readonly<Record<string, number | string | null>> | null;
   readonly sequence: ResolvedActionSequence;
 }
-
-export type { ElementalReaction, StatusModifierDefinition };
-
-export type CompiledGlobalBuffDefinition = CompiledInputs<SkillGlobalBuffDefinition>;

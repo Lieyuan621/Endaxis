@@ -1,14 +1,17 @@
 import { rootIdentity, DerivedObjectOccurrences } from '../../derivedObjectIdentity';
-import type { CombatObjectRef, CombatReceiptEntry } from './combatReceipt';
+import type { CombatObjectRef, CombatReceiptFact } from './combatReceipt';
 import { runtimeTargetFromEntityId } from '../../game-data/logicalAbilityEntity';
 import { combatObjectKey } from './combatObjectIdentity';
 
-type Fact = Omit<CombatReceiptEntry, 'sequence'>;
-
 /** 用户可见的创建链。动作图节点、帧号和全场实例流水号不参与身份。 */
 export class HitIdentityIndex {
-  readonly #objects = new Map<string, string>();
-  readonly #occurrences = new DerivedObjectOccurrences();
+  readonly #objects: Map<string, string>;
+  readonly #occurrences: DerivedObjectOccurrences;
+
+  constructor(previous?: HitIdentityIndex) {
+    this.#objects = new Map(previous && previous.#objects);
+    this.#occurrences = new DerivedObjectOccurrences(previous && previous.#occurrences);
+  }
 
   #origin(ref: CombatObjectRef | undefined): string | undefined {
     if (ref === undefined) return undefined;
@@ -27,7 +30,7 @@ export class HitIdentityIndex {
     }
   }
 
-  observeCreation(entry: Fact): void {
+  observeCreation(entry: CombatReceiptFact): void {
     const subject = entry.subject;
     if (!subject) return;
     let definition: unknown;
@@ -61,10 +64,6 @@ export class HitIdentityIndex {
       combatObjectKey(subject),
       this.#occurrences.child(parent, subject.kind, definition, owner),
     );
-  }
-
-  restoreHit(key: string): void {
-    this.#occurrences.restoreHit(key);
   }
 
   #owner(id: string): string | undefined {

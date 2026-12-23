@@ -1,10 +1,10 @@
+import { simulateFixture } from './testSupport/battleFixture';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
-import { ExplicitCriticalSampleSource } from '../../core/combat/random/criticalSampleSource';
+
 import { createEmptyScenario } from '../../core/project/createProject';
 import { gameDataRepository } from '../../data/gameDataRepository';
 import { perlica } from '../../data/operators/perlica.generated';
-import { runStandardPlayerDamageScenarioSimulation } from './runStandardPlayerDamageScenarioSimulation';
 
 describe('active consumable input', () => {
   it('applies a generated Buff and replaces the previous consumable group on the same operator', () => {
@@ -37,13 +37,9 @@ describe('active consumable input', () => {
       },
     );
 
-    const result = runStandardPlayerDamageScenarioSimulation({
+    const resultReceipts = simulateFixture({
       scenario,
       endFrame: 11,
-      criticalSamples: new ExplicitCriticalSampleSource([]),
-      resolveNonRandomRuntimeSnapshot: () => {
-        throw new Error('consumable-only fixture must not resolve damage');
-      },
       options: {
         index: gameDataRepository,
         resources: {
@@ -53,10 +49,10 @@ describe('active consumable input', () => {
           normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
         },
       },
-    });
+    }).receiptHistory.toArray();
 
     expect(
-      result.receiptEntries
+      resultReceipts
         .filter(entry => entry.event === 'ConsumableUsed')
         .map(entry => [entry.frame, entry.data?.consumableId]),
     ).toEqual([
@@ -64,7 +60,7 @@ describe('active consumable input', () => {
       [10, second!.id],
     ]);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         entry =>
           entry.event === 'BuffFinished' &&
           entry.data?.buffId === first!.applications[0]!.buffId &&

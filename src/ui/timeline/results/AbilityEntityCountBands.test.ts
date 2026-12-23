@@ -71,19 +71,7 @@ it('按实例和帧在技能、干员状态、敌方状态之间分配命中，�
   });
   const { forCast, byOperator, onEnemy } = layoutTimelineHits(
     new Map([
-      [
-        'cast',
-        [
-          hit(1, 1),
-          hit(2, 1),
-          hit(3, 2),
-          hit(4, 3),
-          hit(5, 1, 21),
-          hit(6, 1, 31),
-          hit(7),
-          hit(8, 9),
-        ],
-      ],
+      ['cast', [hit(1, 1), hit(2, 1), hit(3, 2), hit(4, 3), hit(5, 1, 21), hit(6, 1, 31), hit(7)]],
       ['stale', [hit(9, 1)]],
     ]),
     new Set(['cast']),
@@ -92,31 +80,6 @@ it('按实例和帧在技能、干员状态、敌方状态之间分配命中，�
       ['B', [status('B', 2, 0)]],
     ]),
     new Map([[status('B', 3, 0), 4]]),
-    {
-      damageHits: [
-        {
-          sequence: 0,
-          frame: 20,
-          time: 20 / 30,
-          event: 'DamageApplied',
-          producedBy: { kind: 'abilityEntity', instanceId: 9 },
-          data: { castId: 'cast', hitId: 'hit8' },
-        },
-      ],
-      damageDisplayOwners: {
-        0: {
-          targetId: 'enemy',
-          buffId: 'buff',
-          instanceId: 1,
-          startFrame: 0,
-          endFrame: 25,
-          enhanceCount: 1,
-          enabled: true,
-          layers: 1,
-          placement: 'upper',
-        },
-      },
-    },
     () => '命中',
   );
   expect(forCast({ id: 'stale', hitMarkers: [] })).toBeNull();

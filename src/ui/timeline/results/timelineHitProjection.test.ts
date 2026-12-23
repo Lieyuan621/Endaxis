@@ -1,4 +1,8 @@
 import { layoutTimelineHits } from './timelineHitLayout';
+import { createNodeBattle } from '../../../application/simulation/nodeSimulation';
+import { createEmptyScenario } from '../../../core/project/createProject';
+import { createTestTrack } from '../../../core/project/fixtures/track';
+import { gameDataRepository } from '../../../data/gameDataRepository';
 import { skillFixture } from '../../../test/skillFixture';
 import type { SkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
 import { describe, expect, it } from 'vitest';
@@ -249,8 +253,9 @@ describe('projectCastGraphHitMarkers', () => {
     const cast = createCast(nodes =>
       chainNodes(nodes, 'root', [
         {
-          kind: 'conditional',
-          parameters: { condition: { kind: 'conditionNode', nodeId: 'active' } },
+          kind: 'ifElse',
+          parameters: { alwaysNext: true },
+          condition: { kind: 'conditionNode', nodeId: 'active' },
           whenTrue: chainNodes(nodes, 'true', [
             damageStep(undefined, 'hit:true'),
             {
@@ -286,54 +291,6 @@ describe('projectCastGraphHitMarkers', () => {
     expect(findCastHitMarker(markers, 'hit:missing')).toBeNull();
   });
 
-  it('collects ability-entity child hits with a local fallback offset', () => {
-    const cast = createCast(nodes =>
-      chainNodes(nodes, 'root', [
-        {
-          kind: 'spawnAbilityEntity',
-          parameters: {
-            bornAt: { kind: 'owner' as const },
-            abilityEntityId: 'ability:test',
-            dieWhenSourceDies: false,
-            inheritActionBlackboard: true,
-            definition: {
-              lifetime: { kind: 'limited', durationSeconds: 1 },
-              childSkill: {
-                nativeSkillType: 'normalSkill' as const,
-                naturalDurationFrames: 30,
-                castResource: {
-                  costFrame: 0,
-                  cooldownSeconds: 0,
-                  maxChargeTime: 1,
-                  cost: { resource: 'sp' as const, value: 0, availabilityThreshold: 0 },
-                },
-                skillId: 'child',
-                scheduledSequences: [{ startFrame: 7, sequence: { $sequence: 'child-0' } }],
-                actionGraph: {
-                  main: {
-                    nodes: {
-                      'child-0': { action: damageStep('child-hit', 'child-hit'), next: null },
-                    },
-                  },
-                  macros: {},
-                },
-              },
-            },
-          },
-        },
-      ]),
-    );
-
-    expect(
-      projectCastGraphHitMarkers(cast, fixtureDef(cast), prepareActionGraphIdentities(perlica)),
-    ).toContainEqual({
-      hitId: deriveHitId('cast:1', 'child-hit'),
-      frameOffset: 17,
-      stepKey: 'child-hit',
-      conditional: false,
-    });
-  });
-
   it('空技能释放不产生命中标记', () => {
     const emptyCast = createCast(() => ({ $sequence: null }));
     expect(
@@ -345,135 +302,117 @@ describe('projectCastGraphHitMarkers', () => {
     ).toEqual([]);
   });
 
-  it('collects ID-only ability-entity child hits from the operator definition table', () => {
-    const cast = createCast(nodes =>
-      chainNodes(nodes, 'root', [
+  it.each([
+    { inline: true, named: false, selected: false },
+    { inline: false, named: false, selected: false },
+    { inline: false, named: true, selected: true },
+    { inline: true, named: true, selected: false },
+  ])(
+    '实体子技能的匿名命中与回执一致（内联 $inline，具名 $named，指定 $selected）',
+    ({ inline, named, selected }) => {
+      const child = {
+        nativeSkillType: 'normalSkill',
+        naturalDurationFrames: 30,
+        castResource: {
+          costFrame: 0,
+          cooldownSeconds: 0,
+          maxChargeTime: 1,
+          cost: { resource: 'sp', value: 0, availabilityThreshold: 0 },
+        },
+        skillId: 'child',
+        scheduledSequences: [{ startFrame: 7, sequence: { $sequence: 'entry' } }],
+        actionGraph: {
+          main: {
+            nodes: {
+              entry: {
+                action: {
+                  kind: 'callResource',
+                  resource: {
+                    id: 'nested',
+                    entry: { $sequence: 'entry' },
+                    actionGraph: {
+                      main: {
+                        nodes: {
+                          entry: {
+                            action: {
+                              kind: 'dealDamage',
+                              parameters: { damageType: 'electric', attackScale: 1, tags: [] },
+                            },
+                            next: null,
+                          },
+                        },
+                      },
+                      macros: {},
+                    },
+                  },
+                },
+                next: null,
+              },
+            },
+          },
+          macros: {},
+        },
+      } as const;
+      const entity = {
+        lifetime: { kind: 'infinite' as const },
+        ...(named ? { childSkills: { child } } : { childSkill: child }),
+      };
+      const operator: OperatorDefinition = {
+        ...perlica,
+        abilityEntityDefinitions: {
+          ...perlica.abilityEntityDefinitions,
+          ...(!inline ? { entity } : {}),
+        },
+      };
+      const definition = fixtureDef(
+        createCast(nodes =>
+          chainNodes(nodes, 'root', [
+            {
+              kind: 'spawnAbilityEntity',
+              parameters: {
+                bornAt: { kind: 'owner' },
+                abilityEntityId: 'entity',
+                dieWhenSourceDies: false,
+                ...(inline ? { definition: entity } : {}),
+                ...(selected ? { childSkillId: 'child' } : {}),
+              },
+            },
+          ]),
+        ),
+      );
+      const skillKey = perlica.skillGroups.find(group => group.key === 'battleSkill')!.skillIds[0]!;
+      const cast: SkillCastDocument = {
+        id: 'cast:1',
+        source: { kind: 'operatorSkill', skillGroupKey: 'battleSkill', skillKey },
+        placement: { startFrame: 0 },
+        customDefinition: {
+          ...definition,
+          key: skillKey,
+          skillType: 'battleSkill',
+          levelSource: 'battleSkill',
+          nativeSkillType: 'normalSkill',
+        },
+      };
+      const scenario = createEmptyScenario('test', '子技能');
+      scenario.tracks[0] = createTestTrack('track:0', perlica.slug, { skillCasts: [cast] });
+      const battle = createNodeBattle(
         {
-          kind: 'spawnAbilityEntity',
-          parameters: {
-            bornAt: { kind: 'owner' as const },
-            abilityEntityId: 'ability:test',
-            dieWhenSourceDies: false,
-          },
+          ...gameDataRepository,
+          getOperator: slug =>
+            slug === operator.slug ? operator : gameDataRepository.getOperator(slug),
         },
-      ]),
-    );
-    const operator: OperatorDefinition = {
-      ...prepareActionGraphIdentities(perlica),
-      abilityEntityDefinitions: {
-        'ability:test': {
-          lifetime: { kind: 'infinite' },
-          childSkill: {
-            nativeSkillType: 'normalSkill' as const,
-            naturalDurationFrames: 30,
-            castResource: {
-              costFrame: 0,
-              cooldownSeconds: 0,
-              maxChargeTime: 1,
-              cost: { resource: 'sp' as const, value: 0, availabilityThreshold: 0 },
-            },
-            skillId: 'child',
-            scheduledSequences: [{ startFrame: 7, sequence: { $sequence: 'child-0' } }],
-            actionGraph: {
-              main: {
-                nodes: {
-                  'child-0': {
-                    action: damageStep('child-hit', 'child-hit'),
-                    next: null,
-                  },
-                },
-              },
-              macros: {},
-            },
-          },
-        },
-      },
-    };
-
-    expect(projectCastGraphHitMarkers(cast, fixtureDef(cast), operator)).toContainEqual({
-      hitId: deriveHitId('cast:1', 'child-hit'),
-      frameOffset: 17,
-      stepKey: 'child-hit',
-      conditional: false,
-    });
-  });
-
-  it('collects the named ability-entity child selected by a Spawn action', () => {
-    const cast = createCast(nodes =>
-      chainNodes(nodes, 'root', [
-        {
-          kind: 'spawnAbilityEntity',
-          parameters: {
-            bornAt: { kind: 'owner' as const },
-            abilityEntityId: 'ability:test',
-            childSkillId: 'child:second',
-            dieWhenSourceDies: false,
-          },
-        },
-      ]),
-    );
-
-    const operator: OperatorDefinition = {
-      ...prepareActionGraphIdentities(perlica),
-      abilityEntityDefinitions: {
-        'ability:test': {
-          lifetime: { kind: 'infinite' },
-          childSkills: {
-            'child:first': {
-              skillId: 'child:first',
-              nativeSkillType: 'normalSkill' as const,
-              naturalDurationFrames: 30,
-              castResource: {
-                costFrame: 0,
-                cooldownSeconds: 0,
-                maxChargeTime: 1,
-                cost: { resource: 'sp' as const, value: 0, availabilityThreshold: 0 },
-              },
-              scheduledSequences: [{ startFrame: 3, sequence: { $sequence: 'first-0' } }],
-              actionGraph: {
-                main: {
-                  nodes: {
-                    'first-0': { action: damageStep('first-hit', 'first-hit'), next: null },
-                  },
-                },
-                macros: {},
-              },
-            },
-            'child:second': {
-              skillId: 'child:second',
-              nativeSkillType: 'normalSkill' as const,
-              naturalDurationFrames: 30,
-              castResource: {
-                costFrame: 0,
-                cooldownSeconds: 0,
-                maxChargeTime: 1,
-                cost: { resource: 'sp' as const, value: 0, availabilityThreshold: 0 },
-              },
-              scheduledSequences: [{ startFrame: 7, sequence: { $sequence: 'second-0' } }],
-              actionGraph: {
-                main: {
-                  nodes: {
-                    'second-0': { action: damageStep('second-hit', 'second-hit'), next: null },
-                  },
-                },
-                macros: {},
-              },
-            },
-          },
-        },
-      },
-    };
-
-    const markers = projectCastGraphHitMarkers(cast, fixtureDef(cast), operator);
-    expect(markers).toEqual([
-      {
-        hitId: deriveHitId('cast:1', 'second-hit'),
-        frameOffset: 17,
-        stepKey: 'second-hit',
-        conditional: false,
-      },
-    ]);
-  });
+        scenario,
+        60,
+      );
+      const hits = battle
+        .run()
+        .receiptHistory.toArray()
+        .filter(entry => entry.event === 'DamageApplied');
+      const preview = projectCastGraphHitMarkers(cast, fixtureDef(cast), operator);
+      expect(preview.map(hit => hit.frameOffset)).toEqual(named && !selected ? [] : [17]);
+      expect(preview.map(hit => hit.hitId)).toEqual(hits.map(entry => entry.data?.hitId));
+    },
+  );
 
   it('collects recursively applied Buff damage as a conditional source-cast hit', () => {
     const cast = createCast(nodes =>
@@ -635,7 +574,7 @@ describe('layoutTimelineHits.forCast', () => {
   const cast = { id: 'cast:1', hitMarkers: [directMarker, conditionalMarker] };
 
   it('模拟前只展示无条件的命中预览', () => {
-    const layout = layoutTimelineHits(new Map(), null, new Map(), new Map(), {}, () => '');
+    const layout = layoutTimelineHits(new Map(), null, new Map(), new Map(), () => '');
     expect(layout.forCast(cast)).toEqual({ kind: 'preview', hits: [directMarker] });
   });
 
@@ -655,7 +594,6 @@ describe('layoutTimelineHits.forCast', () => {
       new Set([cast.id, 'empty']),
       new Map(),
       new Map(),
-      {},
       () => '',
     );
     expect(layout.forCast(cast)).toEqual({ kind: 'published', hits });

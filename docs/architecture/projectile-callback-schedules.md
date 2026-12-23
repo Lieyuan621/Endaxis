@@ -52,7 +52,7 @@
 
 动作主动结束投射物时，取消未来回调并进入回收阶段，不补发 Finish。回收先结束当前子技能，再通知 reset，最后清理来源，使 reset 监听执行时仍能读取原来源。
 
-切面保存实例身份、已过逻辑帧数、各回调游标、变量和生命周期状态；恢复时重建程序与回调绑定。恢复不重新发射、不重新计时，也不重放已经触发的回调。状态结构见 [projectileScheduleState.ts](../../src/core/combat/state/projectileScheduleState.ts)，公共恢复约束见[战斗切面](checkpoints.md)。
+[投射物状态](../../packages/battle-kernel/rust/model.rs)由实例持有，包含已过逻辑时间、回调进度和目标。切面恢复沿用已有的施放身份与程序索引，继续执行尚未到期的回调。已发射的投射物不会重新生成，已执行的回调也不会重复触发。公共约束见[战斗切面](checkpoints.md)。
 
 ## 命中目标
 
@@ -94,6 +94,6 @@
 
 - [配置选择](../../tools/game-data-compiler/scripts/projectileScheduleDefaults.ts)：选择发射覆盖、资源预设和裁剪清单。
 - [配置校验](../../tools/game-data-compiler/src/compiler/abilities/projectileScheduleConfiguration.ts)：检查帧数、事件唯一性和活动结束边界。
-- [回调调度](../../src/core/combat/abilities/projectileScheduleExecution.ts)：推进实例逻辑时间并选择到期事件。
-- [生命周期](../../src/core/combat/abilities/projectileLifecycleExecution.ts)：发射、结束、回收和 reset。
-- [回调绑定](../../src/core/combat/abilities/projectileCallbackRuntime.ts)：连接目标、回调技能及恢复状态。
+- [投射物运行时](../../packages/battle-kernel/rust/projectiles.rs)负责发射、逻辑时钟、回调目标、主动结束和延迟回收。
+- [能力实体](../../packages/battle-kernel/rust/objects.rs)管理实例身份与回收过程。[实体子技能](../../packages/battle-kernel/rust/entity_skills.rs)执行对应的回调技能。
+- [战斗推进](../../packages/battle-kernel/rust/world.rs)安排投射物和干员技能的帧内顺序。

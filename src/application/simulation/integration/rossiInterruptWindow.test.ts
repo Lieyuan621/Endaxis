@@ -43,8 +43,10 @@ it('洛茜二段窗口过期后恢复一段槽位，冷却期间不能持续触�
       placement: { startFrame: frame },
     })),
   };
-  const result = await createEditorSimulationService().simulate(scenario, 850);
-  const entries = result.receiptEntries;
+  const resultReceipts = (
+    await createEditorSimulationService().simulate(scenario, 850)
+  ).receiptHistory.toArray();
+  const entries = resultReceipts;
   const reset = entries.find(
     entry => entry.event === 'SkillCooldownAdjusted' && entry.data?.ready === false,
   )!;
@@ -104,8 +106,8 @@ it('洛茜战技执行可中断标记后结束块体，块尾可接普攻', asyn
     ],
   });
   const service = createEditorSimulationService();
-  const result = await service.simulate(scenario, 300);
-  const duration = projectSkillCastTiming(result.receiptEntries).durations.get('battle');
+  const resultReceipts = (await service.simulate(scenario, 300)).receiptHistory.toArray();
+  const duration = projectSkillCastTiming(resultReceipts).durations.get('battle');
   expect(duration).toBeDefined();
   expect(duration).toBeLessThan(100);
   scenario.tracks[0]!.skillCasts.push({
@@ -117,10 +119,8 @@ it('洛茜战技执行可中断标记后结束块体，块尾可接普攻', asyn
     },
     placement: { startFrame: 1 + duration! },
   });
-  const continued = await service.simulate(scenario, 300);
+  const continuedReceipts = (await service.simulate(scenario, 300)).receiptHistory.toArray();
   expect(
-    continued.receiptEntries.filter(
-      entry => entry.event === 'SkillInputCannotInterruptCurrentSkill',
-    ),
+    continuedReceipts.filter(entry => entry.event === 'SkillInputCannotInterruptCurrentSkill'),
   ).toEqual([]);
 });

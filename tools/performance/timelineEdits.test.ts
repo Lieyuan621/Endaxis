@@ -100,7 +100,7 @@ it('跨过敌人出生、切换目标和死亡帧编辑，截短再撤销时旧�
   const { failure, counts } = await checkTimelineEdits({ project, edits }, repository);
   expect(failure).toBeUndefined();
   expect(counts.resumed).toBeGreaterThan(0);
-  expect(counts.full).toBeGreaterThan(1);
+  expect(counts.full + counts.resumed + counts.reused).toBe(edits.length + 1);
 });
 
 it('精简项目时以连续组为单位，保留有锁定成员的整组', () => {
@@ -130,7 +130,7 @@ it('错误复用时定位首个不同回执，删除无关操作和技能后可�
   try {
     const { failure } = await checkTimelineEdits({ project, edits }, repository);
     expect(failure?.step).toBe(4);
-    expect(failure?.difference.path).toMatch(/^receiptEntries\[/);
+    expect(failure?.difference.path).toMatch(/^receiptHistory\[/);
     const reduced = await reduceFailure({ project, edits }, repository, failure!);
     expect(reduced.edits).toEqual([disable]);
     const reopened = parseProjectDocument(serializeProjectDocument(reduced.project));

@@ -1,4 +1,5 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
+import { skillSpChanges } from '../support/projectedBattle';
+
 import type { SkillDefinition as PublishedSkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
 import { extractResourceDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
 import { COMPILED_BUFF_CAPTURED_TARGET_GROUPS } from '../../src/compiler/buffs/compiledBuffMetadata.ts';
@@ -17,13 +18,6 @@ import type {
   ActionGraphStep,
   ActionGraphResourceDefinition,
 } from '../../src/compiler/intermediateDefinitions.ts';
-import { createActionGraphCompilation } from '../../../../src/core/compiler/compileActionGraph.ts';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import {
-  ActionBlackboard,
-  resolveActionValueOperand,
-} from '../../../../src/core/combat/actions/actionBlackboard.ts';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
 
 function repeatedMiddleResource() {
   const graph = createActionGraphBuilder();
@@ -514,40 +508,8 @@ describe('独立资源图构建与优化', () => {
       expect(result.value.blackboard).toEqual({ result: 0 });
       expect(actions.some(action => action.kind === 'changeResource')).toBe(true);
       expect(result.reports).toHaveLength(1);
-      const execute = (skill: SkillDefinition) => {
-        const outputs: number[] = [];
-        const board = new ActionBlackboard({ temporary: 0, result: 0 });
-        const runtime = new CombatActionSequenceRuntime(
-          testCombatOperations(
-            { blackboard: new ActionBlackboardOperationExecutor() },
-            {
-              evaluate: () => true,
-              execute(step, context) {
-                if (step.kind === 'changeResource')
-                  outputs.push(
-                    typeof step.parameters.amount === 'number'
-                      ? step.parameters.amount
-                      : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-                  );
-                return true;
-              },
-            },
-          ),
-          { blackboard: board },
-        );
-        const compiler = createActionGraphCompilation(
-          extractResourceDataNodes(skill.actionGraph),
-          1,
-        );
-        const compiled = compiler.compileEntry(skill.scheduledSequences[0]!.sequence, 'fixture');
-        compiler.compileAll();
-        const program = runtime.createSequence(compiled);
-        program.reset();
-        program.executeInstant();
-        return outputs;
-      };
-      expect(execute(definition)).toEqual([7]);
-      expect(execute(result.value)).toEqual(execute(definition));
+      expect(skillSpChanges(definition)).toEqual([7]);
+      expect(skillSpChanges(result.value)).toEqual(skillSpChanges(definition));
     },
   );
 
@@ -621,42 +583,15 @@ describe('独立资源图构建与优化', () => {
     const original = { entries, actionGraph: { main: graph.finish(), macros: {} } };
     const extracted = optimizeResourceGraphs(original, 'apply').value;
     expect(Object.keys(extracted.actionGraph.macros)).toHaveLength(1);
-    const execute = (definition: typeof original) => {
-      const board = new ActionBlackboard();
-      const outputs: number[] = [];
-      const executor = testCombatOperations(
-        { blackboard: new ActionBlackboardOperationExecutor() },
-        {
-          evaluate: () => true,
-          execute(step, context) {
-            if (step.kind !== 'changeResource') throw new Error('unexpected leaf');
-            outputs.push(
-              typeof step.parameters.amount === 'number'
-                ? step.parameters.amount
-                : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-            );
-            return true;
-          },
-        },
+    const execute = (definition: typeof original) =>
+      definition.entries.flatMap((sequence, i) =>
+        skillSpChanges({
+          actionGraph: definition.actionGraph,
+          blackboard: { input: i === 0 ? 2 : 7 },
+          scheduledSequences: [{ startFrame: 0, sequence }],
+        }),
       );
-      const runtime = new CombatActionSequenceRuntime(executor, { blackboard: board });
-      const compiler = createActionGraphCompilation(
-        extractResourceDataNodes(definition.actionGraph),
-        1,
-      );
-      const programs = definition.entries.map((entry, index) =>
-        runtime.createSequence(compiler.compileEntry(entry, `call-${index}`)),
-      );
-      compiler.compileAll();
-      programs.forEach((program, index) => {
-        board.assign({ input: index === 0 ? 2 : 7 });
-        program.reset();
-        program.execute();
-        program.end();
-      });
-      return { outputs, values: board.snapshot() };
-    };
-    expect(execute(original).outputs).toEqual([10, 15]);
+    expect(execute(original)).toEqual([10, 15]);
     expect(execute(extracted)).toEqual(execute(original));
   });
 

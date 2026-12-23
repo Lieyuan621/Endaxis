@@ -1,13 +1,10 @@
 import type { ViteDevServer } from 'vite';
 import { createServer } from 'vite';
 
-import { createCandidateRuntimeOverlayPlugin } from './candidateRuntimeOverlay.ts';
-
-interface CandidateRuntimeServerArguments {
-  readonly projectRoot: string;
-  readonly candidateRoot: string;
-  readonly replacementPaths: readonly string[];
-}
+import {
+  createCandidateRuntimeOverlayPlugin,
+  type CandidateRuntimeOverlayArguments,
+} from './candidateRuntimeOverlay.ts';
 
 interface CompatModuleRunner {
   readonly transport?: { timeout?: number };
@@ -21,22 +18,18 @@ const CANDIDATE_MODULE_TIMEOUT_MS = 5 * 60_000;
  * 可能超过 Vite 默认的 60 秒，但仍必须沿用同一个候选覆盖视图。
  */
 export async function createCandidateRuntimeServer(
-  args: CandidateRuntimeServerArguments,
+  args:
+    | CandidateRuntimeOverlayArguments
+    | { readonly projectRoot: string; readonly candidateRoot?: never },
 ): Promise<ViteDevServer> {
   const server = await createServer({
     configFile: false,
     root: args.projectRoot,
     appType: 'custom',
     logLevel: 'error',
-    server: { middlewareMode: true, watch: null, hmr: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     optimizeDeps: { noDiscovery: true },
-    plugins: [
-      createCandidateRuntimeOverlayPlugin({
-        projectRoot: args.projectRoot,
-        candidateRoot: args.candidateRoot,
-        replacementPaths: args.replacementPaths,
-      }),
-    ],
+    plugins: args.candidateRoot === undefined ? [] : [createCandidateRuntimeOverlayPlugin(args)],
   });
   try {
     await server.ssrLoadModule('/src/core/game-data/operatorDefinition.ts');

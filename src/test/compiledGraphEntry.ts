@@ -6,7 +6,19 @@ import type {
   ActionGraphStep,
 } from '../../packages/game-data-contract/src/actionGraph';
 import type { ResolvedActionSequence } from '../core/compiler/combatProgram';
-import { createActionGraphCompilation } from '../core/compiler/compileActionGraph';
+import {
+  createActionGraphCompilation,
+  type CompiledActionGraph,
+} from '../core/compiler/compileActionGraph';
+
+/** 从生成动作取出编译器已绑定的模板，不重新解析目录。 */
+export function boundEntity(graph: CompiledActionGraph, id: string) {
+  for (const { action } of graph.nodes.values()) {
+    if (action.kind === 'spawnAbilityEntity' && action.parameters.abilityEntityId === id)
+      return action.parameters.definition;
+  }
+  throw new Error(`missing spawn action for '${id}'`);
+}
 
 /** 无动作入口的定义使用的最小空图；每次调用返回新对象，避免跨资源共享图身份。 */
 export const emptyActionGraph = (): ActionGraphResourceDefinition => ({
@@ -14,28 +26,22 @@ export const emptyActionGraph = (): ActionGraphResourceDefinition => ({
   macros: {},
 });
 
-/** 编译独立图并包装成图入口；callSite 沿用修订身份，便于恢复类用例共享字面量。 */
+/** 编译独立图并绑定调用入口。 */
 export const compileGraphEntry = (
-  revision: string,
+  callSite: string,
   entry: string | null,
   nodes: ActionGraphDefinition['nodes'],
   dataNodes: ActionGraphDefinition['dataNodes'] = {},
   resourceImports: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
 ): ResolvedActionSequence => ({
-  graph: createActionGraphCompilation(
-    { nodes, dataNodes },
-    1,
-    revision,
-    {},
-    resourceImports,
-  ).compileAll(),
+  graph: createActionGraphCompilation({ nodes, dataNodes }, 1, { resourceImports }).compileAll(),
   entry,
-  callSite: revision,
+  callSite,
 });
 
 /** 把线性动作列表编译成链式图入口；空列表得到显式空序列（entry 为 null）。 */
 export const chainEntry = (
-  revision: string,
+  callSite: string,
   actions: readonly ActionGraphStep[],
   dataNodes: ActionGraphDefinition['dataNodes'] = {},
 ): ResolvedActionSequence => {
@@ -46,5 +52,5 @@ export const chainEntry = (
       next: index + 1 < actions.length ? `step-${index + 1}` : null,
     };
   });
-  return compileGraphEntry(revision, actions.length === 0 ? null : 'step-0', nodes, dataNodes);
+  return compileGraphEntry(callSite, actions.length === 0 ? null : 'step-0', nodes, dataNodes);
 };

@@ -16,7 +16,7 @@ import { compareCombatNumbers } from '../math/combatNumbers.ts';
 import type { OperatorInstanceDocument } from '../project/schema';
 import type {
   CompiledGraphEntry,
-  CompiledOperatorInitializationProgram,
+  CompiledInitializationProgram,
   CompiledOperatorPassiveProgram,
   CompiledOperatorUpgradeEventProgram,
   CompiledSkillProgram,
@@ -178,7 +178,7 @@ function patchBlackboard(
 export function compileOperatorInitializationPrograms(
   upgrades: readonly ActiveOperatorUpgrade[],
   compileEntry: CompileUpgradeEntry,
-): readonly CompiledOperatorInitializationProgram[] {
+): readonly CompiledInitializationProgram[] {
   return upgrades.flatMap(upgrade => {
     const sequence = upgrade.definition.initializationSequence;
     const attachedBuffs = (upgrade.definition.attachedBuffs ?? []).filter(
@@ -318,18 +318,16 @@ export function applyOperatorCostPatches<T extends SkillCostProgram>(
 
 /**
  * 按养成声明顺序修正技能程序。费用和冷却跟随槽位，黑板和技能属性跟随实际执行体。
- * 场景只编译已放置的技能时，可以跳过未匹配的修正。完整编译仍检查所有引用。
  */
 export function applyOperatorUpgradeSkillPatches(
   programs: readonly CompiledSkillProgram[],
   upgrades: readonly ActiveOperatorUpgrade[],
   options: {
-    readonly skipUncompiledSkills?: boolean;
     readonly buildAttributes?: Readonly<Record<OperatorAttribute, number>>;
   } = {},
 ): readonly CompiledSkillProgram[] {
-  const { skipUncompiledSkills, buildAttributes } = options;
-  if (!upgrades.length || (skipUncompiledSkills && !programs.length)) return programs;
+  const { buildAttributes } = options;
+  if (!upgrades.length) return programs;
   const { result, edit } = draftSkills(programs);
   for (const { modifier, level, path } of activeModifiers(upgrades)) {
     switch (modifier.kind) {
@@ -360,7 +358,6 @@ export function applyOperatorUpgradeSkillPatches(
       continue;
     }
     const indices = matchingSkills(programs, modifier);
-    if (skipUncompiledSkills && !indices.length) continue;
     switch (modifier.kind) {
       case 'multiplySkillCost':
         multiplySkillCost(edit, indices, modifier, path);

@@ -1,8 +1,7 @@
 import type { CommonDefinitionSource } from '../game-data/gameDataRepository';
 import type { OperatorAbilityEntityDefinitions } from '../game-data/operatorDefinition';
 import type { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
-import { compileIndependentBuffResource } from './compileSkill';
-import { createIndependentAbilityEntityImportResolver } from './compileCommonAbilityEntityImports';
+import { compileIndependentBuffResource } from './compileBuff';
 
 /** 来源只组织目录；资源不能借用来源总图或其他资源的图。 */
 export function compileCommonDefinitionSources(
@@ -33,21 +32,20 @@ export function compileCommonDefinitionSources(
       graphs.add(definition.actionGraph);
     }
   }
-  const importsForLevel = createIndependentAbilityEntityImportResolver(entities, programs);
+  const importsForLevel = programs.importsFor(entities);
   const buffDefinitions: Record<string, ReturnType<typeof compileIndependentBuffResource>> = {};
   for (const source of sources) {
     for (const [id, definition] of Object.entries(source.buffDefinitions ?? {})) {
       if (Object.hasOwn(buffDefinitions, id))
         throw new Error(`duplicate common Buff definition '${id}'`);
       Object.defineProperty(buffDefinitions, id, {
-        value: compileIndependentBuffResource(definition, id, programs, importsForLevel(0)),
+        value: compileIndependentBuffResource(definition, id, programs, importsForLevel),
         enumerable: true,
       });
     }
   }
   return {
     buffDefinitions,
-    abilityEntityDefinitions: importsForLevel(0).abilityEntities,
     importsForLevel,
   };
 }

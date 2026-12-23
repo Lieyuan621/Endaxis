@@ -137,33 +137,29 @@ it.each(boundaries)(
         };
       }
       const before = structuredClone(scenario);
-      const run = await service.simulate(scenario, startFrame + interval + 150);
-      const blocked = run.receiptEntries.filter(
+      const runReceipts = (
+        await service.simulate(scenario, startFrame + interval + 150)
+      ).receiptHistory.toArray();
+      const blocked = runReceipts.filter(
         e => e.event === 'SkillInputCannotInterruptCurrentSkill' && e.data?.castId === 'next',
       );
       expect(blocked).toHaveLength(interval === gap && !replacedUltimate ? 1 : 0);
       if (blocked.length) expect(blocked[0]?.data?.currentSkillId).toBe(current);
       expect(
-        run.receiptEntries.find(
-          e => e.event === 'SkillInputProcessed' && e.data?.castId === 'next',
-        ),
+        runReceipts.find(e => e.event === 'SkillInputProcessed' && e.data?.castId === 'next'),
       ).toMatchObject({ frame: startFrame + interval, data: { accepted: true, skillId: next } });
       if (replacedUltimate && interval === gap) {
         expect(
-          run.receiptEntries.find(
-            e => e.event === 'SkillSlotChanged' && e.data?.targetSkillKey === next,
-          ),
+          runReceipts.find(e => e.event === 'SkillSlotChanged' && e.data?.targetSkillKey === next),
         ).toBeDefined();
         expect(
-          run.receiptEntries.find(
-            e => e.event === 'SkillInterrupted' && e.data?.castId === 'first',
-          ),
+          runReceipts.find(e => e.event === 'SkillInterrupted' && e.data?.castId === 'first'),
         ).toMatchObject({
           frame: startFrame + interval,
           data: { skillId: current },
         });
         expect(
-          run.receiptEntries.find(e => e.event === 'SkillStarted' && e.data?.castId === 'next'),
+          runReceipts.find(e => e.event === 'SkillStarted' && e.data?.castId === 'next'),
         ).toMatchObject({
           frame: startFrame + interval,
           data: { skillId: next },

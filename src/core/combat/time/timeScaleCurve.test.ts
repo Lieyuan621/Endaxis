@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimeScaleCurveKeyDefinition } from '../../game-data/operatorDefinition';
-import { compileTimeScaleCurve } from './timeScaleCurve';
+import { compileTimeScaleCurve } from '../../../ui/field-editor/timeScaleCurve';
 
 function key(
   time: number,

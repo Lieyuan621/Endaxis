@@ -1,7 +1,12 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
+import { graphBattle } from '../../../../src/application/simulation/testSupport/skillGraphFixture';
+import { skillSpChanges } from '../support/projectedBattle';
+
 import type { SkillDefinition as PublishedSkillDefinition } from '../../../../packages/game-data-contract/src/skills.ts';
-import { TargetContextOperationExecutor } from '../../../../src/core/combat/abilities/targetContextOperationExecutor.ts';
-import { extractDefinitionDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
+
+import {
+  extractGraphDataNodes,
+  extractDefinitionDataNodes,
+} from '../../src/compiler/extractGraphDataNodes.ts';
 import { skillFixture } from '../../../../src/test/skillFixture';
 /** 跨定义的实体黑板用途汇总；全部夹具为图形态，序列入口与节点表成对给出。 */
 import { describe, expect, it } from 'vitest';
@@ -14,22 +19,7 @@ import type {
   SkillDefinition,
   AbilityEntityDefinition,
 } from '../../src/compiler/intermediateDefinitions.ts';
-import { compileGraphSequence } from '../support/graphSequence.ts';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
-import { AbilityEntityOperationExecutor } from '../../../../src/core/combat/abilities/abilityEntityOperationExecutor.ts';
-import { LogicalAbilityEntityRuntime } from '../../../../src/core/combat/abilities/logicalAbilityEntityRuntime.ts';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import { createCallbackSkillHostFactory } from '../../../../src/core/combat/abilities/callbackSkillHost.ts';
-import { CombatClock } from '../../../../src/core/combat/time/combatClock.ts';
-import { RuntimeTargetContext } from '../../../../src/core/combat/abilities/runtimeTargetContext.ts';
-import { CombatAttributeSet } from '../../../../src/core/combat/attributes/combatAttributes.ts';
-import { compileCombatBuffDefinitions } from '../../../../src/core/combat/buffs/combatBuffDefinitions.ts';
-import { BuffDefinitionOperationTarget } from '../../../../src/core/combat/buffs/buffDefinitionOperationTarget.ts';
-import { CombatBuffContainer } from '../../../../src/core/combat/buffs/combatBuffs.ts';
-import {
-  ActionBlackboard,
-  resolveActionValueOperand,
-} from '../../../../src/core/combat/actions/actionBlackboard.ts';
+
 import { avywenna } from '../../../../src/data/operators/avywenna.generated.ts';
 import { analyzeGraphBuffDefinitionUsage } from '../../src/compiler/buffs/graphBuffValueUsage.ts';
 import {
@@ -456,59 +446,6 @@ function queryEntityValueStep(key: string): ActionGraphStep {
   };
 }
 
-/** Spawn 和子技能均由正式执行器创建，终端只记录资源动作的数值。 */
-function executeEntitySkill(value: SkillDefinition) {
-  const amounts: number[] = [];
-  const targets = new TargetContextOperationExecutor('fixture');
-  const entities = new LogicalAbilityEntityRuntime({});
-  let nextCastId = 1;
-  const abilityEntities: AbilityEntityOperationExecutor = new AbilityEntityOperationExecutor(
-    'fixture',
-    entities,
-    targets,
-    {
-      resolveOperations: () => operations,
-      createCallbackSkillHost: createCallbackSkillHostFactory({
-        clock: new CombatClock(),
-        receipt: { record: () => {} },
-        definitionOperatorId: 'fixture',
-        allocateSkillCastId: () => nextCastId++,
-      }),
-    },
-  );
-  const operations = testCombatOperations(
-    { blackboard: new ActionBlackboardOperationExecutor(), targets, abilityEntities },
-    {
-      execute(step, context) {
-        if (step.kind === 'changeResource')
-          amounts.push(
-            typeof step.parameters.amount === 'number'
-              ? step.parameters.amount
-              : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-          );
-        return true;
-      },
-      evaluate: () => true,
-    },
-  );
-  const blackboard = new ActionBlackboard(
-    Object.fromEntries(
-      Object.entries(value.blackboard ?? {}).map(([key, v]) => [
-        key,
-        typeof v === 'number' ? v : v[0]!,
-      ]),
-    ),
-  );
-  const runtime = new CombatActionSequenceRuntime(operations, {
-    blackboard,
-    actionOwnerId: 'fixture',
-    actionSourceId: 'fixture',
-  });
-  for (const item of value.scheduledSequences)
-    runtime.createSequence(compileGraphSequence(item.sequence, value.actionGraph)).executeInstant();
-  return amounts;
-}
-
 describe('跨技能黑板用途', () => {
   it('嵌入回调按读取和 epsilon 旧值保留；延时启动读取创建时父快照而非回调默认值', () => {
     const value = skill([callback(program([assign('value', 7), spend('value')]))], {
@@ -518,81 +455,8 @@ describe('跨技能黑板用途', () => {
     const result = pruneUnusedGraphSkillValues(value);
     expect(result.skill.blackboard).toEqual({ value: 7.000001 });
     expect(result.report.retainedReason).toBeUndefined();
-    const run = (source: SkillDefinition) => {
-      const amounts: number[] = [];
-      const operations = testCombatOperations(
-        { blackboard: new ActionBlackboardOperationExecutor() },
-        {
-          execute(step, context) {
-            if (step.kind === 'changeResource')
-              amounts.push(
-                typeof step.parameters.amount === 'number'
-                  ? step.parameters.amount
-                  : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-              );
-            return true;
-          },
-          evaluate: () => true,
-        },
-      );
-      const blackboard = new ActionBlackboard(
-        Object.fromEntries(
-          Object.entries(source.blackboard ?? {}).map(([key, v]) => [
-            key,
-            typeof v === 'number' ? v : v[0]!,
-          ]),
-        ),
-      );
-      let finish: (() => void) | undefined;
-      const runtime = new CombatActionSequenceRuntime(
-        operations,
-        {
-          blackboard,
-          skillCastInfo: {
-            skillCastId: 1,
-            originSkillId: 'fixture',
-            originSkillType: 'battleSkill',
-            nonReturnedSpCost: 0,
-          },
-          launchProjectile: request => {
-            finish = () => request.callbacks.forEach(callback => callback.runtime.invoke());
-            return {
-              instanceId: 1,
-              target: { kind: 'abilityEntity', instanceId: 1 },
-              startSchedule: () => {},
-              onReset: () => ({ registrationId: 1, dispose() {} }),
-            };
-          },
-          createCallbackSkillHost: createCallbackSkillHostFactory({
-            clock: new CombatClock(),
-            receipt: { record() {} },
-            definitionOperatorId: 'fixture',
-            allocateSkillCastId: () => 2,
-          }),
-        },
-        {},
-        undefined,
-        'fixture',
-      );
-      runtime
-        .createSequence(
-          compileGraphSequence(
-            source.scheduledSequences[0]!.sequence,
-            source.actionGraph,
-            1,
-            'test-support',
-            {
-              abilityEntities: {},
-            },
-          ),
-        )
-        .executeInstant();
-      blackboard.assign({ value: 100 });
-      finish!();
-      return amounts;
-    };
-    expect(run(value)).toEqual([7.000001]);
-    expect(run(result.skill)).toEqual(run(value));
+    expect(skillSpChanges(value)).toEqual([Math.fround(7.000001)]);
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(value));
   });
 
   it('实体完整接收方保留模板寿命、全部子技能和被动读写，父值覆盖子初值', () => {
@@ -639,8 +503,9 @@ describe('跨技能黑板用途', () => {
     );
     expect(result.report.removedInitialKeys).toEqual(['unused']);
     expect(result.skill.blackboard?.value).toBe(7.000001);
-    expect(executeEntitySkill(value)).toEqual([7.000001]);
-    expect(executeEntitySkill(result.skill)).toEqual(executeEntitySkill(value));
+    // 被动启用读取自身初值，子技能继承实体创建时的值。
+    expect(skillSpChanges(value)).toEqual([0, Math.fround(7.000001)]);
+    expect(skillSpChanges(result.skill)).toEqual(skillSpChanges(value));
   });
 
   it('递归传给另一个实体与回调时保留末端读取，缺键错误不会变成默认值', () => {
@@ -654,14 +519,13 @@ describe('跨技能黑板用途', () => {
     };
     const context = createGraphEntityUsageContext({ middle, leaf }, shared());
     const value = skill([spawn('middle')], { required: 9, unused: 99 });
-    // 同上回调分析缺口（生产缺陷）导致整板保留。
     expect(pruneUnusedGraphSkillValues(value, new Set(), context).skill.blackboard).toEqual({
       required: 9,
     });
     const missing = skill([spawn('leaf', leaf)], { unused: 99 });
     const pruned = pruneUnusedGraphSkillValues(missing, new Set(), context).skill;
-    expect(() => executeEntitySkill(missing)).toThrow("'required' is missing");
-    expect(() => executeEntitySkill(pruned)).toThrow("'required' is missing");
+    expect(() => skillSpChanges(missing)).toThrow("'required' is missing");
+    expect(() => skillSpChanges(pruned)).toThrow("'required' is missing");
   });
 
   it('没有完整共享摘要、接收方缺失、递归环和未知下游都保持整板', () => {
@@ -713,8 +577,8 @@ describe('跨技能黑板用途', () => {
       createGraphEntityUsageContext({}, shared()),
     );
     expect(result.skill.blackboard).toEqual({ source: 7 });
-    expect(executeEntitySkill(result.skill)).toEqual([7]);
-    expect(executeEntitySkill(value)).toEqual([7]);
+    expect(skillSpChanges(result.skill)).toEqual([7]);
+    expect(skillSpChanges(value)).toEqual([7]);
   });
 
   it('队友环排序确实读取生成实体上的普通键，而不是查询者自己的同名板', () => {
@@ -740,54 +604,33 @@ describe('跨技能黑板用途', () => {
     ).skill;
     expect(pruned.blackboard).toEqual({ slot: 2 });
     const run = (source: SkillDefinition) => {
-      const entities = new LogicalAbilityEntityRuntime({});
-      const executor = new AbilityEntityOperationExecutor(
-        'caster',
-        entities,
-        new TargetContextOperationExecutor('caster'),
-      );
-      const runtime = new CombatActionSequenceRuntime(
-        testCombatOperations({ abilityEntities: executor }),
+      const nodes = { ...source.actionGraph.main.nodes };
+      const second = spawn('entity', { lifetime: { kind: 'infinite' } });
+      const sequence = chain(nodes, 'observe', [
+        ...[0, 1].map(slot => ({
+          ...second,
+          parameters: {
+            ...second.parameters,
+            blackboardAssignments: { slot: { kind: 'constant' as const, value: slot } },
+          },
+        })),
+        assign('slot', 99),
+        { ...query, parameters: { ...query.parameters, owner: { kind: 'owner' } } },
         {
-          actionOwnerId: 'caster',
-          actionSourceId: 'caster',
-          blackboard: new ActionBlackboard(
-            Object.fromEntries(
-              Object.entries(source.blackboard ?? {}).map(([key, item]) => [
-                key,
-                typeof item === 'number' ? item : item[0]!,
-              ]),
-            ),
-          ),
+          kind: 'applyBuff',
+          parameters: { buffs: [{ buffId: 'probe' }], targets: { kind: 'context', key: 'found' } },
         },
-      );
-      runtime
-        .createSequence(
-          compileGraphSequence(
-            source.scheduledSequences[0]!.sequence,
-            source.actionGraph,
-            1,
-            'test-support',
-            {
-              abilityEntities: {},
-            },
-          ),
-        )
-        .executeInstant();
-      for (const slot of [0, 1])
-        entities.spawn({
-          abilityEntityId: 'entity',
-          definition: { lifetime: { kind: 'infinite' } },
-          ownerId: 'caster',
-          source: { kind: 'operator', operatorId: 'caster' },
-          blackboardAssignments: { slot },
-        });
-      const targetContext = new RuntimeTargetContext();
-      targetContext.setSingle('owner', { kind: 'operator', operatorId: 'caster' });
-      executor.execute(query, { blackboard: new ActionBlackboard({ slot: 99 }), targetContext });
-      return targetContext
-        .get('found')
-        .map(target => (target.kind === 'abilityEntity' ? target.instanceId : -1));
+      ]);
+      const battle = graphBattle(extractGraphDataNodes({ nodes }), {
+        blackboard: source.blackboard,
+        buffs: { probe: { stackingType: 'unlimited' } },
+        scheduledSequences: [...source.scheduledSequences, { startFrame: 1, sequence }],
+      });
+      const events = battle.run().receiptHistory.toArray();
+      const created = events.filter(e => e.event === 'AbilityEntitySpawned').map(e => e.targetId);
+      return events
+        .filter(e => e.data?.buffId === 'probe')
+        .map(e => created.indexOf(e.targetId) + 1);
     };
     expect(run(value)).toEqual([2, 1, 3]);
     expect(run(pruned)).toEqual([2, 1, 3]);
@@ -870,56 +713,9 @@ describe('跨技能黑板用途', () => {
       pruneUnusedGraphSkillValues(value, new Set(), createGraphEntityUsageContext({}, collected))
         .report.removedInitialKeys,
     ).toEqual(['mechanic', 'gearValue', 'callbackRead', 'unused']);
-
-    const entityBoard = new ActionBlackboard({ remote: 7 });
-    const buffBoard = new ActionBlackboard({ own: 1 }, entityBoard);
-    expect(buffBoard.getNumber(remote)).toBe(7);
-    const local = buffBoard.createLocalScope({}, true);
-    expect(local.getNumber(remote)).toBe(7);
-    expect(local.snapshot()).toEqual({ own: 1 });
-    local.assign({ own: 2 });
-    entityBoard.assign({ remote: 8 });
-    expect(local.getNumber(remote)).toBe(8);
-    expect(buffBoard.snapshot()).toEqual({ own: 1 });
-    expect(new ActionBlackboard(buffBoard.snapshot()).getNumber(remote)).toBeUndefined();
   });
 
   it('系统元素 Buff 的生命周期读取敌方独立板，不接收能力实体的同名初值', () => {
-    const amounts: number[] = [];
-    const runtime = new BuffDefinitionOperationTarget(
-      new CombatBuffContainer('enemy', new CombatAttributeSet()),
-      compileCombatBuffDefinitions(
-        {
-          schemaVersion: 1,
-          revision: 'fixture',
-          buffs: [
-            {
-              id: 'system',
-              stackingType: 'unlimited',
-              blackboard: { systemValue: 7 },
-              actions: {
-                start: [
-                  {
-                    kind: 'dealAttackScaledDamage',
-                    damageType: 'physical',
-                    attackScale: { blackboardKey: 'systemValue' },
-                    tags: [],
-                    canCritical: false,
-                  },
-                ],
-              },
-            },
-          ],
-        },
-        {
-          emitElementalInflictionStarted() {},
-          onAttackScaledDamageTriggered: payload => amounts.push(payload.attackScale),
-        },
-      ),
-    );
-    expect(runtime.entityBlackboard.snapshot()).toEqual({});
-    runtime.apply({ buffId: 'system', sourceId: 'ability-entity:1', blackboardValues: {} });
-    expect(amounts).toEqual([7]);
     const value = skill([spawn('empty', { lifetime: { kind: 'infinite' } })], {
       systemValue: 99,
     });

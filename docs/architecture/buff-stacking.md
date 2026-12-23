@@ -4,13 +4,14 @@ Buff 的叠加方式由战斗运行时执行。结果投影读取实例身份、
 
 ## 分组与身份
 
-- 每个接收者的 `CombatBuffContainer` 独立分组，组键为 `stackingKey ?? id`。
+- [BuffStore](../../packages/battle-kernel/rust/buff_store.rs) 按接收者索引实例。接收者内的组键由 `stackingKey ?? id` 确定。
 - 来源不参与组键。同一目标收到不同来源的同组 Buff，仍执行同一叠加策略；不同 ID 显式使用相同 `stackingKey` 时也会进入同组。
 - 同组必须使用相同 `stackingType`。复用型策略选取组内首个未结束实例；所有旧实例结束后再次施加才创建新实例。
 - 复用保留旧实例的 ID、定义、来源、技能来源、已过时间及已有黑板。仅 `modify` 合并本次输入黑板；刷新寿命不会替换实例或重新执行 Start/Enable。
+- [采用事件技能来源](../../packages/battle-kernel/rust/skills.rs)会显式改写 Buff 保存的施放身份，并立即影响本次响应后续动作。合约「回声」触发的回能仍由合约 Buff 直接施加，技能来源则指向当次连携。
 - 独立实例有自己的结束时刻和来源。结束不等于立即回收：目录和切面可以暂存已结束实例，但计数、选优和复用忽略它们。
 
-入口见 [CombatBuffContainer.add / BuffStackingGroup](../../src/core/combat/buffs/combatBuffs.ts)。
+[施加入口](../../packages/battle-kernel/rust/buffs.rs)在每次执行时按接收者和组键查找成员。结束与回收之间的实例不能重新加入候选。
 
 ## 四种不能混用的数量
 
@@ -23,7 +24,7 @@ Buff 的叠加方式由战斗运行时执行。结果投影读取实例身份、
 
 启用实例数是另一项可派生统计：只数启用且未结束的对象，不加总强化层数。它和生效层数也不总相等。
 
-现有 `getCountById`、`getCountByIds`、`getCountByTags` 是**所有未结束实例的强化层数之和**，包含停用候选；`getInstanceCountByIds` / `getInstanceCountByTags` 才是实例数，`getDistinctIdCountByTags` 数不同定义 ID。查询的这些语义不能为了图标正确而改成“只数启用实例”。施加成功次数也不是任何一种层数，刷新旧实例同样可以产生成功事件。
+按 ID 或标签查询层数时，统计所有未结束实例的强化层数之和，包含停用候选。查询实例数时只计实例，查询不同定义的数量时按定义 ID 去重。同一实例被刷新多次也可以多次施加成功。
 
 属性修正按实例强化层数创建副本，实际公式继续由属性槽和具体效果定义决定。生效层数不意味着所有伤害、护盾或生命周期动作都统一乘上这个数字。
 
@@ -65,11 +66,11 @@ Buff 的叠加方式由战斗运行时执行。结果投影读取实例身份、
 
 ### 上限求值
 
-`stack`、三种普通强化方式、`highPriorityWithMaxStack` 和 `timedGrowingEnhance` 从首次施加的定义默认黑板与本次输入覆盖值求出组上限，并保存为 `BuffStackingState.maxStackCount`。仍有未结束成员时，后续施加的不同上限不会覆盖该值；整组结束后的新一轮重新求值。
+`stack`、三种普通强化方式、`highPriorityWithMaxStack` 和 `timedGrowingEnhance` 从首次施加的定义默认黑板与本次输入覆盖值求出组上限，并将结果保存在实例的 `limit` 中。仍有未结束成员时，后续施加的不同上限不会覆盖该值；整组结束后的新一轮重新求值。
 
-省略上限等价于 0。0 对 `stack`、普通强化和定时成长表示不设上限，对 `highPriorityWithMaxStack` 表示没有候选启用。负值、小数、非有限值和非安全整数被拒绝，不表示无限。其他类型不读取此上限。
+省略上限等价于 0。0 对 `stack`、普通强化和定时成长表示不设上限，对 `highPriorityWithMaxStack` 表示没有候选启用。非整数、非有限值和超出安全整数范围的值会报错。负整数按 0 处理。其他类型不读取此上限。
 
-运行时组计数是执行细节：独立候选型记录未结束实例数，强化型记录强化层数；不能直接把 `currentStackCount` 当作通用显示层数。
+独立候选的数量取未结束实例数，强化型的层数由同一实例持有。展示还需要考虑启用状态。
 
 ### 寿命与强化动作
 
@@ -81,7 +82,11 @@ Buff 的叠加方式由战斗运行时执行。结果投影读取实例身份、
 - 定时成长要求周期大于 `0.00001`。大步长会补齐已到期周期；自然成长不执行外部施加的 Before/After。外部强化未满层时保留当前周期余量；达到正上限时重置为完整周期。满层期间停止计时，之后扣层再等待该周期。
 - 减少强化层数后重算属性和组计数；扣尽时尝试结束实例。普通结束、手动扣层、再次施加和自然成长是不同事件，不能互相模拟。
 
-算法见 [buffStackingExecution](../../src/core/combat/buffs/buffStackingExecution.ts) 和 [buffLifecycleExecution](../../src/core/combat/buffs/buffLifecycleExecution.ts)。
+新实例先完成首次启用、适用的强化回调和层数通知，再登记到宿主的更新与释放列表。回调中新增的子实例可能先于父实例登记。回调返回后按实例 ID 重新查找，不能沿用回调前的数组下标。
+
+动作序列每执行一步都要检查宿主能否继续执行。例如伤害使敌人死亡并释放了 Buff，序列中后续的顿帧与附加效果就不再触发。已经启动的动作仍需执行结束清理。
+
+[叠加与生命周期](../../packages/battle-kernel/rust/buffs.rs)共用加层入口，满层时恢复完整周期。
 
 ## 从运行时事实到显示
 
@@ -91,26 +96,25 @@ Buff 的叠加方式由战斗运行时执行。结果投影读取实例身份、
 
 这样所有 13 种策略使用同一规则：先确定实例是否实际启用，再计算有效层数和语义角标。不设 `highPriority → 1` 之类类型捷径，不按 `maxStackCount` 在界面截断，也不把重复 Apply 当作无限叠加。`displayCount` 只解释启用实例的图标等级，不恢复停用候选的贡献。
 
-回执入口见 [standardPlayerDamageEnvironment](../../src/core/combat/runtime/standardPlayerDamageEnvironment.ts)，投影职责见[结果与来源](results.md)。
+[内核回执](../../packages/battle-kernel/rust/receipts.rs)记录状态变化。[发布层](../../packages/battle-kernel/bridge/publish.mjs)结合实例来源与定义生成[公共 Buff 回执](../../src/core/combat/receipt/buffReceiptProjection.ts)，下游职责见[结果与来源](results.md)。
 
 ## 切面恢复
 
-切面保存组成员实例编号、组上限和组计数，也保存各实例的强化层数、启用/结束状态、优先级、剩余寿命与成长周期余量。恢复时先按保存的数据绑定实例，再重建叠层组和父子关系；不重新求组上限、不重新执行 Start/Enable/强化动作，也不因为恢复而追加展示事件。
+[切面](checkpoints.md)直接保存容器及实例状态，包括宿主、来源、组上限、层数、启用和结束状态、优先级、剩余寿命与成长周期余量。恢复沿用已有的实例和关联，不再执行 Start、Enable 或强化动作。
 
 未来施加仍使用恢复出的组上限，未来结束继续按当前候选排序选优。只保存一个合并图标或一个截断后的层数，不能满足这些分支语义。
 
 ### 输入校验、空组与添加冷却
 
-`enhanceAndRefresh` 与 `enhanceAndOverwriteDuration` 在增强回调和层数变更前解析并校验本次寿命，非法寿命不会先执行增强。叠层组类型属于切面状态；成员全部回收后仍保留，恢复空组不执行任何实例生命周期，之后施加仍遵守原类型约束。
+`enhanceAndRefresh` 与 `enhanceAndOverwriteDuration` 在增强回调和层数变更前解析并校验本次寿命，非法寿命不会先执行增强。叠加策略取自编译后的定义。组内没有存活实例时，再次施加会按本次输入计算上限。
 
 添加冷却在创建/叠层前登记，`unique` 等策略随后拒绝本次施加也不撤销。`ignoreAddingCooldown` 只跳过已有冷却检查，不跳过登记。冷却登记不能移到“成功添加后”。
 
 ## 编译与验证入口
 
 - [公共契约](../../packages/game-data-contract/src/buffs.ts) 枚举全部 13 种策略；[资源解析](../../tools/game-data-compiler/src/source/buffRuntime.ts) 的 13 个源枚举与其一一对应。
-- [游戏数据投影](../../tools/game-data-compiler/src/compiler/buffs/buffRuntimeProjection.ts) 保留叠加类型、显式组键、优先级、上限及寿命操作数；[场景编译](../../src/core/compiler/compileProgramDefinitions.ts) 保留这些字段，只绑定程序入口。
+- [游戏数据投影](../../tools/game-data-compiler/src/compiler/buffs/buffRuntimeProjection.ts) 保留叠加类型、显式组键、优先级、上限及寿命操作数；[场景编译](../../src/core/compiler/compileBuff.ts) 保留这些字段，只绑定程序入口。
 - 源 Buff 的时间线动作仅为 `Unlimited`、`Stack`、`Unique` 编译。不能为了统一叠层显示而给其他策略补执行时间线。
-- [容器测试](../../src/core/combat/buffs/combatBuffs.test.ts) 覆盖复用身份、跨来源施加、13 种策略、动态上限、0 上限、非法上限、寿命平手、满层回调、定时成长、属性刷新与容器恢复。
-- [叠层算法测试](../../src/core/combat/buffs/buffStackingExecution.test.ts) 覆盖同步 BeforeEnhance 改层后再判上限、增减层恢复以及选优过程中同步回收成员。
+- [容器测试](../../packages/battle-kernel/rust/buff_store.rs)核对注册和回收后的宿主顺序。[成长计时测试](../../packages/battle-kernel/checks/buffLifecycle.test.ts)用备用箭的正式定义验证未满层补箭、满层后扣箭和切面恢复。
 
 展示回归还应覆盖停用候选先到期、主候选结束后的补位、跨 ID 共享组、跨来源、同帧多次启停、纯展示子项、等级角标和切面恢复分支。显示修改必须保持战斗结果与原查询语义不变。

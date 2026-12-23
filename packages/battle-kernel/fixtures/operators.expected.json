@@ -1,0 +1,594 @@
+{
+  "akekuri-solo": {
+    "entries": 1250,
+    "hits": 21,
+    "damage": 10675.64068,
+    "poise": 236,
+    "sp": 300,
+    "digest": "CseXTq/+Vg1CNMaHwsFbkUAkpUIhn+O9LaAxJckciXg="
+  },
+  "akekuri-multi": {
+    "entries": 1313,
+    "hits": 39,
+    "damage": 16799.72382,
+    "poise": 236,
+    "sp": 300,
+    "digest": "SOOqs3ku2b6NFo6/j7wT8QbKhZMzSfRAn2NNH5CqwzI="
+  },
+  "alesh-solo": {
+    "entries": 1212,
+    "hits": 20,
+    "damage": 15023.2167,
+    "poise": 216,
+    "sp": 300,
+    "digest": "aEqVDb4P5roSEkzMa3LEERaAC2+gRuFHEdmK9Kzb6Sc="
+  },
+  "alesh-multi": {
+    "entries": 1271,
+    "hits": 37,
+    "damage": 24819.28335,
+    "poise": 216,
+    "sp": 300,
+    "digest": "OZ4A6DNVyZDHxGoPL59lN6H6ZJBepzQVsc2VIfRgTGA="
+  },
+  "antal-solo": {
+    "entries": 1265,
+    "hits": 22,
+    "damage": 10245.91294,
+    "poise": 260,
+    "sp": 300,
+    "digest": "3cKJSYfHLibDRYHw8rdbfr9F/j74e0DN92WpCLEONvY="
+  },
+  "antal-multi": {
+    "entries": 1272,
+    "hits": 23,
+    "damage": 10551.46138,
+    "poise": 285,
+    "sp": 300,
+    "digest": "TWT1L1PDQSQwJBk56xbanPa0W6CPBTDRFBbpKh7H34c="
+  },
+  "arcane-solo": {
+    "entries": 1843,
+    "hits": 47,
+    "damage": 25674.94787,
+    "poise": 216,
+    "sp": 300,
+    "digest": "zLMJ5RWo2wwyf35tjQOSxXbRcgSKzWNLvA6n5SzFNq0="
+  },
+  "arcane-multi": {
+    "entries": 1983,
+    "hits": 87,
+    "damage": 44533.51198,
+    "poise": 216,
+    "sp": 300,
+    "digest": "0+CTpn1BZEQ/hrEIoYQPDeuV0kQ/+Sv8O2jfhufntwI="
+  },
+  "arclight-solo": {
+    "entries": 1250,
+    "hits": 30,
+    "damage": 14094.57993,
+    "poise": 228,
+    "sp": 300,
+    "digest": "oQ9P95UhMtiftWjCqgHrN2X8+SjATsURPsq3YTTPg9Y="
+  },
+  "arclight-multi": {
+    "entries": 1390,
+    "hits": 55,
+    "damage": 22769.08503,
+    "poise": 228,
+    "sp": 300,
+    "digest": "WxPS5yMw5QnEZd3CcACbD/jw1yyqlD3+cgGGH+wO3Ek="
+  },
+  "ardelia-solo": {
+    "entries": 3451,
+    "hits": 66,
+    "damage": 18568.67237,
+    "poise": 201,
+    "sp": 300,
+    "digest": "/nONt/Y9zTIQII6fJ0DyZtAj53G+4JR93KSmpJ0b19o="
+  },
+  "ardelia-multi": {
+    "entries": 3614,
+    "hits": 82,
+    "damage": 29210.42056,
+    "poise": 201,
+    "sp": 300,
+    "digest": "QwvoDW6xP1rAt/5iwWgEZskXBJ8NqbLoXhk+viT4/F8="
+  },
+  "avywenna-solo": {
+    "entries": 3706,
+    "hits": 24,
+    "damage": 17033.70998,
+    "poise": 201,
+    "sp": 300,
+    "digest": "tbkE030ciBve//G6ZwMdkA4c11g9I5yUrObV4FGKqKE="
+  },
+  "avywenna-multi": {
+    "entries": 3751,
+    "hits": 40,
+    "damage": 26354.49679,
+    "poise": 201,
+    "sp": 300,
+    "digest": "GcNybMl7s1qtDvHwszg74CMG4Nvfwih6TL0UpKO8kng="
+  },
+  "camille-solo": {
+    "entries": 1837,
+    "hits": 60,
+    "damage": 22632.43476,
+    "poise": 199,
+    "sp": 300,
+    "digest": "GVIIjTjP9PW758L1RvBebyk/by+8esgKL3j3G8HCSVc="
+  },
+  "camille-multi": {
+    "entries": 2091,
+    "hits": 108,
+    "damage": 36073.14632,
+    "poise": 199,
+    "sp": 300,
+    "digest": "MkVZYU4oPLLW4ptycMAYzTGV7VEmhRaodEO8+tArDb8="
+  },
+  "catcher-solo": {
+    "entries": 1162,
+    "hits": 27,
+    "damage": 15248.41032,
+    "poise": 206,
+    "sp": 300,
+    "digest": "rLCud+iMeaSZaUQOWrWB9P1aoJuJ2IIxjzgm/Auzf70="
+  },
+  "catcher-multi": {
+    "entries": 1288,
+    "hits": 62,
+    "damage": 28302.91069,
+    "poise": 206,
+    "sp": 300,
+    "digest": "UENEjlXl07N0WSkXHXGIrh0TLvWidsDBRpdpn6UfNxE="
+  },
+  "chen-qianyu-solo": {
+    "entries": 1315,
+    "hits": 31,
+    "damage": 22332.50122,
+    "poise": 193,
+    "sp": 300,
+    "digest": "zAREpIph61bKm9IOtVXcIq0Cvf7TSWNgPXnH1J9lsns="
+  },
+  "chen-qianyu-multi": {
+    "entries": 1399,
+    "hits": 50,
+    "damage": 29608.79461,
+    "poise": 228,
+    "sp": 300,
+    "digest": "sySL4M4jGpUxGpxIeOPFvlAeutfaMevfGP7sjQ3bBZ0="
+  },
+  "da-pan-solo": {
+    "entries": 1239,
+    "hits": 27,
+    "damage": 20638.49669,
+    "poise": 195,
+    "sp": 300,
+    "digest": "5/K/TiI0eR2uLjrmmehhjlvhu7/fw+/VGn4lI2Tel8c="
+  },
+  "da-pan-multi": {
+    "entries": 1401,
+    "hits": 48,
+    "damage": 32702.23405,
+    "poise": 195,
+    "sp": 300,
+    "digest": "hnPivZsEY6jt9Mk4rQ/kNstpAocbc+PopG1XxZ+KgTI="
+  },
+  "ember-solo": {
+    "entries": 1347,
+    "hits": 19,
+    "damage": 17656.15971,
+    "poise": 165,
+    "sp": 300,
+    "digest": "g1pHCWiIMbRSGhPRsl4zz4H9RTDrWR8ZI+ZXbTF1IcQ="
+  },
+  "ember-multi": {
+    "entries": 1481,
+    "hits": 32,
+    "damage": 28597.6322,
+    "poise": 165,
+    "sp": 300,
+    "digest": "rmXt0cW51kRHjqdjXSIe4YWnsB06GtSNqlmgABb74iE="
+  },
+  "endministrator-solo": {
+    "entries": 1359,
+    "hits": 25,
+    "damage": 13042.69257,
+    "poise": 209,
+    "sp": 300,
+    "digest": "VwSfBrUGw4nXIkvJUKeRp6CmNC5I6PtFGk5sbksWtqc="
+  },
+  "endministrator-multi": {
+    "entries": 1446,
+    "hits": 46,
+    "damage": 21054.84229,
+    "poise": 219,
+    "sp": 300,
+    "digest": "1t19SLMYfLP0UPh7NFoJ6rOnzn0SDNmlaUsQh1oaOS4="
+  },
+  "estella-solo": {
+    "entries": 1179,
+    "hits": 17,
+    "damage": 15866.58966,
+    "poise": 206,
+    "sp": 300,
+    "digest": "vqWcw0GWL30CVe5OKs0O8Wysy37kK0ct2/Tpouz9Fz0="
+  },
+  "estella-multi": {
+    "entries": 1249,
+    "hits": 31,
+    "damage": 24719.90138,
+    "poise": 206,
+    "sp": 300,
+    "digest": "0bYQu8xY+kuF0eXVO44VJ4Bptvi9PP1QnZ3NHuybKOA="
+  },
+  "fluorite-solo": {
+    "entries": 1675,
+    "hits": 19,
+    "damage": 16223.37813,
+    "poise": 190,
+    "sp": 300,
+    "digest": "csnqDnzHvQ2aka7uVVBPSRGygNQrlZFc+ivG60jIOL8="
+  },
+  "fluorite-multi": {
+    "entries": 1708,
+    "hits": 21,
+    "damage": 18490.38057,
+    "poise": 250,
+    "sp": 300,
+    "digest": "nEI49yjJBgWDh2+PlFWhD6HzndeinxMDF0mZOURM+vQ="
+  },
+  "gilberta-solo": {
+    "entries": 1587,
+    "hits": 41,
+    "damage": 17676.32688,
+    "poise": 212.99999904632568,
+    "sp": 300,
+    "digest": "00kDhuOpwC/RvGw78UEAnvyy/HL1rOhaKrii0bo5hlQ="
+  },
+  "gilberta-multi": {
+    "entries": 1789,
+    "hits": 50,
+    "damage": 25136.95517,
+    "poise": 228.99999952316284,
+    "sp": 300,
+    "digest": "xgexT2ZTAIE1ZzQKraoDrq1YXIwr1LBLHumxNtcAl64="
+  },
+  "kay-solo": {
+    "entries": 1675,
+    "hits": 41,
+    "damage": 18445.05226,
+    "poise": 221,
+    "sp": 300,
+    "digest": "nqnCoVWpTGWZCfmE1n00KoLv5iOU6s3gLSrGEXifWYM="
+  },
+  "kay-multi": {
+    "entries": 1785,
+    "hits": 67,
+    "damage": 27226.18871,
+    "poise": 226,
+    "sp": 300,
+    "digest": "3NVRambcUijAJPfavT+qL0bLCYX8Rytd+O0VhXm2VYY="
+  },
+  "laevatain-solo": {
+    "entries": 2147,
+    "hits": 60,
+    "damage": 29485.98046,
+    "poise": 180,
+    "sp": 300,
+    "digest": "aAHQuwUy9FgUcseHRGG+imLD35cYX+pBHdq5TvNbLvE="
+  },
+  "laevatain-multi": {
+    "entries": 2337,
+    "hits": 101,
+    "damage": 50789.74726,
+    "poise": 190,
+    "sp": 300,
+    "digest": "5xxhRixVMzjRuLl2tUCyERCnCRxSjB+XXUDpPaTEKaU="
+  },
+  "last-rite-solo": {
+    "entries": 1101,
+    "hits": 22,
+    "damage": 23358.4518,
+    "poise": 215,
+    "sp": 300,
+    "digest": "OsdqQC2XIPlB+USik/Caw5bZYWbf7PVGGAtgh66EbCc="
+  },
+  "last-rite-multi": {
+    "entries": 1177,
+    "hits": 43,
+    "damage": 42422.26458,
+    "poise": 215,
+    "sp": 300,
+    "digest": "YgTJ+P3jY1jKhyA/BFZ5rfxGqbp8Z2iE81lz1yIZ+Tg="
+  },
+  "lifeng-solo": {
+    "entries": 1313,
+    "hits": 34,
+    "damage": 26821.8067,
+    "poise": 182,
+    "sp": 300,
+    "digest": "XfLz9Mzg26SULo7Kjh7QwqI6t1BFyr0PinZYBYG/wFI="
+  },
+  "lifeng-multi": {
+    "entries": 1410,
+    "hits": 59,
+    "damage": 44063.26877,
+    "poise": 182,
+    "sp": 300,
+    "digest": "UAuRKd+esKq4YP5tz/ozXFpC7b6Yg1q0jpI95/Xu5oo="
+  },
+  "liino-solo": {
+    "entries": 2541,
+    "hits": 104,
+    "damage": 21127.71137,
+    "poise": 231,
+    "sp": 300,
+    "digest": "ANKHwhZOy4xZxJo6/85F+JbakQ8oirYMDD3kjX3EC1A="
+  },
+  "liino-multi": {
+    "entries": 2646,
+    "hits": 159,
+    "damage": 34373.11539,
+    "poise": 231,
+    "sp": 300,
+    "digest": "2Er/aZ8vfodup5fybH7Av6HhkonZWdV23yYTscI9ccg="
+  },
+  "mifu-solo": {
+    "entries": 2092,
+    "hits": 38,
+    "damage": 28917.38974,
+    "poise": 174.2,
+    "sp": 300,
+    "digest": "kow1oQWgZQMy8BqVZXdzOERtGfk2s8ooZZVwCJE/zjc="
+  },
+  "mifu-multi": {
+    "entries": 2296,
+    "hits": 67,
+    "damage": 44242.2763,
+    "poise": 174.2,
+    "sp": 300,
+    "digest": "R1AtBEsR7xAKyFuJ5DakLbh+lQ8S079Hf+6Y5zD0WAo="
+  },
+  "mimino-solo": {
+    "entries": 2135,
+    "hits": 81,
+    "damage": 16400.5933,
+    "poise": 218,
+    "sp": 300,
+    "digest": "fwc3GNbOGZHkTKiGcoXGUlnKrV6tKn+y8o1G3lHgsoM="
+  },
+  "mimino-multi": {
+    "entries": 2193,
+    "hits": 88,
+    "damage": 20475.23108,
+    "poise": 218,
+    "sp": 300,
+    "digest": "EdnEPdfFbapR5XZdntFFPi5ssRCTDeso3g86AZhU9Qg="
+  },
+  "minghe-solo": {
+    "entries": 2123,
+    "hits": 47,
+    "damage": 29689.45155,
+    "poise": 183.2,
+    "sp": 300,
+    "digest": "cGxQm9Z9AMLRIMjJmDsZb6iQwSXnoroWZvKoAMBBpu4="
+  },
+  "minghe-multi": {
+    "entries": 2326,
+    "hits": 77,
+    "damage": 46970.23367,
+    "poise": 183.2,
+    "sp": 300,
+    "digest": "h8NvYG9yvgbXquRCSTaItxjRdfHctoXCKlwtT9gINEQ="
+  },
+  "perlica-solo": {
+    "entries": 1223,
+    "hits": 20,
+    "damage": 14955.98521,
+    "poise": 220,
+    "sp": 300,
+    "digest": "sriUYeKeWxnthfaxsKtT7bhBXq+k9ZQmvDzipsMgX6I="
+  },
+  "perlica-multi": {
+    "entries": 1240,
+    "hits": 23,
+    "damage": 21204.91251,
+    "poise": 245,
+    "sp": 300,
+    "digest": "8I1vgweLczbFS5wy4iTM2Ulc+Xw+HiCFDh7JhNgWl5k="
+  },
+  "pogranichnik-solo": {
+    "entries": 1487,
+    "hits": 34,
+    "damage": 13837.1126,
+    "poise": 231,
+    "sp": 300,
+    "digest": "ZuPxtOVTcFy7RBWKv7qE8Wq2Ev2Tr37TjpTileIowsc="
+  },
+  "pogranichnik-multi": {
+    "entries": 1524,
+    "hits": 63,
+    "damage": 21693.28278,
+    "poise": 231,
+    "sp": 300,
+    "digest": "4ETW4i34c1U6ZUlEi8fQNJ2wbw+bLsqDyBMODC1cX4c="
+  },
+  "purrchena-solo": {
+    "entries": 1508,
+    "hits": 26,
+    "damage": 16452.45101,
+    "poise": 183,
+    "sp": 300,
+    "digest": "Af0wdLIysEE7fB1V4twdkSpgVAwf0BP346QcyL8C04E="
+  },
+  "purrchena-multi": {
+    "entries": 1633,
+    "hits": 50,
+    "damage": 27951.63978,
+    "poise": 183,
+    "sp": 300,
+    "digest": "4dboe9INGgI2WLU7gpqCFuoQpe1PsBK97wxT1Ar9eu0="
+  },
+  "rossi-solo": {
+    "entries": 1955,
+    "hits": 65,
+    "damage": 25474.15918,
+    "poise": 224,
+    "sp": 300,
+    "digest": "s917ttP8I3RhGgsEgJ5w0XepRN9PtMvexcWMehR0tD0="
+  },
+  "rossi-multi": {
+    "entries": 2143,
+    "hits": 124,
+    "damage": 46120.87549,
+    "poise": 224,
+    "sp": 300,
+    "digest": "cON/V5hyWNPCOrOfYTOk0UIUW5Ap/xyK/bQCTjYD9MA="
+  },
+  "si-solo": {
+    "entries": 2143,
+    "hits": 51,
+    "damage": 16002.38718,
+    "poise": 214,
+    "sp": 300,
+    "digest": "Bux83xMJWGu6bguJP54RcapSiFOlGvL1vgihL1vQSyI="
+  },
+  "si-multi": {
+    "entries": 2258,
+    "hits": 95,
+    "damage": 27696.55458,
+    "poise": 214,
+    "sp": 300,
+    "digest": "CK0BA+w2n+/A6Ywgie7av7Q0BTGlkNjGHEkikJepGzE="
+  },
+  "snowshine-solo": {
+    "entries": 1156,
+    "hits": 23,
+    "damage": 14310.55065,
+    "poise": 194,
+    "sp": 300,
+    "digest": "1/k1e+vidIgF+uov8idmyGIPK4Jtje2au0tzdT4JBVI="
+  },
+  "snowshine-multi": {
+    "entries": 1274,
+    "hits": 43,
+    "damage": 23611.34629,
+    "poise": 194,
+    "sp": 300,
+    "digest": "2BG66PqlBiyL80kQ9ACGOSXRzlB0RJFr4CGJv/ufnI0="
+  },
+  "tangtang-solo": {
+    "entries": 2990,
+    "hits": 94,
+    "damage": 20875.31176,
+    "poise": 219,
+    "sp": 300,
+    "digest": "NhyjeXbAQjzzkfZdrVwbzdfJanMcRyYECc7krAyq0sI="
+  },
+  "tangtang-multi": {
+    "entries": 3379,
+    "hits": 155,
+    "damage": 32770.16549,
+    "poise": 237,
+    "sp": 300,
+    "digest": "hn4qfw3BRgKPx6nL+xTPtV/bHhkeZlzqVlyIrPl0h6M="
+  },
+  "typhoeus-solo": {
+    "entries": 3013,
+    "hits": 91,
+    "damage": 20910.97197,
+    "poise": 206,
+    "sp": 300,
+    "digest": "FIXt02+0CNCC/76mREQwoG9idoWG30YNSVQsn4VgWL0="
+  },
+  "typhoeus-multi": {
+    "entries": 3206,
+    "hits": 131,
+    "damage": 25141.02803,
+    "poise": 216,
+    "sp": 300,
+    "digest": "dG9BRvX4p+C1mdO63NbGjYKB1YXoNxeT65Mmj8LK8X0="
+  },
+  "wulfgard-solo": {
+    "entries": 1337,
+    "hits": 42,
+    "damage": 14566.46711,
+    "poise": 228.98,
+    "sp": 300,
+    "digest": "1QDNosu5LYsCZC+GFiG4ddtVZOs7wunkdQGA5J60mfw="
+  },
+  "wulfgard-multi": {
+    "entries": 1381,
+    "hits": 54,
+    "damage": 18198.23169,
+    "poise": 246.98,
+    "sp": 300,
+    "digest": "Og7lKDBDCEt+83R6BeA1BAP+SCKRKdnhhBhw7nnYy1U="
+  },
+  "xaihi-solo": {
+    "entries": 1243,
+    "hits": 15,
+    "damage": 8392.15234,
+    "poise": 260,
+    "sp": 300,
+    "digest": "x+I7jONZGO5ZBW+SeNBSPrDQnK5pg9afhleyLikd6iM="
+  },
+  "xaihi-multi": {
+    "entries": 1284,
+    "hits": 19,
+    "damage": 11982.15565,
+    "poise": 260,
+    "sp": 300,
+    "digest": "BMAk9qR5v4FNjTFiC64emyJvB6Awy7rjrGpPOzsIFOw="
+  },
+  "yvonne-solo": {
+    "entries": 2109,
+    "hits": 56,
+    "damage": 19174.17038,
+    "poise": 216,
+    "sp": 300,
+    "digest": "LPyLjvW6pSEsXjfjZzVcayTB3ODlGwwFGKJBPyVElHo="
+  },
+  "yvonne-multi": {
+    "entries": 2202,
+    "hits": 68,
+    "damage": 27942.47166,
+    "poise": 216,
+    "sp": 300,
+    "digest": "svQq2aQ9yF9IGC+BTrZNwJPgB2C+ko20oRTDjZSHKio="
+  },
+  "zhuang-fangyi-solo": {
+    "entries": 2220,
+    "hits": 49,
+    "damage": 24441.19233,
+    "poise": 181,
+    "sp": 300,
+    "digest": "LWCZRvavPv+i0a1GXnoYOzL/7ZyupfKMAwQ1x581DYo="
+  },
+  "zhuang-fangyi-multi": {
+    "entries": 2295,
+    "hits": 76,
+    "damage": 37176.1377,
+    "poise": 191,
+    "sp": 300,
+    "digest": "ebjqVRbkvmhOTRC5yiXN2UQrtvjT6ZHHE4MbprSbjMI="
+  },
+  "xaihi-recast": {
+    "entries": 691,
+    "hits": 0,
+    "damage": 0,
+    "poise": 1,
+    "sp": 266.66667,
+    "digest": "mP8RiDWHukemDtMthGzRrPnMi5Ff3jkWdydJw8LXCE8="
+  },
+  "rossi-recast": {
+    "entries": 977,
+    "hits": 25,
+    "damage": 9323.37796,
+    "poise": 1,
+    "sp": 276.66667,
+    "digest": "QPgD1upQmdChZpob5ruM5C7lJP11YQ/1/iyqB/aRfyI="
+  }
+}

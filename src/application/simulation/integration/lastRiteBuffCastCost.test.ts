@@ -61,8 +61,10 @@ it('技力不足时连续组内的别礼战技仍先扣费，再返还技力', a
       },
     ],
   });
-  const result = await createEditorSimulationService().simulate(scenario, 300);
-  const entries = result.receiptEntries;
+  const resultReceipts = (
+    await createEditorSimulationService().simulate(scenario, 300)
+  ).receiptHistory.toArray();
+  const entries = resultReceipts;
   expect(entries.some(e => e.event === 'SkillSwitchedToBuff')).toBe(true);
   expect(entries.filter(e => e.event === 'SkillCostRejected')).toEqual([]);
   const changes = entries.filter(e => e.event === 'SpChanged');

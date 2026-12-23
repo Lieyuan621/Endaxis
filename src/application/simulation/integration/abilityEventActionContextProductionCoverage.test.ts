@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ABILITY_EVENTS,
-  type AbilityEvent,
+  ABILITY_EVENT_ACTION_CONTEXT_BINDINGS,
 } from '../../../../packages/game-data-contract/src/abilityEvents';
-import { hasAbilityEventActionContextBinding } from '../../../core/combat/events/abilityEventActionContext';
+
 import { gameDataRepository } from '../../../data/gameDataRepository';
 
 const abilityEvents = new Set<string>(ABILITY_EVENTS);
@@ -49,7 +49,7 @@ function collectMissingBindings(
       const readsTrigger = containsNamedTargetGroup(record.sequence, 'trigger', new WeakSet());
       if (
         (readsInputTarget || readsTrigger) &&
-        !hasAbilityEventActionContextBinding(event as AbilityEvent)
+        !Object.hasOwn(ABILITY_EVENT_ACTION_CONTEXT_BINDINGS, event)
       ) {
         failures.push(
           `${path}: event '${event}' reads ${[

@@ -146,7 +146,7 @@ it('真实干员图经过 Worker 数据包后仍能编译时间轴技能', () =>
     actionPrograms: restored.actionPrograms!,
     getCommonDefinitionSources: () => restored.getCommonDefinitionSources!(),
   });
-  const cast = compiled.operators[0]!.skillCasts![0]!;
+  const cast = compiled.operators[0]!.skillCasts[0]!;
   expect(cast.castId).toBe('cast:graph');
   expect('steps' in cast.program.timelineActions[0]!.sequence).toBe(false);
 });

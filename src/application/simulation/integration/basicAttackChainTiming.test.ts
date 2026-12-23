@@ -1,18 +1,18 @@
+import { createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { describe, expect, it } from 'vitest';
 
 import type { OperatorDefinition } from '../../../core/game-data/operatorDefinition';
 import { createEmptyScenario } from '../../../core/project/createProject';
-import { lifeng, perlica } from '../../../data/operators';
-import * as operators from '../../../data/operators';
+import { lifeng, perlica, typhoeus, chenQianyu, yvonne } from '../../../data/operators';
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { skillSettings } from '../../../data/combat/skillSettings';
+
 import {
   groupPlacedSkillSequence,
   placeSkillGroup,
   placeLibrarySkillGroup,
 } from '../../editor/skillGroupPlacement';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import { resolveCompactSkillSelection } from '../../../ui/timeline/library/compactSkillSelection';
 import { SkillPlacementTransaction } from '../../../ui/timeline/interaction/skillPlacementTransaction';
 import { createScenarioEditorSession } from '../../../test/scenarioEditorSession';
@@ -22,16 +22,7 @@ import {
   projectTimelineHitReceipts,
 } from '../../../ui/timeline/results/timelineHitEffects';
 
-const service = new ScenarioSimulationService({
-  index: gameDataRepository,
-  spellInflictionSettings: skillSettings,
-  resources: {
-    sharedSpGain: { baseGainEfficiency: 1 },
-    spRecoveryPauseDuration: 1.5,
-    ultimateEnergySystemUnlocked: true,
-    normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-  },
-});
+const service = createNodeSimulation(gameDataRepository);
 
 function createChain(operator: OperatorDefinition) {
   const scenario = createEmptyScenario(`chain:${operator.slug}`, '正式模拟普攻接续边界');
@@ -51,12 +42,12 @@ function createChain(operator: OperatorDefinition) {
 
 describe('generated basic attack chain input timing', () => {
   it('浮空连携通过原生切换退出，不等待静态预览的六秒结束点', async () => {
-    const scenario = createChain(operators.typhoeus);
+    const scenario = createChain(typhoeus);
     scenario.tracks[0]!.skillCasts = [];
     const battle = placeSkillGroup({
       scenario,
       trackIndex: 0,
-      operator: operators.typhoeus,
+      operator: typhoeus,
       skillGroupKey: 'battleSkill',
       startFrame: 1,
       ids: { allocate: () => 'floating:battle' },
@@ -64,19 +55,19 @@ describe('generated basic attack chain input timing', () => {
     const combo = placeSkillGroup({
       scenario: battle.scenario,
       trackIndex: 0,
-      operator: operators.typhoeus,
+      operator: typhoeus,
       skillGroupKey: 'floatingComboSkill',
       skillKey: 'chr_0034_typhoea_combo_skillfloating',
       startFrame: 30,
       ids: { allocate: () => 'floating:combo' },
     });
-    const run = await service.simulate(combo.scenario, 240);
-    const interrupted = run.receiptEntries.find(
+    const runReceipts = (await service.simulate(combo.scenario, 240)).receiptHistory.toArray();
+    const interrupted = runReceipts.find(
       entry => entry.data?.castId === 'floating:combo' && entry.event === 'SkillInterrupted',
     );
     expect(interrupted).toMatchObject({ frame: 97, data: { reason: 'castNextSkill' } });
     expect(
-      run.receiptEntries.some(
+      runReceipts.some(
         entry =>
           entry.frame === 97 &&
           entry.event === 'SkillStarted' &&
@@ -85,7 +76,7 @@ describe('generated basic attack chain input timing', () => {
     ).toBe(true);
   });
   it('陈千语连携块尾可接 A1，战技提前窗口不缩短块宽', async () => {
-    const scenario = createChain(operators.chenQianyu);
+    const scenario = createChain(chenQianyu);
     const track = scenario.tracks[0]!;
     track.skillCasts = [
       {
@@ -98,8 +89,8 @@ describe('generated basic attack chain input timing', () => {
         placement: { startFrame: 1 },
       },
     ];
-    const first = await service.simulate(scenario, 100);
-    const width = projectSkillCastTiming(first.receiptEntries).durations.get('chen:combo')!;
+    const firstReceipts = (await service.simulate(scenario, 100)).receiptHistory.toArray();
+    const width = projectSkillCastTiming(firstReceipts).durations.get('chen:combo')!;
     expect(width).toBeGreaterThanOrEqual(41);
     track.skillCasts.push({
       id: 'chen:a1',
@@ -110,25 +101,25 @@ describe('generated basic attack chain input timing', () => {
       },
       placement: { startFrame: 1 + width },
     });
-    const next = await service.simulate(scenario, 100);
+    const nextReceipts = (await service.simulate(scenario, 100)).receiptHistory.toArray();
     expect(
-      next.receiptEntries.filter(
+      nextReceipts.filter(
         entry =>
           entry.event === 'SkillInputCannotInterruptCurrentSkill' &&
           entry.data?.castId === 'chen:a1',
       ),
     ).toEqual([]);
-    expect(projectSkillCastTiming(next.receiptEntries).starts.get('chen:a1')).toBe(1 + width);
+    expect(projectSkillCastTiming(nextReceipts).starts.get('chen:a1')).toBe(1 + width);
   });
 
   it('提弗洛斯强化普攻按各段第一次原生输入窗口紧凑放置', async () => {
-    const scenario = createChain(operators.typhoeus);
+    const scenario = createChain(typhoeus);
     scenario.battle.durationFrames = 240;
     scenario.tracks[0]!.skillCasts = [];
     const battleSkill = placeSkillGroup({
       scenario,
       trackIndex: 0,
-      operator: operators.typhoeus,
+      operator: typhoeus,
       skillGroupKey: 'battleSkill',
       startFrame: 1,
       ids: { allocate: () => 'typhoeus:battle' },
@@ -137,7 +128,7 @@ describe('generated basic attack chain input timing', () => {
     const enhanced = placeLibrarySkillGroup({
       scenario: battleSkill.scenario,
       trackIndex: 0,
-      operator: operators.typhoeus,
+      operator: typhoeus,
       skillGroupKey: 'enhancedBasicAttack',
       startFrame: 30,
       ids: { allocate: () => `typhoeus:floating:${nextId++}` },
@@ -149,9 +140,9 @@ describe('generated basic attack chain input timing', () => {
       ).map(cast => cast.placement.startFrame),
     ).toEqual([30, 49, 68, 87, 116]);
 
-    const run = await service.simulate(enhanced.scenario, 240);
+    const runReceipts = (await service.simulate(enhanced.scenario, 240)).receiptHistory.toArray();
     expect(
-      run.receiptEntries
+      runReceipts
         .filter(
           entry =>
             entry.event === 'SkillInputProcessed' &&
@@ -166,46 +157,48 @@ describe('generated basic attack chain input timing', () => {
       ['typhoeus:floating:4', 116, true],
     ]);
     expect(
-      run.receiptEntries.filter(
+      runReceipts.filter(
         entry =>
           entry.event === 'SkillInputResolutionUnknown' ||
           entry.event === 'SkillInputInterruptionUnknown',
       ),
     ).toEqual([]);
-    const burstHits = run.receiptEntries.filter(
+    const burstHits = runReceipts.filter(
       entry => entry.event === 'DamageApplied' && typeof entry.data?.spellBurstType === 'string',
     );
     expect(burstHits.length).toBeGreaterThan(0);
     const skillMarkerDamageCount = [
-      ...projectTimelineHitOccurrences(projectTimelineHitReceipts(run.receiptEntries)).values(),
+      ...projectTimelineHitOccurrences(projectTimelineHitReceipts(runReceipts)).values(),
     ]
       .flat()
       .reduce((total, occurrence) => total + occurrence.label.damage.length, 0);
     expect(skillMarkerDamageCount).toBe(
-      run.receiptEntries.filter(
+      runReceipts.filter(
         entry => entry.event === 'DamageApplied' && entry.data?.spellBurstType === undefined,
       ).length,
     );
 
     const groupedScenario = groupPlacedSkillSequence(enhanced.scenario, enhanced.skillCastIds);
-    const groupedRun = await service.simulate(groupedScenario, 240);
+    const groupedRunReceipts = (
+      await service.simulate(groupedScenario, 240)
+    ).receiptHistory.toArray();
     const select = (values: ReadonlyMap<string, number>) =>
       new Map([...values].filter(([id]) => enhanced.skillCastIds.includes(id)));
-    const grouped = projectSkillCastTiming(groupedRun.receiptEntries);
-    const original = projectSkillCastTiming(run.receiptEntries);
+    const grouped = projectSkillCastTiming(groupedRunReceipts);
+    const original = projectSkillCastTiming(runReceipts);
     expect(select(grouped.starts)).toEqual(select(original.starts));
     expect(select(grouped.durations)).toEqual(select(original.durations));
   });
 
   it('伊冯未开启强化时回退为强化A1至A4、七个强化A5和强化重击，原场景不留下推测前缀', async () => {
-    const scenario = createChain(operators.yvonne);
+    const scenario = createChain(yvonne);
     scenario.battle.durationFrames = 650;
     scenario.tracks[0]!.skillCasts = [];
     let nextId = 0;
     const placed = placeLibrarySkillGroup({
       scenario,
       trackIndex: 0,
-      operator: operators.yvonne,
+      operator: yvonne,
       skillGroupKey: 'enhancedBasicAttack',
       startFrame: 1,
       ids: { allocate: () => `fallback:${nextId++}` },
@@ -237,14 +230,14 @@ describe('generated basic attack chain input timing', () => {
   });
 
   function placeEnhancedAttack(startFrame: number) {
-    let scenario = createChain(operators.yvonne);
+    let scenario = createChain(yvonne);
     scenario.battle.durationFrames = 650;
     scenario.tracks[0]!.skillCasts = [];
     scenario.tracks[0]!.initialState.ultimateEnergy = 220;
     scenario = placeSkillGroup({
       scenario,
       trackIndex: 0,
-      operator: operators.yvonne,
+      operator: yvonne,
       skillGroupKey: 'ultimate',
       startFrame: 1,
       ids: { allocate: () => 'ultimate' },
@@ -253,7 +246,7 @@ describe('generated basic attack chain input timing', () => {
     return placeLibrarySkillGroup({
       scenario,
       trackIndex: 0,
-      operator: operators.yvonne,
+      operator: yvonne,
       skillGroupKey: 'enhancedBasicAttack',
       startFrame,
       ids: { allocate: () => `enhanced:${nextId++}` },
@@ -339,8 +332,10 @@ describe('generated basic attack chain input timing', () => {
       for (let i = 1; i < casts.length; i++)
         expect(casts[i]!.placement.startFrame).toBeGreaterThan(casts[i - 1]!.placement.startFrame!);
       const groupedScenario = groupPlacedSkillSequence(result.scenario, result.skillCastIds!);
-      const groupedRun = await service.simulate(groupedScenario, 650);
-      const acceptedFrames = (entries: typeof result.run.receiptEntries) =>
+      const groupedRunReceipts = (
+        await service.simulate(groupedScenario, 650)
+      ).receiptHistory.toArray();
+      const acceptedFrames = (entries: typeof groupedRunReceipts) =>
         entries
           .filter(
             entry =>
@@ -349,17 +344,19 @@ describe('generated basic attack chain input timing', () => {
               result.skillCastIds?.includes(String(entry.data.castId)),
           )
           .map(entry => [entry.data!.castId, entry.frame]);
-      expect(acceptedFrames(groupedRun.receiptEntries)).toEqual(
-        acceptedFrames(result.run.receiptEntries),
+      expect(acceptedFrames(groupedRunReceipts)).toEqual(
+        acceptedFrames(result.run.receiptHistory.toArray()),
       );
       expect(placed.scenario.tracks[0]!.skillCasts).toHaveLength(2);
       expect(
-        result.run.receiptEntries.filter(
-          entry =>
-            result.skillCastIds?.includes(String(entry.data?.castId)) &&
-            entry.event.startsWith('SkillInput') &&
-            entry.event !== 'SkillInputProcessed',
-        ),
+        result.run.receiptHistory
+          .toArray()
+          .filter(
+            entry =>
+              result.skillCastIds?.includes(String(entry.data?.castId)) &&
+              entry.event.startsWith('SkillInput') &&
+              entry.event !== 'SkillInputProcessed',
+          ),
       ).toEqual([]);
     },
   );
@@ -424,9 +421,9 @@ describe('generated basic attack chain input timing', () => {
       );
       expect(result.status).toBe('planned');
       if (result.status !== 'planned') return;
-      const interruption = result.run.receiptEntries.find(
-        entry => entry.event === 'SkillInterrupted' && entry.data?.castId === 'cast:3',
-      );
+      const interruption = result.run.receiptHistory
+        .toArray()
+        .find(entry => entry.event === 'SkillInterrupted' && entry.data?.castId === 'cast:3');
       expect(interruption?.frame).toBe(10);
       expect(
         result.scenario.tracks[0]!.skillCasts.find(c => c.id === 'selected:basic')!.placement
@@ -437,7 +434,8 @@ describe('generated basic attack chain input timing', () => {
       );
       expect(placed.scenario).toEqual(before);
       expect(
-        result.run.receiptEntries
+        result.run.receiptHistory
+          .toArray()
           .filter(entry => entry.event === 'SkillInputProcessed' && entry.frame === 10)
           .map(entry => entry.data?.castId),
       ).toEqual(
@@ -512,7 +510,10 @@ describe('generated basic attack chain input timing', () => {
       ),
     ).toBe(true);
     expect(
-      result.run.receiptEntries.filter(e => e.event === 'DamageApplied').map(e => e.frame),
+      result.run.receiptHistory
+        .toArray()
+        .filter(e => e.event === 'DamageApplied')
+        .map(e => e.frame),
     ).toContain(30); // 第28帧发射，3米标定时间表延迟2帧命中。
   });
   it('compacts selected existing casts in time order as one undoable operation', async () => {
@@ -546,9 +547,9 @@ describe('generated basic attack chain input timing', () => {
       1, 28, 49, 69,
     ]);
     expect(byId.get('unselected')).toEqual(untouched);
-    const run = await service.simulate(result.scenario, 240);
+    const runReceipts = (await service.simulate(result.scenario, 240)).receiptHistory.toArray();
     for (let i = 1; i < selection.castIds.length; i++) {
-      const boundary = run.receiptEntries.find(
+      const boundary = runReceipts.find(
         entry =>
           entry.event === 'SkillOperableBoundaryReached' &&
           entry.data?.castId === selection.castIds[i - 1],
@@ -701,7 +702,8 @@ describe('generated basic attack chain input timing', () => {
       const run = await service.simulate(scenario, 240);
       expect(run.availabilityDiagnostics).toEqual([]);
       if (operator.slug === lifeng.slug) {
-        const ownerStops = run.receiptEntries
+        const ownerStops = run.receiptHistory
+          .toArray()
           .filter(
             entry =>
               entry.event === 'TimeDilationStarted' &&

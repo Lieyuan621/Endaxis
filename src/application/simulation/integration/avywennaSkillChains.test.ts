@@ -1,42 +1,42 @@
+import { createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { describe, expect, it } from 'vitest';
 import { ActionGraphDefinitionRepository } from '../../../core/compiler/actionGraphDefinitionRepository';
 import { avywenna } from '../../../data/operators/avywenna.generated';
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { placeSkillGroup } from '../../editor/skillGroupPlacement';
-import { skillSettings } from '../../../data/combat/skillSettings';
 
 describe('艾维文娜技能召回与实体回收', () => {
   it('真实连携→战技能生成枪、召回并造成伤害', async () => {
-    const result = await simulate([
-      ['comboSkill', 1],
-      ['battleSkill', 200],
-    ]);
-    const spawned = result.receiptEntries.filter(entry => entry.event === 'AbilityEntitySpawned');
-    const finished = result.receiptEntries.filter(entry => entry.event === 'AbilityEntityFinished');
+    const resultReceipts = (
+      await simulate([
+        ['comboSkill', 1],
+        ['battleSkill', 200],
+      ])
+    ).receiptHistory.toArray();
+    const spawned = resultReceipts.filter(entry => entry.event === 'AbilityEntitySpawned');
+    const finished = resultReceipts.filter(entry => entry.event === 'AbilityEntityFinished');
     expect(spawned.length).toBeGreaterThan(0);
     expect(finished).toHaveLength(spawned.length);
     expect(finished.every(entry => entry.frame < 600)).toBe(true);
-    expect(
-      result.receiptEntries.some(entry => entry.event === 'DamageApplied' && entry.frame > 200),
-    ).toBe(true);
+    expect(resultReceipts.some(entry => entry.event === 'DamageApplied' && entry.frame > 200)).toBe(
+      true,
+    );
   });
 
   it('真实终结技→战技走完整实体/Buff/回收链', async () => {
-    const result = await simulate([
-      ['ultimate', 1],
-      ['battleSkill', 200],
-    ]);
-    expect(
-      result.receiptEntries.filter(entry => entry.event === 'AbilityEntitySpawned'),
-    ).toHaveLength(1);
-    expect(
-      result.receiptEntries.filter(entry => entry.event === 'AbilityEntityFinished'),
-    ).toHaveLength(1);
-    expect(result.receiptEntries.some(entry => entry.event === 'DamageApplied')).toBe(true);
+    const resultReceipts = (
+      await simulate([
+        ['ultimate', 1],
+        ['battleSkill', 200],
+      ])
+    ).receiptHistory.toArray();
+    expect(resultReceipts.filter(entry => entry.event === 'AbilityEntitySpawned')).toHaveLength(1);
+    expect(resultReceipts.filter(entry => entry.event === 'AbilityEntityFinished')).toHaveLength(1);
+    expect(resultReceipts.some(entry => entry.event === 'DamageApplied')).toBe(true);
   });
 });
 
@@ -59,25 +59,17 @@ async function simulate(casts: readonly (readonly [string, number])[]) {
       startFrame,
       ids: { allocate: kind => `${kind}:full:${serial++}` },
     }).scenario;
-  return new ScenarioSimulationService({
-    index: {
-      actionPrograms: new ActionGraphDefinitionRepository(),
-      getCommonDefinitionSources: () => [
-        { id: 'shared', buffDefinitions: gameDataRepository.getCommonBuffDefinitions!() },
-      ],
-      getOperator: slug => (slug === operator.slug ? operator : null),
-      getCommonBuffDefinitions: () => gameDataRepository.getCommonBuffDefinitions!(),
-      getWeapon: () => null,
-      getGear: () => null,
-      getGearSet: () => null,
-      getGlobalEffect: () => null,
-    },
-    resources: {
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecoveryPauseDuration: 1.5,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-    },
-    spellInflictionSettings: skillSettings,
+  return createNodeSimulation({
+    ...gameDataRepository,
+    actionPrograms: new ActionGraphDefinitionRepository(),
+    getCommonDefinitionSources: () => [
+      { id: 'shared', buffDefinitions: gameDataRepository.getCommonBuffDefinitions!() },
+    ],
+    getOperator: slug => (slug === operator.slug ? operator : null),
+    getCommonBuffDefinitions: () => gameDataRepository.getCommonBuffDefinitions!(),
+    getWeapon: () => null,
+    getGear: () => null,
+    getGearSet: () => null,
+    getGlobalEffect: () => null,
   }).simulate(scenario, 600);
 }

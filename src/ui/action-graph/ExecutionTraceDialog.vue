@@ -35,7 +35,7 @@ import {
   ActionExecutionTrace,
   type ExecutionTraceRecord,
 } from '../../core/combat/actions/actionExecutionTrace';
-import type { StandardPlayerDamageScenarioResult } from '../../application/simulation/runStandardPlayerDamageScenarioSimulation';
+import type { StandardPlayerDamageScenarioResult } from '../../application/simulation/simulationResult';
 
 const props = defineProps<{
   label: string;
@@ -189,7 +189,7 @@ const receipts = computed(() => {
     ? directTraceReceipts(
         record,
         data.value?.trace.records ?? [],
-        data.value?.result?.receiptEntries ?? [],
+        data.value?.result?.receiptHistory.toArray() ?? [],
       )
     : [];
 });
@@ -324,7 +324,8 @@ onMounted(async () => {
   if (disposed) return;
   const trace = new ActionExecutionTrace(props.castId);
   try {
-    const service = createEditorSimulationService(props.repository);
+    const service = await createEditorSimulationService(props.repository);
+    if (disposed) return;
     data.value = { trace, result: service.diagnoseExecution(props.scenario, trace) };
   } catch (cause) {
     data.value = { trace };

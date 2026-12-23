@@ -1,9 +1,12 @@
 import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
 import type { GameDataRepository } from '../game-data/gameDataRepository';
-import type { CompiledMechanics } from '../scenarioMechanics/mechanicCompiler';
+import {
+  mechanicInitialization,
+  type CompiledMechanics,
+} from '../scenarioMechanics/mechanicCompiler';
 import type { GlobalConfigDocument } from '../project/schema';
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
-import { compileIndependentBuffResource } from './compileSkill';
+import { compileIndependentBuffResource } from './compileBuff';
 
 export type GlobalEffectDefinitionSource = Pick<
   GameDataRepository,
@@ -40,39 +43,40 @@ export function compileGlobalEffects(
   return {
     sources: [],
     buffDefinitions,
-    contributions: Object.keys(definitions).map((buffId, index) => ({
-      selectionId: buffId,
-      mechanicId: buffId,
-      selectionIndex: index,
-      contributionIndex: 0,
-      contribution: {
-        kind: 'battleInitializationSequence',
-        sequence: programs
-          .compile(
-            {
-              nodes: {
-                initialize: {
-                  action: {
-                    kind: 'createGlobalBuff',
-                    parameters: {
-                      globalBuffId: buffId,
-                      source: 'battle',
-                      blackboardAssignments: {},
-                      definition: {
-                        stackingType: 'unlimited',
-                        blackboard: {},
-                        children: [{ buffId, blackboardAssignments: {} }],
-                      },
-                    },
-                  },
-                  next: null,
+    initializations: Object.keys(definitions).map(id =>
+      compileGlobalBuffInitialization(programs, id),
+    ),
+  };
+}
+
+function compileGlobalBuffInitialization(
+  programs: ActionGraphDefinitionRepository,
+  buffId: string,
+) {
+  const sequence = programs
+    .compile(
+      {
+        nodes: {
+          initialize: {
+            action: {
+              kind: 'createGlobalBuff',
+              parameters: {
+                globalBuffId: buffId,
+                source: 'battle',
+                blackboardAssignments: {},
+                definition: {
+                  stackingType: 'unlimited',
+                  blackboard: {},
+                  children: [{ buffId, blackboardAssignments: {} }],
                 },
               },
             },
-            0,
-          )
-          .compileEntry({ $sequence: 'initialize' }, `ScenarioMechanics.${buffId}`),
+            next: null,
+          },
+        },
       },
-    })),
-  };
+      0,
+    )
+    .compileEntry({ $sequence: 'initialize' }, `ScenarioMechanics.${buffId}`);
+  return mechanicInitialization(buffId, 0, sequence);
 }

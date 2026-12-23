@@ -1,7 +1,7 @@
 import { requireIdentity } from './receiptFields';
-import { skillInputIssues, type SkillInputIssue } from '../combat/skills/combatInputExecution';
+import { skillInputIssues, type SkillInputIssue } from './skillInputIssues';
+import type { CombatReceiptSource } from '../combat/receipt/combatReceiptHistory';
 import type { CombatReceiptEntry } from '../combat/receipt/combatReceipt';
-import type { ComboWindowConsumeFailure } from '../combat/skills/comboWindowRuntime';
 
 export type SkillAvailabilityDiagnosticReason =
   | 'resourceUnavailable'
@@ -11,7 +11,8 @@ export type SkillAvailabilityDiagnosticReason =
   | 'controlSwitchInUnavailable'
   | 'skillLocked';
 export type SkillExecutionDiagnosticReason = 'costPaymentRejected';
-export type ComboWindowDiagnosticReason = ComboWindowConsumeFailure;
+export type ComboWindowDiagnosticReason =
+  'windowMissing' | 'releaseOrderMismatch' | 'skillStageMismatch' | 'comboLocked';
 
 interface SkillDiagnostic<Reason extends string> {
   readonly frame: number;
@@ -172,25 +173,24 @@ function freezeDiagnostics<T extends SkillDiagnostic<string>>(diagnostics: T[]):
 }
 
 /** 时间轴和导入检查只读已发生的事实，分别归并输入、实际扣费和连携窗口问题。 */
-export function projectSkillDiagnostics(entries: readonly CombatReceiptEntry[]): SkillDiagnostics {
+export function projectSkillDiagnostics(entries: CombatReceiptSource): SkillDiagnostics {
   const availability = new Map<string, MutableSkillDiagnostic<SkillAvailabilityDiagnosticReason>>();
   const execution = new Map<string, MutableSkillDiagnostic<SkillExecutionDiagnosticReason>>();
   const combo = new Map<string, MutableSkillDiagnostic<ComboWindowDiagnosticReason>>();
   const details: DetailIndex = new Map();
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index]!;
+  entries.forEach((entry, index) => {
     if (entry.event === 'ComboWindowUnavailableAtStart') {
       const reason = comboReason(entry);
       if (reason) appendDiagnostic(combo, entry, reason);
-      continue;
+      return;
     }
     const payment = readSkillExecutionDiagnosticReason(entry.event);
     if (payment) {
       appendDiagnostic(execution, entry, payment);
-      continue;
+      return;
     }
     const reason = availabilityReason(entry.event, entry);
-    if (!reason) continue;
+    if (!reason) return;
     appendDiagnostic(availability, entry, reason);
     if (
       reason === 'skillInputMismatch' ||
@@ -204,7 +204,7 @@ export function projectSkillDiagnostics(entries: readonly CombatReceiptEntry[]):
       if (group) group.push({ entry, index });
       else details.set(entry.sequence, [{ entry, index }]);
     }
-  }
+  });
   return {
     availabilityDiagnostics: freezeDiagnostics(
       Array.from(availability.values(), item => describeAvailability(item, details)),

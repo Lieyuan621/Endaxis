@@ -23,12 +23,11 @@ describe('contingencyContractAdapter', () => {
         { selections: [{ id: 'custom', mechanicId: id, enabled: true, parameters }] },
         { getMechanic: () => definition },
         new MechanicAdapterRegistry([contingencyContractMechanicAdapter]),
-      ).contributions[0]!.contribution;
+      ).initializations[0]!.sequence;
     for (const value of [0.12, 0.05]) {
       const result = compile(value === 0.05 ? {} : { hp_ratio: value });
-      if (result.kind !== 'battleInitializationSequence' || result.sequence.entry === null)
-        throw new Error('missing initialization');
-      expect(result.sequence.graph.nodes.get(result.sequence.entry)?.action).toMatchObject({
+      if (result.entry === null) throw new Error('missing initialization');
+      expect(result.graph.nodes.get(result.entry)?.action).toMatchObject({
         kind: 'applyBuff',
         parameters: {
           buffs: [{ blackboardAssignments: { hp_ratio: { kind: 'constant', value } } }],
@@ -47,16 +46,10 @@ describe('contingencyContractAdapter', () => {
       new MechanicAdapterRegistry([contingencyContractMechanicAdapter]),
     );
     expect(compiled.sources).toHaveLength(1);
-    expect(compiled.contributions).toHaveLength(1);
-    const contribution = compiled.contributions[0]!.contribution;
-    if (
-      contribution.kind !== 'battleInitializationSequence' ||
-      contribution.sequence.entry === null
-    )
-      throw new Error('missing initialization');
-    expect(
-      contribution.sequence.graph.nodes.get(contribution.sequence.entry)?.action,
-    ).toMatchObject({
+    expect(compiled.initializations).toHaveLength(1);
+    const { sequence } = compiled.initializations[0]!;
+    if (sequence.entry === null) throw new Error('missing initialization');
+    expect(sequence.graph.nodes.get(sequence.entry)?.action).toMatchObject({
       kind: 'applyBuff',
       parameters: {
         buffs: [
@@ -83,12 +76,10 @@ describe('contingencyContractAdapter', () => {
       new MechanicAdapterRegistry([contingencyContractMechanicAdapter]),
     );
 
-    expect(compiled.contributions).toHaveLength(1);
-    const contribution = compiled.contributions[0]?.contribution;
-    expect(contribution).toMatchObject({ kind: 'battleInitializationSequence' });
-    if (contribution?.kind !== 'battleInitializationSequence') throw new Error('unexpected kind');
-    if (contribution.sequence.entry === null) throw new Error('missing graph entry');
-    const entryNode = contribution.sequence.graph.nodes.get(contribution.sequence.entry);
+    expect(compiled.initializations).toHaveLength(1);
+    const { sequence } = compiled.initializations[0]!;
+    if (sequence.entry === null) throw new Error('missing initialization');
+    const entryNode = sequence.graph.nodes.get(sequence.entry);
     expect(entryNode?.action).toMatchObject({ kind: 'createGlobalBuff' });
   });
 });

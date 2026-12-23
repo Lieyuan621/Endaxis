@@ -17,8 +17,10 @@ it('诀处决按原生分段与目标触发间隔执行，不合并成旧版单�
     startFrame: 1,
     ids: { allocate: kind => `${kind}:${++id}` },
   }).scenario;
-  const run = await createEditorSimulationService().simulate(scenario, 200);
-  const damage = run.receiptEntries.filter(e => e.event === 'DamageApplied');
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 200)
+  ).receiptHistory.toArray();
+  const damage = runReceipts.filter(e => e.event === 'DamageApplied');
   expect(damage).toHaveLength(6);
   expect(damage.every(e => e.data?.skillType === 'finisher')).toBe(true);
   const base = damage.map(e => e.data?.baseDamage as number);

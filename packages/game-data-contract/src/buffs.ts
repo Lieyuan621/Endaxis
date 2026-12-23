@@ -460,18 +460,8 @@ export type CombatBuffDefinitionAttributeSelector =
 /** StoreAttributeValue 读取的原生属性聚合阶段，二者都必须排除 Converted 来源。 */
 export type CombatBuffDefinitionAttributeStage = 'armedNonConverted' | 'finalNonConverted';
 
-/** 外部 Buff 定义在生命周期中可以执行的一项动作。 */
+/** 公共附着和异常目录使用的生命周期动作。普通 Buff 的动作由所属动作图提供。 */
 export type CombatBuffDefinitionAction =
-  /** 发出元素附着开始事件。 */
-  | {
-      /** 动作种类判别值。 */
-      readonly kind: 'emitElementalInflictionStarted';
-    }
-  /** 按当前黑板重新计算 Buff 提供的属性修正值。 */
-  | {
-      /** 动作种类判别值。 */
-      readonly kind: 'refreshAttributeModifierValues';
-    }
   | {
       /** 读取来源对象的属性并把计算结果保存到 Buff 黑板。 */
       readonly kind: 'storeAttributeValue';
@@ -493,34 +483,6 @@ export type CombatBuffDefinitionAction =
       readonly targetKey: string;
     }
   | {
-      /** 对 Buff 黑板中的一个数值赋值或加算。 */
-      readonly kind: 'modifyBlackboard';
-      /** 使用赋值还是加算。 */
-      readonly operation: 'assign' | 'add';
-      /** 要修改的 Buff 黑板键。 */
-      readonly targetKey: string;
-      /** 常量或从另一个黑板键读取的数值。 */
-      readonly value:
-        | number
-        | {
-            /** 读取数值的 Buff 黑板键。 */
-            readonly blackboardKey: string;
-          };
-    }
-  | {
-      /**
-       * 把 Buff 黑板数值限制在最小值和最大值之间。
-       * 只应用于已确认等价于该运算的原生比较和赋值动作链。
-       */
-      readonly kind: 'clampBlackboard';
-      /** 要限制的 Buff 黑板键。 */
-      readonly targetKey: string;
-      /** 可选最小值。 */
-      readonly minimum?: CombatBuffDefinitionNumberOperand;
-      /** 可选最大值。 */
-      readonly maximum?: CombatBuffDefinitionNumberOperand;
-    }
-  | {
       /** 触发法术爆发；伤害由运行时按定义中的 `spellBurst` 参数执行。 */
       readonly kind: 'triggerSpellBurst';
       /** 选择爆发配置的原生类型名称。 */
@@ -537,20 +499,6 @@ export type CombatBuffDefinitionAction =
       readonly tags: readonly DamageTag[];
       /** 本次伤害是否可以暴击。 */
       readonly canCritical: boolean;
-    }
-  | {
-      /** 已确认对数值无影响的纯表现动作（动画/特效/声音/镜头等），`actionType` 记录原生类型名。 */
-      readonly kind: 'visualOnly';
-      /** 原生表现动作类型名，供审计和后续补充表现使用。 */
-      readonly actionType: string;
-    }
-  | {
-      /** 已恢复真实语义，但在 Endaxis 固定木桩模型中严格不可触发的动作。 */
-      readonly kind: 'simulationNoEffect';
-      /** 该动作在当前木桩模拟中无法生效的原因。 */
-      readonly reason: 'enemyWeaknessWindowRequiresEnemyActiveBehavior';
-      /** 原生动作类型名。 */
-      readonly nativeActionType: string;
     };
 
 /** 法术爆发的伤害参数；从原生 `DamageAction` 与 `ReadSkillSettingData` 提取。 */

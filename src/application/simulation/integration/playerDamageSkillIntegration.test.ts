@@ -18,14 +18,16 @@ it('佩丽卡战技先扣费，再依次附着、造成伤害和失衡、回复�
       },
     ],
   });
-  const run = await createEditorSimulationService().simulate(scenario, 20);
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 20)
+  ).receiptHistory.toArray();
   expect(
-    run.receiptEntries.filter(
+    runReceipts.filter(
       entry =>
         entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_common_obtain_ultimate_sp',
     ),
   ).toHaveLength(1);
-  const events = run.receiptEntries
+  const events = runReceipts
     .filter(entry =>
       [
         'SkillCostApplied',

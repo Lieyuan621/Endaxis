@@ -1,4 +1,4 @@
-import type { ScenarioSimulationPerformanceSample } from '../../../application/simulation/scenarioSimulationService';
+import type { ScenarioSimulationPerformanceSample } from '../../../application/simulation/editorSimulation';
 
 export const SIMULATION_PERFORMANCE_HISTORY_LIMIT = 60;
 

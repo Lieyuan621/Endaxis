@@ -1,62 +1,67 @@
 import { createReceiptPrefixLookup } from '../../core/combat/receipt/combatReceiptHistory';
-import { resolveScenarioBuildAttributes } from './scenarioBuildAttributes';
+import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
 import { createEditorSimulationService } from './editorSimulationService';
 import type {
+  EditorWorkerInput,
+  EditorWorkerMessage,
   SimulationWorkerMessage,
   SimulationWorkerRequest,
   SimulationWorkerResponse,
 } from './scenarioSimulationWorkerProtocol';
-import { toSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
-import type {
-  ScenarioSimulationPerformanceSample,
-  ScenarioSimulationService,
-} from './scenarioSimulationService';
+import { postSimulationResult, resolveSimulationRequest } from './scenarioSimulationWorkerProtocol';
+import type { ScenarioSimulationPerformanceSample, EditorSimulation } from './editorSimulation';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
-import { replayBattleInputRecording } from './replayBattleInputRecording';
+import { TimelineArchives } from './timelineQueries';
+import { packTimelinePreview } from './timelinePreviewTransfer';
 
+const archives = new TimelineArchives();
 let session:
   | {
-      service: ScenarioSimulationService;
-      sent?: { id: number; prefix: ReturnType<typeof createReceiptPrefixLookup> };
+      service: EditorSimulation;
+      sent?: Pick<SimulationWorkerRequest, 'id' | 'scenario'> & {
+        prefix: ReturnType<typeof createReceiptPrefixLookup>;
+      };
     }
   | undefined;
 // 主线程保证单个在途请求；此处只执行正式模拟与投影，不维护另一套模型。
-self.onmessage = async (event: MessageEvent<SimulationWorkerRequest>) => {
-  const request = event.data;
+self.onmessage = async (event: MessageEvent<EditorWorkerInput>) => {
+  const input = event.data;
+  if ('timelineId' in input) {
+    archives.handle(input, message => self.postMessage(message));
+    return;
+  }
   const samples: ScenarioSimulationPerformanceSample[] = [];
-  let response: SimulationWorkerResponse;
   let unsubscribe: (() => void) | undefined;
   try {
+    const request = resolveSimulationRequest(input, session?.sent);
     if (request.gameData !== undefined) {
       session?.service.clearCache();
       session = undefined;
       const repository = createGameDataRepository(request.gameData);
-      session = { service: createEditorSimulationService(repository) };
+      session = { service: await createEditorSimulationService(repository) };
     }
     if (!session) throw new Error('后台模拟缺少当前场景的游戏数据');
     const { service: currentService } = session;
-    if (request.previewBuild) {
-      self.postMessage({
-        id: request.id,
-        buildAttributes: resolveScenarioBuildAttributes(request.scenario, currentService),
-      } satisfies SimulationWorkerMessage);
-    }
+    const publishBuild = request.previewBuild
+      ? (buildAttributes: ScenarioBuildAttributes) => {
+          self.postMessage({ id: request.id, buildAttributes } satisfies SimulationWorkerMessage);
+        }
+      : undefined;
     unsubscribe = currentService.subscribePerformance(sample => samples.push(sample));
     if (request.replay) {
       const { recording, offsetFrames, options } = request.replay;
-      const { skills, controlSwitches, dodges, jumps } = replayBattleInputRecording(
-        currentService,
+      const recordedActions = currentService.inferRecordedActions(
         request.scenario,
         recording,
         offsetFrames,
         options,
       );
-      response = {
+      self.postMessage({
         id: request.id,
         ok: true,
-        recordedActions: { skills, controlSwitches, dodges, jumps },
+        recordedActions,
         samples,
-      };
+      } satisfies SimulationWorkerResponse);
     } else {
       const result = request.plan
         ? await currentService.planSkillChain(
@@ -67,27 +72,47 @@ self.onmessage = async (event: MessageEvent<SimulationWorkerRequest>) => {
             request.plan.mode,
             request.plan.extension,
           )
-        : await currentService.simulate(request.scenario, request.endFrame);
+        : await currentService.simulate(
+            request.scenario,
+            request.endFrame,
+            undefined,
+            publishBuild,
+          );
       let receiptPrefix = 0;
       if ('receiptHistory' in result) {
         if (session.sent && request.receiptBaseId === session.sent.id) {
           receiptPrefix = session.sent.prefix(result.receiptHistory);
         }
-        session.sent = { id: request.id, prefix: createReceiptPrefixLookup(result.receiptHistory) };
+        session.sent = {
+          id: request.id,
+          scenario: request.scenario,
+          prefix: createReceiptPrefixLookup(result.receiptHistory),
+        };
+        if (request.timeline) {
+          const { payload, transfer } = packTimelinePreview(result, receiptPrefix, timelineChunk =>
+            self.postMessage({ id: request.id, timelineChunk } satisfies EditorWorkerMessage),
+          );
+          self.postMessage(
+            {
+              id: request.id,
+              ok: true,
+              preview: payload,
+              samples,
+            } satisfies EditorWorkerMessage,
+            { transfer },
+          );
+          archives.retain(request.id, request.scenario, result.receiptHistory);
+          return;
+        }
       }
-      response = {
-        id: request.id,
-        ok: true,
-        result: toSimulationWorkerResult(result, receiptPrefix),
-        receiptPrefix,
-        samples,
-      };
+      postSimulationResult(request.id, result, samples, receiptPrefix, message =>
+        self.postMessage(message),
+      );
     }
-    self.postMessage(response);
   } catch (error) {
     // 结果无法结构化克隆时，也要结束主线程的在途请求。
     self.postMessage({
-      id: request.id,
+      id: input.id,
       ok: false,
       message: error instanceof Error ? error.message : String(error),
       samples,

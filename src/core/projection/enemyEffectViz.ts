@@ -32,11 +32,9 @@ export function isBuffDamageReceipt(entry: CombatReceiptEntry): boolean {
 function isSkillFollowupBuffDamageReceipt(
   entry: CombatReceiptEntry,
   visibleBuffSegments: readonly BuffTimelineSegment[],
-  owner: BuffTimelineSegment | undefined,
 ): boolean {
   if (
     !isBuffDamageReceipt(entry) ||
-    owner !== undefined ||
     entry.targetId !== entry.data?.buffOwnerId ||
     (entry.producedBy?.kind !== 'buff' && entry.producedBy?.kind !== 'globalBuff')
   ) {
@@ -215,6 +213,7 @@ interface TimelineEffectOptions {
   readonly entityBuffs?: ReadonlyMap<string, string>;
   readonly targetIds?: readonly string[];
   readonly origins?: CombatObjectOrigins;
+  readonly buffPresentation?: ReturnType<typeof projectBuffPresentation>;
   /** 物理异常行合并破防和异常，只使用实际绘制的状态段。 */
   readonly physicalStatuses?: readonly BuffTimelineSegment[];
   /** 模拟回执里的构筑初始化动作也带有 castId，只有已发布方案的技能块能显示命中。 */
@@ -229,6 +228,7 @@ export function projectTimelineEffects(
     entityBuffs = new Map(),
     targetIds,
     origins = new CombatObjectOrigins(entries),
+    buffPresentation,
     physicalStatuses = [],
     hasSkillCast,
   }: TimelineEffectOptions = {},
@@ -252,7 +252,7 @@ export function projectTimelineEffects(
   >();
   for (const id of targetIds ?? [undefined])
     targets.set(id, { markers: [], damageHits: [], attachmentConversions: [] });
-  const { visible: buffs, icons } = projectBuffPresentation(entries, endFrame);
+  const { visible: buffs, icons } = buffPresentation ?? projectBuffPresentation(entries, endFrame);
   // 图标元数据只用于独立命中。隐藏的中间 Buff 不占用伤害的展示位置。
   const displaySegments = buffs.filter(isRegularEnemyTimelineBuff);
   displaySegments.push(...physicalStatuses);
@@ -276,20 +276,20 @@ export function projectTimelineEffects(
       continue;
     const owner = entry.event === 'DamageApplied' ? lookup(entry) : undefined;
     if (owner) damageDisplayOwners[entry.sequence] = owner;
-    const enemyBuffDamage =
-      isBuffDamageReceipt(entry) &&
-      entry.targetId === entry.data?.buffOwnerId &&
-      !isSkillFollowupBuffDamageReceipt(entry, byInstance.forDamage(entry), owner);
+    // 同一命中点可能只有部分目标带状态。先逐次决定归属，避免合并技能命中后隐藏其他目标。
     const standalone =
       entry.event === 'DamageApplied' &&
-      (enemyBuffDamage ||
+      (owner !== undefined ||
+        (isBuffDamageReceipt(entry) &&
+          entry.targetId === entry.data?.buffOwnerId &&
+          !isSkillFollowupBuffDamageReceipt(entry, byInstance.forDamage(entry))) ||
         typeof entry.data?.spellBurstType === 'string' ||
         (typeof entry.data?.castId === 'string' && hasSkillCast?.(entry.data.castId) === false));
     if (entry.event === 'DamageApplied')
       (standalone ? standaloneDamages : skillDamages).push(entry);
     const result = targets.get(targetIds === undefined ? undefined : entry.targetId);
     if (result === undefined) continue;
-    if (standalone || owner !== undefined || isUnattributedDamageReceipt(entry, origins)) {
+    if (standalone || isUnattributedDamageReceipt(entry, origins)) {
       result.damageHits.push(entry);
       if (typeof entry.data?.spellBurstType === 'string') {
         result.markers.push({

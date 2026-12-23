@@ -15,6 +15,12 @@ import type {
 } from '../../../core/game-data/operatorDefinition';
 import type { SkillCastDocument } from '../../../core/project/schema';
 import {
+  abilityEntityChildPath,
+  abilityEntityDefinitionPath,
+  buffDefinitionPath,
+  childCallSite,
+  compiledNodeId,
+  inlineEntityPath,
   deriveAnonymousDamageStepKey,
   deriveChildSkillCallSite,
   deriveHitId,
@@ -93,37 +99,6 @@ function resolveStaticCondition(
   return compareCombatNumbers(condition.left.value, condition.right.value, condition.operator);
 }
 
-/**
- * 编译图节点 ID：主图为 `[null, localId]`，宏图为 `[macroId, localId]`，
- * 与运行时编译产物中的节点身份一致。
- */
-const compiledNodeId = (ns: string | null, localId: string): string =>
-  JSON.stringify([ns, localId]);
-
-/**
- * 图内部子调用的 callSite 追加规则，与 ActionGraphExecution 的 #child 一致：
- * `${callSite}/${encodeURIComponent(compiledNodeId)}:${port}`。
- */
-const childCallSite = (
-  callSite: string,
-  ns: string | null,
-  localId: string,
-  port: number,
-  identity = compiledNodeId(ns, localId),
-): string => `${callSite}/${encodeURIComponent(identity)}:${port}`;
-
-/** Buff 宿主内各入口的编译路径根规则，与 createProgramDefinitionCompiler 一致。 */
-const buffEntryCallSite = {
-  scheduled: (buffId: string, index: number) =>
-    `buffDefinitions.${JSON.stringify(buffId)}.scheduledSequences[${index}].sequence`,
-  lifecycle: (buffId: string, key: string, index: number) =>
-    `buffDefinitions.${JSON.stringify(buffId)}.lifecycleSequences.${key}[${index}]`,
-  abilityEventResponse: (buffId: string, index: number) =>
-    `buffDefinitions.${JSON.stringify(buffId)}.abilityEventResponses[${index}].sequence`,
-  igniteEventResponse: (buffId: string, index: number, sequenceIndex: number) =>
-    `buffDefinitions.${JSON.stringify(buffId)}.igniteEventResponses[${index}].sequences[${sequenceIndex}]`,
-};
-
 /** 只读取图节点来生成模拟前预览；共享节点按每次入口访问，不展开或复制动作树。 */
 export function projectCastGraphHitMarkers(
   cast: SkillCastDocument,
@@ -147,15 +122,15 @@ function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorD
   const activeMacros = new Set<object>();
 
   // 每个宿主解析自己的节点和宏；返回后继续外层调用，不能把局部 ID 当全局 ID。
-  const inOwner = <T extends object>(
-    owner: T & { readonly actionGraph?: ActionGraphResourceDefinition },
+  const inGraph = (
+    actionGraph: ActionGraphResourceDefinition | undefined,
     collectOwner: () => void,
   ): void => {
     const previousGraph = graph;
     const previousResource = resource;
-    if (owner.actionGraph !== undefined) {
-      resource = owner.actionGraph;
-      graph = owner.actionGraph.main;
+    if (actionGraph !== undefined) {
+      resource = actionGraph;
+      graph = actionGraph.main;
     }
     try {
       collectOwner();
@@ -192,7 +167,12 @@ function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorD
         currentNodes.add(id);
         entered.push(id);
         const identity = identities?.get(id) ?? compiledNodeId(ns, id);
-        if (node.action.kind === 'callMacro') {
+        if (node.action.kind === 'callResource') {
+          const target = node.action.resource;
+          inGraph(target.actionGraph, () =>
+            visit(target.entry, childCallSite(callSite, identity), null, callback),
+          );
+        } else if (node.action.kind === 'callMacro') {
           const macro = resource?.macros[node.action.macroId];
           if (macro === undefined)
             throw new Error(`hit preview refers to missing macro '${node.action.macroId}'`);
@@ -204,7 +184,7 @@ function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorD
             const bindings = node.action.nodeBindings;
             visit(
               macro.entry,
-              bindings === undefined ? childCallSite(callSite, ns, id, 0, identity) : callSite,
+              bindings === undefined ? childCallSite(callSite, identity) : callSite,
               node.action.macroId,
               callback,
               bindings === undefined
@@ -257,78 +237,49 @@ function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorD
         });
         return;
       }
-      if (step.kind === 'switch') {
-        step.options.forEach((option, index) =>
-          collect(
-            option.sequence,
-            childCallSite(nodeCallSite, nodeNs, nodeId, index, identity),
-            nodeNs,
-            frameOffset,
-            true,
-            activeBuffIds,
-            activeEntityIds,
-            nodeIdentities,
-          ),
-        );
-        return;
-      }
-      if (step.kind === 'conditional') {
-        const staticResult = resolveStaticCondition(step.parameters.condition, graph);
-        if (staticResult !== false)
-          collect(
-            step.whenTrue,
-            childCallSite(nodeCallSite, nodeNs, nodeId, 0, identity),
-            nodeNs,
-            frameOffset,
-            conditional || staticResult === null,
-            activeBuffIds,
-            activeEntityIds,
-            nodeIdentities,
-          );
-        if (staticResult !== true && step.whenFalse !== undefined)
-          collect(
-            step.whenFalse,
-            childCallSite(nodeCallSite, nodeNs, nodeId, 1, identity),
-            nodeNs,
-            frameOffset,
-            conditional || staticResult === null,
-            activeBuffIds,
-            activeEntityIds,
-            nodeIdentities,
-          );
-        return;
-      }
-      if (
-        step.kind === 'once' ||
-        step.kind === 'repeatEachTick' ||
-        step.kind === 'forEachContextTarget'
-      ) {
+      const branch = (entry: ActionGraphReference, port = 0, uncertain = true) =>
         collect(
-          step.body,
-          childCallSite(nodeCallSite, nodeNs, nodeId, 0, identity),
+          entry,
+          childCallSite(nodeCallSite, identity, port),
           nodeNs,
           frameOffset,
-          conditional,
+          conditional || uncertain,
           activeBuffIds,
           activeEntityIds,
           nodeIdentities,
         );
-        return;
-      }
-      if (step.kind === 'listenForCombatEvents') {
-        step.parameters.responses.forEach((response, index) =>
-          collect(
-            response.sequence,
-            childCallSite(nodeCallSite, nodeNs, nodeId, index, identity),
-            nodeNs,
-            frameOffset,
-            true,
-            activeBuffIds,
-            activeEntityIds,
-            nodeIdentities,
-          ),
-        );
-        return;
+      switch (step.kind) {
+        case 'switch':
+          return step.options.forEach((option, index) => branch(option.sequence, index));
+        case 'conditional':
+        case 'ifElse': {
+          const condition = step.kind === 'ifElse' ? step.condition : step.parameters.condition;
+          const result = resolveStaticCondition(condition, graph);
+          if (result !== false) branch(step.whenTrue, 0, result === null);
+          if (result !== true && step.whenFalse) branch(step.whenFalse, 1, result === null);
+          return;
+        }
+        case 'once':
+        case 'repeatEachTick':
+        case 'forEachContextTarget':
+          return branch(step.body, 0, false);
+        case 'listenForCombatEvents':
+          return step.parameters.responses.forEach((response, index) =>
+            branch(response.sequence, index),
+          );
+        case 'listenForTagQuery':
+          return branch(step.parameters.sequence);
+        case 'physicsCast':
+          branch(step.whenHit);
+          return branch(step.whenMiss, 1);
+        case 'playAnimation':
+          return branch(step.onEnd);
+        case 'showComboRingQte':
+          return branch(step.triggeredAction);
+        case 'aura':
+          branch(step.onEnter);
+          branch(step.onExit);
+          break;
       }
       if (step.kind === 'applyBuff' || step.kind === 'aura') {
         if (step.parameters.inheritSourceSkillCastInfo === false) return;
@@ -338,52 +289,31 @@ function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorD
           const buff = operator.buffDefinitions?.[buffId];
           if (buff === undefined || activeBuffIds.has(buffId)) continue;
           const nextBuffIds = new Set(activeBuffIds).add(buffId);
-          inOwner(buff, () => {
-            (buff.scheduledSequences ?? []).forEach((scheduled, index) =>
-              collect(
-                scheduled.sequence,
-                buffEntryCallSite.scheduled(buffId, index),
-                null,
-                frameOffset + scheduled.startFrame,
-                true,
-                nextBuffIds,
-                activeEntityIds,
-              ),
+          const root = buffDefinitionPath(buffId);
+          const visitBuff = (sequence: ActionGraphReference, path: string, offset = 0) =>
+            collect(
+              sequence,
+              `${root}.${path}`,
+              null,
+              frameOffset + offset,
+              true,
+              nextBuffIds,
+              activeEntityIds,
+            );
+          inGraph(buff.actionGraph, () => {
+            buff.scheduledSequences?.forEach((item, index) =>
+              visitBuff(item.sequence, `scheduledSequences[${index}].sequence`, item.startFrame),
             );
             for (const [key, sequences] of Object.entries({ ...buff.lifecycleSequences }))
-              sequences.forEach((sequence, index) =>
-                collect(
-                  sequence,
-                  buffEntryCallSite.lifecycle(buffId, key, index),
-                  null,
-                  frameOffset,
-                  true,
-                  nextBuffIds,
-                  activeEntityIds,
-                ),
+              sequences?.forEach((sequence, index) =>
+                visitBuff(sequence, `lifecycleSequences.${key}[${index}]`),
               );
-            (buff.abilityEventResponses ?? []).forEach((response, index) =>
-              collect(
-                response.sequence,
-                buffEntryCallSite.abilityEventResponse(buffId, index),
-                null,
-                frameOffset,
-                true,
-                nextBuffIds,
-                activeEntityIds,
-              ),
+            buff.abilityEventResponses?.forEach((item, index) =>
+              visitBuff(item.sequence, `abilityEventResponses[${index}].sequence`),
             );
-            (buff.igniteEventResponses ?? []).forEach((response, index) =>
-              response.sequences.forEach((sequence, sequenceIndex) =>
-                collect(
-                  sequence,
-                  buffEntryCallSite.igniteEventResponse(buffId, index, sequenceIndex),
-                  null,
-                  frameOffset,
-                  true,
-                  nextBuffIds,
-                  activeEntityIds,
-                ),
+            buff.igniteEventResponses?.forEach((item, index) =>
+              item.sequences.forEach((sequence, position) =>
+                visitBuff(sequence, `igniteEventResponses[${index}].sequences[${position}]`),
               ),
             );
           });
@@ -394,44 +324,33 @@ function projectSkillHitPreview(definition: SkillDefinition, operator: OperatorD
       const entityId = step.parameters.abilityEntityId;
       if (activeEntityIds.has(entityId)) return;
       const entity = step.parameters.definition ?? operator.abilityEntityDefinitions?.[entityId];
-      const requestedSkillId = step.parameters.childSkillId;
-      const childSkill =
-        requestedSkillId !== undefined
-          ? entity?.childSkill?.skillId === requestedSkillId
-            ? entity.childSkill
-            : entity?.childSkills?.[requestedSkillId]
-          : (entity?.childSkill ??
-            (Object.values(entity?.childSkills ?? {}).length === 1
-              ? Object.values(entity?.childSkills ?? {})[0]
-              : undefined));
-      if (childSkill === undefined) return;
+      if (!entity) return;
+      // 未指定子技能时只施放默认项。即使只有一个具名子技能，也需要显式选择。
+      const requested = step.parameters.childSkillId;
+      const key = requested === entity.childSkill?.skillId ? undefined : requested;
+      const childSkill = key === undefined ? entity.childSkill : entity.childSkills?.[key];
+      if (!childSkill) return;
+      const entityPath = step.parameters.definition
+        ? inlineEntityPath(`graph.${compiledNodeId(nodeNs, nodeId)}`)
+        : abilityEntityDefinitionPath(entityId);
+      const childSite = deriveChildSkillCallSite(
+        abilityEntityChildPath(entityPath, key),
+        childSkill.skillId,
+      );
       const nextEntityIds = new Set(activeEntityIds).add(entityId);
-      const collectChild = () =>
-        inOwner(childSkill, () => {
-          // 子技能来源路径与编译器保持一致，区分目录定义和内联实体定义。
-          const entityRoot =
-            step.parameters.definition !== undefined
-              ? `graph.${compiledNodeId(nodeNs, nodeId)}.parameters.definition`
-              : `abilityEntityDefinitions.${JSON.stringify(entityId)}${
-                  entity?.childSkill?.skillId === undefined ||
-                  childSkill.skillId === entity.childSkill.skillId
-                    ? '.childSkill'
-                    : `.childSkills.${JSON.stringify(childSkill.skillId)}`
-                }`;
-          childSkill.scheduledSequences.forEach((scheduled, index) =>
-            collect(
-              scheduled.sequence,
-              `${deriveChildSkillCallSite(entityRoot, childSkill.skillId)}.scheduledSequences[${index}].sequence`,
-              null,
-              frameOffset + scheduled.startFrame,
-              conditional,
-              activeBuffIds,
-              nextEntityIds,
-            ),
-          );
-        });
-      if (entity === undefined) collectChild();
-      else inOwner(entity, collectChild);
+      inGraph(childSkill.actionGraph, () => {
+        childSkill.scheduledSequences.forEach((scheduled, index) =>
+          collect(
+            scheduled.sequence,
+            `${childSite}.scheduledSequences[${index}].sequence`,
+            null,
+            frameOffset + scheduled.startFrame,
+            conditional,
+            activeBuffIds,
+            nextEntityIds,
+          ),
+        );
+      });
     };
     visit(entry, callSite, ns, collectStep, identities);
   };

@@ -1,6 +1,6 @@
 /** 复合状态配方的静态生成契约。 */
 import type { InflictionElement } from '../../game-data/operatorDefinition';
-import type { ActionBlackboardValue } from '../actions/actionBlackboard';
+import type { ActionBlackboardValue } from '../../../../packages/game-data-contract/src/primitives';
 
 export const COMPOUND_STATUS_FACTORIES_SCHEMA_VERSION = 1;
 
@@ -41,5 +41,3 @@ export interface CompoundStatusFactoriesDocument {
   readonly revision: string;
   readonly factories: readonly CompoundStatusFactoryEntry[];
 }
-
-/** 生成复合状态配方进入核心前的严格边界。 */

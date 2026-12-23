@@ -46,11 +46,9 @@ it('导电图标跟随真实等级升级、封顶和重新施加', async () => {
     }).scenario;
   }
   const service = createEditorSimulationService();
-  const run = await service.simulate(scenario, 1800);
+  const runReceipts = (await service.simulate(scenario, 1800)).receiptHistory.toArray();
   const conductId = 'buff_common_pulse_pulse_conduct_triggered_do';
-  const segments = projectBuffTimelineViz(run.receiptEntries, 1800).filter(
-    s => s.buffId === conductId,
-  );
+  const segments = projectBuffTimelineViz(runReceipts, 1800).filter(s => s.buffId === conductId);
   expect(segments.map(segment => segment.layers)).toEqual([1, 2, 3, 4, 4, 2]);
   // 时间轴图标在替换边沿采用新等级，结束后不保留旧状态。
   expect(mergeOverlappingBuffTimelineSegments(segments).map(segment => segment.layers)).toEqual([
@@ -63,12 +61,12 @@ it('导电图标跟随真实等级升级、封顶和重新施加', async () => {
   expect(
     mergeOverlappingBuffTimelineSegments(segments).filter(segment => segment.endFrame > 1624),
   ).toEqual([]);
-  const applied = run.receiptEntries.filter(
+  const applied = runReceipts.filter(
     entry => entry.event === 'BuffApplied' && entry.data?.buffId === conductId,
   );
   expect(applied.map(entry => entry.data?.layers)).toEqual([1, 1, 1, 1, 1, 1]);
   // 图标数值不反写 Buff 叠层或伤害：各等级仍使用实际生成定义的易伤倍率。
-  const hits = run.receiptEntries.filter(
+  const hits = runReceipts.filter(
     entry =>
       entry.event === 'DamageApplied' && [73, 144, 324, 564, 774, 1084].includes(entry.frame),
   );

@@ -8,7 +8,15 @@ async function geometry(page: Page) {
     const rect = node.getBoundingClientRect();
     const point = path.getPointAtLength(0);
     const screen = new DOMPoint(point.x, point.y).matrixTransform(path.getScreenCTM()!);
-    return { x: rect.x, y: rect.y, width: rect.width, edgeX: screen.x, edgeY: screen.y };
+    // 弹窗有自己的入场位移，平移和缩放都应以画布为坐标原点。
+    const origin = canvas.getBoundingClientRect();
+    return {
+      x: rect.x - origin.x,
+      y: rect.y - origin.y,
+      width: rect.width,
+      edgeX: screen.x - origin.x,
+      edgeY: screen.y - origin.y,
+    };
   });
 }
 
@@ -41,6 +49,8 @@ test('来源图的节点、连线和箭头同步平移缩放', async ({ page }) 
   await page.mouse.down();
   await page.mouse.move(canvas.x + canvas.width / 2 + 90, canvas.y + 90, { steps: 2 });
   await page.mouse.up();
+  // 入场结束后，用户已经拖过的来源图应保留位置。
+  await page.locator('.graph-canvas').hover({ trial: true });
   await expect.poll(async () => (await geometry(page)).x - before.x).toBeCloseTo(90, 0);
   const after = await geometry(page);
   expect(after.y - before.y).toBeCloseTo(60, 0);

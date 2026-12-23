@@ -23,9 +23,11 @@ it('伊冯和卡契尔同队时，自身 Buff 的施法状态检查不阻止模�
           : [],
     });
   }
-  const result = await createEditorSimulationService().simulate(scenario, 120);
+  const resultReceipts = (
+    await createEditorSimulationService().simulate(scenario, 120)
+  ).receiptHistory.toArray();
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       entry => entry.event === 'SkillStarted' && entry.data?.castId === 'yvonne:battle',
     ),
   ).toBe(true);

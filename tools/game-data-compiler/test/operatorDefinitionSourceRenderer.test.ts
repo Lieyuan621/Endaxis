@@ -10,17 +10,12 @@ import type {
   ComboSkillConditionDefinition,
   OperatorDefinition,
   OperatorPassiveSkillDefinition,
-} from '../../../packages/game-data-contract/src/index.ts';
-import type {
   AbilityEntityDefinition,
   SkillDefinition,
+  SkillBuffDefinition,
 } from '../../../packages/game-data-contract/src/index.ts';
-import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/index.ts';
-import {
-  compileSkill,
-  compileIndependentBuffResource,
-  compileIndependentAbilityEntityResource,
-} from '../../../src/core/compiler/compileSkill.ts';
+import { compileSkill } from '../../../src/core/compiler/compileSkill.ts';
+import { compileIndependentBuffResource } from '../../../src/core/compiler/compileBuff.ts';
 import { rootActionSteps } from '../../../src/core/compiler/actionProgramInspection.ts';
 import { perlica } from '../../../src/data/operators/perlica.generated.ts';
 
@@ -175,7 +170,6 @@ describe('independent operator resource renderer', () => {
     });
     const program = compileSkill({
       operatorId: 'sample',
-      skillGroupKey: 'battleSkill',
       skillType: 'battleSkill',
       skillLevel: 2,
       skill: definition,
@@ -429,12 +423,9 @@ it('干员能力实体保存自己的图，不进入干员过渡图', () => {
   const entity = operator.abilityEntityDefinitions!.owned as AbilityEntityDefinition;
   expect('actionGraph' in operator).toBe(false);
   expect(Object.keys(entity.childSkill!.actionGraph.main.nodes)).toHaveLength(1);
-  const compiled = compileIndependentAbilityEntityResource(
-    entity,
-    'owned',
-    1,
-    new ActionGraphDefinitionRepository(),
-  );
+  const compiled = new ActionGraphDefinitionRepository()
+    .compileAbilityEntities({ owned: entity }, 1)
+    .getEntity('owned')!;
   const entry = compiled.childSkill!.timelineActions[0]!.sequence;
   const entryNode = entry.graph.nodes.get(entry.entry!)!;
   if (entryNode.action.kind !== 'dealStagger') throw new Error('expected a dealStagger node');
@@ -451,7 +442,6 @@ it('真实佩丽卡生成定义直接编译战技，不重新当作来源树渲�
   expect(Object.keys(skill.actionGraph.main.nodes).length).toBeGreaterThan(0);
   const compiled = compileSkill({
     operatorId: operator.slug,
-    skillGroupKey: group.key,
     skillType: 'battleSkill',
     skillLevel: 12,
     skill,

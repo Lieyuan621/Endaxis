@@ -20,17 +20,15 @@ export function compileGraphSequence(
   entry: ActionGraphReference,
   graph: ActionGraphDefinition | ActionGraphResourceDefinition,
   skillLevel = 1,
-  revision = 'test-support',
+  callSite = 'test-support',
   resourceImports: ActionGraphImports = EMPTY_GRAPH_IMPORTS,
 ): CompiledGraphEntry {
   const compilation = createActionGraphCompilation(
     'main' in graph ? extractResourceDataNodes(graph) : extractGraphDataNodes(graph),
     skillLevel,
-    revision,
-    {},
-    resourceImports,
+    { resourceImports },
   );
-  const compiled = compilation.compileEntry(entry, revision);
+  const compiled = compilation.compileEntry(entry, callSite);
   compilation.compileAll();
   return compiled;
 }
@@ -39,7 +37,7 @@ export function compileGraphSequence(
 export function compileFlatSteps<Action extends ActionGraphStep>(
   steps: readonly Action[],
   base?: ActionGraphDefinition,
-  revision = 'test-support-flat',
+  callSite = 'test-support-flat',
 ): CompiledGraphEntry {
   const nodes: Record<string, ActionGraphDefinition['nodes'][string]> = { ...base?.nodes };
   let prefix = 'test-step-';
@@ -54,6 +52,6 @@ export function compileFlatSteps<Action extends ActionGraphStep>(
     { $sequence: steps.length === 0 ? null : `${prefix}0` },
     { nodes, dataNodes: base?.dataNodes },
     1,
-    revision,
+    callSite,
   );
 }

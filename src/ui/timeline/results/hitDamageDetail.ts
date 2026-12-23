@@ -1,21 +1,21 @@
 import type { CombatObjectView } from './combatObjectView';
 import { roundHitDamage } from './hitDamageDisplay';
 import {
+  DAMAGE_SCALE_ZONES,
+  type DamageScaleZone,
   ATTRIBUTE_MODIFIER_SLOTS,
   type AttributeModifierSlot,
   type DamageModifierSide,
 } from '../../../../packages/game-data-contract/src/modifiers';
 import { ATTACK_FACTOR_ATTRIBUTE_BY_OPERATOR_ATTRIBUTE } from '../../../core/combat/attributes/operatorAttackAttributes';
-import { POISE_BREAK_BUFF_ID } from '../../../core/combat/buffs/poiseBreakBuffRuntime';
+import { POISE_BREAK_BUFF_ID } from '../../../core/combat/status/poiseBuffs';
 import { isPhysicalInflictionDamage } from '../../../core/combat/damage/damageDecorationGroups';
 import { classifyDamageTags } from '../../../core/combat/damage/damageScaleAttributes';
-import {
-  DAMAGE_SCALE_ZONES,
-  type AppliedDamageModifier,
-  type DamageScaleZone,
-} from '../../../core/combat/damage/damageScale';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import type { ActionValueCalculation } from '../../../core/combat/state/foundationState';
+import type {
+  AppliedDamageModifier,
+  ActionValueCalculation,
+} from '../../../core/combat/receipt/combatFacts';
 import type { OperatorPanelContributionReceipt } from '../../../core/compiler/resolveOperatorPanel';
 import type { DamageTag } from '../../../core/game-data/operatorDefinition';
 import { hitAttackBreakdown, type AttackBreakdown } from '../../../core/projection/attackBreakdown';

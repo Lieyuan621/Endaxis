@@ -1,5 +1,5 @@
 import type { ScenarioDocument } from '../../../core/project/schema';
-import type { ScenarioSimulationService } from '../../../application/simulation/scenarioSimulationService';
+import type { EditorSimulation } from '../../../application/simulation/editorSimulation';
 import type { PlaceSkillGroupResult } from '../../../application/editor/skillGroupPlacement';
 
 /** 只管理异步放置的身份与过期检查，不解释任何技能接续规则。 */
@@ -8,7 +8,7 @@ export class SkillPlacementTransaction {
   #controller: AbortController | null = null;
 
   constructor(
-    readonly service: Pick<ScenarioSimulationService, 'planSkillChain'>,
+    readonly service: Pick<EditorSimulation, 'planSkillChain'>,
     readonly getRevision: () => number,
   ) {}
 

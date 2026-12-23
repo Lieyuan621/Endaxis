@@ -1,3 +1,6 @@
+import { restoreAndAdvance } from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
+import { gameDataRepository } from '../../../data/gameDataRepository';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
@@ -55,32 +58,32 @@ it.each([null, 0])('别礼开场普攻夹战技：切入帧 %s 决定旁路，�
     });
   const before = structuredClone(scenario);
   const run = await createEditorSimulationService().simulate(scenario, 60);
+  const runReceipts = run.receiptHistory.toArray();
   const controlled = switchFrame !== null;
   expect(
-    run.receiptEntries.filter(e => e.event === 'UltimateEnergyChanged' && e.targetId === 'arcane'),
+    runReceipts.filter(e => e.event === 'UltimateEnergyChanged' && e.targetId === 'arcane'),
   ).toContainEqual(
     expect.objectContaining({ data: expect.objectContaining({ actualValue: 6.5 }) }),
   );
   expect(run.executionDiagnostics).toEqual([]);
   expect(
-    run.receiptEntries.some(e => e.event === 'SkillSwitchedToBuff' && e.data?.castId === 'battle'),
+    runReceipts.some(e => e.event === 'SkillSwitchedToBuff' && e.data?.castId === 'battle'),
   ).toBe(controlled);
   expect(
-    run.receiptEntries.some(
+    runReceipts.some(
       e => e.event === 'SkillInterrupted' && e.frame === 16 && e.data?.castId === 'a1',
     ),
   ).toBe(!controlled);
   expect(
-    run.receiptEntries.some(
+    runReceipts.some(
       e => e.event === 'SkillInputResolvedToDifferentSkill' && e.data?.castId === 'a2',
     ),
   ).toBe(!controlled);
   // 主控还有原生停帧，旧轴固定间隔不因此自动成为有效间隔；强制输入仍执行 A2。
   expect(
-    run.receiptEntries.find(e => e.event === 'SkillInputProcessed' && e.data?.castId === 'a2')
-      ?.data,
+    runReceipts.find(e => e.event === 'SkillInputProcessed' && e.data?.castId === 'a2')?.data,
   ).toMatchObject({ skillId: 'chr_0026_lastrite_attack2', accepted: true });
-  expect(run.receiptEntries.some(e => e.frame < 0)).toBe(false);
+  expect(runReceipts.some(e => e.frame < 0)).toBe(false);
   expect(scenario).toEqual(before);
   // 战技条件已创建后保存，再执行重击；恢复要保留 Buff 条件实例及变量。
   const followup = structuredClone(scenario);
@@ -94,14 +97,14 @@ it.each([null, 0])('别礼开场普攻夹战技：切入帧 %s 决定旁路，�
     },
     placement: { startFrame: 100 },
   });
-  const original = createEditorSimulationService().createCombatSession(followup);
-  original.advanceToFrame(60);
-  const restored = original.fork(original.runtime.save());
-  original.advanceToFrame(220);
-  restored.advanceToFrame(220);
+  const original = createNodeBattle(gameDataRepository, followup);
+  original.advance(60);
+  const uninterrupted = restoreAndAdvance(original, 220);
   const full = original.collectResult();
   expect(
-    full.receiptEntries.some(e => e.event === 'DamageApplied' && e.data?.castId === 'heavy'),
+    full.receiptHistory
+      .toArray()
+      .some(e => e.event === 'DamageApplied' && e.data?.castId === 'heavy'),
   ).toBe(true);
-  expect(restored.collectResult()).toEqual(full);
+  expect(uninterrupted).toEqual(full);
 });

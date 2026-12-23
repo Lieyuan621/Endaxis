@@ -5,39 +5,17 @@ import { firstScenarioEnemy } from '../../src/core/project/level';
  */
 import { createHash } from 'node:crypto';
 import { gameDataRepository } from '../../src/data/gameDataRepository.ts';
-import { createScenarioSimulationService } from '../../src/application/simulation/createScenarioSimulationService.ts';
-import type { ScenarioSimulationRun } from '../../src/application/simulation/scenarioSimulationService.ts';
+import {
+  createNodeBattle,
+  createNodeSimulation,
+} from '../../src/application/simulation/nodeSimulation.ts';
+import type { ScenarioSimulationRun } from '../../src/application/simulation/editorSimulation.ts';
 import { createEmptyScenario } from '../../src/core/project/createProject.ts';
 import { listOperatorSkillDefinitionBindings } from '../../src/core/game-data/operatorSkillDefinitions.ts';
 import type { OperatorDefinition } from '../../packages/game-data-contract/src/operators.ts';
 
 import type { GameDataRepository } from '../../src/core/game-data/gameDataRepository.ts';
 import type { ScenarioDocument } from '../../src/core/project/schema.ts';
-
-/** 两条独立的可复现随机流；记录消耗次数，避免固定样本掩盖删掉一次抽样的错误。 */
-export function createOptimizationRandomSamples() {
-  const stream = (seed: number) => {
-    let state = seed;
-    let count = 0;
-    return {
-      next: () => {
-        state ^= state << 13;
-        state ^= state >>> 17;
-        state ^= state << 5;
-        count++;
-        return ((state >>> 0) + 0.5) / 0x1_0000_0000;
-      },
-      count: () => count,
-    };
-  };
-  const critical = stream(0x13579bdf);
-  const probability = stream(0x2468ace1);
-  return {
-    criticalSamples: { nextCriticalSample: critical.next },
-    probabilitySamples: { nextProbabilitySample: probability.next },
-    counts: () => ({ critical: critical.count(), probability: probability.count() }),
-  };
-}
 
 /**
  * 稳定编码用于摘要比较。V8 对象序列化字节不是规范格式，普通 JSON 则会丢掉 undefined、
@@ -83,11 +61,8 @@ export function encodeOptimizationFacts(value: unknown): string {
   }
 }
 
-export function optimizationSimulationService(
-  index: GameDataRepository = gameDataRepository,
-  random = createOptimizationRandomSamples(),
-) {
-  return createScenarioSimulationService(index, random);
+export function optimizationSimulationService(index: GameDataRepository = gameDataRepository) {
+  return createNodeSimulation(index);
 }
 
 /** 仅排除动作访问记录；重映射所有可见产物的回执引用，战斗事件和诊断完整比较。 */
@@ -191,17 +166,18 @@ export function optimizationSimulationScenario(
 export async function auditOptimizationSimulationCases(includeEquipment: boolean) {
   const results: { id: string; digest: string; damageCount: number }[] = [];
   const execute = async (id: string, scenario: ScenarioDocument) => {
-    const random = createOptimizationRandomSamples();
     let run: ScenarioSimulationRun;
+    let randomSamples: ReturnType<ReturnType<typeof createNodeBattle>['sampleCounts']>;
     try {
-      run = await optimizationSimulationService(gameDataRepository, random).simulate(
-        scenario,
-        scenario.battle.durationFrames,
-      );
+      const battle = createNodeBattle(gameDataRepository, scenario);
+      run = battle.run();
+      randomSamples = battle.sampleCounts();
     } catch (cause) {
       throw new Error(`${id}: 候选模拟失败`, { cause });
     }
-    const damageCount = run.receiptEntries.filter(entry => entry.event === 'DamageApplied').length;
+    const damageCount = run.receiptHistory
+      .toArray()
+      .filter(entry => entry.event === 'DamageApplied').length;
     if (damageCount === 0) throw new Error(`${id}: 对照场景没有实际伤害，不能计作有效验证`);
     results.push({
       id,
@@ -210,7 +186,7 @@ export async function auditOptimizationSimulationCases(includeEquipment: boolean
         .update(
           encodeOptimizationFacts({
             facts: optimizationSimulationFacts(run),
-            randomSamples: random.counts(),
+            randomSamples,
           }),
         )
         .digest('hex'),

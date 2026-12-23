@@ -1,4 +1,5 @@
-import type { ScenarioSimulationRun } from '@/application/simulation/scenarioSimulationService';
+import type { CombatReceiptEntry } from '@/core/combat/receipt/combatReceipt';
+import type { ScenarioSimulationRun } from '@/application/simulation/editorSimulation';
 import { PROJECT_FPS, type ScenarioDocument } from '@/core/project/schema';
 import { markersOfKind } from '@/core/project/scenarioMarkers';
 import {
@@ -68,18 +69,16 @@ function hudText(value: string, fallback: string): string {
 export function buildHudPlan(
   scenario: ScenarioDocument,
   viewTracks: readonly TimelineTrackViewModel[],
-  run: Pick<ScenarioSimulationRun, 'frame' | 'resourceCurves' | 'receiptEntries'>,
+  run: Pick<ScenarioSimulationRun, 'frame' | 'resourceCurves'> & {
+    readonly rows: readonly CombatReceiptEntry[];
+  },
   presentation: HudPresentation,
 ): HudPlanDraft {
   const endFrame = run.frame;
   const tracks: HudTrack[] = [];
   const actions: HudAction[] = [];
-  const {
-    placements: starts,
-    durations,
-    interruptions,
-  } = projectSkillCastTiming(run.receiptEntries);
-  const costs = projectHudSpCosts(run.receiptEntries);
+  const { placements: starts, durations, interruptions } = projectSkillCastTiming(run.rows);
+  const costs = projectHudSpCosts(run.rows);
 
   // 模拟在同帧先切人，并且只采用最后一条手动标记。
   const switches = new Map(
@@ -170,7 +169,7 @@ export function buildHudPlan(
       .filter(item => item.frame <= endFrame && toMs(item.frame) >= startMs)
       .map(item => ({ timeMs: toMs(item.frame), value: item.value }));
   const windows = new Map<number, HudComboWindow>();
-  for (const segment of projectComboWindowTimelineViz(run.receiptEntries, endFrame)) {
+  for (const segment of projectComboWindowTimelineViz(run.rows, endFrame)) {
     if (!occupiedTrackIds.has(segment.operatorId) || segment.startFrame > endFrame) continue;
     const start = Math.max(startMs, toMs(segment.startFrame));
     const end = Math.min(toMs(endFrame), toMs(segment.endFrame));

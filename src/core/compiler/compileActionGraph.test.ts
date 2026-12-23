@@ -1,7 +1,7 @@
+import { boundEntity } from '../../test/compiledGraphEntry';
 import { skillFixture } from '../../test/skillFixture';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills.ts';
-import { createProgramDefinitionCompiler } from './compileProgramDefinitions';
-import type { CompiledGraphEntry } from './combatProgram';
+import { createAbilityEntityCompiler } from './compileAbilityEntity';
 import { describe, expect, it } from 'vitest';
 import type {
   ActionGraphDefinition,
@@ -13,17 +13,9 @@ import type {
   AbilityEntityDefinition,
 } from '../game-data/operatorDefinition';
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
-import { compileSkill, compileIndependentAbilityEntityResource } from './compileSkill';
-import { createActionGraphCompilation, type CompiledActionGraph } from './compileActionGraph';
-
-function expectEntry(
-  entry: CompiledGraphEntry | undefined,
-  graph: CompiledActionGraph,
-  id: string,
-) {
-  expect(entry?.graph).toBe(graph);
-  expect(entry?.entry).toBe(id);
-}
+import { compileSkill } from './compileSkill';
+import { compileIndependentBuffResource } from './compileBuff';
+import { createActionGraphCompilation } from './compileActionGraph';
 
 const hit: ActionGraphReference = { $sequence: 'hit' };
 const graph: ActionGraphDefinition = {
@@ -151,7 +143,6 @@ describe('嵌套宿主直接图编译', () => {
     };
     const compilation = createActionGraphCompilation(resource, 1);
     const entry = compilation.compileEntry({ $sequence: 'entry' }, 'skill');
-    compilation.finish();
     const call = compilation.program.nodes.get(entry.entry!)!.action;
     expect(call.kind).toBe('callMacro');
     if (call.kind !== 'callMacro') throw new Error('main graph entry was overwritten');
@@ -207,14 +198,17 @@ describe('嵌套宿主直接图编译', () => {
       ],
       actionGraph: { main: graph, macros: {} },
     });
+    const programs = new ActionGraphDefinitionRepository();
     const program = compileSkill({
       operatorId: 'operator',
-      skillGroupKey: 'battleSkill',
       skillType: 'battleSkill',
       skillLevel: 2,
       skill,
-      abilityEntityDefinitions: { entity: { lifetime: { kind: 'infinite' } } },
-      programs: new ActionGraphDefinitionRepository(),
+      resourceImports: programs.compileAbilityEntities(
+        { entity: { lifetime: { kind: 'infinite' } } },
+        2,
+      ),
+      programs,
     });
     expect(program.costs).toEqual([{ resource: 'sp', value: 100 }]);
     expect(program.initialBlackboard).toEqual({ power: 2 });
@@ -224,11 +218,10 @@ describe('嵌套宿主直接图编译', () => {
       'dealDamage',
     );
     expect(firstAction).toMatchObject({ startFrame: 4, endFrame: 8 });
-    expect(program.abilityEntityDefinitions?.entity).toBeDefined();
+    expect(boundEntity(firstAction.sequence.graph, 'entity')).toBeDefined();
     expect(() =>
       compileSkill({
         operatorId: 'operator',
-        skillGroupKey: 'battleSkill',
         skillType: 'battleSkill',
         skillLevel: 2,
         skill: { ...skill, key: 'incomplete', costFrame: undefined, scheduledSequences: [] },
@@ -237,7 +230,7 @@ describe('嵌套宿主直接图编译', () => {
     ).toThrow('costFrame');
   });
   it('编译只保留战斗字段，保留显式的零值和空列表', () => {
-    const compiler = createProgramDefinitionCompiler(1, () => {
+    const compiler = createAbilityEntityCompiler(1, () => {
       throw new Error('unexpected action');
     });
     expect(
@@ -261,7 +254,11 @@ describe('嵌套宿主直接图编译', () => {
       healModifiers: undefined,
       poiseModifiers: [],
     };
-    const compiled = compiler.buff(plain, 'buff');
+    const compiled = compileIndependentBuffResource(
+      plain,
+      'buff',
+      new ActionGraphDefinitionRepository(),
+    );
     expect(compiled).toStrictEqual({
       stackingType: 'refresh',
       damageModifiers: [],
@@ -271,22 +268,23 @@ describe('嵌套宿主直接图编译', () => {
   });
 
   it('Buff 的所有生命周期持有共享入口，等级赋值与动态读取保持区别', () => {
-    const result = createActionGraphCompilation(graph, 2, 'r', {
-      entity: { lifetime: { kind: 'infinite' } },
-    }).compileAll();
+    const programs = new ActionGraphDefinitionRepository();
+    const result = programs
+      .compile(
+        graph,
+        2,
+        programs.compileAbilityEntities({ entity: { lifetime: { kind: 'infinite' } } }, 2),
+      )
+      .compileAll();
     const action = result.nodes.get('buff')!.action;
     if (action.kind !== 'applyBuff') throw new Error('fixture');
-    const compilation = createActionGraphCompilation({ nodes: { hit: graph.nodes.hit! } }, 2);
-    const buffResource = { main: { nodes: { hit: graph.nodes.hit! } }, macros: {} };
-    const buff = createProgramDefinitionCompiler(
-      2,
-      compilation.compileEntry,
-      // 本夹具的 Buff 图就是上面已编译的同一批节点；保持编译身份一致。
-      (resource, path) => {
-        if (resource !== buffResource) throw new Error(`unexpected Buff resource at ${path}`);
-        return compilation.compileEntry;
+    const buffResource: ActionGraphResourceDefinition = {
+      main: {
+        nodes: { hit: { action: { kind: 'dealStagger', parameters: { value: 7 } }, next: null } },
       },
-    ).buff(
+      macros: {},
+    };
+    const buff = compileIndependentBuffResource(
       {
         stackingType: 'refresh',
         actionGraph: buffResource,
@@ -296,14 +294,24 @@ describe('嵌套宿主直接图编译', () => {
         igniteEventResponses: [{ igniteType: 'test', finishAfterIgnited: true, sequences: [hit] }],
       },
       'buff.shared',
+      new ActionGraphDefinitionRepository(),
     );
-    const buffGraph = compilation.program;
-    expectEntry(buff.lifecycleSequences?.start?.[0], buffGraph, 'hit');
-    expectEntry(buff.lifecycleSequences?.finish?.[0], buffGraph, 'hit');
+    const start = buff.lifecycleSequences!.start![0]!;
+    expect(start.graph).not.toBe(result);
+    expect(start.graph.nodes.get(start.entry!)?.action).toMatchObject({
+      kind: 'dealStagger',
+      parameters: { value: 7 },
+    });
     expect(buff.scheduledSequences?.[0]).toMatchObject({ startFrame: 3, endFrame: 10 });
-    expectEntry(buff.scheduledSequences?.[0]?.sequence, buffGraph, 'hit');
-    expectEntry(buff.abilityEventResponses?.[0]?.sequence, buffGraph, 'hit');
-    expectEntry(buff.igniteEventResponses?.[0]?.sequences[0], buffGraph, 'hit');
+    for (const other of [
+      buff.lifecycleSequences?.finish?.[0],
+      buff.scheduledSequences?.[0]?.sequence,
+      buff.abilityEventResponses?.[0]?.sequence,
+      buff.igniteEventResponses?.[0]?.sequences[0],
+    ]) {
+      expect(other?.graph).toBe(start.graph);
+      expect(other?.entry).toBe(start.entry);
+    }
     expect(action.parameters.buffs[0]?.blackboardAssignments).toMatchObject({
       constant: { kind: 'constant', value: 20 },
       dynamic: { kind: 'valueNode', node: { expression: { kind: 'blackboard', key: 'power' } } },
@@ -368,23 +376,24 @@ describe('嵌套宿主直接图编译', () => {
       },
       passiveSkills: [{ key: 'passive', enableSequence: hit, actionGraph: hitGraph() }],
     };
-    // 递归与交叉引用经生产登记的导入解析器绑定；直接对内嵌目录编译不是递归入口。
     const programs = new ActionGraphDefinitionRepository();
-    const compiled = compileIndependentAbilityEntityResource(entity, 'entity', 2, programs);
+    const compiled = programs.compileAbilityEntities({ entity }, 2).getEntity('entity')!;
     expect(compiled.childSkill?.initialBlackboard).toEqual({ scale: 3 });
     const childEntry = compiled.childSkill?.timelineActions[0]?.sequence;
     // 子资源图内仍解析到自己的 spawn 节点，递归实体引用沿登记的占位身份保留。
     expect(childEntry?.graph.nodes.get(childEntry.entry!)?.action.kind).toBe('spawnAbilityEntity');
-    expect(childEntry?.graph.abilityEntityDefinitions.entity).toBe(compiled);
+    expect(boundEntity(childEntry!.graph, 'entity')).toBe(compiled);
     const hitEntry = compiled.childSkills?.hit?.timelineActions[0]?.sequence;
     expect(hitEntry?.graph.nodes.get(hitEntry.entry!)?.action.kind).toBe('dealDamage');
     const passiveEntry = compiled.passiveSkills?.[0]?.enableSequence;
     expect(passiveEntry?.graph.nodes.get(passiveEntry.entry!)?.action.kind).toBe('dealDamage');
   });
 
-  it('外部实体定义中的悬空入口也必须报告，不能变成空程序', () => {
-    expect(() =>
-      createActionGraphCompilation(graph, 1, 'r', {
+  it('只编译当前图引用的实体，引用到悬空入口时明确报错', () => {
+    const programs = new ActionGraphDefinitionRepository();
+    const imports = programs.compileAbilityEntities(
+      {
+        independent: { lifetime: { kind: 'infinite' } },
         entity: {
           lifetime: { kind: 'infinite' },
           childSkill: {
@@ -401,8 +410,13 @@ describe('嵌套宿主直接图编译', () => {
             actionGraph: { main: { nodes: {} }, macros: {} },
           },
         },
-      }).compileAll(),
-    ).toThrow('missing action graph node');
+      },
+      1,
+    );
+    expect(imports.getEntity('independent')?.lifetime).toEqual({ kind: 'infinite' });
+    expect(() => programs.compile(graph, 1, imports).compileAll()).toThrow(
+      'missing action graph node',
+    );
   });
 });
 

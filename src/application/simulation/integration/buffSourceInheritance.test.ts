@@ -25,8 +25,9 @@ it('别礼普攻触发的幻影仍继承战技来源，并触发赫拉芬格战�
   ]);
   const before = structuredClone(scenario);
   const run = await createEditorSimulationService().simulate(scenario, 300);
+  const runReceipts = run.receiptHistory.toArray();
   expect(run.executionDiagnostics).toEqual([]);
-  const infliction = run.receiptEntries.find(
+  const infliction = runReceipts.find(
     e => e.event === 'ElementalInflictionApplied' && e.sourceId === 'last-rite',
   );
   expect(infliction?.data).toMatchObject({
@@ -35,7 +36,7 @@ it('别礼普攻触发的幻影仍继承战技来源，并触发赫拉芬格战�
     requestedElement: 'cryo',
   });
   expect(
-    run.receiptEntries.find(
+    runReceipts.find(
       e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_claym_0013_normal_skill',
     ),
   ).toMatchObject({ frame: infliction!.frame });
@@ -56,8 +57,8 @@ it('同一装备被动创建的多个持续动作Buff各自持有执行状态', 
   };
   const run = await createEditorSimulationService().simulate(scenario, 700);
   expect(run.executionDiagnostics).toEqual([]);
-  const buffs = run.receiptEntries.filter(
-    e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_funnel_0016_will_dmg',
-  );
+  const buffs = run.receiptHistory
+    .toArray()
+    .filter(e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_funnel_0016_will_dmg');
   expect(new Set(buffs.map(e => e.data?.instanceId)).size).toBeGreaterThan(1);
 });

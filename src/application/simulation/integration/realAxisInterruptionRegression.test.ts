@@ -1,3 +1,5 @@
+import { restoreAndAdvance } from '../testSupport/battleFixture';
+import { createNodeBattle, createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { firstScenarioEnemy } from '../../../core/project/level';
@@ -5,33 +7,22 @@ import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import type { TrackDocument } from '../../../core/project/schema';
 import { gameDataRepository } from '../../../data/gameDataRepository';
-import { skillSettings } from '../../../data/combat/skillSettings';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import { createEditorSimulationService } from '../testSupport/editorSimulationService';
 import { resourceDisplayPoints } from '../../../ui/timeline/results/resourceCurveDisplay';
-
-const resources = {
-  sharedSpGain: { baseGainEfficiency: 1 },
-  spRecoveryPauseDuration: 1.5,
-  ultimateEnergySystemUnlocked: true,
-  normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-};
 
 it('汤汤第三段普攻在五米固定站位四发均命中，飞行切面不丢失或重复伤害', () => {
   const scenario = createEmptyScenario('tangtang-capsule', '散射与受击体');
   scenario.tracks[0] = track('tangtang', [['basicAttack', 'basicAttack3', 0]]);
-  const session = createEditorSimulationService().createCombatSession(scenario);
-  session.advanceToFrame(20);
-  const restored = session.fork(session.runtime.save());
-  session.advanceToFrame(150);
-  restored.advanceToFrame(150);
+  const session = createNodeBattle(gameDataRepository, scenario);
+  session.advance(20);
+  const uninterrupted = restoreAndAdvance(session, 150);
   const result = session.collectResult();
-  expect(restored.collectResult()).toEqual(result);
-  expect(result.receiptEntries.filter(entry => entry.event === 'ProjectileLaunched')).toHaveLength(
-    4,
-  );
+  const resultReceipts = result.receiptHistory.toArray();
+  expect(uninterrupted).toEqual(result);
+  expect(resultReceipts.filter(entry => entry.event === 'ProjectileLaunched')).toHaveLength(4);
   expect(
-    result.receiptEntries.filter(
+    resultReceipts.filter(
       entry =>
         entry.event === 'DamageApplied' &&
         String(entry.data?.stepKey).includes('chr_0027_tangtang_attack3_projhit'),
@@ -47,8 +38,10 @@ it('莱万汀终结技清除提前中断连携留下的普通攻击缓存', asyn
     ['ultimate', 'ultimate', 208],
     ['enhancedBasicAttack', 'basicAttack1', 300],
   ]);
-  const result = await createEditorSimulationService().simulate(scenario, 400);
-  expect(result.receiptEntries).toContainEqual(
+  const resultReceipts = (
+    await createEditorSimulationService().simulate(scenario, 400)
+  ).receiptHistory.toArray();
+  expect(resultReceipts).toContainEqual(
     expect.objectContaining({
       event: 'SkillStarted',
       frame: 300,
@@ -56,7 +49,7 @@ it('莱万汀终结技清除提前中断连携留下的普通攻击缓存', asyn
     }),
   );
   expect(
-    result.receiptEntries.filter(
+    resultReceipts.filter(
       entry => entry.event === 'SkillInputResolvedToDifferentSkill' && entry.frame === 300,
     ),
   ).toEqual([]);
@@ -82,25 +75,28 @@ it('腐蚀重复施加在正式切面恢复后仍继承累计减抗', async () =
       cast.id = `${item.id}:${index}`;
     });
   }
-  const session = createEditorSimulationService().createCombatSession(scenario);
-  session.advanceToFrame(700);
-  const corrosion = [
-    ...session.runtime
-      .readState()
-      .enemies.get(firstScenarioEnemy(scenario).id)!
-      .buffs!.instances.values(),
-  ].find(item => item.identity.definitionId === 'buff_common_natural_cryst_triggered_wrapper');
-  expect(corrosion?.blackboard.values.get('duration')).toBe(25);
-  const restored = session.fork(session.runtime.save());
-  session.advanceToFrame(1400);
-  restored.advanceToFrame(1400);
+  const session = createNodeBattle(gameDataRepository, scenario);
+  session.advance(700);
+  expect(
+    session
+      .readHistory()
+      .toArray()
+      .some(
+        entry =>
+          entry.event === 'BuffApplied' &&
+          entry.data?.buffId === 'buff_common_natural_cryst_triggered_wrapper',
+      ),
+  ).toBe(true);
+  const uninterrupted = restoreAndAdvance(session, 1400);
   const result = session.collectResult();
-  expect(restored.collectResult()).toEqual(result);
-  const effects = result.receiptEntries.filter(
-    entry =>
-      entry.data?.buffId === 'buff_common_natural_cryst_triggered_wrapper' &&
-      entry.buffAttributeEffects?.some(effect => effect.attribute === 'PhysicalResistance'),
-  );
+  expect(uninterrupted).toEqual(result);
+  const effects = result.receiptHistory
+    .toArray()
+    .filter(
+      entry =>
+        entry.data?.buffId === 'buff_common_natural_cryst_triggered_wrapper' &&
+        entry.buffAttributeEffects?.some(effect => effect.attribute === 'PhysicalResistance'),
+    );
   const value = (entry: (typeof effects)[number]) =>
     entry.buffAttributeEffects!.find(effect => effect.attribute === 'PhysicalResistance')!.value;
   const replacementIndex = effects.findIndex(
@@ -120,9 +116,9 @@ it('正式编辑器装配从导出SkillSetting读取技力恢复暂停', async (
   const result = await createEditorSimulationService().simulate(scenario, 80);
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const firstRecovery = result.receiptEntries.find(
-    e => e.event === 'SpChanged' && e.frame > 3 && e.data?.source === 'autoRecovery',
-  );
+  const firstRecovery = result.receiptHistory
+    .toArray()
+    .find(e => e.event === 'SpChanged' && e.frame > 3 && e.data?.source === 'autoRecovery');
   // Fifteen full paused ticks after the cast; the following frame resumes recovery.
   expect(firstRecovery?.frame).toBe(19);
   const facts = result.resourceCurves.sp.points;
@@ -144,9 +140,10 @@ it('别礼非主控战技跳转到支援分支并在同帧通过Buff启动返还
   scenario.tracks[1] = track('last-rite', [['battleSkill', 'battleSkill', 16]]);
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 100);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const refunds = result.receiptEntries.filter(
+  const refunds = resultReceipts.filter(
     e => e.event === 'SpChanged' && e.data?.gainKind === 'refund',
   );
   expect(refunds).toEqual([
@@ -156,7 +153,7 @@ it('别礼非主控战技跳转到支援分支并在同帧通过Buff启动返还
       data: expect.objectContaining({ baseValue: 30, actualValue: 30 }),
     }),
   ]);
-  expect(result.receiptEntries).toContainEqual(
+  expect(resultReceipts).toContainEqual(
     expect.objectContaining({
       event: 'BuffApplied',
       frame: 16,
@@ -180,9 +177,9 @@ it.each([
     const result = await createEditorSimulationService().simulate(scenario, 120);
     expect(JSON.stringify(scenario)).toBe(before);
     expect(result.executionDiagnostics).toEqual([]);
-    const hits = result.receiptEntries.filter(
-      e => e.event === 'DamageApplied' && e.data?.castId === `last-rite:${skillId}`,
-    );
+    const hits = result.receiptHistory
+      .toArray()
+      .filter(e => e.event === 'DamageApplied' && e.data?.castId === `last-rite:${skillId}`);
     expect(hits).toHaveLength(2);
     for (const hit of hits) expect(hit.data?.skillMultiplierPercent).toBeCloseTo(multiplier);
   },
@@ -212,17 +209,18 @@ it.each([true, false])('守墓人之赠重击增伤要求受益者为主控（�
     ];
     const before = JSON.stringify(scenario);
     const result = await createEditorSimulationService().simulate(scenario, 200);
+    const resultReceipts = result.receiptHistory.toArray();
     expect(JSON.stringify(scenario)).toBe(before);
     expect(result.executionDiagnostics).toEqual([]);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         e =>
           e.event === 'BuffApplied' &&
           e.targetId === 'last-rite' &&
           e.data?.buffId === 'buff_chr_0026_lastrite_normal_skill',
       ),
     ).toBe(true);
-    const hits = result.receiptEntries.filter(
+    const hits = resultReceipts.filter(
       e => e.event === 'DamageApplied' && e.data?.castId === 'last-rite:basicAttack4',
     );
     expect(hits).toHaveLength(1);
@@ -236,16 +234,12 @@ it('艾尔黛拉非主控连携的投射物命中仍回复终结技能量', asyn
   scenario.tracks[0] = track('arcane', []);
   scenario.tracks[1] = track('ardelia', [['comboSkill', 'comboSkill', 10]]);
   const before = JSON.stringify(scenario);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 150);
+  const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 150);
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const gains = result.receiptEntries.filter(
-    e => e.event === 'UltimateEnergyChanged' && e.targetId === 'ardelia',
-  );
+  const gains = result.receiptHistory
+    .toArray()
+    .filter(e => e.event === 'UltimateEnergyChanged' && e.targetId === 'ardelia');
   expect(gains).toEqual([
     expect.objectContaining({
       sourceId: 'ardelia',
@@ -259,14 +253,10 @@ it('卡缪基础被动在蝠翼实体结束时清理持续时间图标', async (
   scenario.tracks[0] = track('arcane', []);
   scenario.tracks[1] = track('camille', [['battleSkill', 'battleSkill', 16]]);
   const before = JSON.stringify(scenario);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 2000);
+  const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 2000);
   expect(result.executionDiagnostics).toEqual([]);
   expect(JSON.stringify(scenario)).toBe(before);
-  const entries = result.receiptEntries;
+  const entries = result.receiptHistory.toArray();
   const ended = entries.find(
     e =>
       e.event === 'AbilityEntityFinished' &&
@@ -294,11 +284,8 @@ it('别礼原生基础被动拒绝通用回能，保留专属回能与不足能�
     ['ultimate', 'ultimate', 100],
   ]);
   const before = JSON.stringify(scenario);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 110);
+  const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 110);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([
     expect.objectContaining({
@@ -307,14 +294,14 @@ it('别礼原生基础被动拒绝通用回能，保留专属回能与不足能�
       reasons: ['costPaymentRejected'],
     }),
   ]);
-  expect(result.receiptEntries).toContainEqual(
+  expect(resultReceipts).toContainEqual(
     expect.objectContaining({
       event: 'BuffApplied',
       targetId: 'last-rite',
       data: expect.objectContaining({ buffId: 'buff_chr_0026_lastrite_passive' }),
     }),
   );
-  const energy = result.receiptEntries.filter(
+  const energy = resultReceipts.filter(
     e => e.event === 'UltimateEnergyChanged' && e.targetId === 'last-rite',
   );
   for (const sourceId of ['xaihi', 'last-rite']) {
@@ -365,14 +352,10 @@ it.each([true, false])('赛希晶体仅被主控重击消费且正确保留来�
     },
   ];
   const before = JSON.stringify(scenario);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 300);
+  const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 300);
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const entries = result.receiptEntries;
+  const entries = result.receiptHistory.toArray();
   expect(entries.some(e => e.event === 'DamageApplied' && e.sourceId === 'arcane')).toBe(true);
   expect(entries).toContainEqual(
     expect.objectContaining({
@@ -441,31 +424,31 @@ it('诀腐蚀天赋按等级与潜能修改时长和减抗上限，切面恢复�
     operator.operator!.potential = potential;
     operator.operator!.talentStates = { '1': talent };
     scenario.tracks[0] = operator;
-    const session = createEditorSimulationService().createCombatSession(scenario);
-    session.advanceToFrame(150);
-    const buff = [
-      ...session.runtime
-        .readState()
-        .enemies.get(firstScenarioEnemy(scenario).id)!
-        .buffs!.instances.values(),
-    ].find(item => item.identity.definitionId === 'buff_common_natural_natural_corrupt_do')!;
-    expect(buff).toBeDefined();
-    const maximum = buff.blackboard.values.get('max_def_decrease');
-    expect(typeof maximum).toBe('number');
-    if (talent === 0) baseMaximum = maximum as number;
-    expect(maximum).toBeCloseTo(baseMaximum * effectiveness);
-    const restored = session.fork(session.runtime.save());
-    session.advanceToFrame(1500);
-    restored.advanceToFrame(1500);
-    expect(restored.collectResult()).toEqual(session.collectResult());
+    const session = createNodeBattle(gameDataRepository, scenario);
+    session.advance(150);
+    const uninterrupted = restoreAndAdvance(session, 1500);
+    expect(uninterrupted).toEqual(session.collectResult());
     const entries = session
       .collectResult()
-      .receiptEntries.filter(e => e.data?.buffId === 'buff_common_natural_natural_corrupt_do');
+      .receiptHistory.toArray()
+      .filter(e => e.data?.buffId === 'buff_common_natural_natural_corrupt_do');
     const start = entries.find(e => e.event === 'BuffApplied');
     const end = entries.find(e => e.event === 'BuffFinished');
     expect(start).toBeDefined();
     expect(end).toBeDefined();
     expect(end!.frame - start!.frame).toBe(seconds * 30);
+    // 每跳先累加，再截断到减抗上限。同帧可同时记录两次属性变化，取结算后的值。
+    const resistance = uninterrupted.receiptHistory
+      .toArray()
+      .flatMap(entry =>
+        (entry.buffAttributeEffects ?? []).filter(
+          effect => effect.attribute === 'PhysicalResistance',
+        ),
+      )
+      .at(-1);
+    expect(resistance?.value).toBeLessThan(0);
+    if (talent === 0) baseMaximum = resistance!.value;
+    expect(resistance?.value).toBeCloseTo(baseMaximum * effectiveness);
   }
 });
 
@@ -480,12 +463,10 @@ it('动火用十秒增伤按全局时钟推进，被另一干员的终结技膨�
   };
   scenario.tracks[0] = operator;
   scenario.tracks[1] = track('tangtang', [['ultimate', 'ultimate', 120]]);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 600);
-  const buffs = result.receiptEntries.filter(
+  const resultReceipts = (
+    await createNodeSimulation(gameDataRepository).simulate(scenario, 600)
+  ).receiptHistory.toArray();
+  const buffs = resultReceipts.filter(
     e => e.data?.buffId === 'buff_equipsuit_fninflict_01_poisedamageadd',
   );
   const start = buffs.find(e => e.event === 'BuffApplied');
@@ -493,7 +474,7 @@ it('动火用十秒增伤按全局时钟推进，被另一干员的终结技膨�
   expect(start).toBeDefined();
   expect(end).toBeDefined();
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       e =>
         e.event === 'TimeDilationStarted' &&
         e.sourceId === 'tangtang' &&
@@ -512,16 +493,17 @@ it('艾尔黛拉终结后续命中读取中途施加的赛希增幅，不冻结�
   scenario.tracks[1]!.initialState.ultimateEnergy = 80;
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 450);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const applied = result.receiptEntries.find(
+  const applied = resultReceipts.find(
     e =>
       e.event === 'BuffApplied' &&
       e.targetId === 'ardelia' &&
       e.data?.buffId === 'buff_chr_0011_seraph_ultimate_effect_2',
   );
   expect(applied).toBeDefined();
-  const hits = result.receiptEntries.filter(
+  const hits = resultReceipts.filter(
     e => e.event === 'DamageApplied' && e.data?.castId === 'ardelia:ultimate',
   );
   const early = hits.filter(e => e.sequence < applied!.sequence);
@@ -554,9 +536,10 @@ it.each([true, false])('赛希连携天赋要求命中前已有寒冷（预附�
   scenario.tracks[0]!.operator!.talentStates = { '0': 2 };
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 180);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const hits = result.receiptEntries.filter(
+  const hits = resultReceipts.filter(
     e =>
       e.event === 'DamageApplied' &&
       e.data?.castId === 'xaihi:comboSkill' &&
@@ -564,7 +547,7 @@ it.each([true, false])('赛希连携天赋要求命中前已有寒冷（预附�
       String(e.data?.stepKey).includes('launchProjectile'),
   );
   expect(hits).toHaveLength(1);
-  const buffs = result.receiptEntries.filter(
+  const buffs = resultReceipts.filter(
     e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_chr_0011_seraph_talent_1_crystup',
   );
   expect(buffs).toHaveLength(prepared ? 1 : 0);
@@ -596,13 +579,9 @@ it.each([
       ultimateFrame === undefined ? [] : [['ultimate', 'ultimate', ultimateFrame]],
     );
     scenario.tracks[1]!.initialState.ultimateEnergy = 90;
-    const result = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 700);
+    const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 700);
     expect(result.executionDiagnostics).toEqual([]);
-    const entries = result.receiptEntries;
+    const entries = result.receiptHistory.toArray();
     const start = entries.find(e => e.event === 'BuffApplied' && e.data?.buffId === buffId);
     const end = entries.find(e => e.event === 'BuffFinished' && e.data?.buffId === buffId);
     expect(start).toBeDefined();
@@ -641,12 +620,13 @@ it.each([true, false])('赫拉芬格连携增益要求目标已有寒冷附着�
   scenario.tracks[1] = owner;
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 250);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  expect(
-    result.receiptEntries.some(e => e.event === 'DamageApplied' && e.sourceId === 'last-rite'),
-  ).toBe(true);
-  const applied = result.receiptEntries.filter(
+  expect(resultReceipts.some(e => e.event === 'DamageApplied' && e.sourceId === 'last-rite')).toBe(
+    true,
+  );
+  const applied = resultReceipts.filter(
     e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_claym_0013_combo_skill',
   );
   if (withCryo) {
@@ -675,13 +655,14 @@ it.each([true, false])('爆破单元区分同元素爆发与异色反应（同�
   scenario.tracks[1] = owner;
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 250);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const infliction = result.receiptEntries.find(
+  const infliction = resultReceipts.find(
     e => e.event === 'ElementalInflictionApplied' && e.sourceId === 'xaihi',
   );
   expect(infliction?.data?.outcomeKind).toBe(sameElement ? 'burst' : 'compoundStatus');
-  const buffs = result.receiptEntries.filter(
+  const buffs = resultReceipts.filter(
     e =>
       e.event === 'BuffApplied' && e.data?.buffId === 'buff_wpn_funnel_0008_magic_damage_taken_up',
   );
@@ -704,9 +685,9 @@ it.each([0, 1, 4])('别礼连携按实际消费的%i层寒冷拆分附加伤害�
   const result = await createEditorSimulationService().simulate(scenario, 750);
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const hits = result.receiptEntries.filter(
-    e => e.event === 'DamageApplied' && e.data?.castId === 'last-rite:comboSkill',
-  );
+  const hits = result.receiptHistory
+    .toArray()
+    .filter(e => e.event === 'DamageApplied' && e.data?.castId === 'last-rite:comboSkill');
   expect(hits).toHaveLength(3);
   for (const [index, expected] of [160, 240 * layers, 160].entries()) {
     expect(hits[index]!.data?.skillMultiplierPercent).toBeCloseTo(expected, 3);
@@ -737,14 +718,15 @@ it.each([true, false])('潮涌只由持有者输出的二层附着触发（本�
   };
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 220);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       e => e.event === 'ElementalInflictionApplied' && e.data?.currentLayers === 2,
     ),
   ).toBe(true);
-  const buffs = result.receiptEntries.filter(
+  const buffs = resultReceipts.filter(
     e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_equipsuit_burst_01_spelldmgup',
   );
   if (ownInfliction) {
@@ -773,21 +755,16 @@ it('赫拉芬格战技附着增益使用全局时钟，被全屏终结技顺延'
     scenario.tracks[1] = track('tangtang', withUltimate ? [['ultimate', 'ultimate', 200]] : []);
     scenario.tracks[1]!.initialState.ultimateEnergy = 90;
     const before = JSON.stringify(scenario);
-    const result = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 700);
+    const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 700);
+    const resultReceipts = result.receiptHistory.toArray();
     expect(result.executionDiagnostics).toEqual([]);
     expect(JSON.stringify(scenario)).toBe(before);
-    const buffs = result.receiptEntries.filter(
-      e => e.data?.buffId === 'buff_wpn_claym_0013_normal_skill',
-    );
+    const buffs = resultReceipts.filter(e => e.data?.buffId === 'buff_wpn_claym_0013_normal_skill');
     const starts = buffs.filter(e => e.event === 'BuffApplied');
     expect(starts).toHaveLength(1);
     const end = buffs.find(e => e.event === 'BuffFinished');
     expect(end?.data?.reason).toBe('lifetime');
-    return { start: starts[0]!.frame, end: end!.frame, entries: result.receiptEntries };
+    return { start: starts[0]!.frame, end: end!.frame, entries: resultReceipts };
   }
   const normal = await simulate(false);
   const slowed = await simulate(true);
@@ -819,14 +796,10 @@ it('别礼连携后的残留停帧可使连续A2第二击晚于后续A3输入', 
       ['basicAttack', 'basicAttack3', a3Frame],
     ]);
     const before = JSON.stringify(scenario);
-    const result = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 180);
+    const result = await createNodeSimulation(gameDataRepository).simulate(scenario, 180);
     expect(result.executionDiagnostics).toEqual([]);
     expect(JSON.stringify(scenario)).toBe(before);
-    return result.receiptEntries;
+    return result.receiptHistory.toArray();
   }
   const ordinary = await simulate(false, 119);
   const interrupted = await simulate(true, 119);
@@ -853,12 +826,13 @@ it('艾尔黛拉连携半额溅射排除主目标，不重复命中唯一木桩'
   scenario.tracks[0] = track('ardelia', [['comboSkill', 'comboSkill', 1]]);
   const before = JSON.stringify(scenario);
   const result = await createEditorSimulationService().simulate(scenario, 200);
+  const resultReceipts = result.receiptHistory.toArray();
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const hits = result.receiptEntries.filter(e => e.event === 'DamageApplied');
+  const hits = resultReceipts.filter(e => e.event === 'DamageApplied');
   expect(hits.map(e => e.data?.skillMultiplierPercent)).toEqual([100, 250]);
   expect(
-    result.receiptEntries.some(
+    resultReceipts.some(
       e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_common_natural_natural_corrupt_do',
     ),
   ).toBe(true);
@@ -884,7 +858,7 @@ it.each([true, false])('诀集束攻击仅由主控重击触发（主控=%s）',
   const result = await createEditorSimulationService().simulate(scenario, 300);
   expect(JSON.stringify(scenario)).toBe(before);
   expect(result.executionDiagnostics).toEqual([]);
-  const entries = result.receiptEntries;
+  const entries = result.receiptHistory.toArray();
   expect(
     entries.some(e => e.event === 'DamageApplied' && e.data?.castId === 'last-rite:basicAttack4'),
   ).toBe(true);
@@ -928,32 +902,27 @@ it('秘仪在本地58帧命中，队友即时连携的全局膨胀仍可延后�
     };
     if (withCombo) scenario.tracks[1] = track('last-rite', [['comboSkill', 'comboSkill', 50]]);
     const before = JSON.stringify(scenario);
-    const run = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 160);
+    const run = await createNodeSimulation(gameDataRepository).simulate(scenario, 160);
+    const runReceipts = run.receiptHistory.toArray();
     expect(run.executionDiagnostics).toEqual([]);
     expect(JSON.stringify(scenario)).toBe(before);
-    const hits = run.receiptEntries.filter(
+    const hits = runReceipts.filter(
       e => e.event === 'DamageApplied' && e.data?.castId === 'arcane:arcana',
     );
     expect(hits).toHaveLength(1);
     frames.push(hits[0]!.frame);
-    const scheming = run.receiptEntries.filter(
+    const scheming = runReceipts.filter(
       e =>
         e.event === 'BuffApplied' && e.data?.buffId === 'buff_chr_0032_lizhiyan_talent1_vulnerable',
     );
     expect(scheming).toHaveLength(1);
     // The on-hit effect follows the actual actor clock, not the placement time or legacy offset.
     expect(scheming[0]!.frame).toBe(hits[0]!.frame);
-    expect(run.receiptEntries.indexOf(scheming[0]!)).toBeLessThan(
-      run.receiptEntries.indexOf(hits[0]!),
-    );
+    expect(runReceipts.indexOf(scheming[0]!)).toBeLessThan(runReceipts.indexOf(hits[0]!));
     if (withCombo) {
       expect(run.comboWindowDiagnostics.some(e => e.frame === 50)).toBe(true);
       expect(
-        run.receiptEntries.find(
+        runReceipts.find(
           e => e.event === 'SkillStarted' && e.data?.castId === 'last-rite:comboSkill',
         )?.frame,
       ).toBe(50);
@@ -981,18 +950,15 @@ it('低温症的15秒寿命按全局时钟推进，被队友终结技全屏膨�
       scenario.tracks[2].initialState.ultimateEnergy = 90;
     }
     const before = JSON.stringify(scenario);
-    const run = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 1500);
+    const run = await createNodeSimulation(gameDataRepository).simulate(scenario, 1500);
+    const runReceipts = run.receiptHistory.toArray();
     expect(JSON.stringify(scenario)).toBe(before);
     expect(run.executionDiagnostics).toEqual([]);
-    const start = run.receiptEntries.find(
+    const start = runReceipts.find(
       e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_chr_0026_lastrite_talent_1_vul',
     );
     expect(start).toBeDefined();
-    const end = run.receiptEntries.find(
+    const end = runReceipts.find(
       e => e.event === 'BuffFinished' && e.data?.instanceId === start!.data?.instanceId,
     );
     expect(end?.data?.reason).toBe('lifetime');
@@ -1011,12 +977,10 @@ it('诀秘仪命中时，负时长的筹谋增幅仍然生效', async () => {
     const scenario = createEmptyScenario('arcana-enhance', '筹谋');
     scenario.tracks[0] = track('arcane', [['ultimate', 'arcana', 1]]);
     scenario.tracks[0]!.operator!.talentStates = { '0': talentLevel };
-    const result = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 150);
-    const hit = result.receiptEntries.find(
+    const resultReceipts = (
+      await createNodeSimulation(gameDataRepository).simulate(scenario, 150)
+    ).receiptHistory.toArray();
+    const hit = resultReceipts.find(
       e => e.event === 'DamageApplied' && e.data?.skillType === 'ultimate',
     );
     expect(hit).toBeDefined();
@@ -1043,12 +1007,8 @@ it('洛茜在敌人破防但未失衡时仍执行战技后续并施加流血', a
     scenario.tracks[0]!.operator!.talentStates = { '0': 2, '1': 2 };
     if (withNoGuard) scenario.tracks[0]!.skillCasts[0]!.id = 'prepare-no-guard';
     return (
-      await new ScenarioSimulationService({
-        index: gameDataRepository,
-        spellInflictionSettings: skillSettings,
-        resources,
-      }).simulate(scenario, 600)
-    ).receiptEntries;
+      await createNodeSimulation(gameDataRepository).simulate(scenario, 600)
+    ).receiptHistory.toArray();
   }
   const ready = await simulate(true);
   const unprepared = await simulate(false);
@@ -1082,19 +1042,17 @@ it('opens Xaihi window, not the controlled teammate window, when both crystal us
     placement: { startFrame },
   }));
   scenario.tracks[1] = track('xaihi', [['battleSkill', 'battleSkill', 1]]);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 240);
-  const depleted = result.receiptEntries.find(
+  const resultReceipts = (
+    await createNodeSimulation(gameDataRepository).simulate(scenario, 240)
+  ).receiptHistory.toArray();
+  const depleted = resultReceipts.find(
     entry =>
       entry.event === 'BuffFinished' &&
       entry.data?.buffId === 'buff_chr_0011_seraph_combo_count' &&
       entry.data?.layers === 2,
   );
   expect(depleted).toBeDefined();
-  const windows = result.receiptEntries.filter(entry => entry.event === 'ComboWindowOpened');
+  const windows = resultReceipts.filter(entry => entry.event === 'ComboWindowOpened');
   expect(windows.filter(entry => entry.sourceId === 'xaihi')).toHaveLength(1);
   expect(windows.some(entry => entry.sourceId === 'xaihi' && entry.frame === depleted?.frame)).toBe(
     true,
@@ -1115,12 +1073,10 @@ it('keeps Tangtang Qingbo cooldown at 10.2 seconds through ordinary combo dilati
   scenario.tracks[0] = tangtang;
   // 另一干员的连携与汤汤冷却重叠，不能把普通全局膨胀计入冷却时长。
   scenario.tracks[1] = track('perlica', [['comboSkill', 'comboSkill', 60]]);
-  const result = await new ScenarioSimulationService({
-    index: gameDataRepository,
-    spellInflictionSettings: skillSettings,
-    resources,
-  }).simulate(scenario, 400);
-  const entries = result.receiptEntries.filter(
+  const resultReceipts = (
+    await createNodeSimulation(gameDataRepository).simulate(scenario, 400)
+  ).receiptHistory.toArray();
+  const entries = resultReceipts.filter(
     entry =>
       entry.sourceId === 'tangtang' && entry.data?.skillId === 'chr_0027_tangtang_combo_skill',
   );
@@ -1177,9 +1133,10 @@ it('别礼A1接A2在窗口边界前告警但仍执行，边界后放行', async 
     ]);
     const before = JSON.stringify(scenario);
     const result = await createEditorSimulationService().simulate(scenario, 120);
+    const resultReceipts = result.receiptHistory.toArray();
     expect(JSON.stringify(scenario)).toBe(before);
     expect(result.executionDiagnostics).toEqual([]);
-    const warnings = result.receiptEntries.filter(
+    const warnings = resultReceipts.filter(
       e =>
         e.event === 'SkillInputCannotInterruptCurrentSkill' &&
         e.data?.castId === `last-rite:${next}`,
@@ -1188,7 +1145,7 @@ it('别礼A1接A2在窗口边界前告警但仍执行，边界后放行', async 
     if (offset === boundary)
       expect(warnings[0]!.data?.currentSkillTimelineFrame).toBe(boundary - 1);
     expect(
-      result.receiptEntries.some(
+      resultReceipts.some(
         e =>
           e.event === 'SkillStarted' &&
           e.frame === 10 + offset &&
@@ -1208,13 +1165,11 @@ it('retains inputs but interrupts A4 before its first hit during another operato
     ]);
     scenario.tracks[1] = track('tangtang', withCombo ? [['comboSkill', 'comboSkill', 12]] : []);
     const before = JSON.stringify(scenario);
-    const result = await new ScenarioSimulationService({
-      index: gameDataRepository,
-      spellInflictionSettings: skillSettings,
-      resources,
-    }).simulate(scenario, 100);
+    const resultReceipts = (
+      await createNodeSimulation(gameDataRepository).simulate(scenario, 100)
+    ).receiptHistory.toArray();
     expect(JSON.stringify(scenario)).toBe(before);
-    return result.receiptEntries;
+    return resultReceipts;
   }
   const normal = await simulate(false);
   const slowed = await simulate(true);
@@ -1267,16 +1222,16 @@ it.each([true, false])('提弗洛斯强化重击的连携禁用标签遵守主�
   });
   scenario.tracks[0] = controlled ? owner : track('perlica', []);
   if (!controlled) scenario.tracks[1] = owner;
-  const session = createEditorSimulationService().createCombatSession(scenario);
-  session.advanceToFrame(115);
-  const restored = session.fork(session.runtime.save());
-  session.advanceToFrame(230);
-  restored.advanceToFrame(230);
+  const session = createNodeBattle(gameDataRepository, scenario);
+  session.advance(115);
+  const uninterrupted = restoreAndAdvance(session, 230);
   const run = session.collectResult();
-  expect(restored.collectResult()).toEqual(run);
-  const blocked = run.receiptEntries.filter(
-    entry => entry.event === 'SkillInputBlockedByTypeTag' && entry.data?.castId === 'typhoeus:6',
-  );
+  expect(uninterrupted).toEqual(run);
+  const blocked = run.receiptHistory
+    .toArray()
+    .filter(
+      entry => entry.event === 'SkillInputBlockedByTypeTag' && entry.data?.castId === 'typhoeus:6',
+    );
   expect(blocked).toHaveLength(controlled ? 1 : 0);
   if (controlled) expect(blocked[0]?.data?.blocker).toBe('DisableCastComboSkill');
 });
@@ -1296,15 +1251,14 @@ it('提弗洛斯强化末段退出浮空后接连携，不沿用浮空普攻缓�
   scenario.tracks[0]!.skillCasts.forEach((cast, index) => {
     cast.id = `typhoeus:${index}`;
   });
-  const session = createEditorSimulationService().createCombatSession(scenario);
-  session.advanceToFrame(145);
-  const restored = session.fork(session.runtime.save());
-  session.advanceToFrame(250);
-  restored.advanceToFrame(250);
+  const session = createNodeBattle(gameDataRepository, scenario);
+  session.advance(145);
+  const uninterrupted = restoreAndAdvance(session, 250);
   const run = session.collectResult();
-  expect(restored.collectResult()).toEqual(run);
+  const runReceipts = run.receiptHistory.toArray();
+  expect(uninterrupted).toEqual(run);
   expect(
-    run.receiptEntries.some(
+    runReceipts.some(
       entry =>
         entry.event === 'BuffFinished' &&
         entry.data?.buffId === 'buff_chr_0034_typhoea_floatingmode' &&
@@ -1312,17 +1266,17 @@ it('提弗洛斯强化末段退出浮空后接连携，不沿用浮空普攻缓�
     ),
   ).toBe(true);
   expect(
-    run.receiptEntries.some(
+    runReceipts.some(
       entry => entry.event === 'SkillInputBlockedByTypeTag' && entry.data?.castId === 'typhoeus:6',
     ),
   ).toBe(false);
   expect(
-    run.receiptEntries.filter(
+    runReceipts.filter(
       entry =>
         entry.event === 'SkillInputResolvedToDifferentSkill' && entry.data?.castId === 'typhoeus:7',
     ),
   ).toEqual([]);
-  expect(run.receiptEntries).toContainEqual(
+  expect(runReceipts).toContainEqual(
     expect.objectContaining({
       event: 'SkillInputProcessed',
       frame: 222,
@@ -1346,45 +1300,55 @@ it.each([true, false])(
     };
     scenario.tracks[0] = controlled ? owner : track('arcane', []);
     if (!controlled) scenario.tracks[1] = owner;
-    const session = createEditorSimulationService().createCombatSession(scenario);
-    session.advanceToFrame(136);
-    const restored = session.fork(session.runtime.save());
-    session.advanceToFrame(230);
-    restored.advanceToFrame(230);
+    const session = createNodeBattle(gameDataRepository, scenario);
+    session.advance(136);
+    const uninterrupted = restoreAndAdvance(session, 230);
     const run = session.collectResult();
-    expect(restored.collectResult()).toEqual(run);
-    const hits = run.receiptEntries.filter(
+    const runReceipts = run.receiptHistory.toArray();
+    expect(uninterrupted).toEqual(run);
+    const hits = runReceipts.filter(
       e =>
         e.event === 'DamageApplied' &&
         String(e.data?.stepKey).includes('chr_0034_typhoea_combo_01_projhit'),
     );
     expect(
-      run.receiptEntries.some(
+      runReceipts.some(
         e => e.event === 'ProjectileLaunched' && e.data?.castId === 'typhoeus:comboSkill',
       ),
     ).toBe(true);
     // 主控瞄准与非主控主目标均使用场景敌人。
     expect(hits.length).toBe(1);
+    if (!controlled) {
+      const firstShot = runReceipts.find(
+        e =>
+          e.event === 'BuffCreated' &&
+          e.data?.buffId === 'buff_chr_0034_typhoea_floatingattack_damagetaken',
+      );
+      expect(firstShot?.data).toMatchObject({
+        sourceActionId: 'chr_0034_typhoea_floating_attack1',
+        castId: 'typhoeus:battleSkill',
+      });
+    }
   },
 );
 
 it('梨诺战技上射到达后继续攻击，飞行切面不重复发射', async () => {
   const scenario = createEmptyScenario('liino-ascent', '梨诺上射');
   scenario.tracks[0] = track('liino', [['battleSkill', 'battleSkill', 10]]);
-  const session = createEditorSimulationService().createCombatSession(scenario);
-  session.advanceToFrame(34);
-  const restored = session.fork(session.runtime.save());
-  session.advanceToFrame(300);
-  restored.advanceToFrame(300);
+  const session = createNodeBattle(gameDataRepository, scenario);
+  session.advance(34);
+  const uninterrupted = restoreAndAdvance(session, 300);
   const run = session.collectResult();
-  expect(restored.collectResult()).toEqual(run);
-  const hits = run.receiptEntries.filter(
-    e =>
-      e.event === 'DamageApplied' &&
-      /chr_0035_liino_normal_skill_projhit(?:_02)?(?:[^a-zA-Z0-9_]|$)/.test(
-        String(e.data?.stepKey),
-      ),
-  );
+  expect(uninterrupted).toEqual(run);
+  const hits = run.receiptHistory
+    .toArray()
+    .filter(
+      e =>
+        e.event === 'DamageApplied' &&
+        /chr_0035_liino_normal_skill_projhit(?:_02)?(?:[^a-zA-Z0-9_]|$)/.test(
+          String(e.data?.stepKey),
+        ),
+    );
   expect(hits).toHaveLength(6);
   expect(hits.every(e => e.frame > 34)).toBe(true);
 });

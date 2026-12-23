@@ -1,3 +1,4 @@
+import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { operatorOwner } from '../../../core/project/scenarioMarkers';
 import { expect, it } from 'vitest';
@@ -7,6 +8,8 @@ import { createEditorSimulationService } from '../testSupport/editorSimulationSe
 import { ActionExecutionTrace } from '../../../core/combat/actions/actionExecutionTrace';
 import { getCompiledGraphLocation } from '../../../core/compiler/compileActionGraph';
 import { gameDataRepository } from '../../../data/gameDataRepository';
+import { contingencyContractMechanicId } from '../../../data/contingencyContract/contingencyContractCatalog';
+import { skillFixture } from '../../../test/skillFixture';
 import {
   resolveEffectiveSkillDefinition,
   resolveSkillExecutionDefinition,
@@ -55,12 +58,61 @@ function createScenario(camilleTalentLevel: number): ScenarioDocument {
   return scenario;
 }
 
-function expectedDamageForCast(
-  entries: Awaited<
-    ReturnType<ReturnType<typeof createEditorSimulationService>['simulate']>
-  >['receiptEntries'],
-  castId: string,
-): number {
+it('追猎的执行技能与替换战技分别按原生身份匹配冷却调整', async () => {
+  const scenario = createScenario(0);
+  const hunt = 'chr_0033_camille_combo_skill_2';
+  scenario.mechanics.selections = [
+    {
+      id: 'echo',
+      mechanicId: contingencyContractMechanicId(110502),
+      enabled: true,
+      parameters: {},
+    },
+  ];
+  const cast = scenario.tracks[0]!.skillCasts[0]!;
+  cast.customDefinition = skillFixture({
+    key: 'chr_0033_camille_normal_skill',
+    skillType: 'battleSkill',
+    levelSource: 'battleSkill',
+    timelineBlockFrames: 1,
+    scheduledSequences: [{ startFrame: 0, sequence: { $sequence: 'reset' } }],
+    actionGraph: {
+      main: {
+        nodes: {
+          reset: {
+            action: {
+              kind: 'adjustSkillCooldown',
+              parameters: {
+                target: 'caster',
+                skill: { kind: 'id', skillId: hunt },
+                operation: 'set',
+                basis: 'absoluteSeconds',
+                value: { kind: 'constant', value: 0 },
+              },
+            },
+            next: null,
+          },
+        },
+      },
+      macros: {},
+    },
+  });
+  const receiptEntries = (
+    await createEditorSimulationService().simulate(scenario, 240)
+  ).receiptHistory.toArray();
+  // 首次按 ID 指定追猎，随后「回声」按当前连携类型重置冷却。
+  expect(
+    receiptEntries.flatMap(e =>
+      e.event === 'SkillCooldownAdjusted' ? [[e.frame, e.data?.skillId]] : [],
+    ),
+  ).toEqual([
+    [1, hunt],
+    [220, 'chr_0033_camille_combo_skill'],
+    [220, hunt],
+  ]);
+});
+
+function expectedDamageForCast(entries: readonly CombatReceiptEntry[], castId: string): number {
   return entries
     .filter(entry => entry.event === 'DamageApplied' && entry.data?.castId === castId)
     .reduce((total, entry) => total + Number(entry.data?.expectedDamage ?? 0), 0);
@@ -138,23 +190,25 @@ it.each([false, true])(
         owner: operatorOwner(scenario, 2),
       },
     ];
-    const run = await createEditorSimulationService().simulate(scenario, 800);
+    const runReceipts = (
+      await createEditorSimulationService().simulate(scenario, 800)
+    ).receiptHistory.toArray();
     if (withSoul) {
       expect(
-        run.receiptEntries.some(
+        runReceipts.some(
           entry =>
             entry.event === 'AbilityEntitySpawned' &&
             entry.data?.abilityEntityId === 'abilityentity_chr_0036_jsspsi_combo_skill_inkphantom',
         ),
       ).toBe(true);
     }
-    const absorbed = run.receiptEntries.filter(e => e.event === 'BuffAbsorbed' && e.frame >= 660);
+    const absorbed = runReceipts.filter(e => e.event === 'BuffAbsorbed' && e.frame >= 660);
     // 原生循环逐层吸收三次，剩余一层不结束附着 Buff。
     expect(absorbed.map(e => e.data?.layers)).toEqual([1, 1, 1]);
     expect(absorbed.map(e => e.targetId)).toEqual(['enemy', 'enemy', 'enemy']);
     const frame = absorbed[0]!.frame;
     expect(
-      run.receiptEntries.some(
+      runReceipts.some(
         e =>
           e.event === 'BuffFinished' &&
           e.frame === frame &&
@@ -162,7 +216,7 @@ it.each([false, true])(
       ),
     ).toBe(false);
     expect(
-      run.receiptEntries.some(
+      runReceipts.some(
         e => e.event === 'ComboWindowOpened' && e.sourceId === 'camille' && e.frame === frame,
       ),
     ).toBe(true);
@@ -194,8 +248,10 @@ it('卡缪终结技后的追猎造成伤害但不消耗技力', async () => {
     },
   ];
   scenario.tracks[1]!.skillCasts = [];
-  const run = await createEditorSimulationService().simulate(scenario, 480);
-  expect(expectedDamageForCast(run.receiptEntries, 'camille:hunt')).toBeGreaterThan(0);
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 480)
+  ).receiptHistory.toArray();
+  expect(expectedDamageForCast(runReceipts, 'camille:hunt')).toBeGreaterThan(0);
   const trace = new ActionExecutionTrace('camille:hunt');
   createEditorSimulationService().diagnoseExecution(scenario, trace);
   const operator = gameDataRepository.getOperator('camille')!;
@@ -209,9 +265,7 @@ it('卡缪终结技后的追猎造成伤害但不消耗技力', async () => {
   );
   expect(index.root.records.some(record => record.phase === 'execute')).toBe(true);
   expect(
-    run.receiptEntries.filter(
-      entry => entry.event === 'SpChanged' && Number(entry.data?.actualValue) < 0,
-    ),
+    runReceipts.filter(entry => entry.event === 'SpChanged' && Number(entry.data?.actualValue) < 0),
   ).toEqual([]);
 });
 
@@ -222,27 +276,34 @@ it('卡米拉天赋连携创建一层公共增益并由下一次洛茜战技按3
     service.simulate(createScenario(1), 480),
   ]);
 
-  const applied = withTalent.receiptEntries.filter(
-    entry =>
-      entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_common_affixes_combo_trigger',
-  );
+  const applied = withTalent.receiptHistory
+    .toArray()
+    .filter(
+      entry =>
+        entry.event === 'BuffApplied' && entry.data?.buffId === 'buff_common_affixes_combo_trigger',
+    );
   expect(applied).toHaveLength(2);
 
   const instanceIds = new Set(applied.map(entry => entry.data?.instanceId));
-  const consumed = withTalent.receiptEntries.filter(
-    entry =>
-      entry.event === 'BuffFinished' &&
-      instanceIds.has(entry.data?.instanceId) &&
-      entry.data?.reason === 'other',
-  );
+  const consumed = withTalent.receiptHistory
+    .toArray()
+    .filter(
+      entry =>
+        entry.event === 'BuffFinished' &&
+        instanceIds.has(entry.data?.instanceId) &&
+        entry.data?.reason === 'other',
+    );
   expect(consumed).toHaveLength(2);
   expect(consumed.every(entry => entry.frame > applied[0]!.frame)).toBe(true);
 
-  const baselineDamage = expectedDamageForCast(withoutTalent.receiptEntries, 'rossi:battle');
-  const imbuedDamage = expectedDamageForCast(withTalent.receiptEntries, 'rossi:battle');
-  const imbuedHits = withTalent.receiptEntries.filter(
-    entry => entry.event === 'DamageApplied' && entry.data?.castId === 'rossi:battle',
+  const baselineDamage = expectedDamageForCast(
+    withoutTalent.receiptHistory.toArray(),
+    'rossi:battle',
   );
+  const imbuedDamage = expectedDamageForCast(withTalent.receiptHistory.toArray(), 'rossi:battle');
+  const imbuedHits = withTalent.receiptHistory
+    .toArray()
+    .filter(entry => entry.event === 'DamageApplied' && entry.data?.castId === 'rossi:battle');
   expect(
     imbuedHits.some(entry =>
       entry.appliedDamageModifiers?.some(

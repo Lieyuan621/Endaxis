@@ -1,9 +1,10 @@
+import { restoreAndAdvance } from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { expect, it } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { skillFixture } from '../../../test/skillFixture';
-import { createScenarioSimulationService } from '../createScenarioSimulationService';
 
 it('实体结束后其被动施加的独立 Buff 仍能从切面恢复并执行后续动作', () => {
   const operator = gameDataRepository.getOperator('perlica')!;
@@ -108,21 +109,18 @@ it('实体结束后其被动施加的独立 Buff 仍能从切面恢复并执行�
             },
           },
   };
-  const parent = createScenarioSimulationService(repository).createCombatSession(scenario);
-  parent.advanceToFrame(30);
-  expect(parent.runtime.readState().instances.abilityEntities.instances.size).toBe(0);
+  const parent = createNodeBattle(repository, scenario);
+  parent.advance(30);
+  expect(parent.readHistory().toArray()).toContainEqual(
+    expect.objectContaining({ event: 'AbilityEntityFinished' }),
+  );
   expect(
     parent
       .collectResult()
-      .receiptEntries.some(
-        entry => entry.event === 'BuffApplied' && entry.data?.buffId === 'delayed-independent',
-      ),
+      .receiptHistory.toArray()
+      .some(entry => entry.event === 'BuffApplied' && entry.data?.buffId === 'delayed-independent'),
   ).toBe(true);
-  const child = parent.fork(parent.runtime.save());
-  parent.advanceToFrame(90);
-  child.advanceToFrame(90);
-  expect(
-    parent.runtime.readState().shared.resources.operators.get('operator')?.ultimateEnergy,
-  ).toBe(7);
-  expect(child.collectResult()).toEqual(parent.collectResult());
+  const uninterrupted = restoreAndAdvance(parent, 90);
+  expect(parent.collectResult().finalResources.squad[0]?.ultimateEnergy).toBe(7);
+  expect(uninterrupted).toEqual(parent.collectResult());
 });

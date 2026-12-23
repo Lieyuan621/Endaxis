@@ -1,6 +1,8 @@
 {
   "extends": "../../tsconfig.node.json",
   "compilerOptions": {
+    "allowJs": true,
+    "types": ["node", "vite/client"],
     "tsBuildInfoFile": "../../node_modules/.tmp/tsconfig.game-data-compiler.tsbuildinfo",
     "erasableSyntaxOnly": false
   },

@@ -1,6 +1,8 @@
 import { computed, shallowRef, watch, type Ref } from 'vue';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { levelEnemies } from '../../../core/project/level';
+import { TimelinePreview } from '../../../application/simulation/timelinePreview';
+import { timelineEntries, timelineReceiptGroups } from './timelineReceiptGroups';
 import { projectPublishedEnemies } from './publishedEnemyCurves';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
 import { projectTimelineEffects } from '../../../core/projection/enemyEffectViz';
@@ -97,8 +99,15 @@ export function usePublishedSimulationDisplay(
     },
     { flush: 'sync' },
   );
-  const publishedReceiptEntries = computed(() => display.value.log?.history.toArray() ?? []);
-  const publishedOrigins = computed(() => new CombatObjectOrigins(publishedReceiptEntries.value));
+  const publishedReceiptEntries = computed(() => timelineEntries(display.value.log?.history));
+  const receiptGroups = computed(() => timelineReceiptGroups(display.value.log?.history));
+  const preview = computed(() => {
+    const history = display.value.log?.history;
+    return history instanceof TimelinePreview ? history : undefined;
+  });
+  const publishedOrigins = computed(
+    () => preview.value?.origins ?? new CombatObjectOrigins(publishedReceiptEntries.value),
+  );
   const operatorStatuses = computed(() =>
     projectOperatorStatusSources(display.value.sources.owners),
   );
@@ -113,10 +122,13 @@ export function usePublishedSimulationDisplay(
   const enemyTimelines = computed(
     () => published.value && projectPublishedEnemies(published.value),
   );
-  function project<T>(select: (entries: readonly CombatReceiptEntry[], endFrame: number) => T) {
-    return computed(() => select(publishedReceiptEntries.value, published.value?.run.frame ?? 0));
+  function project<T>(
+    group: keyof ReturnType<typeof timelineReceiptGroups>,
+    select: (entries: readonly CombatReceiptEntry[], endFrame: number) => T,
+  ) {
+    return computed(() => select(receiptGroups.value[group], published.value?.run.frame ?? 0));
   }
-  const physicalStatusSegments = project((entries, end) =>
+  const physicalStatusSegments = project('effects', (entries, end) =>
     projectPhysicalStatusDisplay(
       entries,
       end,
@@ -124,9 +136,10 @@ export function usePublishedSimulationDisplay(
       publishedOrigins.value,
     ),
   );
-  const timelineEffects = project((entries, end) =>
+  const timelineEffects = project('effects', (entries, end) =>
     projectTimelineEffects(entries, end, {
       entityBuffs: operatorStatuses.value.damageBuffs,
+      buffPresentation: preview.value?.buffs,
       physicalStatuses: physicalStatusSegments.value,
       targetIds: [...publishedEnemies.value.keys()],
       origins: publishedOrigins.value,
@@ -138,33 +151,34 @@ export function usePublishedSimulationDisplay(
     publishedSources: computed(() => display.value.sources),
     operatorStatuses,
     publishedReceiptEntries,
+    receiptGroups,
     publishedOrigins,
     publishedEnemies,
     enemyTimelines,
     timelineEffects,
     hitReceipts: computed(() =>
       projectTimelineHitReceipts(
-        publishedReceiptEntries.value,
+        receiptGroups.value.inflictions,
         publishedOrigins.value,
         timelineEffects.value.skillDamages,
       ),
     ),
     physicalStatusSegments,
-    operatorPassiveUiTimelineSegments: project((entries, end) =>
+    operatorPassiveUiTimelineSegments: project('operatorStates', (entries, end) =>
       projectOperatorPassiveUiTimelineViz(entries, end, operatorStatuses.value.passives),
     ),
-    comboWindowSegments: project(projectComboWindowTimelineViz),
-    controlledComboCooldownBands: project(projectTimelineComboCooldowns),
-    cooldownsByCast: project((entries, end) =>
+    comboWindowSegments: project('actions', projectComboWindowTimelineViz),
+    controlledComboCooldownBands: project('actions', projectTimelineComboCooldowns),
+    cooldownsByCast: project('actions', (entries, end) =>
       indexDurationSegments(projectSkillCooldownTimelineViz(entries, end)),
     ),
-    enhancementsByCast: project((entries, end) =>
+    enhancementsByCast: project('operatorStates', (entries, end) =>
       indexDurationSegments(
         projectSkillEnhancementTimelineViz(entries, end, display.value.enhancements),
       ),
     ),
     ultimateTimeDilationCastIds: computed(() => display.value.ultimates),
-    publishedTimeDilationBands: project((entries, end) =>
+    publishedTimeDilationBands: project('timeDilation', (entries, end) =>
       projectTimelineTimeDilationBands(entries, end, display.value.ultimates),
     ),
   };

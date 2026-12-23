@@ -1,19 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { combatObjectKey } from '../../../core/combat/receipt/combatObjectIdentity';
 import type { CombatObjectRef } from '../../../core/combat/receipt/combatReceipt';
-import { runtimeTargetFromEntityId } from '../../../core/game-data/logicalAbilityEntity';
+import { useTimelineQuery } from './useTimelineQuery';
 import type {
   CombatObjectNode,
   CombatObjectRelation,
 } from '../../../core/projection/combatObjectOrigins';
-import { projectHitDamageContribution } from '../../../core/projection/damageContribution';
+import {
+  projectCombatOriginGraph,
+  type OriginRelationFilter,
+} from '../../../core/projection/combatOriginGraph';
 import { EaButton, EaDialog, EaSelect, type EaSelectValue } from '../../../design-system/index';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import TimelineConnectorStroke from '../components/TimelineConnectorStroke.vue';
 import type { CombatObjectView } from './combatObjectView';
-import { layoutCombatOriginGraph, type OriginRelationFilter } from './combatOriginGraphLayout';
+import { layoutCombatOriginGraph } from './combatOriginGraphLayout';
 
 const props = defineProps<
   CombatObjectView & {
@@ -75,29 +78,19 @@ const relationOptions = computed(() => [
 function selectRelation(value: EaSelectValue | EaSelectValue[]) {
   if (typeof value === 'string') filter.value = value as OriginRelationFilter;
 }
+const sourceGraph = useTimelineQuery(() => {
+  if (!open.value) return;
+  return props.details
+    ? props.details.originGraph(props.sequence, filter.value, props.root)
+    : projectCombatOriginGraph(props.origins, props.sequence, filter.value, props.root);
+});
 const graph = computed(() =>
-  open.value
-    ? layoutCombatOriginGraph(props.origins, props.sequence, filter.value, 128, props.root)
-    : null,
+  sourceGraph.value ? layoutCombatOriginGraph(sourceGraph.value) : null,
 );
 const chosen = computed(() => graph.value?.nodes[selection.value]?.object);
-const contribution = computed(() => {
-  if (!open.value) return undefined;
-  if (props.root && props.root.kind !== 'receipt') return undefined;
-  const hit = props.origins.get({ kind: 'receipt', sequence: props.sequence });
-  const source = hit.fact?.sourceId;
-  if (source === undefined) return undefined;
-  const operator = props.origins.providerOperator(
-    props.origins.get(runtimeTargetFromEntityId(source)),
-    props.sequence,
-  );
-  return operator === undefined
-    ? undefined
-    : projectHitDamageContribution(props.origins, hit, operator);
-});
 const chosenContribution = computed(() => {
   const keys = new Set(chosenModifiers.value.map(item => combatObjectKey(item.node.ref)));
-  const items = contribution.value?.external.filter(item =>
+  const items = sourceGraph.value?.external.filter(item =>
     keys.has(combatObjectKey(item.modifier)),
   );
   return items?.length ? items.reduce((sum, item) => sum + item.value, 0) : undefined;
@@ -115,18 +108,18 @@ const chosenFact = computed(() =>
     ? chosen.value.fact
     : undefined,
 );
-watch([() => props.origins, () => props.sequence, () => props.root, filter], async () => {
-  selection.value = 0;
-  await nextTick();
-  focusRoot();
-});
-function focusRoot() {
-  const bounds = canvas.value?.getBoundingClientRect();
-  const root = graph.value?.nodes[0];
-  if (!bounds || !root) return;
-  zoom.value = 1;
-  offset.value = { x: 32 - root.x * zoom.value, y: bounds.height / 2 - (root.y + 44) * zoom.value };
-}
+// 查询返回和弹窗挂载的先后顺序不固定。两者就绪时定位一次，避免动画结束时重置用户的拖动。
+watch(
+  [graph, canvas],
+  ([current, element]) => {
+    const root = current?.nodes[0];
+    if (!element || !root) return;
+    selection.value = 0;
+    zoom.value = 1;
+    offset.value = { x: 32 - root.x, y: element.clientHeight / 2 - (root.y + 44) };
+  },
+  { flush: 'post' },
+);
 function fit() {
   const bounds = canvas.value?.getBoundingClientRect();
   const current = graph.value;
@@ -281,7 +274,6 @@ function changeSummary(node: CombatObjectNode): string | undefined {
       width="min(1320px, 96vw)"
       append-to-body
       destroy-on-close
-      @opened="focusRoot"
     >
       <div class="graph-toolbar">
         <label class="graph-filter">

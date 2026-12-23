@@ -7,7 +7,7 @@ import {
 } from '../project/enemyBirthEffects';
 import { PROJECT_FPS } from '../project/schema';
 import { ActionGraphDefinitionRepository } from './actionGraphDefinitionRepository';
-import { compileIndependentBuffResource } from './compileSkill';
+import { compileIndependentBuffResource } from './compileBuff';
 /**
  * 将项目持久化的敌人实例编译为战斗运行时使用的稳定输入。
  *
@@ -15,7 +15,7 @@ import { compileIndependentBuffResource } from './compileSkill';
  * 失衡节点阈值原样进入运行时程序，由失衡系统按原生语义消费。
  */
 import type { PlayerDamageDefenderSnapshot } from '../combat/damage/playerActiveDamageInput';
-import type { CombatEnemyProgram } from '../combat/runtime/combatRuntimeProgram';
+import type { CombatEnemyProgram } from './scenarioProgram';
 import type { EnemyDocument } from '../project/schema';
 import { compileEnemyLifecycle } from './compileEnemyLifecycle';
 
@@ -86,7 +86,7 @@ export function compileScenarioEnemy(
       | 'actionPrograms'
     >
   >,
-): CombatEnemyProgram {
+): Omit<CombatEnemyProgram, 'id' | 'lifecycle'> {
   const source = {
     ...enemy.source,
     level: requireNonNegativeInteger(enemy.source.level, 'enemy.source.level'),

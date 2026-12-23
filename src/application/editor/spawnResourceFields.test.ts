@@ -25,9 +25,7 @@ import { validateStructuredValue } from '../../ui/field-editor/structuredValue';
 import { saveProjectTemplateDefinition } from './projectTemplateCommands';
 import { createEmptyProject } from '../../core/project/createProject';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
-import { AbilityEntityOperationExecutor } from '../../core/combat/abilities/abilityEntityOperationExecutor';
-import { LogicalAbilityEntityRuntime } from '../../core/combat/abilities/logicalAbilityEntityRuntime';
-import { ActionBlackboard } from '../../core/combat/actions/actionBlackboard';
+import { graphBattle } from '../simulation/testSupport/skillGraphFixture';
 import { spawnDefinitionBlackboardContext } from './spawnDefinitionFieldContext';
 import { resolveBlackboardKey } from './blackboardFieldContext';
 import type { ActionGraphDefinition } from '../../../packages/game-data-contract/src/actionGraph';
@@ -489,12 +487,13 @@ it('matches real runtime assignments precedence and fallback, excluding template
       resolveBlackboardKey(context, 'duration', { mode: 'read', valueType: 'number', fallback: 3 })
         .valid,
     ).toBe(true);
-    const runtime = new LogicalAbilityEntityRuntime({});
-    const executor = new AbilityEntityOperationExecutor('operator', runtime, {
-      queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-    });
-    executor.execute(a, { blackboard: new ActionBlackboard({ duration: 8 }) });
-    const [id] = runtime.findOwnerSpawned({ ownerId: 'operator' });
+    const resultReceipts = graphBattle(
+      { nodes: { entry: { action: a, next: null } } },
+      { blackboard: { duration: 8 } },
+    )
+      .run()
+      .receiptHistory.toArray();
+    const spawned = resultReceipts.find(entry => entry.event === 'AbilityEntitySpawned');
     const expected =
       'stringBlackboardAssignments' in options
         ? 3
@@ -503,7 +502,7 @@ it('matches real runtime assignments precedence and fallback, excluding template
           : options.inheritActionBlackboard
             ? 8
             : 3;
-    expect(runtime.snapshot(id!).remainingDurationSeconds).toBe(expected);
+    expect(spawned?.data?.remainingDurationSeconds).toBe(expected);
   }
 });
 
@@ -533,35 +532,23 @@ it('runtime inheritance copies direct snapshot values only, even when an entity 
   for (const direct of [{}, { EntityBB_duration: 7 }] as readonly Readonly<
     Record<string, number>
   >[]) {
-    const runtime = new LogicalAbilityEntityRuntime({});
-    const executor = new AbilityEntityOperationExecutor('owner', runtime, {
-      queryTargets: () => [{ kind: 'operator' as const, operatorId: 'owner' }],
-    });
-    executor.execute(
-      {
-        ...action({
-          blackboard: { EntityBB_duration: 99 },
-          lifetime: {
-            kind: 'limited',
-            durationSeconds: { blackboardKey: 'EntityBB_duration', fallback: 3 },
-          },
-        }),
-        parameters: {
-          ...action({
-            blackboard: { EntityBB_duration: 99 },
-            lifetime: {
-              kind: 'limited',
-              durationSeconds: { blackboardKey: 'EntityBB_duration', fallback: 3 },
-            },
-          }).parameters,
-          inheritActionBlackboard: true,
-        },
+    const base = action({
+      blackboard: { EntityBB_duration: 99 },
+      lifetime: {
+        kind: 'limited',
+        durationSeconds: { blackboardKey: 'EntityBB_duration', fallback: 3 },
       },
-      { blackboard: new ActionBlackboard(direct, new ActionBlackboard({ EntityBB_duration: 11 })) },
-    );
-    const [id] = runtime.findOwnerSpawned({ ownerId: 'owner' });
-    expect(runtime.snapshot(id!).remainingDurationSeconds).toBe(
-      'EntityBB_duration' in direct ? 7 : 3,
-    );
+    });
+    const spawn = { ...base, parameters: { ...base.parameters, inheritActionBlackboard: true } };
+    const resultReceipts = graphBattle(
+      { nodes: { entry: { action: spawn, next: null } } },
+      { blackboard: direct, entityBlackboard: { EntityBB_duration: 11 } },
+    )
+      .run()
+      .receiptHistory.toArray();
+    expect(
+      resultReceipts.find(entry => entry.event === 'AbilityEntitySpawned')?.data
+        ?.remainingDurationSeconds,
+    ).toBe('EntityBB_duration' in direct ? 7 : 3);
   }
 });

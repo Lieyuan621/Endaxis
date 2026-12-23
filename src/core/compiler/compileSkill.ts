@@ -1,77 +1,140 @@
-import { EMPTY_GRAPH_IMPORTS } from './actionGraphImports';
-import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills.ts';
-import type { SkillBuffDefinition } from '../../../packages/game-data-contract/src/buffs.ts';
-import type { AbilityEntityDefinition } from '../../../packages/game-data-contract/src/skills.ts';
+import type { SkillDefinition, SkillType } from '../game-data/operatorDefinition';
 import type {
   ActionGraphDefinitionRepository,
   ActionGraphImports,
 } from './actionGraphDefinitionRepository';
+import type { CompiledSkillProgram } from './combatProgram';
+import { compileTimelineActions, type CompileEntry } from './compileProgramEntries';
+import { resolveLevelValue, resolveBlackboardValues } from './compileActionValues';
 
-import { compileSkillProgram } from './compileSkillProgram';
-import { createProgramDefinitionCompiler } from './compileProgramDefinitions';
-import { createIndependentAbilityEntityImportResolver } from './compileCommonAbilityEntityImports';
-export { compileSkillCosts } from './compileSkillProgram';
-import type { SkillType, OperatorAbilityEntityDefinitions } from '../game-data/operatorDefinition';
-import type { ResolvedSkillBuffDefinition, ResolvedAbilityEntityDefinition } from './combatProgram';
-import type { StaticBuffDefinition } from '../../../packages/game-data-contract/src/buffs';
-
-interface CompileSkillMetadata {
+export interface CompileSkillInput {
   readonly operatorId: string;
-  readonly skillGroupKey: string;
   readonly skillType: SkillType;
   readonly skillLevel: number;
   readonly skill: SkillDefinition;
-  readonly abilityEntityDefinitions?: OperatorAbilityEntityDefinitions;
-}
-
-export interface CompileSkillInput extends CompileSkillMetadata {
   readonly programs: ActionGraphDefinitionRepository;
   readonly resourceImports?: ActionGraphImports;
 }
 
-/** 分别编译 Buff 的局部图；调用方用原生 Buff ID 组织这些独立结果。 */
-export function compileIndependentBuffResource(
-  definition: SkillBuffDefinition | StaticBuffDefinition,
-  id: string,
-  programs: ActionGraphDefinitionRepository,
-  imports?: ActionGraphImports,
-): ResolvedSkillBuffDefinition {
-  const compiler = createProgramDefinitionCompiler(
-    0,
-    (_entry, path) => {
-      throw new Error(`${path}: executable Buff requires its own action graph`);
-    },
-    graph => programs.compile(graph, 0, undefined, imports).compileEntry,
-  );
-  return compiler.buff(definition, `buffDefinitions.${JSON.stringify(id)}`);
+/** 仅解析等级化费用，供资源上限展示与完整技能编译共用。 */
+export function compileSkillCosts(skill: Pick<SkillDefinition, 'costs'>, skillLevel: number) {
+  return (skill.costs ?? []).map((cost, index) => ({
+    resource: cost.resource,
+    value: resolveLevelValue(cost.value, skillLevel, `costs[${index}].value`),
+  }));
 }
 
-/** 能力实体只绑定自己图内的入口，外部引用仍由定义目录解析。 */
-export function compileIndependentAbilityEntityResource(
-  definition: AbilityEntityDefinition,
-  id: string,
-  level: number,
-  programs: ActionGraphDefinitionRepository,
-  imports?: ActionGraphImports,
-): ResolvedAbilityEntityDefinition {
-  return createIndependentAbilityEntityImportResolver(
-    { [id]: definition },
-    programs,
-    () => imports ?? EMPTY_GRAPH_IMPORTS,
-  )(level).abilityEntities[id]!;
-}
-
-export function compileSkill(input: CompileSkillInput) {
-  const compilation = input.programs.compile(
-    input.skill.actionGraph,
-    input.skillLevel,
-    input.abilityEntityDefinitions,
-    input.resourceImports,
-  );
-  const program = compileSkillProgram(
-    input,
-    (entry, path) => compilation.compileEntry(entry, `${input.skill.key}:${path}`),
-    compilation.compileInputs,
-  );
-  return { ...program, abilityEntityDefinitions: compilation.program.abilityEntityDefinitions };
+export function compileSkill(input: CompileSkillInput): CompiledSkillProgram {
+  const { skill, skillLevel } = input;
+  const compilation = input.programs.compile(skill.actionGraph, skillLevel, input.resourceImports);
+  const compileEntry: CompileEntry = (entry, path) =>
+    compilation.compileEntry(entry, `${skill.key}:${path}`);
+  const { switchToBuffCast } = skill;
+  if (!Number.isInteger(skillLevel) || skillLevel <= 0) {
+    throw new RangeError('skillLevel must be a positive integer');
+  }
+  if (!Number.isInteger(skill.timelineBlockFrames) || skill.timelineBlockFrames < 0) {
+    throw new RangeError(`skill '${skill.key}' must use non-negative integer timelineBlockFrames`);
+  }
+  if (
+    skill.naturalDurationFrames !== undefined &&
+    (!Number.isInteger(skill.naturalDurationFrames) || skill.naturalDurationFrames <= 0)
+  ) {
+    throw new RangeError(`skill '${skill.key}' must use positive integer naturalDurationFrames`);
+  }
+  if (skill.eventHandlers?.length) {
+    throw new Error(`skill '${skill.key}' uses legacy eventHandlers without a listener interval`);
+  }
+  const costs = compileSkillCosts(skill, skillLevel);
+  const initialBlackboard = resolveBlackboardValues(skill.blackboard, skillLevel, 'blackboard');
+  if (
+    skill.smartTarget !== undefined &&
+    skill.smartTarget !== 'enemy' &&
+    skill.smartTarget !== 'input' &&
+    skill.smartTarget !== 'trigger'
+  )
+    throw new Error(`skill '${skill.key}' has unsupported smartTarget`);
+  const cooldownFrames =
+    skill.cooldownFrames === undefined
+      ? undefined
+      : resolveLevelValue(skill.cooldownFrames, skillLevel, 'cooldownFrames');
+  if (costs.length > 1) {
+    throw new Error(`skill '${skill.key}' has multiple costs, but native CastData has one cost`);
+  }
+  if (
+    switchToBuffCast !== undefined &&
+    switchToBuffCast.asSkillCast !== true &&
+    (costs.some(cost => cost.value !== 0) || cooldownFrames !== undefined)
+  ) {
+    throw new Error(
+      `skill '${skill.key}' uses the strict zero-cost SwitchToAddBuff runtime subset`,
+    );
+  }
+  if (costs.some(cost => cost.value < 0)) {
+    throw new RangeError(`skill '${skill.key}' cost must not be negative`);
+  }
+  if (costs.length > 0 && skill.costFrame === undefined) {
+    throw new Error(`skill '${skill.key}' has costs but no recovered costFrame`);
+  }
+  if (
+    skill.costFrame !== undefined &&
+    (!Number.isInteger(skill.costFrame) || skill.costFrame < 0)
+  ) {
+    throw new RangeError(`skill '${skill.key}' must use a non-negative integer costFrame`);
+  }
+  if (cooldownFrames !== undefined && (!Number.isInteger(cooldownFrames) || cooldownFrames <= 0)) {
+    throw new RangeError(`skill '${skill.key}' must use positive integer cooldownFrames`);
+  }
+  function compileBuffCast({
+    currentSkillTypes,
+    requiresCurrentSkillNotInterruptible,
+    condition,
+    asSkillCast,
+    sequence,
+  }: NonNullable<SkillDefinition['switchToBuffCast']>) {
+    return {
+      ...(currentSkillTypes === undefined ? {} : { currentSkillTypes }),
+      ...(requiresCurrentSkillNotInterruptible === undefined
+        ? {}
+        : { requiresCurrentSkillNotInterruptible }),
+      ...(condition === undefined ? {} : { condition: compilation.compileCondition(condition) }),
+      asSkillCast: asSkillCast === true,
+      sequence: compileEntry(sequence, 'switchToBuffCast.sequence'),
+    };
+  }
+  return {
+    operatorId: input.operatorId,
+    skillId: skill.key,
+    skillType: input.skillType,
+    nativeSkillType: skill.nativeSkillType,
+    ...(skill.skillTags === undefined ? {} : { skillTags: skill.skillTags }),
+    ...(skill.normalSkillSubType === undefined
+      ? {}
+      : { normalSkillSubType: skill.normalSkillSubType }),
+    skillLevel,
+    ...(skill.skillType === 'dodge' ? {} : { element: skill.element ?? 'physical' }),
+    initialBlackboard,
+    ...(skill.defaultTarget === undefined ? {} : { defaultTarget: skill.defaultTarget }),
+    ...(skill.smartTarget === undefined ? {} : { smartTarget: skill.smartTarget }),
+    timelineBlockFrames: skill.timelineBlockFrames,
+    ...(skill.timelineBlockFollowUpSkillId === undefined
+      ? {}
+      : { timelineBlockFollowUpSkillId: skill.timelineBlockFollowUpSkillId }),
+    naturalDurationFrames: skill.naturalDurationFrames,
+    exclusiveFrame: skill.exclusiveFrame,
+    offsetRecordFrame: skill.offsetRecordFrame,
+    ...(skill.dontInterruptCombo ? { dontInterruptCombo: true } : {}),
+    ...(skill.switchToCenterBeforeCast ? { switchToCenterBeforeCast: true } : {}),
+    ...(cooldownFrames === undefined ? {} : { cooldownFrames }),
+    ...(skill.costFrame === undefined ? {} : { costFrame: skill.costFrame }),
+    costs,
+    ...(switchToBuffCast === undefined
+      ? {}
+      : { switchToBuffCast: compileBuffCast(switchToBuffCast) }),
+    timelineActions: compileTimelineActions(
+      skill.scheduledSequences,
+      'scheduledSequences',
+      compileEntry,
+    ),
+  };
 }

@@ -9,15 +9,15 @@ it('洛茜连携三提前消费火附着后，公共事件打开卡蜜拉连携�
   scenario.tracks[0] = track('camille', 'chr_0033_camille_normal_skill', 'battleSkill', 1);
   scenario.tracks[1] = track('rossi', 'chr_0028_wulfa_combo_3_skill', 'comboSkill', 100);
   const service = createEditorSimulationService();
-  const baseline = await service.simulate(scenario, 600);
-  const finished = baseline.receiptEntries.find(
+  const baselineReceipts = (await service.simulate(scenario, 600)).receiptHistory.toArray();
+  const finished = baselineReceipts.find(
     e =>
       e.event === 'BuffFinished' &&
       e.data?.buffId === 'buff_common_energy_shard_attached_fire' &&
       e.data.reason === 'early',
   );
   expect(finished).toBeDefined();
-  const opened = baseline.receiptEntries.find(
+  const opened = baselineReceipts.find(
     e => e.event === 'ComboWindowOpened' && e.sourceId === 'camille',
   );
   expect(opened).toBeDefined();
@@ -31,8 +31,9 @@ it('洛茜连携三提前消费火附着后，公共事件打开卡蜜拉连携�
   const run = await service.simulate(scenario, castFrame + 200);
   expect(run.comboWindowDiagnostics.filter(d => d.sourceId === 'camille')).toEqual([]);
   expect(
-    run.receiptEntries.find(e => e.event === 'ComboWindowConsumed' && e.sourceId === 'camille')
-      ?.frame,
+    run.receiptHistory
+      .toArray()
+      .find(e => e.event === 'ComboWindowConsumed' && e.sourceId === 'camille')?.frame,
   ).toBe(castFrame);
   expect(scenario).toEqual(before);
 });
@@ -46,7 +47,9 @@ it('连携治疗给队友加攻后，已有的灼热伤害仍使用卡缪的面�
   camille.skillCasts.push({ ...combo.skillCasts[0]!, id: 'camille:combo' });
   scenario.tracks[1] = camille;
 
-  const { receiptEntries } = await createEditorSimulationService().simulate(scenario, 200);
+  const receiptEntries = (
+    await createEditorSimulationService().simulate(scenario, 200)
+  ).receiptHistory.toArray();
   const shared = receiptEntries.find(
     entry =>
       entry.event === 'BuffApplied' &&
@@ -110,15 +113,16 @@ it.each([
     scenario.tracks[0] = track(slug, skillKey, 'battleSkill', 1);
     const before = structuredClone(scenario);
     const run = await createEditorSimulationService().simulate(scenario, 180);
+    const runReceipts = run.receiptHistory.toArray();
     const warnings = run.availabilityDiagnostics.filter(d =>
       d.reasons.includes('resourceUnavailable'),
     );
     expect(warnings).toHaveLength(available < cost ? 1 : 0);
-    expect(run.receiptEntries.find(e => e.event === 'SkillInputProcessed')?.data).toMatchObject({
+    expect(runReceipts.find(e => e.event === 'SkillInputProcessed')?.data).toMatchObject({
       skillId: skillKey,
       accepted: true,
     });
-    const payment = run.receiptEntries.find(e => e.event === 'SkillCostApplied');
+    const payment = runReceipts.find(e => e.event === 'SkillCostApplied');
     expect(payment?.data?.remainingSp).toBeCloseTo(available - cost, 8);
     expect(scenario).toEqual(before);
   },
@@ -130,12 +134,12 @@ it.each([-1, 0])('原生寒冷附着打开汤汤窗口：到期前后 %i 帧的�
   scenario.tracks[1] = track('tangtang', 'chr_0027_tangtang_combo_skill', 'comboSkill', 1);
   scenario.tracks[1].skillCasts = [];
   const service = createEditorSimulationService();
-  const initial = await service.simulate(scenario, 300);
-  const opened = initial.receiptEntries.find(
+  const initialReceipts = (await service.simulate(scenario, 300)).receiptHistory.toArray();
+  const opened = initialReceipts.find(
     e => e.event === 'ComboWindowOpened' && e.sourceId === 'tangtang',
   );
   expect(opened).toBeDefined();
-  const expired = initial.receiptEntries.find(
+  const expired = initialReceipts.find(
     e => e.event === 'ComboWindowExpired' && e.sourceId === 'tangtang',
   );
   expect(expired).toBeDefined();
@@ -146,7 +150,7 @@ it.each([-1, 0])('原生寒冷附着打开汤汤窗口：到期前后 %i 帧的�
   scenario.tracks[1] = track('tangtang', 'chr_0027_tangtang_combo_skill', 'comboSkill', frame);
   const before = structuredClone(scenario);
   const run = await service.simulate(scenario, frame + 100);
-  const relevant = run.receiptEntries.filter(e => e.sourceId === 'tangtang');
+  const relevant = run.receiptHistory.toArray().filter(e => e.sourceId === 'tangtang');
   expect(run.comboWindowDiagnostics.filter(d => d.sourceId === 'tangtang')).toHaveLength(
     offset === -1 ? 0 : 1,
   );
@@ -169,8 +173,8 @@ it.each([-3, 1])('汤汤连携冷却就绪前后 %i 帧发生寒冷附着，不�
   const scenario = createEmptyScenario('cooldown-trigger', '冷却与事件先后');
   scenario.tracks[0] = track('tangtang', 'chr_0027_tangtang_combo_skill', 'comboSkill', 1);
   const service = createEditorSimulationService();
-  const baseline = await service.simulate(scenario, 900);
-  const ready = baseline.receiptEntries.find(
+  const baselineReceipts = (await service.simulate(scenario, 900)).receiptHistory.toArray();
+  const ready = baselineReceipts.find(
     e => e.event === 'SkillCooldownReady' && e.sourceId === 'tangtang',
   );
   expect(ready).toBeDefined();
@@ -178,8 +182,8 @@ it.each([-3, 1])('汤汤连携冷却就绪前后 %i 帧发生寒冷附着，不�
   // 从真实技能取得附着相对时刻，不手写连携初始黑板或窗口。
   const probe = createEmptyScenario('cryo-probe', '附着时序');
   probe.tracks[0] = track('xaihi', 'chr_0011_seraph_combo_skill', 'comboSkill', 1);
-  const probeRun = await service.simulate(probe, 100);
-  const infliction = probeRun.receiptEntries.find(e => e.event === 'ElementalInflictionApplied');
+  const probeRunReceipts = (await service.simulate(probe, 100)).receiptHistory.toArray();
+  const infliction = probeRunReceipts.find(e => e.event === 'ElementalInflictionApplied');
   expect(infliction?.data?.requestedElement).toBe('cryo');
   let triggerFrame = ready!.frame + offset;
   scenario.tracks[1] = track(
@@ -191,11 +195,11 @@ it.each([-3, 1])('汤汤连携冷却就绪前后 %i 帧发生寒冷附着，不�
   // 队友施法也参与真实时钟，先在双人场景确定冷却结束，不能沿用单人时刻。
   let readyFrame = ready!.frame;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const trial = await service.simulate(scenario, 900);
-    readyFrame = trial.receiptEntries.find(
+    const trialReceipts = (await service.simulate(scenario, 900)).receiptHistory.toArray();
+    readyFrame = trialReceipts.find(
       e => e.event === 'SkillCooldownReady' && e.sourceId === 'tangtang',
     )!.frame;
-    const actualTrigger = trial.receiptEntries.find(
+    const actualTrigger = trialReceipts.find(
       e => e.event === 'ElementalInflictionApplied' && e.sourceId === 'xaihi',
     )!.frame;
     if (actualTrigger - readyFrame === offset) break;
@@ -209,13 +213,13 @@ it.each([-3, 1])('汤汤连携冷却就绪前后 %i 帧发生寒冷附着，不�
     .skillCasts[0]!;
   scenario.tracks[0]!.skillCasts.push({ ...nextCast, id: 'tangtang:second' });
   const run = await service.simulate(scenario, castFrame + 100);
+  const runReceipts = run.receiptHistory.toArray();
   expect(
-    run.receiptEntries.find(e => e.event === 'ElementalInflictionApplied' && e.sourceId === 'xaihi')
+    runReceipts.find(e => e.event === 'ElementalInflictionApplied' && e.sourceId === 'xaihi')
       ?.frame,
   ).toBe(triggerFrame);
   expect(
-    run.receiptEntries.find(e => e.event === 'SkillCooldownReady' && e.sourceId === 'tangtang')
-      ?.frame,
+    runReceipts.find(e => e.event === 'SkillCooldownReady' && e.sourceId === 'tangtang')?.frame,
   ).toBe(readyFrame);
   const warnings = run.comboWindowDiagnostics.filter(
     d => d.sourceId === 'tangtang' && d.frame === castFrame,
@@ -223,8 +227,7 @@ it.each([-3, 1])('汤汤连携冷却就绪前后 %i 帧发生寒冷附着，不�
   expect(warnings).toHaveLength(offset < 0 ? 1 : 0);
   if (offset < 0) expect(warnings[0]?.reasons).toEqual(['windowMissing']);
   expect(
-    run.receiptEntries.find(
-      e => e.event === 'SkillInputProcessed' && e.data?.castId === 'tangtang:second',
-    )?.data?.accepted,
+    runReceipts.find(e => e.event === 'SkillInputProcessed' && e.data?.castId === 'tangtang:second')
+      ?.data?.accepted,
   ).toBe(true);
 });

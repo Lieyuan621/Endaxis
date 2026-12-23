@@ -1,14 +1,13 @@
 /**
  * 用真实项目验证模拟保存点。
  *
- * 同一场景分别走完整排程、逐帧提交，以及从事件边界保存后分支续算三条路径。
- * 三条路径的最终状态、回执和结果必须完全一致。项目文件只读，报告写到标准输出。
+ * 同一场景对照整轴执行、分段推进和保存切面后的续算。原始项目只读。
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { CombatStateGraph } from '../../src/core/combat/state/combatState.ts';
+import type { createNodeBattle } from '../../src/application/simulation/nodeSimulation.ts';
 import { withProjectSimulation } from '../withProjectSimulation.ts';
 
 const input = process.argv[2];
@@ -88,38 +87,13 @@ function assertSame(label: string, actual: unknown, expected: unknown): void {
   );
 }
 
-function withoutInputPlan(state: CombatStateGraph): unknown {
-  const { inputs: _inputs, ...combatState } = state;
-  return canonicalizeProgramRevisions(combatState);
-}
-
-// 程序修订号是编译顺序身份（compiled-program:N），不是行为事实；预排程与逐帧两种模式
-// 编译顺序不同，比较运行状态前先归一化，回执与数值状态不受影响。
-function canonicalizeProgramRevisions(value: unknown): unknown {
-  if (typeof value === 'string') {
-    if (value.startsWith('["compiled-program:')) {
-      return value.replace(/"compiled-program:\d+"/g, '"compiled-program:#"');
-    }
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(canonicalizeProgramRevisions);
-  if (value instanceof Map)
-    return new Map([...value].map(([k, item]) => [k, canonicalizeProgramRevisions(item)]));
-  if (value instanceof Set) return new Set([...value].map(canonicalizeProgramRevisions));
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-        key,
-        canonicalizeProgramRevisions(item),
-      ]),
-    );
-  }
-  return value;
-}
-
 const projectPath = resolve(input);
 const projectSource = readFileSync(projectPath, 'utf8');
-await withProjectSimulation(projectSource, async (project, service) => {
+await withProjectSimulation(projectSource, async (project, _service, server, repository) => {
+  const { createNodeBattle: openBattle } = await server.ssrLoadModule(
+    '/src/application/simulation/nodeSimulation.ts',
+  );
+  const createBattle: typeof createNodeBattle = openBattle;
   const sourceScenario = project.scenarios[scenarioIndex];
   if (sourceScenario === undefined) throw new Error(`项目不存在方案 ${scenarioIndex}`);
 
@@ -127,50 +101,31 @@ await withProjectSimulation(projectSource, async (project, service) => {
     const scenario = structuredClone(sourceScenario);
     scenario.battle.random = { mode, globalSeed: seed };
     const endFrame = scenario.battle.durationFrames;
-    const schedule = service.compileInputSchedule(scenario);
-
-    const scheduled = service.createCombatSession(scenario);
-    scheduled.advanceToFrame(endFrame);
-    const scheduledState = scheduled.runtime.readState();
-    const scheduledReceipts = scheduled.runtime.readHistory().toArray();
-    const scheduledResult = scheduled.collectResult();
-
-    const createLiveSchedule = () => service.createScheduledCombat(scenario, schedule);
-    const live = createLiveSchedule();
-    live.advanceToFrame(endFrame);
-    assertSame('逐帧提交回执', live.session.runtime.readHistory().toArray(), scheduledReceipts);
-    assertSame(
-      '逐帧提交战斗状态',
-      withoutInputPlan(live.session.runtime.readState()),
-      withoutInputPlan(scheduledState),
+    const casts = scenario.tracks.flatMap(
+      track => track?.skillCasts.filter(cast => !cast.presentation?.disabled) ?? [],
     );
-    assertSame('逐帧提交结果', live.session.collectResult(), scheduledResult);
 
+    const scheduled = createBattle(repository, scenario);
+    const scheduledResult = scheduled.run();
+    const scheduledReceipts = scheduledResult.receiptHistory.toArray();
+    const draws = scheduled.sampleCounts();
     const checkpoints = chooseCheckpointFrames(scheduledReceipts, endFrame);
+    const split = createBattle(repository, scenario);
+    for (const { frame } of checkpoints) split.advance(frame);
+    assertSame('分段推进结果', split.run(), scheduledResult);
     for (const checkpoint of checkpoints) {
-      const parent = createLiveSchedule();
-      parent.advanceToFrame(checkpoint.frame);
-      const saved = parent.save();
-      const branch = saved.fork();
-      assertSame(
-        '保存后立即恢复的状态',
-        branch.session.runtime.readState(),
-        parent.session.runtime.readState(),
-      );
-      assertSame(
-        '保存后立即恢复的回执',
-        branch.session.runtime.readHistory().toArray(),
-        parent.session.runtime.readHistory().toArray(),
-      );
-      parent.advanceToFrame(endFrame);
-      branch.advanceToFrame(endFrame);
-      assertSame(
-        '分支续算状态',
-        branch.session.runtime.readState(),
-        parent.session.runtime.readState(),
-      );
-      assertSame('分支续算回执', branch.session.runtime.readHistory().toArray(), scheduledReceipts);
-      assertSame('分支续算结果', branch.session.collectResult(), scheduledResult);
+      const battle = createBattle(repository, scenario);
+      battle.advance(checkpoint.frame);
+      const prefix = battle.collect();
+      const saved = battle.save();
+      assertSame('保存后续算', battle.run(), scheduledResult);
+      battle.restore(saved);
+      assertSame('恢复前缀', battle.collect(), prefix);
+      const resumed = battle.run();
+      assertSame('恢复后续算回执', resumed.receiptHistory.toArray(), scheduledReceipts);
+      assertSame('恢复后续算结果', resumed, scheduledResult);
+      assertSame('恢复后随机流取样次数', battle.sampleCounts(), draws);
+      battle.release(saved);
     }
 
     console.log(
@@ -182,8 +137,8 @@ await withProjectSimulation(projectSource, async (project, service) => {
         mode,
         seed,
         endFrame,
-        inputs: schedule.inputs.length,
-        groups: schedule.groups.length,
+        inputs: casts.length,
+        chained: casts.filter(cast => cast.placement.afterCastId !== undefined).length,
         checkpoints,
         receipts: scheduledReceipts.length,
         receiptSha256: digest(scheduledReceipts),

@@ -1,8 +1,5 @@
-import { testCombatOperations } from '../../../src/test/combatOperations';
-import { compileGraphSequence } from './support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard.ts';
-import { ActionBlackboardOperationExecutor } from '../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
+import { sequenceOutcome } from './support/projectedBattle.ts';
+
 import { describe, expect, it } from 'vitest';
 import { parseKnownNativeActionSequenceSource } from '../src/source/actionLeaf.ts';
 import { collectNativeActionNodes } from '../src/source/controlFlow.ts';
@@ -117,19 +114,16 @@ function run(actions: unknown[]) {
     actionSourceTarget: 'caster',
     actionTargetTarget: 'enemy',
   });
-  const blackboard = new ActionBlackboard({ spatial_only: 0 });
-  const operations = testCombatOperations({ blackboard: new ActionBlackboardOperationExecutor() });
-  const passed = new CombatActionSequenceRuntime(operations, { blackboard })
-    .createSequence(compileGraphSequence(entry, builder.finish()))
-    .executeInstant();
-  return { passed, values: blackboard.snapshot() };
+  return sequenceOutcome(
+    { entry, graph: builder.finish() },
+    { spatial_only: 0, damage_scale: 1 },
+    'damage_scale',
+  );
 }
 
 describe('空间失败回调自叶向根消去', () => {
   it.each(spatialConditions)('条件槽中的纯空 alwaysNext 分支按原生返回规则恒真：$type', check => {
-    expect(run([branch(branch(check, []), [calculation], [teleport()])])).toEqual(
-      run([calculation]),
-    );
+    expect(run([branch(branch(check, []), [calculation], [teleport()])])).toBe(300);
   });
 
   it.each(spatialConditions)('静态预选不抢先编译空间条件：$\u0074ype', check => {
@@ -140,7 +134,7 @@ describe('空间失败回调自叶向根消去', () => {
   });
 
   it.each(spatialConditions)('两侧相同的有效写入合并，无需空间条件：$\u0074ype', check => {
-    expect(run([branch(check, [calculation], [calculation])])).toEqual(run([calculation]));
+    expect(run([branch(check, [calculation], [calculation])])).toBe(300);
   });
 
   it('来源树保留非空回调及其全部子动作，不把回调当同步后继', () => {

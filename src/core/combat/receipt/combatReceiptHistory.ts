@@ -1,4 +1,4 @@
-import type { CombatReceiptEntry, ReceiptDataOwnership } from './combatReceipt';
+import type { CombatReceiptEntry, CombatReceiptFact, ReceiptDataOwnership } from './combatReceipt';
 
 /** 倍率链、来源和条件摘要都是纯数据。普通回执的标量字典无需递归。 */
 function freezeDetail<T>(value: T, copy: boolean): T {
@@ -22,14 +22,25 @@ function freezeDetail<T>(value: T, copy: boolean): T {
 
 /** 标量字段浅拷贝，嵌套计算和来源也必须与调用方隔离。 */
 function snapshotReceipt(
-  entry: Omit<CombatReceiptEntry, 'sequence'>,
+  frame: number,
+  time: number,
+  entry: CombatReceiptFact,
   sequence: number,
   dataOwnership: ReceiptDataOwnership,
 ): CombatReceiptEntry {
-  const record = { ...entry, sequence };
-  if (entry.subject) record.subject = Object.freeze({ ...entry.subject });
-  if (entry.producedBy) record.producedBy = Object.freeze({ ...entry.producedBy });
-  if (entry.runtimeSource) record.runtimeSource = Object.freeze({ ...entry.runtimeSource });
+  const record: { -readonly [K in keyof CombatReceiptEntry]: CombatReceiptEntry[K] } = {
+    frame,
+    time,
+    event: entry.event,
+    sequence,
+  };
+  if ('sourceId' in entry) record.sourceId = entry.sourceId;
+  if ('targetId' in entry) record.targetId = entry.targetId;
+  if ('subject' in entry) record.subject = entry.subject && Object.freeze({ ...entry.subject });
+  if ('producedBy' in entry)
+    record.producedBy = entry.producedBy && Object.freeze({ ...entry.producedBy });
+  if ('runtimeSource' in entry)
+    record.runtimeSource = entry.runtimeSource && Object.freeze({ ...entry.runtimeSource });
   if (entry.damageTags) record.damageTags = Object.freeze([...entry.damageTags]);
   if (entry.data)
     record.data = Object.freeze(dataOwnership === 'take' ? entry.data : { ...entry.data });
@@ -44,21 +55,35 @@ function snapshotReceipt(
   return Object.freeze(record);
 }
 
+/** 接管结构化克隆得到的回执。引用和 data 只含标量，仅计算明细需要递归冻结。 */
+export function freezeReceivedReceipt(entry: CombatReceiptEntry) {
+  if (entry.subject) Object.freeze(entry.subject);
+  if (entry.producedBy) Object.freeze(entry.producedBy);
+  if (entry.runtimeSource) Object.freeze(entry.runtimeSource);
+  if (entry.damageTags) Object.freeze(entry.damageTags);
+  if (entry.data) Object.freeze(entry.data);
+  if (entry.buffDamageEffects) freezeDetail(entry.buffDamageEffects, false);
+  if (entry.buffAttributeEffects) freezeDetail(entry.buffAttributeEffects, false);
+  if (entry.skillMultiplierCalculation) freezeDetail(entry.skillMultiplierCalculation, false);
+  if (entry.appliedDamageModifiers) freezeDetail(entry.appliedDamageModifiers, false);
+  return Object.freeze(entry);
+}
+
 interface Segment {
   readonly previous: Segment | null;
   readonly start: number;
   readonly entries: readonly CombatReceiptEntry[];
 }
-const cursorOwner = Symbol('receipt cursor');
 const roots = new WeakMap<CombatReceiptView, { head: Segment | null; length: number }>();
 function viewOf(head: Segment | null, length: number): CombatReceiptView {
   const view = new CombatReceiptView();
   roots.set(view, { head, length });
   return view;
 }
-export interface CombatReceiptCursor {
-  readonly [cursorOwner]: object;
-  readonly nextSequence: number;
+
+/** 投影只需要顺序访问，既可读取完整历史，也可读取已筛选的回执数组。 */
+export interface CombatReceiptSource {
+  forEach(visit: (entry: CombatReceiptEntry, index: number) => void): void;
 }
 
 /** 固定历史；段和记录均不可变，数组适配只在这个视图内物化一次。 */
@@ -73,24 +98,27 @@ export class CombatReceiptView {
     return roots.get(this)!.length;
   }
 
-  *entries(fromSequence = 0, toSequence = this.length): IterableIterator<CombatReceiptEntry> {
-    validateRange(fromSequence, toSequence, this.length);
-    const segments: Segment[] = [];
-    for (
-      let segment = roots.get(this)!.head;
-      segment !== null && segment.start + segment.entries.length > fromSequence;
-      segment = segment.previous
-    ) {
-      if (segment.start < toSequence) segments.push(segment);
+  get #orderedSegments(): readonly Segment[] {
+    if (!this.#segments) {
+      const segments: Segment[] = [];
+      for (let segment = roots.get(this)!.head; segment; segment = segment.previous)
+        segments.push(segment);
+      this.#segments = segments.reverse();
     }
-    for (let index = segments.length - 1; index >= 0; index -= 1) {
-      const segment = segments[index]!;
-      for (
-        let position = Math.max(0, fromSequence - segment.start);
-        position < Math.min(segment.entries.length, toSequence - segment.start);
-        position += 1
-      )
-        yield segment.entries[position]!;
+    return this.#segments;
+  }
+
+  *[Symbol.iterator](): IterableIterator<CombatReceiptEntry> {
+    for (const segment of this.#orderedSegments) yield* segment.entries;
+  }
+
+  /** 从本次发布变化的首条回执开始，只遍历需要投影的后缀。 */
+  forEach(visit: (entry: CombatReceiptEntry, index: number) => void, fromSequence = 0): void {
+    validateRange(fromSequence, this.length, this.length);
+    for (const { start, entries } of this.#orderedSegments) {
+      for (let i = Math.max(0, fromSequence - start); i < entries.length; i++) {
+        visit(entries[i]!, start + i);
+      }
     }
   }
 
@@ -98,17 +126,12 @@ export class CombatReceiptView {
     if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence >= this.length)
       return undefined;
     if (this.#array) return this.#array[sequence];
-    if (this.#segments === undefined) {
-      const segments: Segment[] = [];
-      for (let segment = roots.get(this)!.head; segment !== null; segment = segment.previous)
-        segments.push(segment);
-      this.#segments = segments.reverse();
-    }
+    const segments = this.#orderedSegments;
     let low = 0,
-      high = this.#segments.length - 1;
+      high = segments.length - 1;
     while (low <= high) {
       const middle = (low + high) >>> 1,
-        segment = this.#segments[middle]!;
+        segment = segments[middle]!;
       if (sequence < segment.start) high = middle - 1;
       else if (sequence >= segment.start + segment.entries.length) low = middle + 1;
       else return segment.entries[sequence - segment.start];
@@ -126,11 +149,6 @@ export class CombatReceiptView {
       for (let i = 0; i < batch.length; i++) entries[start + i] = batch[i]!;
     }
     return (this.#array = Object.freeze(entries));
-  }
-
-  /** 从固定视图创建独立写端；不会暴露内部段给调用方。 */
-  fork(): CombatReceiptHistory {
-    return new CombatReceiptHistory(this);
   }
 }
 
@@ -161,8 +179,6 @@ export function createReceiptPrefixLookup(history: CombatReceiptView) {
 export class CombatReceiptHistory {
   #tail: CombatReceiptEntry[] = [];
   #view: CombatReceiptView | undefined;
-  readonly #identity = {};
-  readonly #cursors = new WeakMap<CombatReceiptCursor, number>();
   #head: Segment | null;
   #count: number;
   constructor(saved = new CombatReceiptView()) {
@@ -178,10 +194,35 @@ export class CombatReceiptHistory {
   }
 
   append(
-    entry: Omit<CombatReceiptEntry, 'sequence'>,
+    frame: number,
+    time: number,
+    entry: CombatReceiptFact,
     dataOwnership: ReceiptDataOwnership = 'copy',
   ): void {
-    this.#tail.push(snapshotReceipt(entry, this.#count, dataOwnership));
+    this.#push(snapshotReceipt(frame, time, entry, this.#count, dataOwnership));
+  }
+
+  /** 直接封存本次独占的标量字段。序号与复合回执共用同一条历史。 */
+  appendFields(
+    frame: number,
+    time: number,
+    event: string,
+    data: NonNullable<CombatReceiptEntry['data']>,
+    sourceId?: string,
+  ): void {
+    const sequence = this.#count;
+    Object.freeze(data);
+    this.#push(
+      Object.freeze(
+        sourceId === undefined
+          ? { frame, time, event, sequence, data }
+          : { frame, time, event, sequence, sourceId, data },
+      ),
+    );
+  }
+
+  #push(entry: CombatReceiptEntry): void {
+    this.#tail.push(entry);
     this.#count += 1;
     this.#view = undefined;
     if (this.#tail.length >= 256) this.#seal();
@@ -201,42 +242,6 @@ export class CombatReceiptHistory {
     this.#seal();
     return (this.#view ??= viewOf(this.#head, this.#count));
   }
-
-  cursor(fromSequence = 0): CombatReceiptCursor {
-    validateRange(fromSequence, this.#count, this.#count);
-    const cursor = Object.freeze({ [cursorOwner]: this.#identity, nextSequence: fromSequence });
-    this.#cursors.set(cursor, fromSequence);
-    return cursor;
-  }
-
-  readSince(
-    cursor: CombatReceiptCursor,
-    events?: ReadonlySet<string>,
-  ): {
-    readonly entries: readonly CombatReceiptEntry[];
-    readonly cursor: CombatReceiptCursor;
-  } {
-    if (cursor[cursorOwner] !== this.#identity || this.#cursors.get(cursor) !== cursor.nextSequence)
-      throw new Error('receipt cursor belongs to another history branch');
-    const from = cursor.nextSequence;
-    validateRange(from, this.#count, this.#count);
-    // 读尾部不封存；批次只持有冻结记录，不暴露可变数组。
-    const entries: CombatReceiptEntry[] = [];
-    const sealedLength = this.#count - this.#tail.length;
-    if (from < sealedLength) {
-      for (const entry of viewOf(this.#head, sealedLength).entries(from))
-        if (events === undefined || events.has(entry.event)) entries.push(entry);
-    }
-    for (let index = Math.max(0, from - sealedLength); index < this.#tail.length; index += 1) {
-      const entry = this.#tail[index]!;
-      if (events === undefined || events.has(entry.event)) entries.push(entry);
-    }
-    return { entries: Object.freeze(entries), cursor: this.cursorAtEnd() };
-  }
-
-  private cursorAtEnd(): CombatReceiptCursor {
-    return this.cursor(this.#count);
-  }
 }
 
 export interface CombatReceiptPrefix {
@@ -244,9 +249,22 @@ export interface CombatReceiptPrefix {
   readonly length: number;
 }
 
+/** 只截断横跨分界的那一段。完整段直接共享，旧分支的尾部不进入新历史。 */
+function prefixHead({ source, length }: CombatReceiptPrefix): Segment | null {
+  validateRange(0, length, source.length);
+  let head = roots.get(source)!.head;
+  while (head && head.start >= length) head = head.previous;
+  if (!head || head.start + head.entries.length === length) return head;
+  return Object.freeze({
+    previous: head.previous,
+    start: head.start,
+    entries: Object.freeze(head.entries.slice(0, length - head.start)),
+  });
+}
+
 /**
- * 从纯数据重建单段历史。Worker 收到的独占副本可直接接管，其他调用方保留原数据。
- * 增量消息从已经验证过的前缀接续，新的历史不保留上一分支的尾部。
+ * 从纯数据接续固定历史。每批独立校验和封存，直到读取数组时才合并各段。
+ * Worker 收到的独占副本可直接接管，其他调用方保留原数据。
  */
 export function restoreCombatReceiptView(
   entries: readonly CombatReceiptEntry[],
@@ -254,7 +272,8 @@ export function restoreCombatReceiptView(
   prefix?: CombatReceiptPrefix,
 ): CombatReceiptView {
   const start = prefix?.length ?? 0;
-  if (prefix) validateRange(0, start, prefix.source.length);
+  const previous = prefix ? prefixHead(prefix) : null;
+  if (!entries.length) return viewOf(previous, start);
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
     const sequence = start + index;
@@ -262,8 +281,10 @@ export function restoreCombatReceiptView(
       throw new Error(`receipt history expected sequence ${sequence}, received ${entry.sequence}`);
     }
   }
-  const tail = freezeDetail(entries, ownership === 'copy');
-  const batch = prefix ? Object.freeze(prefix.source.toArray().slice(0, start).concat(tail)) : tail;
-  const head = Object.freeze({ previous: null, start: 0, entries: batch });
-  return viewOf(head, batch.length);
+  if (ownership === 'take') {
+    for (const entry of entries) freezeReceivedReceipt(entry);
+  }
+  const tail = ownership === 'copy' ? freezeDetail(entries, true) : Object.freeze(entries);
+  const head = Object.freeze({ previous, start, entries: tail });
+  return viewOf(head, start + tail.length);
 }

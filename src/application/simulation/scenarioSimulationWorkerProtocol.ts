@@ -1,8 +1,10 @@
 import type {
-  ScenarioSimulationService,
+  EditorSimulation,
   ScenarioSimulationRun,
   ScenarioSimulationPerformanceSample,
-} from './scenarioSimulationService';
+} from './editorSimulation';
+import type { TimelineChunk, TimelinePreviewPayload } from './timelinePreviewTransfer';
+import type { TimelineAnswer, TimelineCommand } from './timelineQueries';
 import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
 import type { ScenarioDocument } from '../../core/project/schema';
 import type { BattleInputRecording } from '../../core/input-recording/battleInputRecording';
@@ -10,14 +12,19 @@ import type { RecordedPlayerActions } from './recordedPlayerActions';
 import type { BattleInputReplayOptions } from './replayBattleInputRecording';
 
 import type { RecursiveSkillChain } from './recursiveSkillChain';
+import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import {
   type CombatReceiptPrefix,
+  type CombatReceiptView,
   restoreCombatReceiptView,
 } from '../../core/combat/receipt/combatReceiptHistory';
 import type { ScenarioSimulationGameData } from './scenarioSimulationGameData';
+import { RECEIPT_BATCH_SIZE, type SkillAnchorMove } from './scenarioSimulationInputs';
 
-export type SimulationPlan = Awaited<ReturnType<ScenarioSimulationService['planSkillChain']>>;
-type TransferableScenarioSimulationRun = Omit<ScenarioSimulationRun, 'receiptHistory'>;
+export type SimulationPlan = Awaited<ReturnType<EditorSimulation['planSkillChain']>>;
+export type TransferableScenarioSimulationRun = Omit<ScenarioSimulationRun, 'receiptHistory'> & {
+  readonly receiptChunk: readonly CombatReceiptEntry[];
+};
 type TransferableSimulationPlan =
   | Exclude<SimulationPlan, { readonly status: 'planned' }>
   | (Omit<Extract<SimulationPlan, { readonly status: 'planned' }>, 'run'> & {
@@ -36,6 +43,8 @@ export interface SimulationWorkerRequest {
   readonly gameData?: ScenarioSimulationGameData;
   /** 在模拟推进前单独返回开场属性。 */
   readonly previewBuild?: boolean;
+  /** 编辑器只订阅绘制时间轴所需的事实，明细由对应的发布单独提供。 */
+  readonly timeline?: true;
   /** 仅在主线程仍持有该次预览的历史时提供。 */
   readonly receiptBaseId?: number;
   readonly scenario: ScenarioDocument;
@@ -47,8 +56,58 @@ export interface SimulationWorkerRequest {
     readonly extension?: RecursiveSkillChain;
   };
 }
+/** 拖动时只更新上次已经发布的方案。换仓库、试排和回放始终发送完整请求。 */
+export type SimulationWorkerInput =
+  | SimulationWorkerRequest
+  | (Pick<SimulationWorkerRequest, 'id' | 'revision' | 'endFrame' | 'timeline'> & {
+      readonly receiptBaseId: number;
+      readonly moves: readonly SkillAnchorMove[];
+    });
+
+export type EditorWorkerInput = SimulationWorkerInput | TimelineCommand;
+export type EditorWorkerMessage =
+  | SimulationWorkerMessage
+  | TimelineAnswer
+  | { readonly id: number; readonly timelineChunk: TimelineChunk }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly preview: TimelinePreviewPayload;
+      readonly samples: readonly ScenarioSimulationPerformanceSample[];
+    };
+
+export function resolveSimulationRequest(
+  input: SimulationWorkerInput,
+  previous?: { readonly id: number; readonly scenario: ScenarioDocument },
+): SimulationWorkerRequest {
+  if (!('moves' in input)) return input;
+  const { moves, ...request } = input;
+  if (previous?.id !== request.receiptBaseId) throw new Error('Missing simulation edit base');
+  const pending = new Map(moves.map(move => [move.castId, move.frame]));
+  const tracks: ScenarioDocument['tracks'] = [...previous.scenario.tracks];
+  for (const [slot, track] of tracks.entries()) {
+    if (!track || !track.skillCasts.some(cast => pending.has(cast.id))) continue;
+    tracks[slot] = {
+      ...track,
+      skillCasts: track.skillCasts.map(cast => {
+        const frame = pending.get(cast.id);
+        if (frame === undefined || cast.placement.startFrame === undefined) return cast;
+        pending.delete(cast.id);
+        return { ...cast, placement: { startFrame: frame } };
+      }),
+    };
+  }
+  if (pending.size) throw new Error('Unknown simulation edit anchor');
+  return { ...request, scenario: { ...previous.scenario, tracks } };
+}
+
 export type SimulationWorkerMessage =
   | { readonly id: number; readonly buildAttributes: ScenarioBuildAttributes }
+  | {
+      readonly id: number;
+      readonly receiptPrefix: number;
+      readonly receiptChunk: readonly CombatReceiptEntry[];
+    }
   | SimulationWorkerResponse;
 
 export type SimulationWorkerResponse = {
@@ -60,32 +119,65 @@ export type SimulationWorkerResponse = {
   | { readonly ok: false; readonly message: string }
 );
 
-function removeHistory(run: ScenarioSimulationRun, start = 0): TransferableScenarioSimulationRun {
-  const { receiptHistory: _receiptHistory, ...transferable } = run;
-  if (start > 0) return { ...transferable, receiptEntries: run.receiptEntries.slice(start) };
-  return transferable;
+export interface ReceiptChunk {
+  /** 按实际发送的行数计。预览会跳过不参与绘制的回执。 */
+  readonly offset: number;
+  readonly rows: readonly CombatReceiptEntry[];
 }
 
-/** Worker 只发送结构化克隆可表达的纯数据，不发送带进程内身份的历史视图。 */
-export function toSimulationWorkerResult(
+/** 发送历史后缀，返回末批供调用方携带结束信息。空后缀也有末批。 */
+export function sendReceiptChunks(
+  history: CombatReceiptView,
+  prefix: number,
+  send: (chunk: ReceiptChunk) => void,
+  project: (entry: CombatReceiptEntry) => CombatReceiptEntry | undefined = entry => entry,
+): ReceiptChunk {
+  let offset = 0;
+  let rows: CombatReceiptEntry[] = [];
+  history.forEach(entry => {
+    const row = project(entry);
+    if (!row) return;
+    if (rows.length === RECEIPT_BATCH_SIZE) {
+      send({ offset, rows });
+      offset += rows.length;
+      rows = [];
+    }
+    rows.push(row);
+  }, prefix);
+  return { offset, rows };
+}
+
+/** 每批声明相同的共享前缀长度。最后一批与结果同行，接收方据此校验序号并一次发布。 */
+export function postSimulationResult(
+  id: number,
   result: ScenarioSimulationRun | SimulationPlan,
-  receiptPrefix = 0,
-): SimulationWorkerResult {
-  if ('receiptHistory' in result) return removeHistory(result, receiptPrefix);
-  if (result.status === 'planned') return { ...result, run: removeHistory(result.run) };
-  return result;
+  samples: readonly ScenarioSimulationPerformanceSample[],
+  receiptPrefix: number,
+  post: (message: SimulationWorkerMessage) => void,
+) {
+  function transfer(run: ScenarioSimulationRun): TransferableScenarioSimulationRun {
+    const { receiptHistory, ...rest } = run;
+    const { rows: receiptChunk } = sendReceiptChunks(receiptHistory, receiptPrefix, chunk =>
+      post({ id, receiptPrefix, receiptChunk: chunk.rows }),
+    );
+    return { ...rest, receiptChunk };
+  }
+  const payload =
+    'receiptHistory' in result
+      ? transfer(result)
+      : result.status === 'planned'
+        ? { ...result, run: transfer(result.run) }
+        : result;
+  post({ id, ok: true, result: payload, receiptPrefix, samples });
 }
 
 function restoreRun(
   run: TransferableScenarioSimulationRun,
   prefix?: CombatReceiptPrefix,
 ): ScenarioSimulationRun {
-  const receiptHistory = restoreCombatReceiptView(run.receiptEntries, 'take', prefix);
-  return Object.freeze({
-    ...run,
-    receiptHistory,
-    receiptEntries: receiptHistory.toArray(),
-  });
+  const { receiptChunk, ...rest } = run;
+  const receiptHistory = restoreCombatReceiptView(receiptChunk, 'take', prefix);
+  return Object.freeze({ ...rest, receiptHistory });
 }
 
 /** 主线程为收到的纯数据重建只属于当前进程的固定历史视图。 */
@@ -93,7 +185,7 @@ export function fromSimulationWorkerResult(
   result: SimulationWorkerResult,
   prefix?: CombatReceiptPrefix,
 ): ScenarioSimulationRun | SimulationPlan {
-  if ('receiptEntries' in result) return restoreRun(result, prefix);
-  if (result.status === 'planned') return { ...result, run: restoreRun(result.run) };
+  if ('receiptChunk' in result) return restoreRun(result, prefix);
+  if (result.status === 'planned') return { ...result, run: restoreRun(result.run, prefix) };
   return result;
 }

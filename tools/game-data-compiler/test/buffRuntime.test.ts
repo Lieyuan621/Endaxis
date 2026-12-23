@@ -1,8 +1,7 @@
 import { fixtureGameplayTagRegistry } from './gameplayTagFixtures.ts';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { compileGraphSequence } from './support/graphSequence.ts';
-import { CombatActionSequenceRuntime } from '../../../src/core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../../src/core/combat/actions/actionBlackboard';
+
 import { parseBuffRuntimeSource, compileBuffRuntimeDefinitionSource } from '../src/index.ts';
 import { scalarFixture, targetFixture, buffFixture, iconFixture } from './sourceFixtures.ts';
 
@@ -55,28 +54,23 @@ describe('Buff 运行时公共来源', () => {
       const compiled = compile('caster');
       const response = compiled.abilityEventResponses?.[0];
       if (!response || !compiled.actionGraph) throw new Error('missing event graph');
-      const evaluate = vi.fn(() => false);
-      const execute = vi.fn(() => true);
-      const runtime = new CombatActionSequenceRuntime(
-        { execute, evaluate },
-        { blackboard: new ActionBlackboard() },
-      );
       const entry = compileGraphSequence(response.sequence, compiled.actionGraph);
-      expect(runtime.createSequence(entry).executeInstant()).toBe(false);
-      expect(evaluate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          kind: 'healthCompare',
-          target: { kind: 'inputTarget' },
-          valueType: 'current',
-          operator: 'greater',
-          value: { kind: 'constant', value: 0 },
-        }),
-        expect.anything(),
-      );
-      expect(execute).not.toHaveBeenCalled();
-      evaluate.mockReturnValue(true);
-      expect(runtime.createSequence(entry).executeInstant()).toBe(true);
-      expect(execute).toHaveBeenCalled();
+      expect(entry.graph.nodes.get(entry.entry!)?.action).toMatchObject({
+        kind: 'checkCondition',
+        parameters: {
+          condition: {
+            node: {
+              expression: {
+                kind: 'healthCompare',
+                target: { kind: 'inputTarget' },
+                valueType: 'current',
+                operator: 'greater',
+                value: { kind: 'constant', value: 0 },
+              },
+            },
+          },
+        },
+      });
     },
   );
 

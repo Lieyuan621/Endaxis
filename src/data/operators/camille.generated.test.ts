@@ -20,9 +20,8 @@ describe('camille generated operator', () => {
       operatorId: 'camille',
       build,
       operator: camilleGeneratedOperator,
-      commonAbilityEntityDefinitions: {},
       programs: new ActionGraphDefinitionRepository(),
-    }).definitionSkillPrograms.find(skill => skill.skillId === 'chr_0033_camille_normal_skill_2');
+    }).skills.find(skill => skill.skillId === 'chr_0033_camille_normal_skill_2');
 
     expect(program).toMatchObject({
       skillType: 'comboSkill',
@@ -50,9 +49,8 @@ describe('camille generated operator', () => {
       operatorId: 'camille',
       build,
       operator: camilleGeneratedOperator,
-      commonAbilityEntityDefinitions: {},
       programs: new ActionGraphDefinitionRepository(),
-    }).definitionSkillPrograms.find(skill => skill.skillId === 'chr_0033_camille_normal_skill_2')!;
+    }).skills.find(skill => skill.skillId === 'chr_0033_camille_normal_skill_2')!;
 
     expect(program.initialBlackboard.atk_scale_2_4).toBeCloseTo(2.28 * 1.3);
     expect(program.initialBlackboard.atb).toBeCloseTo(18 * 1.15);

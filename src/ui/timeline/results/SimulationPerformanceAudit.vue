@@ -3,7 +3,8 @@ import { PROJECT_FPS } from '../../../core/project/schema';
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
 import { useI18n } from 'vue-i18n';
 import { computed } from 'vue';
-import type { ScenarioSimulationPerformanceSample } from '../../../application/simulation/scenarioSimulationService';
+import type { ScenarioSimulationPerformanceSample } from '../../../application/simulation/editorSimulation';
+import { INTERACTIVE_SIMULATION_BUDGET_MS as BUDGET_MS } from '../../../application/simulation/interactiveTimelinePreview';
 import { summarizeSimulationPerformance } from './simulationPerformanceAudit';
 
 const { t } = useI18n({ useScope: 'global' });
@@ -11,7 +12,6 @@ const props = defineProps<{
   samples: readonly ScenarioSimulationPerformanceSample[];
 }>();
 
-const BUDGET_MS = 200;
 const CHART_WIDTH = 360;
 const CHART_HEIGHT = 72;
 const MAX_VISIBLE_SAMPLES = 30;

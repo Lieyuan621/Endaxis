@@ -98,7 +98,6 @@ function attachmentDefinition(element: InflictionElement): CombatBuffDefinitionE
       ...Object.fromEntries(metadata.attachmentKeys.map(key => [key, 0])),
     },
     role: { kind: 'elementalAttachment', element },
-    actions: { afterEnhance: [{ kind: 'emitElementalInflictionStarted' }] },
     durationSeconds: { blackboardKey: 'duration' },
   };
 }
@@ -289,16 +288,8 @@ function frozenStatus(
       shatter_dmg: 0,
     },
     role: { kind: 'compoundStatus', consumedElement, incomingElement: 'cryo' },
-    actions: {
-      start: [
-        compoundDamage('cryo', 'cryoAbnormal'),
-        {
-          kind: 'simulationNoEffect',
-          reason: 'enemyWeaknessWindowRequiresEnemyActiveBehavior',
-          nativeActionType: 'ForceTriggerWeakness',
-        },
-      ],
-    },
+    // 冻结时的 ForceTriggerWeakness 只影响敌人主动行为的破绽窗口，固定目标没有该窗口。
+    actions: { start: [compoundDamage('cryo', 'cryoAbnormal')] },
   };
 }
 

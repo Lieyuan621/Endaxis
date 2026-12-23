@@ -1,11 +1,11 @@
 import type { BuffDisplayName } from './buffDisplayName';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { enemyDamageValue, stringData } from '../../../core/projection/receiptFields';
-import type { CombatReceiptView } from '../../../core/combat/receipt/combatReceiptHistory';
+import type { TimelineSimulationRun } from '../../../application/simulation/timelinePreview';
 
 /** 手工刷新日志的完整单元：回执不能脱离它对应的技能/来源标签更新。 */
 export interface TimelineBattleLogSnapshot {
-  readonly history: CombatReceiptView;
+  readonly history: TimelineSimulationRun['receiptHistory'];
   /** 只本地化已捕获的来源事实，不读取当前编辑文档或定义库。 */
   readonly resolveCastOwners: () => readonly TimelineBattleLogCastOwner[];
   /** 发布时捕获的 Buff 展示键；未配置的 Buff 在普通日志中回退到稳定 ID。 */

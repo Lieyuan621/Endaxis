@@ -1,3 +1,5 @@
+import { restoreAndAdvance } from '../testSupport/battleFixture';
+import { createNodeBattle } from '../nodeSimulation';
 import { describe, expect, it } from 'vitest';
 import { createEmptyProject, createEmptyScenario } from '../../../core/project/createProject';
 import {
@@ -12,12 +14,11 @@ import {
   applyRecordedInputInference,
   prepareRecordedInputInference,
 } from '../../editor/recordedInputScenarioEditing';
-import { createScenarioSimulationService } from '../createScenarioSimulationService';
-import { replayBattleInputRecording } from '../replayBattleInputRecording';
+
+import { replayRecording } from '../testSupport/replayRecording';
 import { projectHitDamageReceipts } from '../../../core/projection/hitEffectProjection';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 
-const service = createScenarioSimulationService(gameDataRepository);
 function scenario() {
   const scene = createEmptyScenario('jump', '跳跃');
   scene.battle.durationFrames = 85;
@@ -77,15 +78,16 @@ describe('平地跳跃与空中普攻', () => {
     [23, 'chr_0004_pelica_attack1'],
     [30, 'chr_0004_pelica_attack1'],
   ] as const)('在起跳后第 %i 帧按普攻', (frame, skillId) => {
-    const replay = replayBattleInputRecording(service, scenario(), recording(frame));
+    const replay = replayRecording(scenario(), recording(frame));
     const plunge = skillId === perlica.plungingAttack!.endSkillId;
     expect(replay.jumps).toEqual(
       plunge ? [] : [{ operatorId: perlica.slug, frame: 0, pressIndex: 0 }],
     );
     expect(replay.skills.map(a => [a.frame, a.skillId])).toEqual(skillId ? [[frame, skillId]] : []);
-    const starts = [...replay.session.runtime.readHistory().entries()].filter(
-      e => e.event === 'PlayerSkillStarted',
-    );
+    const starts = replay.session
+      .readHistory()
+      .toArray()
+      .filter(e => e.event === 'PlayerSkillStarted');
     expect(starts.map(e => [e.frame, e.data?.jumpFrame])).toEqual(
       skillId ? [[frame, plunge ? 0 : undefined]] : [],
     );
@@ -102,7 +104,7 @@ describe('平地跳跃与空中普攻', () => {
     const input = recording();
     const scene = scenario();
     const prepared = prepareRecordedInputInference(scene, input, inference);
-    const solo = replayBattleInputRecording(service, scene, input);
+    const solo = replayRecording(scene, input);
     expect(solo.jumps).toHaveLength(1);
     expect(solo.skills).toEqual([]);
     const written = applyRecordedInputInference(prepared, solo, author);
@@ -114,10 +116,10 @@ describe('平地跳跃与空中普攻', () => {
     const input = recording(12, 3);
     const scene = scenario();
     const prepared = prepareRecordedInputInference(scene, input, inference);
-    const raw = replayBattleInputRecording(service, scene, input);
+    const raw = replayRecording(scene, input);
     expect(raw.skills).toMatchObject([{ frame: 12, jumpFrame: 3 }]);
     expect(raw.jumps).toEqual([]);
-    const rawEntries = [...raw.session.runtime.readHistory().entries()];
+    const rawEntries = raw.session.readHistory().toArray();
     expect(plungeEffects(rawEntries).map(e => e[0])).toEqual([12, 33, 36]);
     const written = applyRecordedInputInference(prepared, raw, author);
     const [cast] = written.tracks[0]!.skillCasts;
@@ -131,16 +133,14 @@ describe('平地跳跃与空中普攻', () => {
         skillKey: perlica.plungingAttack!.endSkillId,
       },
     });
-    const session = service.createCombatSession(written);
-    session.advanceToFrame(4);
-    const fork = session.fork(session.runtime.save());
-    session.advanceToFrame(85);
-    fork.advanceToFrame(85);
-    const effects = plungeEffects(session.runtime.readHistory().entries());
+    const session = createNodeBattle(gameDataRepository, written);
+    session.advance(4);
+    const uninterruptedReceipts = restoreAndAdvance(session, 85).receiptHistory.toArray();
+    const effects = plungeEffects(session.readHistory());
     expect(effects.map(e => e[0])).toEqual([5, 25, 28]);
-    expect(plungeEffects(fork.runtime.readHistory().entries())).toEqual(effects);
+    expect(plungeEffects(uninterruptedReceipts)).toEqual(effects);
     const rawHit = projectHitDamageReceipts(rawEntries)[0]!;
-    expect(projectHitDamageReceipts([...session.runtime.readHistory().entries()])).toMatchObject([
+    expect(projectHitDamageReceipts(session.readHistory().toArray())).toMatchObject([
       { castId: cast!.id, frame: 28, value: rawHit.value },
     ]);
 
@@ -157,8 +157,7 @@ describe('平地跳跃与空中普攻', () => {
       offsetFrames: stored.startFrame,
       fromFrame: 4,
     });
-    const rerun = replayBattleInputRecording(
-      service,
+    const rerun = replayRecording(
       later.scenario,
       stored.recording,
       stored.startFrame,
@@ -166,13 +165,13 @@ describe('平地跳跃与空中普攻', () => {
     );
     expect(rerun.skills).toEqual([]);
     expect(rerun.jumps).toEqual([]);
-    expect(plungeEffects(rerun.session.runtime.readHistory().entries())).toEqual(effects);
+    expect(plungeEffects(rerun.session.readHistory())).toEqual(effects);
   });
 
   it('起跳点在重推范围外且左侧没有下落块时，不将下落块移到攻击帧', () => {
     const input = recording(12, 3);
     const scene = scenario();
-    const clipped = replayBattleInputRecording(service, scene, input, 0, { endFrame: 6 });
+    const clipped = replayRecording(scene, input, 0, { endFrame: 6 });
     expect(clipped.jumps).toMatchObject([{ frame: 3 }]);
     const authored = applyRecordedInputInference(
       prepareRecordedInputInference(scene, input, inference),
@@ -184,13 +183,7 @@ describe('平地跳跃与空中普攻', () => {
       ...inference,
       fromFrame: 7,
     });
-    const actual = replayBattleInputRecording(
-      service,
-      resumed.scenario,
-      input,
-      0,
-      resumed.replayOptions,
-    );
+    const actual = replayRecording(resumed.scenario, input, 0, resumed.replayOptions);
     expect(actual.skills).toEqual([]);
     const final = applyRecordedInputInference(resumed, actual, author);
     expect(final.tracks[0]!.skillCasts).toEqual([]);
@@ -202,19 +195,13 @@ describe('平地跳跃与空中普攻', () => {
     const held = parseBattleInputRecording({ ...input, samples: input.samples.slice(0, -1) });
     const scene = scenario();
     const initial = prepareRecordedInputInference(scene, held, inference);
-    const raw = replayBattleInputRecording(service, scene, held);
+    const raw = replayRecording(scene, held);
     const written = applyRecordedInputInference(initial, raw, author);
     const prepared = prepareRecordedInputInference(written, held, {
       ...inference,
       fromFrame: 4,
     });
-    const resumed = replayBattleInputRecording(
-      service,
-      prepared.scenario,
-      held,
-      0,
-      prepared.replayOptions,
-    );
+    const resumed = replayRecording(prepared.scenario, held, 0, prepared.replayOptions);
     expect(resumed.jumps).toEqual([]);
     expect(resumed.skills.length).toBeGreaterThan(0);
     expect(

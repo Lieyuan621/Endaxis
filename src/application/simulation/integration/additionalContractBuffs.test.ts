@@ -1,18 +1,15 @@
+import { createFixtureBattle, type BattleFixture } from '../testSupport/battleFixture';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
-import { prepareStandardPlayerDamageScenarioRuntime } from '../runStandardPlayerDamageScenarioSimulation';
-import { createStandardPlayerDamageCombatSession } from '../standardPlayerDamageCombatSession';
+
 import { projectPoiseCurve, readPoiseChanges } from '../../../core/projection/poiseCurves';
 import { skillFixture } from '../../../test/skillFixture';
-import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
-import { compoundStatusFactories } from '../../../data/buffs/compoundStatusFactories';
-import { skillSettings } from '../../../data/combat/skillSettings';
+
 import { it, expect } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { ActionGraphDefinitionRepository } from '../../../core/compiler/actionGraphDefinitionRepository';
 import { MechanicAdapterRegistry } from '../../../core/scenarioMechanics/mechanicCompiler';
-import { runStandardPlayerDamageScenarioSimulation } from '../../../application/simulation/runStandardPlayerDamageScenarioSimulation';
 
 function run(
   root: string,
@@ -86,35 +83,20 @@ function run(
       0,
     )
     .compileEntry({ $sequence: 'init' }, 'native-contract');
-  const simulate: typeof runStandardPlayerDamageScenarioSimulation =
-    checkpointFrame === undefined
-      ? runStandardPlayerDamageScenarioSimulation
-      : input => {
-          const prepared = prepareStandardPlayerDamageScenarioRuntime(input);
-          const parent = createStandardPlayerDamageCombatSession(
-            prepared.compiled,
-            prepared.restoredEnvironment,
-          );
-          parent.advanceToFrame(checkpointFrame);
-          const child = parent.fork(parent.runtime.save());
-          parent.advanceToFrame(input.endFrame);
-          child.advanceToFrame(input.endFrame);
-          const result = parent.collectResult();
-          expect(child.collectResult()).toEqual(result);
-          return result;
-        };
+  function simulate(input: BattleFixture) {
+    const battle = createFixtureBattle(input);
+    if (checkpointFrame === undefined) return battle.run();
+    battle.advance(checkpointFrame);
+    const checkpoint = battle.save();
+    const expected = battle.run();
+    battle.restore(checkpoint);
+    expect(battle.run()).toEqual(expected);
+    battle.release(checkpoint);
+    return expected;
+  }
   return simulate({
     scenario,
     endFrame,
-    elementalInflictionDocument: elementalAttachments,
-    compoundStatusFactories,
-    spellInflictionSettings: skillSettings,
-    criticalSamples: { nextCriticalSample: () => 1 },
-    resolveNonRandomRuntimeSnapshot: () => ({
-      runtimeExtensionMultiplier: 1,
-      appliesIgniteDamageMultiplier: false,
-      appliesPhysicalInflictionDamageMultiplier: false,
-    }),
     options: {
       index: {
         ...gameDataRepository,
@@ -130,7 +112,7 @@ function run(
         {
           family: 'contingencyContract',
           revision: 'test',
-          compile: () => [{ kind: 'battleInitializationSequence', sequence: init }],
+          compile: () => [init],
         },
       ]),
       resources: {
@@ -144,7 +126,7 @@ function run(
 }
 
 it('真实伤害按各干员目标的生命上限结算，不写入敌人生命账本', () => {
-  const result = run('buff_cc_chr_dmg_down_after_consume', [], 3, scenario => {
+  const resultReceipts = run('buff_cc_chr_dmg_down_after_consume', [], 3, scenario => {
     scenario.tracks[1]!.operator!.level = 1;
     scenario.tracks[1]!.operator!.trustLevel = 0;
     scenario.tracks[1]!.operator!.promoted = false;
@@ -187,8 +169,8 @@ it('真实伤害按各干员目标的生命上限结算，不写入敌人生命�
         }),
       },
     ];
-  });
-  const hits = result.receiptEntries.filter(entry => entry.event === 'DamageApplied');
+  }).receiptHistory.toArray();
+  const hits = resultReceipts.filter(entry => entry.event === 'DamageApplied');
   expect(hits.map(entry => entry.targetId).sort()).toEqual(['op:0', 'op:1']);
   expect(hits.every(entry => entry.sourceId === 'op:0')).toBe(true);
   const owner = hits.find(entry => entry.targetId === 'op:0')!;
@@ -198,8 +180,10 @@ it('真实伤害按各干员目标的生命上限结算，不写入敌人生命�
 });
 
 it('长时间未重击会停止自然技力恢复，主控重击后恢复并重新计时', () => {
-  const result = run('buff_cc_chr_no_lastcombo_stop_atb_recover', ['power_attack']);
-  const recovery = result.receiptEntries.filter(
+  const resultReceipts = run('buff_cc_chr_no_lastcombo_stop_atb_recover', [
+    'power_attack',
+  ]).receiptHistory.toArray();
+  const recovery = resultReceipts.filter(
     e => e.event === 'SpChanged' && e.data?.source === 'autoRecovery',
   );
   expect(recovery.some(e => e.frame > 30 && e.frame < 300)).toBe(true);
@@ -214,7 +198,7 @@ it.each([
   ['buff_cc_chr_dmg_down_after_consume_inflict', 'early', true],
   ['buff_cc_chr_dmg_down_after_consume_inflict', 'absorbed', false],
 ] as const)('%s 对 %s 的减伤触发与到期恢复', (root, reason, triggered) => {
-  const result = run(root, [], 400, scenario => {
+  const resultReceipts = run(root, [], 400, scenario => {
     const track = scenario.tracks[0]!;
     track.skillCasts = [
       {
@@ -272,8 +256,8 @@ it.each([
         }),
       },
     ];
-  });
-  const damage = result.receiptEntries.filter(e => e.event === 'DamageApplied');
+  }).receiptHistory.toArray();
+  const damage = resultReceipts.filter(e => e.event === 'DamageApplied');
   expect(damage).toHaveLength(3);
   expect(damage[1]!.data?.value).toBeCloseTo(
     Number(damage[0]!.data?.value) * (triggered ? 0.1 : 1),
@@ -290,8 +274,8 @@ it.each([
   const baseline = run('buff_cc_chr_dmg_down_after_consume', [skill]);
   const modified = run(root, [skill]);
   const reserved = (result: ReturnType<typeof run>) =>
-    result.receiptEntries.find(e => e.event === 'SkillCooldownReserved')?.data?.remainingFrames ??
-    0;
+    result.receiptHistory.toArray().find(e => e.event === 'SkillCooldownReserved')?.data
+      ?.remainingFrames ?? 0;
   expect(reserved(modified)).toBe(Number(reserved(baseline)) + addition);
 });
 
@@ -352,7 +336,7 @@ it('终结技后上限修正影响百分比回能，但不改写技能固定费�
   const baseline = simulate('buff_cc_chr_dmg_down_after_consume');
   const modified = simulate('buff_cc_chr_ult_sp_cost_increase');
   const changes = (result: ReturnType<typeof run>) =>
-    result.receiptEntries.filter(e => e.event === 'UltimateEnergyChanged');
+    result.receiptHistory.toArray().filter(e => e.event === 'UltimateEnergyChanged');
   const normal = changes(baseline);
   const adjusted = changes(modified);
   expect(adjusted.at(-1)?.frame).toBe(670);
@@ -370,15 +354,15 @@ it('终结技后上限修正影响百分比回能，但不改写技能固定费�
 });
 
 it('原生失衡上限增幅同步敌方账本，后续命中与曲线不中断', () => {
-  const result = run('buff_cc_enemy_poise_up', ['normal_skill']);
-  const change = result.receiptEntries.find(e => e.event === 'MaxPoiseChanged');
+  const resultReceipts = run('buff_cc_enemy_poise_up', ['normal_skill']).receiptHistory.toArray();
+  const change = resultReceipts.find(e => e.event === 'MaxPoiseChanged');
   expect(change).toBeDefined();
   expect(change?.data?.maxPoise).toBeCloseTo(Number(change?.data?.previousMaxPoise) * 1.15, 4);
   expect(change?.data?.currentPoise).toBeCloseTo(Number(change?.data?.previousPoise) * 1.15, 4);
   expect(change?.data?.maxPoise).toBeCloseTo(345, 4);
   const curve = projectPoiseCurve(
     { poise: 300, maxPoise: 300 },
-    readPoiseChanges(result.receiptEntries, 'enemy'),
+    readPoiseChanges(resultReceipts, 'enemy'),
     0,
   );
   expect(curve.maxValue).toBeCloseTo(345, 4);
@@ -386,7 +370,7 @@ it('原生失衡上限增幅同步敌方账本，后续命中与曲线不中断'
 });
 
 it('计数盾同次施法多次命中只扣一次，新施法才消耗下一层', () => {
-  const result = run('buff_cc_eny_numshield_instance', [], 120, scenario => {
+  const resultReceipts = run('buff_cc_eny_numshield_instance', [], 120, scenario => {
     scenario.tracks[0]!.skillCasts = [1, 61].map((frame, index) => ({
       id: `shield-probe:${index}`,
       source: {
@@ -422,8 +406,8 @@ it('计数盾同次施法多次命中只扣一次，新施法才消耗下一层'
         },
       }),
     }));
-  });
-  const damage = result.receiptEntries
+  }).receiptHistory.toArray();
+  const damage = resultReceipts
     .filter(entry => entry.event === 'DamageApplied')
     .map(entry => Number(entry.data?.value));
   expect(damage).toHaveLength(4);
@@ -432,20 +416,20 @@ it('计数盾同次施法多次命中只扣一次，新施法才消耗下一层'
 });
 
 it('二期计数盾在持有期间阻止失衡伤害', () => {
-  const baseline = run('buff_cc_enemy_poise_up', ['normal_skill']);
+  const baselineReceipts = run('buff_cc_enemy_poise_up', ['normal_skill']).receiptHistory.toArray();
   expect(
-    baseline.receiptEntries.some(
+    baselineReceipts.some(
       entry => entry.event === 'PoiseApplied' && Number(entry.data?.calculatedDamage) > 0,
     ),
   ).toBe(true);
-  const result = run('buff_cc02_eny_numshield', ['normal_skill']);
-  expect(result.receiptEntries.some(entry => entry.event === 'DamageApplied')).toBe(true);
-  expect(result.receiptEntries.filter(entry => entry.event === 'PoiseApplied')).toEqual([]);
+  const resultReceipts = run('buff_cc02_eny_numshield', ['normal_skill']).receiptHistory.toArray();
+  expect(resultReceipts.some(entry => entry.event === 'DamageApplied')).toBe(true);
+  expect(resultReceipts.filter(entry => entry.event === 'PoiseApplied')).toEqual([]);
 });
 
 it('未重击惩罚按八秒计时施加虚弱', () => {
-  const result = run('buff_cc_chr_no_lastcombo_weak', [], 260);
-  const created = result.receiptEntries.filter(
+  const resultReceipts = run('buff_cc_chr_no_lastcombo_weak', [], 260).receiptHistory.toArray();
+  const created = resultReceipts.filter(
     entry =>
       entry.event === 'BuffCreated' && entry.data?.buffId === 'buff_cc_chr_no_lastcombo_weak_stack',
   );
@@ -454,6 +438,12 @@ it('未重击惩罚按八秒计时施加虚弱', () => {
 });
 
 it('初始化施加的冻结 Buff 在切面恢复后仍随生命周期结束时间膨胀', () => {
-  const result = run('buff_common_cryst_cryst_frozen_triggered_do', [], 240, undefined, 30);
-  expect(result.receiptEntries.some(entry => entry.event === 'TimeDilationEnded')).toBe(true);
+  const resultReceipts = run(
+    'buff_common_cryst_cryst_frozen_triggered_do',
+    [],
+    240,
+    undefined,
+    30,
+  ).receiptHistory.toArray();
+  expect(resultReceipts.some(entry => entry.event === 'TimeDilationEnded')).toBe(true);
 });

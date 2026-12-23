@@ -42,6 +42,7 @@ export function projectSkillEnhancementTimelineViz(
   if (!Number.isInteger(endFrame) || endFrame < 0) {
     throw new RangeError('endFrame must be a non-negative integer');
   }
+  if (bindings.length === 0) return [];
 
   const bindingByIdentity = new Map(
     bindings.map(binding => [

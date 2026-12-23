@@ -8,8 +8,10 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "build:battle": "node packages/battle-kernel/bridge/build.mjs",
+    "dev": "npm run build:battle && vite",
+    "build": "npm run build:battle && vite build",
+    "build:wasm-battle": "node packages/battle-kernel/build.mjs",
     "preview": "vite preview",
     "download:game-data:sources": "node --experimental-strip-types tools/game-data-compiler/scripts/downloadGameDataSources.ts",
     "rebuild:game-data": "node --experimental-strip-types tools/game-data-compiler/scripts/rebuildGameData.ts",
@@ -36,15 +38,22 @@
     "check:editor-nodes": "node --experimental-strip-types tools/editor/generateActionNodeSchema.ts --check",
     "check:definition-fields": "node --experimental-strip-types tools/editor/generateDefinitionSchemas.ts --check",
     "check:field-capabilities": "node --experimental-strip-types tools/editor/checkFieldCapabilities.ts",
+    "pretest": "npm run build:battle",
     "test": "vitest run src",
+    "pretest:wasm-battle": "npm run build:wasm-battle -- --checks",
+    "test:wasm-battle": "tsc -p packages/battle-kernel/tsconfig.json && cargo test --locked --manifest-path packages/battle-kernel/Cargo.toml && node packages/battle-kernel/check.mjs",
+    "pretest:all": "npm run build:battle",
     "test:all": "vitest run && npm run test:editor-schema",
+    "pretest:game-data": "npm run build:battle",
     "test:game-data": "vitest run tools/game-data-compiler",
+    "pretest:tools": "npm run build:battle",
     "test:tools": "vitest run tools/legacy-timeline tools/performance",
     "test:editor-schema": "node --experimental-strip-types --test tools/editor/generateActionNodeSchema.test.ts tools/editor/fieldSemantics.test.ts tools/editor/fieldDeclaration.test.ts tools/editor/fieldCapabilities.test.ts",
     "test:browser": "playwright test",
     "test:browser:fields": "playwright test --config tests/browser/fields.playwright.config.ts",
     "audit:size": "node tools/audit/code-size.mjs",
     "audit:game-data:candidate-operator-skills": "node --experimental-strip-types tools/game-data-compiler/scripts/auditCandidateOperatorSkills.ts",
+    "audit:game-data:update": "node --experimental-strip-types tools/game-data-compiler/scripts/auditGameDataUpdate.ts",
     "audit:game-data:candidate-equipment": "node --experimental-strip-types tools/game-data-compiler/scripts/auditCandidateEquipment.ts",
     "audit:game-data:enemies": "node --experimental-strip-types tools/game-data-compiler/scripts/auditCandidateEnemyDefinitions.ts",
     "verify:real-timeline-checkpoints": "node --experimental-strip-types tools/performance/verify-real-timeline-checkpoints.ts",
@@ -83,6 +92,6 @@
     "vue-tsc": "^3.2.2"
   },
   "lint-staged": {
-    "*.{js,ts,vue,json,jsonc,css,scss,html,md}": "prettier --write"
+    "*.{js,mjs,ts,mts,vue,json,jsonc,css,scss,html,md}": "prettier --write"
   }
 }

@@ -9,6 +9,9 @@ it('命中标签随回执冻结，后续修改伤害包不改变既有命中分�
   damageTags.length = 0;
   expect(collector.entries[0]!.damageTags).toEqual(['comboSkill']);
   expect(Object.isFrozen(collector.entries[0]!.damageTags)).toBe(true);
+  const received = restoreCombatReceiptView(structuredClone(collector.entries), 'take');
+  expect(received.get(0)?.damageTags).toEqual(['comboSkill']);
+  expect(Object.isFrozen(received.get(0)?.damageTags)).toBe(true);
 });
 
 it('freezes nested skill multiplier provenance at the receipt boundary', () => {
@@ -66,6 +69,7 @@ it('伤害条件和装备贡献的嵌套数据与原对象隔离，跨线程恢�
   for (const view of [
     collector.history.snapshot(),
     restoreCombatReceiptView(structuredClone(collector.entries)),
+    restoreCombatReceiptView(structuredClone(collector.entries), 'take'),
   ]) {
     const fact = view.get(0)!;
     const summary = fact.buffDamageEffects![0]!.conditionSummary!;
@@ -125,14 +129,17 @@ it('写入冻结事实，父分支继续追加不改变固定视图，分叉共�
   expect(saved.get(0)!.data!.value).toBe(1);
   expect(Reflect.set(saved.get(0)!.data!, 'value', 8)).toBe(false);
   expect(Reflect.set(saved.get(0)!, 'event', 'changed')).toBe(false);
-  const a = new CombatReceiptCollector(saved),
-    b = new CombatReceiptCollector(saved);
+  const a = new CombatReceiptCollector(parent),
+    b = new CombatReceiptCollector(parent);
   const owned = { value: 3 };
   parent.record({ event: 'parent', frame: 1, time: 1 / 30, data: owned }, 'take');
   expect(parent.entries[1]!.data).toBe(owned);
   expect(Reflect.set(owned, 'value', 4)).toBe(false);
-  a.record({ event: 'a', frame: 1, time: 1 / 30 });
-  b.record({ event: 'b', frame: 1, time: 1 / 30 });
+  a.recordFields(1, 1 / 30, 'a', { value: 4 }, 'op1');
+  b.recordFields(1, 1 / 30, 'b', { value: 5 });
+  expect(a.entries[1]!.sourceId).toBe('op1');
+  expect(Object.isFrozen(a.entries[1]!.data)).toBe(true);
+  expect(Object.hasOwn(b.entries[1]!, 'sourceId')).toBe(false);
   expect(saved.length).toBe(1);
   expect(a.entries[0]).toBe(saved.get(0));
   expect(b.entries[0]).toBe(saved.get(0));
@@ -148,31 +155,19 @@ it('写入冻结事实，父分支继续追加不改变固定视图，分叉共�
   expect(saved.toArray()).toBe(saved.toArray());
 });
 
-it('跨封存段和未满尾部增量读取，不漏同帧事实，空筛选仍推进且拒绝其他分支游标', () => {
+it('后缀投影跨段保留全局序号，消费中的新事实不进入已发布历史', () => {
   const receipt = new CombatReceiptCollector();
-  let cursor = receipt.history.cursor();
-  for (let index = 0; index < 530; index += 1)
-    receipt.record({ frame: 0, time: 0, event: index % 2 === 0 ? 'even' : 'odd' });
-  const empty = receipt.history.readSince(cursor, new Set(['missing']));
-  expect(empty.entries).toEqual([]);
-  expect(empty.cursor.nextSequence).toBe(530);
-  const all = receipt.history.readSince(cursor);
-  expect(all.entries.map(entry => entry.sequence)).toEqual(
-    Array.from({ length: 530 }, (_, i) => i),
-  );
-  cursor = all.cursor;
+  for (let index = 0; index < 530; index++) receipt.record({ frame: 0, time: 0, event: 'fact' });
   const saved = receipt.history.snapshot();
   receipt.record({ frame: 0, time: 0, event: 'after' });
-  const next = receipt.history.readSince(cursor);
-  expect(next.entries.map(entry => entry.sequence)).toEqual([530]);
-  expect([...saved.entries(254, 258)].map(entry => entry.sequence)).toEqual([254, 255, 256, 257]);
-  expect(() => new CombatReceiptCollector(saved).history.readSince(cursor)).toThrow(
-    'another history branch',
-  );
-  expect(() => receipt.history.readSince({ ...cursor, nextSequence: 0 })).toThrow(
-    'another history branch',
-  );
-  expect(() => [...saved.entries(0, 531)]).toThrow('within this history');
+  const suffix: number[] = [];
+  saved.forEach((entry, index) => {
+    expect(saved.get(index)).toBe(entry);
+    suffix.push(index);
+  }, 510);
+  expect(suffix).toEqual(Array.from({ length: 20 }, (_, i) => i + 510));
+  expect([...saved].slice(510).map(entry => entry.sequence)).toEqual(suffix);
+  expect(() => saved.forEach(() => {}, 531)).toThrow('within this history');
 });
 
 it('从纯数据边界重建固定历史并拒绝序号缺口', () => {
@@ -185,5 +180,35 @@ it('从纯数据边界重建固定历史并拒绝序号缺口', () => {
   expect(Object.isFrozen(view.get(0))).toBe(true);
   expect(() => restoreCombatReceiptView([{ ...entry, sequence: 1 }])).toThrow(
     'expected sequence 0',
+  );
+});
+
+it('分批接续时共享完整段，截断段内前缀后保留原始序号和不可变性', () => {
+  const entries = Array.from({ length: 6 }, (_, sequence) => ({
+    sequence,
+    frame: sequence,
+    time: sequence / 30,
+    event: 'old',
+    data: { value: sequence },
+    producedBy: { kind: 'operator' as const, operatorId: 'alice' },
+  }));
+  const first = restoreCombatReceiptView(entries.slice(0, 2), 'take');
+  const complete = restoreCombatReceiptView(entries.slice(2), 'take', { source: first, length: 2 });
+  const next = restoreCombatReceiptView([{ ...entries[4]!, event: 'new' }], 'take', {
+    source: complete,
+    length: 4,
+  });
+  expect(createReceiptPrefixLookup(complete)(next)).toBe(2);
+  expect(next.get(3)).toBe(complete.get(3));
+  expect(next.get(4)?.event).toBe('new');
+  expect([...next]).toEqual(next.toArray());
+  expect(next.get(5)).toBeUndefined();
+  expect(complete.get(4)?.event).toBe('old');
+  expect(Object.isFrozen(next.get(4)?.producedBy)).toBe(true);
+  expect(Object.isFrozen(next.toArray())).toBe(true);
+  const shorter = restoreCombatReceiptView([], 'take', { source: next, length: 2 });
+  expect(shorter.toArray()).toBe(first.toArray());
+  expect(() => restoreCombatReceiptView([], 'take', { source: next, length: 6 })).toThrow(
+    'within this history',
   );
 });

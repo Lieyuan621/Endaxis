@@ -113,16 +113,21 @@ export function useTimelineProjectImport(options: {
       text: t('timeline.legacyConversion.converting'),
     });
     try {
-      const [{ convertLegacyTimeline }, { default: mappings }] = await Promise.all([
-        import('../../application/legacyTimeline/convert'),
-        import('../../application/legacyTimeline/mappings.json'),
-        options.ensureAllGameData(),
-      ]);
+      const [{ convertLegacyTimeline }, { default: mappings }, { createEditorSimulationService }] =
+        await Promise.all([
+          import('../../application/legacyTimeline/convert'),
+          import('../../application/legacyTimeline/mappings.json'),
+          import('../../application/simulation/editorSimulationService'),
+          options.ensureAllGameData(),
+        ]);
+      signal.throwIfAborted();
+      const service = await createEditorSimulationService(options.repository);
       signal.throwIfAborted();
       return convertLegacyTimeline(
         input,
         options.repository,
-        mappings as Parameters<typeof convertLegacyTimeline>[2],
+        service,
+        mappings as Parameters<typeof convertLegacyTimeline>[3],
       );
     } finally {
       loading.close();

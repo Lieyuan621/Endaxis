@@ -1,13 +1,12 @@
 import { isDeepStrictEqual, inspect } from 'node:util';
 import type { GameDataRepository } from '../../src/core/game-data/gameDataRepository';
 import type { EndaxisProjectDocument } from '../../src/core/project/schema';
-import { createEditorSimulationService } from '../../src/application/simulation/editorSimulationService';
-import { createScenarioSimulationService } from '../../src/application/simulation/createScenarioSimulationService';
+import { createNodeSimulation } from '../../src/application/simulation/nodeSimulation';
 import {
   previewEndFrame,
   sameScenarioSimulationInputs,
 } from '../../src/application/simulation/scenarioSimulationInputs';
-import type { ScenarioSimulationRun } from '../../src/application/simulation/scenarioSimulationService';
+import type { ScenarioSimulationRun } from '../../src/application/simulation/editorSimulation';
 import {
   applyEdit,
   openTimeline,
@@ -66,17 +65,15 @@ function compareRuns(
   actual: ScenarioSimulationRun,
 ): Difference | undefined {
   // 历史是私有分段视图。按公开序号逐条比对，并单独核对其余结果（含所有诊断）。
-  const { receiptHistory: historyA, receiptEntries: a, ...restA } = expected;
-  const { receiptHistory: historyB, receiptEntries: b, ...restB } = actual;
-  if (!isDeepStrictEqual(historyA.toArray(), a))
-    return locate(historyA.toArray(), a, 'full.receiptHistory');
-  if (!isDeepStrictEqual(historyB.toArray(), b))
-    return locate(historyB.toArray(), b, 'editor.receiptHistory');
+  const { receiptHistory: historyA, ...restA } = expected;
+  const { receiptHistory: historyB, ...restB } = actual;
+  const a = historyA.toArray();
+  const b = historyB.toArray();
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     if (!isDeepStrictEqual(a[i], b[i])) {
       const entry = a[i] ?? b[i]!;
       return {
-        ...locate(a[i], b[i], 'receiptEntries[' + i + ']'),
+        ...locate(a[i], b[i], 'receiptHistory[' + i + ']'),
         frame: entry.frame,
         event: entry.event,
       };
@@ -92,7 +89,8 @@ export async function checkTimelineEdits(
   const session = openTimeline(project);
   // 仅控制保存切面的墙钟判据，游戏时钟、输入和取样全部由正式服务推进。
   let clock = 0;
-  const editor = createEditorSimulationService(repository, () => (clock += 30));
+  const editor = createNodeSimulation(repository, () => (clock += 30));
+  const reference = createNodeSimulation(repository);
   const counts = { full: 0, resumed: 0, reused: 0 };
   let resumedFromFrame: number | null = null;
   const unsubscribe = editor.subscribePerformance(sample => {
@@ -118,10 +116,7 @@ export async function checkTimelineEdits(
       resumedFromFrame = null;
       let expected: ScenarioSimulationRun;
       try {
-        expected = await createScenarioSimulationService(repository).simulate(
-          structuredClone(scenario),
-          end,
-        );
+        expected = await reference.simulate(structuredClone(scenario), end);
       } catch (error) {
         return {
           counts,
@@ -132,6 +127,8 @@ export async function checkTimelineEdits(
             difference: { path: 'full.error', expected: '成功', actual: describe(error) },
           },
         };
+      } finally {
+        reference.clearCache();
       }
       let actual: ScenarioSimulationRun;
       try {

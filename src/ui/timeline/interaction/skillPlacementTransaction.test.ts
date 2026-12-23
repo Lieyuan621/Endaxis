@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { SkillPlacementTransaction } from './skillPlacementTransaction';
-import type { ScenarioSimulationService } from '../../../application/simulation/scenarioSimulationService';
+import type { EditorSimulation } from '../../../application/simulation/editorSimulation';
 
-type Result = Awaited<ReturnType<ScenarioSimulationService['planSkillChain']>>;
+type Result = Awaited<ReturnType<EditorSimulation['planSkillChain']>>;
 function setup() {
   let revision = 0;
   const pending: ((result: Result) => void)[] = [];

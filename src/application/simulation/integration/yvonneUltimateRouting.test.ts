@@ -1,13 +1,12 @@
+import { simulateFixture } from '../testSupport/battleFixture';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { firstScenarioEnemy } from '../../../core/project/level';
 import { expect, it } from 'vitest';
-import { ExplicitCriticalSampleSource } from '../../../core/combat/random/criticalSampleSource';
-import { ExplicitProbabilitySampleSource } from '../../../core/combat/random/probabilitySampleSource';
+
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { yvonne } from '../../../data/operators/yvonne.generated';
 import { placeSkillGroup } from '../../editor/skillGroupPlacement';
-import { runStandardPlayerDamageScenarioSimulation } from '../runStandardPlayerDamageScenarioSimulation';
 
 function simulate(attacks: readonly { key: string; frame: number }[] = []) {
   let scenario = createEmptyScenario('yvonne-routing', '伊冯终结技收尾');
@@ -35,16 +34,9 @@ function simulate(attacks: readonly { key: string; frame: number }[] = []) {
       ids: { allocate: kind => `${kind}:${index}` },
     }).scenario;
   }
-  return runStandardPlayerDamageScenarioSimulation({
+  return simulateFixture({
     scenario,
     endFrame: 1000,
-    criticalSamples: new ExplicitCriticalSampleSource(Array(2000).fill(1)),
-    probabilitySamples: new ExplicitProbabilitySampleSource(Array(2000).fill(1)),
-    resolveNonRandomRuntimeSnapshot: () => ({
-      runtimeExtensionMultiplier: 1,
-      appliesIgniteDamageMultiplier: false,
-      appliesPhysicalInflictionDamageMultiplier: false,
-    }),
     options: {
       index: gameDataRepository,
       resources: {
@@ -54,7 +46,7 @@ function simulate(attacks: readonly { key: string; frame: number }[] = []) {
         normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
       },
     },
-  }).receiptEntries;
+  }).receiptHistory.toArray();
 }
 
 it('伊冯真实结束 Buff 覆盖3B循环路由，重击结束后撤销', () => {

@@ -3,12 +3,12 @@
  * 技能生成时已把版本相关优先级标签降为数值；槽位规则和命名曲线仍在这里统一装配。
  */
 import type { TimeScaleCurveKeyDefinition } from '../../core/game-data/operatorDefinition';
-import { compileTimeScaleCurve } from '../../core/combat/time/timeScaleCurve';
-import type { TimeDilationRuntimeConfig } from '../../core/combat/time/timeDilationRuntime';
 import { requireGameplayTag } from './gameplayTagCatalog';
 import { HIT_STOP_NAMED_CURVE_DEFINITIONS } from './hitStopCurveCatalog.generated';
-import { TIME_DILATION_NAMED_CURVE_DEFINITIONS } from './timeDilationCatalog';
-import { TIME_DILATION_SLOT_SPECIAL_CONFIGS } from './timeDilationCatalog';
+import {
+  TIME_DILATION_NAMED_CURVE_DEFINITIONS,
+  TIME_DILATION_SLOT_SPECIAL_CONFIGS,
+} from './timeDilationCatalog';
 
 export const timeScaleCurveDefinitions: Readonly<
   Record<string, readonly TimeScaleCurveKeyDefinition[]>
@@ -23,19 +23,10 @@ if (
 ) {
   throw new Error('TimeDilationConfig and HitStopConfig curve identities overlap');
 }
-const namedCurves = new Map(
-  Object.entries(timeScaleCurveDefinitions).map(([name, keys]) => [
-    name,
-    compileTimeScaleCurve(keys),
-  ]),
-);
 
-export const timeDilationRuntimeConfig: TimeDilationRuntimeConfig = Object.freeze({
-  entityLifetimeUsesGlobalScaleBySlot: new Map(
-    TIME_DILATION_SLOT_SPECIAL_CONFIGS.filter(item => item.influencesDuration).map(item => [
-      requireGameplayTag(item.entitySlot),
-      true,
-    ]),
+/** 这些实体槽位的持续时间随全局时间缩放。 */
+export const globalTimeDilationSlots: ReadonlySet<string> = new Set(
+  TIME_DILATION_SLOT_SPECIAL_CONFIGS.filter(item => item.influencesDuration).map(item =>
+    requireGameplayTag(item.entitySlot),
   ),
-  curves: namedCurves,
-});
+);

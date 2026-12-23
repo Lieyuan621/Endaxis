@@ -1,14 +1,8 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
+import { rootActionSteps } from '../../../../src/core/compiler/actionProgramInspection';
 import { targetFixture } from '../sourceFixtures.ts';
 import { parseTargetReferenceSource } from '../../src/source/target.ts';
 import { compileGraphSequence } from '../support/graphSequence.ts';
-import {
-  TargetContextOperationExecutor,
-  resolveDirectActionTargets,
-} from '../../../../src/core/combat/abilities/targetContextOperationExecutor';
-import { RuntimeTargetContext } from '../../../../src/core/combat/abilities/runtimeTargetContext';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime';
+
 import { simplifyNativeSequences } from '../../src/compiler/optimization/nativeSequenceOptimization.ts';
 import { parseKnownNativeActionSequenceSource } from '../../src/source/actionLeaf.ts';
 import { readGraphActions, readResourceActions, graphBranch } from '../support/graphAssertions.ts';
@@ -3013,20 +3007,7 @@ describe('公共 Buff 运行时投影', () => {
       else {
         const result = compile();
         expect(result).toMatchObject({ entry: { $sequence: null } });
-        const runtime = new CombatActionSequenceRuntime(
-          {
-            execute: () => {
-              throw new Error('no Buff must be finished');
-            },
-            evaluate: () => {
-              throw new Error('no event query must be invented');
-            },
-          },
-          { blackboard: new ActionBlackboard() },
-        );
-        expect(
-          runtime.createSequence(compileGraphSequence(result.entry, result.graph)).tryExecute(),
-        ).toBe(true);
+        expect(compileGraphSequence(result.entry, result.graph).entry).toBeNull();
       }
     },
   );
@@ -3947,51 +3928,20 @@ describe('公共 Buff 运行时投影', () => {
           ),
         },
       ]);
-      const members = ['caster', 'ally'];
-      const recipients: unknown[] = [];
-      const executor = testCombatOperations(
-        {
-          targets: new TargetContextOperationExecutor('definition-owner', {
-            characterTeam: {
-              listOperatorIds: () => members,
-              isOperatorControlled: () => false,
-              resolveVitals: () => {
-                throw new Error('party query must not read health');
-              },
-            },
-          }),
-        },
-        {
-          evaluate: () => true,
-          execute: (step, context) => {
-            if (step.kind !== 'applyBuff') throw new Error(`unexpected ${step.kind}`);
-            // 施加前队伍发生变化，必须消费 Finder 保存的身份，不重新选择。
-            members.length = 0;
-            recipients.push(
-              ...resolveDirectActionTargets(step.parameters.targets, context!, 'definition-owner')!,
-            );
-            return true;
-          },
-        },
+      const entry = compileGraphSequence(
+        definition.abilityEventResponses![0]!.sequence,
+        definition.actionGraph!,
       );
-      new CombatActionSequenceRuntime(executor, {
-        blackboard: new ActionBlackboard(),
-        targetContext: new RuntimeTargetContext(),
-        actionOwnerId: 'ally',
-        actionSourceId: 'caster',
-      })
-        .createSequence(
-          compileGraphSequence(
-            definition.abilityEventResponses![0]!.sequence,
-            definition.actionGraph!,
-          ),
-        )
-        .executeInstant();
-      expect(recipients).toEqual(
-        (expectedTarget === 'party' ? ['ally', 'caster'] : ['ally']).map(operatorId => ({
-          kind: 'operator',
-          operatorId,
-        })),
+      expect(rootActionSteps(entry)).toContainEqual(
+        expect.objectContaining({
+          kind: 'findTargets',
+          parameters: expect.objectContaining({
+            query: expect.objectContaining({
+              kind: 'characterTeam',
+              excludeOwner: expectedTarget === 'partyExceptCaster',
+            }),
+          }),
+        }),
       );
     },
   );

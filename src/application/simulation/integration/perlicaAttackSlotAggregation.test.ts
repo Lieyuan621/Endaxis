@@ -33,12 +33,14 @@ it('佩丽卡潜能的攻击 Buff 与武器攻击词条按同槽加算，而非�
     resolveScenarioBuilds(scenario, gameDataRepository),
   )[0]!;
   expect(panel.attackBase).toEqual({ rawValue: 714, baseMultiplier: 0.312, baseFinalAddition: 0 });
-  const run = await createEditorSimulationService().simulate(scenario, 100);
-  const buff = run.receiptEntries.find(
+  const runReceipts = (
+    await createEditorSimulationService().simulate(scenario, 100)
+  ).receiptHistory.toArray();
+  const buff = runReceipts.find(
     e => e.event === 'BuffApplied' && e.data?.buffId === 'buff_chr_0004_pelica_potential_3_atkup',
   );
   expect(buff).toBeDefined();
-  const damage = run.receiptEntries.find(e => e.event === 'DamageApplied');
+  const damage = runReceipts.find(e => e.event === 'DamageApplied');
   expect(damage).toBeDefined();
   // 当前生成潜能 3 的 atk_up 为 0.2；四维仍来自正式构筑，不手造额外 Buff。
   const attributeScalar =

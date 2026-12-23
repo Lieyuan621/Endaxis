@@ -21,9 +21,7 @@ import { WorkspaceAssetSession } from '../../ui/asset-workspace/workspaceSession
 import { saveProjectTemplateDefinition } from './projectTemplateCommands';
 import { createEmptyProject } from '../../core/project/createProject';
 import { parseProjectDocument, serializeProjectDocument } from '../../core/project/serialization';
-import { createActionGraphCompilation } from '../../core/compiler/compileActionGraph';
-import { CombatActionSequenceRuntime } from '../../core/combat/actions/combatActionSequenceRuntime';
-import { ActionBlackboard } from '../../core/combat/actions/actionBlackboard';
+import { graphBattle } from '../simulation/testSupport/skillGraphFixture';
 const fixtures = [
   {
     kind: 'switch' as const,
@@ -341,8 +339,8 @@ it('edited switch rows execute the first float32 match and preserve an empty mat
           ...initial.nodes,
           target: {
             action: {
-              kind: 'triggerCustomAbilityEvent' as const,
-              parameters: { eventName: 'chosen', eventParam: 0, target: 'caster' as const },
+              kind: 'dealDamage',
+              parameters: { damageType: 'physical', attackScale: 1, tags: [] },
             },
             next: null,
           },
@@ -370,29 +368,14 @@ it('edited switch rows execute the first float32 match and preserve an empty mat
     'source',
     withRows(first.actionGraph.main.nodes.source!.action, f, [empty, linked]),
   );
-  function run(current: ActionGraphDefinition) {
-    const calls: string[] = [];
-    const runtime = new CombatActionSequenceRuntime(
-      {
-        execute: operation => {
-          calls.push(operation.kind);
-          return true;
-        },
-        evaluate: () => true,
-      },
-      { blackboard: new ActionBlackboard() },
-    );
-    const sequence = runtime.createGraphSequence(
-      createActionGraphCompilation(current, 1, 'edited-switch').compileAll(),
-      'source',
-      'root',
-    );
-    sequence.reset();
-    sequence.tryExecute();
-    return calls;
+  function hits(current: ActionGraphDefinition) {
+    return graphBattle(current, { entry: 'source' })
+      .run()
+      .receiptHistory.toArray()
+      .filter(entry => entry.event === 'DamageApplied');
   }
-  expect(run(first.actionGraph.main)).toEqual(['triggerCustomAbilityEvent']);
-  expect(run(reordered.actionGraph.main)).toEqual([]);
+  expect(hits(first.actionGraph.main)).toHaveLength(1);
+  expect(hits(reordered.actionGraph.main)).toHaveLength(0);
 });
 it('listener authoring keeps the original event and end-frame validation contract', () => {
   const f = fixtures[1]!,

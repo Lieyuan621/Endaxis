@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import { CombatReceiptCollector, type CombatObjectRef } from '../combat/receipt/combatReceipt';
 import { restoreCombatReceiptView } from '../combat/receipt/combatReceiptHistory';
 import { CombatObjectOrigins } from './combatObjectOrigins';
-import { operationProducer } from '../combat/receipt/combatObjectIdentity';
 
 const action: CombatObjectRef = { kind: 'action', ownerId: 'caster', actionId: 'cast' };
 const buff: CombatObjectRef = { kind: 'buff', ownerId: 'caster', instanceId: 1 };
@@ -139,18 +138,6 @@ it('connects stack and consumption facts to exact instances and casts without ch
   ).toEqual([2, 3]);
   expect(q.findAncestor(q.get({ kind: 'receipt', sequence: 4 }), hasBuff).status).toBe('notFound');
 });
-it('reads the executing Buff or entity without borrowing event targets or inherited casts', () => {
-  const context = {
-    actionOwnerAbilityEntity: { kind: 'abilityEntity' as const, instanceId: 3 },
-    executingBuff: { buffId: 'definition', buffOwnerId: 'caster', buffInstanceId: 1 },
-    currentTarget: { kind: 'enemy' as const, enemyId: 'enemy' },
-    actionOwnerId: 'caster',
-  };
-  expect(operationProducer(context)).toEqual(buff);
-  expect(operationProducer({ ...context, executingBuff: undefined })).toEqual(entity(3));
-  expect(operationProducer({ actionOwnerId: 'caster' })).toBeUndefined();
-});
-
 it('resolves inherited cast ownership from its actual start, not the projectile sourceId', () => {
   const c = new CombatReceiptCollector();
   c.record({
@@ -189,7 +176,7 @@ it('distinguishes the same entity program produced by a Buff or an ordinary acti
   append(c, 'DamageApplied', entity(2));
   append(c, 'AbilityEntityFinished');
   append(c, 'BuffReleased');
-  const query = new CombatObjectOrigins(c.history.snapshot().entries());
+  const query = new CombatObjectOrigins(c.history.snapshot());
   const result = query.findAncestor(query.get({ kind: 'receipt', sequence: 4 }), hasBuff);
   expect(result.status).toBe('found');
   if (result.status === 'found')
@@ -263,9 +250,8 @@ it('uses instance owner as part of Buff identity and does not rewrite birth on r
 
 it('isolates restored histories with identical sequence and object numbers', () => {
   const root = new CombatReceiptCollector();
-  const saved = root.history.snapshot();
-  const a = new CombatReceiptCollector(saved),
-    b = new CombatReceiptCollector(saved);
+  const a = new CombatReceiptCollector(root),
+    b = new CombatReceiptCollector(root);
   append(a, 'AbilityEntitySpawned', buff, entity(1));
   append(b, 'AbilityEntitySpawned', action, entity(1));
   append(a, 'DamageApplied', entity(1));
@@ -300,6 +286,6 @@ it('keeps a frozen direct reference through structured clone and restore', () =>
   const restored = restoreCombatReceiptView(structuredClone(c.history.snapshot().toArray()));
   expect(restored.get(0)?.producedBy).toEqual({ kind: 'buff', ownerId: 'caster', instanceId: 7 });
   expect(Object.isFrozen(restored.get(0)?.producedBy)).toBe(true);
-  const q = new CombatObjectOrigins(restored.entries());
+  const q = new CombatObjectOrigins(restored);
   expect(q.findAncestor(q.get({ kind: 'receipt', sequence: 0 }), hasBuff).status).toBe('found');
 });

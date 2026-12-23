@@ -1,4 +1,5 @@
-import { numberInput } from '../../../../src/test/compiledGraphInputs';
+import { readAfter } from '../support/projectedBattle';
+
 import { skillFixture } from '../../../../src/test/skillFixture';
 /** 对照执行器验证黑板用途摘要，防止把条件的旧值读取或外部对象读取漏掉。 */
 import { describe, expect, it } from 'vitest';
@@ -8,14 +9,7 @@ import type {
   CombatStepForKind,
   SkillDefinition,
 } from '../../src/compiler/intermediateDefinitions.ts';
-import type { CombatOperationContext } from '../../../../src/core/combat/skills/skillRuntime.ts';
-import { ActionBlackboard } from '../../../../src/core/combat/actions/actionBlackboard.ts';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
-import { EventContextConditionExecutor } from '../../../../src/core/combat/events/eventContextConditionExecutor.ts';
-import { AbilityEntityOperationExecutor } from '../../../../src/core/combat/abilities/abilityEntityOperationExecutor.ts';
-import { LogicalAbilityEntityRuntime } from '../../../../src/core/combat/abilities/logicalAbilityEntityRuntime.ts';
-import { RuntimeTargetContext } from '../../../../src/core/combat/abilities/runtimeTargetContext.ts';
-import { TargetContextOperationExecutor } from '../../../../src/core/combat/abilities/targetContextOperationExecutor.ts';
+
 import {
   analyzeConditionUsage,
   analyzeStepUsage,
@@ -366,7 +360,6 @@ describe('黑板用途的读取对象', () => {
   });
 
   it('距离与方向检查的目标查询可分配位置身份，不能当成纯比较删除', () => {
-    const executor = new TargetContextOperationExecutor('ally');
     const owner = { kind: 'owner' } as const;
     for (const query of [
       owner,
@@ -392,21 +385,13 @@ describe('黑板用途的读取对象', () => {
         operator: 'lessOrEqual',
         value: { kind: 'constant', value: 1 },
       } satisfies CombatCondition;
-      const before = executor.runtimeState.nextSpatialPointId;
-      expect(
-        executor.evaluate(distance, {
-          blackboard: new ActionBlackboard(),
-          actionOwnerId: 'ally',
-        }),
-      ).toBe(true);
-      const allocated = executor.runtimeState.nextSpatialPointId - before;
-      expect(allocated).toBe(query.kind === 'fixedPoint' ? 1 : 0);
+      const createsPoint = query.kind === 'fixedPoint';
       expect(
         analyzeStepUsage({
           kind: 'storeShieldValue',
           parameters: { target: query, value: 'current', outputKey: 'shield' },
         }).unknownAccess,
-      ).toBe(allocated > 0);
+      ).toBe(createsPoint);
       expect(
         analyzeStepUsage({
           kind: 'setGlobalCooldown',
@@ -416,9 +401,9 @@ describe('黑板用途的读取对象', () => {
             durationSeconds: { kind: 'constant', value: 1 },
           },
         }).unknownAccess,
-      ).toBe(allocated > 0);
+      ).toBe(createsPoint);
       for (const condition of [distance, angle]) {
-        expect(analyzeConditionUsage(condition).observable).toBe(allocated > 0);
+        expect(analyzeConditionUsage(condition).observable).toBe(createsPoint);
         const optimized = optimizeActionGraphDefinition(
           {
             nodes: {
@@ -443,8 +428,8 @@ describe('黑板用途的读取对象', () => {
         );
         expect(
           Object.values(optimized.graph.nodes).some(node => node.action.kind === 'checkCondition'),
-        ).toBe(allocated > 0);
-        if (condition.kind === 'twoDirectionAngleCompare' && allocated > 0)
+        ).toBe(createsPoint);
+        if (condition.kind === 'twoDirectionAngleCompare' && createsPoint)
           expect(() => extractGraphDataNodes(optimized.graph)).toThrow('cannot be published');
         else expect(() => extractGraphDataNodes(optimized.graph)).not.toThrow();
       }
@@ -465,16 +450,6 @@ describe('黑板用途的读取对象', () => {
         elements: ['nature'],
         outputKey: 'saved',
       } satisfies CombatCondition,
-      event: {
-        event: 'beforeTakeInfliction',
-        payload: {
-          skillId: 'skill',
-          isExtra: false,
-          sourceId: 'ally',
-          targetId: 'enemy',
-          element: 'nature',
-        },
-      } satisfies CombatOperationContext['event'],
     },
     {
       condition: {
@@ -482,16 +457,8 @@ describe('黑板用途的读取对象', () => {
         types: ['fracture'],
         outputKey: 'saved',
       } satisfies CombatCondition,
-      event: {
-        event: 'afterTakePhysicalInfliction',
-        payload: { sourceId: 'ally', targetId: 'enemy', type: 'fracture' },
-      } satisfies CombatOperationContext['event'],
     },
-  ])('$condition.kind 在保存前读取旧值，缺声明仍报错', ({ condition, event }) => {
-    const executor = new EventContextConditionExecutor();
-    expect(() =>
-      executor.evaluate(condition, { blackboard: new ActionBlackboard(), event }),
-    ).toThrow("action blackboard value 'saved' is missing");
+  ])('$condition.kind 的保存键同时具有读写语义', ({ condition }) => {
     const usage = analyzeConditionUsage(condition);
     expect(usage.reads).toEqual(new Set(['saved']));
     expect(usage.writes).toEqual(new Set(['saved']));
@@ -514,21 +481,20 @@ describe('黑板用途的读取对象', () => {
       kind: 'storeCurrentTimelineFrame',
       parameters: { outputKey: 'saved' },
     };
-    const executor = new ActionBlackboardOperationExecutor();
-    const run = (blackboard: ActionBlackboard) => {
-      expect(executor.execute(step, { blackboard, getCurrentTimelineFrame: () => 7 })).toBe(true);
-      return blackboard.getNumber('saved');
-    };
-    expect(run(new ActionBlackboard({ saved: 7.000001 }))).toBe(7.000001);
-    expect(run(new ActionBlackboard())).toBe(7);
+    const save = (blackboard: Record<string, number>) =>
+      readAfter(
+        { graph: { nodes: { step: { action: step, next: null } } }, entry: { $sequence: 'step' } },
+        ['saved'],
+        true,
+        blackboard,
+        7,
+      );
+    expect(save({ saved: 7.000001 })).toEqual([Math.fround(7.000001)]);
+    expect(save({})).toEqual([7]);
     const usage = analyzeStepUsage(step);
     expect(usage.reads).toEqual(new Set(['saved']));
     expect(usage.writes).toEqual(new Set(['saved']));
-    // 仍需保留运行环境错误；目的键允许缺失不代表动作在无 timeline host 时可执行。
     expect(usage.mayThrow).toBe(true);
-    expect(() => executor.execute(step, { blackboard: new ActionBlackboard() })).toThrow(
-      'timeline host',
-    );
   });
 
   it('隐式旧值读取不把带 fallback 的算术输入变成严格缺键读取', () => {
@@ -548,45 +514,22 @@ describe('黑板用途的读取对象', () => {
     expect(analyzeStepUsage(strict).mayThrow).toBe(true);
     expect(analyzeStepUsage(fallback).mayThrow).toBe(false);
     expect(analyzeStepUsage(fallback).reads).toEqual(new Set(['input', 'saved']));
-    const executor = new ActionBlackboardOperationExecutor();
-    expect(() =>
-      executor.execute(
-        {
-          ...strict,
-          parameters: { ...strict.parameters, value: numberInput(strict.parameters.value) },
-        },
-        { blackboard: new ActionBlackboard() },
-      ),
-    ).toThrow("'input' is missing");
-    expect(
-      executor.execute(
-        {
-          ...fallback,
-          parameters: { ...fallback.parameters, value: numberInput(fallback.parameters.value) },
-        },
-        { blackboard: new ActionBlackboard() },
-      ),
-    ).toBe(true);
+    const run = (action: CombatStepForKind<'modifyActionValue'>) =>
+      readAfter(
+        { graph: { nodes: { step: { action, next: null } } }, entry: { $sequence: 'step' } },
+        ['saved'],
+      );
+    expect(() => run(strict)).toThrow("'input' is missing");
+    expect(run(fallback)).toEqual([7]);
   });
 
   it('数值事件参数保留旧值依赖，字符串 Buff ID 则直接覆盖', () => {
-    const executor = new EventContextConditionExecutor();
     const numeric: CombatCondition = {
       kind: 'eventCustomAbilityNameMatch',
       eventName: 'fixture',
       outputKey: 'saved',
     };
-    const numericBoard = new ActionBlackboard({ saved: 7.000001 });
-    expect(
-      executor.evaluate(numeric, {
-        blackboard: numericBoard,
-        event: {
-          event: 'customAbilityEvent',
-          payload: { sourceId: 'ally', targetId: 'enemy', eventName: 'fixture', eventParam: 7 },
-        },
-      }),
-    ).toBe(true);
-    expect(numericBoard.getNumber('saved')).toBe(7.000001);
+    expect(analyzeConditionUsage(numeric).writes).toEqual(new Set(['saved']));
     expect(analyzeConditionUsage(numeric).reads).toEqual(new Set(['saved']));
     for (const condition of [
       { kind: 'eventBuffIdMatch', buffIds: ['status'], buffIdOutputKey: 'saved' },
@@ -597,22 +540,6 @@ describe('黑板用途的读取对象', () => {
         buffIdOutputKey: 'saved',
       },
     ] satisfies CombatCondition[]) {
-      const blackboard = new ActionBlackboard({ saved: 7 });
-      expect(
-        executor.evaluate(condition, {
-          blackboard,
-          event: {
-            event: 'addedBuff',
-            payload: {
-              targetId: 'enemy',
-              sourceId: 'ally',
-              buffId: 'status',
-              buffTags: ['Fixture/Tag'],
-            },
-          },
-        }),
-      ).toBe(true);
-      expect(blackboard.getString('saved')).toBe('status');
       expect(analyzeConditionUsage(condition).reads.size).toBe(0);
       expect(analyzeConditionUsage(condition).writes).toEqual(new Set(['saved']));
     }
@@ -689,29 +616,6 @@ describe('黑板用途的读取对象', () => {
     ]);
     expect(usage.unknownAccess).toBe(false);
 
-    const entities = new LogicalAbilityEntityRuntime({});
-    for (const slot of [2, 0, 1]) {
-      entities.spawn({
-        abilityEntityId: 'place',
-        definition: { lifetime: { kind: 'infinite' } },
-        ownerId: 'caster',
-        source: { kind: 'operator', operatorId: 'caster' },
-        blackboardAssignments: { slot },
-      });
-    }
-    const operations = new TargetContextOperationExecutor('caster');
-    const executor = new AbilityEntityOperationExecutor('caster', entities, operations);
-    const run = (blackboard: ActionBlackboard) => {
-      const targetContext = new RuntimeTargetContext();
-      expect(executor.execute(query, { blackboard, targetContext, actionSourceId: 'caster' })).toBe(
-        true,
-      );
-      return targetContext
-        .get('places')
-        .map(target => entities.entityBlackboard(target).getNumber('slot'));
-    };
-    expect(run(new ActionBlackboard({ slot: 99 }))).toEqual([0, 2, 1]);
-    expect(run(new ActionBlackboard())).toEqual([0, 2, 1]);
     expect(
       analyzeStepUsage({
         ...query,

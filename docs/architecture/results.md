@@ -4,9 +4,27 @@
 
 ## 同一份发布结果
 
+每轮结果只保存一份[回执历史](../../src/core/combat/receipt/combatReceiptHistory.ts)。按序遍历可以直接使用 `forEach`，需要单条记录时用 `get(sequence)`。需要完整数组的调用方才使用 `toArray()`，同一视图只展开一次。Worker 按批传输历史，接收端校验序号后重建只读视图。
+
+[回执收集器](../../src/core/combat/receipt/combatReceipt.ts)用 `recordFields` 直接封存本次新建的标量字典，适用于自然回技力、动作步骤等只有事件名和可选来源的记录。涉及目标、对象创建、触发者或计算明细时使用 `recordAt`，以保留命中身份和被动显示值的处理。两种写法共用序号和分段。
+
 每轮结果关联本次输入和定义快照。图标、技能名称、技能块宽度和伤害详情都读取这一版本，不能在旧命中上使用当前草稿的属性。
 
 伤害步骤保留每次实际执行的身份与时刻。来源施法可以为空，例如独立反应；这类伤害仍须统计并提供可点击入口。隐藏内部 Buff 或缺少原生图标，只影响外观，不得删除伤害点。
+
+## 时间轴预览与详情查询
+
+[主线程拖动](editor.md#结果发布与拖动)直接读取 `simulate` 返回的完整历史。后台计算通过 `previewTimeline` 返回[时间轴预览](../../src/application/simulation/timelinePreview.ts)，完整历史保留在 Worker 中。两者共用相同的[回执分组与展示逻辑](../../src/ui/timeline/results/timelineReceiptGroups.ts)。UI 不持有 Rust 内部索引、内存地址或切面。
+
+1. [Worker](../../src/application/simulation/scenarioSimulation.worker.ts) 保留发布时的方案和固定历史。连续请求只有在双方指向同一份上次结果时才复用前缀。前缀长度由回执历史确认，相同的帧号或条数不能证明内容相同。
+2. [时间轴投影](../../src/core/projection/timelineReceipts.ts)保留绘制和诊断需要的回执，命中只带时间轴字段。资源曲线按点传输帧、时间、序号、数值和自动回复标志。首次传输包含初值，后续只传变化的后缀。初值在缓冲区内的序号为 `-1`，还原后为 `null`。
+3. [传输层](../../src/application/simulation/timelinePreviewTransfer.ts)分批发送预览行并转交曲线缓冲区。主线程按批核对偏移和顺序，复用前缀中的行和分组。跨越切面的 Buff 可能在新后缀中结束，因此状态区间和来源索引使用拼接后的事实重建。收到最后的曲线和结算并校验通过后，才一次替换界面上的结果。
+4. [详情查询](../../src/application/simulation/timelineQueries.ts)按发布编号读取固定历史。查看命中取一条完整伤害回执，来源图按根节点和关系筛选，伤害分析按模拟起始线统计。打开或刷新战斗日志才请求完整历史。查询编号和模拟请求编号独立，正在读取的日志可以在下一次编辑后继续显示。
+5. [页面发布](../../src/ui/timeline/useScenarioSimulation.ts)保留当前结果和一份可供紧邻撤销的结果。旧结果失效、撤销缓存到期、切换方案或退出编辑器时释放相应历史。已丢弃的请求即使成功返回也要释放。清空战斗切面不会使当前结果的详情失效。
+
+预览的 `length` 是原始回执数，`rows` 只包含界面所需的部分。按原始序号用 `get(sequence)` 读取，未传输的记录返回 `undefined`。数组中相邻的两行可能隔着其他事件。判断连续扣费时必须比较原始序号。
+
+添加展示字段时，先确定它在时间轴滚动或拖动时是否可见。常驻字段加入投影，并在[发布对照](../../packages/battle-kernel/checks/editorPublication.ts)中与完整历史的显示结果比较。仅在面板中使用的明细按需查询，切换选择或关闭面板后丢弃迟到的响应。
 
 ## 状态条与图标
 

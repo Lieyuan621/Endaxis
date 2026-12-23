@@ -52,7 +52,7 @@ export function compileOperatorComboSkillConditions(
       initialValues:
         condition.initialValues === null ? null : Object.freeze({ ...condition.initialValues }),
       sequence: context.programs
-        .compile(condition.actionGraph, level, undefined, context.importsForLevel?.(level))
+        .compile(condition.actionGraph, level, context.importsForLevel?.(level))
         .compileEntry(condition.sequence, `${p}.sequence`),
     };
   });

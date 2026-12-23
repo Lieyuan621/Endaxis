@@ -54,9 +54,8 @@ it.each([0, 5])(
       operatorId: 'owner',
       build,
       operator: arclight,
-      commonAbilityEntityDefinitions: {},
       programs: new ActionGraphDefinitionRepository(),
-    }).definitionSkillPrograms;
+    }).skills;
     const maximum = compiled.find(
       skill => skill.skillType === 'ultimate' && skill.costs.length > 0,
     )!.costs[0]!.value;

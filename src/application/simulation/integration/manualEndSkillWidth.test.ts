@@ -24,12 +24,14 @@ it.each(['battleSkill', 'ultimate'] as const)(
         },
       ],
     });
-    const result = await createEditorSimulationService().simulate(scenario, 250);
-    const width = projectSkillCastTiming(result.receiptEntries).durations.get('cast');
+    const resultReceipts = (
+      await createEditorSimulationService().simulate(scenario, 250)
+    ).receiptHistory.toArray();
+    const width = projectSkillCastTiming(resultReceipts).durations.get('cast');
     expect(width).toBeDefined();
     expect(width).toBeLessThan(200);
     expect(
-      result.receiptEntries.filter(
+      resultReceipts.filter(
         entry => entry.event === 'SkillFinished' && entry.data?.castId === 'cast',
       ),
     ).toEqual([]);

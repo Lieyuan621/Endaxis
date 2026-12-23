@@ -1,5 +1,5 @@
 import type { TimeScaleCurveKeyDefinition } from '../../../packages/game-data-contract/src/conditions';
-import { compileTimeScaleCurve } from '../../core/combat/time/timeScaleCurve';
+import { compileTimeScaleCurve } from './timeScaleCurve';
 
 export interface CurvePreviewPoint {
   readonly time: number;

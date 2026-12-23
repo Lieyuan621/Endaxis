@@ -1,3 +1,4 @@
+import { createNodeSimulation } from '../nodeSimulation';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { skillFixture } from '../../../test/skillFixture';
 import { expect, it } from 'vitest';
@@ -13,8 +14,7 @@ import { createEmptyScenario } from '../../../core/project/createProject';
 import { gameDataRepository } from '../../../data/gameDataRepository';
 import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 import { compoundStatusFactories } from '../../../data/buffs/compoundStatusFactories';
-import { skillSettings } from '../../../data/combat/skillSettings';
-import { ScenarioSimulationService } from '../scenarioSimulationService';
+
 import {
   mergeOverlappingBuffTimelineSegments,
   projectBuffTimelineViz,
@@ -208,23 +208,16 @@ async function run(
       },
     ],
   });
-  const result = await new ScenarioSimulationService({
-    index: {
+  const resultReceipts = (
+    await createNodeSimulation({
       ...gameDataRepository,
       getOperator: slug => (slug === operator.slug ? operator : null),
-    },
-    spellInflictionSettings: skillSettings,
-    resources: {
-      sharedSpGain: { baseGainEfficiency: 1 },
-      spRecoveryPauseDuration: 1.5,
-      ultimateEnergySystemUnlocked: true,
-      normalSkillUltimateEnergy: { selfGainPerSp: 0.065, otherGainPerSp: 0.065 },
-    },
-  }).simulate(scenario, 1800);
+    }).simulate(scenario, 1800)
+  ).receiptHistory.toArray();
   return {
-    receipts: result.receiptEntries,
-    segments: projectBuffTimelineViz(result.receiptEntries, 1800),
-    viz: projectEnemyEffectViz(result.receiptEntries, 1800),
+    receipts: resultReceipts,
+    segments: projectBuffTimelineViz(resultReceipts, 1800),
+    viz: projectEnemyEffectViz(resultReceipts, 1800),
   };
 }
 

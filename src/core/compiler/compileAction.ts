@@ -1,10 +1,12 @@
+import type { ActionGraphImports } from './actionGraphImports';
+import { inlineEntityPath } from '../combat/timeline/deriveHitId';
 import type { ActionGraphReference } from '../../../packages/game-data-contract/src/actionGraph';
 import type { CombatStepKind, LevelValues } from '../game-data/operatorDefinition';
-import {
-  COMBAT_STEP_EXECUTION_ROUTES,
-  type CompiledGraphEntry,
-  type ResolvedCombatStepForKind,
-  type ResolvedCombatStepParameters,
+import { isCombatStepKind } from '../action-graph/actionGraphValidation';
+import type {
+  CompiledGraphEntry,
+  ResolvedCombatStepForKind,
+  ResolvedCombatStepParameters,
 } from './combatProgram';
 import type {
   CompiledGraphStepForKind,
@@ -12,7 +14,7 @@ import type {
   CompiledValueInput,
 } from './compiledGraphData';
 import { resolveLevelValue, resolveLevelValueOrActionOperand } from './compileActionValues';
-import type { createProgramDefinitionCompiler } from './compileProgramDefinitions';
+import type { createAbilityEntityCompiler } from './compileAbilityEntity';
 
 /** 控制节点的出口保留同一张图内的引用，由执行器在进入对应分支时绑定。 */
 type GraphControlKind =
@@ -47,9 +49,9 @@ export type CompiledGraphAction =
 /** 同一张图的等级、回调与实体编译作用域只建立一次。 */
 export function createActionCompiler(
   skillLevel: number,
-  definitions: ReturnType<typeof createProgramDefinitionCompiler>,
+  definitions: ReturnType<typeof createAbilityEntityCompiler>,
   compileEntry: (entry: ActionGraphReference, path: string) => CompiledGraphEntry,
-  resolveEntity: (id: string, path: string) => void,
+  imports: ActionGraphImports,
 ) {
   function withBuffs<T extends Pick<CompiledStepParameters['applyBuff'], 'buffs'>>(
     parameters: T,
@@ -191,18 +193,13 @@ export function createActionCompiler(
             };
       }
       case 'spawnAbilityEntity': {
-        const { definition, ...parameters } = step.parameters;
-        if (definition === undefined) {
-          resolveEntity(parameters.abilityEntityId, `${path}.parameters.abilityEntityId`);
-          return { ...step, parameters };
-        }
-        return {
-          ...step,
-          parameters: {
-            ...parameters,
-            definition: definitions.entity(definition, `${path}.parameters.definition`),
-          },
-        };
+        const { abilityEntityId, definition } = step.parameters;
+        const entity = definition
+          ? definitions.entity(definition, inlineEntityPath(path))
+          : imports.getEntity(abilityEntityId);
+        if (!entity)
+          throw new Error(`${path}: AbilityEntity definition '${abilityEntityId}' does not exist`);
+        return { ...step, parameters: { ...step.parameters, definition: entity } };
       }
       case 'launchProjectile': {
         const parameters = step.parameters;
@@ -241,7 +238,7 @@ export function createActionCompiler(
       case 'aura':
         return { ...step, parameters: withBuffs(step.parameters, path) };
       default:
-        if (!Object.hasOwn(COMBAT_STEP_EXECUTION_ROUTES, step.kind))
+        if (!isCombatStepKind(step.kind))
           throw new Error(`${path}: unknown graph action ${JSON.stringify(step)}`);
         return step;
     }

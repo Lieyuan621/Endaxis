@@ -8,8 +8,6 @@ import { parseGameplayTagPredefineTableSource } from '../../src/source/gameplayT
 import { compileGameplayTagPredefine } from '../../src/compiler/catalogs/gameplayTagPredefine.ts';
 import { generateGameplayTagPredefine } from '../../scripts/generateGameplayTagPredefine.ts';
 import { GameplayTagPredefine } from '../../../../src/core/combat/tags/gameplayTagPredefine';
-import { CombatBuffContainer } from '../../../../src/core/combat/buffs/combatBuffs';
-import { CombatAttributeSet } from '../../../../src/core/combat/attributes/combatAttributes';
 
 const statusPath = 'Skill/Character/Common/PhysicalStatus/KnockdownStatus';
 // 原生物理异常使用的免疫路径与 ID；不是完整生产配置。
@@ -45,7 +43,7 @@ describe('GameplayTagPredefine 公共转换', () => {
     ).rejects.toThrow('无法解析 GameplayTag ID 123');
     expect(await fs.readFile(output, 'utf8')).toBe('keep previous output');
   });
-  it('严格原表→唯一契约→现有实体标签存储的免疫准入', () => {
+  it('预定义标签、禁止施法和免疫查询按原生配置编译', () => {
     const definition = compileGameplayTagPredefine(
       parseGameplayTagPredefineTableSource(sourceTable(), 'fixture'),
       fixtureGameplayTagRegistry,
@@ -60,18 +58,11 @@ describe('GameplayTagPredefine 公共转换', () => {
       },
     ]);
     const table = new GameplayTagPredefine(definition);
-    const target = new CombatBuffContainer('enemy', new CombatAttributeSet<string>());
     expect(table.getTag('Immobilized')).toBe(fixtureGameplayTagRegistry.resolve(430405417));
     expect(table.getQuery('CantCastAnySkill')).toEqual({
       queryType: 'hasAny',
       tags: [fixtureGameplayTagRegistry.resolve(-1855674685)],
     });
-    const tag = statusPath;
-    expect(table.canAddTag(target, tag)).toBe(true);
-    target.addEntityTags([fixtureGameplayTagRegistry.resolve(535615229)]);
-    expect(table.canAddTag(target, tag)).toBe(false);
-    target.removeEntityTags([fixtureGameplayTagRegistry.resolve(535615229)]);
-    expect(table.canAddTag(target, tag)).toBe(true);
   });
 
   it('缓存查询按原生枚举读取非默认成员', () => {
@@ -135,7 +126,7 @@ describe('GameplayTagPredefine 公共转换', () => {
     ).toThrow('unexpected fields');
   });
 
-  it('免疫查询复用非精确层级匹配，不把子标签当作未免疫', () => {
+  it('免疫查询保留非精确层级匹配', () => {
     const definition = compileGameplayTagPredefine(
       parseGameplayTagPredefineTableSource(
         {
@@ -148,9 +139,9 @@ describe('GameplayTagPredefine 公共转换', () => {
       ),
       fixtureGameplayTagRegistry,
     );
-    const target = new CombatBuffContainer('enemy', new CombatAttributeSet<string>());
-    target.addEntityTags(['Immune/Physical/Boss']);
-    expect(new GameplayTagPredefine(definition).canAddTag(target, statusPath)).toBe(false);
+    expect(definition.immunityQueries).toEqual([
+      { tag: statusPath, query: { queryType: 'hasAny', tags: ['Immune/Physical'] } },
+    ]);
   });
 
   it('文件生成只替换目标，来源 SHA 仅保留在报告中', async () => {

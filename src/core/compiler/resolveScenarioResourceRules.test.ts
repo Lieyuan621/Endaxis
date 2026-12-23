@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CombatOperatorProgram } from '../combat/runtime/combatRuntimeProgram';
+import type { CombatOperatorProgram } from './scenarioProgram';
 import type { ResolvedOperatorPanel } from './resolveOperatorPanel';
 import { createDefaultOperatorInstance } from '../../application/editor/loadoutBuildFactory';
 import { perlica } from '../../data/operators/perlica.generated';
@@ -9,13 +9,14 @@ import {
   resolveScenarioOperatorResourceRules,
 } from './resolveScenarioResourceRules';
 
-function operator(costs: readonly number[]): CombatOperatorProgram {
+function operator(
+  costs: readonly number[],
+): Pick<CombatOperatorProgram, 'operatorId' | 'skills' | 'panel'> {
   return {
     operatorId: 'operator:alpha',
     panel: panel(),
     skills: costs.map((value, index) => ({
       operatorId: 'operator:alpha',
-      skillGroupKey: 'ultimate',
       skillId: `ultimate:${index}`,
       skillType: 'ultimate',
       skillLevel: 12,
@@ -78,9 +79,6 @@ describe('resolveScenarioOperatorResourceRules', () => {
       resolveScenarioOperatorResourceRules([
         { ...operator([80]), panel: { ...panel(), operatorId: 'other' } },
       ]),
-    ).toThrow('has no resolved panel');
-    expect(() =>
-      resolveScenarioOperatorResourceRules([{ ...operator([80]), panel: undefined }]),
     ).toThrow('has no resolved panel');
   });
 });

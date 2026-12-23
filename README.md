@@ -51,8 +51,11 @@
 
 ### 安装依赖
 
+安装 Node.js 和带有 Cargo 的 Rust 工具链，详见[战斗内核](packages/battle-kernel/README.md)。
+
 ```bash
-npm install
+npm ci
+rustup target add wasm32-unknown-unknown
 ```
 
 ### 启动开发服务器

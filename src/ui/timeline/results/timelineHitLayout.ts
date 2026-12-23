@@ -1,4 +1,3 @@
-import type { EnemyEffectViz } from '../../../core/projection/enemyEffectViz';
 import type {
   OperatorPassiveUiTimelineSegment,
   PositionedOperatorPassiveUiTimelineSegment,
@@ -30,7 +29,6 @@ export function layoutTimelineHits(
   compatibleCasts: ReadonlySet<string> | null,
   operatorSegments: ReadonlyMap<string, readonly PositionedOperatorPassiveUiTimelineSegment[]>,
   enemyLanes: ReadonlyMap<OperatorPassiveUiTimelineSegment, number>,
-  enemy: Pick<EnemyEffectViz, 'damageHits' | 'damageDisplayOwners'>,
   title: (label: TimelineHitEffectLabel) => string,
 ) {
   const byCast = new Map<string, TimelineHitOccurrence[]>();
@@ -60,11 +58,6 @@ export function layoutTimelineHits(
   const counts = new Map<string, number>();
   for (const [segment, lane] of enemyLanes) index(segment, lane, onEnemy, counts);
 
-  const displayedOnBuff = new Set<string>();
-  for (const entry of enemy.damageHits ?? []) {
-    if (entry.producedBy?.kind === 'abilityEntity' && enemy.damageDisplayOwners?.[entry.sequence])
-      displayedOnBuff.add(JSON.stringify([entry.data?.castId, entry.data?.hitId, entry.frame]));
-  }
   for (const [castId, hits] of occurrences) {
     if (!compatibleCasts?.has(castId)) continue;
     const visible: TimelineHitOccurrence[] = [];
@@ -77,8 +70,7 @@ export function layoutTimelineHits(
               .get(entityInstanceId)
               ?.find(s => s.startFrame <= frame && frame <= s.endFrame);
       if (!row) {
-        if (!displayedOnBuff.size || !displayedOnBuff.has(JSON.stringify([castId, hitId, frame])))
-          visible.push(hit);
+        visible.push(hit);
         continue;
       }
       const key = `${row.lane}:${frame}`;

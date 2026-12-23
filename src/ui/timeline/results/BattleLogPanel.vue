@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { PROJECT_FPS } from '../../../core/project/schema';
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { ElMessage } from 'element-plus';
+import { TimelinePreview } from '../../../application/simulation/timelinePreview';
 import { useI18n } from 'vue-i18n';
 import {
   EaButton,
@@ -46,7 +48,8 @@ const numberFormat = computed(() => createTimelineBattleLogNumberFormat(locale.v
 
 const snapshot = shallowRef<TimelineBattleLogSnapshot | null>(null);
 // 日志面板显式打开或刷新时才物化固定视图；模拟发布本身不再为本面板复制整份数组。
-const entries = computed(() => snapshot.value?.history.toArray() ?? []);
+const entries = shallowRef<readonly CombatReceiptEntry[]>([]);
+const pending = shallowRef<TimelineBattleLogSnapshot | null>(null);
 const index = computed(() => indexTimelineBattleLog(entries.value));
 const sources = computed(() =>
   indexTimelineBattleLogSources(snapshot.value?.resolveCastOwners() ?? []),
@@ -54,7 +57,7 @@ const sources = computed(() =>
 const buffDisplayNameKeys = computed(
   () => snapshot.value?.buffDisplayNameKeys ?? new Map<string, string>(),
 );
-const dirty = computed(() => props.log !== snapshot.value);
+const dirty = computed(() => props.log !== (pending.value ?? snapshot.value));
 const keyword = ref('');
 const selectedEvents = shallowRef<ReadonlySet<string>>(new Set());
 const limit = ref<200 | 500 | 'all'>(200);
@@ -102,15 +105,14 @@ watch(
   () => props.log,
   log => {
     if (log === null) {
+      pending.value = null;
       snapshot.value = null;
+      entries.value = [];
       expandedRawSequences.value = new Set();
       selectedEvents.value = new Set();
       return;
     }
-    if (snapshot.value === null) {
-      snapshot.value = log;
-      selectedEvents.value = new Set(availableEvents.value);
-    }
+    if (!snapshot.value && !pending.value) void refresh();
   },
   { immediate: true },
 );
@@ -120,13 +122,31 @@ watch([() => props.selectedCastId, groupedEntries], syncSelectedCastGroup, {
   immediate: true,
 });
 
-function refresh(): void {
-  const previous = selectedEvents.value;
-  snapshot.value = props.log;
-  expandedRawSequences.value = new Set();
-  const events = new Set(availableEvents.value);
-  selectedEvents.value = new Set([...previous].filter(event => events.has(event)));
-  if (selectedEvents.value.size === 0) selectedEvents.value = events;
+onScopeDispose(() => {
+  pending.value = null;
+});
+
+async function refresh() {
+  const log = props.log;
+  if (!log || pending.value === log) return;
+  pending.value = log;
+  try {
+    const history =
+      log.history instanceof TimelinePreview ? await log.history.details.history() : log.history;
+    if (pending.value !== log) return;
+    const previous = selectedEvents.value;
+    snapshot.value = log;
+    entries.value = history.toArray();
+    expandedRawSequences.value = new Set();
+    const events = new Set(availableEvents.value);
+    selectedEvents.value = new Set([...previous].filter(event => events.has(event)));
+    if (selectedEvents.value.size === 0) selectedEvents.value = events;
+  } catch (error) {
+    if (pending.value === log)
+      ElMessage.error(error instanceof Error ? error.message : String(error));
+  } finally {
+    if (pending.value === log) pending.value = null;
+  }
 }
 
 function toggleEvent(event: string): void {
@@ -356,9 +376,9 @@ function locateEntry(group: TimelineBattleLogGroup, entry: CombatReceiptEntry): 
       </div>
     </div>
 
-    <div class="simlog-body">
+    <div class="simlog-body" :aria-busy="pending !== null">
       <div v-if="groupedEntries.length === 0" class="simlog-empty simlog-block">
-        {{ $t('battleLog.ui.noResults') }}
+        {{ pending ? '…' : $t('battleLog.ui.noResults') }}
       </div>
       <div v-else class="group-list">
         <div

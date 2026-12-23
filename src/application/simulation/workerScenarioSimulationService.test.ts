@@ -1,8 +1,13 @@
+import { createNodeSimulation } from './nodeSimulation';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { expect, it, vi } from 'vitest';
 import type { SkillDefinition } from '../../../packages/game-data-contract/src/skills.ts';
 import { skillFixture } from '../../test/skillFixture';
-import type { SimulationWorkerRequest } from './scenarioSimulationWorkerProtocol';
+import type {
+  SimulationWorkerMessage,
+  SimulationWorkerRequest,
+} from './scenarioSimulationWorkerProtocol';
+import { CombatReceiptCollector } from '../../core/combat/receipt/combatReceipt';
 
 import type { ActionGraphNode } from '../../../packages/game-data-contract/src/actionGraph';
 import type { OperatorDefinition } from '../../core/game-data/operatorDefinition';
@@ -10,19 +15,28 @@ import { createEmptyScenario } from '../../core/project/createProject';
 import recordingFile from '../../core/input-recording/fixtures/battle-input-v1.json';
 import { parseBattleInputRecording } from '../../core/input-recording/battleInputRecording';
 import { createGameDataRepository } from '../../data/createGameDataRepository';
+import { commonBuffDefinitions } from '../../data/buffs/commonDefinitions';
 import { perlica } from '../../data/operators/perlica.generated';
 import { placeSkillGroup } from '../editor/skillGroupPlacement';
-import { createScenarioSimulationService } from './createScenarioSimulationService';
+
 import type { ScenarioSimulationGameData } from './scenarioSimulationGameData';
-import { toSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
+import { postSimulationResult, resolveSimulationRequest } from './scenarioSimulationWorkerProtocol';
+import { TimelinePreview, releaseTimeline } from './timelinePreview';
 import { WorkerScenarioSimulationService } from './workerScenarioSimulationService';
+
+function workerCallbacks() {
+  return {
+    onmessage(_event: { data: unknown }) {},
+    onerror(_event: { message: string }) {},
+    onmessageerror: null,
+  };
+}
 
 function harness(buildPreview?: ConstructorParameters<typeof WorkerScenarioSimulationService>[2]) {
   const worker = {
     postMessage: vi.fn(message => structuredClone(message)),
     terminate: vi.fn(),
-    onmessage: null as any,
-    onerror: null as any,
+    ...workerCallbacks(),
   };
   const gameData: ScenarioSimulationGameData = {
     revision: 'test',
@@ -38,11 +52,7 @@ function harness(buildPreview?: ConstructorParameters<typeof WorkerScenarioSimul
     globalEffects: [],
   };
   const captureGameData = vi.fn(() => gameData);
-  const service = new WorkerScenarioSimulationService(
-    worker as unknown as Worker,
-    captureGameData,
-    buildPreview,
-  );
+  const service = new WorkerScenarioSimulationService(worker, captureGameData, buildPreview);
   const reply = (id: number) =>
     worker.onmessage({ data: { id, ok: true, result: { frame: id }, samples: [] } });
   return { worker, service, reply, captureGameData };
@@ -134,33 +144,34 @@ it('图场景通过 Worker 数据包往返后仍执行技能', async () => {
   const repository = createGameDataRepository({
     revision: 'worker-graph',
     operators: [definition],
-    commonDefinitionSources: [],
+    commonDefinitionSources: [{ id: 'shared', buffDefinitions: commonBuffDefinitions }],
   });
   const worker = {
     postMessage: vi.fn(async (request: SimulationWorkerRequest) => {
       try {
         const restored = createGameDataRepository(request.gameData!);
-        const service = createScenarioSimulationService(restored);
+        const service = createNodeSimulation(restored);
         const result = await service.simulate(request.scenario, request.endFrame);
-        worker.onmessage?.({
-          data: { id: request.id, ok: true, result: toSimulationWorkerResult(result), samples: [] },
-        } as MessageEvent);
+        postSimulationResult(request.id, result, [], 0, message =>
+          worker.onmessage({ data: structuredClone(message) }),
+        );
       } catch (error) {
-        worker.onerror?.({
+        worker.onerror({
           message: error instanceof Error ? error.message : String(error),
-        } as ErrorEvent);
+        });
       }
     }),
     terminate: vi.fn(),
-    onmessage: null as ((event: MessageEvent) => void) | null,
-    onerror: null as ((event: ErrorEvent) => void) | null,
+    ...workerCallbacks(),
   };
-  const bridge = new WorkerScenarioSimulationService(worker as unknown as Worker, selection =>
+  const bridge = new WorkerScenarioSimulationService(worker, selection =>
     selection.capture(repository),
   );
   const result = await bridge.simulate(scenario, 4);
   expect(worker.postMessage).toHaveBeenCalledOnce();
-  expect(result.receiptEntries.some(entry => entry.event === 'SkillInputProcessed')).toBe(true);
+  expect(result.receiptHistory.toArray().some(entry => entry.event === 'SkillInputProcessed')).toBe(
+    true,
+  );
   expect(result.enemyVitals.finalPoise).toBeLessThan(result.enemyVitals.initialPoise);
   bridge.dispose();
 });
@@ -187,6 +198,17 @@ it('开场属性先返回时仍等待同一请求的战斗结果，切换定义�
   expect(preview.publish).toHaveBeenCalledOnce();
   reply(2);
   await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+
+  preview.publish.mockImplementationOnce(() => {
+    throw new Error('publish failed');
+  });
+  const failed = service.simulate(scenario, 30);
+  const retry = service.simulate(scenario, 60);
+  worker.onmessage({ data: { id: 3, buildAttributes } });
+  await expect(failed).rejects.toThrow('publish failed');
+  reply(3);
+  reply(4);
+  await expect(retry).resolves.toMatchObject({ frame: 4 });
   service.dispose();
 });
 
@@ -243,13 +265,85 @@ it('去除请求代理时保留 Infinity 和共享图引用', async () => {
   await pending;
   service.dispose();
 });
+it('查询上次发布不结清正在排队的编辑请求，丢弃的预览也要释放', async () => {
+  const { worker, service, reply } = harness();
+  const source = createEmptyScenario('timeline', 'timeline');
+  const respond = (id: number, prefix = 0) => {
+    worker.onmessage({
+      data: {
+        id,
+        timelineChunk: {
+          offset: 0,
+          end: { length: 1, prefix, frame: id },
+          rows: prefix ? [] : [{ sequence: 0, frame: 0, time: 0, event: 'SkillStarted' }],
+        },
+      },
+    });
+    worker.onmessage({
+      data: {
+        id,
+        ok: true,
+        samples: [],
+        preview: {
+          run: { frame: id },
+          rowCount: 1 - prefix,
+          resourceCurves: {
+            sp: {
+              resource: 'sp',
+              maxValue: 300,
+              prefix,
+              points: new Float64Array(prefix ? [] : [0, 0, -1, 200, 0]),
+            },
+            ultimateEnergy: [],
+          },
+        },
+      },
+    });
+  };
+  try {
+    const initial = service.previewTimeline(source, 1);
+    expect(worker.postMessage.mock.lastCall![0]).toMatchObject({ id: 1, timeline: true });
+    respond(1);
+    const first = await initial;
+    const history = first.receiptHistory;
+    if (!(history instanceof TimelinePreview)) throw Error('missing timeline');
+    const next = service.previewTimeline(source, 2);
+    expect(worker.postMessage.mock.lastCall![0]).toMatchObject({
+      id: 2,
+      receiptBaseId: 1,
+      timeline: true,
+    });
+    const queued = service.previewTimeline(source, 3);
+    const details = history.details.history();
+    expect(worker.postMessage.mock.lastCall![0]).toMatchObject({ timelineId: 1, queryId: 1 });
+    worker.onmessage({ data: { queryId: 1, rows: history.rows, done: true } });
+    expect((await details).toArray()).toEqual(history.rows);
+    expect(worker.postMessage).toHaveBeenCalledTimes(3);
+    respond(2, 1);
+    const second = await next;
+    expect(second.receiptHistory.get(0)).toBe(history.get(0));
+    service.clearCache();
+    respond(3);
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(worker.postMessage.mock.lastCall![0]).toEqual({ timelineId: 3, release: true });
+    releaseTimeline(first);
+    releaseTimeline(second);
+    const full = service.simulate(source, 1);
+    expect(worker.postMessage.mock.lastCall![0]).not.toHaveProperty('receiptBaseId');
+    reply(4);
+    await full;
+  } finally {
+    service.dispose();
+  }
+});
+
 it('在主线程从纯回执数据重建固定历史视图', async () => {
   const { worker, service } = harness();
   const scenario = createEmptyScenario('history', 'history');
   const pending = service.simulate(scenario, 1);
   const result = {
     frame: 1,
-    receiptEntries: [
+    receiptChunk: [
       { sequence: 0, frame: 1, time: 1 / 30, event: 'SkillStarted', data: { castId: 'cast' } },
       { sequence: 1, frame: 1, time: 1 / 30, event: 'old' },
     ],
@@ -258,10 +352,9 @@ it('在主线程从纯回执数据重建固定历史视图', async () => {
     data: { id: 1, ok: true, result, samples: [] },
   });
   const received = await pending;
-  expect(received.receiptHistory.get(0)).toEqual(result.receiptEntries[0]);
-  expect(received.receiptHistory.toArray()).toEqual(result.receiptEntries);
-  expect(received.receiptHistory.toArray()).toBe(received.receiptEntries);
-  expect(Object.isFrozen(received.receiptEntries)).toBe(true);
+  expect(received.receiptHistory.get(0)).toEqual(result.receiptChunk[0]);
+  expect(received.receiptHistory.toArray()).toEqual(result.receiptChunk);
+  expect(Object.isFrozen(received.receiptHistory.toArray())).toBe(true);
 
   const next = service.simulate(scenario, 2);
   expect(worker.postMessage.mock.lastCall![0].receiptBaseId).toBe(1);
@@ -271,17 +364,215 @@ it('在主线程从纯回执数据重建固定历史视图', async () => {
       id: 2,
       ok: true,
       receiptPrefix: 1,
-      result: { frame: 2, receiptEntries: tail },
+      result: { frame: 2, receiptChunk: tail },
       samples: [],
     },
   });
   const continued = await next;
-  expect(continued.receiptEntries[0]).toBe(received.receiptEntries[0]);
+  expect(continued.receiptHistory.get(0)).toBe(received.receiptHistory.get(0));
   expect(continued.receiptHistory.get(1)?.event).toBe('new');
   expect(received.receiptHistory.get(1)?.event).toBe('old');
-  expect(continued.receiptHistory.toArray()).toBe(continued.receiptEntries);
   service.dispose();
 });
+it('拖动只传锚点，改动释放参数、结构或标记时重新传递方案', async () => {
+  const { worker, service } = harness();
+  const source = createEmptyScenario('moves', 'moves');
+  const track = createTestTrack('track', perlica.slug);
+  source.tracks[0] = track;
+  track.skillCasts = [20, 80].map((frame, index) => ({
+    id: 'cast-' + index,
+    placement: { startFrame: frame },
+    source: { kind: 'operatorSkill', skillGroupKey: 'battleSkill', skillKey: 'skill' },
+  }));
+  const respond = (id: number) =>
+    worker.onmessage({
+      data: { id, ok: true, samples: [], result: { frame: 120, receiptChunk: [] } },
+    });
+  const first = service.simulate(source, 120);
+  respond(1);
+  await first;
+  const moved = { ...source, tracks: [...source.tracks] as typeof source.tracks };
+  moved.tracks[0] = {
+    ...track,
+    skillCasts: track.skillCasts.map((c, i) => ({
+      ...c,
+      placement: { startFrame: i * 60 },
+    })),
+  };
+  const pending = service.simulate(moved, 120);
+  const patch = worker.postMessage.mock.lastCall![0];
+  expect(patch).not.toHaveProperty('scenario');
+  expect(patch.moves).toEqual([
+    { castId: 'cast-0', frame: 0 },
+    { castId: 'cast-1', frame: 60 },
+  ]);
+  const previous = { id: 1, scenario: source };
+  expect(resolveSimulationRequest(patch, previous).scenario).toEqual(moved);
+  expect(track.skillCasts[0]!.placement.startFrame).toBe(20);
+  expect(() => resolveSimulationRequest(patch, { ...previous, id: 2 })).toThrow('edit base');
+  expect(() =>
+    resolveSimulationRequest({ ...patch, moves: [{ castId: 'removed', frame: 1 }] }, previous),
+  ).toThrow('anchor');
+  respond(2);
+  await pending;
+  const modified = moved.tracks[0].skillCasts;
+  const withSeed = { ...modified[0]!, simulationInputs: { randomSeed: 7 } };
+  for (const [index, casts] of [
+    [withSeed, modified[1]!],
+    [withSeed, { ...modified[1]!, placement: { afterCastId: withSeed.id } }],
+    [withSeed],
+  ].entries()) {
+    const next = { ...source, tracks: [...source.tracks] as typeof source.tracks };
+    next.tracks[0] = { ...track, skillCasts: casts };
+    const run = service.simulate(next, 120);
+    expect(worker.postMessage.mock.lastCall![0].scenario).toEqual(next);
+    respond(index + 3);
+    await run;
+  }
+  const marked = {
+    ...source,
+    markers: [
+      {
+        kind: 'operatorHit' as const,
+        id: 'hit',
+        frame: 10,
+        owner: { scope: 'operator' as const, trackId: track.id },
+      },
+    ],
+  };
+  const run = service.simulate(marked, 120);
+  expect(worker.postMessage.mock.lastCall![0].scenario).toEqual(marked);
+  respond(6);
+  await run;
+  service.dispose();
+});
+
+it('中断的在途拖动不会被用作下一次移动的基准', async () => {
+  const { worker, service } = harness();
+  const source = createEmptyScenario('abort-shift', 'abort-shift');
+  source.tracks[0] = createTestTrack('track', perlica.slug);
+  const scenario = placeSkillGroup({
+    scenario: source,
+    trackIndex: 0,
+    operator: perlica,
+    skillGroupKey: 'battleSkill',
+    startFrame: 10,
+    ids: { allocate: () => 'cast' },
+  }).scenario;
+  const move = (frame: number) => {
+    const track = scenario.tracks[0]!;
+    const tracks: typeof scenario.tracks = [...scenario.tracks];
+    tracks[0] = {
+      ...track,
+      skillCasts: [{ ...track.skillCasts[0]!, placement: { startFrame: frame } }],
+    };
+    return { ...scenario, tracks };
+  };
+  const reply = (id: number) =>
+    worker.onmessage({
+      data: { id, ok: true, samples: [], result: { frame: 100, receiptChunk: [] } },
+    });
+  const first = service.simulate(scenario, 100);
+  reply(1);
+  await first;
+  const controller = new AbortController();
+  const obsolete = service.simulate(move(20), 100, controller.signal).catch(error => error.name);
+  expect(worker.postMessage.mock.lastCall![0].moves).toBeDefined();
+  controller.abort();
+  const latest = service.simulate(move(30), 100);
+  reply(2);
+  expect(await obsolete).toBe('AbortError');
+  expect(worker.postMessage.mock.lastCall![0].scenario).toEqual(move(30));
+  reply(3);
+  await latest;
+  service.dispose();
+});
+
+it('长回执分批接续已发布的前缀，最后一批到达前不发布也不启动下一次预览', async () => {
+  const { worker, service } = harness();
+  const scenario = createEmptyScenario('chunks', '分批传输');
+  const initial = service.simulate(scenario, 1);
+  worker.onmessage({
+    data: {
+      id: 1,
+      ok: true,
+      samples: [],
+      result: {
+        frame: 1,
+        receiptChunk: [
+          { sequence: 0, frame: 0, time: 0, event: 'shared' },
+          { sequence: 1, frame: 1, time: 1 / 30, event: 'discarded' },
+        ],
+      },
+    },
+  });
+  const previous = await initial;
+  const history = new CombatReceiptCollector();
+  history.record({ frame: 0, time: 0, event: 'shared' });
+  for (let index = 0; index < 3100; index++) {
+    history.record({ frame: 1, time: 1 / 30, event: 'new', data: { index } });
+  }
+  const run = {
+    ...previous,
+    receiptHistory: history.history.snapshot(),
+  };
+  const completed = vi.fn();
+  const pending = service.simulate(scenario, 1).then(result => {
+    completed();
+    return result;
+  });
+  const plan = service.planSkillChain(scenario, [], 1);
+  const messages: SimulationWorkerMessage[] = [];
+  postSimulationResult(2, run, [], 1, message => messages.push(structuredClone(message)));
+  const last = messages.pop()!;
+  expect(messages.length).toBeGreaterThan(1);
+  for (const data of messages) {
+    expect(data).toHaveProperty('receiptChunk');
+    worker.onmessage({ data });
+  }
+  await Promise.resolve();
+  expect(completed).not.toHaveBeenCalled();
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  worker.onmessage({ data: last });
+  const published = await pending;
+  expect(published.receiptHistory.toArray()).toEqual(history.entries);
+  expect(published.receiptHistory.get(0)).toBe(previous.receiptHistory.get(0));
+  expect(Object.isFrozen(published.receiptHistory.get(2000)!.data)).toBe(true);
+  expect(previous.receiptHistory.get(1)!.event).toBe('discarded');
+  postSimulationResult(3, { status: 'planned', scenario, run }, [], 0, message =>
+    worker.onmessage({ data: structuredClone(message) }),
+  );
+  const result = await plan;
+  expect(result.status === 'planned' && result.run.receiptHistory.toArray()).toEqual(
+    history.entries,
+  );
+  service.dispose();
+});
+
+it('接收期间取消或丢批不会发布半份历史，也不会污染下一个请求', async () => {
+  const { worker, service } = harness();
+  const scenario = createEmptyScenario('interrupt', '中断');
+  const controller = new AbortController();
+  const cancelled = service.simulate(scenario, 1, controller.signal);
+  const missing = service.simulate(scenario, 2);
+  const chunk = { receiptPrefix: 0, receiptChunk: [{ sequence: 0, event: 'partial' }] };
+  worker.onmessage({ data: { id: 1, ...chunk } });
+  controller.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+  worker.onmessage({ data: { id: 1, ok: true, samples: [], result: { receiptChunk: [] } } });
+  const next = service.simulate(scenario, 3);
+  worker.onmessage({ data: { id: 2, ...chunk } });
+  worker.onmessage({ data: { id: 2, receiptPrefix: 0, receiptChunk: [{ sequence: 2 }] } });
+  await expect(missing).rejects.toThrow('expected sequence 1');
+  expect(worker.postMessage.mock.lastCall![0].receiptBaseId).toBeUndefined();
+  for (const id of [2, 3])
+    worker.onmessage({
+      data: { id, ok: true, samples: [], result: { frame: id, receiptChunk: [] } },
+    });
+  await expect(next).resolves.toMatchObject({ frame: 3, receiptHistory: { length: 0 } });
+  service.dispose();
+});
+
 it('后台规划携带递归停止条件与预留身份，原场景不预先展开', async () => {
   const { worker, service, reply } = harness();
   const scenario = createEmptyScenario('recursive', 'recursive');
@@ -379,7 +670,7 @@ it('损坏的回执只拒绝本次模拟，下一次请求仍能完成', async (
   const first = service.simulate(scenario, 10);
   const second = service.simulate(scenario, 11);
   worker.onmessage({
-    data: { id: 1, ok: true, result: { receiptEntries: [{ sequence: 5 }] }, samples: [] },
+    data: { id: 1, ok: true, result: { receiptChunk: [{ sequence: 5 }] }, samples: [] },
   });
   await expect(first).rejects.toThrow('expected sequence 0');
   expect(worker.postMessage).toHaveBeenCalledTimes(2);

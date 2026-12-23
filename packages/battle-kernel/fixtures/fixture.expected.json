@@ -1,0 +1,1826 @@
+{
+  "empty": {
+    "entries": 301,
+    "hits": 0,
+    "damage": 0,
+    "poise": 300,
+    "sp": 280,
+    "digest": "ORWxk3vCa3d/IKWEIUsgjnDUZL8vtLwo4AxCCbYcAZI="
+  },
+  "origin": {
+    "entries": 27,
+    "hits": 1,
+    "damage": 1137.92315,
+    "poise": 300,
+    "sp": 202.13333,
+    "digest": "KCqWbtqiluPkuaJfn8Exq/Ki1k1AgDotwDirr6pPz+A="
+  },
+  "stop": {
+    "entries": 28,
+    "hits": 1,
+    "damage": 1137.92315,
+    "poise": 300,
+    "sp": 202.4,
+    "digest": "Fx6UUBHrBW6GS0TuQq4cNvlEM0FLejoZh35gbmnEtfk="
+  },
+  "initial": {
+    "entries": 420,
+    "hits": 5,
+    "damage": 4011.01112,
+    "poise": 300,
+    "sp": 280,
+    "digest": "9HgXnVOZnpeYlLzn7/NKhHD8E0+cbKTLf0PLfh9yEos="
+  },
+  "thirty-seconds": {
+    "entries": 1619,
+    "hits": 50,
+    "damage": 57271.63352,
+    "poise": 300,
+    "sp": 300,
+    "digest": "N60b4nklOKhoTHbFMv6Lh3M0Jsw29hJRqnA5cZ/T8s8="
+  },
+  "long": {
+    "entries": 3470,
+    "hits": 125,
+    "damage": 139844.85712,
+    "poise": 300,
+    "sp": 300,
+    "digest": "uxFQ70icL3WGDBE4k9m4j04dz5c44gTvMy8XIWQaotc="
+  },
+  "sample-1": {
+    "entries": 3082,
+    "hits": 125,
+    "damage": 120101.23182,
+    "poise": 300,
+    "sp": 300,
+    "digest": "yN3v0ipr5KsZ8xsKMaLYqI/jTUuVAGAZNpyPC6hXOmM="
+  },
+  "sample-123": {
+    "entries": 3072,
+    "hits": 125,
+    "damage": 118220.46156,
+    "poise": 300,
+    "sp": 300,
+    "digest": "looj1mr5wmEN4IfbsFuXlEWv6UvE7l9NnOd7Hc/gj3U="
+  },
+  "after-idle": {
+    "entries": 859,
+    "hits": 20,
+    "damage": 18907.58139,
+    "poise": 300,
+    "sp": 300,
+    "digest": "tIp8DoZCJOxiiJzRpGA90BHee/cHY6NbKSEo45gcYnE="
+  },
+  "clip": {
+    "entries": 748,
+    "hits": 18,
+    "damage": 16551.89399,
+    "poise": 300,
+    "sp": 282.66667,
+    "digest": "2r8zkqaciIYbAwIn5Y7BUPuBU/RZNufzg6+cBvnG2Co="
+  },
+  "resets": {
+    "entries": 1715,
+    "hits": 45,
+    "damage": 65498.8563,
+    "poise": 300,
+    "sp": 300,
+    "digest": "a7O/aE2XBopZHax9zmX8l8ZP4k606ipha0Z5FCb4h44="
+  },
+  "expiry-with-hit": {
+    "entries": 995,
+    "hits": 25,
+    "damage": 22918.59251,
+    "poise": 300,
+    "sp": 300,
+    "digest": "CuzB9GUTeOG/w/hFQFxnF7gDeVnQuRJWRjJVNl/R+FM="
+  },
+  "mixed-0": {
+    "entries": 1496,
+    "hits": 45,
+    "damage": 36952.36978,
+    "poise": 300,
+    "sp": 300,
+    "digest": "FMDVxptJxH3gTRwYmvmoiRSfB9l6rnvLZEB2je9orTg="
+  },
+  "mixed-1": {
+    "entries": 1467,
+    "hits": 50,
+    "damage": 29513.37894,
+    "poise": 300,
+    "sp": 300,
+    "digest": "pQNDAwbTIJ+KxXf5W8nAN4ksjCbSVwp8t9eD441UfdU="
+  },
+  "mixed-2": {
+    "entries": 1556,
+    "hits": 55,
+    "damage": 25453.43446,
+    "poise": 300,
+    "sp": 300,
+    "digest": "FXYSW/Rs3ezEpI4hcVQb47zz5bTQpby+Bo1SFtSnycU="
+  },
+  "mixed-3": {
+    "entries": 1712,
+    "hits": 60,
+    "damage": 12169.73256,
+    "poise": 300,
+    "sp": 300,
+    "digest": "yUR2TQeD99nLAHRlmw/ROooyaKPdFBinrLLr9bPwFCg="
+  },
+  "mixed-4": {
+    "entries": 1979,
+    "hits": 65,
+    "damage": 69367.76569,
+    "poise": 300,
+    "sp": 300,
+    "digest": "akagPRbDk4wEMSfrX4zkkocbe3Te/tctFXF1V0Uhu2A="
+  },
+  "mixed-5": {
+    "entries": 1354,
+    "hits": 45,
+    "damage": 49519.56703,
+    "poise": 300,
+    "sp": 300,
+    "digest": "KhsJEfHEWQshf/9cjTjZCHF30ZmfHTtVFJ4HHG7Jrlo="
+  },
+  "mixed-6": {
+    "entries": 1446,
+    "hits": 50,
+    "damage": 25582.69687,
+    "poise": 300,
+    "sp": 300,
+    "digest": "rIZOZXAqsE9PCvLOIYOBE74xjD9DJlIf6I83LDucMAA="
+  },
+  "mixed-7": {
+    "entries": 1535,
+    "hits": 55,
+    "damage": 64945.82052,
+    "poise": 300,
+    "sp": 300,
+    "digest": "0tQCB+T5P4a3CJZEYnGfoSJCZ831DCvoUrg+dB3S9Xo="
+  },
+  "mixed-8": {
+    "entries": 1854,
+    "hits": 60,
+    "damage": 55354.90919,
+    "poise": 300,
+    "sp": 300,
+    "digest": "/ToiyZygAzmnugMxNH9RTcZ3E35ufiEmUFNvIRbARz8="
+  },
+  "mixed-9": {
+    "entries": 1761,
+    "hits": 65,
+    "damage": 40677.32141,
+    "poise": 300,
+    "sp": 300,
+    "digest": "VPECs2xKH/xAk7H+gdtub28/BMqMJ28C1VQUmNdBBic="
+  },
+  "mixed-10": {
+    "entries": 1345,
+    "hits": 45,
+    "damage": 13614.4351,
+    "poise": 300,
+    "sp": 300,
+    "digest": "al+VrzkyBKNenHySHhruSbgeBwmCI7+Fgei+q7i5tPo="
+  },
+  "mixed-11": {
+    "entries": 1458,
+    "hits": 50,
+    "damage": 84613.42563,
+    "poise": 300,
+    "sp": 300,
+    "digest": "gWg7/kmz2HlqdfCb7zcFM4ZI7JIbmfUJURE/tHIoSJg="
+  },
+  "mixed-12": {
+    "entries": 1743,
+    "hits": 55,
+    "damage": 42297.02256,
+    "poise": 300,
+    "sp": 300,
+    "digest": "NAAXfML1UDJg2QZLhUSlEcPd3AitqFkcY66FXERShxQ="
+  },
+  "mixed-13": {
+    "entries": 1663,
+    "hits": 60,
+    "damage": 18428.21356,
+    "poise": 300,
+    "sp": 300,
+    "digest": "QmB/1V41jQ3Ms+W7ukpMmxe+ulCUJoxXauxHQ6pu6MQ="
+  },
+  "mixed-14": {
+    "entries": 1816,
+    "hits": 65,
+    "damage": 93774.75775,
+    "poise": 300,
+    "sp": 300,
+    "digest": "+CXfBIIdXURTqLDD3tnjn6Uct7NJ4on0eeoR1eJbJkA="
+  },
+  "mixed-15": {
+    "entries": 1351,
+    "hits": 45,
+    "damage": 28814.8681,
+    "poise": 300,
+    "sp": 300,
+    "digest": "zzhbOBBZagXIXMrZtaIa1neBGOVOSckgSW93Ek5kYhg="
+  },
+  "mixed-16": {
+    "entries": 1611,
+    "hits": 50,
+    "damage": 35239.37331,
+    "poise": 300,
+    "sp": 300,
+    "digest": "+OBJHXOTYbOoE8q8fg8npFg5Bp1du/MUgZfJzmnTSqc="
+  },
+  "mixed-17": {
+    "entries": 1565,
+    "hits": 55,
+    "damage": 10463.47226,
+    "poise": 300,
+    "sp": 300,
+    "digest": "f5H5y8AgAaUzJS/9svvyNKtRRwFOUD4dAxTUmBJqtgw="
+  },
+  "mixed-18": {
+    "entries": 1666,
+    "hits": 60,
+    "damage": 57594.5132,
+    "poise": 300,
+    "sp": 300,
+    "digest": "38TXPSx8OIz7P43Bb/VT//6TM0MBLK38zm2etYRTHQY="
+  },
+  "mixed-19": {
+    "entries": 1779,
+    "hits": 65,
+    "damage": 76403.37509,
+    "poise": 300,
+    "sp": 300,
+    "digest": "zPw+C40ZJU659SK9YxVtoqO5t17OAJi9FHzx2Kd5S7A="
+  },
+  "mixed-20": {
+    "entries": 1496,
+    "hits": 45,
+    "damage": 36828.27385,
+    "poise": 300,
+    "sp": 300,
+    "digest": "DdUazXK9Ismf6r29JCgGxXww8CESRH6JvTLH4vOGR2E="
+  },
+  "mixed-21": {
+    "entries": 1455,
+    "hits": 50,
+    "damage": 72935.10245,
+    "poise": 300,
+    "sp": 300,
+    "digest": "zvfsqB5zDWVnDW+AX4UxN96/6olu8SOMhbLWm2LMnWM="
+  },
+  "mixed-22": {
+    "entries": 1579,
+    "hits": 55,
+    "damage": 51909.98432,
+    "poise": 300,
+    "sp": 300,
+    "digest": "ssGgzno64G3ncG3JhI6GWO8/RTgGxeMvE/9l4CyoDOo="
+  },
+  "mixed-23": {
+    "entries": 1657,
+    "hits": 60,
+    "damage": 61502.26507,
+    "poise": 300,
+    "sp": 300,
+    "digest": "7vjAeE8izATWrmuBXkCzzmLUd6KU+FUeuSQyEJ/sA5s="
+  },
+  "mixed-24": {
+    "entries": 1980,
+    "hits": 65,
+    "damage": 12629.15517,
+    "poise": 300,
+    "sp": 300,
+    "digest": "DG+HBvFlQscocJNduEvEbhxt1L7rhw6nIQJdmjMInk4="
+  },
+  "mixed-25": {
+    "entries": 1330,
+    "hits": 45,
+    "damage": 32157.58795,
+    "poise": 300,
+    "sp": 300,
+    "digest": "WtalnZ5MN7mTekj4E57nfzvT/sZyLobOyoBwSu0yqrI="
+  },
+  "mixed-26": {
+    "entries": 1452,
+    "hits": 50,
+    "damage": 32406.32145,
+    "poise": 300,
+    "sp": 300,
+    "digest": "mvfSYjBr1NE+yUgNRvXtD4tYuGwGlixTRbII4hmcI4U="
+  },
+  "mixed-27": {
+    "entries": 1562,
+    "hits": 55,
+    "damage": 19502.6871,
+    "poise": 300,
+    "sp": 300,
+    "digest": "5AbXCfopja/psPDHhjWFyOzVScbtpb47c2NpWM84kN4="
+  },
+  "mixed-28": {
+    "entries": 1855,
+    "hits": 60,
+    "damage": 98848.28701,
+    "poise": 300,
+    "sp": 300,
+    "digest": "bJxUSvBL9TV4GVYRP+VkYZXmqC0HvqgnOL8JXPr2ttg="
+  },
+  "mixed-29": {
+    "entries": 1783,
+    "hits": 65,
+    "damage": 47127.11005,
+    "poise": 300,
+    "sp": 300,
+    "digest": "TW1phrE6IaqTrrFfKO1HqX04xmpfrAQm1+mtOrIiBOg="
+  },
+  "mixed-30": {
+    "entries": 1342,
+    "hits": 45,
+    "damage": 26708.75878,
+    "poise": 300,
+    "sp": 300,
+    "digest": "+aPI2H/uAM1bSQX8pHkvZN8Ens5LFF3sFc+Q4Zhizik="
+  },
+  "mixed-31": {
+    "entries": 1455,
+    "hits": 50,
+    "damage": 10065.23297,
+    "poise": 300,
+    "sp": 300,
+    "digest": "woe+vNuKsG77uvpoKBX0D6Btari4YeWxPfkFK9irJcE="
+  },
+  "mixed-32": {
+    "entries": 1734,
+    "hits": 55,
+    "damage": 118586.67117,
+    "poise": 300,
+    "sp": 300,
+    "digest": "88uWsy2rKIKFw64JKntjJKTjw3POinWyO13/V8eMSBw="
+  },
+  "mixed-33": {
+    "entries": 1660,
+    "hits": 60,
+    "damage": 69392.48095,
+    "poise": 300,
+    "sp": 300,
+    "digest": "lWGUkmXwP0dhryRDlqBJeqpknpxss050Y7K1IAVmti4="
+  },
+  "mixed-34": {
+    "entries": 1761,
+    "hits": 65,
+    "damage": 40729.65063,
+    "poise": 300,
+    "sp": 300,
+    "digest": "LCJ6J+eNUjqUp8okqaeQAExFAAWVikpt9Ut/QN7c+9Y="
+  },
+  "mixed-35": {
+    "entries": 1348,
+    "hits": 45,
+    "damage": 72828.56393,
+    "poise": 300,
+    "sp": 300,
+    "digest": "yN/kJjuY7FqY75H2NY1DYwUQ3H9IOMJ3rnBkGwUh6nI="
+  },
+  "early-input": {
+    "entries": 222,
+    "hits": 3,
+    "damage": 402.02697,
+    "poise": 300,
+    "sp": 240,
+    "digest": "iTOuS1e8+rMFnsPSsdi3eedKbyU9553l0M9hPkSjNVU="
+  },
+  "xaihi": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 3618.24277,
+    "poise": 300,
+    "sp": 300,
+    "digest": "YvpW7aCfiOX9DneXE1+Gdc04xIH/JhSOMpkS3ojOb28="
+  },
+  "xaihi-1": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 5370.41661,
+    "poise": 300,
+    "sp": 300,
+    "digest": "DI6q7AboMRAp9V9Uurz/HFSaE17omPrnRFLES+hm/NU="
+  },
+  "xaihi-2": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 2269.99953,
+    "poise": 300,
+    "sp": 300,
+    "digest": "k1dB/XdxAK0071BSNbrDRJO+WR/XEAWliYVcXwi5z6Q="
+  },
+  "xaihi-3": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 1030.83839,
+    "poise": 300,
+    "sp": 300,
+    "digest": "HUT4WUh4+MkbkbWDk7MeCHLidH3w/aVMpj8z0s7+d5A="
+  },
+  "xaihi-4": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 3914.06009,
+    "poise": 300,
+    "sp": 300,
+    "digest": "QSg91G/QJOUsM8rP6QeItIymGgyl33W3X/W77Zha+So="
+  },
+  "xaihi-5": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 5393.95847,
+    "poise": 300,
+    "sp": 300,
+    "digest": "caf2nRlvsI80xgCOuOly40Yj7nm9CNlaInU5+KM4u3g="
+  },
+  "xaihi-6": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 2078.1702,
+    "poise": 300,
+    "sp": 300,
+    "digest": "cRNCl+BSmM/hJjwBBpKE0qpQWBgBol9gBolRGwZSwCM="
+  },
+  "xaihi-7": {
+    "entries": 1050,
+    "hits": 27,
+    "damage": 1749.91103,
+    "poise": 300,
+    "sp": 300,
+    "digest": "ZEwCS2+X8Q/JPYTZyz12Glvc/QghYP71glcZutEIjpQ="
+  },
+  "perlica": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 6808.75277,
+    "poise": 300,
+    "sp": 300,
+    "digest": "mmZBwjC16vfDVV6HXNGR2J+GTkZTGQHNUHA9XoB2F58="
+  },
+  "perlica-1": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 10135.30449,
+    "poise": 300,
+    "sp": 300,
+    "digest": "PRSrkm1C7y2bm/HgE/R+019orMu9NrI+pK6qZ0k8rzQ="
+  },
+  "perlica-2": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 4231.70403,
+    "poise": 300,
+    "sp": 300,
+    "digest": "lWQ+qqo5lo2gFqW662+TeJVxx/PMnjD1lGELCyHxyOI="
+  },
+  "perlica-3": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 1943.80661,
+    "poise": 300,
+    "sp": 300,
+    "digest": "YUsVa3fXIXcU02LADNBOG1BABoxHiY8gCULYLc71dCY="
+  },
+  "perlica-4": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 7521.06595,
+    "poise": 300,
+    "sp": 300,
+    "digest": "9NPyNaw00YN8LkgVdrLRHZ4IKZkZPnlvpNI3AmBE88Y="
+  },
+  "perlica-5": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 10366.04457,
+    "poise": 300,
+    "sp": 300,
+    "digest": "YXVz0NLMAcj9AKnamdfrxMMuDG18FTUz9sebf1L/8x8="
+  },
+  "perlica-6": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 3883.26952,
+    "poise": 300,
+    "sp": 300,
+    "digest": "rYg+yQV3B4dg8JJf/11NGE78c2k2riGhHMnrVsrxkR8="
+  },
+  "perlica-7": {
+    "entries": 1410,
+    "hits": 54,
+    "damage": 3330.17148,
+    "poise": 300,
+    "sp": 300,
+    "digest": "1d7TsCcXAYIuzbrPb+yAfWVdDRnC6fNOfU537MLoKR4="
+  },
+  "antal": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 6267.84276,
+    "poise": 300,
+    "sp": 300,
+    "digest": "NxVm62fbKwANyvAVO5YbEvmxLo62hGMYn5JUa1FW3Ns="
+  },
+  "antal-1": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 9236.15039,
+    "poise": 300,
+    "sp": 300,
+    "digest": "UFxzr5FfdIi/esCO4ahf7Q8ktDoBcmEU0F3eq0oqaIU="
+  },
+  "antal-2": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 3930.04016,
+    "poise": 300,
+    "sp": 300,
+    "digest": "67PKho2R7P5f/cG19znvG1qjfmqOMBE4TzlkbpQ17x8="
+  },
+  "antal-3": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 1773.71244,
+    "poise": 300,
+    "sp": 300,
+    "digest": "0fjlGJ7SYUZpxGY6p4OgJsXRKNnWLwthCSal4ynIIM4="
+  },
+  "antal-4": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 6828.84063,
+    "poise": 300,
+    "sp": 300,
+    "digest": "O59lPyiEQuHn4kZcnzrRLAZANZ3f8oV+M0X3L9HwXAo="
+  },
+  "antal-5": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 9436.2364,
+    "poise": 300,
+    "sp": 300,
+    "digest": "AzdK9hQBwEMSOXYfLV291S3LKOYT6AVDySjYUFmVFTQ="
+  },
+  "antal-6": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 3551.77766,
+    "poise": 300,
+    "sp": 300,
+    "digest": "85Z54XbiLYxK6z/9ieozkjaiFSkWPJjRn96dbS453H8="
+  },
+  "antal-7": {
+    "entries": 1185,
+    "hits": 36,
+    "damage": 2961.93793,
+    "poise": 300,
+    "sp": 300,
+    "digest": "yT8VWa7yL8gjPnpXx9hQYfTzKVzs0o2UjXruvQljf/A="
+  },
+  "mimino": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 2387.31578,
+    "poise": 300,
+    "sp": 300,
+    "digest": "TtameqMJ3ODNanBuW157YMJt0wd1/SYOpJb7p+DPcDI="
+  },
+  "mimino-1": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 3588.05536,
+    "poise": 300,
+    "sp": 300,
+    "digest": "eD8lRfV/hnOXXxDCXufd3bhaElFNuB4XNlmAUicKHJc="
+  },
+  "mimino-2": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 1510.76015,
+    "poise": 300,
+    "sp": 300,
+    "digest": "X9Yv0PlUjTsX9BeJWLkQNe+JwoCG9aFFdnQdMHXv6Tg="
+  },
+  "mimino-3": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 688.23518,
+    "poise": 300,
+    "sp": 300,
+    "digest": "33a6LLVfJcTmtW3Q7OyjKHpCymp6DUYvS7HjYcKPO9Y="
+  },
+  "mimino-4": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 2665.38015,
+    "poise": 300,
+    "sp": 300,
+    "digest": "fkmVZIdsjh7OHj/CEznc1Y0lQrgeDFCjdeMBXbRwMFI="
+  },
+  "mimino-5": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 3581.27145,
+    "poise": 300,
+    "sp": 300,
+    "digest": "ZvHDcO9J9CzjRxz1PTTsERAS51C8rPCvE5nF9Meq720="
+  },
+  "mimino-6": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 1367.86742,
+    "poise": 300,
+    "sp": 300,
+    "digest": "W4Ak2d/iQgL3EvUgCwxaL5W+P81Ow9fxYhE+a/CH+20="
+  },
+  "mimino-7": {
+    "entries": 951,
+    "hits": 27,
+    "damage": 1164.54428,
+    "poise": 300,
+    "sp": 300,
+    "digest": "Ds6d8KgxhEquafbRY9j60Cz/CiyBHi78tzyuX/mvkAY="
+  },
+  "rotation": {
+    "entries": 1583,
+    "hits": 54,
+    "damage": 18533.68805,
+    "poise": 300,
+    "sp": 300,
+    "digest": "H8rrGGMPVQBcEr7AwWI0i8htCZJgR4045BXEnqlniXY="
+  },
+  "overlap": {
+    "entries": 1264,
+    "hits": 36,
+    "damage": 15502.68055,
+    "poise": 300,
+    "sp": 300,
+    "digest": "lKejJsk1KkVFzQFxHLhxFZo/CwCMcbuGgnmPRlfbUCM="
+  },
+  "party": {
+    "entries": 3270,
+    "hits": 144,
+    "damage": 51319.4711,
+    "poise": 300,
+    "sp": 300,
+    "digest": "btt7xc+e3pEgYAV97n2UGnQtCOV1mxgNv5oCJ+wUrZ0="
+  },
+  "party-1": {
+    "entries": 3241,
+    "hits": 144,
+    "damage": 42595.95132,
+    "poise": 300,
+    "sp": 300,
+    "digest": "rzbKfGPCTZRLJPriXFYoCvZoWIV2t2Jy97SQ+UrDduE="
+  },
+  "party-2": {
+    "entries": 3350,
+    "hits": 144,
+    "damage": 48202.23116,
+    "poise": 300,
+    "sp": 300,
+    "digest": "H+G5EgauaF0TUI3qqGwulaeuM1fhaKwJMPuehKKe3sw="
+  },
+  "party-3": {
+    "entries": 3033,
+    "hits": 144,
+    "damage": 37517.60046,
+    "poise": 300,
+    "sp": 300,
+    "digest": "YEm+lkdN6hXxUzGUAewx9qQ2yLH58WC9RZ175x8xql4="
+  },
+  "party-4": {
+    "entries": 3294,
+    "hits": 144,
+    "damage": 47003.93995,
+    "poise": 300,
+    "sp": 300,
+    "digest": "YBTqm/WAtIlbuBTE5SxohdPWrhWQ7dYCQ6S2VuFt7cc="
+  },
+  "party-5": {
+    "entries": 3247,
+    "hits": 144,
+    "damage": 37193.18234,
+    "poise": 300,
+    "sp": 300,
+    "digest": "jR9moQpEhEGhl+T1vSRALGZIjIuA/qRec/XCNt5u5fc="
+  },
+  "party-6": {
+    "entries": 3350,
+    "hits": 144,
+    "damage": 45377.66301,
+    "poise": 300,
+    "sp": 300,
+    "digest": "scoocEsJj8FbUO3hLEnIVZYR05LKo4ZHJzQDiK4YPHk="
+  },
+  "party-7": {
+    "entries": 3039,
+    "hits": 144,
+    "damage": 32148.25898,
+    "poise": 300,
+    "sp": 300,
+    "digest": "3nKBJ1jUQ4kv/WQGYdNSK1kUFuYfDThPPDTJTfWMLRo="
+  },
+  "party-8": {
+    "entries": 2995,
+    "hits": 128,
+    "damage": 9798.21819,
+    "poise": 300,
+    "sp": 300,
+    "digest": "UlQar4STtCeLNFquBkP5DQ/SJVS0/I4HqGdpMuGLjog="
+  },
+  "party-9": {
+    "entries": 2995,
+    "hits": 128,
+    "damage": 9136.48148,
+    "poise": 300,
+    "sp": 300,
+    "digest": "axT5kYn4KdaCpomAhfWtQFsd4AkzB7Iz4F0IabmeaTQ="
+  },
+  "party-10": {
+    "entries": 2995,
+    "hits": 128,
+    "damage": 8365.68052,
+    "poise": 300,
+    "sp": 300,
+    "digest": "6nKcH+QCMHd1DyunvlzPvI4XAUPOAXVmh9Kng034hhk="
+  },
+  "party-11": {
+    "entries": 2852,
+    "hits": 128,
+    "damage": 7489.40698,
+    "poise": 300,
+    "sp": 300,
+    "digest": "RW5gorlxnKmuKiWVa36lSs1+NMz0bX6Y0vNMFTkR1IE="
+  },
+  "all-at-once": {
+    "entries": 3688,
+    "hits": 162,
+    "damage": 67572.46312,
+    "poise": 300,
+    "sp": 300,
+    "digest": "pbtLKhSQ16URn2FqZ8U8L9CQuUQH/y5ghpXh/7ELP0o="
+  },
+  "parallel": {
+    "entries": 3534,
+    "hits": 162,
+    "damage": 56239.60762,
+    "poise": 300,
+    "sp": 300,
+    "digest": "ct2zlq7JZzLfxIkCn/MKHhjDxJgKfmw2Bs+QIn4Jy0Q="
+  },
+  "parallel-crit": {
+    "entries": 3563,
+    "hits": 162,
+    "damage": 57233.21208,
+    "poise": 300,
+    "sp": 300,
+    "digest": "kVuJAC30PhLJXpNM1jd9q6LeCcPXwvBJoS6ke2pqBdg="
+  },
+  "same-slot": {
+    "entries": 276,
+    "hits": 6,
+    "damage": 1895.83609,
+    "poise": 300,
+    "sp": 236,
+    "digest": "J7xrphnzo00oa8PfJsol2qQUzuqSXKPRQmbfE+ivBnQ="
+  },
+  "cast-end-order": {
+    "entries": 123,
+    "hits": 3,
+    "damage": 467.91187,
+    "poise": 300,
+    "sp": 216,
+    "digest": "SyMn2Ne6bY2ahLhO/2j9LqWD7eO4Sf6xywr5FntjHu4="
+  },
+  "stress-0": {
+    "entries": 704,
+    "hits": 13,
+    "damage": 3279.24625,
+    "poise": 300,
+    "sp": 273.86667,
+    "digest": "clAEaW2qxHYIzra12D9vRcPMFChFQ1Uo3utnXEOBieE="
+  },
+  "stress-1": {
+    "entries": 913,
+    "hits": 23,
+    "damage": 3289.18223,
+    "poise": 300,
+    "sp": 278.66667,
+    "digest": "VLPCwVZn6RNUAmJySucrQ0UqV6r9hXidijmzUcA9W7c="
+  },
+  "stress-2": {
+    "entries": 670,
+    "hits": 20,
+    "damage": 15778.12019,
+    "poise": 300,
+    "sp": 264,
+    "digest": "urej8FhEdgn67GGMcyUBw72iFU9+sguqTK5kIhbwy5o="
+  },
+  "stress-3": {
+    "entries": 955,
+    "hits": 29,
+    "damage": 3732.05469,
+    "poise": 300,
+    "sp": 270.13333,
+    "digest": "EaAAaURi2mMbc8yQc467Hk4/9g/L3s2MteUsnznEYSg="
+  },
+  "stress-4": {
+    "entries": 766,
+    "hits": 15,
+    "damage": 710.63341,
+    "poise": 300,
+    "sp": 282.66667,
+    "digest": "9aiN6S8D4qhzuVX7LfWfb7FWWLwQfox9VrhNfAEKdNY="
+  },
+  "stress-5": {
+    "entries": 793,
+    "hits": 20,
+    "damage": 1077.81498,
+    "poise": 300,
+    "sp": 277.06667,
+    "digest": "fCkqQz3xzaOs+clh12hGpRcdD6IjkuwXcwNNO7tR/Ic="
+  },
+  "stress-6": {
+    "entries": 766,
+    "hits": 23,
+    "damage": 2114.14214,
+    "poise": 300,
+    "sp": 266.13333,
+    "digest": "sSF6+4GWfePDN8WXwVDTmNp5g8g7OkMsPtyTvDE9Kbk="
+  },
+  "stress-7": {
+    "entries": 637,
+    "hits": 22,
+    "damage": 1392.80876,
+    "poise": 300,
+    "sp": 247.73333,
+    "digest": "6vxMAqqFHO7x2BFrmK5GdDPkSm4LEsfG6NcMaFgiMe8="
+  },
+  "stress-8": {
+    "entries": 602,
+    "hits": 11,
+    "damage": 459.41731,
+    "poise": 300,
+    "sp": 265.33333,
+    "digest": "lmBoxMacw3jsFJoOOt223GFJI8RDBvV3pTD9FUuvmSg="
+  },
+  "stress-9": {
+    "entries": 607,
+    "hits": 21,
+    "damage": 5823.73791,
+    "poise": 300,
+    "sp": 239.2,
+    "digest": "bJS3jodtPz/OF9Kj174My9P82gs68E6jRDMGOTM4Qto="
+  },
+  "stress-10": {
+    "entries": 633,
+    "hits": 18,
+    "damage": 896.52141,
+    "poise": 300,
+    "sp": 256.53333,
+    "digest": "uuwogIe4atoZrkjW16GbNmR+c+IH995CeOZoMj54uvM="
+  },
+  "stress-11": {
+    "entries": 835,
+    "hits": 29,
+    "damage": 982.5329,
+    "poise": 300,
+    "sp": 260.26667,
+    "digest": "eW3k7GgfiFgrlNnVtGkvTO2PFzIBaetfYFNg0F4fmGw="
+  },
+  "stress-12": {
+    "entries": 480,
+    "hits": 12,
+    "damage": 5623.91086,
+    "poise": 300,
+    "sp": 240.53333,
+    "digest": "AyOLTmN6OGI0UFWQ+M42/CVbf5pGfZWr08Inh/w2MG0="
+  },
+  "stress-13": {
+    "entries": 447,
+    "hits": 12,
+    "damage": 2452.3615,
+    "poise": 300,
+    "sp": 240.53333,
+    "digest": "NmtiB/UjaArzxyemZ9ehuYSXWN63WC7fbErfklAQ1ws="
+  },
+  "stress-14": {
+    "entries": 976,
+    "hits": 31,
+    "damage": 3987.18178,
+    "poise": 300,
+    "sp": 281.86667,
+    "digest": "2hJcG+kdMajMrPUoiVpkD+yPf/b1BSPkqBC637+Rpk8="
+  },
+  "stress-15": {
+    "entries": 632,
+    "hits": 20,
+    "damage": 1936.03546,
+    "poise": 300,
+    "sp": 246.93333,
+    "digest": "at5dQKhabm75OrE7kqTztdPRQ6lzw5qV+7XdDVaLZF8="
+  },
+  "stress-16": {
+    "entries": 659,
+    "hits": 16,
+    "damage": 1734.5725,
+    "poise": 300,
+    "sp": 267.2,
+    "digest": "Xs8vhFqz7Lmrp2QrgsB07gsykUIxKhV3qi8blAB78Dk="
+  },
+  "stress-17": {
+    "entries": 993,
+    "hits": 35,
+    "damage": 4016.43399,
+    "poise": 300,
+    "sp": 278.13333,
+    "digest": "PPiEg0jEs11Q5gU9A43Jo9b48cR314Mm9e68i3berLU="
+  },
+  "stress-18": {
+    "entries": 585,
+    "hits": 18,
+    "damage": 3077.49811,
+    "poise": 300,
+    "sp": 241.33333,
+    "digest": "yvAssBJj8r9lDwQ9GgNOeCs6RoLFs92LVIX6k3dhADU="
+  },
+  "stress-19": {
+    "entries": 857,
+    "hits": 28,
+    "damage": 2391.79099,
+    "poise": 300,
+    "sp": 267.73333,
+    "digest": "DjvbEQAtUWtaZ2Lsi+zfbE6alNt9dYCMhLJE0zbRz+s="
+  },
+  "stress-20": {
+    "entries": 703,
+    "hits": 19,
+    "damage": 777.77079,
+    "poise": 300,
+    "sp": 255.46667,
+    "digest": "8Z+gswztf60lm5ik/74qCWdZ10EpD2Gm0SpJn34TD/s="
+  },
+  "stress-21": {
+    "entries": 931,
+    "hits": 30,
+    "damage": 3128.62079,
+    "poise": 300,
+    "sp": 268.53333,
+    "digest": "FU1NdS2CEgMnXht34bhDjz74HsjwHHTCFtaWZ+M8jSE="
+  },
+  "stress-22": {
+    "entries": 939,
+    "hits": 38,
+    "damage": 842.43098,
+    "poise": 300,
+    "sp": 262.66667,
+    "digest": "wLb0aZePpL+3BEeiB7Q+58w/5kc0HFBUCLBWRwHAZlM="
+  },
+  "stress-23": {
+    "entries": 1159,
+    "hits": 42,
+    "damage": 8487.10897,
+    "poise": 300,
+    "sp": 279.2,
+    "digest": "pTMQTk9C67gNOhqtKl4nRg1icjb0EU6L67++7FnkLUc="
+  },
+  "stress-24": {
+    "entries": 541,
+    "hits": 11,
+    "damage": 1466.82022,
+    "poise": 300,
+    "sp": 254.4,
+    "digest": "XkSw/tHX4kz8rHycqfQOZ6DQvQAEVwlZvJGfWG3Xh9s="
+  },
+  "stress-25": {
+    "entries": 523,
+    "hits": 16,
+    "damage": 645.03923,
+    "poise": 300,
+    "sp": 243.46667,
+    "digest": "DTChoVpX/Yda7xTzNs+p37YmkmV5jro8acroVVux0vo="
+  },
+  "stress-26": {
+    "entries": 922,
+    "hits": 34,
+    "damage": 9657.752,
+    "poise": 300,
+    "sp": 275.2,
+    "digest": "xQwsohD2OH0n4dGeO+8hK1KFoe0dzOA97Hx02on2OR0="
+  },
+  "stress-27": {
+    "entries": 853,
+    "hits": 29,
+    "damage": 6311.36966,
+    "poise": 300,
+    "sp": 256.26667,
+    "digest": "0514i0aNxpuAhzkZCPRzLeQMiw0lZyMXv6sXOKP2x6c="
+  },
+  "stress-28": {
+    "entries": 661,
+    "hits": 13,
+    "damage": 2152.0568,
+    "poise": 300,
+    "sp": 269.86667,
+    "digest": "43fGnUetj3VkV3pLe1ICr1kFVdqaulmwEWQZaUHmvMI="
+  },
+  "stress-29": {
+    "entries": 615,
+    "hits": 17,
+    "damage": 5541.48441,
+    "poise": 300,
+    "sp": 250.66667,
+    "digest": "wj7bm2P9wc11pCJ6nQ1l78+PocBG1NH0q14BFXpMXCE="
+  },
+  "stress-30": {
+    "entries": 795,
+    "hits": 23,
+    "damage": 2294.07941,
+    "poise": 300,
+    "sp": 258.66667,
+    "digest": "GjrOtHNcoxyXxvZu099pT42yKiv+0ZX8BjepioVGxPo="
+  },
+  "stress-31": {
+    "entries": 751,
+    "hits": 26,
+    "damage": 3580.11767,
+    "poise": 300,
+    "sp": 262.13333,
+    "digest": "bfDvo/ffBkvSu9KTW/SrEsx+350U9hBXteXGxNHJGBo="
+  },
+  "stress-32": {
+    "entries": 516,
+    "hits": 15,
+    "damage": 396.66077,
+    "poise": 300,
+    "sp": 241.86667,
+    "digest": "i03noGwaqwGB8BGkJ1+E+2z8o9GHPw64PqUWHqHFeXE="
+  },
+  "stress-33": {
+    "entries": 459,
+    "hits": 12,
+    "damage": 487.70459,
+    "poise": 300,
+    "sp": 238.93333,
+    "digest": "+uKbjNXO32xXM9p1Iwl+kcjaDWKDDT7/2iDF1w2+r88="
+  },
+  "stress-34": {
+    "entries": 1082,
+    "hits": 35,
+    "damage": 21679.34177,
+    "poise": 300,
+    "sp": 284.53333,
+    "digest": "u27PM+UMpxHnmZHNyjqdi5cvr5lff+T3+H0eEVVXAmM="
+  },
+  "stress-35": {
+    "entries": 1088,
+    "hits": 37,
+    "damage": 5196.1417,
+    "poise": 300,
+    "sp": 281.06667,
+    "digest": "BN9ukEazglIzZNeZr+EHsicV1nhGeHaZsd/pQVbdauE="
+  },
+  "stress-36": {
+    "entries": 338,
+    "hits": 8,
+    "damage": 435.95874,
+    "poise": 300,
+    "sp": 233.6,
+    "digest": "UaqiXItUYuobTlOW4OfAUfMZ1d3/uDIWS9uugu93qHI="
+  },
+  "stress-37": {
+    "entries": 861,
+    "hits": 31,
+    "damage": 17177.48868,
+    "poise": 300,
+    "sp": 262.93333,
+    "digest": "ckjhUb9STt+lrkbb044QRxTrkiDi3MRoL3Z+1ZR5VHc="
+  },
+  "stress-38": {
+    "entries": 719,
+    "hits": 22,
+    "damage": 1503.06187,
+    "poise": 300,
+    "sp": 262.66667,
+    "digest": "JOw4p5u9Us4z5FfPm/d3AAdJpQNkXbjSkTfm5vDf7sM="
+  },
+  "stress-39": {
+    "entries": 1157,
+    "hits": 40,
+    "damage": 7625.06366,
+    "poise": 300,
+    "sp": 277.86667,
+    "digest": "5zMDE64cL7ew5VHuhW2QQb4cyknLplIjqcPkh5bqd7k="
+  },
+  "stress-40": {
+    "entries": 977,
+    "hits": 27,
+    "damage": 7930.72653,
+    "poise": 300,
+    "sp": 283.2,
+    "digest": "RbuAI2am6Zg29csZSc4pH0eFOJFEx5shFgjT0SCriYg="
+  },
+  "stress-41": {
+    "entries": 493,
+    "hits": 15,
+    "damage": 2248.99093,
+    "poise": 300,
+    "sp": 241.33333,
+    "digest": "Zk9qt1rzNs7aawB76QG55L9vnoQAg8ObV8sI/sumWXw="
+  },
+  "stress-42": {
+    "entries": 950,
+    "hits": 29,
+    "damage": 6100.40933,
+    "poise": 300,
+    "sp": 275.46667,
+    "digest": "oAUt01ngy+5MjhoSUs4TElyxh/Nfbjs673CIq9t6Y/g="
+  },
+  "stress-43": {
+    "entries": 921,
+    "hits": 27,
+    "damage": 4372.14424,
+    "poise": 300,
+    "sp": 279.73333,
+    "digest": "m18GfezEx7ltkkeZMU4qVMN776oRdFcFyU8eEsul1R8="
+  },
+  "stress-44": {
+    "entries": 719,
+    "hits": 11,
+    "damage": 1935.72018,
+    "poise": 300,
+    "sp": 277.06667,
+    "digest": "ckmfcyUmD8D8RWiFcVuyzxhzZIPYV/g3L8nD9tl5yOw="
+  },
+  "stress-45": {
+    "entries": 397,
+    "hits": 12,
+    "damage": 316.03617,
+    "poise": 300,
+    "sp": 234.66667,
+    "digest": "tOohjdmhtRmCCpMvUU85ZunlebGyazqc+NV+scZG6ZY="
+  },
+  "stress-46": {
+    "entries": 688,
+    "hits": 20,
+    "damage": 1461.35072,
+    "poise": 300,
+    "sp": 258.93333,
+    "digest": "PJwPnbb80HtF2aegQFYfb+WT2VEPHfmCpyeps4fk6D8="
+  },
+  "stress-47": {
+    "entries": 1051,
+    "hits": 37,
+    "damage": 829.26004,
+    "poise": 300,
+    "sp": 278.66667,
+    "digest": "ZZmA1VtG+Q/8pG7te7rorcIt9yOcciIC7vtFD6a55xI="
+  },
+  "stress-48": {
+    "entries": 573,
+    "hits": 13,
+    "damage": 1407.36287,
+    "poise": 300,
+    "sp": 258.93333,
+    "digest": "268d24tWWQoNg1qo9bOPpXcOH8IvmE30WS6HPiB2bFM="
+  },
+  "stress-49": {
+    "entries": 1058,
+    "hits": 36,
+    "damage": 4743.7316,
+    "poise": 300,
+    "sp": 272.26667,
+    "digest": "++zh4tRfNSVe3fgpB2Q+X2hi2+yffNRE+aZc7k0t5j8="
+  },
+  "stress-50": {
+    "entries": 549,
+    "hits": 16,
+    "damage": 353.51316,
+    "poise": 300,
+    "sp": 247.73333,
+    "digest": "DCiXe92LdJR4ZrsLl+gtBVZ5ZKXh+9jL03OfJXZTKa8="
+  },
+  "stress-51": {
+    "entries": 774,
+    "hits": 26,
+    "damage": 6409.03826,
+    "poise": 300,
+    "sp": 257.06667,
+    "digest": "qjIY+7hKfJy+ZdSWnFFZe8pPkN32GlHDjCpUkciDniY="
+  },
+  "stress-52": {
+    "entries": 800,
+    "hits": 22,
+    "damage": 7177.45125,
+    "poise": 300,
+    "sp": 273.06667,
+    "digest": "Tb4kOePLIzsfxfvHqmtJ/mhWVKTzwuPqF0PJEhYIyDU="
+  },
+  "stress-53": {
+    "entries": 603,
+    "hits": 18,
+    "damage": 488.63196,
+    "poise": 300,
+    "sp": 248.26667,
+    "digest": "/CNW4mnjCja7+tT7LImcSopZnUhyMi6ApZn2nTM1tvc="
+  },
+  "stress-54": {
+    "entries": 783,
+    "hits": 25,
+    "damage": 713.64368,
+    "poise": 300,
+    "sp": 260.26667,
+    "digest": "gGx/yECXWSaPVjzYQfvJ9Yf3ZPdxnm2CB3PUqAaTHuI="
+  },
+  "stress-55": {
+    "entries": 625,
+    "hits": 19,
+    "damage": 1083.02993,
+    "poise": 300,
+    "sp": 253.33333,
+    "digest": "on/3dJWMtg0G/TzzI2cupdxwjLciVcUYEa0I9CjE9Dw="
+  },
+  "stress-56": {
+    "entries": 792,
+    "hits": 15,
+    "damage": 2316.14835,
+    "poise": 300,
+    "sp": 279.73333,
+    "digest": "9tlU/Am9p+PWr9Q7MP+6KRU3jDjWbZ4jQwaoM+pT2fk="
+  },
+  "stress-57": {
+    "entries": 799,
+    "hits": 23,
+    "damage": 2958.41784,
+    "poise": 300,
+    "sp": 263.46667,
+    "digest": "ThQmLvjrmVMi9vSyO48aOLaoZDg8BIB2Ogd8klx4YGw="
+  },
+  "stress-58": {
+    "entries": 748,
+    "hits": 23,
+    "damage": 720.06772,
+    "poise": 300,
+    "sp": 258.66667,
+    "digest": "bh4z3dhPV7/11463k+FfEmujMjTEuDiIeVcLvvvzML0="
+  },
+  "stress-59": {
+    "entries": 962,
+    "hits": 35,
+    "damage": 3121.85173,
+    "poise": 300,
+    "sp": 272.26667,
+    "digest": "CNhFbDXqUGZLggRftn8wsuDFyBCt16rb6I6inaEm0wY="
+  },
+  "stress-60": {
+    "entries": 700,
+    "hits": 18,
+    "damage": 1652.72761,
+    "poise": 300,
+    "sp": 262.93333,
+    "digest": "Ba1erZKoycLJZ/ZjmRHWgNLNazOJQoJOa+Hmv8Lql5s="
+  },
+  "stress-61": {
+    "entries": 412,
+    "hits": 12,
+    "damage": 12795.22508,
+    "poise": 300,
+    "sp": 234.4,
+    "digest": "nOWFbmq9w7nJZI2VxXdaKq6oBGC7UskCTwg0V9KNAno="
+  },
+  "stress-62": {
+    "entries": 1106,
+    "hits": 36,
+    "damage": 5319.1674,
+    "poise": 300,
+    "sp": 285.6,
+    "digest": "drCi2MR/vBVf5DUnlw6wIduF2IbWY8TVYdw+wwvUjVw="
+  },
+  "stress-63": {
+    "entries": 720,
+    "hits": 27,
+    "damage": 2301.87386,
+    "poise": 300,
+    "sp": 250.66667,
+    "digest": "t7UzD9kSljES/3qT2jhqWheVGgma5GopOumBJiqXXeo="
+  },
+  "stress-64": {
+    "entries": 556,
+    "hits": 10,
+    "damage": 2040.2913,
+    "poise": 300,
+    "sp": 256.53333,
+    "digest": "wfzvWWqgYFspwSCIeO5TBwoAr4Fuj2gsmBffAwmAhYk="
+  },
+  "stress-65": {
+    "entries": 495,
+    "hits": 16,
+    "damage": 1547.84924,
+    "poise": 300,
+    "sp": 239.46667,
+    "digest": "vid3EMvEesIQ8DfXHJ9wGYoQ5fJO4wIdSbwYUyad7aE="
+  },
+  "stress-66": {
+    "entries": 629,
+    "hits": 24,
+    "damage": 4695.12922,
+    "poise": 300,
+    "sp": 238.13333,
+    "digest": "wCqN3tnXMWn7mtcFvqLipyevc1PDZdT1lMUxIzQZfbM="
+  },
+  "stress-67": {
+    "entries": 894,
+    "hits": 28,
+    "damage": 9865.1502,
+    "poise": 300,
+    "sp": 279.46667,
+    "digest": "S5Npz5HUnY43Az1sagdMeKRgH+DN10HH3NdsB5sMQYY="
+  },
+  "stress-68": {
+    "entries": 482,
+    "hits": 10,
+    "damage": 1378.03282,
+    "poise": 300,
+    "sp": 252.8,
+    "digest": "/0TchnoNmigML/9JqYcCAG4w24GPvWdAaJ/ZYEF8K1o="
+  },
+  "stress-69": {
+    "entries": 758,
+    "hits": 26,
+    "damage": 2977.05498,
+    "poise": 300,
+    "sp": 260.26667,
+    "digest": "a6yxxFxuGbah3dIVpgvPoTsumORwCkR9tlrpuTX/f8A="
+  },
+  "stress-70": {
+    "entries": 496,
+    "hits": 16,
+    "damage": 1131.78771,
+    "poise": 300,
+    "sp": 238.4,
+    "digest": "TTic0cGsICtosCesMoj5V8gDKjr5+4yWhcQwykIOG8U="
+  },
+  "stress-71": {
+    "entries": 491,
+    "hits": 16,
+    "damage": 4959.91713,
+    "poise": 300,
+    "sp": 244.26667,
+    "digest": "i64nvjsjwd1/6/xi6kwZyMkVcArDSskFBYGWuR1H0aY="
+  },
+  "stress-72": {
+    "entries": 703,
+    "hits": 20,
+    "damage": 4681.97477,
+    "poise": 300,
+    "sp": 251.2,
+    "digest": "G+rZiJxp73JS8VKiy/SsEUXCey7Zy1I7KqP3NaJ5ODs="
+  },
+  "stress-73": {
+    "entries": 822,
+    "hits": 27,
+    "damage": 4078.7578,
+    "poise": 300,
+    "sp": 264.8,
+    "digest": "yoAw0sjWtBjZ3GuQsi2qSiGtyzIUH1Biy5vRkmDETpI="
+  },
+  "stress-74": {
+    "entries": 580,
+    "hits": 19,
+    "damage": 364.02393,
+    "poise": 300,
+    "sp": 249.33333,
+    "digest": "TFY5HW9p07+ISAeocQU8+DdzxSlVkye0cCDzBMhlCsM="
+  },
+  "stress-75": {
+    "entries": 581,
+    "hits": 19,
+    "damage": 792.2559,
+    "poise": 300,
+    "sp": 249.06667,
+    "digest": "2qwcJ2lrL0iJY47XUm93psuO2ZAjskrEGfOqN1IdMvo="
+  },
+  "stress-76": {
+    "entries": 694,
+    "hits": 18,
+    "damage": 1032.27438,
+    "poise": 300,
+    "sp": 269.86667,
+    "digest": "W9573PO+17K0GIJ6xjybOqYf7rGUvj+2A0gsXTsxo/g="
+  },
+  "stress-77": {
+    "entries": 651,
+    "hits": 21,
+    "damage": 4094.45558,
+    "poise": 300,
+    "sp": 256,
+    "digest": "aY/ls5YDoARIDmfKOSMsdrBRl7v6jBbm2cUQ6fI1exI="
+  },
+  "stress-78": {
+    "entries": 684,
+    "hits": 18,
+    "damage": 1402.04526,
+    "poise": 300,
+    "sp": 256.8,
+    "digest": "nv6FkQPDUK5f60IJp5KqKXL6Su/k/KlZ0k8RfOnuSU8="
+  },
+  "stress-79": {
+    "entries": 641,
+    "hits": 23,
+    "damage": 2919.07426,
+    "poise": 300,
+    "sp": 254.66667,
+    "digest": "RjJTxLgJ5HPhHNX6uwJpZQWdztlfRcrO51XECLQ28vA="
+  },
+  "stress-80": {
+    "entries": 469,
+    "hits": 9,
+    "damage": 564.95268,
+    "poise": 300,
+    "sp": 245.86667,
+    "digest": "QWC8dKH9XR/LMcSefiSJKzVbjLXuRXbeCkCg8Bt4GAg="
+  },
+  "stress-81": {
+    "entries": 500,
+    "hits": 18,
+    "damage": 1453.2443,
+    "poise": 300,
+    "sp": 239.46667,
+    "digest": "V1iRjvkzgTf1oGQmHQKuvL+TRf5HH5m/wQE3Rt9rk/o="
+  },
+  "stress-82": {
+    "entries": 551,
+    "hits": 18,
+    "damage": 3243.37833,
+    "poise": 300,
+    "sp": 236.53333,
+    "digest": "8PEzg+8uvElD1YhEFYixSnhuEYUYDfnWrfZg4auQL4E="
+  },
+  "stress-83": {
+    "entries": 840,
+    "hits": 26,
+    "damage": 4130.64773,
+    "poise": 300,
+    "sp": 260,
+    "digest": "An3iZcBIAiqb9m4pMabDbFJKoKuO+r6jLdlaStABig8="
+  },
+  "stress-84": {
+    "entries": 389,
+    "hits": 10,
+    "damage": 258.08819,
+    "poise": 300,
+    "sp": 235.2,
+    "digest": "yrj2SroCF/KWs1QHY7ZGvZB5/oS1ggZbKRdrQf+2gTM="
+  },
+  "stress-85": {
+    "entries": 1004,
+    "hits": 38,
+    "damage": 3619.32609,
+    "poise": 300,
+    "sp": 273.6,
+    "digest": "Wfr3u1MTG3SLp/iGgzZ9zr0YNS0n1N3iWSTXOGSYEo8="
+  },
+  "stress-86": {
+    "entries": 763,
+    "hits": 24,
+    "damage": 4567.46081,
+    "poise": 300,
+    "sp": 260.8,
+    "digest": "droznfQe224ezPkYHN6TwfAgfXLgcHVNJ76RnhQeJ04="
+  },
+  "stress-87": {
+    "entries": 514,
+    "hits": 15,
+    "damage": 1799.99783,
+    "poise": 300,
+    "sp": 241.86667,
+    "digest": "MM6lNwzloqV2xTmS0CrCNj5aSX1cpfnl8auuji07l6U="
+  },
+  "stress-88": {
+    "entries": 426,
+    "hits": 8,
+    "damage": 304.31897,
+    "poise": 300,
+    "sp": 243.46667,
+    "digest": "Jf92DJnD+xe1zngPStOOciPxyGNt5HyPGfDMttjwBtM="
+  },
+  "stress-89": {
+    "entries": 525,
+    "hits": 14,
+    "damage": 458.86273,
+    "poise": 300,
+    "sp": 247.46667,
+    "digest": "ciyPAOocDQYi6MApVa/fYafHu7XDMMGHZQlAq7EBVK4="
+  },
+  "stress-90": {
+    "entries": 558,
+    "hits": 18,
+    "damage": 3242.53989,
+    "poise": 300,
+    "sp": 238.93333,
+    "digest": "ijcKLeI9pyeF9RBzl7Lqf0WBfQSkjwDzLLIgJW++MQA="
+  },
+  "stress-91": {
+    "entries": 815,
+    "hits": 24,
+    "damage": 1970.68969,
+    "poise": 300,
+    "sp": 265.06667,
+    "digest": "vzrHpF/8cQpLsK9TDd8O9xUOT3/tvtwikYCh47Xojq4="
+  },
+  "stress-92": {
+    "entries": 563,
+    "hits": 12,
+    "damage": 705.20306,
+    "poise": 300,
+    "sp": 258.66667,
+    "digest": "Mllb0XtpP1u7PzbvJIzddJl2tyATcUmzAVVuJAqEi7s="
+  },
+  "stress-93": {
+    "entries": 592,
+    "hits": 17,
+    "damage": 587.73941,
+    "poise": 300,
+    "sp": 255.46667,
+    "digest": "9rok+7Oe1w4HjhWsqTGhvOCVTnjO0YaULieC9tOVEs0="
+  },
+  "stress-94": {
+    "entries": 643,
+    "hits": 21,
+    "damage": 1392.80744,
+    "poise": 300,
+    "sp": 249.86667,
+    "digest": "SQmXC+ZbUuE+lp1KeNtHIS/v147N/Zb334VsAJyA7TA="
+  },
+  "stress-95": {
+    "entries": 808,
+    "hits": 29,
+    "damage": 3929.47763,
+    "poise": 300,
+    "sp": 264.8,
+    "digest": "hkY6w9ayxDRyGpbyxqCoEPUoghAbCkV8E52VecMH5NM="
+  },
+  "stress-96": {
+    "entries": 532,
+    "hits": 8,
+    "damage": 588.2613,
+    "poise": 300,
+    "sp": 253.33333,
+    "digest": "S8lQnknOyBs+AfPgyizZIQ2CHlJGvuCbDVnu1kafiyk="
+  },
+  "stress-97": {
+    "entries": 760,
+    "hits": 23,
+    "damage": 2339.52158,
+    "poise": 300,
+    "sp": 266.4,
+    "digest": "/dp3IfpBv02c6hZoSJJ/bz81iBK6KUW4PnM0ESl2mO4="
+  },
+  "stress-98": {
+    "entries": 716,
+    "hits": 25,
+    "damage": 12868.80236,
+    "poise": 300,
+    "sp": 261.33333,
+    "digest": "qGxypWLVAghGQxL4kQ8Eisbj3TUpHmKJJQu719fBhEs="
+  },
+  "stress-99": {
+    "entries": 975,
+    "hits": 31,
+    "damage": 4061.96066,
+    "poise": 300,
+    "sp": 278.66667,
+    "digest": "35/9nGr1Z2hpNR2rj1z8xK0x6ncnJ1HhLrk7YMwDuEQ="
+  },
+  "stress-100": {
+    "entries": 694,
+    "hits": 13,
+    "damage": 836.66897,
+    "poise": 300,
+    "sp": 271.2,
+    "digest": "aa89RBGgURqM1xbPK1c4yxBvgBW8FG1tKgfnCkr1TlM="
+  },
+  "stress-101": {
+    "entries": 846,
+    "hits": 24,
+    "damage": 3459.18514,
+    "poise": 300,
+    "sp": 280,
+    "digest": "yvHifvvu5B7XZ+T+N84lneUur7YsrTdh0RPhetS9ioA="
+  },
+  "stress-102": {
+    "entries": 579,
+    "hits": 17,
+    "damage": 2000.01907,
+    "poise": 300,
+    "sp": 249.06667,
+    "digest": "+sgXuGxx4josD1flzhrBJ8RTdO4bgwoduxm935MJr70="
+  },
+  "stress-103": {
+    "entries": 641,
+    "hits": 24,
+    "damage": 7015.68746,
+    "poise": 300,
+    "sp": 251.46667,
+    "digest": "ad5+nP8tDJuQtSLYevirLcvOw6+9ZkxDaqzZ8TGlAIU="
+  },
+  "stress-104": {
+    "entries": 505,
+    "hits": 10,
+    "damage": 2293.54559,
+    "poise": 300,
+    "sp": 250.66667,
+    "digest": "qo8vcc/BPpIRds7X9r70ol1t1PTxpWF1FHzxLFu4TtY="
+  },
+  "stress-105": {
+    "entries": 460,
+    "hits": 14,
+    "damage": 833.79619,
+    "poise": 300,
+    "sp": 241.33333,
+    "digest": "v3z/t2dz9LO70s1kHy9ApN+LNw07D1N7A7Fb0k78AsE="
+  },
+  "stress-106": {
+    "entries": 766,
+    "hits": 23,
+    "damage": 858.79788,
+    "poise": 300,
+    "sp": 265.06667,
+    "digest": "1eNiKqvFlEAMEKu2eSUEsWBww5Rdw2FMaxAQJ6H1QmI="
+  },
+  "stress-107": {
+    "entries": 957,
+    "hits": 29,
+    "damage": 1695.52145,
+    "poise": 300,
+    "sp": 278.4,
+    "digest": "+AsGiAlCGxuJapGS4Qmq6QFe/ccUgeHK4sYYVxYp1Dk="
+  },
+  "stress-108": {
+    "entries": 508,
+    "hits": 14,
+    "damage": 716.91165,
+    "poise": 300,
+    "sp": 244.53333,
+    "digest": "RCmBNESWR7Ml35U2Yfg5BJPbxteni1Wm+Gbt3hKCzY0="
+  },
+  "stress-109": {
+    "entries": 757,
+    "hits": 22,
+    "damage": 5274.8868,
+    "poise": 300,
+    "sp": 263.73333,
+    "digest": "prHT+ngtGXwMETWfZWPyKaaVDIt1uHSYfB8/ips/deE="
+  },
+  "stress-110": {
+    "entries": 879,
+    "hits": 31,
+    "damage": 2782.12185,
+    "poise": 300,
+    "sp": 260.8,
+    "digest": "dapawnJxSZ5+459fgw2XwA0Qt5mXqxS3roqXhh9BBuQ="
+  },
+  "stress-111": {
+    "entries": 751,
+    "hits": 23,
+    "damage": 695.21757,
+    "poise": 300,
+    "sp": 261.33333,
+    "digest": "AHyQAET1ImfDRsGKzm/7erNwlyBTGYipiUU8xYwpcbA="
+  },
+  "stress-112": {
+    "entries": 360,
+    "hits": 8,
+    "damage": 708.61633,
+    "poise": 300,
+    "sp": 237.6,
+    "digest": "BFgtzum+qO1sPO3hqHXE/s2s6ADWfZCSq3P7WK/WjXs="
+  },
+  "stress-113": {
+    "entries": 949,
+    "hits": 26,
+    "damage": 1847.86959,
+    "poise": 300,
+    "sp": 276,
+    "digest": "ax/+XwDiLQVDoZR8QD3GaBSl/4qdsR9hE0ZPcqJmnw0="
+  },
+  "stress-114": {
+    "entries": 910,
+    "hits": 27,
+    "damage": 2062.93719,
+    "poise": 300,
+    "sp": 270.4,
+    "digest": "YcdPy9ZSlyx0/aUxvp266h3OrDCxfj+4OcDNsbLS7e0="
+  },
+  "stress-115": {
+    "entries": 716,
+    "hits": 25,
+    "damage": 3728.28326,
+    "poise": 300,
+    "sp": 247.46667,
+    "digest": "wnlmMuEo2raCLe0LR42KvonC89AoZYH7exuoNa7Zm1A="
+  },
+  "stress-116": {
+    "entries": 349,
+    "hits": 7,
+    "damage": 323.17329,
+    "poise": 300,
+    "sp": 239.2,
+    "digest": "UXipke6NYXYBXQahiQlmNkDUA+jpSc7O4mpDWPZy4gI="
+  },
+  "stress-117": {
+    "entries": 559,
+    "hits": 21,
+    "damage": 320.81106,
+    "poise": 300,
+    "sp": 242.13333,
+    "digest": "JDXToromIMkGo3dQObidVZEcO+sryIRdUq3TL90HsqQ="
+  },
+  "stress-118": {
+    "entries": 804,
+    "hits": 31,
+    "damage": 7235.26974,
+    "poise": 300,
+    "sp": 255.73333,
+    "digest": "TILng5PXqxpQ5IQFSCfYs2r7uNpfC1g5btLpXUutSG0="
+  },
+  "stress-119": {
+    "entries": 752,
+    "hits": 23,
+    "damage": 3923.73904,
+    "poise": 300,
+    "sp": 266.93333,
+    "digest": "NhRTnz0XH9GmmmP2wxFPNz1roVnsHXy5NB+NF59mvV4="
+  },
+  "stress-120": {
+    "entries": 536,
+    "hits": 15,
+    "damage": 794.64905,
+    "poise": 300,
+    "sp": 246.13333,
+    "digest": "66LUGTUFX++fRD/LVT9QG0NhQXG+omm6AAjFaXo+5rY="
+  },
+  "stress-121": {
+    "entries": 864,
+    "hits": 28,
+    "damage": 13985.85813,
+    "poise": 300,
+    "sp": 263.73333,
+    "digest": "NfunwxH3EwaASeQewdwlw+p77+iscAp654/O00xB07E="
+  },
+  "stress-122": {
+    "entries": 529,
+    "hits": 21,
+    "damage": 2093.50336,
+    "poise": 300,
+    "sp": 238.93333,
+    "digest": "PifsdPA0iumIDTVZxarLgTJzHDFvrbAikXvEIoZya34="
+  },
+  "stress-123": {
+    "entries": 968,
+    "hits": 34,
+    "damage": 5662.04967,
+    "poise": 300,
+    "sp": 272.53333,
+    "digest": "bCfZTsqSk+php6VAdKVDdOoKBRS6h9z8H/O9NxegSUU="
+  },
+  "stress-124": {
+    "entries": 793,
+    "hits": 16,
+    "damage": 954.01992,
+    "poise": 300,
+    "sp": 276.53333,
+    "digest": "InWWN8J45OeaMGaPjzvzZGwpk6MrnhNRRE2s30jqmqE="
+  },
+  "stress-125": {
+    "entries": 843,
+    "hits": 25,
+    "damage": 1644.25464,
+    "poise": 300,
+    "sp": 267.73333,
+    "digest": "xQIbRPpUdWll4ceyCsNJPqBTJvaEpJEsFffTb2PJjZ4="
+  },
+  "stress-126": {
+    "entries": 364,
+    "hits": 10,
+    "damage": 586.80272,
+    "poise": 300,
+    "sp": 237.86667,
+    "digest": "x0Gd+UDPMMM9UcJ19CcKmu/JtiFpZ5/+MPAMX3e7Jc0="
+  },
+  "stress-127": {
+    "entries": 954,
+    "hits": 34,
+    "damage": 7569.24298,
+    "poise": 300,
+    "sp": 272.53333,
+    "digest": "eFVKWM6jij2uX+8otVPlJNbyMO45hZ+ez/FaCg06Zyg="
+  }
+}

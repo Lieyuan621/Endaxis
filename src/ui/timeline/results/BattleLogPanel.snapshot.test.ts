@@ -1,6 +1,7 @@
 import { createRenderer, h, nextTick, shallowRef, ssrContextKey, type ComponentOptions } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { TimelinePreview } from '../../../application/simulation/timelinePreview';
 import BattleLogPanel from './BattleLogPanel.vue';
 import type { TimelineBattleLogSnapshot } from './timelineBattleLogProjection';
 import {
@@ -92,6 +93,60 @@ it('locates preparation receipts at their negative frame without toggling the gr
     expect(f.locations).toEqual(
       Array.from({ length: 3 }, () => ({ frame: -60, castId: 'cast:1' })),
     );
+  } finally {
+    f.stop();
+  }
+});
+
+it('切换方案时丢弃迟到的日志，手动刷新前保留旧日志及其来源', async () => {
+  function deferred(name: string, damage: number) {
+    const details = log(name, damage);
+    const view = historyOf([firstEntry(details)]);
+    const ready = Promise.withResolvers<typeof view>();
+    const history = vi.fn(() => ready.promise);
+    const preview = new TimelinePreview(
+      { rows: [], prefix: 0, length: 1, frame: 0 },
+      {
+        history,
+        damage: vi.fn(),
+        originGraph: vi.fn(),
+        totals: vi.fn(),
+        release: vi.fn(),
+      },
+    );
+    return { log: { ...details, history: preview }, history, done: () => ready.resolve(view) };
+  }
+  const old = deferred('旧方案', 50);
+  const first = deferred('第一份', 100);
+  const next = deferred('第二份', 200);
+  const f = await mount(old.log);
+  try {
+    expect(old.history).toHaveBeenCalledOnce();
+    f.current.value = null;
+    await nextTick();
+    f.current.value = first.log;
+    await nextTick();
+    f.current.value = next.log;
+    await nextTick();
+    first.done();
+    await nextTick();
+    expect(f.panel.dirty.value).toBe(true);
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: '第一份',
+      damage: 100,
+    });
+    expect(next.history).not.toHaveBeenCalled();
+    const refresh = f.panel.refresh();
+    expect(f.panel.groupedEntries.value[0].damage).toBe(100);
+    next.done();
+    await refresh;
+    old.done();
+    await nextTick();
+    expect(f.panel.groupedEntries.value[0]).toMatchObject({
+      secondaryLabel: '第二份',
+      damage: 200,
+    });
+    expect(f.panel.dirty.value).toBe(false);
   } finally {
     f.stop();
   }

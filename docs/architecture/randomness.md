@@ -46,7 +46,7 @@ Buff、资源、治疗、实体生成和时间线跳转会改变后面的战斗�
 
 随机模式使用场景的 32 位全局种子建立可复现伪随机流。技能块可以保存独立种子；种子只在输入实际提交时登记，不能提前读取整条时间轴的未来输入。
 
-战斗切面保存随机配置、各流进度、期望序列位置和已经提交的技能块种子。回退或从切面继续后，同一输入与执行顺序必须得到相同结果。修改已经消费的技能块种子、用不同模式恢复切面或改变全局种子恢复已有随机状态都应明确失败。
+随机模式和全局种子属于只读战斗程序。切面保留各流进度、期望序列位置、取样次数和施放身份。恢复后执行相同输入，结果和各类取样次数都应一致。更改模式或全局种子需要重新编译。编辑单个技能的种子时，最迟从该输入登记前的切面重新推进。
 
 随机结果依赖实际执行顺序。删除、增加或提前一个同流概率条件，可能改变后续结果；生成器不能随意保留会消费样本但已无战斗作用的条件。
 
@@ -68,14 +68,12 @@ Buff、资源、治疗、实体生成和时间线跳转会改变后面的战斗�
 - **原生随机算法**：当前随机模式保证 Endaxis 内部可复现，尚未宣称复刻游戏进程的随机数算法、初始状态或各子系统共享顺序。
 - **空概率分支**：审计生成定义中两边均为空或战斗结果相同的概率条件，确认哪些来自纯表现随机，并在转换器中证明后删除，避免挤占后续有效样本。
 - **随机作用域**：继续核对原生概率是按全局、角色、Buff 实例、技能实例还是其他对象共享状态；当前来源序列和技能块种子是模拟策略，不冒充原生对象布局。
-- **随机位置与目标**：当前不模拟随机弹道。以后加入多敌人或空间模拟时，需要重新确认目标选择、命中上限和碰撞顺序。
+- **随机位置与目标**：当前不模拟随机弹道。多敌人命中由目标查询与投射物回调决定。若引入随机落点，需要重新核对目标选择、命中上限和碰撞顺序。
 - **新的概率消费者**：每次接入会影响伤害、Buff、资源、实体数量或时序的新概率分支，都要检查两种模式、切面恢复、技能块独立种子和执行顺序。
 
 ## 代码入口
 
-- [simulationRandom.ts](../../src/core/combat/random/simulationRandom.ts)：模式、种子、流划分和可恢复取样。
-- [actionBlackboardOperationExecutor.ts](../../src/core/combat/actions/actionBlackboardOperationExecutor.ts)：通用 `probability` 条件。
-- [playerDamageOperationExecutor.ts](../../src/core/combat/damage/playerDamageOperationExecutor.ts)：暴击、期望伤害和暴击后效策略。
-- [healthDamage.ts](../../src/core/combat/damage/healthDamage.ts)：伤害结果与暴击后效事件的边界。
-- [scenarioSimulationService.ts](../../src/application/simulation/scenarioSimulationService.ts)：从场景创建随机源并接入正式模拟。
-- [environmentState.ts](../../src/core/combat/state/environmentState.ts)：进入战斗切面的随机状态。
+- [方案配置](../../src/core/combat/random/simulationRandom.ts)声明模式与全局种子。
+- [随机流](../../packages/battle-kernel/rust/random.rs)按事件种类、来源和施放身份分配取样序列。[World](../../packages/battle-kernel/rust/model.rs) 保存流状态与取样计数。
+- [条件判断](../../packages/battle-kernel/rust/conditions.rs)和[伤害结算](../../packages/battle-kernel/rust/damage.rs)在实际执行时取样。未进入的分支不消费随机数。
+- [切面检查](../../tools/performance/README.md)在两种模式下比较完整结果、回执和恢复后的取样次数。

@@ -1,15 +1,10 @@
-import { testCombatOperations } from '../../../../src/test/combatOperations';
+import { graphBattle } from '../../../../src/application/simulation/testSupport/skillGraphFixture';
+
 import type * as Contract from '../../../../packages/game-data-contract/src/equipment.ts';
 import { extractDefinitionDataNodes } from '../../src/compiler/extractGraphDataNodes.ts';
 /** 用实际装备宿主、事件分发和动作执行器验证运行入口的黑板初值裁剪。 */
 import { describe, expect, it } from 'vitest';
-import { EquipmentEventRuntime } from '../../../../src/core/combat/abilities/equipmentEventRuntime.ts';
-import { resolveActionValueOperand } from '../../../../src/core/combat/actions/actionBlackboard.ts';
-import { ActionBlackboardOperationExecutor } from '../../../../src/core/combat/actions/actionBlackboardOperationExecutor.ts';
-import { CombatActionSequenceRuntime } from '../../../../src/core/combat/actions/combatActionSequenceRuntime.ts';
-import { createNativeEventFixture } from '../../../../src/core/combat/events/nativeEventTestFixture.ts';
-import { ActionGraphDefinitionRepository } from '../../../../src/core/compiler/actionGraphDefinitionRepository.ts';
-import { compileGearSetContribution } from '../../../../src/core/compiler/compileEquipment.ts';
+
 import { finalizeGearSetDefinition } from '../../src/compiler/finalizeDefinitions.ts';
 import type {
   ActionGraphNode,
@@ -53,56 +48,27 @@ function chain(
   return { $sequence: actions.length === 0 ? null : `${prefix}-0` };
 }
 
-/** 与装配器相同：启用/初始化和所有事件响应共享装备宿主的同一黑板。 */
 function executeContribution(definition: GearSetDefinition) {
-  const compiled = compileGearSetContribution(
-    extractDefinitionDataNodes<Contract.GearSetDefinition>(definition),
+  const gearSet = extractDefinitionDataNodes<Contract.GearSetDefinition>(definition);
+  const battle = graphBattle(
     {
-      main: 'agility',
-      secondary: 'intellect',
-    },
-    new ActionGraphDefinitionRepository(),
-  );
-  const native = createNativeEventFixture();
-  const amounts: number[] = [];
-  const operations = testCombatOperations(
-    { blackboard: new ActionBlackboardOperationExecutor() },
-    {
-      execute(step, context) {
-        if (step.kind !== 'changeResource') throw new Error(`unexpected test action ${step.kind}`);
-        amounts.push(
-          typeof step.parameters.amount === 'number'
-            ? step.parameters.amount
-            : resolveActionValueOperand(step.parameters.amount, context!.blackboard),
-        );
-        return true;
-      },
-      evaluate: () => {
-        throw new Error('unexpected test condition');
+      nodes: {
+        entry: {
+          action: {
+            kind: 'dealDamage',
+            parameters: { damageType: 'physical', attackScale: 1, tags: ['normalSkill'] },
+          },
+          next: null,
+        },
       },
     },
+    { gearSet },
   );
-  const host = new EquipmentEventRuntime(
-    native.semanticEvents,
-    'operator_fixture',
-    [compiled],
-    () => operations,
-  );
-  try {
-    const blackboard = host.blackboardFor(0);
-    const initialization = new CombatActionSequenceRuntime(operations, { blackboard });
-    for (const program of [compiled.enableSequence, compiled.initializationSequence]) {
-      if (program === undefined) continue;
-      const action = initialization.createSequence(program);
-      action.reset();
-      action.executeInstant();
-    }
-    host.enable(0);
-    native.emitOutputDamage({ sourceId: 'operator_fixture', tags: ['normalSkill'] });
-    return { amounts, values: blackboard.snapshot() };
-  } finally {
-    host.dispose();
-  }
+  return battle
+    .run()
+    .receiptHistory.toArray()
+    .filter(e => e.event === 'SpChanged')
+    .map(e => e.data?.baseValue);
 }
 
 describe('有运行入口的装备贡献按键裁剪初值', () => {
@@ -151,10 +117,8 @@ describe('有运行入口的装备贡献按键裁剪初值', () => {
       'secondGate',
       'secondValue',
     ]);
-    expect(executeContribution(input).amounts).toEqual([2, 3, 4]);
-    expect(executeContribution(applied.definition).amounts).toEqual(
-      executeContribution(input).amounts,
-    );
+    expect(executeContribution(input)).toEqual([2, 3, 4]);
+    expect(executeContribution(applied.definition)).toEqual(executeContribution(input));
     const report = finalizeGearSetDefinition(input, 'report');
     expect(report.definition).toEqual(extractDefinitionDataNodes(input));
     expect(report.report.equipmentValues).toEqual(applied.report.equipmentValues);
@@ -206,8 +170,17 @@ describe('有运行入口的装备贡献按键裁剪初值', () => {
     };
     const result = finalizeGearSetDefinition(input);
     expect(result.definition.blackboard).toEqual({ written: 3.000001 });
-    expect(executeContribution(input).values.written).toBe(3.000001);
-    expect(executeContribution(result.definition).values.written).toBe(3.000001);
+    const observe = (source: GearSetDefinition) =>
+      executeContribution({
+        ...source,
+        eventHandlers: [{ key: 'read', event: hit, sequence: { $sequence: 'read' } }],
+        actionGraph: {
+          main: { nodes: { ...nodes, read: { action: spend('written'), next: null } } },
+          macros: {},
+        },
+      });
+    expect(observe(input)).toEqual([Math.fround(3.000001)]);
+    expect(observe(result.definition)).toEqual(observe(input));
     expect(result.definition.initializationSequence).toEqual(input.initializationSequence);
   });
 

@@ -7,6 +7,7 @@
  *       默认分别使用两个仓库的 .venv/Scripts/python.exe；--workers 默认 2；
  *       --work-root <工作目录>，默认 tmp/local-game-data-cache；
  *       --contract-values-root <离线合约补充目录>；--publish 写入正式资源目录。
+ *       --audit-base <Git 提交> 对照版本；可重复给出 --timelines <存档或目录>，单独使用时基准为 HEAD。
  *       --check-inputs 只检查输入和工具环境；--help 显示参数。
  *
  * 先按各仓库的说明准备运行环境；本脚本不安装依赖或初始化子模块。
@@ -24,6 +25,7 @@ export const INSTALLED_GAME_HELP = `Usage: npm run rebuild:game-data:local --
   --game-root <game> --ake-tool-root <AKEDatabase/tools/ake-data-tool>
   --data-tool-root <endaxis-data-tool> [--python <data-tool-python>] [--ake-python <ake-python>] [--workers 2]
   [--work-root <cache>] [--contract-values-root <directory>]
+  [--audit-base <commit>] [--timelines <project.json|directory>] ...
   [--publish | --check-inputs]
 Exports TableCfg, Json, images and supplemental data, then generates and validates
 Endaxis resources. --publish writes local resource files; nothing is uploaded.

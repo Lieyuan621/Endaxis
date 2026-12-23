@@ -20,9 +20,12 @@ const mocks = vi.hoisted(() => ({
   assets: vi.fn(),
   operatorSimulation: vi.fn(),
   equipmentSimulation: vi.fn(),
+  update: vi.fn(),
   publish: vi.fn(),
   locales: vi.fn(),
 }));
+
+vi.mock('../scripts/auditGameDataUpdate.ts', () => ({ auditGameDataUpdate: mocks.update }));
 
 vi.mock('../scripts/contractSources.ts', () => ({
   prepareContractSources: async () => undefined,
@@ -318,6 +321,29 @@ describe('完整重建的统一战斗定义阶段', () => {
       });
   });
 
+  it('在发布前对照完整候选，版本验收失败保留正式目录', async () => {
+    const { root, args } = await setup();
+    mocks.update.mockRejectedValueOnce(new Error('已发布的出生配置引用失效'));
+    const audit = { base: 'HEAD', timelines: ['projects'] };
+    const { report, exitCode } = await rebuildGameData({ ...args, audit }, root);
+    expect(mocks.update).toHaveBeenCalledWith(
+      audit,
+      report.candidateRoot,
+      path.join(report.runRoot, 'audit', 'update'),
+    );
+    expect(mocks.update.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.equipmentSimulation.mock.invocationCallOrder[0]!,
+    );
+    expect(report.stages).toContainEqual({
+      id: 'version-comparison',
+      status: 'failed',
+      detail: '已发布的出生配置引用失效',
+    });
+    expect(exitCode).toBe(1);
+    expect(report.published).toBe(false);
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+
   it('仅调用两轮联合入口，第二轮通过后才开启候选验证和发布', async () => {
     const { root, sourceRoot, args } = await setup();
     const helper = path.join(root, 'src/data/operators/helper.ts');
@@ -339,6 +365,7 @@ describe('完整重建的统一战斗定义阶段', () => {
     expect(report.stages.filter(stage => stage.status !== 'passed')).toEqual([]);
     expect(exitCode).toBe(0);
     expect(report.published).toBe(true);
+    expect(mocks.update).not.toHaveBeenCalled();
     const [first, second] = mocks.combat.mock.calls.map(call => call[0]);
     expect(first).toMatchObject({ sourceRoot, check: false });
     expect(second).toEqual({ ...first, check: true });

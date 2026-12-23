@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { CombatReceiptCollector } from '../combat/receipt/combatReceipt';
-import type { AppliedDamageModifier } from '../combat/damage/damageScale';
+import type { AppliedDamageModifier } from '../combat/receipt/combatFacts';
 import type { DamageModifierSide } from '../../../packages/game-data-contract/src/modifiers';
 import { CombatObjectOrigins } from './combatObjectOrigins';
 import { projectHitDamageContribution } from './damageContribution';

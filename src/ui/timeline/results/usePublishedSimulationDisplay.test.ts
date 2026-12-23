@@ -8,6 +8,52 @@ import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
 import { projectTimelineEditor } from '../timelineEditorViewModel';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { usePublishedSimulationDisplay } from './usePublishedSimulationDisplay';
+import { timelineReceiptGroups } from './timelineReceiptGroups';
+import { createTimelineLabelLookup } from './timelineLabelLookup';
+
+it('投影按原序复用同一份历史中的事实，发布新结果时保留旧视图', () => {
+  const receipts = new CombatReceiptCollector();
+  for (const event of [
+    'SkillInputProcessed',
+    'CombatConditionEvaluated',
+    'BuffApplied',
+    'DamageApplied',
+    'ElementalInflictionApplied',
+    'AbilityEntitySpawned',
+    'AbilityEntityFinished',
+    'TimeDilationStarted',
+    'PoiseApplied',
+    'EnemyHealthCleared',
+    'SkillInputGroupBlocked',
+  ])
+    receipts.record({ event, frame: 1, time: 1 / 30 });
+  const history = receipts.history.snapshot();
+  const groups = timelineReceiptGroups(history);
+  expect(timelineReceiptGroups(history)).toBe(groups);
+  expect(groups.actions.map(e => e.sequence)).toEqual([0, 5, 10]);
+  expect(groups.effects.map(e => e.sequence)).toEqual([2, 3, 4, 6]);
+  expect(groups.operatorStates.map(e => e.sequence)).toEqual([2, 5, 6]);
+  expect(groups.vitals.map(e => e.sequence)).toEqual([3, 8, 9]);
+  expect(groups.inflictions[0]).toBe(groups.effects[2]);
+  expect(groups.vitals[0]).toBe(history.get(3));
+  expect(groups.timeDilation[0]).toBe(history.get(7));
+  expect(history.get(1)?.event).toBe('CombatConditionEvaluated');
+  receipts.record({ event: 'HealingApplied', frame: 2, time: 2 / 30 });
+  expect(timelineReceiptGroups(receipts.history.snapshot()).vitals).toHaveLength(4);
+  expect(groups.vitals).toHaveLength(3);
+});
+
+it('同一名称只解析一次，切换语言后按需刷新', () => {
+  const locale = shallowRef('zh');
+  const translate = vi.fn((key: string) => locale.value + '/' + key);
+  const name = createTimelineLabelLookup(translate);
+  const text = computed(() => [name('fire'), name('fire'), name('ice')]);
+  expect(text.value).toEqual(['zh/fire', 'zh/fire', 'zh/ice']);
+  expect(translate).toHaveBeenCalledTimes(2);
+  locale.value = 'en';
+  expect(text.value).toEqual(['en/fire', 'en/fire', 'en/ice']);
+  expect(translate).toHaveBeenCalledTimes(4);
+});
 
 it('captures on publication, shares history and clears all display sources synchronously', () => {
   const published = shallowRef<PublishedScenarioSimulation | null>(null);

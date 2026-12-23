@@ -4,11 +4,21 @@ import type {
   ActionGraphResourceDefinition,
 } from '../../../packages/game-data-contract/src/actionGraph.ts';
 import {
+  COMBAT_STEP_KINDS,
+  type CombatStepKind,
+} from '../../../packages/game-data-contract/src/actions.ts';
+import {
   graphDataNode,
   graphDataReferenceType,
   graphDataExpression,
   isGraphDataReference,
 } from './actionGraphData.ts';
+
+const stepKinds = new Set<string>(COMBAT_STEP_KINDS);
+
+export function isCombatStepKind(kind: string): kind is CombatStepKind {
+  return stepKinds.has(kind);
+}
 
 /** 按依赖在前的顺序返回节点。长转接链、宏调用链与动作序列都不占用调用栈。 */
 function dependencyOrder(edges: ReadonlyMap<string, readonly string[]>, cycle: string) {
@@ -153,7 +163,7 @@ function validateGraph(
     reference(entry.$sequence, scope?.parameters ? `${name}.entry` : `entries[${index}]`),
   );
   dependencyOrder(dependencies, 'recursive action graph');
-  return { dataOrder, dependencies };
+  return { dataOrder, dependencies, dataCalls };
 }
 
 /** 主图与宏图各自检查，宏调用图另行检查递归。返回的顺序供编译直接使用。 */

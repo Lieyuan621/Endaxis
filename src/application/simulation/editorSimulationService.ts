@@ -1,10 +1,15 @@
 import type { GameDataRepository } from '../../core/game-data/gameDataRepository';
-import { createScenarioSimulationService } from './createScenarioSimulationService';
+import battleUrl from '../../../packages/battle-kernel/compiled/battle.wasm?url';
+import { EditorSimulation } from './editorSimulation';
+import { loadBattleModule } from '../../../packages/battle-kernel/bridge/loadModule';
 
-/** 使用页面已经装配好的仓库创建模拟服务，不在应用层再次加载或覆盖游戏定义。 */
-export function createEditorSimulationService(
-  repository: GameDataRepository,
-  performanceNow?: () => number,
-) {
-  return createScenarioSimulationService(repository, { reuseCheckpoint: true, performanceNow });
+// 每个线程只编译一次模块。仓库变化时重新创建战斗会话，不共用内存或切面。
+let modulePromise: Promise<WebAssembly.Module> | undefined;
+
+export async function createEditorSimulationService(repository: GameDataRepository) {
+  modulePromise ??= loadBattleModule(battleUrl).catch(error => {
+    modulePromise = undefined;
+    throw error;
+  });
+  return new EditorSimulation(repository, await modulePromise);
 }
