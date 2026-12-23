@@ -4,19 +4,46 @@
 
 ## 环境与启动
 
-使用 Node.js 22.12 或更高版本和 npm。数据工具和元数据准备脚本需要 Node 直接执行 TypeScript。
+先安装 [Node.js](https://nodejs.org/) 22.12 或更高版本和 npm，在仓库根目录运行 `npm ci` 安装依赖。
 
-在仓库根目录执行：
+本地开发、构建和模拟测试都要将[战斗内核](../../packages/battle-kernel/README.md)编译成 WebAssembly（Wasm）。以下两种方式任选其一。浏览器自带 Wasm 运行时。
+
+### 方式一 · 只在项目内安装
 
 ```sh
-npm ci
+npm run setup:rust
+```
+
+脚本从 Rust 官方站点下载并校验 rustup，在 `tmp/rust/` 安装与 [CI](../../.github/workflows/ci.yml) 相同的 Rust 1.87.0、Cargo 和 `wasm32-unknown-unknown` 编译目标。支持 Windows、macOS 和 Linux（glibc）的 x64、ARM64 环境。
+
+项目的 npm 命令优先使用这套工具链，不修改系统 `PATH` 和用户的 Rust 配置。重复运行安装命令会检查并复用已有工具链。删除 `tmp/rust/` 后，项目会重新使用终端里的 Rust。
+
+### 方式二 · 使用系统中的 Rust
+
+已有 Rust 的开发者可以直接添加 [Wasm 编译目标](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html)。首次安装 Rust 时可使用 [rustup](https://rust-lang.org/tools/install/)。
+
+- Windows 用户下载并运行与系统架构对应的 `rustup-init.exe`，按提示安装。若提示缺少 Visual Studio C++ 生成工具，按向导补装。
+- macOS、Linux 和 WSL 用户在开发所用的终端中执行官方安装命令 `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`。
+
+安装后重新打开终端。使用 IDE 内置终端时，重启 IDE 以加载新的 `PATH`。在仓库根目录执行以下命令。
+
+```sh
+rustc --version
+cargo --version
 rustup target add wasm32-unknown-unknown
+```
+
+每套 Rust 工具链只需添加一次编译目标。切换版本后可用 `rustup target list --installed` 检查当前工具链是否已安装 `wasm32-unknown-unknown`。
+
+### 启动编辑器
+
+```sh
 npm run dev
 ```
 
-打开终端实际显示的地址。普通界面开发使用仓库内的生成数据，不需要下载原始游戏资源，也不需要启动 VFS 或 Unity worker。
+`npm run dev` 会先编译 `battle.wasm`，再启动 Vite。打开终端显示的地址即可。仅验证内核构建时可运行 `npm run build:battle`。普通界面开发使用仓库内的生成数据，不需要下载原始游戏资源，也不需要启动 VFS 或 Unity worker。
 
-依赖版本由 `package-lock.json` 锁定，使用 `npm ci` 安装。不要在同一工作树混用包管理器生成不同依赖树。
+依赖版本由 `package-lock.json` 锁定。不要在同一工作树混用包管理器生成不同依赖树。
 
 `.node-version` 指定最低验证版本，`package.json` 的 `packageManager` 记录维护锁文件所用的 npm 版本。更新依赖时一并提交清单和锁文件，安装验证使用 `npm ci`，避免依赖本机已有的包。
 
@@ -46,8 +73,6 @@ npm run dev
 GitHub Actions 在 Linux 和 Windows 上从锁文件安装，依次检查应用、公共契约、编译器与工具类型，运行测试并构建。离线工具可单独执行 `npm run type-check:tools` 和 `npm run test:tools -- --maxWorkers=1`。自动检查不依赖个人游戏资源，也不发布站点。
 
 界面修改必须在浏览器检查实际操作、文字、主题、缩放和布局。模拟修改除总伤外还应核对命中、资源、状态和事件顺序；恢复修改使用[切面检查工具](../../tools/performance/README.md)。
-
-启动、构建和模拟测试会自动编译[战斗内核](../../packages/battle-kernel/README.md)。请先安装 Rust 和 Cargo，CI 使用 Rust 1.87.0。
 
 ## 构建与静态部署
 
@@ -90,6 +115,9 @@ npm run preview
 
 ## 常见阻塞
 
+- `npm run setup:rust` 首次安装需要访问 `static.rust-lang.org`。设置了 `HTTPS_PROXY` 时，脚本使用系统的 `curl` 下载 rustup。
+- 找不到 `rustc` 或 `cargo`（`ENOENT`）时，可运行 `npm run setup:rust`。如果使用系统 Rust，请确认终端的 `PATH` 包含 rustup 的工具目录，通常为 Windows 的 `%USERPROFILE%\.cargo\bin` 或 macOS、Linux 的 `~/.cargo/bin`。
+- 系统 Rust 缺少 Wasm 编译目标时，运行 `rustup target add wasm32-unknown-unknown`，再用 `npm run build:battle` 验证。
 - TypeScript 直接执行参数不被识别：检查 Node 版本，不要删掉脚本参数绕过。
 - 节点字段与契约不一致：按[节点描述工具](../../tools/editor/README.md)重新生成并检查差异，不手改生成文件。
 - 游戏来源下载或 Unity 导出失败：检查生成报告与来源版本，不能复制旧产物补缺。

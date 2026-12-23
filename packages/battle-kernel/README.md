@@ -6,13 +6,7 @@
 
 ## 运行编辑器
 
-安装 Node.js、Rust 和 Cargo，然后在仓库根目录执行以下命令。CI 使用 Rust 1.87.0。
-
-```sh
-npm ci
-rustup target add wasm32-unknown-unknown
-npm run dev
-```
+在仓库根目录运行 `npm ci`，再用 `npm run setup:rust` 准备项目内的 Rust 和 Wasm 编译目标。也可以按[开发指南](../../docs/development/README.md#环境与启动)使用系统中的 Rust。准备好依赖后，运行 `npm run dev` 启动编辑器。
 
 用 `npm run build` 构建网页。部署在子路径时可以追加 `-- --base /next/`。将输出目录中的 JS 和 Wasm 一起发布，确保服务器以 `application/wasm` 返回模块。改动 Rust 源码后需要重新运行构建或启动命令。也可以用 `npm run build:battle` 只更新内核及其二进制格式声明。
 
@@ -100,10 +94,15 @@ fn run(program: &SharedProgram) -> Result<f64, BattleError> {
 ## 验证
 
 ```sh
-cargo test --locked --manifest-path packages/battle-kernel/Cargo.toml
-cargo clippy --locked --manifest-path packages/battle-kernel/Cargo.toml --all-targets --features coverage -- -D warnings
 npm run test:wasm-battle
 npm run test:wasm-battle -- --corpus <项目文件或目录> --chrome
+```
+
+以上命令包含 Rust 单元测试和原生程序构建。Windows 上运行原生程序测试需要 Visual Studio 的 C++ 生成工具和 Windows SDK。单独使用系统中的 Cargo 和 Clippy 时，可在仓库根目录运行以下命令。
+
+```sh
+cargo test --locked --manifest-path packages/battle-kernel/Cargo.toml
+cargo clippy --locked --manifest-path packages/battle-kernel/Cargo.toml --all-targets --features coverage -- -D warnings
 ```
 
 默认检查从仓库的游戏数据构造示例，覆盖固定场景、全干员场景、切面恢复、技能试排、按键回放、开场属性、技能形态、动作图追踪和原生与 Wasm 的回执对照。可以组合以下参数。

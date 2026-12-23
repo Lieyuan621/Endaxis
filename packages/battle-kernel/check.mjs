@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { strict as assert } from 'node:assert';
 import { indexCorpus } from './inputs.mjs';
+import { runRust } from './toolchain.mjs';
 
 const base = import.meta.dirname;
 const {
@@ -38,6 +39,7 @@ const read = name => JSON.parse(readFileSync(resolve(base, 'analysis', name + '.
 for (const folder of ['analysis', 'compiled', 'examples'])
   mkdirSync(resolve(base, folder), { recursive: true });
 
+runRust('cargo', ['test', '--locked'], { cwd: base, stdio: 'inherit' });
 run('checks/examples');
 run('checks/survey', 'fixture');
 run('checks/survey', 'operators');

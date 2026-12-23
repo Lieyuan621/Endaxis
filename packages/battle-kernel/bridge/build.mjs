@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { runRust, wasmSysroot, wasmTarget } from '../toolchain.mjs';
 import { checkContract } from './contract.mjs';
 import { programWriters } from './programWriters.mjs';
 
@@ -21,10 +21,10 @@ function publish(file, content) {
 const audit = process.argv.includes('--coverage');
 const file = root + '/compiled/' + (audit ? 'audit' : 'battle') + '.wasm';
 // Panic 位置信息使用相对源文件名，使不同工作目录的产物能逐字节比较。
-const sysroot = execFileSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).trim();
+const sysroot = wasmSysroot();
 const flags =
   process.env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ?? process.env.RUSTFLAGS?.match(/\S+/g) ?? [];
-const messages = execFileSync(
+const messages = runRust(
   'cargo',
   [
     'build',
@@ -32,7 +32,7 @@ const messages = execFileSync(
     '--locked',
     '--release',
     '--target',
-    'wasm32-unknown-unknown',
+    wasmTarget,
     '--message-format',
     'json-render-diagnostics',
     ...(audit ? ['--features', 'coverage'] : []),

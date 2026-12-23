@@ -9,9 +9,10 @@ import { createExamples, exampleInputs } from './examples.mjs';
 import { makeEdit, scenario } from './scenario.mjs';
 import { corpusInput, module } from './support.mjs';
 import { corpus } from '../inputs.mjs';
+import { runRust } from '../toolchain.mjs';
 
 const projects = process.argv.includes('--corpus');
-const build = execFileSync(
+const build = runRust(
   'cargo',
   [
     'build',
