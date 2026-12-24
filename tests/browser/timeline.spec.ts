@@ -211,6 +211,38 @@ test.describe('移动端操作', () => {
     viewport: { width: 740, height: 900 },
   });
 
+  test('窄屏导入长名称项目后可立即使用方案工具栏', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/timeline');
+    const project = perlicaProject();
+    project.scenarios[0]!.name = '佩丽卡与管理员双人队连携爆发第一轮';
+    await page.locator('input.project-file-input').setInputFiles({
+      name: 'project.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(project)),
+    });
+    await page.getByRole('radio', { name: '完整覆盖' }).click();
+    await page.getByRole('button', { name: '确认完整覆盖' }).click();
+    const notice = await box(page.locator('.el-message').filter({ hasText: /已打开项目/ }));
+    const top = await box(page.locator('.mobile-topbar'));
+    const nav = await box(page.getByRole('navigation', { name: '应用导航' }));
+    expect(notice.y).toBeGreaterThanOrEqual(top.y + top.height);
+    expect(notice.y + notice.height).toBeLessThanOrEqual(nav.y);
+    await page.locator('.mobile-more-trigger').tap({ timeout: 900 });
+    await expect(page.locator('.mobile-more-panel')).toBeVisible();
+  });
+
+  test('窄屏复制方案后可立即展开方案列表', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/timeline');
+    await page.getByRole('button', { name: '复制当前方案' }).tap();
+    const select = page.locator('.mobile-scenario-select');
+    await expect(select).toContainText('副本');
+    await expect(page.getByText('方案已复制', { exact: true })).toBeVisible();
+    await select.tap({ timeout: 900 });
+    await expect(page.getByRole('option', { name: /副本/ })).toBeVisible();
+  });
+
   test('取消重命名后，下次打开时仍选中已保存的方案名', async ({ page }) => {
     const project = perlicaProject();
     await openProject(page, project);

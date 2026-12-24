@@ -1039,6 +1039,14 @@ const presetManagerSuspended = computed(
     pendingProjectImport.value !== null,
 );
 
+function notifyProjectSuccess(message: string) {
+  ElMessage.success(
+    mobileLayout.value
+      ? { message, placement: 'bottom', customClass: 'mobile-project-message' }
+      : message,
+  );
+}
+
 async function acceptOpenedProject(
   project: EndaxisProjectDocument,
   convertedLegacyProject: boolean,
@@ -1069,7 +1077,7 @@ async function acceptOpenedProject(
   editorClipboard.value = null;
   await nextTick();
   void ensureCurrentSimulation();
-  ElMessage.success(
+  notifyProjectSuccess(
     selection.mode === 'append'
       ? t('projectTransfer.imported', { count: selection.scenarioIds.length })
       : convertedLegacyProject
@@ -4396,6 +4404,7 @@ const projectMenu = useTimelineProjectMenu(
       resetDialogVisible.value = true;
     },
   },
+  notifyProjectSuccess,
 );
 
 function resetScenario(mode: TimelineResetMode): void {

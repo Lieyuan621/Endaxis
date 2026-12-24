@@ -2116,6 +2116,15 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .mobile-track-col.is-placement-muted {
   opacity: 0.48;
 }
+/* 项目操作成功提示避开顶部工具栏和底部导航，不拦截时间轴触摸。 */
+:global(.el-message.mobile-project-message.is-bottom) {
+  margin-bottom: calc(58px + env(safe-area-inset-bottom));
+  transform: none;
+  pointer-events: none;
+}
+:global(.mobile-project-message .el-message__content) {
+  line-height: 1.45;
+}
 .mobile-bottom-nav {
   min-height: 58px;
   flex: none;

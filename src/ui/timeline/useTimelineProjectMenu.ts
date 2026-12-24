@@ -39,6 +39,7 @@ export function useTimelineProjectMenu(
   snapshot: () => ProjectEditorSnapshot,
   boundary: ReturnType<typeof useAsyncModalBoundary>,
   files: ProjectFileActions,
+  notifySuccess: (message: string) => void,
 ) {
   const { t } = useI18n({ useScope: 'global' });
   function createScenario(mode: 'new' | 'duplicate'): void {
@@ -53,7 +54,7 @@ export function useTimelineProjectMenu(
           duplicateActiveScenario(current, t('timeline.scenario.copySuffix')),
         )
       )
-        ElMessage.success(t('timeline.scenario.duplicated'));
+        notifySuccess(t('timeline.scenario.duplicated'));
       return;
     }
     session.commit('addScenario', current =>
@@ -84,7 +85,7 @@ export function useTimelineProjectMenu(
     if (selected !== session.snapshot) return;
     const changed = session.commit('deleteScenario', deleteActiveScenario);
     if (!changed) return;
-    ElMessage.success(t('timeline.scenario.deleted'));
+    notifySuccess(t('timeline.scenario.deleted'));
   }
 
   return computed<TimelineProjectMenu>(() => {
