@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import TimelineMenuButton from './TimelineMenuButton.vue';
+import type { SelectionCommand } from './timelineKeyboardShortcuts';
+import { useTimelineShortcutLabel } from './timelineShortcutContext';
 import { EaCopyIcon, EaDeleteIcon } from '@/design-system';
 
-const shortcuts = { copy: 'Ctrl+C', cut: 'Ctrl+X', paste: 'Ctrl+V', delete: 'Delete' } as const;
-defineProps<{ action: keyof typeof shortcuts; hideShortcut?: boolean }>();
+const props = defineProps<{ action: SelectionCommand; hideShortcut?: boolean }>();
+const shortcutLabel = useTimelineShortcutLabel();
+const shortcut = computed(() => (props.hideShortcut ? '' : shortcutLabel(props.action)));
 const { t } = useI18n({ useScope: 'global' });
 </script>
 
@@ -26,11 +30,17 @@ const { t } = useI18n({ useScope: 'global' });
       </svg>
     </span>
     <span>{{ t(`common.${action}`) }}</span>
-    <kbd v-if="!hideShortcut">{{ shortcuts[action] }}</kbd>
+    <kbd v-if="shortcut" :title="shortcut">{{ shortcut }}</kbd>
   </TimelineMenuButton>
 </template>
 
 <style scoped>
+kbd {
+  max-width: min(48vw, 210px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .menu-icon {
   display: inline-flex;
   align-items: center;

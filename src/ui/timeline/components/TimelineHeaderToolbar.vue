@@ -22,6 +22,7 @@ import TimelinePreferenceRows from './TimelinePreferenceRows.vue';
 import ComboSkillPrioritySettings from './ComboSkillPrioritySettings.vue';
 import { resolveScenarioTabsScrollMask } from '../scenarioTabsScrollMask';
 import type { BattleSettingsCommands } from '../interaction/battleSettingsEditor';
+import { useTimelineShortcutLabel } from '../interaction/timelineShortcutContext';
 import {
   TIMELINE_VIEW_LAYER_IDS,
   type TimelineViewLayerId,
@@ -80,6 +81,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n({ useScope: 'global' });
+const shortcutLabel = useTimelineShortcutLabel();
+const cursorGuideShortcut = computed(() => shortcutLabel('toggleCursorGuide'));
 type HeaderMenu = 'project' | 'more' | 'display' | 'settings';
 const activeMenu = ref<HeaderMenu | null>(null);
 function menuVisibility(name: HeaderMenu) {
@@ -508,10 +511,12 @@ onBeforeUnmount(() => {
                   <path d="M7 6H5v2M17 6h2v2M7 18H5v-2M17 18h2v-2" />
                   <circle cx="12" cy="12" r="2.5" />
                 </svg>
-                <span class="timeline-display-guide__content"
-                  ><strong>{{ t('display.cursorGuide') }}</strong
-                  ><small>Ctrl + G</small></span
-                >
+                <span class="timeline-display-guide__content">
+                  <strong>{{ t('display.cursorGuide') }}</strong>
+                  <small v-if="cursorGuideShortcut" :title="cursorGuideShortcut">{{
+                    cursorGuideShortcut
+                  }}</small>
+                </span>
                 <svg
                   class="timeline-display-guide__check"
                   viewBox="0 0 16 16"
@@ -619,6 +624,7 @@ onBeforeUnmount(() => {
               <EaButton
                 type="button"
                 class="header-more-tool-tile"
+                :title="shortcutLabel('toggleBoxSelect') || undefined"
                 @click="$emit('toggleBoxSelect')"
                 :pressed="boxSelectEnabled"
               >
@@ -644,6 +650,7 @@ onBeforeUnmount(() => {
               <EaButton
                 type="button"
                 class="header-more-tool-tile"
+                :title="shortcutLabel('toggleConnectionTool') || undefined"
                 :disabled="scenarioReadOnly"
                 @click="$emit('toggleConnectionTool')"
                 :pressed="connectionToolEnabled"
@@ -696,7 +703,10 @@ onBeforeUnmount(() => {
                 class="header-more-action header-more-action--icon"
                 :title="t('timeline.header.shortcutsTooltip')"
                 :aria-label="t('timeline.header.shortcutsLabel')"
-                @click="$emit('shortcuts')"
+                @click="
+                  activeMenu = null;
+                  emit('shortcuts');
+                "
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -1114,14 +1124,18 @@ onBeforeUnmount(() => {
 }
 
 .timeline-display-guide__content strong {
+  flex-shrink: 0;
   font-size: 12px;
   font-weight: 700;
 }
 
 .timeline-display-guide__content small {
   margin-left: auto;
-  color: var(--ea-fg-faint);
-  font-size: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ea-fg-muted);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 

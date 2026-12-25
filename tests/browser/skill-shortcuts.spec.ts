@@ -103,7 +103,7 @@ test('折叠时用 Tab 换轨、重复选择单段技能和右键取消后再选
   await page.keyboard.press('1');
   await expect(ghost).toHaveText('普攻');
   await page.keyboard.press('1');
-  await expect(ghost).toHaveText('A1');
+  await expect(ghost).toHaveText('重击');
   await page.mouse.click(x + 200, y + 50, { button: 'right' });
   await expect(ghost).toHaveCount(0);
   await page.keyboard.press('1');

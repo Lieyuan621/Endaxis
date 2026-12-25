@@ -25,6 +25,7 @@ import type { TimelineTrackEffectLayout } from '../results/timelineTrackEffectLa
 import TimelineConnectorStroke from '../components/TimelineConnectorStroke.vue';
 import { useAppearance } from '../../appearance/useAppearance';
 import { adaptColorForLightSurface } from '../../gameColors';
+import { useTimelineShortcutLabel } from './timelineShortcutContext';
 
 interface Point {
   readonly x: number;
@@ -68,6 +69,8 @@ const emit = defineEmits<{
 const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n({ useScope: 'global' });
 const { appearance } = useAppearance();
+const shortcutLabel = useTimelineShortcutLabel();
+const deleteShortcut = computed(() => shortcutLabel('delete'));
 const hoveredSkillCastId = computed(() => props.skillHover.castId);
 
 const trackTops = computed(() => {
@@ -182,7 +185,9 @@ const previewPath = computed(() => {
         </linearGradient>
       </defs>
       <path class="connection-hit-area" :d="connection.path" :stroke="connection.end.color">
-        <title v-if="!scenarioReadOnly">{{ t('connection.deleteHint') }}</title>
+        <title v-if="!scenarioReadOnly && deleteShortcut">
+          {{ t('connection.deleteHint', { key: deleteShortcut }) }}
+        </title>
       </path>
       <TimelineConnectorStroke
         :path="connection.path"

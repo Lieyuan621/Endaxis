@@ -20,7 +20,8 @@ export interface ScenarioEditingSession {
   readonly readOnly: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
-  commit(commandName: string, command: ScenarioCommand): boolean;
+  /** 同一操作可复用一个标识合并相邻提交，仍逐次校验和发布文档。 */
+  commit(commandName: string, command: ScenarioCommand, historyGroup?: symbol): boolean;
   undo(): boolean;
   redo(): boolean;
   subscribe(subscriber: ScenarioEditorSubscriber): () => void;

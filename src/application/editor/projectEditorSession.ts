@@ -1,4 +1,5 @@
 import { pruneHitOverrides } from '../../core/project/hitOverrides';
+import { sameDocumentValue } from '../../core/sameDocumentValue';
 import type { EndaxisProjectDocument, ScenarioDocument } from '../../core/project/schema';
 import { assertScenarioEditAllowed } from './scenarioEditConstraints';
 import type {
@@ -48,6 +49,8 @@ export class ProjectEditorSession {
   readonly #subscribers = new Set<ProjectEditorSubscriber>();
   readonly #undoStack: ProjectHistoryEntry[] = [];
   readonly #redoStack: ProjectHistoryEntry[] = [];
+  // 当前组是可立即撤销的栈顶。单独保存，回到原位时不挤掉旧历史，也不丢失重做分支。
+  #openGroup?: ProjectHistoryEntry & { group: symbol };
 
   readonly historyLimit: number;
   private readonly access: ProjectEditorAccess;
@@ -115,30 +118,37 @@ export class ProjectEditorSession {
   }
 
   get canUndo(): boolean {
-    const entry = this.#undoStack.at(-1);
+    const entry = this.#openGroup ?? this.#undoStack.at(-1);
     return (
       !this.readOnly && !!entry && this.#canReplaceScenarios(this.#snapshot.project, entry.before)
     );
   }
 
   get canRedo(): boolean {
+    if (this.#openGroup) return false;
     const entry = this.#redoStack.at(-1);
     return (
       !this.readOnly && !!entry && this.#canReplaceScenarios(this.#snapshot.project, entry.after)
     );
   }
 
-  commit(commandName: string, command: ProjectCommand): boolean {
-    return this.#commit(commandName, command);
+  commit(commandName: string, command: ProjectCommand, historyGroup?: symbol): boolean {
+    return this.#commit(commandName, command, { historyGroup });
   }
 
   /** 整体替换活动方案时允许移除已锁定的技能块。 */
   commitScenarioReplacement(commandName: string, command: ProjectCommand): boolean {
     if (this.isScenarioReadOnly(this.#snapshot.activeScenarioId)) return false;
-    return this.#commit(commandName, command, this.#snapshot.activeScenarioId);
+    return this.#commit(commandName, command, {
+      replacedScenarioId: this.#snapshot.activeScenarioId,
+    });
   }
 
-  #commit(commandName: string, command: ProjectCommand, replacedScenarioId?: string): boolean {
+  #commit(
+    commandName: string,
+    command: ProjectCommand,
+    { replacedScenarioId, historyGroup }: { replacedScenarioId?: string; historyGroup?: symbol },
+  ): boolean {
     if (commandName.length === 0) throw new Error('project command name must not be empty');
     if (this.readOnly) return false;
     // 从只读预览恢复编辑后，撤销应回到本次编辑所在的页签。
@@ -146,15 +156,43 @@ export class ProjectEditorSession {
     const after = command(before);
     if (after === before || !this.#canReplaceScenarios(before, after)) return false;
     this.#checkScenarios(after, replacedScenarioId);
-    this.#undoStack.push({ commandName, before, after });
-    if (this.#undoStack.length > this.historyLimit) this.#undoStack.shift();
-    this.#redoStack.length = 0;
+    const open = this.#openGroup;
+    if (
+      open &&
+      open.group === historyGroup &&
+      open.commandName === commandName &&
+      open.after === before
+    ) {
+      if (sameDocumentValue(open.before, after)) {
+        this.#openGroup = undefined;
+        this.#publish(open.before, commandName);
+        return true;
+      }
+      this.#openGroup = { ...open, after };
+    } else {
+      this.#finishGroup();
+      if (historyGroup) this.#openGroup = { commandName, before, after, group: historyGroup };
+      else this.#pushHistory({ commandName, before, after });
+    }
     this.#publish(after, commandName);
     return true;
   }
 
+  #pushHistory(entry: ProjectHistoryEntry): void {
+    this.#undoStack.push(entry);
+    if (this.#undoStack.length > this.historyLimit) this.#undoStack.shift();
+    this.#redoStack.length = 0;
+  }
+
+  #finishGroup(): void {
+    if (!this.#openGroup) return;
+    this.#pushHistory(this.#openGroup);
+    this.#openGroup = undefined;
+  }
+
   undo(): boolean {
     if (!this.canUndo) return false;
+    this.#finishGroup();
     const entry = this.#undoStack.pop()!;
     this.#redoStack.push(entry);
     this.#publish(entry.before, `undo:${entry.commandName}`);
@@ -187,6 +225,7 @@ export class ProjectEditorSession {
     if (commandName.length === 0) throw new Error('project command name must not be empty');
     if (this.readOnly || !this.#canReplaceScenarios(this.#snapshot.project, project)) return false;
     indexScenarios(project);
+    this.#openGroup = undefined;
     this.#undoStack.length = 0;
     this.#redoStack.length = 0;
     this.#publish(project, commandName);
@@ -259,17 +298,21 @@ export class ActiveScenarioEditorSession implements ScenarioEditingSession {
     return this.projectSession.canRedo;
   }
 
-  commit(commandName: string, command: ScenarioCommand): boolean {
+  commit(commandName: string, command: ScenarioCommand, historyGroup?: symbol): boolean {
     if (this.readOnly) return false;
-    return this.projectSession.commit(commandName, project => {
-      const current = activeScenario(project);
-      const next = pruneHitOverrides(current, command(current));
-      if (next === current) return project;
-      return {
-        ...project,
-        scenarios: project.scenarios.map(value => (value.id === current.id ? next : value)),
-      };
-    });
+    return this.projectSession.commit(
+      commandName,
+      project => {
+        const current = activeScenario(project);
+        const next = pruneHitOverrides(current, command(current));
+        if (next === current) return project;
+        return {
+          ...project,
+          scenarios: project.scenarios.map(value => (value.id === current.id ? next : value)),
+        };
+      },
+      historyGroup,
+    );
   }
 
   undo(): boolean {

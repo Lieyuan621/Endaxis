@@ -1,34 +1,31 @@
-import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import type { TrackIndex } from '../../../core/project/schema';
 import type { TimelineSkillLibraryEntryViewModel } from '../timelineEditorViewModel';
+import {
+  DEFAULT_SHORTCUTS,
+  resolveShortcut,
+  type ShortcutBindings,
+  type SkillShortcutId,
+} from './timelineShortcutBindings';
 
-/** 编辑器数字行按键的顺序。帮助面板和按键分派使用同一份配置。 */
-export const SKILL_SHORTCUTS = [
-  'basicAttack',
-  'battleSkill',
-  'comboSkill',
-  'ultimate',
-  'plungingAttack',
-  'finisher',
-] as const satisfies readonly OperationType[];
-
-/** 仅在当前技能卡内轮换。未拿起技能和已拿起整组（无 skillKey）是两种状态。 */
+/** 普攻从整组开始，先选末段重击再倒序。其他多段技能从首段开始，最后选整组。 */
 export function nextShortcutSkillKey(
   entry: TimelineSkillLibraryEntryViewModel,
   current?: { readonly entryKey: string; readonly skillKey: string | undefined },
 ): string | undefined {
   const { operationType, skills } = entry;
   if (skills.length < 2) return undefined;
-  const segmentFirst =
-    operationType === 'battleSkill' ||
-    operationType === 'comboSkill' ||
-    operationType === 'ultimate';
-  if (!segmentFirst && operationType !== 'basicAttack') return undefined;
-  if (current?.entryKey !== entry.entryKey) return segmentFirst ? skills[0]!.skillKey : undefined;
-  if (current.skillKey === undefined) return skills[0]!.skillKey;
+  const basic = operationType === 'basicAttack';
+  if (
+    !basic &&
+    operationType !== 'battleSkill' &&
+    operationType !== 'comboSkill' &&
+    operationType !== 'ultimate'
+  )
+    return undefined;
+  if (current?.entryKey !== entry.entryKey) return basic ? undefined : skills[0]?.skillKey;
+  if (current.skillKey === undefined) return basic ? skills.at(-1)?.skillKey : skills[0]?.skillKey;
   const index = skills.findIndex(skill => skill.skillKey === current.skillKey);
-  // 最后一段的下一项为整组，继续点按回到首段。
-  return skills[index + 1]?.skillKey;
+  return skills[index + (basic ? -1 : 1)]?.skillKey;
 }
 
 export type SelectionCommand = 'copy' | 'cut' | 'paste' | 'delete';
@@ -46,56 +43,52 @@ export interface TimelineKeyboardCommands {
   readonly selectTrackItems: () => boolean;
   readonly paste: () => boolean;
   readonly delete: () => boolean;
-  readonly nudgeLeft: () => boolean;
-  readonly nudgeRight: () => boolean;
+  readonly nudgeLeft: (repeat: boolean) => boolean;
+  readonly nudgeRight: (repeat: boolean) => boolean;
   readonly toggleSnapPrecision: () => boolean;
   readonly toggleCursorGuide: () => boolean;
   readonly toggleBoxSelect: () => boolean;
   readonly toggleConnectionTool: () => boolean;
   readonly cycleTrack: (direction: -1 | 1) => boolean;
   readonly selectTrack: (trackIndex: TrackIndex) => boolean;
-  readonly placeSkill: (type: OperationType) => boolean;
+  readonly placeSkill: (type: SkillShortcutId) => boolean;
   readonly cancelPlacement: () => boolean;
 }
 
 export function handleTimelineEditorShortcut(
   event: KeyboardEvent,
   commands: TimelineKeyboardCommands,
+  bindings: ShortcutBindings = DEFAULT_SHORTCUTS,
 ): boolean {
-  const key = event.key.toLowerCase();
-  const { altKey, ctrlKey, shiftKey, metaKey } = event;
-  if (altKey) {
-    if (ctrlKey || metaKey || shiftKey) return false;
-    if (key === 'l') return commands.toggleConnectionTool();
-    if (key === 's') return commands.toggleSnapPrecision();
-    return false;
+  const id = resolveShortcut(event, bindings);
+  switch (id) {
+    case undefined:
+      return false;
+    case 'track1':
+      return commands.selectTrack(0);
+    case 'track2':
+      return commands.selectTrack(1);
+    case 'track3':
+      return commands.selectTrack(2);
+    case 'track4':
+      return commands.selectTrack(3);
+    case 'previousTrack':
+      return commands.cycleTrack(-1);
+    case 'nextTrack':
+      return commands.cycleTrack(1);
+    case 'basicAttack':
+    case 'battleSkill':
+    case 'comboSkill':
+    case 'ultimate':
+    case 'plungingAttack':
+    case 'finisher':
+      return !event.repeat && commands.placeSkill(id);
+    case 'delete':
+      return !event.repeat && commands.delete();
+    case 'nudgeLeft':
+    case 'nudgeRight':
+      return commands[id](event.repeat);
+    default:
+      return commands[id]();
   }
-  if (ctrlKey || metaKey) {
-    if (key === 'z') return shiftKey ? commands.redo() : commands.undo();
-    if (shiftKey) return false;
-    if (!metaKey && key === 'g') return commands.toggleCursorGuide();
-    if (!metaKey && key === 'b') return commands.toggleBoxSelect();
-    if (key === 'a') return commands.selectAll();
-    if (key === 'l') return commands.selectTrackItems();
-    if (key === 'y') return commands.redo();
-    if (key === 'c') return commands.copy();
-    if (key === 'x') return commands.cut();
-    if (key === 'v') return commands.paste();
-    return false;
-  }
-  if (key === 'tab') return commands.cycleTrack(shiftKey ? -1 : 1);
-  if (shiftKey) return false;
-  if (key === 'escape') return commands.cancelPlacement();
-  const fn = /^f([1-4])$/.exec(key);
-  if (fn) return commands.selectTrack((Number(fn[1]) - 1) as TrackIndex);
-  // 非美式键盘的数字行可能返回符号。优先按物理位置识别，保留数字键与小键盘输入。
-  const byCode = /^Digit(\d)$/.exec(event.code);
-  const skill =
-    (byCode && SKILL_SHORTCUTS[Number(byCode[1]) - 1]) ??
-    (/^\d$/.test(key) ? SKILL_SHORTCUTS[Number(key) - 1] : undefined);
-  if (skill) return !event.repeat && commands.placeSkill(skill);
-  if (key === 'delete' || key === 'backspace') return commands.delete();
-  if (key === 'arrowleft' || key === 'a') return commands.nudgeLeft();
-  if (key === 'arrowright' || key === 'd') return commands.nudgeRight();
-  return false;
 }

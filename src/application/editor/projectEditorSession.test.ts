@@ -3,6 +3,94 @@ import { createEmptyProject, createEmptyScenario } from '../../core/project/crea
 import { ActiveScenarioEditorSession, ProjectEditorSession } from './projectEditorSession';
 
 describe('ProjectEditorSession', () => {
+  it('连续提交逐步发布，撤销和重做只经过起点与终点', () => {
+    const initial = createEmptyProject({ createdWith: 'test' });
+    const project = new ProjectEditorSession(initial, { historyLimit: 2 });
+    const active = new ActiveScenarioEditorSession(project);
+    const group = Symbol();
+    active.commit('rename', s => ({ ...s, name: 'edited' }));
+    const before = project.snapshot.project;
+    const changes = vi.fn();
+    active.subscribe(changes);
+    for (let index = 1; index <= 60; index++) {
+      active.commit('move', s => ({ ...s, name: String(index) }), group);
+      expect(active.snapshot.scenario.name).toBe(String(index));
+    }
+    expect(active.snapshot.revision).toBe(61);
+    expect(changes).toHaveBeenCalledTimes(60);
+    const after = project.snapshot.project;
+    expect(active.undo()).toBe(true);
+    expect(project.snapshot.project).toBe(before);
+    expect(active.redo()).toBe(true);
+    expect(project.snapshot.project).toBe(after);
+    expect(active.undo()).toBe(true);
+    expect(active.undo()).toBe(true);
+    expect(project.snapshot.project).toBe(initial);
+  });
+
+  it('回到起点不挤掉已满的历史，也不丢失先前的重做分支', () => {
+    const initial = createEmptyProject({ createdWith: 'test' });
+    const project = new ProjectEditorSession(initial, { historyLimit: 1 });
+    const active = new ActiveScenarioEditorSession(project);
+    const group = Symbol();
+    const adjust = (name: string) => active.commit('move', s => ({ ...s, name }), group);
+    active.commit('rename', s => ({ ...s, name: 'edited' }));
+    const edited = project.snapshot.project;
+    adjust('temporary');
+    adjust('edited');
+    expect(project.snapshot.project).toBe(edited);
+    expect(active.undo()).toBe(true);
+    expect(project.snapshot.project).toBe(initial);
+    adjust('temporary');
+    expect(active.redo()).toBe(false);
+    adjust(initial.scenarios[0]!.name);
+    expect(active.canUndo).toBe(false);
+    expect(active.redo()).toBe(true);
+    expect(project.snapshot.project).toBe(edited);
+  });
+
+  it('同名的独立编辑、新分组和重做都会隔开前后两次操作', () => {
+    const project = new ProjectEditorSession(createEmptyProject({ createdWith: 'test' }));
+    const active = new ActiveScenarioEditorSession(project);
+    const group = Symbol();
+    const move = (name: string, id?: symbol) => active.commit('move', s => ({ ...s, name }), id);
+    move('A', group);
+    move('B');
+    move('C', group);
+    move('D', Symbol());
+    active.undo();
+    expect(active.snapshot.scenario.name).toBe('C');
+    active.undo();
+    expect(active.snapshot.scenario.name).toBe('B');
+    active.undo();
+    expect(active.snapshot.scenario.name).toBe('A');
+    active.redo();
+    active.redo();
+    move('E', group);
+    active.undo();
+    expect(active.snapshot.scenario.name).toBe('C');
+    active.redo();
+    expect(active.snapshot.scenario.name).toBe('E');
+    expect(active.canRedo).toBe(false);
+  });
+
+  it('替换项目清空未结束的分组，锁定时不能提交或撤销', () => {
+    const initial = createEmptyProject({ createdWith: 'test' });
+    const access = { readOnly: false };
+    const project = new ProjectEditorSession(initial, { access });
+    const active = new ActiveScenarioEditorSession(project);
+    const id = Symbol();
+    active.commit('move', s => ({ ...s, name: 'A' }), id);
+    access.readOnly = true;
+    expect(active.undo()).toBe(false);
+    expect(active.commit('move', s => ({ ...s, name: 'B' }), id)).toBe(false);
+    expect(active.snapshot.scenario.name).toBe('A');
+    access.readOnly = false;
+    expect(project.replaceProject(initial)).toBe(true);
+    expect(active.undo()).toBe(false);
+    expect(active.redo()).toBe(false);
+  });
+
   it('browses a read-only project without changing the document or its undo and redo stacks', () => {
     const initial = createEmptyProject({ createdWith: 'test' });
     const second = createEmptyScenario('second', '另一个方案');

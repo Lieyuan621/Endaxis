@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { useI18n } from 'vue-i18n';
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
+import { useTimelineShortcutLabel } from '../interaction/timelineShortcutContext';
 import { EaButton, EaNumberInput } from '@/design-system';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePopoverInteractionBoundary } from '../../interaction/usePopoverInteractionBoundary';
@@ -16,6 +17,12 @@ const { scenarioReadOnly } = useTimelineEditorAccess();
 
 /** 时间轴轨道头部上方的编辑工具区，结构与尺寸以旧版 TimelineGrid 为准。 */
 const { t } = useI18n({ useScope: 'global' });
+const shortcutLabel = useTimelineShortcutLabel();
+const snapTitle = computed(() => {
+  const shortcut = shortcutLabel('toggleSnapPrecision');
+  const label = t('timelineGrid.toolbar.snapPrecision');
+  return shortcut ? `${label} (${shortcut})` : label;
+});
 const props = defineProps<{
   prepFrames: number;
   snapLabel: string;
@@ -151,8 +158,8 @@ function applyGaugeDraft(): void {
         size="sm"
         type="button"
         class="mini-tool-button mini-tool-button--text"
-        :title="t('timelineGrid.toolbar.snapPrecision')"
-        :aria-label="`${t('timelineGrid.toolbar.snapPrecision')}: ${snapLabel}`"
+        :title="snapTitle"
+        :aria-label="`${snapTitle}: ${snapLabel}`"
         @click="$emit('toggleSnapPrecision')"
       >
         <span class="snap-tool-value">{{ snapLabel }}</span>

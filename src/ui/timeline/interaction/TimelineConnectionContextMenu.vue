@@ -12,6 +12,8 @@ import {
 } from './timelineConnections';
 import TimelineMenuButton from './TimelineMenuButton.vue';
 import TimelineMenuAction from './TimelineMenuAction.vue';
+import { resolveShortcut } from './timelineShortcutBindings';
+import { useTimelineShortcuts } from './timelineShortcutContext';
 import TimelineContextMenuPortal, { type MenuPosition } from './TimelineContextMenuPortal.vue';
 
 const props = defineProps<{
@@ -27,6 +29,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n({ useScope: 'global' });
 const { scenarioReadOnly } = useTimelineEditorAccess();
+const shortcuts = useTimelineShortcuts();
 const menuPosition = computed(() => (scenarioReadOnly.value ? null : props.position));
 // 箭头默认指向上方。菜单按行排列，保留键盘遍历顺序。
 const portOptions = connectionPorts
@@ -37,7 +40,8 @@ const portOptions = connectionPorts
   .sort((a, b) => a.row - b.row || a.column - b.column);
 
 function handleKey(event: KeyboardEvent) {
-  if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
+  if (event.repeat || resolveShortcut(event, shortcuts.value) !== 'delete')
+    return event.key === 'Backspace';
   emit('delete');
   return true;
 }

@@ -117,16 +117,14 @@
   stroke-width: 3;
 }
 
-.timeline-context-menu .menu-item kbd,
-.timeline-context-menu .menu-item .shortcut-hint {
+.timeline-context-menu .menu-item kbd {
   color: var(--ea-fg-faint);
   font:
     11px/1 Consolas,
     monospace;
 }
 
-.timeline-context-menu .menu-item:hover kbd,
-.timeline-context-menu .menu-item:hover .shortcut-hint {
+.timeline-context-menu .menu-item:hover kbd {
   color: var(--ea-fg-secondary);
 }
 

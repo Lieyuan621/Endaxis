@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleTimelineEditorShortcut, nextShortcutSkillKey } from './timelineKeyboardShortcuts';
+import { DEFAULT_SHORTCUTS, type ShortcutBindings } from './timelineShortcutBindings';
 
 describe('快捷放置技能段', () => {
   const card = {
@@ -21,12 +22,22 @@ describe('快捷放置技能段', () => {
     },
   );
 
-  it('普攻保留整组优先，单段技能不进入轮换', () => {
-    const attack = { ...card, operationType: 'basicAttack' } as const;
+  it('普攻从整组开始，先选重击再倒序选到 A1，随后回到整组', () => {
+    const attack = {
+      ...card,
+      operationType: 'basicAttack',
+      skills: [...card.skills, { skillKey: 'heavy', timelineBlockFrames: 30 }],
+    } as const;
     const { entryKey } = attack;
     expect(nextShortcutSkillKey(attack)).toBeUndefined();
-    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: undefined })).toBe('first');
-    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'second' })).toBeUndefined();
+    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: undefined })).toBe('heavy');
+    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'heavy' })).toBe('second');
+    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'second' })).toBe('first');
+    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'first' })).toBeUndefined();
+  });
+
+  it('单段技能不进入轮换', () => {
+    const { entryKey } = card;
     const single = {
       ...card,
       operationType: 'battleSkill',
@@ -172,5 +183,63 @@ describe('handleTimelineEditorShortcut', () => {
     expect(handleTimelineEditorShortcut(keyboardEvent('z', { ctrlKey: true }), handlers)).toBe(
       false,
     );
+  });
+});
+
+describe('自定义排轴快捷键', () => {
+  function setup(overrides: Partial<ShortcutBindings>) {
+    const bindings = { ...DEFAULT_SHORTCUTS, ...overrides };
+    const handlers = commands();
+    const press = (key: string, modifiers?: Partial<KeyboardEvent>) =>
+      handleTimelineEditorShortcut(keyboardEvent(key, modifiers), handlers, bindings);
+    return { handlers, press };
+  }
+
+  it('主键和备用组合键都能放置同一技能，解绑的数字行和小键盘不再触发', () => {
+    const { handlers, press } = setup({ battleSkill: ['W', 'Shift+Q'] });
+    press('w');
+    press('Q', { shiftKey: true });
+    press('w', { repeat: true });
+    expect(press('q')).toBe(false);
+    expect(press('2', { code: 'Digit2' })).toBe(false);
+    expect(press('2', { code: 'Numpad2' })).toBe(false);
+    expect(handlers.placeSkill.mock.calls).toEqual([['battleSkill'], ['battleSkill']]);
+  });
+
+  it('用数字选轨时兼容非美式数字行和小键盘，切轨仍区分方向', () => {
+    const { handlers, press } = setup({
+      track1: ['7', null],
+      nextTrack: ['J', null],
+      previousTrack: ['K', null],
+    });
+    press('è', { code: 'Digit7' });
+    press('7', { code: 'Numpad7' });
+    press('j');
+    press('k');
+    expect(handlers.selectTrack.mock.calls).toEqual([[0], [0]]);
+    expect(handlers.cycleTrack.mock.calls).toEqual([[1], [-1]]);
+    expect(press('F1')).toBe(false);
+    expect(press('Tab')).toBe(false);
+  });
+
+  it('长按删除只执行一次，Ctrl+X 仍可剪切，长按微调仍可连续移动', () => {
+    const { handlers, press } = setup({ delete: ['X', null], nudgeLeft: ['J', null] });
+    press('x');
+    press('x', { repeat: true });
+    press('x', { ctrlKey: true });
+    press('j');
+    press('j', { repeat: true });
+    expect(handlers.delete).toHaveBeenCalledOnce();
+    expect(handlers.cut).toHaveBeenCalledOnce();
+    expect(handlers.nudgeLeft).toHaveBeenCalledTimes(2);
+    expect(press('Delete')).toBe(false);
+    expect(press('Backspace')).toBe(false);
+  });
+
+  it('两个键位都清空后不会回退到默认键', () => {
+    const { handlers, press } = setup({ nudgeRight: [null, null] });
+    expect(press('d')).toBe(false);
+    expect(press('ArrowRight')).toBe(false);
+    expect(handlers.nudgeRight).not.toHaveBeenCalled();
   });
 });
