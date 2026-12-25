@@ -1,5 +1,41 @@
 import { describe, expect, it, vi } from 'vitest';
-import { handleTimelineEditorShortcut } from './timelineKeyboardShortcuts';
+import { handleTimelineEditorShortcut, nextShortcutSkillKey } from './timelineKeyboardShortcuts';
+
+describe('快捷放置技能段', () => {
+  const card = {
+    entryKey: 'skill:base',
+    skillGroupKey: 'skill',
+    skills: ['first', 'second'].map(skillKey => ({ skillKey, timelineBlockFrames: 30 })),
+  };
+
+  it.each(['battleSkill', 'comboSkill', 'ultimate'] as const)(
+    '%s 先逐段再整组，换卡从头开始',
+    operationType => {
+      const entry = { ...card, operationType };
+      const { entryKey } = entry;
+      expect(nextShortcutSkillKey(entry)).toBe('first');
+      expect(nextShortcutSkillKey(entry, { entryKey, skillKey: 'first' })).toBe('second');
+      expect(nextShortcutSkillKey(entry, { entryKey, skillKey: 'second' })).toBeUndefined();
+      expect(nextShortcutSkillKey(entry, { entryKey, skillKey: undefined })).toBe('first');
+      expect(nextShortcutSkillKey(entry, { entryKey: 'other', skillKey: 'first' })).toBe('first');
+    },
+  );
+
+  it('普攻保留整组优先，单段技能不进入轮换', () => {
+    const attack = { ...card, operationType: 'basicAttack' } as const;
+    const { entryKey } = attack;
+    expect(nextShortcutSkillKey(attack)).toBeUndefined();
+    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: undefined })).toBe('first');
+    expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'second' })).toBeUndefined();
+    const single = {
+      ...card,
+      operationType: 'battleSkill',
+      skills: card.skills.slice(0, 1),
+    } as const;
+    expect(nextShortcutSkillKey(single)).toBeUndefined();
+    expect(nextShortcutSkillKey(single, { entryKey, skillKey: undefined })).toBeUndefined();
+  });
+});
 
 function keyboardEvent(key: string, modifiers: Partial<KeyboardEvent> = {}): KeyboardEvent {
   return {
@@ -38,6 +74,14 @@ function commands() {
 }
 
 describe('handleTimelineEditorShortcut', () => {
+  it('按住技能键不轮换，方向键仍可持续微调', () => {
+    const handlers = commands();
+    handleTimelineEditorShortcut(keyboardEvent('2', { repeat: true }), handlers);
+    handleTimelineEditorShortcut(keyboardEvent('ArrowRight', { repeat: true }), handlers);
+    expect(handlers.placeSkill).not.toHaveBeenCalled();
+    expect(handlers.nudgeRight).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['Ctrl+L', keyboardEvent('l', { ctrlKey: true }), 'selectTrackItems'],
     ['Cmd+L', keyboardEvent('l', { metaKey: true }), 'selectTrackItems'],

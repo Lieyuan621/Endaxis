@@ -17,6 +17,7 @@ const sections = computed(() => {
   return [
     {
       title: t('timeline.shortcuts.sections.tracksSkills'),
+      hint: t('timeline.shortcuts.cycleHint'),
       items: [
         ['F1 – F4', t('timeline.shortcuts.items.selectTrack')],
         ['Tab / Shift + Tab', t('timeline.shortcuts.items.cycleOperatorTrack')],
@@ -79,6 +80,7 @@ const sections = computed(() => {
               <span>{{ item[1] }}</span>
             </div>
           </div>
+          <p v-if="section.hint" class="shortcut-hint">{{ section.hint }}</p>
         </section>
       </div>
     </EaDialog>
@@ -109,6 +111,12 @@ const sections = computed(() => {
   margin: 0 0 12px;
   color: var(--ea-fg);
   font-size: 13px;
+}
+.shortcut-hint {
+  margin: var(--ea-space-2) 0 0;
+  color: var(--ea-fg-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .shortcut-row {
   display: grid;

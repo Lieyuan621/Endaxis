@@ -794,6 +794,7 @@
     },
     "shortcuts": {
       "dialogTitle": "快捷键一览",
+      "cycleHint": "放置前重复点按同一数字键，可轮换各段和整组。普攻从整组开始，多段战技、连携技和终结技从第 1 段开始。收起技能库后仍可选轨和放置。",
       "sections": {
         "tracksSkills": "轨道与技能",
         "edit": "编辑",
@@ -936,7 +937,7 @@
       "placeCancelled": "已取消放置",
       "placeCancelHint": "按 Esc 或右键取消",
       "placeNeedsOperator": "请先为轨道选择干员",
-      "placeNeedsTrack": "请先选中一条轨道（Tab / Shift+Tab 或 F1–F4）",
+      "cycleReady": "再按同一数字键切换段数，点击时间轴放置",
       "placeReady": "点击时间轴放置技能（Esc / 右键取消）",
       "placeSkillMissing": "当前干员没有该技能",
       "redo": "已重做",

@@ -794,6 +794,7 @@
     },
     "shortcuts": {
       "dialogTitle": "Keyboard Shortcuts",
+      "cycleHint": "Tap the same number again to cycle through segments and the full sequence. Basic attacks start with the full sequence. Multi-part battle skills, combos and ultimates start with the first segment. Track and skill keys also work with the library collapsed.",
       "sections": {
         "tracksSkills": "Tracks & Skills",
         "edit": "Edit",
@@ -936,7 +937,7 @@
       "placeCancelled": "Placement cancelled",
       "placeCancelHint": "Press Esc or right-click to cancel",
       "placeNeedsOperator": "Select an operator for this track first",
-      "placeNeedsTrack": "Select a track first (Tab / Shift+Tab or F1–F4)",
+      "cycleReady": "Tap the same number to cycle through segments. Click the timeline to place.",
       "placeReady": "Click the timeline to place (Esc / right-click to cancel)",
       "placeSkillMissing": "This operator has no such skill",
       "redo": "Redo",

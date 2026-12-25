@@ -6,7 +6,7 @@ import { publicAssetUrl } from '../../../utils/publicAssetUrl';
  * 时间轴的七列工作台外壳，复刻既有面板几何和活动栏交互。
  * 内容区只通过插槽接入；本组件不读取项目、时间轴或战斗状态。
  */
-import { computed, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, toRefs } from 'vue';
 import { EaButton, EaActivityRailButton, EaChevronIcon } from '@/design-system';
 import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
@@ -31,9 +31,6 @@ const interactionSession = useInteractionSession();
 const { t } = useI18n({ useScope: 'global' });
 const props = defineProps<{
   collapsedMonitorSectionCount?: number;
-}>();
-const emit = defineEmits<{
-  leftCollapsedChange: [collapsed: boolean];
 }>();
 
 const layout = useDisplayPreference(
@@ -181,10 +178,6 @@ onMounted(() => {
     workbenchResizeObserver = new ResizeObserver(updateWorkbenchSize);
     workbenchResizeObserver.observe(workbenchRef.value);
   }
-});
-watch(leftCollapsed, collapsed => emit('leftCollapsedChange', collapsed), {
-  immediate: true,
-  flush: 'sync',
 });
 </script>
 

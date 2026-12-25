@@ -351,6 +351,7 @@ import {
 } from './interaction/timelineItems';
 import {
   handleTimelineEditorShortcut,
+  nextShortcutSkillKey,
   type TimelineKeyboardCommands,
   type SelectionCommand,
 } from './interaction/timelineKeyboardShortcuts';
@@ -617,7 +618,6 @@ const {
   verticalPanEnabled: () => buffLayoutMode.value !== 'compact',
 });
 const boxSelectEnabled = ref(false);
-const leftPanelCollapsed = ref(false);
 watch(buffLayoutMode, mode => {
   if (mode !== 'compact') return;
   void nextTick(() => {
@@ -726,10 +726,9 @@ const dragPayload = ref<TimelineDragPayload | null>(null);
 const trackOrderDropTarget = ref<TrackIndex | null>(null);
 interface TimelineLibraryPlacement {
   readonly entryKey: string;
-  readonly skillGroupKey: string;
   readonly operationType: OperationType;
-  readonly variantKey?: string;
-  readonly skillKey?: string;
+  readonly skillKey: string | undefined;
+  readonly source: 'shortcut' | 'pointer';
 }
 const libraryPlacement = ref<TimelineLibraryPlacement | null>(null);
 const consumableDialogTarget = ref<{ trackIndex: TrackIndex; frame: number } | null>(null);
@@ -1660,18 +1659,16 @@ onScopeDispose(() => {
 watch(selectedTrack, () => {
   const placement = libraryPlacement.value;
   if (placement === null) return;
-  const replacement = selectedTrackModel.value.skillLibrary.find(
-    entry => entry.operationType === placement.operationType && entry.variantKey === undefined,
-  );
+  const replacement = findPlacementEntry(placement.operationType);
   if (replacement === undefined) {
     cancelLibraryPlacement();
     return;
   }
   libraryPlacement.value = {
     entryKey: replacement.entryKey,
-    skillGroupKey: replacement.skillGroupKey,
     operationType: replacement.operationType,
-    ...(replacement.variantKey === undefined ? {} : { variantKey: replacement.variantKey }),
+    skillKey: placement.source === 'shortcut' ? nextShortcutSkillKey(replacement) : undefined,
+    source: placement.source,
   };
 });
 const simulationService = new WorkerScenarioSimulationService(
@@ -4101,7 +4098,19 @@ function hideCursorGuide(): void {
   cursorGuide.value = null;
 }
 
-function beginLibraryPlacement(entry: TimelineSkillLibraryEntryViewModel, skillKey?: string): void {
+function findPlacementEntry(type: OperationType) {
+  const library = selectedTrackModel.value.skillLibrary;
+  return (
+    library.find(entry => entry.operationType === type && entry.variantKey === undefined) ??
+    library.find(entry => entry.operationType === type)
+  );
+}
+
+function beginLibraryPlacement(
+  entry: TimelineSkillLibraryEntryViewModel,
+  skillKey?: string,
+  source: TimelineLibraryPlacement['source'] = 'pointer',
+): void {
   if (scenarioReadOnly.value) return;
   if (libraryPlacementLease === null) {
     libraryPlacementLease = interactionSession.tryStart(
@@ -4112,13 +4121,11 @@ function beginLibraryPlacement(entry: TimelineSkillLibraryEntryViewModel, skillK
     if (libraryPlacementLease === null) return;
   }
   skillPlacementTransaction.cancel();
-  const placedSkillKey = skillKey;
   libraryPlacement.value = {
     entryKey: entry.entryKey,
-    skillGroupKey: entry.skillGroupKey,
     operationType: entry.operationType,
-    ...(entry.variantKey === undefined ? {} : { variantKey: entry.variantKey }),
-    ...(placedSkillKey === undefined ? {} : { skillKey: placedSkillKey }),
+    skillKey,
+    source,
   };
   clearTimelineSelection();
 }
@@ -4157,8 +4164,9 @@ function dropLibrarySkillAt(
   target: EventTarget | null,
 ): boolean {
   const placement = libraryPlacement.value;
+  const entry = placementLibraryEntry.value;
   const lane = resolveLibraryDropRegion(point, target);
-  if (placement === null || lane === null) return false;
+  if (placement === null || entry === null || lane === null) return false;
   const frame = resolveTimelineLibraryDropFrame({
     clientX: point.clientX,
     laneLeftPx: lane.getBoundingClientRect().left,
@@ -4172,11 +4180,11 @@ function dropLibrarySkillAt(
   cursorFrame.value = frame;
   cancelLibraryPlacement();
   void placeGroup(
-    placement.skillGroupKey,
+    entry.skillGroupKey,
     placement.skillKey,
     frame,
     selectedTrack.value,
-    placement.variantKey,
+    entry.variantKey,
     { x: point.clientX, y: point.clientY },
   );
   return true;
@@ -4263,7 +4271,6 @@ async function placeGroup(
 }
 
 function selectTrackByShortcut(trackIndex: TrackIndex): boolean {
-  if (leftPanelCollapsed.value) return false;
   selectTrack(trackIndex);
   if (trackModels.value[trackIndex]?.operatorSlug === null) {
     openLoadoutDialog({ kind: 'operator', trackIndex });
@@ -4273,23 +4280,30 @@ function selectTrackByShortcut(trackIndex: TrackIndex): boolean {
 
 function placeSkillByShortcut(skillType: OperationType): boolean {
   if (scenarioReadOnly.value) return false;
-  if (leftPanelCollapsed.value) return false;
   if (selectedTrackModel.value.operatorSlug === null) {
     ElMessage.warning(t('timeline.shortcut.placeNeedsOperator'));
     openLoadoutDialog({ kind: 'operator', trackIndex: selectedTrack.value });
     return true;
   }
-  const entry =
-    selectedTrackModel.value.skillLibrary.find(
-      candidate => candidate.operationType === skillType && candidate.variantKey === undefined,
-    ) ??
-    selectedTrackModel.value.skillLibrary.find(candidate => candidate.operationType === skillType);
+  const entry = findPlacementEntry(skillType);
   if (entry === undefined) {
     ElMessage.warning(t('timeline.shortcut.placeSkillMissing'));
     return true;
   }
-  beginLibraryPlacement(entry);
-  ElMessage.info({ message: t('timeline.shortcut.placeReady'), duration: 1000 });
+  const current =
+    libraryPlacement.value?.source === 'shortcut' ? libraryPlacement.value : undefined;
+  const skillKey = nextShortcutSkillKey(entry, current);
+  if (current?.entryKey === entry.entryKey && current.skillKey === skillKey) return true;
+  beginLibraryPlacement(entry, skillKey, 'shortcut');
+  if (current === undefined && libraryPlacement.value !== null) {
+    ElMessage.info({
+      message: t(
+        entry.skills.length > 1 ? 'timeline.shortcut.cycleReady' : 'timeline.shortcut.placeReady',
+      ),
+      duration: 1200,
+      grouping: true,
+    });
+  }
   return true;
 }
 
@@ -5283,7 +5297,6 @@ function setMobileGuideFrame(frame: number | null): void {
     v-else
     ref="workbench"
     :collapsed-monitor-section-count="collapsedMonitorSectionCount"
-    @left-collapsed-change="leftPanelCollapsed = $event"
   >
     <template #left>
       <section class="skill-sidebar">
