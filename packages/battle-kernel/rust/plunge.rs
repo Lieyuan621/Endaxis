@@ -154,7 +154,7 @@ impl Engine<'_> {
         let owner = self.w.main;
         if owner == 0
             || self.w.presentation
-            || !self.alive(owner)
+            || !self.w.alive(owner)
             || self.in_air(owner)
             || self.tag_query(owner, &self.p.control.cant_jump)
         {
@@ -190,7 +190,7 @@ impl Engine<'_> {
         let Some(cfg) = self.p.actors[owner - 1].plunge.as_ref() else {
             return;
         };
-        let delta = self.delta(owner);
+        let delta = self.w.time.delta(owner);
         let member = &mut self.w.members[owner - 1];
         if member
             .ability
@@ -227,7 +227,7 @@ impl Engine<'_> {
         }
         p.cancelled = true;
         p.motion.transition(Stage::FreeFall);
-        self.w.casts[p.cast - 1].interrupted = true;
+        self.w.casts[p.cast].interrupted = true;
         self.log
             .record(self.w.frame, Event::PlungeInterrupted { cast: p.cast });
     }
@@ -243,7 +243,7 @@ impl Engine<'_> {
                 return Ok(false);
             }
             let frame = self.w.frame;
-            self.w.casts[c.cast - 1].began = Some(frame);
+            self.w.casts[c.cast].began = Some(frame);
             let ability = &mut self.w.members[owner - 1].ability;
             ability.plunge = Some(Plunge {
                 cast: c.cast,
@@ -279,7 +279,7 @@ impl Engine<'_> {
         self.cancel_plunge(owner);
         self.interrupt_for_jump(owner, cfg, previous.is_none())?;
         let frame = self.w.frame;
-        self.w.casts[c.cast - 1].began = Some(frame);
+        self.w.casts[c.cast].began = Some(frame);
         self.w.members[owner - 1].ability.plunge = Some(Plunge {
             cast: c.cast,
             input_frame: frame,
@@ -354,7 +354,7 @@ impl Engine<'_> {
                 .start_cast = cast;
             (program, cast)
         } else {
-            (self.w.casts[placement - 1].skill, placement)
+            (self.w.casts[placement].skill, placement)
         };
         self.prepare_identity(cast, 0);
         let ctx = self.skill_context(owner, program, cast);

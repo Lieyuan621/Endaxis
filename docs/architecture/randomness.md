@@ -74,6 +74,6 @@ Buff、资源、治疗、实体生成和时间线跳转会改变后面的战斗�
 ## 代码入口
 
 - [方案配置](../../src/core/combat/random/simulationRandom.ts)声明模式与全局种子。
-- [随机流](../../packages/battle-kernel/rust/random.rs)按事件种类、来源和施放身份分配取样序列。[World](../../packages/battle-kernel/rust/model.rs) 保存流状态与取样计数。
+- [随机流](../../packages/battle-kernel/rust/random.rs)按事件种类、来源和施放身份分配取样序列。[World](../../packages/battle-kernel/rust/world.rs) 保存流状态与取样计数。
 - [条件判断](../../packages/battle-kernel/rust/conditions.rs)和[伤害结算](../../packages/battle-kernel/rust/damage.rs)在实际执行时取样。未进入的分支不消费随机数。
 - [切面检查](../../tools/performance/README.md)在两种模式下比较完整结果、回执和恢复后的取样次数。

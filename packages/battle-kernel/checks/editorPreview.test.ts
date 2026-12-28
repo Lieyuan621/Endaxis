@@ -11,6 +11,7 @@ import type { ScenarioDocument } from '../../../src/core/project/schema';
 import { createGameDataRepository } from '../../../src/data/createGameDataRepository';
 import { createProjectGameDataRepository } from '../../../src/data/projectGameDataRepository';
 import { IndependentBattle } from '../bridge/battle.mjs';
+import { encodeTimeline } from '../bridge/codec.mjs';
 import {
   compileTimelineReplacement,
   type PreviewProgram,
@@ -206,6 +207,74 @@ describe('Wasm 编辑器预览', () => {
     } finally {
       service.clearCache();
     }
+  });
+
+  it('首帧起每帧只提交最后一次切人，内核拒绝会阻塞后续操作的原始队列', () => {
+    const scenario = mingheThunderScenario(repository);
+    const { plan, compiler } = prepareEditableBattle(repository, scenario);
+    const battle = new IndependentBattle(module, plan);
+    const first = plan.initial;
+    const operatorId = plan.meta.actorIds[0];
+    const { timeline, casts } = compiler.compile({
+      initialFrame: first,
+      inputs: [],
+      skillInputGroups: [],
+      externalEvents: [],
+      dodgeInputs: [],
+      enemyTargetSwitches: [],
+      operatorControl: {
+        scheduledSwitches: [
+          { frame: first - 1, operatorId },
+          { frame: first, operatorId },
+          { frame: first, operatorId: null },
+          { frame: first + 2, operatorId },
+        ],
+      },
+    });
+    expect(timeline.switches).toEqual([
+      { frame: first, actor: 0 },
+      { frame: first + 2, actor: 1 },
+    ]);
+    const replace = (frames: number[]) => {
+      const switches = frames.map(frame => ({ frame, actor: 1 }));
+      battle.replaceFuture({ data: encodeTimeline({ ...timeline, switches }), casts });
+    };
+    for (const frames of [
+      [first - 1, first],
+      [first, first, first + 2],
+      [first + 1, first],
+    ]) {
+      expect(() => replace(frames)).toThrow(/control switches/);
+    }
+    battle.replaceFuture({ data: encodeTimeline(timeline), casts });
+    battle.advance(first + 2);
+  });
+
+  it('替换排程、恢复切面和重新载入后仍能展开先前发布的命中与日志', () => {
+    const scenario = mingheThunderScenario(repository);
+    const { plan, compiler } = prepareEditableBattle(repository, scenario);
+    const battle = new IndependentBattle(module, plan, { deferDetails: true });
+    battle.advance(300);
+    const cut = battle.save();
+    const original = battle.run().receiptHistory;
+    battle.restore(cut);
+    scenario.tracks[0]!.skillCasts[3]!.placement = { startFrame: 472 };
+    battle.replaceFuture(compileTimelineReplacement(compiler, scenario, repository));
+    const moved = battle.run().receiptHistory;
+    battle.release(cut);
+    const changed = prepareEditableBattle(repository, scenario).plan;
+    battle.load(changed);
+    battle.advance();
+
+    const expected = new IndependentBattle(module, plan).run().receiptHistory.toArray();
+    const hit = expected.find(
+      e => e.frame > 300 && e.event === 'DamageApplied' && e.appliedDamageModifiers?.length,
+    )!;
+    expect(original.get(hit.sequence)).toStrictEqual(hit);
+    expect(moved.toArray()).toStrictEqual(
+      new IndependentBattle(module, changed).run().receiptHistory.toArray(),
+    );
+    expect(original.toArray()).toStrictEqual(expected);
   });
 
   it('试排只传回技能输入和诊断，重置后恢复完整战斗回执', () => {

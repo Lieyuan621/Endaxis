@@ -137,7 +137,7 @@ impl Engine<'_> {
     fn register_semantic(&mut self, ctx: Context, host: usize, group: usize, handlers: &[usize]) {
         for &rule in handlers {
             let origin = self.p.semantic_rules[rule - 1].origin;
-            let order = self.next_registration();
+            let order = self.w.next_registration();
             self.w.semantic.listeners.push(Listener {
                 order,
                 host,
@@ -163,7 +163,7 @@ impl Engine<'_> {
                 if handlers.is_empty() {
                     continue;
                 }
-                let id = self.next_registration();
+                let id = self.w.next_registration();
                 self.w.semantic.hosts.push(Host {
                     id,
                     owner,
@@ -239,7 +239,7 @@ impl Engine<'_> {
             return;
         }
         if s.semantic_host == 0 {
-            let id = self.next_registration();
+            let id = self.w.next_registration();
             let mut host = Host {
                 id,
                 owner: c.owner,
@@ -252,7 +252,7 @@ impl Engine<'_> {
             s.semantic_host = id;
             s.semantic_revision = 0;
         }
-        let group = self.next_registration();
+        let group = self.w.next_registration();
         self.register_semantic(c, s.semantic_host, group, handlers);
         s.track(pc, c.owner, slots::Release::Semantic(group));
     }
@@ -281,13 +281,8 @@ impl Engine<'_> {
         if id == 0 {
             return Err(Fault::Unsupported("timeline jump without a skill host"));
         }
-        if let Some(i) = self
-            .w
-            .skills
-            .iter()
-            .position(|run| run.scope.semantic_host == id)
-        {
-            scope.local_frame = self.jump_running_skill(i, destination)?;
+        if let Some(frame) = self.jump_running_skill(id, destination)? {
+            scope.local_frame = frame;
         } else if let Some(host) = self.w.semantic.hosts.iter_mut().find(|host| host.id == id) {
             match host.jump_phase {
                 JumpPhase::Jumping => {}
@@ -459,13 +454,9 @@ impl Engine<'_> {
         let input = bound_target(rule.target, payload);
         let mut ctx = Context { input, ..l.ctx };
         if let Producer::Buff(id) = ctx.producer {
-            let Some(i) = self.locate(id) else {
+            let Some(buff) = self.w.buffs.enabled(id) else {
                 return Ok(());
             };
-            let buff = &self.w.buffs[i];
-            if !buff.enabled {
-                return Ok(());
-            }
             ctx.cast = buff.ctx.cast;
         }
         let mut scope = Scope {
@@ -526,12 +517,7 @@ impl Engine<'_> {
             {
                 host.load(&mut b.scope, self.p.trigger_key);
             }
-            if let Some(run) = self
-                .w
-                .skills
-                .iter_mut()
-                .find(|run| run.scope.semantic_host == l.host)
-            {
+            if let Some(run) = self.w.skills.semantic_host(l.host) {
                 host.load(&mut run.scope, self.p.trigger_key);
                 if scope.interrupted {
                     let callback = run.callback;

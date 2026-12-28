@@ -50,7 +50,7 @@ impl Engine<'_> {
         {
             return true;
         }
-        if let Some(o) = self.w.object(who) {
+        if let Some(o) = self.w.objects.get(who) {
             if o.def != 0 && self.p.summons[o.def - 1].tags.contains(&tag) {
                 return true;
             }
@@ -117,7 +117,7 @@ impl Engine<'_> {
         }) {
             return Ok(());
         }
-        let handle = self.next_registration();
+        let handle = self.w.next_registration();
         scope.track(pc, c.owner, slots::Release::TagWatch(handle));
         let matched = conditions::matches(&query.tags, query.mode, |k| self.tagged(c.owner, k));
         self.w.tags.observers.push(Watch {
@@ -145,7 +145,7 @@ impl Engine<'_> {
         self.w
             .tags
             .consumed
-            .retain(|(id, _)| buffs.iter().any(|b| b.id == *id && !b.dead && b.enabled));
+            .retain(|(id, _)| buffs.enabled(*id).is_some());
         if self.w.tags.observers.is_empty() {
             return Ok(());
         }

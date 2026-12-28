@@ -7,6 +7,7 @@ import type {
   EditorSimulation,
 } from './editorSimulation';
 import type { TimelineSimulationRun } from './timelinePreview';
+import { createLocalTimelinePreview } from './timelineQueries';
 import type { WorkerScenarioSimulationService } from './workerScenarioSimulationService';
 
 export const INTERACTIVE_SIMULATION_BUDGET_MS = 50;
@@ -15,15 +16,18 @@ type LocalSimulation = Pick<EditorSimulation, 'simulate' | 'subscribePerformance
 type WorkerPreview = Pick<
   WorkerScenarioSimulationService,
   'previewTimeline' | 'subscribePerformance'
->;
+> & { readonly sharesTimeline?: boolean };
 
-/** 主线程在本次指针事件的绘制前交付完整结果。后台预览沿用 Worker 的分批传输和详情查询。 */
+/** 主线程在本次指针事件的绘制前交付预览。后台预览通过 Worker 分批传输。 */
 export class InteractiveTimelinePreview {
   private fastScenario?: ScenarioDocument;
   // 只保留最近一次编译的程序，主线程闲置释放战斗会话后仍可直接加载。
   private prepared?: PreviewProgram;
   private measureFromStart = false;
-  private local?: LocalSimulation;
+  private local?: {
+    service: LocalSimulation;
+    preview: ReturnType<typeof createLocalTimelinePreview>;
+  };
   private preparing?: Promise<LocalSimulation>;
   private readonly backgroundDrags = new WeakSet<object>();
   private readonly listeners = new Set<ScenarioSimulationPerformanceSubscriber>();
@@ -36,7 +40,7 @@ export class InteractiveTimelinePreview {
     private readonly currentDrag: () => object | null,
   ) {
     this.unsubscribeWorker = worker.subscribePerformance((sample, scenario, program) => {
-      if (scenario) {
+      if (scenario && !this.worker.sharesTimeline) {
         if (sample.compiledProgram) this.prepared = program;
         // 主线程收到程序时只省去编译。复用程序从头跑完后也能重新评估，切面只代表后半段。
         const measured = sample.resumedFromFrame === null || this.canRunLocally(scenario);
@@ -68,7 +72,7 @@ export class InteractiveTimelinePreview {
       local => {
         if (this.preparing !== pending) return;
         this.preparing = undefined;
-        this.local = local;
+        this.local = { service: local, preview: createLocalTimelinePreview() };
         this.unsubscribeLocal = local.subscribePerformance(sample => {
           if (!withinBudget(sample)) {
             this.fastScenario = undefined;
@@ -86,11 +90,17 @@ export class InteractiveTimelinePreview {
 
   simulate(scenario: ScenarioDocument, endFrame: number): Promise<TimelineSimulationRun> {
     const drag = this.currentDrag();
+    if (this.worker.sharesTimeline) {
+      return this.worker.previewTimeline(scenario, endFrame, { interactive: !!drag });
+    }
     let fromStart = false;
     if (drag && !this.backgroundDrags.has(drag)) {
       if (this.local && this.canRunLocally(scenario)) {
         const { inputRecording: _recording, ...inputs } = scenario;
-        return this.local.simulate(inputs, endFrame, undefined, { prepared: this.prepared });
+        const { service, preview } = this.local;
+        return service
+          .simulate(inputs, endFrame, undefined, { prepared: this.prepared })
+          .then(run => preview(run, inputs));
       }
       // 本次拖动一旦转到后台，即使下一次很快，也只在下一次手势重新选择。
       this.backgroundDrags.add(drag);
@@ -115,7 +125,7 @@ export class InteractiveTimelinePreview {
     this.preparing = undefined;
     this.unsubscribeLocal?.();
     this.unsubscribeLocal = undefined;
-    this.local?.clearCache();
+    this.local?.service.clearCache();
     this.local = undefined;
   }
 

@@ -17,7 +17,7 @@ enum Outcome {
 impl Engine<'_> {
     pub fn knock_down_tagged(&self, owner: usize, key: usize) -> bool {
         enemy_index(owner)
-            .and_then(|i| self.w.knock_downs.get(i))
+            .and_then(|i| self.w.enemies.get(i).map(|e| &e.knock_down))
             .is_some_and(|control| control.tagged && self.p.knock_down.path.contains(&key))
     }
     pub fn exit_knock_down(&mut self, owner: usize) -> Result {
@@ -26,28 +26,27 @@ impl Engine<'_> {
         };
         let key = self.p.knock_down.control;
         if self.knock_down_tagged(owner, key) {
-            self.w.knock_downs[index].tagged = false;
+            self.w.enemies[index].knock_down.tagged = false;
             self.tags_changed(owner)?;
         } else if self.tagged(owner, key) {
             self.consume_control_tag(owner, key)?;
         }
-        if let Some(control) = self.w.knock_downs.get_mut(index) {
-            control.active = false;
-            control.remaining = None;
-        }
+        let control = &mut self.w.enemies[index].knock_down;
+        control.active = false;
+        control.remaining = None;
         Ok(())
     }
     pub fn advance_knock_down(&mut self) -> Result {
-        for i in 0..self.w.knock_downs.len() {
-            let Some(remaining) = self.w.knock_downs[i].remaining else {
+        for i in 0..self.w.enemies.len() {
+            let Some(remaining) = self.w.enemies[i].knock_down.remaining else {
                 continue;
             };
             let id = enemy_id(i);
-            let next = remaining - self.delta(id);
+            let next = remaining - self.w.time.delta(id);
             if next <= 0. {
                 self.exit_knock_down(id)?;
             } else {
-                self.w.knock_downs[i].remaining = Some(next);
+                self.w.enemies[i].knock_down.remaining = Some(next);
             }
         }
         Ok(())
@@ -78,12 +77,7 @@ impl Engine<'_> {
                 Outcome::Failure
             });
         }
-        if self.w.knock_downs.len() < self.w.enemies.len() {
-            self.w
-                .knock_downs
-                .resize(self.w.enemies.len(), Control::default());
-        }
-        if self.w.knock_downs[index].active {
+        if self.w.enemies[index].knock_down.active {
             self.exit_knock_down(to)?;
         }
         let addition = self.attribute(from, self.p.knock_down.time_addition, false);
@@ -91,10 +85,10 @@ impl Engine<'_> {
         self.dispatch(to, Signal::forceTriggerWeakness, event)?;
         // 弱点回调可能增加免疫。此时安装标签失败，控制结果仍是成功。
         if !self.tagged(to, self.p.knock_down.control) && !self.control_immune(to) {
-            self.w.knock_downs[index].tagged = true;
+            self.w.enemies[index].knock_down.tagged = true;
             self.tags_changed(to)?;
         }
-        let control = &mut self.w.knock_downs[index];
+        let control = &mut self.w.enemies[index].knock_down;
         control.active = true;
         control.remaining = (adjusted > 0.).then_some(adjusted);
         self.dispatch(to, Signal::afterTakeKnockDown, event)?;
@@ -135,7 +129,7 @@ impl Engine<'_> {
             if is_point(receiver) {
                 continue;
             }
-            let to = self.w.buff_source(receiver);
+            let to = self.w.objects.buff_source(receiver);
             let event = Payload {
                 source: from,
                 target: to,

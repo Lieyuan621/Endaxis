@@ -123,16 +123,17 @@ impl From<&Vitals> for VitalState {
 
 impl From<&World> for BattleSummary {
     fn from(w: &World) -> Self {
+        let draws = w.random.draws();
         Self {
             frame: w.frame,
-            critical_draws: w.draws.critical,
-            probability_draws: w.draws.probability,
-            range_draws: w.draws.range,
+            critical_draws: draws.critical,
+            probability_draws: draws.probability,
+            range_draws: draws.range,
             damage: w.damage,
             hits: w.hits,
-            sp: w.sp,
-            returned_sp: w.returned,
-            recovery_pause: w.pause,
+            sp: w.sp.current(),
+            returned_sp: w.sp.returned(),
+            recovery_pause: w.sp.recovery_pause(),
             dash_spent: w.dash.spent,
             dash_overdraft: w.dash.overdraft,
             members: w
@@ -144,7 +145,11 @@ impl From<&World> for BattleSummary {
                     allowed_energy: m.allowed_energy.clone(),
                 })
                 .collect(),
-            enemies: w.enemies.iter().map(VitalState::from).collect(),
+            enemies: w
+                .enemies
+                .iter()
+                .map(|e| VitalState::from(&e.vitals))
+                .collect(),
         }
     }
 }

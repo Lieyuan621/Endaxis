@@ -1,4 +1,5 @@
-import { deriveHitId } from './projection.ts';
+import { deriveHitId, isLinkBuff } from './projection.ts';
+import { readEvent } from './session.mjs';
 import { enums } from './schema.mjs';
 
 const slots = [
@@ -109,6 +110,7 @@ export function beginHit(view, r) {
     data,
     reaction,
     mods: [],
+    calculations: [],
     direct: {
       sourceId: host(owner),
       sourceActionId: executionActionId,
@@ -133,15 +135,68 @@ function buffSource(buff) {
   };
 }
 
+// 同一命中的明细可能被嵌套命中隔开。只记录当前栈顶的偏移，避免把内层修正算给外层。
+export function rememberDamageDetail(archive, buffs, hit, name, r, offset) {
+  (hit.offsets ??= []).push(offset);
+  if (name === 'DamageFormula') {
+    hit.data.canCritical = r.can_critical;
+    if (hit.reaction) hit.data.reactionDamageKind = hit.reaction;
+    return;
+  }
+  if (name !== 'Adjustment' && name !== 'Multiply' && name !== 'Modifier') return;
+  const source = modifierOrigin(archive.meta, hit, name, r);
+  if (typeof source === 'number') {
+    const buff = buffs.get(source);
+    archive.buffs.set(source, buff);
+    if (isLinkBuff(buff.definition.id)) hit.linkBuffed = true;
+  } else if (isLinkBuff(source.buffId)) hit.linkBuffed = true;
+}
+
+// 来自 Buff 的修正保留实例编号，其余来源已由技能、装备或命中本身确定。
+function modifierOrigin(meta, hit, name, r) {
+  if (name === 'Modifier') {
+    if (!r.origin) return meta.damageSources[hit.source][r.id - 1];
+    if (r.origin === 1)
+      return { sourceId: hit.entry.sourceId, sourceActionId: meta.skills[r.id]?.id };
+    return r.origin === 2 ? r.id : hit.direct;
+  }
+  return r.buff || hit.direct;
+}
+
+function modifierSource(view, hit, name, r) {
+  const source = modifierOrigin(view.meta, hit, name, r);
+  return typeof source === 'number' ? buffSource(view.buffs.get(source)) : source;
+}
+
+export function deferDamage(history, archive, hit, frame, strike, offset) {
+  const data = { ...hit.data };
+  damageOutcome(data, strike);
+  if (hit.site.type === 'lifeDrain') data.canCritical = false;
+  const { event, sourceId, targetId, producedBy } = hit.entry;
+  history.defer(
+    frame,
+    frame / 30,
+    offset,
+    strikeOffset => {
+      for (const pos of hit.offsets ?? []) {
+        const { name, data } = readEvent(archive.raw, pos);
+        damageDetail(archive, hit, name, data);
+      }
+      return damageReceipt(hit, readEvent(archive.raw, strikeOffset).data);
+    },
+    { event, sourceId, targetId, producedBy, data, linkBuffed: !!hit.linkBuffed },
+  );
+}
+
 export function damageDetail(view, hit, name, r) {
-  const { meta, buffs } = view;
-  const { site, mods, data, source, direct } = hit;
+  const { meta } = view;
+  const { site, mods, data, source, calculations } = hit;
 
   switch (name) {
     case 'Adjustment':
       mods.push({
         kind: 'damageScale',
-        ...(r.buff ? buffSource(buffs.get(r.buff)) : direct),
+        ...modifierSource(view, hit, name, r),
         side: enums.Side[r.side - 1],
         zone: enums.Zone[r.zone - 1],
         addition: r.addition,
@@ -151,23 +206,18 @@ export function damageDetail(view, hit, name, r) {
     case 'Multiply':
       mods.push({
         kind: 'multiplyValue',
-        ...buffSource(buffs.get(r.buff)),
+        ...modifierSource(view, hit, name, r),
         side: enums.Side[r.side - 1],
         multiplier: r.value,
       });
       break;
     case 'Modifier': {
       const zone = r.zone ? { zone: enums.Zone[r.zone - 1] } : {};
+      const origin = modifierSource(view, hit, name, r);
       if (!r.origin) {
-        mods.push({ ...meta.damageSources[source][r.id - 1], ...zone });
+        mods.push({ ...origin, ...zone });
         break;
       }
-      const origin =
-        r.origin === 1
-          ? { sourceId: hit.entry.sourceId, sourceActionId: meta.skills[r.id]?.id }
-          : r.origin === 2
-            ? buffSource(buffs.get(r.id))
-            : direct;
       mods.push({
         kind: 'attribute',
         ...origin,
@@ -176,6 +226,57 @@ export function damageDetail(view, hit, name, r) {
         slot: slots[r.slot],
         value: r.value,
         ...zone,
+      });
+      break;
+    }
+    case 'InitialValue': {
+      const skill = meta.skills[r.skill],
+        key = meta.strings[r.key];
+      calculations.push({
+        operation: 'assign',
+        left: 0,
+        right: r.value,
+        result: r.value,
+        sourceKind: 'skillBlackboard',
+        sourceSkillId: skill.id,
+        ...(skill.level === undefined ? {} : { sourceSkillLevel: skill.level }),
+        sourceKey: key,
+      });
+      break;
+    }
+    case 'BuffCountValue':
+      calculations.push({
+        operation: 'assign',
+        left: 0,
+        right: r.count,
+        result: r.count,
+        sourceKind: r.by_tag ? 'buffTagStackCount' : 'buffIdStackCount',
+        rightKey: meta.strings[r.key],
+      });
+      break;
+    case 'TableValue':
+      calculations.push({
+        operation: 'multiply',
+        left: r.scale,
+        right: r.arts,
+        result: r.result,
+        sourceKind: 'skillSetting',
+        sourceColumn: r.column,
+      });
+      break;
+    case 'Computed': {
+      const { operation, leftKey, rightKey } = meta.instructions[r.pc];
+      const rightCalculation = r.has_right ? calculations.pop() : undefined,
+        leftCalculation = r.has_left ? calculations.pop() : undefined;
+      calculations.push({
+        operation,
+        left: r.left,
+        right: r.right,
+        result: r.result,
+        ...(leftKey ? { leftKey } : {}),
+        ...(rightKey ? { rightKey } : {}),
+        ...(leftCalculation ? { leftCalculation } : {}),
+        ...(rightCalculation ? { rightCalculation } : {}),
       });
       break;
     }
@@ -249,14 +350,13 @@ export function damageDetail(view, hit, name, r) {
   }
 }
 
-export function damageReceipt(hit, r, calculation) {
+export function damageReceipt(hit, r) {
+  if (hit.calculations.length > 1) throw Error('Malformed damage calculation');
+  const calculation = hit.calculations.pop();
   const { entry, site, data, mods } = hit;
   // 命中已出栈，直接补齐本次独占的标量数据。收集器接管并冻结这份字典。
-  data.value = r.value;
+  damageOutcome(data, r);
   data.damageBeforeAbsorption = r.before_absorption;
-  data.actualDamage = r.actual;
-  data.remainingHealth = r.remaining;
-  data.isCritical = r.critical;
   data.criticalMultiplier = r.multiplier;
   data.defenseMultiplier = r.defense;
   data.resistanceMultiplier = r.resistance;
@@ -266,7 +366,6 @@ export function damageReceipt(hit, r, calculation) {
   data.physicalInflictionMultiplier = r.physical;
   data.nonCriticalDamage = r.normal;
   data.criticalDamage = r.critical_damage;
-  data.expectedDamage = r.expected;
   if (site.type === 'lifeDrain') {
     data.baseDamage = r.before_absorption;
     data.finalAttackValue = r.before_absorption;
@@ -276,4 +375,12 @@ export function damageReceipt(hit, r, calculation) {
   if (calculation) entry.skillMultiplierCalculation = calculation;
   entry.data = data;
   return entry;
+}
+
+function damageOutcome(data, r) {
+  data.value = r.value;
+  data.actualDamage = r.actual;
+  data.remainingHealth = r.remaining;
+  data.isCritical = r.critical;
+  data.expectedDamage = r.expected;
 }

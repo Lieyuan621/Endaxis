@@ -309,7 +309,7 @@ impl Engine<'_> {
             .enumerate()
             .map(|(i, actor)| {
                 let owner = i + 1;
-                let active = self.w.active_modifiers(owner);
+                let active = self.w.buffs.active_modifiers(owner);
                 let attributes: Vec<AttributeValue> = capture(owner, &active);
                 let get = |key| attributes.iter().find(|a| a.key == key).unwrap().value;
                 let mut values = [0.; 4];
@@ -355,14 +355,14 @@ impl Engine<'_> {
         let enemies = (0..self.w.enemies.len())
             .map(|i| {
                 let owner = enemy_id(i);
-                capture(owner, &self.w.active_modifiers(owner))
+                capture(owner, &self.w.buffs.active_modifiers(owner))
             })
             .collect();
         OpeningAttributes { operators, enemies }
     }
 
     pub fn inherit_attributes(&self, body: usize) -> InheritedAttributes {
-        let mods = self.w.active_modifiers(body);
+        let mods = self.w.buffs.active_modifiers(body);
         let fields = self
             .w
             .panels
@@ -407,7 +407,7 @@ impl Engine<'_> {
                 attr.derived = (1. - 1. / (stat * 0.001_f32 as f64 + 1.)) * 100.;
             }
             attr
-        } else if let Some(soul) = self.w.object(owner).and_then(|o| o.soul.as_ref()) {
+        } else if let Some(soul) = self.w.objects.get(owner).and_then(|o| o.soul.as_ref()) {
             let (_, with, without) = soul.attributes.fields.iter().find(|(k, _, _)| *k == key)?;
             let mut attr = if converted { *with } else { *without };
             if key == self.p.max_hp_key {
@@ -446,16 +446,16 @@ impl Engine<'_> {
         Some(field)
     }
     pub fn attribute(&self, owner: usize, key: usize, armed: bool) -> f64 {
-        self.read_field(owner, key, true, &self.w.active_modifiers(owner), &[])
+        self.read_field(owner, key, true, &self.w.buffs.active_modifiers(owner), &[])
             .map_or(0., |v| if armed { v.armed() } else { v.value() })
     }
     pub fn source_attribute(&self, owner: usize, selector: &Selector, armed: bool) -> Result<f64> {
-        let owner = self.w.object_source(owner);
+        let owner = self.w.objects.source(owner);
         let mut keys = self.p.attribute_keys(owner, selector).peekable();
         if keys.peek().is_none() {
             return Err(Fault::Unsupported("attribute selector without operator"));
         }
-        let mods = self.w.active_modifiers(owner);
+        let mods = self.w.buffs.active_modifiers(owner);
         let mut sum = 0.;
         for k in keys {
             let field = self

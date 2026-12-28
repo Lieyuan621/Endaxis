@@ -1,7 +1,46 @@
 use super::*;
 
 #[derive(Clone)]
-pub struct Ring {
+pub struct Window {
+    pub slot: usize,
+    pub seq: usize,
+    pub skill: usize,
+    pub frames: f64,
+    pub inputs: Vec<usize>,
+    pub triggers: Option<Vec<usize>>,
+    pub assign: Option<Board>,
+}
+#[derive(Clone)]
+struct Candidates {
+    activation: usize,
+    owner: usize,
+    opened: i32,
+    windows: Vec<Window>,
+}
+#[derive(Clone)]
+struct ConditionState {
+    board: Board,
+    groups: targets::Groups,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct ComboQueue {
+    conditions: Vec<ConditionState>,
+    pending: Vec<Candidates>,
+    locks: Vec<(usize, f64)>,
+    next_sequence: usize,
+    rings: Vec<Ring>,
+    next_ring: usize,
+}
+
+/// 诊断需要同时知道排在首位的窗口和阻塞它的锁。手动输入和录制输入共用同一次查询。
+pub(super) struct Front<'a> {
+    pub window: Option<(usize, &'a Window)>,
+    pub locked: bool,
+}
+
+#[derive(Clone)]
+struct Ring {
     sequence: usize,
     start: f64,
     early: f64,
@@ -26,69 +65,98 @@ pub struct Selection {
     previous: Vec<usize>,
 }
 
-impl Engine<'_> {
-    fn latest_window(&self, owner: usize) -> Option<&Window> {
-        self.w
-            .pending
+impl ComboQueue {
+    pub fn new(rules: &[Combo]) -> Self {
+        let conditions = rules
+            .iter()
+            .map(|rule| {
+                let mut board = Board::defaults(&rule.initial, 0);
+                board.apply_text(&rule.text);
+                ConditionState {
+                    board,
+                    groups: Vec::new(),
+                }
+            })
+            .collect();
+        Self {
+            conditions,
+            ..Self::default()
+        }
+    }
+
+    pub fn latest(&self, owner: usize) -> Option<&Window> {
+        self.pending
             .iter()
             .find(|q| q.owner == owner)?
             .windows
             .last()
     }
 
-    pub fn has_pending_combo(&self, owner: usize) -> bool {
-        self.latest_window(owner).is_some()
-    }
-
     // 连携锁按登记顺序分隔候选。每段按开窗帧、连携优先级排列，同一干员使用最新窗口。
-    fn first_record(&self) -> Option<&Candidates> {
-        self.w
+    pub fn front(&self, actors: &[Actor]) -> Front<'_> {
+        let first = self
             .pending
             .iter()
             .filter(|q| !q.windows.is_empty())
             .min_by_key(|q| {
                 let locks = self
-                    .w
-                    .combo_locks
+                    .locks
                     .iter()
                     .take_while(|&&(seq, _)| seq < q.activation)
                     .count();
                 (
                     locks,
                     q.opened,
-                    self.p.actors[q.owner - 1].combo_order,
+                    actors[q.owner - 1].combo_order,
                     q.activation,
                 )
-            })
+            });
+        Front {
+            window: first.and_then(|q| q.windows.last().map(|w| (q.owner, w))),
+            locked: self
+                .locks
+                .iter()
+                .any(|&(seq, _)| first.is_none_or(|q| seq < q.activation)),
+        }
     }
 
-    pub fn first_combo(&self) -> Option<(usize, &Window)> {
-        let record = self.first_record()?;
-        Some((record.owner, record.windows.last()?))
+    // 开窗和加锁必须共用登记顺序，完美连携的圆环另行编号。
+    fn sequence(&mut self) -> usize {
+        let seq = self.next_sequence;
+        self.next_sequence += 1;
+        seq
     }
 
-    pub fn combo_locked(&self) -> bool {
-        let first = self.first_record();
-        self.w
-            .combo_locks
-            .iter()
-            .any(|&(seq, _)| first.is_none_or(|q| seq < q.activation))
+    fn open(&mut self, owner: usize, frame: i32, window: Window) {
+        if let Some(record) = self.pending.iter_mut().find(|q| q.owner == owner) {
+            if record.windows.is_empty() {
+                record.activation = window.seq;
+                record.opened = frame;
+            }
+            record.windows.push(window);
+        } else {
+            self.pending.push(Candidates {
+                owner,
+                activation: window.seq,
+                opened: frame,
+                windows: vec![window],
+            });
+        }
     }
 
     fn perfect_operators(&self) -> Vec<usize> {
         let mut owners = Vec::new();
-        for ring in &self.w.rings {
+        for ring in &self.rings {
             let owner = ring.context.source;
             if ring.listening && !owners.contains(&owner) {
                 owners.push(owner)
             }
         }
         owners.retain(|&owner| {
-            let Some(candidate) = self.latest_window(owner) else {
+            let Some(candidate) = self.latest(owner) else {
                 return false;
             };
-            self.w
-                .rings
+            self.rings
                 .iter()
                 .rev()
                 .find(|r| r.listening && r.context.source == owner)
@@ -96,9 +164,10 @@ impl Engine<'_> {
         });
         owners
     }
-
+}
+impl Engine<'_> {
     fn perfect_changes(&mut self, previous: Vec<usize>) {
-        let current = self.perfect_operators();
+        let current = self.w.combo.perfect_operators();
         for &owner in &previous {
             if !current.contains(&owner) {
                 self.log.record(
@@ -124,8 +193,8 @@ impl Engine<'_> {
     }
 
     pub fn unregister_ring(&mut self, id: usize) {
-        let previous = self.perfect_operators();
-        self.w.rings.retain(|r| r.sequence != id);
+        let previous = self.w.combo.perfect_operators();
+        self.w.combo.rings.retain(|r| r.sequence != id);
         self.perfect_changes(previous);
     }
 
@@ -138,38 +207,22 @@ impl Engine<'_> {
         triggers: Option<Vec<usize>>,
         assign: Option<Board>,
     ) {
-        let previous = self.perfect_operators();
-        let seq = self.w.window_serial;
-        self.w.window_serial += 1;
-        let index = self
-            .w
-            .pending
-            .iter()
-            .position(|q| q.owner == owner)
-            .unwrap_or_else(|| {
-                self.w.pending.push(Candidates {
-                    owner,
-                    activation: seq,
-                    opened: self.w.frame,
-                    windows: Vec::new(),
-                });
-                self.w.pending.len() - 1
-            });
-        let record = &mut self.w.pending[index];
-        if record.windows.is_empty() {
-            record.activation = seq;
-            record.opened = self.w.frame;
-        }
+        let previous = self.w.combo.perfect_operators();
         let frames = self.p.combo_duration;
-        record.windows.push(Window {
-            seq,
-            skill,
-            slot,
-            inputs,
-            triggers,
-            assign,
-            frames,
-        });
+        let seq = self.w.combo.sequence();
+        self.w.combo.open(
+            owner,
+            self.w.frame,
+            Window {
+                seq,
+                skill,
+                slot,
+                inputs,
+                triggers,
+                assign,
+                frames,
+            },
+        );
         self.log.record(
             self.w.frame,
             Event::ComboOpened {
@@ -212,8 +265,8 @@ impl Engine<'_> {
                 ..Context::actor(sub.owner)
             };
             let mut scope = Scope {
-                board: self.w.combo_boards[idx].clone(),
-                groups: self.w.combo_groups[idx].clone(),
+                board: self.w.combo.conditions[idx].board.clone(),
+                groups: self.w.combo.conditions[idx].groups.clone(),
                 inputs: vec![input],
                 payload,
                 ..Default::default()
@@ -226,13 +279,15 @@ impl Engine<'_> {
             if let (Some(trace), Some(call)) = (&self.trace, call) {
                 trace.borrow_mut().end_call(call, passed);
             }
-            self.w.combo_boards[idx] = scope.board;
+            self.w.combo.conditions[idx].board = scope.board;
             scope.groups.retain(|v| v.0 != self.p.trigger_key);
-            self.w.combo_groups[idx] = scope.groups;
+            self.w.combo.conditions[idx].groups = scope.groups;
             if !passed {
                 continue;
             }
-            let assign = sub.capture.then(|| self.w.combo_boards[idx].clone());
+            let assign = sub
+                .capture
+                .then(|| self.w.combo.conditions[idx].board.clone());
             self.open_window(
                 sub.owner,
                 sub.skill,
@@ -304,9 +359,8 @@ impl Engine<'_> {
                     return Err(Fault::Unsupported("invalid combo lock duration"));
                 }
                 if seconds > 0. {
-                    let seq = self.w.window_serial;
-                    self.w.window_serial += 1;
-                    self.w.combo_locks.push((seq, seconds * 30.));
+                    let seq = self.w.combo.sequence();
+                    self.w.combo.locks.push((seq, seconds * 30.));
                     self.log
                         .record(self.w.frame, Event::ComboLockQueued { sequence: seq });
                 }
@@ -322,13 +376,15 @@ impl Engine<'_> {
                 if early < 0. || active < 0. || !early.is_finite() || !active.is_finite() {
                     return Err(Fault::Unsupported("invalid combo ring duration"));
                 }
-                let previous = self.perfect_operators();
-                let sequence = self.w.ring_serial;
-                self.w.ring_serial += 1;
+                let previous = self.w.combo.perfect_operators();
+                let sequence = self.w.combo.next_ring;
+                self.w.combo.next_ring += 1;
                 let start = self
-                    .latest_window(c.source)
+                    .w
+                    .combo
+                    .latest(c.source)
                     .map_or(self.p.combo_duration, |w| w.frames);
-                self.w.rings.push(Ring {
+                self.w.combo.rings.push(Ring {
                     sequence,
                     start,
                     early,
@@ -359,17 +415,17 @@ impl Engine<'_> {
     }
 
     pub fn tick_windows(&mut self) {
-        let frames = DT * self.global_scale() * 30.;
-        for (id, remaining) in &mut self.w.combo_locks {
+        let frames = self.w.time.global_delta() * 30.;
+        for (id, remaining) in &mut self.w.combo.locks {
             *remaining -= frames;
             if *remaining < 0. {
                 self.log
                     .record(self.w.frame, Event::ComboLockExpired { sequence: *id })
             }
         }
-        self.w.combo_locks.retain(|&(_, remaining)| remaining >= 0.);
-        let previous = self.perfect_operators();
-        for record in &mut self.w.pending {
+        self.w.combo.locks.retain(|&(_, remaining)| remaining >= 0.);
+        let previous = self.w.combo.perfect_operators();
+        for record in &mut self.w.combo.pending {
             for window in &mut record.windows {
                 window.frames -= frames;
                 if window.frames < 0. {
@@ -390,17 +446,9 @@ impl Engine<'_> {
 
     fn ring_owner(&mut self, c: Context) -> Option<&mut Scope> {
         if let Some(id) = c.producer.buff() {
-            self.w
-                .buffs
-                .iter_mut()
-                .find(|b| b.id == id && !b.dead)
-                .map(|b| &mut b.scope)
+            self.w.buffs.live_mut(id).map(|b| &mut b.scope)
         } else if c.cast != 0 {
-            self.w
-                .skills
-                .iter_mut()
-                .find(|r| r.ctx.cast == c.cast && r.ctx.owner == c.owner)
-                .map(|r| r.scope.as_mut())
+            self.w.skills.cast_scope(c)
         } else {
             None
         }
@@ -477,18 +525,16 @@ impl Engine<'_> {
 
     pub fn combo_start(&mut self, c: Context) -> Result<Option<Selection>> {
         let skill = self.p.skills[c.skill - 1].id;
-        let first = self.first_record();
-        let locked = self.combo_locked();
-        let expected = first.map_or(0, |q| q.owner);
-        let key = first.and_then(|q| q.windows.last()).map_or(0, |w| w.skill);
-        let reason = if locked {
+        let front = self.w.combo.front(&self.p.actors);
+        let (expected, key) = front.window.map_or((0, 0), |(owner, w)| (owner, w.skill));
+        let reason = if front.locked {
             3
         } else if expected != 0 && expected != c.owner {
             1
         } else {
             0
         };
-        let Some(candidate) = self.latest_window(c.owner) else {
+        let Some(candidate) = self.w.combo.latest(c.owner) else {
             let unmodeled = reason == 0 && self.needs_incoming_attack(c.owner, skill);
             self.log.record(
                 self.w.frame,
@@ -522,9 +568,10 @@ impl Engine<'_> {
             );
             return Ok(None);
         }
-        let previous = self.perfect_operators();
+        let previous = self.w.combo.perfect_operators();
         let ids: Vec<_> = self
             .w
+            .combo
             .rings
             .iter()
             .filter(|r| r.listening && r.context.source == c.owner)
@@ -532,10 +579,13 @@ impl Engine<'_> {
             .collect();
         for id in ids {
             let remaining = self
-                .latest_window(c.owner)
+                .w
+                .combo
+                .latest(c.owner)
                 .map_or(self.p.combo_duration, |w| w.frames);
             let Some(ring) = self
                 .w
+                .combo
                 .rings
                 .iter_mut()
                 .find(|r| r.sequence == id && r.listening)
@@ -555,7 +605,7 @@ impl Engine<'_> {
                     elapsed,
                     succeeded,
                     cast: c.cast,
-                    identity: self.w.casts[c.cast - 1].identity,
+                    identity: self.w.casts[c.cast].serial(),
                 },
             );
             if succeeded {
@@ -563,7 +613,7 @@ impl Engine<'_> {
                 self.trigger_ring(item)?
             }
         }
-        let Some(window) = self.latest_window(c.owner).cloned() else {
+        let Some(window) = self.w.combo.latest(c.owner).cloned() else {
             self.perfect_changes(previous);
             self.log.record(
                 self.w.frame,
@@ -593,7 +643,7 @@ impl Engine<'_> {
     }
 
     pub fn combo_end(&mut self, c: Context, selection: Selection) {
-        if let Some(q) = self.w.pending.iter_mut().find(|q| q.owner == c.owner) {
+        if let Some(q) = self.w.combo.pending.iter_mut().find(|q| q.owner == c.owner) {
             q.windows.clear()
         }
         self.log.record(

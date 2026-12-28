@@ -1,6 +1,53 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { CombatReceiptCollector } from './combatReceipt';
 import { createReceiptPrefixLookup, restoreCombatReceiptView } from './combatReceiptHistory';
+
+it('预览只读摘要，分支按原序号共享已解码的前缀并各自保留明细', () => {
+  const initial = new CombatReceiptCollector();
+  const log = vi.fn(() => ({ event: 'CombatStepReached' }));
+  const hit = vi.fn((offset: number) => ({
+    event: 'DamageApplied',
+    data: { value: offset, attack: 500 },
+  }));
+  const addHit = (collector: CombatReceiptCollector, value: number) =>
+    collector.history.defer(30, 1, value, hit, { event: 'DamageApplied', data: { value } });
+  initial.history.defer(0, 0, 0, log);
+  addHit(initial, 10);
+  const branch = new CombatReceiptCollector(initial);
+  addHit(initial, 20);
+  addHit(branch, 30);
+  const a = initial.history.snapshot(),
+    b = branch.history.snapshot();
+  expect(createReceiptPrefixLookup(a)(b)).toBe(2);
+  const visit = vi.fn();
+  a.summary.forEach(visit);
+  expect(visit.mock.calls.map(([entry, sequence]) => [entry.data, sequence])).toEqual([
+    [{ value: 10 }, 1],
+    [{ value: 20 }, 2],
+  ]);
+  expect(hit).not.toHaveBeenCalled();
+  const first = b.get(1);
+  expect(first).toMatchObject({
+    frame: 30,
+    time: 1,
+    sequence: 1,
+    data: { value: 10, attack: 500 },
+  });
+  expect(a.get(1)).toBe(first);
+  expect(hit).toHaveBeenCalledExactlyOnceWith(10);
+  expect(log).not.toHaveBeenCalled();
+  expect(b.get(2)?.data?.value).toBe(30);
+  expect(a.toArray()[2]?.data?.value).toBe(20);
+  expect([...b][0]).toBe(a.get(0));
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(hit).toHaveBeenCalledTimes(3);
+  visit.mockClear();
+  b.summary.forEach(visit, 2);
+  expect(visit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ data: { value: 30 } }),
+    2,
+  );
+});
 
 it('命中标签随回执冻结，后续修改伤害包不改变既有命中分类', () => {
   const collector = new CombatReceiptCollector();

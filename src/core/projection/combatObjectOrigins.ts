@@ -1,4 +1,5 @@
 import type { CombatObjectRef, CombatReceiptEntry } from '../combat/receipt/combatReceipt';
+import { CombatReceiptView } from '../combat/receipt/combatReceiptHistory';
 import { combatObjectKey } from '../combat/receipt/combatObjectIdentity';
 import { runtimeTargetFromEntityId } from '../game-data/logicalAbilityEntity';
 import type { AppliedDamageModifier } from '../combat/receipt/combatFacts';
@@ -124,21 +125,30 @@ function indexObjectEvents(entries: Iterable<CombatReceiptEntry>) {
 /** 固定结果的可丢弃索引；不读取活动实例或当前编辑草稿，不重新执行战斗。 */
 export class CombatObjectOrigins {
   readonly #facts = new Map<string, CombatReceiptEntry>();
-  readonly #receipts: readonly CombatReceiptEntry[] | Map<number, CombatReceiptEntry>;
+  readonly #rows: readonly CombatReceiptEntry[];
+  readonly #lookup?: Pick<CombatReceiptView, 'get'>;
   readonly #nodes = new Map<string, CombatObjectNode>();
   readonly #owned = new WeakSet<CombatObjectNode>();
   readonly #casts = new Map<string, { ref: CombatObjectRef; sequence: number }>();
   #history?: ReturnType<typeof indexObjectEvents>;
 
   constructor(entries: Iterable<CombatReceiptEntry>) {
-    // 完整回执的序号就是数组下标。只为乱序或筛选后的回执另建索引。
-    const rows: readonly CombatReceiptEntry[] =
-      Array.isArray(entries) && Object.isFrozen(entries) ? entries : [...entries];
-    const index = rows.every((entry, i) => entry.sequence === i)
-      ? undefined
-      : new Map<number, CombatReceiptEntry>();
-    this.#receipts = index ?? rows;
-    for (const entry of rows) {
+    // 建立对象关系只需摘要。查询命中或修正节点时，按序号读取该次命中的完整字段。
+    if (entries instanceof CombatReceiptView) {
+      const rows: CombatReceiptEntry[] = [];
+      entries.summary.forEach(entry => rows.push(entry));
+      this.#rows = rows;
+      this.#lookup = entries;
+    } else {
+      this.#rows = Array.isArray(entries) && Object.isFrozen(entries) ? entries : [...entries];
+    }
+    // 连续数组可直接寻址。只为缺少历史视图的稀疏行另建索引。
+    const index =
+      this.#lookup || this.#rows.every((entry, i) => entry.sequence === i)
+        ? undefined
+        : new Map<number, CombatReceiptEntry>();
+    if (index) this.#lookup = index;
+    for (const entry of this.#rows) {
       if (index) {
         if (index.has(entry.sequence)) throw new Error('duplicate receipt sequence');
         index.set(entry.sequence, entry);
@@ -162,13 +172,13 @@ export class CombatObjectOrigins {
     }
   }
   #events() {
-    return (this.#history ??= indexObjectEvents(this.#receipts.values()));
+    return (this.#history ??= indexObjectEvents(this.#rows));
   }
 
   /** 只有枚举全图时才创建全部句柄。顺序按回执确定，与先前查询顺序无关。 */
   *objects(): IterableIterator<CombatObjectNode> {
     const nodes = new Set<CombatObjectNode>();
-    for (const entry of this.#receipts.values()) {
+    for (const entry of this.#rows) {
       const buff = eventBuff(entry);
       if (buff) {
         nodes.add(this.get(buff));
@@ -180,7 +190,8 @@ export class CombatObjectOrigins {
       if (entry.event === 'DamageApplied' || entry.event === 'SkillStarted') {
         nodes.add(this.get({ kind: 'receipt', sequence: entry.sequence }));
       }
-      entry.appliedDamageModifiers?.forEach((_, index) =>
+      const fact = entry.event === 'DamageApplied' ? this.receipt(entry.sequence)! : entry;
+      fact.appliedDamageModifiers?.forEach((_, index) =>
         nodes.add(this.get({ kind: 'modifier', sequence: entry.sequence, index })),
       );
     }
@@ -188,12 +199,13 @@ export class CombatObjectOrigins {
     yield* nodes;
   }
 
+  /** 遍历建索引时的回执，可能只含摘要。具体对象的完整字段通过 receipt 或 get 读取。 */
   receipts(): IterableIterator<CombatReceiptEntry> {
-    return this.#receipts.values();
+    return this.#rows.values();
   }
 
   receipt(sequence: number): CombatReceiptEntry | undefined {
-    return this.#receipts instanceof Map ? this.#receipts.get(sequence) : this.#receipts[sequence];
+    return this.#lookup ? this.#lookup.get(sequence) : this.#rows[sequence];
   }
 
   get(ref: CombatObjectRef): CombatObjectNode {

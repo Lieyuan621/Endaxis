@@ -58,12 +58,12 @@ impl Capture {
         }
         let mut cast = c.cast;
         while cast > 0 {
-            let current = &w.casts[cast - 1];
+            let current = &w.casts[cast];
             if current.origin == self.origin {
                 return true;
             }
-            let root = current.root;
-            if root > 0 && root != cast && w.casts[root - 1].origin == self.origin {
+            let root = current.root_id();
+            if root > 0 && root != cast && w.casts[root].origin == self.origin {
                 return true;
             }
             cast = current.parent_placement();

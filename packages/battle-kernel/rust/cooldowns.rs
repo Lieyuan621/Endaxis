@@ -32,14 +32,110 @@ impl SkillBinding {
     }
 }
 
-// 每个干员的同名施放共用计时器。实际周期只在预占或就绪时显式设置时按当前面板重算。
+#[derive(Clone)]
+struct Cooldown {
+    skill: usize,
+    order: usize,
+    period: f64,
+    frames: f64,
+    passed: f64,
+    start: i32,
+}
+
+#[derive(Clone)]
+struct Reservation {
+    skill: usize,
+    cast: usize,
+    period: f64,
+}
+
+/// 同一干员的所有技能槽按技能标识共享冷却，计时器只存仍在冷却的技能。
+#[derive(Default, Clone)]
+pub(super) struct Cooldowns {
+    base: Vec<Option<f64>>,
+    timers: Vec<Cooldown>,
+    reservations: Vec<Reservation>,
+    starts: Vec<(usize, i32)>,
+}
+
+impl Cooldowns {
+    pub fn new(actor: &Actor) -> Self {
+        Self {
+            base: actor
+                .catalog
+                .iter()
+                .map(|binding| binding.base_period(actor))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    fn timer(&self, skill: usize) -> Option<&Cooldown> {
+        self.timers.iter().find(|t| t.skill == skill)
+    }
+
+    // 转为 Buff 的技能也预占冷却，但没有进入 DoCast，仍需推进本帧的计时。
+    fn start(&mut self, skill: usize, frame: i32, starts_timeline: bool) -> Option<f64> {
+        self.reservations.retain(|r| r.skill != skill);
+        self.starts.retain(|r| r.1 == frame);
+        if starts_timeline {
+            self.starts.push((skill, frame));
+        }
+        let timer = self.timers.iter_mut().find(|t| t.skill == skill)?;
+        if starts_timeline {
+            timer.start = frame;
+        }
+        Some(timer.frames)
+    }
+
+    fn take_reservation(&mut self, skill: usize, cast: usize) -> Option<f64> {
+        let pos = self
+            .reservations
+            .iter()
+            .position(|r| r.skill == skill && r.cast == cast)?;
+        let reservation = self.reservations.remove(pos);
+        Some(self.timer(skill).map_or(reservation.period, |t| t.passed))
+    }
+
+    fn set_timer(&mut self, def: &SkillBinding, period: f64, frames: f64) {
+        let skill = def.skill;
+        let passed = (period - frames).max(0.);
+        if let Some(saved) = self.reservations.iter_mut().find(|r| r.skill == skill) {
+            saved.period = period;
+        }
+        self.timers.retain(|v| v.skill != skill);
+        if frames <= EPS {
+            return;
+        }
+        let order = def.order;
+        let start = self
+            .starts
+            .iter()
+            .find(|v| v.0 == skill)
+            .map_or(i32::MIN, |v| v.1);
+        let pos = self.timers.partition_point(|a| a.order < order);
+        self.timers.insert(
+            pos,
+            Cooldown {
+                skill,
+                order,
+                period,
+                frames,
+                passed,
+                start,
+            },
+        );
+    }
+}
+
+// 预占冷却或对已就绪的技能设置冷却时，按当前面板重算周期。
 impl Engine<'_> {
     fn base_period(&self, owner: usize, def: &SkillBinding) -> Option<f64> {
-        self.w.members[owner - 1].ability.cooldowns[def.order - 1]
+        self.w.members[owner - 1].ability.cooldowns.base[def.order - 1]
     }
 
     fn cooldown_multiplier(&self, owner: usize, key: usize) -> f64 {
-        self.read_field(owner, key, true, &self.w.active_modifiers(owner), &[])
+        self.read_field(owner, key, true, &self.w.buffs.active_modifiers(owner), &[])
             .map_or(1., |v| v.value())
     }
 
@@ -59,9 +155,11 @@ impl Engine<'_> {
 
     fn timer(&self, owner: usize, skill: usize) -> Option<&Cooldown> {
         self.w
+            .members
+            .get(owner.checked_sub(1)?)?
+            .ability
             .cooldowns
-            .iter()
-            .find(|q| q.owner == owner && q.skill == skill)
+            .timer(skill)
     }
 
     // 计时已开始但尚未达到冷却确认帧时，技能仍能再次施放。
@@ -88,23 +186,8 @@ impl Engine<'_> {
         else {
             return;
         };
-        let a = &mut self.w.members[c.owner - 1].ability;
-        a.cooldown_reservations.retain(|r| r.0 != key);
-        a.cooldown_starts.retain(|r| r.1 == self.w.frame);
-        // 技能转为 Buff 时也预占冷却，但没有进入 DoCast，仍需推进本帧的计时。
-        if starts_timeline {
-            a.cooldown_starts.push((key, self.w.frame));
-        }
-        if let Some(t) = self
-            .w
-            .cooldowns
-            .iter_mut()
-            .find(|t| t.owner == c.owner && t.skill == key)
-        {
-            if starts_timeline {
-                t.start = self.w.frame;
-            }
-            let frames = t.frames;
+        let cooldowns = &mut self.w.members[c.owner - 1].ability.cooldowns;
+        if let Some(frames) = cooldowns.start(key, self.w.frame, starts_timeline) {
             if !self.skill_can_cast(c.owner, key) {
                 self.log.record(
                     self.w.frame,
@@ -119,11 +202,13 @@ impl Engine<'_> {
         }
         let period = self.period(c.owner, def);
         if period > 0. {
-            self.set_timer(c.owner, def, period, period);
-            self.w.members[c.owner - 1]
-                .ability
-                .cooldown_reservations
-                .push((key, c.cast, period));
+            let cooldowns = &mut self.w.members[c.owner - 1].ability.cooldowns;
+            cooldowns.set_timer(def, period, period);
+            cooldowns.reservations.push(Reservation {
+                skill: key,
+                cast: c.cast,
+                period,
+            });
             self.log.record(
                 self.w.frame,
                 Event::Cooldown {
@@ -140,67 +225,25 @@ impl Engine<'_> {
             return;
         }
         let key = self.p.skills[c.skill - 1].id;
-        let reservations = &mut self.w.members[c.owner - 1].ability.cooldown_reservations;
-        let Some(i) = reservations
-            .iter()
-            .position(|r| (r.0, r.1) == (key, c.cast))
+        let Some(passed) = self.w.members[c.owner - 1]
+            .ability
+            .cooldowns
+            .take_reservation(key, c.cast)
         else {
             return;
         };
-        let (_, _, completed) = reservations.remove(i);
         let Some(def) = self.skill_binding(c.owner, key) else {
             return;
         };
-        let passed = self.timer(c.owner, key).map_or(completed, |t| t.passed);
         if def.commit >= 0. && passed < def.commit - EPS {
-            self.w
+            self.w.members[c.owner - 1]
+                .ability
                 .cooldowns
-                .retain(|t| t.owner != c.owner || t.skill != key);
+                .timers
+                .retain(|t| t.skill != key);
             self.log
                 .record(self.w.frame, Event::CooldownRefunded { cast: c.cast });
         }
-    }
-
-    fn set_timer(&mut self, owner: usize, def: &SkillBinding, period: f64, frames: f64) {
-        let skill = def.skill;
-        let passed = (period - frames).max(0.);
-        if let Some(saved) = self.w.members[owner - 1]
-            .ability
-            .cooldown_reservations
-            .iter_mut()
-            .find(|r| r.0 == skill)
-        {
-            saved.2 = period;
-        }
-        self.w
-            .cooldowns
-            .retain(|v| v.owner != owner || v.skill != skill);
-        if frames <= EPS {
-            return;
-        }
-        let order = def.order;
-        let start = self.w.members[owner - 1]
-            .ability
-            .cooldown_starts
-            .iter()
-            .find(|v| v.0 == skill)
-            .map_or(i32::MIN, |v| v.1);
-        let pos = self
-            .w
-            .cooldowns
-            .partition_point(|a| (a.owner, a.order) < (owner, order));
-        self.w.cooldowns.insert(
-            pos,
-            Cooldown {
-                owner,
-                skill,
-                order,
-                period,
-                frames,
-                passed,
-                start,
-            },
-        );
     }
 
     // 按技能定义的登记顺序推进，当前施法的动作可改变排在它之后的计时器。
@@ -211,14 +254,17 @@ impl Engine<'_> {
         from: usize,
         to: usize,
     ) -> Result {
-        let mut j = 0;
-        while j < self.w.cooldowns.len() {
-            let timer = &self.w.cooldowns[j];
-            if timer.owner == owner
-                && timer.start != self.w.frame
-                && timer.order > from
-                && timer.order <= to
-            {
+        let member = owner - 1;
+        let mut j = self.w.members[member]
+            .ability
+            .cooldowns
+            .timers
+            .partition_point(|t| t.order <= from);
+        while let Some(timer) = self.w.members[member].ability.cooldowns.timers.get(j) {
+            if timer.order > to {
+                break;
+            }
+            if timer.start != self.w.frame {
                 let recovery = if self
                     .skill_binding(owner, timer.skill)
                     .is_some_and(|def| def.category == Category::comboSkill)
@@ -230,7 +276,8 @@ impl Engine<'_> {
                 if !recovery.is_finite() || recovery < 0. {
                     return Err(Fault::Unsupported("negative cooldown recovery"));
                 }
-                let timer = &mut self.w.cooldowns[j];
+                let timers = &mut self.w.members[member].ability.cooldowns.timers;
+                let timer = &mut timers[j];
                 timer.frames -= elapsed * recovery;
                 timer.passed += elapsed * recovery;
                 if timer.frames <= EPS {
@@ -243,7 +290,7 @@ impl Engine<'_> {
                             },
                         )
                     }
-                    self.w.cooldowns.remove(j);
+                    timers.remove(j);
                     continue;
                 }
             }
@@ -277,7 +324,11 @@ impl Engine<'_> {
             let period = self
                 .timer(owner, target)
                 .map_or_else(|| self.period(owner, def), |t| t.period);
-            self.set_timer(owner, def, period, period * (1. - progress));
+            self.w.members[owner - 1].ability.cooldowns.set_timer(
+                def,
+                period,
+                period * (1. - progress),
+            );
         }
         Ok(progress)
     }
@@ -292,13 +343,17 @@ impl Engine<'_> {
             }
             self.w.members[owner - 1]
                 .ability
-                .cooldown_reservations
-                .retain(|r| r.0 != def.skill);
+                .cooldowns
+                .reservations
+                .retain(|r| r.skill != def.skill);
             let frames = if ready { 0. } else { base };
             let period = self
                 .timer(owner, def.skill)
                 .map_or(base, |t| t.period.max(base));
-            self.set_timer(owner, def, period, frames);
+            self.w.members[owner - 1]
+                .ability
+                .cooldowns
+                .set_timer(def, period, frames);
             self.log.record(
                 self.w.frame,
                 Event::CooldownSet {
@@ -368,7 +423,10 @@ impl Engine<'_> {
             } else {
                 period
             };
-            self.set_timer(owner, def, duration, frames);
+            self.w.members[owner - 1]
+                .ability
+                .cooldowns
+                .set_timer(def, duration, frames);
             self.log.record(
                 self.w.frame,
                 Event::CooldownSet {
@@ -383,5 +441,42 @@ impl Engine<'_> {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_a_reserved_timer_preserves_its_start_frame_and_cast() {
+        let skill = SkillBinding {
+            skill: 2,
+            order: 3,
+            commit: 4.,
+            period: 12.,
+            category: Category::comboSkill,
+            native: Native::comboSkill,
+            program: 0,
+            transition: 0,
+            additional: false,
+        };
+        let mut timers = Cooldowns::default();
+        assert_eq!(timers.start(skill.skill, 6, true), None);
+        timers.set_timer(&skill, 12., 12.);
+        timers.reservations.push(Reservation {
+            skill: skill.skill,
+            cast: 5,
+            period: 12.,
+        });
+        timers.set_timer(&skill, 18., 16.);
+        assert_eq!(timers.timer(skill.skill).unwrap().start, 6);
+        assert_eq!(timers.take_reservation(skill.skill, 4), None);
+        assert_eq!(timers.take_reservation(skill.skill, 5), Some(2.));
+        assert_eq!(timers.take_reservation(skill.skill, 5), None);
+        // 技能转为 Buff 时不会因本帧开始施法而跳过冷却推进。
+        timers.start(skill.skill, 8, false);
+        timers.set_timer(&skill, 18., 11.);
+        assert_ne!(timers.timer(skill.skill).unwrap().start, 8);
     }
 }

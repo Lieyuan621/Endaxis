@@ -99,7 +99,7 @@ impl<'a> Engine<'a> {
     }
 
     fn accepts_button(&self, actor: usize) -> bool {
-        !self.w.presentation && self.alive(actor)
+        !self.w.presentation && self.w.alive(actor)
     }
 
     pub fn can_select_skill(&self, actor: usize, key: usize) -> bool {
@@ -160,7 +160,8 @@ impl<'a> Engine<'a> {
         let origin = self.timeline.origin_keys.len() + self.w.casts.len();
         c.cast = self
             .w
-            .register_cast(c.skill, origin, skills::CastBinding::Recorded);
+            .casts
+            .register(c.skill, origin, casts::CastBinding::Recorded);
         self.log.record(
             self.w.frame,
             Event::PlayerCast {
@@ -291,10 +292,11 @@ impl Playback {
     }
 
     fn cast_combo(&self, e: &mut Engine<'_>, press: usize, prefix: bool) -> Result {
-        let Some((actor, window)) = e.first_combo() else {
+        let front = e.w.combo.front(&e.p.actors);
+        let Some((actor, window)) = front.window else {
             return Ok(());
         };
-        if e.combo_locked() {
+        if front.locked {
             return Ok(());
         }
         let key = if window.slot == 0 {
@@ -400,7 +402,7 @@ impl Playback {
             if pending.issued == e.w.frame {
                 self.slot = Some(pending);
             } else {
-                pending.remaining -= e.global_and_local_delta(command.actor);
+                pending.remaining -= e.w.time.global_and_local_delta(command.actor);
                 if command.actor == e.w.main
                     && pending.remaining > 1e-5
                     && e.player_slot(command.actor, command.action) == Some(command.key)
@@ -459,7 +461,7 @@ impl Playback {
             return Ok(());
         }
         if let Some(pending) = &mut self.attack {
-            pending.remaining -= e.global_and_local_delta(actor);
+            pending.remaining -= e.w.time.global_and_local_delta(actor);
             if pending.actor != actor || pending.remaining <= 1e-5 {
                 self.attack = None;
             }
@@ -469,11 +471,7 @@ impl Playback {
             .or(pressed)
             .filter(|_| self.slot.is_none() && !e.p.actors[actor - 1].attacks.is_empty())
         {
-            let active =
-                e.w.skills
-                    .iter()
-                    .find(|r| r.ctx.owner == actor)
-                    .map(|r| r.ctx.cast);
+            let active = e.w.skills.current(actor).map(|r| r.ctx.cast);
             let route = if e.in_air(actor) {
                 slots::AttackRoute::fixed(e.air_attack(actor).unwrap_or(0))
             } else {

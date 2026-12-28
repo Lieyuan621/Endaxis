@@ -143,8 +143,7 @@ impl Scope {
 impl Engine<'_> {
     // 子序列共享变量和上下文，寿命与宿主区间分开。高位编号只在当前战斗内使用。
     fn child_interval(&mut self) -> usize {
-        self.w.next_registration += 1;
-        usize::MAX - self.w.next_registration
+        usize::MAX - self.w.next_registration()
     }
 
     pub fn instant(&mut self, c: Context, s: &mut Scope, pc: usize) -> Result<bool> {
@@ -337,7 +336,7 @@ impl Engine<'_> {
                 if is_point(input) {
                     continue;
                 }
-                let key = world.w.channel_target(input);
+                let key = world.w.objects.channel_target(input);
                 let prior = state.targets.iter().position(|t| t.0 == key);
                 let (_, count, when) = prior.map_or((key, 0, 0.), |i| state.targets[i]);
                 if (max >= 0 && count >= max) || (count > 0 && time - when <= per_target as f32) {
@@ -469,7 +468,7 @@ impl Engine<'_> {
             if s.interrupted
                 || c.producer
                     .buff()
-                    .is_some_and(|id| self.locate(id).is_none())
+                    .is_some_and(|id| self.w.buffs.live(id).is_none())
             {
                 break;
             }

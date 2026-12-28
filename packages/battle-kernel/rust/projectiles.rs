@@ -1,5 +1,27 @@
 use super::*;
+use object_store::Object;
 use ProjectileCallbackEvent::*;
+
+#[derive(Clone)]
+pub struct Flight {
+    /// 发射时绑定的操作程序和动作施放。它们可以与本次命中的根施法不同。
+    pub action_skill: usize,
+    pub action_cast: usize,
+    pub pc: usize,
+    pub end: f64,
+    pub elapsed: f64,
+    pub active: bool,
+    pub marked: bool,
+    pub reset: bool,
+    pub did_hit: bool,
+    pub collision_or_block: bool,
+    pub hit_targets: Option<Vec<usize>>,
+    pub only_hit: Option<Vec<usize>>,
+    pub schedule: Vec<(f64, usize)>,
+    pub next: usize,
+    pub targets: Vec<usize>,
+    pub inherited: Board,
+}
 
 fn valid_frame(frame: f64) -> bool {
     frame >= 0. && frame.fract() == 0. && frame <= 9007199254740991.
@@ -49,8 +71,8 @@ impl Engine<'_> {
             .transpose()?;
         let source = if source_owner {
             c.owner
-        } else if c.skill != 0 && self.w.object(c.owner).is_some() {
-            self.w.object_source(c.owner)
+        } else if c.skill != 0 && self.w.objects.get(c.owner).is_some() {
+            self.w.objects.source(c.owner)
         } else {
             c.source
         };
@@ -65,11 +87,11 @@ impl Engine<'_> {
         let action_cast = self.bound_action_cast(c);
         // 干员自动施放的子技能没有自己的放置块。其弹体沿用发射技能的动作来源，
         // 另由 ctx.cast 保留可能继承自上一次施放的快照。
-        let origin = match self.w.casts.get(action_cast.wrapping_sub(1)) {
+        let origin = match self.w.casts.get(action_cast) {
             Some(cast)
                 if c.origin == 0
                     && c.producer == Producer::Action
-                    && matches!(cast.binding, skills::CastBinding::Internal) =>
+                    && matches!(cast.binding, casts::CastBinding::Internal) =>
             {
                 cast.origin
             }
@@ -149,8 +171,7 @@ impl Engine<'_> {
                     }
                     ProjectileSelection::Dynamic => None,
                 };
-                self.w.next_object += 1;
-                let id = self.w.next_object;
+                let id = self.w.objects.allocate_id();
                 let inputs = schedule
                     .callbacks
                     .iter()
@@ -200,7 +221,7 @@ impl Engine<'_> {
                     ..Object::default()
                 });
                 if sync_time {
-                    self.inherit_time_scale(id, source)?;
+                    self.w.time.inherit_time_scale(id, source)?;
                 }
                 self.track_child(c, MarkStep::abilityEntity, id, projectile_id, source, 0);
                 self.log.record(
@@ -232,7 +253,7 @@ impl Engine<'_> {
         Ok(())
     }
     pub fn finish_projectile(&mut self, id: usize) {
-        let Some(o) = self.w.object_mut(id) else {
+        let Some(o) = self.w.objects.get_mut(id) else {
             return;
         };
         let Some(s) = o.shot.as_mut().filter(|s| s.active) else {
@@ -247,7 +268,8 @@ impl Engine<'_> {
     fn advance_flight(&mut self, id: usize, delta: f64) -> Result {
         let Some(s) = self
             .w
-            .object_mut(id)
+            .objects
+            .get_mut(id)
             .and_then(|o| o.shot.as_mut())
             .filter(|s| s.active)
         else {
@@ -267,7 +289,8 @@ impl Engine<'_> {
         loop {
             let Some(s) = self
                 .w
-                .object_mut(id)
+                .objects
+                .get_mut(id)
                 .and_then(|o| o.shot.as_mut())
                 .filter(|s| s.active)
             else {
@@ -305,7 +328,7 @@ impl Engine<'_> {
                 }
             });
             for input in selected {
-                if !is_point(input) && !self.can_hit_entity(input) {
+                if !is_point(input) && !self.w.can_hit_entity(input) {
                     continue;
                 }
                 if allowed
@@ -316,12 +339,12 @@ impl Engine<'_> {
                 }
                 if !arrival
                     && hit_filter.as_ref().is_some_and(|q| {
-                        is_point(input) || !self.tag_query(self.w.buff_source(input), q)
+                        is_point(input) || !self.tag_query(self.w.objects.buff_source(input), q)
                     })
                 {
                     continue;
                 }
-                let Some(state) = self.w.object_mut(id).and_then(|o| o.shot.as_mut()) else {
+                let Some(state) = self.w.objects.get_mut(id).and_then(|o| o.shot.as_mut()) else {
                     return Ok(());
                 };
                 state.did_hit = true;
@@ -331,7 +354,7 @@ impl Engine<'_> {
         }
     }
     fn tick_shot(&mut self, id: usize, dt: f64) -> Result {
-        let Some(o) = self.w.object_mut(id) else {
+        let Some(o) = self.w.objects.get_mut(id) else {
             return Ok(());
         };
         let Some(s) = o.shot.as_mut().filter(|s| !s.reset) else {
@@ -346,19 +369,19 @@ impl Engine<'_> {
                 self.interrupt_host(id, Some(i), 0, false)?;
             }
             // 回池不等于释放实例。仍被 Buff 持有的黑板保留，但停止单独计时。
-            if let Some(o) = self.w.object_mut(id) {
+            if let Some(o) = self.w.objects.get_mut(id) {
                 o.shot.as_mut().unwrap().reset = true;
             }
             self.release_affix_entity(id)?;
-            if let Some(o) = self.w.object_mut(id) {
+            if let Some(o) = self.w.objects.get_mut(id) {
                 o.children.clear();
                 o.source = id;
             }
-            if self.w.buffs.positions(id).is_empty() {
-                self.w.objects.retain(|o| o.id != id);
+            if self.w.buffs.owned_by(id).next().is_none() {
+                self.w.objects.remove(id);
             }
             self.release_semantic_owner(id);
-            self.release_time_scale(id);
+            self.w.time.release_time_scale(id);
             return Ok(());
         }
         if !s.active {
@@ -368,16 +391,18 @@ impl Engine<'_> {
         }
         self.advance_flight(id, delta as f64)
     }
-    pub fn move_shots(&mut self, batch: &mut objects::ObjectBatch) -> Result {
-        for &id in batch.select(self.w, |o| o.shot.is_some() && o.active()) {
-            self.tick_shot(id, self.delta(id))?;
+    pub fn move_shots(&mut self, batch: &mut object_store::ObjectBatch) -> Result {
+        for &id in batch.select(&self.w.objects, |o| o.shot.is_some() && o.active()) {
+            self.tick_shot(id, self.w.time.delta(id))?;
         }
         Ok(())
     }
-    pub fn shot_actions(&mut self, batch: &mut objects::ObjectBatch, limit: usize) -> Result {
-        for &id in batch.select(self.w, |o| o.id <= limit && o.shot.is_some() && o.active()) {
+    pub fn shot_actions(&mut self, batch: &mut object_store::ObjectBatch, limit: usize) -> Result {
+        for &id in batch.select(&self.w.objects, |o| {
+            o.id <= limit && o.shot.is_some() && o.active()
+        }) {
             self.tick_buffs(id)?;
-            self.update_object_skills(id, self.delta(id))?;
+            self.update_object_skills(id, self.w.time.delta(id))?;
             self.recycle(id)?;
         }
         Ok(())

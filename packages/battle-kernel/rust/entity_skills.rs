@@ -23,13 +23,15 @@ impl Engine<'_> {
         }
         if let Some(shot) = self
             .w
-            .object(c.owner)
+            .objects
+            .get(c.owner)
             .and_then(|entity| entity.shot.as_deref())
         {
             return shot.action_cast;
         }
         self.w
-            .object(c.owner)
+            .objects
+            .get(c.owner)
             .and_then(|entity| {
                 entity
                     .children
@@ -42,7 +44,8 @@ impl Engine<'_> {
     pub fn child_program(&self, owner: usize, key: usize) -> Result<usize> {
         let entity = self
             .w
-            .object(owner)
+            .objects
+            .get(owner)
             .filter(|o| o.def > 0)
             .ok_or(Fault::Unsupported(
                 "child skill requires a logical ability entity",
@@ -63,7 +66,8 @@ impl Engine<'_> {
     ) -> Result<usize> {
         let entity = self
             .w
-            .object_mut(owner)
+            .objects
+            .get_mut(owner)
             .ok_or(Fault::Unsupported("child skill owner released"))?;
         if let Some(i) = entity
             .children
@@ -103,7 +107,8 @@ impl Engine<'_> {
     pub fn start_child(&mut self, owner: usize, skill: usize, inherited: usize) -> Result {
         let entity = self
             .w
-            .object(owner)
+            .objects
+            .get(owner)
             .ok_or(Fault::Unsupported("missing child skill host"))?;
         self.log.record(
             self.w.frame,
@@ -130,7 +135,8 @@ impl Engine<'_> {
     ) -> Result {
         let inherited = self
             .w
-            .object(owner)
+            .objects
+            .get(owner)
             .ok_or(Fault::Unsupported("missing projectile"))?
             .ctx
             .cast;
@@ -144,7 +150,7 @@ impl Engine<'_> {
     }
     pub fn request_entity_skill(&mut self, owner: usize, request: DeferredCast) -> Result {
         self.register_child(owner, request.skill, None, 0)?;
-        self.w.object_mut(owner).unwrap().pending_skill = Some(request);
+        self.w.objects.get_mut(owner).unwrap().pending_skill = Some(request);
         Ok(())
     }
     fn cast_child(
@@ -154,7 +160,12 @@ impl Engine<'_> {
         inputs: Vec<usize>,
         deferred: Option<DeferredCast>,
     ) -> Result {
-        let Some(entity) = self.w.object(owner).filter(|o| o.active() && !o.finishing) else {
+        let Some(entity) = self
+            .w
+            .objects
+            .get(owner)
+            .filter(|o| o.active() && !o.finishing)
+        else {
             return Ok(());
         };
         let actor = entity.ctx.source;
@@ -171,7 +182,12 @@ impl Engine<'_> {
             // 投射物每个回调独立消费一次中断，随后再检查技能冷却。
             self.interrupt_host(owner, callback, 0, false)?;
         }
-        let Some(host) = self.w.object(owner).and_then(|o| o.children.get(index)) else {
+        let Some(host) = self
+            .w
+            .objects
+            .get(owner)
+            .and_then(|o| o.children.get(index))
+        else {
             return Ok(());
         };
         if deferred.is_none() && (host.cast != 0 || host.remaining > EPS) {
@@ -198,17 +214,17 @@ impl Engine<'_> {
         if callback.is_none() {
             self.interrupt(owner, cast, false)?;
         }
-        if !self.w.object(owner).is_some_and(|o| o.active()) {
+        if !self.w.objects.get(owner).is_some_and(|o| o.active()) {
             return Ok(());
         }
-        let previous = self.processing.replace(ctx);
-        let signal = self.skill_signal(ctx, Signal::beforeCastSkill);
-        self.processing = previous;
-        signal?;
+        self.with_processing_cast(Some(ctx), |engine| {
+            engine.skill_signal(ctx, Signal::beforeCastSkill)
+        })?;
         let frame = self.w.frame;
         let Some(host) = self
             .w
-            .object_mut(owner)
+            .objects
+            .get_mut(owner)
             .and_then(|o| o.children.get_mut(index))
         else {
             return Ok(());
@@ -257,7 +273,8 @@ impl Engine<'_> {
     }
     pub fn object_cast_producer(&self, c: Context, callback: Option<usize>) -> CastOrigin {
         self.w
-            .object(c.owner)
+            .objects
+            .get(c.owner)
             .and_then(|o| {
                 o.children
                     .iter()
@@ -267,7 +284,8 @@ impl Engine<'_> {
     }
     pub fn object_inputs(&self, c: Context, callback: Option<usize>) -> Vec<usize> {
         self.w
-            .object(c.owner)
+            .objects
+            .get(c.owner)
             .and_then(|o| {
                 o.children
                     .iter()
@@ -276,12 +294,12 @@ impl Engine<'_> {
             .map_or_else(Vec::new, |h| h.inputs.clone())
     }
     pub fn object_delta(&self, owner: usize) -> f64 {
-        self.w.object(owner).map_or(0., |o| o.tick_delta)
+        self.w.objects.get(owner).map_or(0., |o| o.tick_delta)
     }
     pub fn object_casting(&self, run: &Cast) -> bool {
         let c = run.ctx;
         c.owner <= self.p.actors.len()
-            || self.w.object(c.owner).is_some_and(|o| {
+            || self.w.objects.get(c.owner).is_some_and(|o| {
                 o.active()
                     && o.children.iter().any(|h| {
                         h.callback == run.callback && h.skill == c.skill && h.cast == c.cast
@@ -290,7 +308,7 @@ impl Engine<'_> {
     }
     pub fn end_object_cast(&mut self, run: &Cast, _interrupted: bool) -> Result {
         let c = run.ctx;
-        let Some(host) = self.w.object_mut(c.owner).and_then(|o| {
+        let Some(host) = self.w.objects.get_mut(c.owner).and_then(|o| {
             o.children
                 .iter_mut()
                 .find(|h| h.skill == c.skill && h.callback == run.callback && h.cast == c.cast)
@@ -318,7 +336,8 @@ impl Engine<'_> {
         let frame = self.w.frame;
         let Some(host) = self
             .w
-            .object_mut(owner)
+            .objects
+            .get_mut(owner)
             .and_then(|o| o.children.get_mut(index))
         else {
             return Ok(());
@@ -346,7 +365,7 @@ impl Engine<'_> {
         Ok(())
     }
     pub fn update_object_skills(&mut self, owner: usize, dt: f64) -> Result {
-        let Some(entity) = self.w.object_mut(owner) else {
+        let Some(entity) = self.w.objects.get_mut(owner) else {
             return Ok(());
         };
         entity.tick_delta = dt;
@@ -354,7 +373,8 @@ impl Engine<'_> {
             for i in 0..flight.targets.len() {
                 let index = self
                     .w
-                    .object(owner)
+                    .objects
+                    .get(owner)
                     .and_then(|o| o.children.iter().position(|h| h.callback == Some(i)));
                 if let Some(index) = index {
                     self.tick_registered_skill(owner, index, dt)?;
@@ -365,7 +385,8 @@ impl Engine<'_> {
         let mut index = 0;
         while self
             .w
-            .object(owner)
+            .objects
+            .get(owner)
             .is_some_and(|o| index < o.children.len())
         {
             self.tick_registered_skill(owner, index, dt)?;
@@ -373,12 +394,14 @@ impl Engine<'_> {
         }
         if let Some(request) = self
             .w
-            .object_mut(owner)
+            .objects
+            .get_mut(owner)
             .and_then(|o| o.pending_skill.take())
         {
             let index = self
                 .w
-                .object(owner)
+                .objects
+                .get(owner)
                 .unwrap()
                 .children
                 .iter()

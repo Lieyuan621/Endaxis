@@ -362,7 +362,7 @@ impl Engine<'_> {
             if is_point(owner) {
                 continue;
             }
-            let owner = self.w.buff_source(owner);
+            let owner = self.w.objects.buff_source(owner);
             if amount > 0 {
                 let mut total = 0;
                 let matching: Vec<_> = self
@@ -487,12 +487,13 @@ impl Engine<'_> {
         } = *rule;
         if self
             .w
-            .object(target)
+            .objects
+            .get(target)
             .is_some_and(|o| o.soul.is_some() && o.ending.is_some())
         {
             return Ok(());
         }
-        let who = self.w.buff_source(target);
+        let who = self.w.objects.buff_source(target);
         let transfer = PartTransfer::when_routed(target, who).or(inherited);
         if enemy_index(who).is_none() {
             return Err(Fault::Unsupported("infliction on non-enemy"));
@@ -523,7 +524,7 @@ impl Engine<'_> {
                 })
                 .ok_or(Fault::Unsupported("missing compound status recipe"))?;
             self.remove_batch(&[consumed], usize::MAX, Reason::ignite, c.source, c.cast)?;
-            if self.locate(consumed).is_some() {
+            if self.w.buffs.live(consumed).is_some() {
                 return Err(Fault::Unsupported("attachment could not be consumed"));
             }
             let granted = self.compound(c, who, recipe, layers, transfer)?;

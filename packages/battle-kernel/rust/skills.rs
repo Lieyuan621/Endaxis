@@ -1,59 +1,53 @@
 use super::*;
+use casts::CastBinding;
+use combo::Window;
 
-/// 手排与录制都由玩家发起，只有手排能查到时间轴上的输入参数。
-#[derive(Clone, Copy, Default)]
-pub enum CastBinding {
-    Timeline(usize),
-    Recorded,
-    Stage(usize),
-    #[default]
-    Internal,
+#[derive(Clone)]
+pub struct Cast {
+    pub forced: bool,
+    pub exclusive_fired: bool,
+    pub ctx: Context,
+    // 每帧取出施放执行回调时只移动句柄，保留动作状态的存放位置。
+    pub scope: Box<Scope>,
+    pub paid: bool,
+    pub boundary: bool,
+    pub began: i32,
+    // 同一投射物的每个回调拥有独立的技能宿主。
+    pub callback: Option<usize>,
 }
 
-// 放置块身份由输入决定。实际施法编号只在请求开始时分配，继承时保留原始施法和费用。
-#[derive(Clone, Default)]
-pub struct CastIdentity {
-    pub skill: usize,
-    pub origin: usize,
-    pub identity: usize,
-    pub root: usize,
-    pub before_cast_origin: usize,
-    pub boundary: Option<i32>,
-    pub switched_to_buff: bool,
-    pub interrupted: bool,
-    pub input_issue: bool,
-    pub dashed: Option<i32>,
-    pub began: Option<i32>,
-    pub source: CastOrigin,
-    pub binding: CastBinding,
+/// 这里只保留正在推进的技能。已经结束的施法仍可从施法登记表追溯。
+#[derive(Default, Clone)]
+pub(super) struct ActiveSkills {
+    running: Vec<Cast>,
 }
 
-impl CastIdentity {
-    pub fn is_player_input(&self) -> bool {
-        matches!(
-            self.binding,
-            CastBinding::Timeline(_) | CastBinding::Recorded
-        )
+impl ActiveSkills {
+    pub fn iter(&self) -> std::slice::Iter<'_, Cast> {
+        self.running.iter()
     }
 
-    pub fn parent_placement(&self) -> usize {
-        match self.binding {
-            CastBinding::Stage(parent) => parent,
-            _ => 0,
-        }
+    pub fn current(&self, owner: usize) -> Option<&Cast> {
+        self.iter().find(|r| r.ctx.owner == owner)
     }
-}
 
-impl World {
-    pub fn register_cast(&mut self, skill: usize, origin: usize, binding: CastBinding) -> usize {
-        self.casts.push(CastIdentity {
-            skill,
-            origin,
-            binding,
-            ..Default::default()
-        });
-        self.non_returned.push(0.);
-        self.casts.len()
+    pub fn cast_scope(&mut self, c: Context) -> Option<&mut Scope> {
+        self.running
+            .iter_mut()
+            .find(|r| r.ctx.owner == c.owner && r.ctx.cast == c.cast)
+            .map(|r| r.scope.as_mut())
+    }
+
+    pub fn semantic_host(&mut self, id: usize) -> Option<&mut Cast> {
+        self.running
+            .iter_mut()
+            .find(|run| run.scope.semantic_host == id)
+    }
+
+    // 同一投射物可以同时执行多个回调技能，各有独立的打断与推进位置。
+    fn position(&self, owner: usize, callback: Option<usize>) -> Option<usize> {
+        self.iter()
+            .position(|r| r.ctx.owner == owner && r.callback == callback)
     }
 }
 
@@ -116,7 +110,8 @@ impl Engine<'_> {
         };
         let n = self
             .w
-            .register_cast(skill, self.p.skills[skill - 1].origin, binding);
+            .casts
+            .register(skill, self.p.skills[skill - 1].origin, binding);
         self.log.record(
             self.w.frame,
             Event::CastAllocated {
@@ -130,48 +125,29 @@ impl Engine<'_> {
     }
 
     pub fn prepare_identity(&mut self, cast: usize, inherited: usize) {
-        let (identity, root) = if inherited == 0 {
-            self.w.cast_serial += 1;
-            (self.w.cast_serial, cast)
-        } else {
-            let source = &self.w.casts[inherited - 1];
-            self.w.non_returned[cast - 1] = self.w.non_returned[inherited - 1];
-            (source.identity, source.root)
-        };
-        let rec = &mut self.w.casts[cast - 1];
-        rec.root = root;
-        rec.identity = identity;
-        rec.began = Some(self.w.frame);
+        self.w.casts.begin(cast, inherited, self.w.frame);
+        self.report_identity(cast);
+    }
+
+    fn report_identity(&mut self, cast: usize) {
+        let identity = &self.w.casts[cast];
         self.log.record(
             self.w.frame,
             Event::CastIdentity {
                 cast,
-                root,
-                identity,
+                root: identity.root_id(),
+                identity: identity.serial(),
             },
         );
     }
 
     pub fn prepare_operator_identity(&mut self, cast: usize, owner: usize, inherited: usize) {
-        let program = self.w.casts[cast - 1].skill;
+        let program = self.w.casts[cast].skill;
         let shared = self.w.members[owner - 1].ability.inherited;
-        // 普攻登记只共享施法序号和施法前事件的来源。完整来源及费用只由显式子技能请求继承。
         if inherited == 0 && self.p.skills[program - 1].category == Category::basicAttack {
             if let Some((_, source)) = shared {
-                let identity = self.w.casts[source - 1].identity;
-                let record = &mut self.w.casts[cast - 1];
-                record.root = cast;
-                record.identity = identity;
-                record.before_cast_origin = source;
-                record.began = Some(self.w.frame);
-                self.log.record(
-                    self.w.frame,
-                    Event::CastIdentity {
-                        cast,
-                        root: cast,
-                        identity,
-                    },
-                );
+                self.w.casts.begin_basic_attack(cast, source, self.w.frame);
+                self.report_identity(cast);
                 return;
             }
         }
@@ -196,10 +172,7 @@ impl Engine<'_> {
         let k = &self.p.skills[c.skill - 1];
         let mut cast = c.cast;
         if event == Signal::beforeCastSkill && cast != 0 && c.owner <= self.p.actors.len() {
-            let source = self.w.casts[cast - 1].before_cast_origin;
-            if source != 0 {
-                cast = source;
-            }
+            cast = self.w.casts.before_cast_source(cast);
         }
         self.dispatch(
             c.owner,
@@ -254,15 +227,10 @@ impl Engine<'_> {
         next: usize,
         reason: usize,
     ) -> Result {
-        let Some(i) = self
-            .w
-            .skills
-            .iter()
-            .position(|v| v.ctx.owner == owner && v.callback == callback)
-        else {
+        let Some(i) = self.w.skills.position(owner, callback) else {
             return Ok(());
         };
-        let mut run = self.w.skills.remove(i);
+        let mut run = self.w.skills.running.remove(i);
         run.scope.successor = next;
         self.end_skill(&mut run, Some(reason), None)
     }
@@ -295,7 +263,7 @@ impl Engine<'_> {
             if reason.is_some() && c.cast != 0 {
                 // 一次下落攻击内部切换阶段，仍属于同一个放置块。
                 let placement = |id: usize| {
-                    let parent = self.w.casts[id - 1].parent_placement();
+                    let parent = self.w.casts[id].parent_placement();
                     if parent == 0 {
                         id
                     } else {
@@ -304,11 +272,11 @@ impl Engine<'_> {
                 };
                 let id = placement(c.cast);
                 if run.scope.successor == 0 || id != placement(run.scope.successor) {
-                    self.w.casts[id - 1].interrupted = true;
+                    self.w.casts[id].interrupted = true;
                 }
             }
             if reason == Some(DASH) && c.cast != 0 {
-                self.w.casts[c.cast - 1].dashed = Some(self.w.frame);
+                self.w.casts[c.cast].dashed = Some(self.w.frame);
             }
             self.center_skill_ended(c.owner);
             self.w.members[c.owner - 1].ability.active = None;
@@ -425,16 +393,25 @@ impl Engine<'_> {
         Ok(!finished && self.object_casting(run))
     }
 
-    pub fn jump_running_skill(&mut self, index: usize, destination: i32) -> Result<f64> {
-        let mut run = self.w.skills.remove(index);
+    pub fn jump_running_skill(&mut self, host: usize, destination: i32) -> Result<Option<f64>> {
+        let Some(index) = self
+            .w
+            .skills
+            .iter()
+            .position(|run| run.scope.semantic_host == host)
+        else {
+            return Ok(None);
+        };
+        let mut run = self.w.skills.running.remove(index);
         self.request_jump(run.ctx, &mut run.scope, destination)?;
         let frame = run.scope.local_frame;
         if run.scope.ended() {
             self.end_skill(&mut run, None, None)?;
         } else {
-            self.w.skills.insert(index.min(self.w.skills.len()), run);
+            let running = &mut self.w.skills.running;
+            running.insert(index.min(running.len()), run);
         }
-        Ok(frame)
+        Ok(Some(frame))
     }
 
     fn cast_board(&self, c: Context, inherited: Option<&Board>) -> Board {
@@ -452,7 +429,7 @@ impl Engine<'_> {
             board.extend(parent)
         }
         if c.owner <= self.p.actors.len() && c.cast != 0 {
-            let placement = self.w.casts[c.cast - 1].parent_placement();
+            let placement = self.w.casts[c.cast].parent_placement();
             let index = if placement == 0 { c.cast } else { placement };
             if let Some(input) = self.cast_input(index) {
                 for v in &input.board {
@@ -520,7 +497,7 @@ impl Engine<'_> {
             k.timeline.iter().map(|interval| interval.pc),
         );
         let source = if actor && ctx.cast > 0 {
-            self.w.casts[ctx.cast - 1].source
+            self.w.casts[ctx.cast].source
         } else if !actor {
             self.object_cast_producer(ctx, callback)
         } else {
@@ -569,13 +546,13 @@ impl Engine<'_> {
             self.begin_boundary(&mut run, !active);
         }
         if active {
-            self.w.skills.push(run)
+            self.w.skills.running.push(run)
         }
         Ok(())
     }
 
     pub fn advance_skill(&mut self, owner: usize) -> Result {
-        let time = self.frame_time(owner);
+        let time = self.w.time.frame_time(owner);
         self.advance_plunge(owner, time.entity)?;
         self.tick_buffs_with_time(owner, time)?;
         self.advance_cast(owner, None, time.entity, time.global, time.cooldown_frames)?;
@@ -596,23 +573,18 @@ impl Engine<'_> {
     ) -> Result {
         let actor = (1..=self.p.actors.len()).contains(&owner);
         let mut order = 0;
-        if let Some(i) = self
-            .w
-            .skills
-            .iter()
-            .position(|v| v.ctx.owner == owner && v.callback == callback)
-        {
-            order = self.p.skills[self.w.skills[i].ctx.skill - 1].order;
+        if let Some(i) = self.w.skills.position(owner, callback) {
+            order = self.p.skills[self.w.skills.running[i].ctx.skill - 1].order;
             if actor {
                 self.advance_cooldowns(owner, elapsed, 0, order)?
             }
-            let mut run = self.w.skills.remove(i);
+            let mut run = self.w.skills.running.remove(i);
             let dt = if run.began == self.w.frame { 0. } else { delta };
             if self.tick_skill(&mut run, dt, false)? {
                 if actor {
                     self.record_attack(owner, run.ctx.skill, run.scope.local_frame)
                 }
-                self.w.skills.push(run)
+                self.w.skills.running.push(run)
             }
         }
         if actor {
@@ -658,13 +630,13 @@ impl Engine<'_> {
     }
 
     pub fn create_offset(&mut self, owner: usize, trigger: usize, duration: f64, countdown: bool) {
-        let chain = &mut self.w.members[owner - 1].chain;
-        if chain.target == 0 || duration < 0. {
+        if self.w.members[owner - 1].chain.target == 0 || duration < 0. {
             return;
         }
+        let registration = self.w.next_registration();
+        let chain = &mut self.w.members[owner - 1].chain;
         chain.offset = chain.target;
-        self.w.next_registration += 1;
-        chain.registration = self.w.next_registration;
+        chain.registration = registration;
         chain.trigger = trigger;
         chain.remaining = duration;
         chain.countdown = countdown;
@@ -698,7 +670,7 @@ impl Engine<'_> {
         } else {
             Context {
                 cast: previous.unwrap().0.cast,
-                origin: self.w.casts[c.cast - 1].origin,
+                origin: self.w.casts[c.cast].origin,
                 ..c
             }
         };
@@ -707,27 +679,26 @@ impl Engine<'_> {
             return Ok(false);
         }
         self.reserve_cooldown(c, false);
-        let processing = self.processing;
-        if route.cast {
-            self.processing = Some(c);
-            self.skill_signal(c, Signal::beforeCastSkill)?;
-            self.payment(c, self.w.frame < 0, true)?;
-        }
-        self.instant(ctx, &mut scope, route.entry)?;
-        self.close_scope(&mut scope, c.owner)?;
-        self.log.record(
-            self.w.frame,
-            Event::BuffCast {
-                cast: c.cast,
-                as_skill: route.cast,
-            },
-        );
-        self.w.casts[c.cast - 1].switched_to_buff = true;
-        if route.cast {
-            self.skill_signal(c, Signal::skillEnd)?
-        }
-        self.processing = processing;
-        Ok(true)
+        self.with_processing_cast(route.cast.then_some(c), |engine| {
+            if route.cast {
+                engine.skill_signal(c, Signal::beforeCastSkill)?;
+                engine.payment(c, engine.w.frame < 0, true)?;
+            }
+            engine.instant(ctx, &mut scope, route.entry)?;
+            engine.close_scope(&mut scope, c.owner)?;
+            engine.log.record(
+                engine.w.frame,
+                Event::BuffCast {
+                    cast: c.cast,
+                    as_skill: route.cast,
+                },
+            );
+            engine.w.casts[c.cast].switched_to_buff = true;
+            if route.cast {
+                engine.skill_signal(c, Signal::skillEnd)?
+            }
+            Ok(true)
+        })
     }
 
     pub fn start_operator_skill(&mut self, c: Context, request: CastRequest<'_>) -> Result {
@@ -740,8 +711,7 @@ impl Engine<'_> {
         let prior = self
             .w
             .skills
-            .iter()
-            .find(|r| r.ctx.owner == actor)
+            .current(actor)
             .map(|run| (run.ctx, self.can_interrupt(run)));
         if immediate && self.try_buff_cast(c, prior)? {
             return Ok(());
@@ -761,15 +731,9 @@ impl Engine<'_> {
             }
             self.interrupt(actor, c.cast, false)?;
         }
-        // 立即施放在施法前通知期间提供临时施法身份。队列取出的技能此时尚未进入施放态。
-        if immediate {
-            let previous = self.processing.replace(c);
-            let result = self.skill_signal(c, Signal::beforeCastSkill);
-            self.processing = previous;
-            result?;
-        } else {
-            self.skill_signal(c, Signal::beforeCastSkill)?;
-        }
+        self.with_processing_cast(immediate.then_some(c), |engine| {
+            engine.skill_signal(c, Signal::beforeCastSkill)
+        })?;
         if !k.preserve
             && !matches!(
                 self.native_type(actor, k.id),
@@ -823,7 +787,7 @@ impl Engine<'_> {
         } else {
             0
         };
-        let entity = owner > self.p.actors.len() && self.w.object(owner).is_some();
+        let entity = owner > self.p.actors.len() && self.w.objects.get(owner).is_some();
         let skill = if entity {
             self.child_program(owner, key)?
         } else {
@@ -860,7 +824,7 @@ impl Engine<'_> {
                 run.ctx.owner == owner
                     && run.ctx.skill == request.skill
                     && run.ctx.cast != 0
-                    && !self.w.casts[run.ctx.cast - 1].is_player_input()
+                    && !self.w.casts[run.ctx.cast].is_player_input()
             })
         {
             self.resolve_perfect(owner);
@@ -868,7 +832,7 @@ impl Engine<'_> {
         }
         let cast = self.new_cast(owner, request.skill, 0);
         self.prepare_operator_identity(cast, owner, request.inherited);
-        let record = &mut self.w.casts[cast - 1];
+        let record = &mut self.w.casts[cast];
         record.source = request.source;
         let ctx = Context {
             cast,
@@ -911,8 +875,7 @@ impl Engine<'_> {
         if let Some(program) = event.skill_program() {
             return self.p.skills.get(program - 1);
         }
-        let cast = self.w.casts.get(event.cast.wrapping_sub(1))?;
-        let root = self.w.casts.get(cast.root.wrapping_sub(1)).unwrap_or(cast);
+        let root = self.w.casts.root(event.cast)?;
         self.p.skills.get(root.skill.wrapping_sub(1))
     }
     pub fn adopt_event_skill(&mut self, c: Context, s: &mut Scope) -> bool {
@@ -921,25 +884,13 @@ impl Engine<'_> {
             return false;
         }
         if let Producer::Buff(id) = c.producer {
-            if let Some(index) = self.locate(id) {
-                self.w.buffs[index].ctx.adopt_cast(event.cast);
+            if let Some(buff) = self.w.buffs.live_mut(id) {
+                buff.ctx.adopt_cast(event.cast);
                 s.adopted_cast = Some(event.cast);
             }
         } else if c.skill != 0 && c.cast != 0 && c.cast != event.cast {
-            let source = &self.w.casts[event.cast - 1];
-            let (root, identity) = (source.root, source.identity);
-            self.w.non_returned[c.cast - 1] = self.w.non_returned[event.cast - 1];
-            let current = &mut self.w.casts[c.cast - 1];
-            current.root = root;
-            current.identity = identity;
-            self.log.record(
-                self.w.frame,
-                Event::CastIdentity {
-                    cast: c.cast,
-                    root,
-                    identity,
-                },
-            );
+            self.w.casts.inherit(c.cast, event.cast);
+            self.report_identity(c.cast);
         }
         true
     }

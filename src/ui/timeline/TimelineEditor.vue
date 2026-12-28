@@ -139,6 +139,7 @@ import {
 import TimelineActionBlock from './interaction/TimelineActionBlock.vue';
 import {
   projectDurationBars,
+  skillBlockInView,
   stableBlockItems,
   skillTypeColor,
   type TimelineBlockDisplay,
@@ -1684,6 +1685,13 @@ const simulationService = new WorkerScenarioSimulationService(
   ),
   selection => selection.capture(editorGameDataRepository),
   buildPreview,
+  globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined'
+    ? async () => {
+        const { createSharedTimeline } =
+          await import('../../application/simulation/editorSimulationService');
+        return createSharedTimeline(editorGameDataRepository);
+      }
+    : undefined,
 );
 const timelinePreview = new InteractiveTimelinePreview(
   simulationService,
@@ -2213,6 +2221,7 @@ const {
   cancel: cancelItemMove,
   discard: discardItemMove,
   consumeClick: consumeItemClick,
+  refreshViewport: refreshItemMoveViewport,
 } = useTimelineItemMove({
   readOnly: scenarioReadOnly,
   scenario,
@@ -2225,15 +2234,13 @@ const {
   headerWidth: TIMELINE_TRACK_HEADER_WIDTH,
   rulerHeight: TIMELINE_RULER_HEIGHT,
   verticalAutoScroll: () => buffLayoutMode.value !== 'compact',
-  pointerFrame: x => {
-    const left = timelineSurface.value?.getBoundingClientRect().left ?? 0;
-    return timelinePxToExactFrame(
-      x - left - TIMELINE_TRACK_HEADER_WIDTH,
+  pointerFrame: laneX =>
+    timelinePxToExactFrame(
+      laneX,
       battleSettings.value.prepFrames,
       pxPerFrame.value,
       prepExpanded.value,
-    );
-  },
+    ),
   commit: commitScenario,
   simulate: ensureCurrentSimulation,
   blocked: () => ElMessage.warning(t('timelineGrid.action.locked')),
@@ -2443,7 +2450,10 @@ watch(
   ([viewport, surface], _previous, onCleanup) => {
     updateTimelineViewportMetrics();
     if (typeof ResizeObserver === 'undefined' || viewport === null) return;
-    const observer = new ResizeObserver(updateTimelineViewportMetrics);
+    const observer = new ResizeObserver(entries => {
+      updateTimelineViewportMetrics();
+      if (entries.some(entry => entry.target === viewport)) refreshItemMoveViewport();
+    });
     observer.observe(viewport);
     if (surface !== null) observer.observe(surface);
     onCleanup(() => observer.disconnect());
@@ -2976,6 +2986,26 @@ const skillBlocksByTrack = computed<SkillBlockModel[][]>(previous =>
     });
   }),
 );
+
+// 连线和选择仍使用全轴布局。保留手势涉及的节点，避免滚动时丢失操作目标。
+const visibleSkillBlocksByTrack = computed(() => {
+  const tracks = skillBlocksByTrack.value;
+  const range = timelineViewport.tracks;
+  if (!range) return tracks;
+  const layouts = skillCastBlockLayout.value;
+  const scale = pxPerFrame.value;
+  const selected = actionSelection.value.selectedIds;
+  const connecting = connectionDrag.value?.skillCastId;
+  return tracks.map(blocks =>
+    blocks.filter(
+      ({ cast, hits, display }) =>
+        selected.has(cast.id) ||
+        connecting === cast.id ||
+        skillBlockInView(range, layouts.get(cast.id)!, hits, display.durationBars, scale) ||
+        (draggingPlan.value && itemDragging('skill', cast.id)),
+    ),
+  );
+});
 
 const hitDetailTarget = useSimulationReceiptSelection(publishedReceiptEntries);
 const hitDetail = computed(() => {
@@ -5807,7 +5837,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   @select="selectSkillCastGroup(group.ids)"
                 />
                 <div
-                  v-for="{ cast, display, hits } in skillBlocksByTrack[track.trackIndex]"
+                  v-for="{ cast, display, hits } in visibleSkillBlocksByTrack[track.trackIndex]"
                   :key="cast.id"
                   class="cast-position"
                   :style="{ left: `${skillCastBlockLayout.get(cast.id)!.left}px` }"

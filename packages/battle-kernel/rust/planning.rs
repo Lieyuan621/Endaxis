@@ -65,7 +65,7 @@ impl Engine<'_> {
             return Ok(false);
         }
         let input = &self.timeline.inputs[declaration - 1];
-        let previous = &self.w.casts[state.previous_cast - 1];
+        let previous = &self.w.casts[state.previous_cast];
         let previous_skill = &self.p.skills[previous.skill - 1];
         match &trial.mode {
             PlacementMode::Continuation => {
@@ -122,7 +122,7 @@ impl Engine<'_> {
                     .ok_or(Fault::Unsupported("missing recursive skill program"))?
                     .program;
                 if program != input.skill {
-                    self.w.casts[cast - 1].skill = program;
+                    self.w.casts[cast].skill = program;
                     self.record_placement(cast, input);
                 }
                 return Ok(true);

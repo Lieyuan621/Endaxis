@@ -2,6 +2,7 @@
 export { postSimulationResult } from '../../../src/application/simulation/scenarioSimulationWorkerProtocol';
 export { collectScenarioResult } from '../../../src/application/simulation/simulationResult';
 export { projectSkillDiagnostics } from '../../../src/core/projection/skillDiagnostics';
+export { isLinkBuff } from '../../../src/core/projection/timelineReceipts';
 export { CombatReceiptCollector } from '../../../src/core/combat/receipt/combatReceipt';
 export {
   buffDamageSignature,

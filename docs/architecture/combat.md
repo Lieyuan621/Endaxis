@@ -10,10 +10,10 @@
 
 ## 执行入口与分工
 
-[EditorSimulation](../../src/application/simulation/editorSimulation.ts) 组织整轴预览、技能试排、录制推演和诊断。网页主线程、模拟 Worker 和 Node 工具加载同一份 [Wasm](../../packages/battle-kernel/README.md)，各自持有战斗实例。
+[EditorSimulation](../../src/application/simulation/editorSimulation.ts) 组织整轴预览、技能试排、录制推演和诊断。网页和 Node 工具加载同一份 [Wasm](../../packages/battle-kernel/README.md)。网页开启跨源隔离时，主线程和模拟 Worker 的预览实例可以[轮流接管同一场战斗](checkpoints.md#跨线程交接)。试排、录制推演和诊断使用独立会话。
 
 1. [场景编译器](../../src/core/compiler/compileScenarioRuntimeAssembly.ts)解析队伍和敌人、装备、技能与场景机制。[桥接层](../../packages/battle-kernel/bridge/plan.mjs)为本场使用的定义分配索引，编码只读战斗程序与输入排程。
-2. [Rust 会话](../../packages/battle-kernel/rust/battle.rs)校验程序，维护战斗状态，按[帧顺序](../../packages/battle-kernel/rust/world.rs)执行输入和动作。技能、Buff、能力实体及投射物在同一场战斗中读取身份、资源与随机流。程序可以在原生进程内独立执行。
+2. [Rust 会话](../../packages/battle-kernel/rust/battle.rs)校验程序，维护战斗状态，按[帧顺序](../../packages/battle-kernel/rust/engine.rs)执行输入和动作。技能、Buff、能力实体及投射物在同一场战斗中读取身份、资源与随机流。程序可以在原生进程内独立执行。
 3. [回执发布](../../packages/battle-kernel/bridge/publish.mjs)把本次推进的增量记录还原成有序回执。[结果汇总](../../src/application/simulation/simulationResult.ts)生成资源曲线、各目标生命与失衡，以及面板所需的初始属性。完整战斗状态留在内核。
 4. 连续编辑时，[预览服务](../../src/application/simulation/battlePreview.ts)对照两次输入，在最早变化帧之前复用[切面](checkpoints.md)。连续组成员在锚点一起登记，修改后续成员也会影响锚点帧。
 
@@ -27,15 +27,29 @@
 
 关闭敌人自动死亡时，存活木桩的生命耗尽不阻止后续技能和效果。仅对此类目标，“生命值大于 0”条件判为成立，包含绝对生命值和生命比例；自动死亡开启、未出生、已死亡、空目标及其他生命阈值比较均不套用该特例。伤害回执和血条继续记录实际剩余生命，不为通过条件伪造生命值。
 
+### 内核状态与执行
+
+[Battle](../../packages/battle-kernel/rust/battle.rs) 持有一份只读战斗程序和本场的 [World](../../packages/battle-kernel/rust/world.rs)。每次推进时，[Engine](../../packages/battle-kernel/rust/engine.rs) 借用程序和 World，按帧调用各模块并写入回执。开场属性计算和整轴模拟共用同一套初始化逻辑。
+
+添加战斗规则时，先确定状态由谁持有，再决定何时推进。
+
+- 只影响单个对象的状态随对象保存。每个[敌人](../../packages/battle-kernel/rust/enemies.rs)持有自己的生命、失衡、黑板和出场进度。每个干员的[技能冷却](../../packages/battle-kernel/rust/cooldowns.rs)同时管理基础周期、施法预占和剩余时间。
+- 需要跨对象排序的状态由对应模块统一管理。例如[连携队列](../../packages/battle-kernel/rust/combo.rs)用同一登记顺序排列窗口和锁。手排诊断和按键回放都查询队首窗口及其锁定状态。
+- 单个模块能完成的计算只接收所需数据。需要读取其他对象、派发事件或执行动作时，在对应模块的 `impl Engine` 中衔接。跨模块的帧内先后顺序由 `Engine::advance` 决定。
+
+[运行中的技能](../../packages/battle-kernel/rust/skills.rs)持有动作进度和局部变量。技能结束后，延迟命中仍能通过[施法登记表](../../packages/battle-kernel/rust/casts.rs)追溯来源。显式继承的子技能沿用根施法、施法序号和已支付的技力。普攻复用施法序号和施法前事件来源时，仍单独记录根施法与费用。
+
+回调和切面复制[黑板](../../packages/battle-kernel/rust/model.rs)时，共享当前的数值、文本和计算来源。任一副本写入时分离数据，其他副本继续读取原值。回调若要改写宿主，仍须按对应动作的规则显式写回。
+
 ### 开局与切面恢复
 
-[开场](../../packages/battle-kernel/rust/world.rs)先注册全队的[装备和养成监听](../../packages/battle-kernel/rust/semantic.rs)，再按队伍顺序执行初始化并启用常驻被动。每项装备效果拥有独立的变量和监听器，轮到它时才启用。仅提供静态属性的词条只参与面板计算。只有监听器的词条无需执行初始化动作。
+[开场](../../packages/battle-kernel/rust/engine.rs)先注册全队的[装备和养成监听](../../packages/battle-kernel/rust/semantic.rs)，再按队伍顺序执行初始化并启用常驻被动。每项装备效果拥有独立的变量和监听器，轮到它时才启用。仅提供静态属性的词条只参与面板计算。只有监听器的词条无需执行初始化动作。
 
 随后触发入战、推进敌人出生、安装场景效果。构筑面板读取此时的属性。实际模拟继续处理首帧的手动切人、物品、技能和外部事件。
 
 [动作来源](../../packages/battle-kernel/rust/origin.rs)区分执行者、定义来源和施放身份。投射物回调和能力实体子技能保留原施法的来源。干员可以收到另一名干员施加的 Buff，后续动作按宿主执行，并沿用创建时绑定的定义。
 
-[World](../../packages/battle-kernel/rust/model.rs) 保存实例、变量、监听、回调和输入进度。切面恢复直接沿用保存时的状态与程序索引。已结束的实例按各自回收规则处理，恢复不会重放开局动作或重发已发布的事件。调整这些流程后，可用[连续编辑对照](../../tools/performance/README.md#连续编辑对照)检查切面续算与从头模拟是否一致。
+[切面恢复](checkpoints.md)直接沿用保存时的战斗状态与程序索引。已结束的实例按各自回收规则处理，恢复不会重放开局动作或重发已发布的事件。调整这些流程后，可用[连续编辑对照](../../tools/performance/README.md#连续编辑对照)检查切面续算与从头模拟是否一致。
 
 ## 敌人实例与生命周期
 
@@ -223,7 +237,7 @@ Buff 回收后的句柄如何处理，见[切面的身份与引用](checkpoints.
 
 原生 Target 读取当前动作的 inputTarget；ContextTarget 读取当前目标组。编译期对敌人、空组等的证明只用于支持范围与闭包分析，不替换实际目标身份。复制、排除与部位转主体保留实际上下文；物化空组覆盖旧组。MergeTargetAction 的各来源统一使用 ActionTargetQuery，按顺序查询、按身份去重，读完所有输入后再写输出组。
 
-[部位与主体](../../packages/battle-kernel/rust/objects.rs)保留独立身份。添加普通 Buff 时，符合 `CanAddToSoul` 的 Buff 留在灵体上，其余转给主体。元素附着、按标签查层数和按标签移除则遵循 `canBeDirectlyBuffed`。显式检查部位标签时仍读取部位自身。
+[部位与主体](../../packages/battle-kernel/rust/object_store.rs)保留独立身份。添加普通 Buff 时，符合 `CanAddToSoul` 的 Buff 留在灵体上，其余转给主体。元素附着、按标签查层数和按标签移除则遵循 `canBeDirectlyBuffed`。显式检查部位标签时仍读取部位自身。
 
 转交时记录主体与部位的对应关系。延迟伤害沿用 Buff 创建时的来源，同一主体在当前事件里有新的转交记录时优先读取事件。后续召出的另一部位不能替换旧来源。只有直接命中部位才计算本次转伤比例，继承来源不会再次乘算。
 

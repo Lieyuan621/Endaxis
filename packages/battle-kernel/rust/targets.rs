@@ -1,6 +1,7 @@
 //! 选择器只保存静态条件，每次调用从当前战斗取得有序目标快照。
 //! 部位的身份在明确要求归一化时才转换，命名组允许重复目标。
 use super::*;
+use combo::Window;
 
 fn hostile(source: usize, other: usize) -> bool {
     match source {
@@ -33,7 +34,7 @@ impl Engine<'_> {
         match s.sequence_owner {
             SequenceOwner::Local => None,
             SequenceOwner::Buff(id) | SequenceOwner::BuffResponse(id) => {
-                self.w.buffs.iter().find(|v| v.id == id).map(|v| &v.groups)
+                self.w.buffs.get(id).map(|v| &v.groups)
             }
             SequenceOwner::PassiveResponse(order) => self
                 .w
@@ -58,12 +59,9 @@ impl Engine<'_> {
         let shared = match s.sequence_owner {
             SequenceOwner::Local => None,
             owner if owner.is_response() && key == self.p.trigger_key => None,
-            SequenceOwner::Buff(id) | SequenceOwner::BuffResponse(id) => self
-                .w
-                .buffs
-                .iter_mut()
-                .find(|v| v.id == id)
-                .map(|v| &mut v.groups),
+            SequenceOwner::Buff(id) | SequenceOwner::BuffResponse(id) => {
+                self.w.buffs.get_mut(id).map(|v| &mut v.groups)
+            }
             SequenceOwner::PassiveResponse(order) => self
                 .w
                 .passives
@@ -89,7 +87,7 @@ impl Engine<'_> {
         } else if id <= self.p.actors.len() {
             Faction::good
         } else {
-            self.w.object(id).map_or(0, |o| o.faction)
+            self.w.objects.get(id).map_or(0, |o| o.faction)
         }
     }
     fn unmarkable(&self, id: usize, source: usize, target: usize) -> bool {
@@ -113,7 +111,7 @@ impl Engine<'_> {
                 SmartTarget::Enemy => &[],
             };
             if candidates.first().is_some_and(|&id| {
-                self.can_hit_entity(id)
+                self.w.can_hit_entity(id)
                     && !self.unmarkable(id, self.faction(owner), self.faction(id))
             }) {
                 return candidates.to_vec();
@@ -169,19 +167,20 @@ impl Engine<'_> {
             Target::Source => c
                 .producer
                 .ability_entity()
-                .map_or(c.source, |id| self.w.object_source(id)),
+                .map_or(c.source, |id| self.w.objects.source(id)),
             Target::Input if s.inputs.first() == Some(&c.input) => return Ok(s.inputs.clone()),
             Target::Input => c.input,
             Target::Group { key } => return Ok(self.group(s, *key).unwrap_or_default().to_vec()),
-            Target::ImmediateSource { owner } => self.w.object_source(first(owner)?),
+            Target::ImmediateSource { owner } => self.w.objects.source(first(owner)?),
             Target::Entity { owner } => {
                 return Ok(self
                     .w
-                    .object(first(owner)?)
+                    .objects
+                    .get(first(owner)?)
                     .filter(|o| o.def != 0)
                     .map_or_else(Vec::new, |o| o.targets.clone()))
             }
-            Target::Soul { owner } => self.w.owner_soul(first(owner)?),
+            Target::Soul { owner } => self.w.objects.owner_soul(first(owner)?),
             Target::Flying => {
                 return Ok(self
                     .w
@@ -213,29 +212,31 @@ impl Engine<'_> {
                 let mut items = read(include)?;
                 let skip: Vec<_> = read(exclude)?
                     .into_iter()
-                    .map(|id| self.w.exclusion_target(id))
+                    .map(|id| self.w.objects.exclusion_target(id))
                     .collect();
-                items.retain(|&id| !skip.contains(&self.w.exclusion_target(id)));
+                items.retain(|&id| !skip.contains(&self.w.objects.exclusion_target(id)));
                 return Ok(items);
             }
             Target::Intersect { base, parents } => {
                 let mut items = read(base)?;
                 let accepted: Vec<_> = read(parents)?
                     .into_iter()
-                    .map(|id| self.w.buff_source(id))
+                    .map(|id| self.w.objects.buff_source(id))
                     .collect();
-                items.retain(|&id| accepted.contains(&self.w.buff_source(id)));
+                items.retain(|&id| accepted.contains(&self.w.objects.buff_source(id)));
                 return Ok(items);
             }
             Target::Parts { base } => {
                 return Ok(read(base)?
                     .into_iter()
-                    .map(|id| self.w.buff_source(id))
+                    .map(|id| self.w.objects.buff_source(id))
                     .collect())
             }
             Target::Filtered { base, query } => {
                 let mut items = read(base)?;
-                items.retain(|&id| is_point(id) || self.tag_query(self.w.buff_source(id), query));
+                items.retain(|&id| {
+                    is_point(id) || self.tag_query(self.w.objects.buff_source(id), query)
+                });
                 return Ok(items);
             }
             Target::Distance {
@@ -260,7 +261,7 @@ impl Engine<'_> {
             } => {
                 let mut items = read(base)?;
                 items.retain(|&id| {
-                    let who = self.w.buff_source(id);
+                    let who = self.w.objects.buff_source(id);
                     is_point(who)
                         || self
                             .w
@@ -276,18 +277,11 @@ impl Engine<'_> {
                 global,
                 reverse,
             } => {
-                let mut items = Vec::new();
-                for (i, life) in self.w.lives.iter().enumerate() {
-                    let id = enemy_id(i);
-                    if (if *global {
-                        self.w.enemy_alive(id)
-                    } else {
-                        self.w.enemy_present(life)
-                    }) && self.tag_query(id, query)
-                    {
-                        items.push(id)
-                    }
-                }
+                let mut items: Vec<_> = self
+                    .w
+                    .targetable_enemies(*global)
+                    .filter(|&id| self.tag_query(id, query))
+                    .collect();
                 if *reverse {
                     items.reverse()
                 }
@@ -342,7 +336,7 @@ impl Engine<'_> {
                             && if o.shot.is_some() {
                                 *projectiles
                             } else {
-                                !*same || self.w.same_cast(c.cast, o.ctx.cast)
+                                !*same || self.w.casts.same(c.cast, o.ctx.cast)
                             }
                     })
                     .map(|o| o.id)
@@ -391,21 +385,17 @@ impl Engine<'_> {
                             |f| f.contains(&b),
                         );
                         allowed
-                            && (!*alive || self.alive(id))
+                            && (!*alive || self.w.alive(id))
                             && (*unmarkable || !self.unmarkable(id, a, b))
                     })
                     .collect();
-                let normal = c
-                    .cast
-                    .checked_sub(1)
-                    .and_then(|i| self.w.casts.get(i))
-                    .is_some_and(|cast| {
-                        cast.skill > 0 && self.p.skills[cast.skill - 1].native == Native::attack
-                    });
-                self.w.filter_hit_boxes(&mut out, c.input, normal);
+                let normal = self.w.casts.get(c.cast).is_some_and(|cast| {
+                    cast.skill > 0 && self.p.skills[cast.skill - 1].native == Native::attack
+                });
+                self.w.objects.filter_hit_boxes(&mut out, c.input, normal);
                 if *replace {
                     for id in &mut out {
-                        *id = self.w.main_body(*id);
+                        *id = self.w.objects.main_body(*id);
                     }
                 }
                 return Ok(out);
@@ -425,7 +415,7 @@ impl Engine<'_> {
             } => {
                 if !self
                     .first_entity(c, s, source)?
-                    .is_some_and(|id| self.alive(id))
+                    .is_some_and(|id| self.w.alive(id))
                     || self.targets(c, s, targets)?.is_empty()
                 {
                     return Ok(false);
@@ -524,7 +514,7 @@ impl Engine<'_> {
                         .map(|off| start.wrapping_add(off as i32) % slots.len() as i32)
                         .filter_map(|i| slots.get(i as usize))
                         .copied()
-                        .find(|&id| id != 0 && self.alive(id))
+                        .find(|&id| id != 0 && self.w.alive(id))
                 } else {
                     slots.get(start as usize).copied().filter(|&id| id != 0)
                 };
@@ -562,7 +552,7 @@ impl Engine<'_> {
                 let mut ids = self.targets(c, s, target)?;
                 if main {
                     for id in &mut ids {
-                        *id = self.w.main_body(*id);
+                        *id = self.w.objects.main_body(*id);
                     }
                 }
                 if points {

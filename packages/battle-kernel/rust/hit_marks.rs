@@ -94,10 +94,10 @@ impl Engine<'_> {
         let origin = if c.origin != 0 {
             c.origin
         } else {
-            let cast = self.w.casts.get(c.cast.wrapping_sub(1))?;
+            let cast = self.w.casts.get(c.cast)?;
             self.w
                 .casts
-                .get(cast.parent_placement().wrapping_sub(1))
+                .get(cast.parent_placement())
                 .unwrap_or(cast)
                 .origin
         };

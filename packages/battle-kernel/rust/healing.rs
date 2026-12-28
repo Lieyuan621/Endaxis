@@ -61,29 +61,26 @@ impl Vitals {
 impl World {
     pub fn vitals(&self, who: usize) -> Option<&Vitals> {
         if let Some(index) = enemy_index(who) {
-            self.enemies.get(index)
+            self.enemies.get(index).map(|e| &e.vitals)
         } else if let Some(m) = self.members.get(who.wrapping_sub(1)) {
             Some(&m.vitals)
         } else {
-            self.object(who)?.vitals.as_ref()
+            self.objects.get(who)?.vitals.as_ref()
         }
     }
     pub fn vitals_mut(&mut self, who: usize) -> Option<&mut Vitals> {
         if let Some(index) = enemy_index(who) {
-            self.enemies.get_mut(index)
+            self.enemies.get_mut(index).map(|e| &mut e.vitals)
         } else if let Some(m) = self.members.get_mut(who.wrapping_sub(1)) {
             Some(&mut m.vitals)
         } else {
-            self.objects
-                .iter_mut()
-                .find(|o| o.id == who)?
-                .vitals
-                .as_mut()
+            self.objects.get_mut(who)?.vitals.as_mut()
         }
     }
     pub fn poise_vitals(&self, who: usize) -> Option<&Vitals> {
         let source = self
-            .object(who)
+            .objects
+            .get(who)
             .and_then(|o| o.soul.as_ref())
             .filter(|s| s.use_main_body_poise)
             .map_or(who, |s| s.body);
@@ -102,7 +99,7 @@ struct Healing {
 
 impl Engine<'_> {
     pub fn health_changed(&mut self, owner: usize) -> Result {
-        if self.w.object(owner).is_some() {
+        if self.w.objects.get(owner).is_some() {
             if self.w.vitals(owner).is_some_and(|v| v.health <= 0.) {
                 self.kill_object(owner, Reason::explicit)?;
             }
@@ -132,7 +129,8 @@ impl Engine<'_> {
     ) -> bool {
         let vitals = who.and_then(|id| self.w.vitals(id));
         let enemy = who.and_then(enemy_index).is_some();
-        let dummy = !enemy || !self.automatic_death && who.is_some_and(|id| self.w.enemy_alive(id));
+        let dummy =
+            !enemy || !self.automatic_death() && who.is_some_and(|id| self.w.enemy_alive(id));
         if dummy && vitals.is_some() && threshold == 0. {
             if enemy && op == Compare::LessOrEqual {
                 return false;
@@ -174,7 +172,7 @@ impl Engine<'_> {
             let v = self.w.vitals_mut(owner).unwrap();
             v.resize(maximum);
             let health = v.health;
-            if self.w.object(owner).is_none() {
+            if self.w.objects.get(owner).is_none() {
                 self.log.record(
                     self.w.frame,
                     Event::MaxHealth {
@@ -195,7 +193,7 @@ impl Engine<'_> {
             if !maximum.is_finite() || maximum < 0. {
                 return Err(Fault::Unsupported("invalid maximum poise"));
             }
-            let v = &mut self.w.enemies[index];
+            let v = &mut self.w.enemies[index].vitals;
             if maximum != v.max_poise {
                 let previous = v.max_poise;
                 let old = v.poise;
@@ -252,8 +250,7 @@ impl Engine<'_> {
         if let Some(previous) = scope.take_vital(pc) {
             self.release_vital(previous)?;
         }
-        self.w.next_vital_request += 1;
-        let token = self.w.next_vital_request;
+        let token = self.w.next_vital_request();
         let v = self
             .w
             .vitals_mut(owner)
@@ -281,8 +278,7 @@ impl Engine<'_> {
         {
             for entry in entries {
                 let value = self.read(c, &scope.board, entry.value)? as f32 as f64;
-                self.w.next_vital_request += 1;
-                let token = self.w.next_vital_request;
+                let token = self.w.next_vital_request();
                 self.w.attribute_overrides.push(attributes::RawOverride {
                     owner,
                     token,
@@ -308,8 +304,8 @@ impl Engine<'_> {
         let Some(buff) = self
             .w
             .buffs
-            .iter()
-            .find(|b| b.id == id.buff && b.enabled && b.combat_order != 0 && !b.dead)
+            .enabled(id.buff)
+            .filter(|b| b.combat_order != 0)
         else {
             return Ok(());
         };
@@ -338,17 +334,19 @@ impl Engine<'_> {
         };
         let applied = self.execute_mode(ctx, &mut scope, condition, true)?;
         self.close_scope(&mut scope, ctx.owner)?;
-        let board = if let Some(index) = self.locate(id.buff) {
-            let owner = &mut self.w.buffs[index].scope;
+        if let Some(buff) = self.w.buffs.live_mut(id.buff) {
+            let owner = &mut buff.scope;
             // 写入时可能已同步刷新并触发了嵌套修正，不能用旧副本覆盖其结果。
             if owner.board.revision < scope.board.revision {
-                owner.board = scope.board;
+                owner.board = std::mem::take(&mut scope.board);
             }
-            &self.w.buffs[index].scope.board
-        } else {
-            &scope.board
-        };
+        }
         if applied {
+            let board = self
+                .w
+                .buffs
+                .live(id.buff)
+                .map_or(&scope.board, |b| &b.scope.board);
             process(self, source, board)?;
         }
         Ok(())

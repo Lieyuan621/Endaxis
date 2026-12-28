@@ -59,7 +59,7 @@ export function collectScenarioResult(
   const initialResources = projectInitialCombatResources(resources);
   const curves = projectResourceCurvesFromReceipt(
     initialResources,
-    snapshot.receiptHistory,
+    snapshot.receiptHistory.summary,
     initialFrame,
   );
   return Object.freeze({

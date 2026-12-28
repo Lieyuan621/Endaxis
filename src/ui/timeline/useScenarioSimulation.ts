@@ -12,6 +12,7 @@ import type {
 } from '../../application/simulation/editorSimulation';
 import {
   releaseTimeline,
+  TimelinePreview,
   type TimelineSimulationRun,
 } from '../../application/simulation/timelinePreview';
 import type { ScenarioDocument } from '../../core/project/schema';
@@ -97,6 +98,15 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
     publishedState.value = null;
   }
   function publish(scenario: ScenarioDocument, run: T): void {
+    // 先校验来源和状态，再替换当前结果。失败时只释放新结果的查询句柄。
+    if (run.receiptHistory instanceof TimelinePreview) {
+      try {
+        run.receiptHistory.prepareDisplay();
+      } catch (error) {
+        releaseTimeline(run);
+        throw error;
+      }
+    }
     const current = publishedState.value;
     forgetPrevious(run);
     if (

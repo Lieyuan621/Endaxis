@@ -650,14 +650,7 @@ struct Receipt {
 
 impl<'b> Engine<'b> {
     fn cast_program(&self, cast: usize) -> Option<usize> {
-        let input = self.w.casts.get(cast.wrapping_sub(1))?;
-        Some(
-            self.w
-                .casts
-                .get(input.root.wrapping_sub(1))
-                .unwrap_or(input)
-                .skill,
-        )
+        self.w.casts.root(cast).map(|record| record.skill)
     }
 
     // 时间线由子技能执行，伤害、资源和附着等操作仍绑定到发起施放的技能程序。
@@ -665,7 +658,8 @@ impl<'b> Engine<'b> {
         if c.producer.ability_entity().is_some() {
             if let Some(shot) = self
                 .w
-                .object(c.owner)
+                .objects
+                .get(c.owner)
                 .and_then(|entity| entity.shot.as_deref())
             {
                 return shot.action_skill;
@@ -676,12 +670,7 @@ impl<'b> Engine<'b> {
             if let Some(program) = self.cast_program(c.cast) {
                 return program;
             }
-            if let Some(buff) = self
-                .w
-                .buffs
-                .iter()
-                .find(|b| c.producer == Producer::Buff(b.id))
-            {
+            if let Some(buff) = c.producer.buff().and_then(|id| self.w.buffs.get(id)) {
                 return buff.operation_skill;
             }
         }
@@ -730,14 +719,9 @@ impl<'b> Engine<'b> {
             .map_or(0, |s| s.category)
     }
     pub fn category(&self, cast: usize) -> usize {
-        let Some(event) = self.w.casts.get(cast.wrapping_sub(1)) else {
+        let Some(action) = self.w.casts.root(cast) else {
             return 0;
         };
-        let action = self
-            .w
-            .casts
-            .get(event.root.wrapping_sub(1))
-            .unwrap_or(event);
         self.p
             .skills
             .get(action.skill.wrapping_sub(1))
@@ -784,7 +768,7 @@ impl<'b> Engine<'b> {
         match hit.source {
             DamageSource::Owner => c.owner,
             DamageSource::Source if c.producer.ability_entity().is_some() => {
-                self.w.object_source(c.owner)
+                self.w.objects.source(c.owner)
             }
             DamageSource::Source => c.source,
             DamageSource::Caster => self.effect_operator(c, hit.default_actor),
@@ -799,7 +783,7 @@ impl<'b> Engine<'b> {
             profile: self.w.panels.profile(packet.event.data.hit),
             owner,
             side,
-            active: self.w.active_modifiers(owner),
+            active: self.w.buffs.active_modifiers(owner),
         }
     }
     fn scale_operand(&self, c: Context, board: &Board, value: Value) -> Result<Cell> {
@@ -883,12 +867,7 @@ impl<'b> Engine<'b> {
                 packet.event.source
             };
             for (id, effect) in self.modifier_buffs(owner) {
-                let Some(buff) = self
-                    .w
-                    .buffs
-                    .iter()
-                    .find(|b| b.id == id && b.enabled && b.combat_order != 0 && !b.dead)
-                else {
+                let Some(buff) = self.w.buffs.enabled(id).filter(|b| b.combat_order != 0) else {
                     continue;
                 };
                 let affixed = buff.affix != 0;
@@ -1085,7 +1064,11 @@ impl<'b> Engine<'b> {
                 continue;
             }
             let drain = matches!(def.route, DamageRoute::LifeDrain);
-            let part = if drain { None } else { self.w.soul(selected) };
+            let part = if drain {
+                None
+            } else {
+                self.w.objects.soul(selected)
+            };
             let target = part.map_or(selected, |s| s.body);
             let transfer = part.map(|s| s.damage_ratio);
             let poise_transfer = part.map(|s| s.poise_ratio);
@@ -1148,7 +1131,7 @@ impl<'b> Engine<'b> {
                     (event.source, self.p.attack_key, 0.)
                 };
                 let field = self
-                    .read_field(owner, key, true, &self.w.active_modifiers(owner), &[])
+                    .read_field(owner, key, true, &self.w.buffs.active_modifiers(owner), &[])
                     .ok_or(Fault::Unsupported("missing life-drain attribute"))?;
                 field.value() * read(def.scale)? + addition
             }
@@ -1179,7 +1162,7 @@ impl<'b> Engine<'b> {
                 source,
                 self.p.arts_key,
                 true,
-                &self.w.active_modifiers(source),
+                &self.w.buffs.active_modifiers(source),
                 &[],
             )
             .ok_or(Fault::Unsupported("missing spell burst source intensity"))?
@@ -1573,7 +1556,7 @@ impl<'b> Engine<'b> {
             .vitals(target)
             .ok_or(Fault::Unsupported("missing damage receiver"))?
             .health;
-        let can_die = enemy_index(target).is_none() || self.automatic_death;
+        let can_die = enemy_index(target).is_none() || self.automatic_death();
         let may_kill = can_die && health > 0. && event.data.value >= health;
         if may_kill {
             self.dispatch(event.source, Signal::beforeKillEntity, event)?;

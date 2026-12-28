@@ -98,15 +98,20 @@ function unpackPoints(
   return Object.freeze(result);
 }
 
-/** 只打包实际变化的后缀。计算内核的内存和游标始终留在 Worker 内。 */
+/** 只打包实际变化的预览后缀。共享会话的执行权和切面索引由调度层单独交接。 */
 export function packTimelinePreview(
   result: ScenarioSimulationRun,
   prefix: number,
   send: (chunk: TimelineChunk) => void,
 ) {
   const { receiptHistory, resourceCurves, ...run } = result;
-  const { offset, rows } = sendReceiptChunks(receiptHistory, prefix, send, projectTimelineReceipt);
-  // 末批独立发送，主线程可在发布前建立来源索引和状态区间，避免与 Vue 更新挤在同一任务。
+  const { offset, rows } = sendReceiptChunks(
+    receiptHistory.summary,
+    prefix,
+    send,
+    projectTimelineReceipt,
+  );
+  // 末批独立发送，主线程可以在曲线到达前拼接前缀并完成分组。
   send({ offset, rows, end: { length: receiptHistory.length, prefix, frame: run.frame } });
   const transfer: ArrayBuffer[] = [];
   const payload: TimelinePreviewPayload = {

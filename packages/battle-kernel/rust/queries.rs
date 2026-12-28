@@ -15,18 +15,18 @@ impl Engine<'_> {
         let (key, number) = match &self.p.code[pc - 1].op {
             Op::RecordCast => {
                 let cast = s.payload.cast;
-                let Some(pos) = c.producer.buff().and_then(|id| self.locate(id)) else {
+                let Some(buff) = c.producer.buff().and_then(|id| self.w.buffs.live_mut(id)) else {
                     return Ok(false);
                 };
                 if cast == 0 {
                     return Ok(false);
                 }
-                if !self.w.buffs[pos]
+                if !buff
                     .recorded_casts
                     .iter()
-                    .any(|&v| self.w.same_cast(v, cast))
+                    .any(|&v| self.w.casts.same(v, cast))
                 {
-                    self.w.buffs[pos].recorded_casts.push(cast);
+                    buff.recorded_casts.push(cast);
                 }
                 return Ok(true);
             }

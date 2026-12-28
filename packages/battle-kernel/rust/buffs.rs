@@ -140,12 +140,68 @@ impl Buff {
         self.scope.board = scope.board.clone();
         scope
     }
+
+    // 供 Buff 初次生效、层数变化、黑板写入共享。回调执行中最新黑板在当前动作作用域里。
+    fn record_effects(
+        &self,
+        p: &Program,
+        board: Option<&Board>,
+        frame: i32,
+        log: &mut receipts::Recorder<'_>,
+    ) -> Result {
+        let id = self.id;
+        let values = board.unwrap_or(&self.scope.board);
+        for (i, &value) in self.mods.iter().enumerate() {
+            for key in p.attribute_keys(self.owner, &p.effects[self.def - 1].modifiers[i].selector)
+            {
+                log.record(
+                    frame,
+                    Event::Effect {
+                        id,
+                        index: i,
+                        value,
+                        attribute: key,
+                    },
+                )
+            }
+        }
+        for (j, m) in p.effects[self.def - 1].damage.iter().enumerate() {
+            let visible = if m.gate == 0 {
+                true
+            } else {
+                let Op::Test {
+                    condition: Check::Compare { left, right, op },
+                } = p.code[m.gate - 1].op
+                else {
+                    unreachable!()
+                };
+                rules::compare(values.read(left)?, op, values.read(right)?)
+            };
+            for (k, part) in m.processors.iter().enumerate() {
+                let operand = match part {
+                    DamageProcessor::Zone { value } => values.read(value.addition)?,
+                    DamageProcessor::Instant { values: mods } if mods.len() == 1 => {
+                        values.read(mods[0].value)?
+                    }
+                    _ => 0.,
+                };
+                log.record(
+                    frame,
+                    Event::DamageEffect {
+                        id,
+                        modifier: j,
+                        processor: k,
+                        value: operand,
+                        visible,
+                    },
+                )
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Engine<'_> {
-    pub fn locate(&self, id: usize) -> Option<usize> {
-        self.w.buffs.iter().position(|b| b.id == id && !b.dead)
-    }
     fn buff_group(&self, owner: usize, def: usize) -> Vec<usize> {
         self.w
             .buffs
@@ -175,10 +231,9 @@ impl Engine<'_> {
         if programs.is_empty() {
             return Ok(());
         }
-        let Some(ix) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[ix];
         let ctx = Context {
             owner: b.owner,
             input: input.unwrap_or(b.ctx.input),
@@ -208,77 +263,49 @@ impl Engine<'_> {
             } else {
                 self.instant(ctx, &mut scope, pc)?;
             }
-            if self.locate(id).is_none() {
+            let Some(b) = self.w.buffs.live(id) else {
                 return self.close_scope(&mut scope, ctx.owner);
-            }
-            if persistent && self.enabled_buff(id).is_none() {
+            };
+            if persistent && !b.enabled {
                 for j in 0..=n {
                     self.close_interval(&mut scope, DURING_ENABLE + j)?;
                 }
                 break;
             }
         }
-        if let Some(ix) = self.locate(id) {
+        if let Some(b) = self.w.buffs.live_mut(id) {
             scope.payload = previous;
-            self.w.buffs[ix].scope = scope
+            b.scope = scope
         }
         Ok(())
     }
-    // 供 Buff 初次生效、层数变化、黑板写入共享。回调执行中最新黑板在当前动作作用域里。
-    fn effects(&mut self, index: usize, board: Option<&Board>) -> Result {
-        let b = &self.w.buffs[index];
-        let id = b.id;
-        let values = board.unwrap_or(&b.scope.board);
-        for (i, &value) in b.mods.iter().enumerate() {
-            for key in self
-                .p
-                .attribute_keys(b.owner, &self.p.effects[b.def - 1].modifiers[i].selector)
-            {
-                self.log.record(
-                    self.w.frame,
-                    Event::Effect {
-                        id,
-                        index: i,
-                        value,
-                        attribute: key,
-                    },
-                )
-            }
-        }
-        for (j, m) in self.p.effects[b.def - 1].damage.iter().enumerate() {
-            let visible = if m.gate == 0 {
-                true
-            } else {
-                let Op::Test {
-                    condition: Check::Compare { left, right, op },
-                } = self.p.code[m.gate - 1].op
-                else {
-                    unreachable!()
-                };
-                rules::compare(values.read(left)?, op, values.read(right)?)
-            };
-            for (k, part) in m.processors.iter().enumerate() {
-                let operand = match part {
-                    DamageProcessor::Zone { value } => values.read(value.addition)?,
-                    DamageProcessor::Instant { values: mods } if mods.len() == 1 => {
-                        values.read(mods[0].value)?
-                    }
-                    _ => 0.,
-                };
-                self.log.record(
-                    self.w.frame,
-                    Event::DamageEffect {
-                        id,
-                        modifier: j,
-                        processor: k,
-                        value: operand,
-                        visible,
-                    },
-                )
-            }
+    fn record_effect_change(&mut self, id: usize, layers: usize, board: Option<&Board>) -> Result {
+        if let Some(buff) = self.w.buffs.live(id) {
+            buff.record_effects(self.p, board, self.w.frame, &mut self.log)?;
+            self.log.record(self.w.frame, Event::Changed { id, layers });
         }
         Ok(())
     }
+
+    fn refresh_layer_effects(
+        &mut self,
+        id: usize,
+        owner: usize,
+        def: &Effect,
+        layers: usize,
+    ) -> Result {
+        let Some(pos) = self.w.buffs.live_position(id) else {
+            return Ok(());
+        };
+        if self.w.buffs.refresh_modifiers(pos) {
+            self.sync_attribute_ledger(owner, def)?;
+        }
+        if !def.modifiers.is_empty() || !def.damage.is_empty() {
+            self.record_effect_change(id, layers, None)?;
+        }
+        Ok(())
+    }
+
     pub fn refresh(&mut self, c: Context, board: &Board) -> Result {
         let Producer::Buff(id) = c.producer else {
             return Ok(());
@@ -286,37 +313,30 @@ impl Engine<'_> {
         if c.skill != 0 {
             return Ok(());
         }
-        let Some(i) = self.locate(id) else {
+        let Some(i) = self.w.buffs.live_position(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[i];
-        let def = &self.p.effects[b.def - 1];
-        b.scope.board = board.clone();
+        let def = &self.p.effects[self.w.buffs[i].def - 1];
+        self.w.buffs[i].scope.board = board.clone();
         if def.modifiers.is_empty() && def.damage.is_empty() {
             return Ok(());
         }
-        if b.modifier_order != 0 {
-            self.w.next_modifier += 1;
-            b.modifier_order = self.w.next_modifier;
-        }
+        self.w.buffs.refresh_modifiers(i);
+        let b = &mut self.w.buffs[i];
         for (value, m) in b.mods.iter_mut().zip(&def.modifiers) {
             *value = board.read(m.value)?
         }
         let owner = b.owner;
         let layers = b.layers;
         self.sync_attribute_ledger(owner, def)?;
-        let Some(i) = self.locate(id) else {
-            return Ok(());
-        };
-        self.effects(i, Some(board))?;
-        self.log.record(self.w.frame, Event::Changed { id, layers });
-        Ok(())
+        self.record_effect_change(id, layers, Some(board))
     }
     fn pulse(&mut self, id: usize, pulses: usize) -> Result {
         for _ in 0..pulses {
-            let Some(pos) = self.locate(id) else { break };
-            let b = &mut self.w.buffs[pos];
-            if !b.enabled || b.count == 0 {
+            let Some(b) = self.w.buffs.enabled_mut(id) else {
+                break;
+            };
+            if b.count == 0 {
                 break;
             }
             b.count -= 1;
@@ -326,10 +346,9 @@ impl Engine<'_> {
         Ok(())
     }
     fn schedule(&mut self, id: usize, delta: Option<f64>) -> Result {
-        let Some(pos) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[pos];
         let intervals = &self.p.effects[b.def - 1].timeline;
         if intervals.is_empty() {
             return Ok(());
@@ -357,19 +376,18 @@ impl Engine<'_> {
             scope.timeline = None;
             scope.local_frame = 0.;
         }
-        if let Some(ix) = self.locate(id) {
-            if delta.is_none() || self.w.buffs[ix].enabled {
-                self.w.buffs[ix].scope = scope;
+        if let Some(b) = self.w.buffs.live_mut(id) {
+            if delta.is_none() || b.enabled {
+                b.scope = scope;
                 return Ok(());
             }
         }
         self.close_scope(&mut scope, ctx.owner)
     }
     fn replace_slots(&mut self, id: usize, on: bool) -> Result {
-        let Some(pos) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[pos];
         if b.slots_replaced == on {
             return Ok(());
         }
@@ -390,18 +408,10 @@ impl Engine<'_> {
         }
         Ok(())
     }
-    fn enabled_buff(&self, id: usize) -> Option<usize> {
-        self.w
-            .buffs
-            .iter()
-            .position(|b| b.id == id && b.enabled && !b.dead)
-    }
-
     fn unregister_effects(&mut self, id: usize) -> Result {
-        let Some(pos) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[pos];
         let owner = b.owner;
         let def = &self.p.effects[b.def - 1];
         b.combat_order = 0;
@@ -412,23 +422,22 @@ impl Engine<'_> {
         if tags {
             self.tags_changed(owner)?;
         }
-        let Some(pos) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        if std::mem::take(&mut self.w.buffs[pos].modifier_order) != 0 {
+        if std::mem::take(&mut b.modifier_order) != 0 {
             self.sync_attribute_ledger(owner, def)?;
         }
-        if let Some(pos) = self.locate(id) {
-            self.w.buffs[pos].sp_applied = false;
+        if let Some(b) = self.w.buffs.live_mut(id) {
+            b.sp_applied = false;
         }
         Ok(())
     }
 
     fn disable(&mut self, id: usize) -> Result {
-        let Some(pos) = self.enabled_buff(id) else {
+        let Some(b) = self.w.buffs.enabled_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[pos];
         if b.disabling {
             return Ok(());
         }
@@ -440,7 +449,7 @@ impl Engine<'_> {
             self.end_enabled_sequence(id)?;
         }
         self.phase(id, &def.on_disable)?;
-        if self.enabled_buff(id).is_none() {
+        if self.w.buffs.enabled(id).is_none() {
             return Ok(());
         }
         if !def.timeline.is_empty() {
@@ -450,8 +459,7 @@ impl Engine<'_> {
             self.replace_slots(id, false)?;
         }
         self.unregister_effects(id)?;
-        if let Some(pos) = self.enabled_buff(id) {
-            let b = &mut self.w.buffs[pos];
+        if let Some(b) = self.w.buffs.enabled_mut(id) {
             b.disabling = false;
             b.enabled = false;
             self.log
@@ -464,10 +472,9 @@ impl Engine<'_> {
         if !on {
             return self.disable(id);
         }
-        let Some(pos) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[pos];
         if b.enabled {
             return Ok(());
         }
@@ -481,74 +488,71 @@ impl Engine<'_> {
         // 首次启动和首个周期触发都在注册战斗修正前。回调可能同步结束或停用自身。
         if initial {
             for &hit in &def.snapshots {
-                let Some(i) = self.enabled_buff(id) else {
+                let Some(b) = self.w.buffs.enabled(id) else {
                     return Ok(());
                 };
-                let b = &self.w.buffs[i];
                 let ctx = Context {
                     owner,
                     producer: Producer::Buff(id),
                     ..b.ctx
                 };
                 let snapshot = self.take_snapshot(ctx, &b.scope.board, hit)?;
-                self.w.buffs[i]
-                    .scope
-                    .snapshots
-                    .push((hit, std::sync::Arc::new(snapshot)));
+                let Some(b) = self.w.buffs.enabled_mut(id) else {
+                    return Ok(());
+                };
+                b.scope.snapshots.push((hit, std::sync::Arc::new(snapshot)));
             }
             self.phase(id, &def.start)?;
-            if let Some(i) = self.locate(id) {
-                let pulses = self.w.buffs[i].due_pulses(0.);
+            if let Some(b) = self.w.buffs.live_mut(id) {
+                let pulses = b.due_pulses(0.);
                 self.pulse(id, pulses)?;
             }
         }
-        let Some(pos) = self.enabled_buff(id) else {
+        let Some(pos) = self.w.buffs.enabled_position(id) else {
             return Ok(());
         };
-        self.w.next_modifier += 1;
-        self.w.buffs[pos].combat_order = self.w.next_modifier;
+        self.w.buffs.register_combat_effects(pos);
         if !def.shields.is_empty() {
             self.enable_shields(id, owner, true)?;
         }
         if !def.tags.is_empty() {
-            let Some(pos) = self.enabled_buff(id) else {
+            let Some(b) = self.w.buffs.enabled_mut(id) else {
                 return Ok(());
             };
-            self.w.buffs[pos].tags_applied = true;
+            b.tags_applied = true;
             self.tags_changed(owner)?;
         }
-        let Some(pos) = self.enabled_buff(id) else {
+        let Some(pos) = self.w.buffs.enabled_position(id) else {
             return Ok(());
         };
-        self.w.next_modifier += 1;
-        self.w.buffs[pos].modifier_order = self.w.next_modifier;
+        self.w.buffs.register_modifiers(pos);
         self.sync_attribute_ledger(owner, def)?;
-        let Some(pos) = self.enabled_buff(id) else {
+        let Some(b) = self.w.buffs.enabled_mut(id) else {
             return Ok(());
         };
-        self.w.buffs[pos].sp_applied = !def.shared_sp.is_empty();
+        b.sp_applied = !def.shared_sp.is_empty();
         self.phase(id, &def.on_enable)?;
-        if self.enabled_buff(id).is_none() {
+        if self.w.buffs.enabled(id).is_none() {
             return Ok(());
         }
         self.run_buff_actions(id, &def.enable, None, BuffPhase::DuringEnable)?;
-        let Some(pos) = self.enabled_buff(id) else {
+        let Some(pos) = self.w.buffs.enabled_position(id) else {
             return Ok(());
         };
         if !def.hooks.is_empty() {
-            self.w.buffs[pos].hook_order = self.next_registration();
+            self.w.buffs[pos].hook_order = self.w.next_registration();
         }
         if !def.timeline.is_empty() {
             self.schedule(id, Some(0.))?;
         }
-        if !def.replacements.is_empty() && self.enabled_buff(id).is_some() {
+        if !def.replacements.is_empty() && self.w.buffs.enabled(id).is_some() {
             self.replace_slots(id, true)?;
         }
         Ok(())
     }
     fn higher(&self, id: usize, other: usize) -> bool {
-        let a = &self.w.buffs[self.locate(id).unwrap()];
-        let b = &self.w.buffs[self.locate(other).unwrap()];
+        let a = self.w.buffs.live(id).unwrap();
+        let b = self.w.buffs.live(other).unwrap();
         if (a.priority - b.priority).abs() > EPS {
             return a.priority > b.priority;
         }
@@ -567,7 +571,7 @@ impl Engine<'_> {
         let max = if mode == Stack::HighPriority {
             1
         } else {
-            self.w.buffs[self.locate(all[0]).unwrap()].limit
+            self.w.buffs.live(all[0]).unwrap().limit
         };
         all.sort_by(|a, b| {
             if a == b {
@@ -600,8 +604,9 @@ impl Engine<'_> {
             .collect::<Vec<_>>();
         let mut triggered = false;
         for id in ids {
-            let Some(i) = self.locate(id) else { continue };
-            let b = &mut self.w.buffs[i];
+            let Some(b) = self.w.buffs.live(id) else {
+                continue;
+            };
             let ctx = Context {
                 owner: to,
                 input: from,
@@ -621,7 +626,7 @@ impl Engine<'_> {
                 .iter()
                 .filter(|r| r.signal == signal)
             {
-                if self.locate(id).is_none() {
+                if self.w.buffs.live(id).is_none() {
                     break;
                 }
                 for &pc in &response.entries {
@@ -630,8 +635,8 @@ impl Engine<'_> {
                 triggered = true;
                 finish |= response.end;
             }
-            if let Some(ix) = self.locate(id) {
-                self.w.buffs[ix].scope.board = scope.board;
+            if let Some(b) = self.w.buffs.live_mut(id) {
+                b.scope.board = scope.board;
                 if finish {
                     self.remove_batch(&[id], usize::MAX, Reason::ignite, from, c.cast)?;
                 }
@@ -650,8 +655,9 @@ impl Engine<'_> {
     ) -> Result {
         let mut count = 0;
         for &id in ids {
-            let Some(i) = self.locate(id) else { continue };
-            let b = &self.w.buffs[i];
+            let Some(b) = self.w.buffs.live_mut(id) else {
+                continue;
+            };
             if b.finishing || b.held {
                 continue;
             }
@@ -665,7 +671,7 @@ impl Engine<'_> {
                 self.finish(id, reason)?;
                 count += 1
             } else {
-                self.w.buffs[i].layers -= removed;
+                b.layers -= removed;
                 self.log.record(
                     self.w.frame,
                     Event::Layer {
@@ -682,28 +688,10 @@ impl Engine<'_> {
                         independent: true,
                     },
                 );
-                let original_source = self.w.buffs[i].ctx.source;
+                let original_source = b.ctx.source;
                 let effect = &self.p.effects[def - 1];
                 self.phase_with_input(id, &effect.enhanced, Some(original_source))?;
-                if let Some(i) = self.locate(id) {
-                    if self.w.buffs[i].modifier_order != 0 {
-                        self.w.next_modifier += 1;
-                        self.w.buffs[i].modifier_order = self.w.next_modifier;
-                        self.sync_attribute_ledger(owner, effect)?;
-                    }
-                    if !effect.modifiers.is_empty() || !effect.damage.is_empty() {
-                        if let Some(j) = self.locate(id) {
-                            self.effects(j, None)?;
-                            self.log.record(
-                                self.w.frame,
-                                Event::Changed {
-                                    id,
-                                    layers: layers - removed,
-                                },
-                            )
-                        }
-                    }
-                }
+                self.refresh_layer_effects(id, owner, effect, layers - removed)?;
             }
             if limit == usize::MAX || enhance || reason == Reason::absorbed {
                 self.notify_consumed(
@@ -730,7 +718,7 @@ impl Engine<'_> {
     }
     pub fn close_link(&mut self, id: usize, pc: usize, successor: usize) -> Result {
         if successor != 0 {
-            let key = self.p.skills[self.w.casts[successor - 1].skill - 1].transition;
+            let key = self.p.skills[self.w.casts[successor].skill - 1].transition;
             let keep = match &self.p.code[pc - 1].op {
                 Op::Apply { successors, .. } if successors.contains(&key) => Some(true),
                 Op::BuffAction {
@@ -743,8 +731,8 @@ impl Engine<'_> {
             };
             if let Some(attach) = keep {
                 if attach {
-                    if let Some(pos) = self.locate(id) {
-                        self.w.buffs[pos].lifetime_cast = successor;
+                    if let Some(b) = self.w.buffs.live_mut(id) {
+                        b.lifetime_cast = successor;
                     }
                 }
                 return Ok(());
@@ -753,10 +741,9 @@ impl Engine<'_> {
         self.finish(id, Reason::other)
     }
     pub fn finish(&mut self, id: usize, reason: usize) -> Result {
-        let Some(ix) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[ix];
         if b.finishing || b.held {
             return Ok(());
         }
@@ -767,8 +754,8 @@ impl Engine<'_> {
         if !info.enable.is_empty() {
             self.end_enabled_sequence(id)?;
         }
-        if let Some(ix) = self.locate(id) {
-            self.w.buffs[ix].hook_order = 0;
+        if let Some(b) = self.w.buffs.live_mut(id) {
+            b.hook_order = 0;
         }
         if !info.timeline.is_empty() {
             self.schedule(id, None)?
@@ -777,12 +764,12 @@ impl Engine<'_> {
             self.replace_slots(id, false)?
         }
         self.stop_observing_tags(id);
-        let Some(ix) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let mut scope = self.w.buffs[ix].take_scope();
+        let mut scope = b.take_scope();
         self.close_scope(&mut scope, owner)?;
-        if let Some(ix) = self.locate(id) {
+        if let Some(ix) = self.w.buffs.live_position(id) {
             self.w.buffs[ix].scope.board = scope.board;
             self.w.buffs[ix].scope.snapshots = scope.snapshots;
             self.w.buffs.finish(ix);
@@ -840,17 +827,7 @@ impl Engine<'_> {
         }
         Ok(())
     }
-    pub fn release_buffs(&mut self, owner: usize) -> Result {
-        if self.w.releasing_buffs.contains(&owner) {
-            return Ok(());
-        }
-        self.w.releasing_buffs.push(owner);
-        let result = self.release_container(owner);
-        self.w.releasing_buffs.pop();
-        result
-    }
-
-    fn release_container(&mut self, owner: usize) -> Result {
+    pub(super) fn release_container(&mut self, owner: usize) -> Result {
         self.w.adding_cooldowns.retain(|cd| cd.owner != owner);
         self.release_passives(owner)?;
         // 已结束成员只回收，不再执行动作。回调新增的成员不属于本轮快照。
@@ -862,10 +839,9 @@ impl Engine<'_> {
             .map(|b| b.id)
             .collect();
         for id in ids {
-            let Some(pos) = self.w.buffs.iter().position(|b| b.id == id) else {
+            let Some(b) = self.w.buffs.get(id) else {
                 continue;
             };
-            let b = &self.w.buffs[pos];
             let def = &self.p.effects[b.def - 1];
             if !b.dead {
                 self.phase(id, &def.release)?;
@@ -879,7 +855,7 @@ impl Engine<'_> {
                 self.stop_observing_tags(id);
                 self.end_enabled(id)?;
             }
-            if let Some(ix) = self.w.buffs.iter().position(|b| b.id == id) {
+            if let Some(ix) = self.w.buffs.position(id) {
                 let b = self.w.buffs.remove(ix);
                 self.log.record(
                     self.w.frame,
@@ -941,10 +917,9 @@ impl Engine<'_> {
         )
     }
     fn increase_layer(&mut self, id: usize, source: Context, info: &GrantInfo) -> Result<bool> {
-        let Some(pos) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(false);
         };
-        let b = &mut self.w.buffs[pos];
         if b.limit > 0 && b.layers >= b.limit {
             return Ok(false);
         }
@@ -975,35 +950,22 @@ impl Engine<'_> {
             },
         );
         self.phase_with_input(id, &def.enhanced, Some(source.source))?;
-        if let Some(ix) = self.locate(id) {
-            if self.w.buffs[ix].modifier_order != 0 {
-                self.w.next_modifier += 1;
-                self.w.buffs[ix].modifier_order = self.w.next_modifier;
-                self.sync_attribute_ledger(owner, def)?;
-            }
-            if let Some(ix) = self.locate(id) {
-                if !def.modifiers.is_empty() || !def.damage.is_empty() {
-                    self.effects(ix, None)?;
-                    self.log.record(self.w.frame, Event::Changed { id, layers });
-                }
-            }
-        }
+        self.refresh_layer_effects(id, owner, def, layers)?;
         Ok(true)
     }
 
     fn end_enabled_sequence(&mut self, id: usize) -> Result {
-        let Some(ix) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[ix];
         let owner = b.owner;
         let mut scope = b.begin_actions();
         // 相互独立的 duringEnable 序列按配置顺序逐条 End，各自释放光环、临时效果和监听。
         for n in 0..self.p.effects[b.def - 1].enable.len() {
             self.close_interval(&mut scope, DURING_ENABLE + n)?;
         }
-        if let Some(ix) = self.locate(id) {
-            self.w.buffs[ix].scope = scope;
+        if let Some(b) = self.w.buffs.live_mut(id) {
+            b.scope = scope;
         } else {
             self.close_scope(&mut scope, owner)?;
         }
@@ -1011,26 +973,24 @@ impl Engine<'_> {
     }
 
     fn end_enabled(&mut self, id: usize) -> Result {
-        let Some(ix) = self.locate(id) else {
+        let Some(b) = self.w.buffs.live_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[ix];
         let mut scope = b.begin_actions();
         let owner = b.owner;
         self.close_scope(&mut scope, owner)?;
-        if let Some(ix) = self.locate(id) {
-            self.w.buffs[ix].scope.board = scope.board;
-            self.w.buffs[ix].scope.snapshots = scope.snapshots;
+        if let Some(b) = self.w.buffs.live_mut(id) {
+            b.scope.board = scope.board;
+            b.scope.snapshots = scope.snapshots;
         }
         Ok(())
     }
 
     fn tick_enabled(&mut self, id: usize, delta: f64) -> Result {
-        let Some(ix) = self.locate(id) else {
+        let Some(b) = self.w.buffs.enabled_mut(id) else {
             return Ok(());
         };
-        let b = &mut self.w.buffs[ix];
-        if !b.enabled || !b.scope.ticking() {
+        if !b.scope.ticking() {
             return Ok(());
         }
         let owner = b.owner;
@@ -1039,8 +999,8 @@ impl Engine<'_> {
             self.tick_activities(&mut scope, DURING_ENABLE + n, delta)?;
             self.tick_animations(&mut scope, DURING_ENABLE + n, delta)?;
         }
-        if let Some(ix) = self.locate(id) {
-            self.w.buffs[ix].scope = scope;
+        if let Some(b) = self.w.buffs.live_mut(id) {
+            b.scope = scope;
         } else {
             self.close_scope(&mut scope, owner)?;
         }
@@ -1048,7 +1008,7 @@ impl Engine<'_> {
     }
 
     pub fn tick_buffs(&mut self, who: usize) -> Result {
-        self.tick_buffs_with_time(who, self.frame_time(who))
+        self.tick_buffs_with_time(who, self.w.time.frame_time(who))
     }
     pub(super) fn tick_buffs_with_time(&mut self, who: usize, time: time::FrameTime) -> Result {
         self.advance_adding_cooldowns(who, time.global);
@@ -1099,8 +1059,10 @@ impl Engine<'_> {
                 BuffTick::Expire => return self.finish(id, Reason::lifetime),
             };
             // 周期动作可以刷新或结束自身，寿命结算必须读取回调后的状态。
-            let Some(ix) = self.locate(id) else { break };
-            let Some(next) = self.w.buffs[ix].advance_lifetime(elapsed) else {
+            let Some(b) = self.w.buffs.live_mut(id) else {
+                break;
+            };
+            let Some(next) = b.advance_lifetime(elapsed) else {
                 break;
             };
             tick = next;
@@ -1110,7 +1072,7 @@ impl Engine<'_> {
 
     // 灵体只接收 CanAddToSoul 匹配的 Buff。附着和层数查询另按 canBeDirectlyBuffed 转发。
     fn buff_recipient(&self, target: usize, effect: &Effect) -> usize {
-        let Some(soul) = self.w.soul(target) else {
+        let Some(soul) = self.w.objects.soul(target) else {
             return target;
         };
         let query = &self.p.targeting.can_add_to_soul;
@@ -1171,8 +1133,8 @@ impl Engine<'_> {
         let members = self.buff_group(owner, def);
         // 独立叠层的上限在首个成员创建时确定，增强层数由被增强的实例持有。
         let limit = if matches!(d.stack, Stack::Stack | Stack::HighPriorityWithMaxStack) {
-            match members.first().and_then(|&id| self.locate(id)) {
-                Some(ix) => self.w.buffs[ix].limit,
+            match members.first().and_then(|&id| self.w.buffs.live(id)) {
+                Some(buff) => buff.limit,
                 None => board.stack_limit(d.max)?,
             }
         } else if d.stack.enhances() && members.is_empty() {
@@ -1200,8 +1162,7 @@ impl Engine<'_> {
                 | Stack::HighPriority
                 | Stack::HighPriorityWithMaxStack => {}
                 Stack::Modify => {
-                    let ix = self.locate(id).unwrap();
-                    let mut values = self.w.buffs[ix].scope.board.clone();
+                    let mut values = self.w.buffs.live(id).unwrap().scope.board.clone();
                     values.extend(&board);
                     self.refresh(
                         Context {
@@ -1230,8 +1191,7 @@ impl Engine<'_> {
                         self.phase_with_input(id, &d.before_enhance, Some(c.source))?;
                         self.increase_layer(id, c, &info)?;
                     }
-                    if let (Some(duration), Some(ix)) = (duration, self.locate(id)) {
-                        let b = &mut self.w.buffs[ix];
+                    if let (Some(duration), Some(b)) = (duration, self.w.buffs.live_mut(id)) {
                         match d.stack {
                             Stack::Refresh | Stack::EnhanceAndRefresh
                                 if b.remaining >= 0.
@@ -1291,8 +1251,7 @@ impl Engine<'_> {
             } else {
                 None
             };
-            self.w.next_buff += 1;
-            let id = self.w.next_buff;
+            let id = self.w.buffs.allocate_id();
             let serial = self.w.buff_number(owner);
             let interval = board.read(d.interval)?;
             let triggers = board.read(d.count)?;
@@ -1446,7 +1405,7 @@ impl Engine<'_> {
             d.stack.enhances() && (reused != 0 || d.stack != Stack::TimedGrowingEnhance);
         if attempted {
             self.phase_with_input(id, &d.after, Some(c.source))?;
-            let Some(buff) = self.w.buffs.owned_by(owner).find(|b| b.id == id) else {
+            let Some(buff) = self.w.buffs.get(id).filter(|b| b.owner == owner) else {
                 return Ok(0);
             };
             self.log.record(
@@ -1461,15 +1420,15 @@ impl Engine<'_> {
             self.emit_stack_changed(id, owner, def, c.cast, 1, 0)?;
         }
         // 层数通知可同步释放或重排容器。用实例身份重新定位，不能沿用通知前的位置。
-        let Some(pos) = self.w.buffs.iter().position(|b| b.id == id) else {
+        let Some(pos) = self.w.buffs.position(id) else {
             return Ok(0);
         };
         // StackBuff 返回后才进入宿主的公开列表，包括首次增强的回调和层数通知。
         // 期间已经结束的实例仍需发布 enabled=false 并等待正常回收。
         let pos = self.w.buffs.register(pos);
         if owner <= self.p.actors.len() || enemy_index(owner).is_some() {
-            self.effects(pos, None)?;
             let current = &self.w.buffs[pos];
+            current.record_effects(self.p, None, self.w.frame, &mut self.log)?;
             let display = current
                 .scope
                 .board

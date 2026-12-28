@@ -18,7 +18,7 @@ impl BreakEffects {
 
 impl Engine<'_> {
     fn knots(&self, index: usize) -> usize {
-        let state = &self.w.enemies[index];
+        let state = &self.w.enemies[index].vitals;
         if state.max_poise <= EPS {
             return 0;
         }
@@ -108,7 +108,7 @@ impl Engine<'_> {
                 source,
                 self.p.poise_output_key,
                 true,
-                &self.w.active_modifiers(source),
+                &self.w.buffs.active_modifiers(source),
                 &[],
             )
             .ok_or(Fault::Unsupported("poise source"))?;
@@ -117,7 +117,7 @@ impl Engine<'_> {
                 target,
                 self.p.poise_taken_key,
                 true,
-                &self.w.active_modifiers(target),
+                &self.w.buffs.active_modifiers(target),
                 &[],
             )
             .unwrap_or_else(|| attributes::Attribute::new(1.));
@@ -182,12 +182,12 @@ impl Engine<'_> {
             self.dispatch(source, Signal::beforeOutputPoiseDamage, payload)?;
         }
         self.dispatch(target, Signal::beforeTakePoiseDamage, payload)?;
-        let before = self.w.enemies[index].poise;
+        let before = self.w.enemies[index].vitals.poise;
         let mut broke = false;
         let mut delta = 0.;
-        if self.w.enemies[index].max_poise > EPS {
+        if self.w.enemies[index].vitals.max_poise > EPS {
             let previous = self.knots(index);
-            delta = self.w.enemies[index].poise_delta(-amount);
+            delta = self.w.enemies[index].vitals.poise_delta(-amount);
             let current = self.knots(index);
             if current > previous {
                 self.log.record(
@@ -204,12 +204,12 @@ impl Engine<'_> {
             if amount > 0. {
                 self.dispatch(target, Signal::takePoiseDamage, payload)?;
             }
-            let v = &self.w.enemies[index];
+            let v = &self.w.enemies[index].vitals;
             if v.max_poise > EPS && v.poise.abs() <= EPS && !v.recovering() {
                 let recovery = self.attribute(target, self.p.recovery_key, false)
                     * self.attribute(target, self.p.recovery_scalar_key, false);
                 broke = true;
-                let v = &mut self.w.enemies[index];
+                let v = &mut self.w.enemies[index].vitals;
                 v.broken = true;
                 if recovery > 0. {
                     v.recovery = recovery;
@@ -217,15 +217,18 @@ impl Engine<'_> {
                 let actor = &self.p.actors[source - 1];
                 let vulnerability = self.break_effect(source, target, actor.vulnerable)?;
                 BreakEffects::register(
-                    &mut self.w.enemies[index].breaks.vulnerabilities,
+                    &mut self.w.enemies[index].vitals.breaks.vulnerabilities,
                     vulnerability,
                 );
                 let finisher = self.break_effect(source, target, actor.finisher)?;
-                BreakEffects::register(&mut self.w.enemies[index].breaks.finishers, finisher);
+                BreakEffects::register(
+                    &mut self.w.enemies[index].vitals.breaks.finishers,
+                    finisher,
+                );
                 self.dispatch(target, Signal::poiseZero, payload)?;
             }
         }
-        let v = &self.w.enemies[index];
+        let v = &self.w.enemies[index].vitals;
         self.log.record(
             self.w.frame,
             Event::Poise {
@@ -247,11 +250,11 @@ impl Engine<'_> {
     }
 
     pub fn tick_poise(&mut self, target: usize) -> Result {
-        let dt = DT * self.global_scale();
+        let dt = self.w.time.global_delta();
         let Some(index) = enemy_index(target) else {
             return Ok(());
         };
-        let v = &mut self.w.enemies[index];
+        let v = &mut self.w.enemies[index].vitals;
         if v.recovery <= 0. {
             return Ok(());
         }
@@ -276,7 +279,7 @@ impl Engine<'_> {
                 ..Payload::default()
             },
         )?;
-        let v = &self.w.enemies[index];
+        let v = &self.w.enemies[index].vitals;
         self.log.record(
             self.w.frame,
             Event::Recovered {

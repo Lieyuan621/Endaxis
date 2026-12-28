@@ -1,6 +1,63 @@
 use super::*;
 
 impl Engine<'_> {
+    fn execute_enable(&mut self, c: Context, scope: &mut Scope, pc: usize) -> Result {
+        if !self.execute(c, scope, pc)? {
+            return Err(Fault::Unsupported("ability enable sequence rejected"));
+        }
+        Ok(())
+    }
+
+    pub fn initialize(&mut self, ctx: Context, list: &[Initializer], definition: usize) -> Result {
+        for (index, init) in list.iter().enumerate() {
+            let mut scope = Scope {
+                board: Board::defaults(&init.board, 0),
+                ..Scope::default()
+            };
+            scope.board.apply_text(&init.text);
+            let c = Context {
+                origin: init.origin,
+                skill: 0,
+                ..ctx
+            };
+            match &init.action {
+                Activation::Sequence { entry } => {
+                    self.instant(c, &mut scope, *entry)?;
+                }
+                Activation::Passive { enable } => {
+                    self.execute_enable(c, &mut scope, *enable)?;
+                    self.keep_passive(c, scope);
+                }
+                Activation::Equipment {
+                    enable,
+                    entry,
+                    handlers,
+                } => {
+                    if !handlers.is_empty() {
+                        self.bind_equipment(ctx.owner, index + 1, &mut scope)?;
+                    }
+                    self.execute_enable(c, &mut scope, *enable)?;
+                    if !handlers.is_empty() {
+                        self.enable_equipment(scope.semantic_host)?;
+                    }
+                    self.instant(c, &mut scope, *entry)?;
+                }
+            }
+            // 只有监听器的装备没有需要报告的开场动作。
+            if init.origin != 0 {
+                self.log.record(
+                    self.w.frame,
+                    Event::Initializer {
+                        owner: c.owner,
+                        origin: init.origin,
+                        definition,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn initialize_scene(&mut self) -> Result {
         for start in &self.p.scene {
             let mut board = Board::defaults(&start.board, 0);
@@ -34,11 +91,7 @@ impl Engine<'_> {
     }
 
     pub fn consume_items(&mut self) -> Result {
-        while let Some(item) = self.timeline.items.get(self.w.item_cursor) {
-            if item.frame > self.w.frame {
-                break;
-            }
-            self.w.item_cursor += 1;
+        for item in self.w.schedule.items(self.timeline, self.w.frame) {
             let buffs: Vec<_> = self
                 .w
                 .buffs
@@ -89,11 +142,7 @@ impl Engine<'_> {
     }
 
     pub fn external_events(&mut self) -> Result {
-        while let Some(event) = self.timeline.external.get(self.w.external_cursor) {
-            if event.frame > self.w.frame {
-                break;
-            }
-            self.w.external_cursor += 1;
+        for event in self.w.schedule.external(self.timeline, self.w.frame) {
             match event.operation {
                 ExternalOperation::Hit => self.receive_hit(event.actor)?,
                 ExternalOperation::Cooldown { ready } => {

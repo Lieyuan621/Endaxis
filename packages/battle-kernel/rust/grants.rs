@@ -1,5 +1,24 @@
 use super::*;
 
+#[derive(Default)]
+pub struct GrantInfo<'a> {
+    pub transfer: Option<PartTransfer>,
+    /// 元素反应施加的来源标注与动作直接施加同一 Buff 时不同。
+    pub from_infliction: bool,
+    /// 施加动作所属的施法。禁止继承施法上下文时仍需保留动作来源。
+    pub action_cast: Option<usize>,
+    pub independent: bool,
+    pub enhancements: Option<Keywords>,
+    pub groups: targets::Groups,
+    pub delayed_input: Option<(usize, &'a [usize])>,
+    pub extra: bool,
+    pub marker: usize,
+    pub global: usize,
+    pub parent: usize,
+    pub icon: usize,
+    pub physical: usize,
+}
+
 impl BuffReference {
     // 先查询接收者。只有确实施加时才要求目录中存在此定义。
     pub(crate) fn resolve(&self, engine: &Engine, c: Context, board: &Board) -> Result<usize> {
@@ -79,8 +98,8 @@ impl Engine<'_> {
             }
         }
         for id in refresh {
-            if let Some(ix) = self.locate(id) {
-                let board = self.w.buffs[ix].scope.board.clone();
+            if let Some(buff) = self.w.buffs.live(id) {
+                let board = buff.scope.board.clone();
                 self.refresh(
                     Context {
                         producer: Producer::Buff(id),
@@ -226,11 +245,11 @@ impl Engine<'_> {
                     continue;
                 }
                 if child && c.producer.buff().is_none() {
-                    if let Some(entity) = self.w.object_mut(c.owner) {
+                    if let Some(entity) = self.w.objects.get_mut(c.owner) {
                         entity.child_buffs.push(id);
                     } else if c.skill != 0 && c.cast != 0 {
-                        if let Some(pos) = self.locate(id) {
-                            self.w.buffs[pos].lifetime_cast = c.cast;
+                        if let Some(buff) = self.w.buffs.live_mut(id) {
+                            buff.lifetime_cast = c.cast;
                         }
                     }
                 }
@@ -241,13 +260,13 @@ impl Engine<'_> {
                 }
                 if lifetime_cast {
                     let cast = self
-                        .processing
+                        .processing_cast()
                         .map_or(scope.payload.cast, |current| current.cast);
                     if cast == 0 {
                         return Err(Fault::Unsupported("grant without cast scope"));
                     }
-                    if let Some(pos) = self.locate(id) {
-                        self.w.buffs[pos].lifetime_cast = cast;
+                    if let Some(buff) = self.w.buffs.live_mut(id) {
+                        buff.lifetime_cast = cast;
                     }
                 }
             }

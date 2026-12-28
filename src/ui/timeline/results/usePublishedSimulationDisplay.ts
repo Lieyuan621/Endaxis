@@ -103,7 +103,7 @@ export function usePublishedSimulationDisplay(
   const receiptGroups = computed(() => timelineReceiptGroups(display.value.log?.history));
   const preview = computed(() => {
     const history = display.value.log?.history;
-    return history instanceof TimelinePreview ? history : undefined;
+    return history instanceof TimelinePreview ? history.prepareDisplay() : undefined;
   });
   const publishedOrigins = computed(
     () => preview.value?.origins ?? new CombatObjectOrigins(publishedReceiptEntries.value),

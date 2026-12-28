@@ -652,8 +652,21 @@ describe('useScenarioSimulation', () => {
       await waitFor(() => calls === 2);
       const latest = withDuration(initial, 302);
       scenario.value = latest;
-      resolveOld(run);
-      await waitFor(() => calls === 3);
+      const release = vi.fn();
+      const stale = new TimelinePreview(
+        { length: 0, prefix: 0, rows: [], frame: 0 },
+        { release, totals: vi.fn(), damage: vi.fn(), originGraph: vi.fn(), history: vi.fn() },
+      );
+      const prepare = vi.spyOn(TimelinePreview.prototype, 'prepareDisplay');
+      try {
+        const discarded = { ...run, receiptHistory: stale };
+        resolveOld(discarded);
+        await waitFor(() => calls === 3);
+        expect(prepare).not.toHaveBeenCalled();
+        expect(release).toHaveBeenCalledOnce();
+      } finally {
+        prepare.mockRestore();
+      }
       expect(result.published.value).toBe(initialPublication);
       expect(result.stale.value).toBe(true);
       resolveLatest(run);
@@ -661,6 +674,37 @@ describe('useScenarioSimulation', () => {
       expect(result.stale.value).toBe(false);
     } finally {
       scope.stop();
+    }
+  });
+
+  it('状态区间构建失败时保留已有画面，释放失败结果的查询', async () => {
+    const release = vi.fn();
+    const broken = new TimelinePreview(
+      {
+        length: 1,
+        prefix: 0,
+        rows: [{ sequence: 0, frame: 0, time: 0, event: 'BuffApplied' }],
+        frame: 1,
+      },
+      { release, totals: vi.fn(), damage: vi.fn(), originGraph: vi.fn(), history: vi.fn() },
+    );
+    const simulate = vi.fn().mockResolvedValueOnce({ frame: 1 }).mockResolvedValueOnce({
+      frame: 1,
+      receiptHistory: broken,
+    });
+    const { result, stop } = createHarness(createPerlicaScenario(), {
+      simulate,
+      subscribePerformance: () => () => undefined,
+    });
+    try {
+      await result.ensureCurrentSimulation();
+      const previous = result.published.value;
+      expect(await result.simulateNow()).toBe(false);
+      expect(result.error.value).toContain('has no targetId');
+      expect(result.published.value).toBe(previous);
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      stop();
     }
   });
 

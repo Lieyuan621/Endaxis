@@ -1,6 +1,12 @@
 import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import type { Appearance } from '../../appearance/appearance';
 import { lightTrackColors } from '../../gameColors';
+import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
+import type { TimelineViewport } from '../useTimelineViewport';
+import {
+  projectTimelineHitMarkerLeftPx,
+  type TimelineHitMarkerView,
+} from './timelineHitProjection';
 
 export interface TimelineBlockDisplay {
   label: string;
@@ -22,6 +28,37 @@ export interface SkillDurationSegment {
   readonly startFrame: number;
   readonly endFrame: number;
   readonly completed: boolean;
+}
+
+export function durationBarLayout(bar: TimelineDurationBar, pxPerFrame: number) {
+  return {
+    left: bar.offsetFrames * pxPerFrame,
+    width: Math.max(1, bar.durationFrames * pxPerFrame),
+  };
+}
+
+export function hitInBlockRange(hit: TimelineHitMarkerView, start: number, end: number) {
+  const offset = projectTimelineHitMarkerLeftPx(hit.leftPx);
+  return offset >= start && offset <= end;
+}
+
+/** 命中点、冷却条和强化条可以越过块边缘，命中点之间的空白不占显示范围。 */
+export function skillBlockInView(
+  range: NonNullable<TimelineViewport['tracks']>,
+  layout: Pick<TimelineSkillBlockLayout, 'left' | 'width'>,
+  hits: readonly TimelineHitMarkerView[],
+  bars: readonly TimelineDurationBar[] | undefined,
+  pxPerFrame: number,
+): boolean {
+  const start = range.left - layout.left;
+  const end = range.right - layout.left;
+  if (start <= layout.width && end >= 0) return true;
+  if (end >= 0 && hits.some(hit => hitInBlockRange(hit, start, end))) return true;
+  for (const bar of bars ?? noDurationBars) {
+    const { left, width } = durationBarLayout(bar, pxPerFrame);
+    if (left <= end && left + width >= start) return true;
+  }
+  return false;
 }
 
 const noDurationBars = [] as const;

@@ -9,7 +9,7 @@ import { EaTooltip } from '@/design-system';
  * 只管画形状、配色和编辑状态，不读项目数据也不碰模拟器；命中点、警告这类内容
  * 由外部算好传进来，不让这个组件像旧版 ActionItem 那样什么都管。
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { EditPen } from '@element-plus/icons-vue';
 import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import { PROJECT_FPS } from '../../../core/project/schema';
@@ -24,6 +24,8 @@ import {
 
 import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
 import {
+  durationBarLayout,
+  hitInBlockRange,
   skillCooldownColor,
   skillTypeColor,
   type TimelineBlockDisplay,
@@ -147,6 +149,10 @@ function setHovered(value: boolean): void {
   emit('hoverChange', props.actionId, value);
 }
 
+onBeforeUnmount(() => {
+  if (hovered.value) setHovered(false);
+});
+
 const visibleHits = computed<readonly TimelineHitMarkerView[] | undefined>(previous => {
   const hits = props.hits;
   if (hits.length === 0) return undefined;
@@ -154,10 +160,7 @@ const visibleHits = computed<readonly TimelineHitMarkerView[] | undefined>(previ
   if (!range) return hits;
   const start = range.left - props.left;
   const end = range.right - props.left;
-  const visible = hits.filter(hit => {
-    const offset = projectTimelineHitMarkerLeftPx(hit.leftPx);
-    return offset >= start && offset <= end;
-  });
+  const visible = hits.filter(hit => hitInBlockRange(hit, start, end));
   if (visible.length === 0) return undefined;
   if (visible.length === hits.length) return hits;
   return previous?.length === visible.length && visible.every((hit, i) => hit === previous[i])
@@ -173,10 +176,11 @@ function markerStyle(marker: TimelineHitMarkerView): Record<string, string> {
 }
 
 function durationBarStyle(bar: TimelineDurationBar) {
+  const { left, width } = durationBarLayout(bar, props.pxPerFrame);
   return {
-    left: `${bar.offsetFrames * props.pxPerFrame}px`,
+    left: `${left}px`,
     top: `${56 + bar.row * 8}px`,
-    width: `${Math.max(1, bar.durationFrames * props.pxPerFrame)}px`,
+    width: `${width}px`,
   };
 }
 </script>

@@ -1,8 +1,20 @@
-//! 只验证程序中的静态索引。动态目标和黑板操作数由执行该动作的规则解析。
+//! 验证程序中的静态索引与排程约束。动态目标和黑板操作数由执行该动作的规则解析。
 //! 动作入口以 1 开始，0 表示空序列。技能 ID、标签等符号键不是程序下标。
 use super::program::*;
 
 type Checked = Result<(), &'static str>;
+
+// 按帧精确匹配的队列每帧只消费一项。过期或重复的帧会挡住之后的所有输入。
+fn check_frame_sequence(initial: i32, frames: impl Iterator<Item = i32>) -> bool {
+    let mut previous = None;
+    for frame in frames {
+        if frame < initial || previous.is_some_and(|f| frame <= f) {
+            return false;
+        }
+        previous = Some(frame);
+    }
+    true
+}
 
 fn required<T>(id: usize, table: &[T], error: &'static str) -> Checked {
     if (1..=table.len()).contains(&id) {
@@ -30,12 +42,10 @@ impl Program {
             for jump in recording.probe.iter().flatten() {
                 self.check_actor(jump.actor)?;
             }
-            let mut previous = None;
+            if !check_frame_sequence(self.initial, recording.frames.iter().map(|s| s.frame)) {
+                return Err("recorded input frames must be strictly increasing");
+            }
             for sample in &recording.frames {
-                if sample.frame < self.initial || previous.is_some_and(|f| sample.frame <= f) {
-                    return Err("recorded input frames must be strictly increasing");
-                }
-                previous = Some(sample.frame);
                 if let Some(switch) = &sample.control {
                     match &switch.target {
                         ControlTarget::Actor { actor } => self.check_actor(*actor)?,
@@ -67,6 +77,9 @@ impl Program {
                 return Err("invalid enemy switch index");
             }
         }
+        if !check_frame_sequence(self.initial, t.switches.iter().map(|s| s.frame)) {
+            return Err("control switches must start at or after battle start and have strictly increasing frames");
+        }
         for event in &t.switches {
             if event.actor != 0 {
                 self.check_actor(event.actor)?;
@@ -88,7 +101,6 @@ impl Program {
         if !t
             .inputs
             .is_sorted_by_key(|input| (input.frame, input.order))
-            || !t.switches.is_sorted_by_key(|s| s.frame)
             || !t.items.is_sorted_by_key(|s| s.frame)
             || !t.external.is_sorted_by_key(|s| s.frame)
             || !t.target_switches.is_sorted_by_key(|s| s.frame)

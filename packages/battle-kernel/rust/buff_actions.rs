@@ -1,7 +1,13 @@
 //! Buff 操作。施加前的检查和数值收集允许同步嵌套，临时上下文随调用返回而释放。
 use super::*;
 
-pub enum Pending {
+#[derive(Default)]
+pub(super) struct BuffCalls {
+    pending: Vec<Pending>,
+    releasing: Vec<usize>,
+}
+
+enum Pending {
     Immunity { stopped: bool },
     Collect(Board),
     Recycled(usize, usize, Board),
@@ -16,6 +22,31 @@ pub struct FrameBuff {
 }
 
 impl Engine<'_> {
+    // 派发可能同步进入其他 Buff。回到调用方前，恢复它原先看到的上下文。
+    fn dispatch_pending(
+        &mut self,
+        actor: usize,
+        event: usize,
+        payload: BuffEvent,
+        pending: Pending,
+    ) -> Result<Pending> {
+        self.buff_calls.pending.push(pending);
+        let result = self.dispatch(actor, event, payload);
+        let completed = self.buff_calls.pending.pop().unwrap();
+        result?;
+        Ok(completed)
+    }
+
+    pub fn release_buffs(&mut self, owner: usize) -> Result {
+        if self.buff_calls.releasing.contains(&owner) {
+            return Ok(());
+        }
+        self.buff_calls.releasing.push(owner);
+        let result = self.release_container(owner);
+        self.buff_calls.releasing.pop();
+        result
+    }
+
     pub fn buff_read_target(
         &self,
         c: Context,
@@ -62,9 +93,9 @@ impl Engine<'_> {
             if !self.listens(actor, event) {
                 continue;
             }
-            self.pending.push(Pending::Immunity { stopped: false });
-            self.dispatch(actor, event, payload)?;
-            if let Some(Pending::Immunity { stopped: true }) = self.pending.pop() {
+            let check =
+                self.dispatch_pending(actor, event, payload, Pending::Immunity { stopped: false })?;
+            if matches!(check, Pending::Immunity { stopped: true }) {
                 return Ok(false);
             }
         }
@@ -79,9 +110,9 @@ impl Engine<'_> {
             if !self.listens(actor, event) {
                 continue;
             }
-            self.pending.push(Pending::Collect(board));
-            self.dispatch(actor, event, payload)?;
-            let Some(Pending::Collect(values)) = self.pending.pop() else {
+            let Pending::Collect(values) =
+                self.dispatch_pending(actor, event, payload, Pending::Collect(board))?
+            else {
                 unreachable!()
             };
             board = values;
@@ -126,7 +157,7 @@ impl Engine<'_> {
                     && p.data.instance == payload.data.instance
                     && p.target == payload.target
                     && p.data.effect == payload.data.effect
-                    && (p.cast == payload.cast || self.w.same_cast(p.cast, payload.cast))
+                    && (p.cast == payload.cast || self.w.casts.same(p.cast, payload.cast))
             });
             if let Some(index) = found {
                 self.w.frame_buffs[index].payload.data.layers += payload.data.layers;
@@ -134,8 +165,7 @@ impl Engine<'_> {
                 let board = self
                     .w
                     .buffs
-                    .iter()
-                    .find(|b| b.id == payload.data.instance)
+                    .get(payload.data.instance)
                     .map(|b| (b.ctx.source, b.scope.board.clone()));
                 self.w.frame_buffs.push(FrameBuff {
                     frame: self.w.frame,
@@ -154,31 +184,29 @@ impl Engine<'_> {
             if !self.listens(p.source, batch.event) {
                 continue;
             }
-            let saved = batch.board.is_some();
             if let Some((source, board)) = batch.board {
-                self.pending
-                    .push(Pending::Recycled(p.data.instance, source, board));
-            }
-            self.dispatch(p.source, batch.event, p)?;
-            if saved {
-                self.pending.pop();
+                let saved = Pending::Recycled(p.data.instance, source, board);
+                self.dispatch_pending(p.source, batch.event, p, saved)?;
+            } else {
+                self.dispatch(p.source, batch.event, p)?;
             }
         }
         Ok(())
     }
 
-    fn matching_buffs(&self, owner: usize, query: &BuffLookup) -> Vec<usize> {
+    fn matching_buffs<'a>(
+        &'a self,
+        owner: usize,
+        query: &'a BuffLookup,
+    ) -> impl DoubleEndedIterator<Item = &'a Buff> {
         self.w
             .buffs
             .owned_by(owner)
-            .filter(|b| !b.dead && b.registered && self.matches_effect(b.def, query))
-            .map(|b| b.id)
-            .collect()
+            .filter(move |b| !b.dead && b.registered && self.matches_effect(b.def, query))
     }
 
     pub fn release_hold(&mut self, id: usize) -> Result {
-        if let Some(index) = self.locate(id) {
-            let b = &mut self.w.buffs[index];
+        if let Some(b) = self.w.buffs.live_mut(id) {
             b.held = false;
             if b.expired {
                 self.finish(id, Reason::lifetime)?;
@@ -201,7 +229,8 @@ impl Engine<'_> {
                     s.payload.signal,
                     Signal::beforeOutputBuffBeforeImmune | Signal::beforeAddedBuffBeforeImmune
                 ) {
-                    if let Some(Pending::Immunity { stopped }) = self.pending.last_mut() {
+                    if let Some(Pending::Immunity { stopped }) = self.buff_calls.pending.last_mut()
+                    {
                         *stopped = true;
                     }
                 }
@@ -271,7 +300,7 @@ impl Engine<'_> {
                 ) {
                     return Ok(false);
                 }
-                let Some(Pending::Collect(board)) = self.pending.last() else {
+                let Some(Pending::Collect(board)) = self.buff_calls.pending.last() else {
                     return Ok(false);
                 };
                 let Some(current) = board.lookup(*key) else {
@@ -290,7 +319,7 @@ impl Engine<'_> {
                         Some(v) => read(*v)?,
                         None => n * read(*multiplier)? + read(*add)?,
                     };
-                    let Some(Pending::Collect(board)) = self.pending.last_mut() else {
+                    let Some(Pending::Collect(board)) = self.buff_calls.pending.last_mut() else {
                         unreachable!()
                     };
                     board.assign(
@@ -326,17 +355,20 @@ impl Engine<'_> {
                 let cell = self
                     .w
                     .buffs
-                    .iter()
-                    .find(|b| b.id == id)
+                    .get(id)
                     .map(|b| self.buff_cell(c, s, b, *key))
                     .or_else(|| {
-                        self.pending.iter().rev().find_map(|entry| match entry {
-                            Pending::Recycled(k, source, board) if *k == id => Some(
-                                self.lookup(Context::actor(*source), board, *key)
-                                    .unwrap_or_default(),
-                            ),
-                            _ => None,
-                        })
+                        self.buff_calls
+                            .pending
+                            .iter()
+                            .rev()
+                            .find_map(|entry| match entry {
+                                Pending::Recycled(k, source, board) if *k == id => Some(
+                                    self.lookup(Context::actor(*source), board, *key)
+                                        .unwrap_or_default(),
+                                ),
+                                _ => None,
+                            })
                     });
                 let Some(cell) = cell else {
                     return Ok(false);
@@ -351,17 +383,12 @@ impl Engine<'_> {
                 let mut n = 0.;
                 if let Some(who) = self.first_entity(c, s, target)? {
                     if let Some(q) = query {
-                        for id in self.matching_buffs(who, q) {
-                            if let Some(i) = self.locate(id) {
-                                let time = self.w.buffs[i].remaining;
-                                if time >= 0. {
-                                    n = time;
-                                }
-                            }
+                        if let Some(b) = self.matching_buffs(who, q).rfind(|b| b.remaining >= 0.) {
+                            n = b.remaining;
                         }
                     } else if who == c.owner {
-                        if let Some(i) = c.producer.buff().and_then(|id| self.locate(id)) {
-                            n = self.w.buffs[i].remaining.max(0.);
+                        if let Some(b) = c.producer.buff().and_then(|id| self.w.buffs.live(id)) {
+                            n = b.remaining.max(0.);
                         }
                     }
                 }
@@ -379,6 +406,8 @@ impl Engine<'_> {
                 let Some(who) = actor else { return Ok(true) };
                 let ids = if let Some(q) = query {
                     self.matching_buffs(who, q)
+                        .map(|b| b.id)
+                        .collect::<Vec<_>>()
                 } else if c.owner == who {
                     c.producer.buff().into_iter().collect()
                 } else {
@@ -386,8 +415,9 @@ impl Engine<'_> {
                 };
                 let operand = self.read(c, &s.board, *value)?;
                 for id in ids {
-                    let Some(ix) = self.locate(id) else { continue };
-                    let b = &mut self.w.buffs[ix];
+                    let Some(b) = self.w.buffs.live_mut(id) else {
+                        continue;
+                    };
                     if b.remaining < 0. {
                         continue;
                     }
@@ -402,10 +432,10 @@ impl Engine<'_> {
                 }
             }
             Pause { paused } => {
-                let Some(ix) = c.producer.buff().and_then(|id| self.locate(id)) else {
+                let Some(b) = c.producer.buff().and_then(|id| self.w.buffs.live_mut(id)) else {
                     return Ok(false);
                 };
-                self.w.buffs[ix].paused = *paused;
+                b.paused = *paused;
             }
             Finish { reason, source } => {
                 let from = source
@@ -452,24 +482,7 @@ impl Engine<'_> {
                     }
                 }
             }
-            StopGlobal { ids } => {
-                let limit = self.w.next_party;
-                let mut changed = false;
-                for key in ids {
-                    let found: Vec<_> = self
-                        .w
-                        .party
-                        .iter()
-                        .filter(|v| v.id <= limit && v.key == *key)
-                        .map(|v| v.id)
-                        .collect();
-                    for id in found {
-                        self.end_party(id)?;
-                        changed = true;
-                    }
-                }
-                return Ok(changed);
-            }
+            StopGlobal { ids } => return self.stop_party(ids),
             Hold { ids } => {
                 for b in self.w.buffs.iter_mut() {
                     if b.owner == c.source && !b.dead && ids.contains(&self.p.effects[b.def - 1].id)

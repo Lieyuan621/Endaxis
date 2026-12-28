@@ -33,6 +33,23 @@ test('禁用本地偏好存储时仍可打开工作台并切换面板', async ({
   await expect(page.locator('.right-panel')).toBeVisible();
 });
 
+test('横向滚动保留选中技能块，移回时恢复其余技能块', async ({ page }) => {
+  const project = perlicaProject('basicAttack');
+  project.scenarios[0]!.battle.durationFrames = 3600;
+  await openProject(page, project);
+  const blocks = page.locator('.timeline-action-block');
+  const scroll = page.locator('.timeline-scroll');
+  await expect(blocks).toHaveCount(4);
+  await blocks.first().click();
+  await expect(blocks.first()).toHaveAttribute('data-selected', 'true');
+  await scroll.evaluate(el => el.scrollTo(el.scrollWidth, 0));
+  await expect(blocks).toHaveCount(1);
+  await expect(blocks).toHaveAttribute('data-selected', 'true');
+  await scroll.evaluate(el => el.scrollTo(0, 0));
+  await expect(blocks).toHaveCount(4);
+  await expect(blocks.first()).toHaveAttribute('data-selected', 'true');
+});
+
 test.describe('touch browser declaring desktop identity', () => {
   test.use({ userAgent: desktopUA, hasTouch: true, viewport: { width: 980, height: 740 } });
 

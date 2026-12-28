@@ -15,8 +15,7 @@ impl Engine<'_> {
         if amount < 0. || amount.fract() != 0. {
             return Err(Fault::Unsupported("archery target count"));
         }
-        self.w.next_registration += 1;
-        let id = self.w.next_registration;
+        let id = self.w.next_registration();
         let a = &mut self.w.archery;
         a.count = amount as usize;
         a.registrations.push(id);

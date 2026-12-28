@@ -31,6 +31,13 @@ export class TimelineCompiler {
     compiler.originIds = originIds;
     return compiler;
   }
+  // 重新排程只会追加字符串与来源。保持两端的索引顺序与共享内存中已保存的编号一致。
+  appendSymbols(strings, origins) {
+    for (const text of strings) this.keys.set(text, this.meta.strings.push(text) - 1);
+    for (const origin of origins) {
+      this.originIds.set(origin.kind + ':' + origin.key, this.meta.origins.push(origin) - 1);
+    }
+  }
   key(text) {
     return symbolKey(this.keys, this.meta.strings, text);
   }

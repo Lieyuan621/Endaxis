@@ -1,12 +1,31 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { CombatReceiptCollector, type CombatObjectRef } from '../combat/receipt/combatReceipt';
 import { restoreCombatReceiptView } from '../combat/receipt/combatReceiptHistory';
 import { CombatObjectOrigins } from './combatObjectOrigins';
+import { projectCombatOriginGraph } from './combatOriginGraph';
 
 const action: CombatObjectRef = { kind: 'action', ownerId: 'caster', actionId: 'cast' };
 const buff: CombatObjectRef = { kind: 'buff', ownerId: 'caster', instanceId: 1 };
 const entity = (instanceId: number): CombatObjectRef => ({ kind: 'abilityEntity', instanceId });
 const hasBuff = (node: { ref: CombatObjectRef }) => node.ref.kind === 'buff';
+
+it('追溯单次命中只展开相关明细，保留完整日志的序号', () => {
+  const c = new CombatReceiptCollector();
+  const log = vi.fn(() => ({ event: 'CombatStepReached' }));
+  const summary = { event: 'DamageApplied', producedBy: buff };
+  const hit = vi.fn((attack: number) => ({ ...summary, data: { attack } }));
+  append(c, 'BuffCreated', action, buff);
+  c.history.defer(0, 0, 1, log);
+  c.history.defer(0, 0, 100, hit, summary);
+  c.history.defer(0, 0, 200, hit, summary);
+  const origins = new CombatObjectOrigins(c.history.snapshot());
+  const graph = projectCombatOriginGraph(origins, 3, 'all');
+  expect(hit).toHaveBeenCalledExactlyOnceWith(200);
+  expect(log).not.toHaveBeenCalled();
+  expect(graph).toStrictEqual(
+    projectCombatOriginGraph(new CombatObjectOrigins(c.entries), 3, 'all'),
+  );
+});
 
 it('乱序回执按序号查询层数，首次施加前的变动、刷新和空变动均不改写历史', () => {
   const c = new CombatReceiptCollector();

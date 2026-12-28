@@ -5,15 +5,27 @@
 import { BattleSession } from './session.mjs';
 import { expand, receiptStream, project, projectCombatResult } from './publish.mjs';
 
+/**
+ * @typedef {object} SharedCheckpoint
+ * @property {number} handle
+ * @property {number} frame
+ * @property {readonly Float64Array<SharedArrayBuffer>[]} batches
+ * @property {ReturnType<import('./timeline.mjs').TimelineCompiler['replacement']>['casts'] | undefined} casts
+ */
+
 // 在 Worker 中可直接接收编译好的、可结构化克隆的 plan。会话不依赖项目、仓库或正式模拟器。
 export class IndependentBattle {
   #runtime;
+  #deferDetails;
   #stream;
   #casts;
   #cuts = new Map();
+  #batches;
   #dirty = true;
-  constructor(module, plan) {
+  constructor(module, plan, { deferDetails = false } = {}) {
+    this.#deferDetails = deferDetails;
     this.#runtime = new BattleSession(module);
+    if (module instanceof WebAssembly.Instance) this.#batches = [];
     if (plan) this.load(plan);
   }
   get isReady() {
@@ -38,6 +50,7 @@ export class IndependentBattle {
       if (loaded || !this.#runtime.plan) {
         this.#dirty = !loaded;
         this.#cuts.clear();
+        if (this.#batches) this.#batches.length = 0;
         this.#casts = undefined;
         this.#stream = undefined;
       }
@@ -45,6 +58,7 @@ export class IndependentBattle {
   }
   reset() {
     this.#runtime.reset();
+    if (this.#batches) this.#batches.length = 0;
     this.#casts = undefined;
     this.#stream = undefined;
     this.#dirty = false;
@@ -62,8 +76,16 @@ export class IndependentBattle {
     if (!Number.isSafeInteger(frame) || frame < this.frame || frame > this.plan.end)
       throw RangeError('Invalid stop frame');
     this.#dirty = true;
-    this.#stream ??= receiptStream(this.plan);
-    this.#runtime.advance(frame, this.#stream.append);
+    this.#stream ??= receiptStream(this.plan, undefined, this.#deferDetails);
+    if (this.#batches) {
+      this.#runtime.advance(frame, trace => {
+        // 每次推进的输出只封存一次。切面和两端延迟解码的详情都引用同一批只读数据。
+        const batch = new Float64Array(new SharedArrayBuffer(trace.byteLength));
+        batch.set(trace);
+        this.#batches.push(batch);
+        this.#stream.appendArchived(batch);
+      });
+    } else this.#runtime.advance(frame, this.#stream.append);
     this.#dirty = false;
   }
   /** @returns {ScenarioSimulationRun} */
@@ -141,14 +163,60 @@ export class IndependentBattle {
   save() {
     this.#check();
     const token = this.#runtime.save();
-    this.#cuts.set(token, { prefix: this.#stream?.save(), casts: this.#casts });
+    this.#cuts.set(token, {
+      prefix: this.#stream?.save(),
+      batches: this.#batches?.slice(),
+      casts: this.#casts,
+    });
     return token;
+  }
+  /** @returns {SharedCheckpoint} */
+  exportCheckpoint(token) {
+    if (!this.#batches) throw Error('Checkpoint handoff requires shared memory');
+    const handle = this.#runtime.checkpointHandle(token);
+    const { batches, casts } = this.#cuts.get(token);
+    return { handle, frame: token.frame, batches, casts };
+  }
+  /** @param {readonly SharedCheckpoint[]} checkpoints */
+  adoptCheckpoints(plan, checkpoints) {
+    if (!this.#batches) throw Error('Checkpoint handoff requires shared memory');
+    const tokens = this.#runtime.adoptCheckpoints(plan, checkpoints);
+    const cuts = new Map();
+    for (const [i, token] of tokens.entries()) {
+      const { batches, casts } = checkpoints[i];
+      cuts.set(token, { batches, casts, prefix: this.#cuts.get(token)?.prefix });
+    }
+    this.#cuts = cuts;
+    this.#batches.length = 0;
+    this.#casts = undefined;
+    this.#stream = undefined;
+    this.#dirty = true;
+    return tokens;
+  }
+  // 首次恢复对方创建的切面时才投影已有事件。只复用同一次交接中批次引用相同的前缀，
+  // 即使较早的切面已经释放，剩下的切面仍持有恢复所需的全部批次。
+  #receiptPrefix(cut) {
+    if (cut.prefix || !cut.batches?.length) return cut.prefix;
+    let base;
+    for (const previous of this.#cuts.values()) {
+      if (previous === cut) break;
+      if (previous.batches.every((batch, i) => batch === cut.batches[i])) base = previous;
+    }
+    const prefix = base && this.#receiptPrefix(base);
+    const stream = receiptStream(this.plan, prefix, this.#deferDetails);
+    for (let i = base?.batches.length ?? 0; i < cut.batches.length; i++)
+      stream.appendArchived(cut.batches[i]);
+    cut.prefix = stream.save();
+    return cut.prefix;
   }
   restore(token) {
     this.#runtime.restore(token);
-    const { prefix, casts } = this.#cuts.get(token);
-    this.#casts = casts;
-    this.#stream = prefix ? receiptStream(this.plan, prefix) : undefined;
+    this.#dirty = true;
+    const cut = this.#cuts.get(token);
+    const prefix = this.#receiptPrefix(cut);
+    this.#batches = cut.batches?.slice();
+    this.#casts = cut.casts;
+    this.#stream = prefix ? receiptStream(this.plan, prefix, this.#deferDetails) : undefined;
     this.#dirty = false;
   }
   release(token) {

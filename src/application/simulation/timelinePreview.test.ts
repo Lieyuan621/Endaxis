@@ -11,7 +11,10 @@ import type { ScenarioDocument } from '../../core/project/schema';
 import type { ScenarioSimulationRun } from './editorSimulation';
 import { mingheThunderScenario } from './testSupport/combatCallbackScenarios';
 import { TimelinePreview, releaseTimeline, type TimelineSimulationRun } from './timelinePreview';
-import { restoreCombatReceiptView } from '../../core/combat/receipt/combatReceiptHistory';
+import {
+  CombatReceiptHistory,
+  restoreCombatReceiptView,
+} from '../../core/combat/receipt/combatReceiptHistory';
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import {
   appendTimelineChunk,
@@ -20,7 +23,12 @@ import {
   unpackTimelinePreview,
 } from './timelinePreviewTransfer';
 import { RECEIPT_BATCH_SIZE } from './scenarioSimulationInputs';
-import { TimelineArchives, TimelineQueries, type TimelineCommand } from './timelineQueries';
+import {
+  createLocalTimelinePreview,
+  TimelineArchives,
+  TimelineQueries,
+  type TimelineCommand,
+} from './timelineQueries';
 
 let source: ScenarioDocument;
 let full: ScenarioSimulationRun;
@@ -53,6 +61,61 @@ function bridge() {
   }
   return { archive, send, queries, preview };
 }
+
+it('本地拖动与 Worker 返回一致的预览和查询结果，释放互不影响', async () => {
+  const preview = createLocalTimelinePreview();
+  const local = preview(full, source);
+  const remote = bridge().preview(1);
+  const a = local.receiptHistory,
+    b = remote.receiptHistory;
+  if (!(b instanceof TimelinePreview)) throw Error('missing timeline');
+  expect(a.rows).toStrictEqual(b.rows);
+  const hit = a.rows.find(row => row.event === 'DamageApplied')!;
+  expect(Object.isFrozen(hit.data)).toBe(true);
+  expect(await a.details.damage(hit.sequence)).toStrictEqual(await b.details.damage(hit.sequence));
+  expect(await a.details.totals(0)).toStrictEqual(await b.details.totals(0));
+  expect(await a.details.originGraph(hit.sequence, 'all')).toStrictEqual(
+    await b.details.originGraph(hit.sequence, 'all'),
+  );
+  const saved = await a.details.history();
+  releaseTimeline(local);
+  await expect(a.details.damage(hit.sequence)).rejects.toThrow('released');
+  expect(saved.toArray()).toStrictEqual((await b.details.history()).toArray());
+  releaseTimeline(remote);
+});
+
+it('本地续算复用封存的预览行，丢弃同帧旧后缀，独立历史从头投影', async () => {
+  const preview = createLocalTimelinePreview();
+  const history = new CombatReceiptHistory();
+  history.append(1, 1 / 30, { event: 'DamageApplied', data: { value: 1 } });
+  const load = vi.fn(() => ({ event: 'CombatStepReached' }));
+  history.defer(1, 1 / 30, 0, load);
+  const prefix = history.snapshot();
+  const branch = (value: number) => {
+    const tail = new CombatReceiptHistory(prefix);
+    tail.append(1, 1 / 30, { event: 'DamageApplied', data: { value } });
+    return preview({ ...full, receiptHistory: tail.snapshot() }, source);
+  };
+  const first = branch(2);
+  const original = first.receiptHistory;
+  releaseTimeline(first);
+  const current = branch(3).receiptHistory;
+  expect(current.prefix).toBe(2);
+  expect(current.get(0)).toBe(original.get(0));
+  expect(current.get(1)).toBeUndefined();
+  expect(current.get(2)?.data?.value).toBe(3);
+  expect(current.groups.effects).toStrictEqual([original.get(0), current.get(2)]);
+  expect(current.prepareDisplay()).toBe(current.prepareDisplay());
+  expect(current.get(1)).toBeUndefined();
+  expect(current.get(2)).toBe(current.rows[1]);
+  expect((await current.details.damage(2)).data?.value).toBe(3);
+  expect(load).not.toHaveBeenCalled();
+  const independent = restoreCombatReceiptView((await current.details.history()).toArray());
+  const fresh = preview({ ...full, receiptHistory: independent }, source).receiptHistory;
+  expect(fresh.prefix).toBe(0);
+  expect(fresh.rows).toStrictEqual(current.rows);
+  expect(fresh.get(0)).not.toBe(current.get(0));
+});
 
 it('只传绘制需要的事实，保留原序号、闪避来源、仪表和命中归属', async () => {
   const { preview, send } = bridge();
@@ -147,6 +210,7 @@ it('共享前缀跨过未传输的回执，同帧后缀仍按原始序号接续'
   expect(current.rows[0]).toBe(original.rows[0]);
   expect(current.get(boundary)).not.toBe(original.get(boundary));
   expect(current.get(boundary)).toBe(current.groups.effects.find(e => e.sequence === boundary));
+  expect(current.prepareDisplay().buffs).toStrictEqual(original.prepareDisplay().buffs);
   expect(moved.resourceCurves).toStrictEqual(full.resourceCurves);
   expect(moved.resourceCurves.sp.points[0]).toBe(first.resourceCurves.sp.points[0]);
   expect(() => preview(3, boundary)).toThrow('Invalid timeline receipt prefix');

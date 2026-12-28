@@ -14,12 +14,14 @@ export interface TimelineReceiptEntry extends CombatReceiptEntry {
   readonly linkBuffed?: boolean;
 }
 
+export function isLinkBuff(buffId?: string) {
+  return buffId === 'buff_common_affixes_skillimbue_atk';
+}
+
 export function hasLinkBuff(entry: TimelineReceiptEntry) {
   return (
     entry.linkBuffed ??
-    entry.appliedDamageModifiers?.some(
-      modifier => modifier.buffId === 'buff_common_affixes_skillimbue_atk',
-    ) ??
+    entry.appliedDamageModifiers?.some(modifier => isLinkBuff(modifier.buffId)) ??
     false
   );
 }

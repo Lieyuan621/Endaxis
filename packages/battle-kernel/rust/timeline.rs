@@ -151,7 +151,7 @@ impl Engine<'_> {
         }
         while let Some(pos) = scope.overrides.iter().position(|v| matches(v.0)) {
             let (_, id, ignore) = scope.overrides.remove(pos);
-            self.ignore_global(id, ignore)
+            self.w.time.ignore_global(id, ignore)
         }
     }
 

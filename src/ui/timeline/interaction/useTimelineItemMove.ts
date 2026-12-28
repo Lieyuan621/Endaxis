@@ -35,7 +35,7 @@ interface Options {
   readonly applySelection: (selection: TimelineActionSelection) => void;
   readonly interactionSession: InteractionSession;
   readonly viewport: Ref<HTMLElement | null>;
-  readonly pointerFrame: (x: number, y: number) => number;
+  readonly pointerFrame: (laneX: number) => number;
   readonly snapFrames: Readonly<Ref<number>>;
   readonly headerWidth: number;
   readonly rulerHeight: number;
@@ -60,6 +60,21 @@ export function useTimelineItemMove(options: Options) {
   const drag = usePointerDrag(MOVE_OWNER, options.interactionSession);
   let animation: number | null = null;
   let suppressedClick: string | null = null;
+  let bounds: DOMRect | undefined;
+  let scrollLeft = 0;
+
+  // 同一次拖动的指针移动只换算坐标，避免在更新预览后同步读取布局。
+  function measureViewport() {
+    const viewport = options.viewport.value;
+    bounds = viewport?.getBoundingClientRect();
+    scrollLeft = viewport?.scrollLeft ?? 0;
+  }
+  function refreshViewport() {
+    if (gesture.value && !gesture.value.committed) measureViewport();
+  }
+  function pointerFrame(x: number) {
+    return options.pointerFrame(x - (bounds?.left ?? 0) + scrollLeft - options.headerWidth);
+  }
 
   function cancel() {
     const current = gesture.value;
@@ -83,7 +98,7 @@ export function useTimelineItemMove(options: Options) {
     )
       return;
     const frame = snapTimelineFrame(
-      options.pointerFrame(x, y) - current.grabOffset,
+      pointerFrame(x) - current.grabOffset,
       options.snapFrames.value,
       current.anchorFrame + current.plan.maximumDelta,
       current.anchorFrame + current.plan.minimumDelta,
@@ -95,36 +110,44 @@ export function useTimelineItemMove(options: Options) {
     gesture.value = { ...current, delta: result.delta, dragStarted: true };
     if (result.delta !== current.delta) options.scenario.value = result.scenario;
   }
-  function scroll() {
-    animation = null;
-    const current = gesture.value,
-      viewport = options.viewport.value;
-    if (!current?.dragStarted || current.committed || !viewport) return;
-    const rect = viewport.getBoundingClientRect();
+  function edgeDelta(current: MoveGesture) {
+    if (!bounds) return null;
     const delta = projectTimelineEdgeAutoScrollDelta({
       pointerX: current.latestX,
       pointerY: current.latestY,
-      left: rect.left + options.headerWidth,
-      right: rect.right,
-      top: rect.top + options.rulerHeight,
-      bottom: rect.bottom,
+      left: bounds.left + options.headerWidth,
+      right: bounds.right,
+      top: bounds.top + options.rulerHeight,
+      bottom: bounds.bottom,
     });
-    const left = viewport.scrollLeft,
-      top = viewport.scrollTop;
-    viewport.scrollLeft += delta.x;
-    if (options.verticalAutoScroll()) viewport.scrollTop += delta.y;
-    if (viewport.scrollLeft !== left || viewport.scrollTop !== top) {
-      try {
-        update(current.latestX, current.latestY);
-      } catch (error) {
-        cancel();
-        throw error;
-      }
+    const y = options.verticalAutoScroll() ? delta.y : 0;
+    return delta.x || y ? { x: delta.x, y } : null;
+  }
+  function scroll() {
+    animation = null;
+    const current = gesture.value;
+    const viewport = options.viewport.value;
+    if (!current?.dragStarted || current.committed || !viewport) return;
+    const delta = edgeDelta(current);
+    if (!delta) return;
+    const left = viewport.scrollLeft;
+    const top = viewport.scrollTop;
+    if (delta.x) viewport.scrollLeft = left + delta.x;
+    if (delta.y) viewport.scrollTop = top + delta.y;
+    scrollLeft = viewport.scrollLeft;
+    if (left === scrollLeft && top === viewport.scrollTop) return;
+    try {
+      update(current.latestX, current.latestY);
+    } catch (error) {
+      cancel();
+      throw error;
     }
-    if (delta.x || delta.y) animation = requestAnimationFrame(scroll);
+    animation = requestAnimationFrame(scroll);
   }
   async function finish(event: PointerEvent) {
     if (!gesture.value) return;
+    // 滚轮和松手可能发生在浏览器派发 scroll 或 resize 之前。
+    measureViewport();
     update(event.clientX, event.clientY);
     const current = gesture.value!;
     const final = options.scenario.value;
@@ -174,6 +197,13 @@ export function useTimelineItemMove(options: Options) {
     }
     const anchor = options.items.value.get(item.moveAnchor)!;
     const viewport = options.viewport.value;
+    const onScroll = (e: Event) => {
+      if (!viewport) return;
+      const target = e.target;
+      if (target === viewport) scrollLeft = viewport.scrollLeft;
+      else if (target === document || (target instanceof Element && target.contains(viewport)))
+        measureViewport();
+    };
     const onCaptureLost = (lost: PointerEvent) => {
       // 忽略触屏从技能块转交给视口时，由技能块冒泡的捕获丢失。
       if (lost.target === viewport && lost.pointerId === event.pointerId) drag.cancel();
@@ -183,9 +213,11 @@ export function useTimelineItemMove(options: Options) {
       if (!gesture.value?.dragStarted) return;
       if (!viewport?.hasPointerCapture(event.pointerId))
         viewport?.setPointerCapture(event.pointerId);
-      if (animation === null) animation = requestAnimationFrame(scroll);
+      if (animation === null && edgeDelta(gesture.value)) animation = requestAnimationFrame(scroll);
     };
     const end = (release?: PointerEvent) => {
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', measureViewport);
       viewport?.removeEventListener('lostpointercapture', onCaptureLost);
       if (viewport?.hasPointerCapture(event.pointerId))
         viewport.releasePointerCapture(event.pointerId);
@@ -199,13 +231,16 @@ export function useTimelineItemMove(options: Options) {
       });
     };
     if (!drag.begin(event, move, end)) return;
+    measureViewport();
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', measureViewport);
     viewport?.addEventListener('lostpointercapture', onCaptureLost);
     gesture.value = {
       pointerKey: key,
       baseScenario: options.scenario.value,
       plan,
       anchorFrame: anchor.frame!,
-      grabOffset: options.pointerFrame(event.clientX, event.clientY) - anchor.frame!,
+      grabOffset: pointerFrame(event.clientX) - anchor.frame!,
       initialX: event.clientX,
       initialY: event.clientY,
       latestX: event.clientX,
@@ -221,5 +256,5 @@ export function useTimelineItemMove(options: Options) {
     return true;
   }
   onScopeDispose(cancel);
-  return { gesture, begin, cancel, discard, consumeClick };
+  return { gesture, begin, cancel, discard, consumeClick, refreshViewport };
 }

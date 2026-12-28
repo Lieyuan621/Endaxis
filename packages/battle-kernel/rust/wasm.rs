@@ -1,7 +1,11 @@
-//! 一个 Wasm 实例保留一条输入通道和一场战斗。地址仅对下一次可变调用之前有效。
+//! 每块线性内存保留一条输入通道和一场战斗。地址仅对下一次可变调用之前有效。
 //! 战斗规则、排程、切面内容和错误后的可用性均由原生 Battle 管理。
 use super::{output::Field, Battle, BattleError, Checkpoint, SharedProgram, ABI};
-use std::{cell::RefCell, collections::BTreeMap, ptr};
+use std::{
+    collections::BTreeMap,
+    ptr,
+    sync::{LazyLock, Mutex},
+};
 
 const INVALID_RANGE: i32 = -1;
 const UNKNOWN_BUFF: i32 = -2;
@@ -72,7 +76,13 @@ impl Session {
     }
 }
 
-thread_local! { static SESSION: RefCell<Session> = RefCell::new(Session::default()); }
+// 会话属于这块线性内存，交接后继续使用其中的程序、堆和切面。
+// 宿主必须跨实例串行调用，连同输入、输出缓冲的访问一起交接。
+// 此处仅检查重入，单线程 wasm32 的 Mutex 不提供跨线程互斥。
+fn with_session<T>(call: impl FnOnce(&mut Session) -> T) -> T {
+    static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(Default::default);
+    call(&mut SESSION.try_lock().expect("battle session re-entry"))
+}
 
 #[no_mangle]
 pub extern "C" fn abi() -> u32 {
@@ -81,7 +91,7 @@ pub extern "C" fn abi() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn reserve(words: usize) -> *mut f64 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         s.input.clear();
         if words == 0 || s.input.try_reserve_exact(words).is_err() {
             s.input = Vec::new();
@@ -94,12 +104,12 @@ pub extern "C" fn reserve(words: usize) -> *mut f64 {
 
 #[no_mangle]
 pub extern "C" fn load(initial: i32, end: i32) -> i32 {
-    SESSION.with_borrow_mut(|s| s.load(initial, end))
+    with_session(|s| s.load(initial, end))
 }
 
 #[no_mangle]
 pub extern "C" fn reset() -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_mut() else {
             return NO_PROGRAM;
         };
@@ -112,7 +122,7 @@ pub extern "C" fn reset() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn retime(index: usize, frame: i32) -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_mut() else {
             return NO_PROGRAM;
         };
@@ -125,7 +135,7 @@ pub extern "C" fn retime(index: usize, frame: i32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn replace_future() -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let words = std::mem::take(&mut s.input);
         let Some(battle) = s.battle.as_mut() else {
             return NO_PROGRAM;
@@ -142,7 +152,7 @@ pub extern "C" fn replace_future() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn advance(stop: i32) -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_mut() else {
             return NO_PROGRAM;
         };
@@ -156,7 +166,7 @@ pub extern "C" fn advance(stop: i32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn diagnose(stop: i32, origin: usize, limit: usize) -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_mut() else {
             return NO_PROGRAM;
         };
@@ -174,17 +184,17 @@ pub extern "C" fn diagnose(stop: i32, origin: usize, limit: usize) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn view_len() -> usize {
-    SESSION.with_borrow(|s| s.status.len())
+    with_session(|s| s.status.len())
 }
 
 #[no_mangle]
 pub extern "C" fn current_frame() -> i32 {
-    SESSION.with_borrow(|s| s.battle.as_ref().map_or(0, Battle::frame))
+    with_session(|s| s.battle.as_ref().map_or(0, Battle::frame))
 }
 
 #[no_mangle]
 pub extern "C" fn output() -> *const f64 {
-    SESSION.with_borrow(|s| {
+    with_session(|s| {
         if !s.failure.is_empty() {
             return s.failure.as_ptr();
         }
@@ -197,7 +207,7 @@ pub extern "C" fn output() -> *const f64 {
 
 #[no_mangle]
 pub extern "C" fn opening(loadout: u32) -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_ref() else {
             return NO_PROGRAM;
         };
@@ -222,7 +232,7 @@ pub extern "C" fn opening(loadout: u32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn status() -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_ref() else {
             return NO_PROGRAM;
         };
@@ -238,12 +248,12 @@ pub extern "C" fn status() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn view() -> *const f64 {
-    SESSION.with_borrow(|s| s.status.first().map_or(ptr::null(), ptr::from_ref))
+    with_session(|s| s.status.first().map_or(ptr::null(), ptr::from_ref))
 }
 
 #[no_mangle]
 pub extern "C" fn save() -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_ref() else {
             return NO_PROGRAM;
         };
@@ -264,7 +274,7 @@ pub extern "C" fn save() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn restore(handle: i32) -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_mut() else {
             return NO_PROGRAM;
         };
@@ -284,7 +294,7 @@ pub extern "C" fn restore(handle: i32) -> i32 {
 
 #[no_mangle]
 pub extern "C" fn release(handle: i32) -> i32 {
-    SESSION.with_borrow_mut(|s| {
+    with_session(|s| {
         let Some(battle) = s.battle.as_ref() else {
             return NO_PROGRAM;
         };
@@ -304,7 +314,7 @@ pub extern "C" fn release(handle: i32) -> i32 {
 #[cfg(feature = "coverage")]
 #[no_mangle]
 pub extern "C" fn visits() -> *const u32 {
-    SESSION.with_borrow(|s| {
+    with_session(|s| {
         s.battle
             .as_ref()
             .map_or(ptr::null(), |battle| battle.visits().as_ptr())

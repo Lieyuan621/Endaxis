@@ -10,9 +10,9 @@
 
 用 `npm run build` 构建网页。部署在子路径时可以追加 `-- --base /next/`。将输出目录中的 JS 和 Wasm 一起发布，确保服务器以 `application/wasm` 返回模块。改动 Rust 源码后需要重新运行构建或启动命令。也可以用 `npm run build:battle` 只更新内核及其二进制格式声明。
 
-由 Rust 执行战斗，包括整轴预览、拖动重算、技能试排、按键回放、开场属性、旧存档技能形态判定和动作图追踪。网页负责编译方案、提交输入和显示结果。
+由 Rust 执行战斗，包括整轴预览、拖动重算、技能试排、按键回放、开场属性、旧存档技能形态判定和动作图追踪。网页负责编译方案、提交输入和显示结果。修改战斗规则时，参见[内核状态与执行](../../docs/architecture/combat.md#内核状态与执行)和[战斗切面](../../docs/architecture/checkpoints.md)。
 
-[拖动预览](../../docs/architecture/editor.md#结果发布与拖动)根据最近一次有效的模拟耗时选择执行位置。主线程和 Worker 分别持有自己的 Wasm 实例，切换线程时使用相同的战斗规则。
+[拖动预览](../../docs/architecture/editor.md#结果发布与拖动)根据最近一次有效的模拟耗时选择执行位置。支持跨源隔离时，主线程和 Worker 的 Wasm 实例通过[同一块内存](../../docs/architecture/checkpoints.md#跨线程交接)轮流操作一场战斗。独立调用内核时，每场战斗仍有自己的内存。
 
 ## 构建独立会话
 

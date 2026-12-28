@@ -75,23 +75,22 @@ impl Engine<'_> {
                 .and_then(|id| self.p.actors.get(id.wrapping_sub(1)))
                 .is_some_and(|a| elements.contains(&a.element)),
             Check::GlobalCount { key, op, value } => compare(
-                self.w.party.iter().filter(|b| b.key == key).count() as f64,
+                self.w.party.count(key) as f64,
                 op,
                 self.read(c, &s.board, value)?,
             ),
             Check::BuffValue { .. } => self.buff_value_check(c, s, check)?,
             Check::Pending { ref target } => self
                 .first_entity(c, s, target)?
-                .is_some_and(|n| self.has_pending_combo(n)),
+                .is_some_and(|n| self.w.combo.latest(n).is_some()),
             Check::Recorded => c
                 .producer
                 .buff()
-                .and_then(|id| self.locate(id))
-                .is_some_and(|i| {
-                    self.w.buffs[i]
-                        .recorded_casts
+                .and_then(|id| self.w.buffs.live(id))
+                .is_some_and(|b| {
+                    b.recorded_casts
                         .iter()
-                        .any(|&id| self.w.same_cast(id, s.payload.cast))
+                        .any(|&id| self.w.casts.same(id, s.payload.cast))
                 }),
             Check::Finished { ref reasons } => s
                 .payload
@@ -151,7 +150,7 @@ impl Engine<'_> {
                 self.w.objects.iter().any(|o| {
                     o.def != 0
                         && o.source == actor
-                        && (!same || self.w.same_cast(o.ctx.cast, c.cast))
+                        && (!same || self.w.casts.same(o.ctx.cast, c.cast))
                 })
             }
             Check::EntityRemaining {
@@ -164,7 +163,7 @@ impl Engine<'_> {
                     .targets(c, s, target)?
                     .into_iter()
                     .find(|&id| !is_point(id))
-                    .and_then(|id| self.w.object(id))
+                    .and_then(|id| self.w.objects.get(id))
                     .filter(|o| o.def != 0)
                     .map(|o| o.remaining as f32 as f64);
                 if let Some(seconds) = remaining {
@@ -243,7 +242,7 @@ impl Engine<'_> {
                 } else if id <= self.p.actors.len() {
                     actor
                 } else {
-                    self.w.object(id).is_some_and(|item| {
+                    self.w.objects.get(id).is_some_and(|item| {
                         if item.shot.is_some() {
                             projectile
                         } else {
@@ -262,11 +261,10 @@ impl Engine<'_> {
                 b.iter().all(|id| a.contains(id)) && (subset || a.iter().all(|id| b.contains(id)))
             }
             Check::Layers { op, value } => {
-                let b = self
-                    .w
-                    .buffs
-                    .iter()
-                    .find(|v| c.producer == Producer::Buff(v.id))
+                let b = c
+                    .producer
+                    .buff()
+                    .and_then(|id| self.w.buffs.get(id))
                     .ok_or(Fault::Unsupported("missing layer source"))?;
                 compare(b.layers as f64, op, self.read(c, &s.board, value)?)
             }
@@ -352,14 +350,14 @@ impl Engine<'_> {
             Check::SameCast => {
                 // Buff 检查绑定的施法编号。技能自身的动作上下文直接使用当前施法。
                 let expected = if let Producer::Buff(id) = c.producer {
-                    self.locate(id).map_or(0, |i| self.w.buffs[i].affix)
+                    self.w.buffs.live(id).map_or(0, |b| b.affix)
                 } else {
                     c.cast
                 };
                 !matches!(
                     s.payload.data,
                     EventData::Poise { .. } | EventData::Heal { .. }
-                ) && self.w.same_cast(expected, s.payload.cast)
+                ) && self.w.casts.same(expected, s.payload.cast)
             }
             Check::Armor {
                 ref target,
@@ -407,11 +405,16 @@ impl Engine<'_> {
                             return false;
                         }
                         if alive {
-                            return self.alive(id);
+                            return self.w.alive(id);
                         }
                         enemy_index(id).map_or_else(
                             || self.w.exists(id),
-                            |i| self.w.lives[i].phase != enemies::Phase::Unspawned,
+                            |i| {
+                                self.w
+                                    .enemies
+                                    .get(i)
+                                    .is_some_and(enemies::EnemyState::spawned)
+                            },
                         )
                     })
                     .count() as f64;
@@ -555,7 +558,7 @@ impl Engine<'_> {
                     let mut ids = Vec::new();
                     let mut n = 0;
                     for b in first.into_iter().flat_map(|who| self.w.buffs.owned_by(who)) {
-                        if !b.registered || b.dead || same && !self.w.same_cast(c.cast, b.ctx.cast)
+                        if !b.registered || b.dead || same && !self.w.casts.same(c.cast, b.ctx.cast)
                         {
                             continue;
                         }

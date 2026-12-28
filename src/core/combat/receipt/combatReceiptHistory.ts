@@ -69,10 +69,39 @@ export function freezeReceivedReceipt(entry: CombatReceiptEntry) {
   return Object.freeze(entry);
 }
 
+/** 摘要可以省略仅用于日志的记录。完整回执按原序号解码，多个切面共享同一份结果。 */
+class DeferredReceipt {
+  private value?: CombatReceiptEntry;
+
+  constructor(
+    private readonly frame: number,
+    private readonly time: number,
+    private readonly offset: number,
+    private load: ((offset: number) => CombatReceiptFact) | undefined,
+    readonly summary?: CombatReceiptEntry,
+  ) {}
+
+  read(sequence: number) {
+    if (!this.value) {
+      this.value = snapshotReceipt(
+        this.frame,
+        this.time,
+        this.load!(this.offset),
+        sequence,
+        'take',
+      );
+      this.load = undefined;
+    }
+    return this.value;
+  }
+}
+
+type ReceiptSlot = CombatReceiptEntry | DeferredReceipt;
+
 interface Segment {
   readonly previous: Segment | null;
   readonly start: number;
-  readonly entries: readonly CombatReceiptEntry[];
+  readonly entries: readonly ReceiptSlot[];
 }
 const roots = new WeakMap<CombatReceiptView, { head: Segment | null; length: number }>();
 function viewOf(head: Segment | null, length: number): CombatReceiptView {
@@ -109,15 +138,38 @@ export class CombatReceiptView {
   }
 
   *[Symbol.iterator](): IterableIterator<CombatReceiptEntry> {
-    for (const segment of this.#orderedSegments) yield* segment.entries;
+    for (const { start, entries } of this.#orderedSegments) {
+      for (let i = 0; i < entries.length; i++) {
+        const slot = entries[i]!;
+        yield slot instanceof DeferredReceipt ? slot.read(start + i) : slot;
+      }
+    }
   }
 
-  /** 从本次发布变化的首条回执开始，只遍历需要投影的后缀。 */
+  /** 时间轴、资源曲线和输入诊断只读摘要。回调的序号仍对应完整历史。 */
+  get summary() {
+    return {
+      forEach: (visit: (entry: CombatReceiptEntry, index: number) => void, fromSequence = 0) =>
+        this.#visit(visit, fromSequence, true),
+    };
+  }
+
   forEach(visit: (entry: CombatReceiptEntry, index: number) => void, fromSequence = 0): void {
+    this.#visit(visit, fromSequence, false);
+  }
+
+  #visit(
+    visit: (entry: CombatReceiptEntry, index: number) => void,
+    fromSequence: number,
+    summary: boolean,
+  ) {
     validateRange(fromSequence, this.length, this.length);
     for (const { start, entries } of this.#orderedSegments) {
       for (let i = Math.max(0, fromSequence - start); i < entries.length; i++) {
-        visit(entries[i]!, start + i);
+        const slot = entries[i]!;
+        const entry =
+          slot instanceof DeferredReceipt ? (summary ? slot.summary : slot.read(start + i)) : slot;
+        if (entry) visit(entry, start + i);
       }
     }
   }
@@ -134,7 +186,10 @@ export class CombatReceiptView {
         segment = segments[middle]!;
       if (sequence < segment.start) high = middle - 1;
       else if (sequence >= segment.start + segment.entries.length) low = middle + 1;
-      else return segment.entries[sequence - segment.start];
+      else {
+        const slot = segment.entries[sequence - segment.start]!;
+        return slot instanceof DeferredReceipt ? slot.read(sequence) : slot;
+      }
     }
     return undefined;
   }
@@ -142,12 +197,18 @@ export class CombatReceiptView {
   toArray(): readonly CombatReceiptEntry[] {
     if (this.#array) return this.#array;
     const head = roots.get(this)!.head;
-    if (head && !head.previous) return (this.#array = head.entries);
+    if (
+      head &&
+      !head.previous &&
+      head.entries.every(
+        (entry): entry is CombatReceiptEntry => !(entry instanceof DeferredReceipt),
+      )
+    )
+      return (this.#array = head.entries);
     const entries = new Array<CombatReceiptEntry>(this.length);
-    for (let segment = head; segment !== null; segment = segment.previous) {
-      const { start, entries: batch } = segment;
-      for (let i = 0; i < batch.length; i++) entries[start + i] = batch[i]!;
-    }
+    this.forEach((entry, index) => {
+      entries[index] = entry;
+    });
     return (this.#array = Object.freeze(entries));
   }
 }
@@ -177,7 +238,7 @@ export function createReceiptPrefixLookup(history: CombatReceiptView) {
 
 /** 已封存前缀共享，当前分支只拥有自己的追加尾部。 */
 export class CombatReceiptHistory {
-  #tail: CombatReceiptEntry[] = [];
+  #tail: ReceiptSlot[] = [];
   #view: CombatReceiptView | undefined;
   #head: Segment | null;
   #count: number;
@@ -221,7 +282,20 @@ export class CombatReceiptHistory {
     );
   }
 
-  #push(entry: CombatReceiptEntry): void {
+  /** 同批回执可共享读取函数。偏移指向该批已封存的数据，读取时交出独占的字段。 */
+  defer(
+    frame: number,
+    time: number,
+    offset: number,
+    load: (offset: number) => CombatReceiptFact,
+    summary?: CombatReceiptFact,
+  ) {
+    const row =
+      summary && freezeReceivedReceipt({ ...summary, frame, time, sequence: this.#count });
+    this.#push(new DeferredReceipt(frame, time, offset, load, row));
+  }
+
+  #push(entry: ReceiptSlot): void {
     this.#tail.push(entry);
     this.#count += 1;
     this.#view = undefined;

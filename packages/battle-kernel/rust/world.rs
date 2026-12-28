@@ -1,136 +1,137 @@
-use super::*;
+//! 切面保存的整场战斗状态。只读定义和单次推进的工作数据由 Engine 借用或持有。
+use super::{
+    archery, attributes, buff_actions, buff_store, casts, combo, dash, enemies, enemy_index,
+    events, hit_marks, infliction, inputs, is_point, markers, object_store, party, random,
+    resources, semantic, shields, skills, tags, time, Board, Cell, Context, Member, Program, GOD,
+};
+use crate::program::entity::POINT;
 
-impl Engine<'_> {
-    // 构筑面板也停在这里。开场被动、敌人出生和场景效果已生效，尚未提交首帧操作。
-    pub fn initialize_environment(&mut self, mode: Opening) -> Result {
-        if mode == Opening::Loadout {
-            self.w.frame = 0;
-            self.w.main = usize::from(!self.p.actors.is_empty());
-            self.automatic_death = false;
+#[derive(Default, Clone)]
+pub(super) struct World {
+    pub frame: i32,
+    pub started: bool,
+    pub presentation: bool,
+    pub schedule: inputs::Schedule,
+    pub time: time::Clocks,
+    pub markers: markers::TimedMarkers,
+
+    pub main: usize,
+    pub preferred_enemy: usize,
+    pub members: Vec<Member>,
+    pub enemies: Vec<enemies::EnemyState>,
+    pub objects: object_store::ObjectStore,
+    pub sp: resources::SkillPoints,
+
+    pub casts: casts::CastRegistry,
+    pub skills: skills::ActiveSkills,
+    pub combo: combo::ComboQueue,
+    pub archery: archery::Selection,
+    pub dash: dash::Controller,
+
+    pub semantic: semantic::Registry,
+    pub passives: Vec<events::Passive>,
+    pub buffs: buff_store::BuffStore,
+    // 帧末派发期间产生的新消费事件留给下一轮，必须跟随切面恢复。
+    pub frame_buffs: Vec<buff_actions::FrameBuff>,
+    pub affixes: Vec<party::Affix>,
+    pub party: party::PartyEffects,
+    pub tags: tags::EntityTags,
+    pub adding_cooldowns: Vec<infliction::AddingCooldown>,
+
+    pub panels: attributes::Panels,
+    pub attribute_overrides: Vec<attributes::RawOverride>,
+    pub shields: Vec<shields::ActiveShield>,
+    pub random: random::Sampler,
+    pub hit_index: hit_marks::Index,
+    pub damage: f64,
+    pub hits: usize,
+
+    last_registration: usize,
+    last_vital_request: usize,
+    next_point: std::cell::Cell<usize>,
+}
+
+impl World {
+    pub fn new(p: &Program) -> Self {
+        Self {
+            frame: p.initial,
+            panels: attributes::Panels::new(p),
+            main: p.first,
+            sp: resources::SkillPoints::new(p),
+            enemies: p.enemies.iter().map(enemies::EnemyState::new).collect(),
+            members: p.actors.iter().map(Member::new).collect(),
+            combo: combo::ComboQueue::new(&p.combos),
+            schedule: inputs::Schedule::new(&p.timeline),
+            dash: dash::Controller::new(&p.skill_rules),
+            objects: object_store::ObjectStore::new(p.actors.len()),
+            ..Self::default()
         }
-        self.install_semantics();
-        for a in 1..=self.p.actors.len() {
-            let ctx = Context::actor(a);
-            self.initialize(ctx, &self.p.actors[a - 1].initializers, 0)?;
-        }
-        self.enter_fight()?;
-        self.w.started = true;
-        match mode {
-            Opening::Scenario => self.advance_enemies()?,
-            Opening::Loadout => {
-                for index in 0..self.p.lifetimes.len() {
-                    self.spawn_enemy(index, 0)?;
-                }
-            }
-        }
-        self.initialize_scene()
+    }
+    /// 监听器、技能槽和动作注册使用同一递增顺序，恢复切面后从该位置继续。
+    pub fn next_registration(&mut self) -> usize {
+        self.last_registration += 1;
+        self.last_registration
     }
 
-    pub fn advance(&mut self, stop: i32) -> Result {
-        if !self.w.started {
-            self.initialize_environment(Opening::Scenario)?;
-            self.manual_control()?;
-            self.consume_items()?;
-            self.submit()?;
-            self.external_events()?;
-            self.flush_consumptions()?;
-        }
-        let mut batch = objects::ObjectBatch::default();
-        // 新建对象是否在本帧 Tick 取决于所在子系统的遍历时点。
-        while self.w.frame < stop {
-            if self.timeline.recording.is_some() && self.jump_probe_complete() {
-                break;
-            }
-            self.w.frame += 1;
-            self.advance_enemies()?;
-            self.advance_archery()?;
-            self.update_clocks();
-            self.manual_control()?;
-            self.advance_knock_down()?;
-            self.recover()?;
-            self.tick_party()?;
-            self.advance_objects(&mut batch)?;
-            self.move_shots(&mut batch)?;
-            let limit = self.w.next_object;
-            for i in 0..self.w.enemies.len() {
-                self.tick_buffs(enemy_id(i))?;
-            }
-            for i in 0..self.w.enemies.len() {
-                let who = enemy_id(i);
-                if self.w.enemy_alive(who) {
-                    self.tick_poise(who)?;
-                }
-            }
-            for i in 0..self.w.enemies.len() {
-                self.recycle(enemy_id(i))?;
-            }
-            self.tick_windows();
-            self.advance_centers();
-            self.consume_items()?;
-            self.submit()?;
-            for owner in 1..=self.p.actors.len() {
-                self.advance_skill(owner)?;
-            }
-            self.shot_actions(&mut batch, limit)?;
-            self.external_events()?;
-            self.flush_consumptions()?;
-        }
-        Ok(())
-    }
-    fn execute_enable(&mut self, c: Context, scope: &mut Scope, pc: usize) -> Result {
-        if !self.execute(c, scope, pc)? {
-            return Err(Fault::Unsupported("ability enable sequence rejected"));
-        }
-        Ok(())
+    pub fn next_vital_request(&mut self) -> usize {
+        self.last_vital_request += 1;
+        self.last_vital_request
     }
 
-    pub fn initialize(&mut self, ctx: Context, list: &[Initializer], definition: usize) -> Result {
-        for (index, init) in list.iter().enumerate() {
-            let mut scope = Scope {
-                board: Board::defaults(&init.board, 0),
-                ..Scope::default()
-            };
-            scope.board.apply_text(&init.text);
-            let c = Context {
-                origin: init.origin,
-                skill: 0,
-                ..ctx
-            };
-            match &init.action {
-                Activation::Sequence { entry } => {
-                    self.instant(c, &mut scope, *entry)?;
-                }
-                Activation::Passive { enable } => {
-                    self.execute_enable(c, &mut scope, *enable)?;
-                    self.keep_passive(c, scope);
-                }
-                Activation::Equipment {
-                    enable,
-                    entry,
-                    handlers,
-                } => {
-                    if !handlers.is_empty() {
-                        self.bind_equipment(ctx.owner, index + 1, &mut scope)?;
-                    }
-                    self.execute_enable(c, &mut scope, *enable)?;
-                    if !handlers.is_empty() {
-                        self.enable_equipment(scope.semantic_host)?;
-                    }
-                    self.instant(c, &mut scope, *entry)?;
-                }
-            }
-            // 只有监听器的装备没有需要报告的开场动作。
-            if init.origin != 0 {
-                self.log.record(
-                    self.w.frame,
-                    Event::Initializer {
-                        owner: c.owner,
-                        origin: init.origin,
-                        definition,
-                    },
-                );
-            }
+    pub fn exists(&self, who: usize) -> bool {
+        if enemy_index(who).is_some() {
+            return self.enemy_alive(who);
         }
-        Ok(())
+        who == GOD || who <= self.members.len() || is_point(who) || self.objects.get(who).is_some()
+    }
+    pub fn point(&self) -> usize {
+        let next = self.next_point.get() + 1;
+        self.next_point.set(next);
+        POINT + next
+    }
+    pub fn entity_board(&self, target: usize) -> Option<&Board> {
+        if let Some(index) = enemy_index(target) {
+            return self.enemies.get(index).map(|e| &e.board);
+        }
+        if let Some(member) = self.members.get(target - 1) {
+            return Some(&member.board);
+        }
+        self.objects.get(target).map(|o| &o.board)
+    }
+    pub fn entity_board_mut(&mut self, target: usize) -> Option<&mut Board> {
+        if let Some(index) = enemy_index(target) {
+            return self.enemies.get_mut(index).map(|e| &mut e.board);
+        }
+        if let Some(member) = self.members.get_mut(target - 1) {
+            return Some(&mut member.board);
+        }
+        self.objects.get_mut(target).map(|o| &mut o.board)
+    }
+    pub fn number(&self, target: usize, key: usize) -> Option<Cell> {
+        self.entity_board(target)?.lookup(key)
+    }
+    pub fn lookup(&self, c: Context, b: &Board, key: usize) -> Option<Cell> {
+        if b.text(key).is_some() {
+            return None;
+        }
+        b.lookup(key).or_else(|| self.number(c.board_owner(), key))
+    }
+    pub fn lookup_text(&self, c: Context, b: &Board, key: usize) -> Option<usize> {
+        if b.has_number(key) {
+            return None;
+        }
+        b.text(key)
+            .or_else(|| self.entity_board(c.board_owner())?.text(key))
+    }
+    pub fn buff_number(&mut self, owner: usize) -> usize {
+        let n = if let Some(index) = enemy_index(owner) {
+            &mut self.enemies[index].last_buff
+        } else if owner <= self.members.len() {
+            &mut self.members[owner - 1].last_buff
+        } else {
+            &mut self.objects.get_mut(owner).unwrap().last_buff
+        };
+        *n += 1;
+        *n
     }
 }

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { runRust, wasmSysroot, wasmTarget } from '../toolchain.mjs';
 import { checkContract } from './contract.mjs';
 import { programWriters } from './programWriters.mjs';
+import { battleStackBytes, compileSharedBattleModule } from './sharedModule.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'compiled');
@@ -50,7 +51,7 @@ const messages = runRust(
         '--remap-path-prefix',
         root + '=.',
         '-C',
-        'link-arg=-zstack-size=1048576',
+        'link-arg=-zstack-size=' + battleStackBytes,
       ].join('\x1f'),
     },
   },
@@ -67,6 +68,8 @@ if (!wasm) throw Error('Missing battle Wasm artifact');
 const bin = fs.readFileSync(wasm);
 const mod = new WebAssembly.Module(bin);
 if (WebAssembly.Module.imports(mod).length) throw Error('Battle kernel must not import the host');
+// 发布前确认同一产物可供双实例交接，避免工具链变化导致浏览器静默退回独立实例。
+await compileSharedBattleModule(bin);
 // 只在构建时读取布局。运行中的 Wasm 既不处理 JSON，也不请求宿主对象。
 const [section] = WebAssembly.Module.customSections(mod, 'endaxis.layout');
 if (!section) throw Error('Missing battle program layout');

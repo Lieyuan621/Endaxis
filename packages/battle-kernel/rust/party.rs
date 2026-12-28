@@ -1,24 +1,69 @@
 use super::*;
 
+#[derive(Default, Clone)]
+pub(super) struct PartyEffects {
+    active: Vec<PartyEffect>,
+    last_id: usize,
+}
+
+#[derive(Clone)]
+struct PartyEffect {
+    modifiers: Vec<resources::SpModifier>,
+    id: usize,
+    key: usize,
+    remaining: f64,
+    children: Vec<usize>,
+}
+
+impl PartyEffects {
+    pub fn count(&self, key: usize) -> usize {
+        self.active.iter().filter(|p| p.key == key).count()
+    }
+    pub fn sp_modifiers(&self) -> impl Iterator<Item = resources::SpModifier> + '_ {
+        self.active.iter().flat_map(|p| p.modifiers.iter().copied())
+    }
+}
+
 impl Engine<'_> {
+    // 结束动作可能重新施加全队效果。只结束本次查询开始时已经存在的实例。
+    pub fn stop_party(&mut self, ids: &[usize]) -> Result<bool> {
+        let limit = self.w.party.last_id;
+        let mut changed = false;
+        for key in ids {
+            let found: Vec<_> = self
+                .w
+                .party
+                .active
+                .iter()
+                .filter(|v| v.id <= limit && v.key == *key)
+                .map(|v| v.id)
+                .collect();
+            for id in found {
+                self.end_party(id)?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
     pub fn end_party(&mut self, id: usize) -> Result {
-        let Some(i) = self.w.party.iter().position(|p| p.id == id) else {
+        let Some(i) = self.w.party.active.iter().position(|p| p.id == id) else {
             return Ok(());
         };
         // 先摘除父状态，再依次清理各队员上的镜像。结束动作仍可能消费同一父状态。
-        let party = self.w.party.remove(i);
+        let party = self.w.party.active.remove(i);
         for child in party.children {
             self.finish(child, Reason::other)?
         }
         Ok(())
     }
     pub fn tick_party(&mut self) -> Result {
-        if self.w.party.is_empty() {
+        if self.w.party.active.is_empty() {
             return Ok(());
         }
-        let delta = DT * self.global_scale();
+        let delta = self.w.time.global_delta();
         let mut ended = Vec::new();
-        for p in &mut self.w.party {
+        for p in &mut self.w.party.active {
             if p.remaining < 0. {
                 continue;
             }
@@ -71,19 +116,19 @@ impl Engine<'_> {
             )
         }
         if cap != 0 {
-            let mut iter = self.w.party.iter().filter(|p| p.key == key);
+            let mut iter = self.w.party.active.iter().filter(|p| p.key == key);
             if let Some(first) = iter.next() {
                 if 1 + iter.count() >= cap {
                     self.end_party(first.id)?
                 }
             }
         }
-        self.w.next_party += 1;
-        let id = self.w.next_party;
+        self.w.party.last_id += 1;
+        let id = self.w.party.last_id;
         if linked {
             s.track(pc, c.owner, slots::Release::Global(id))
         }
-        self.w.party.push(PartyEffect {
+        self.w.party.active.push(PartyEffect {
             modifiers: modifiers
                 .iter()
                 .map(|m| {
@@ -103,7 +148,7 @@ impl Engine<'_> {
         let origin = if c.origin != 0 {
             c.origin
         } else if c.cast != 0 {
-            self.w.casts[c.cast - 1].origin
+            self.w.casts[c.cast].origin
         } else {
             return Err(Fault::Unsupported("party effect origin"));
         };
@@ -164,7 +209,7 @@ impl Engine<'_> {
                         ..GrantInfo::default()
                     },
                 )?;
-                if let Some(p) = self.w.party.iter_mut().find(|p| p.id == id) {
+                if let Some(p) = self.w.party.active.iter_mut().find(|p| p.id == id) {
                     if handle > 0 {
                         p.children.push(handle)
                     }
@@ -219,19 +264,19 @@ impl Engine<'_> {
             return false;
         };
         let Some(source) = self
-            .processing
+            .processing_cast()
             .filter(|current| current.owner == owner)
             .or(actor.ability.active)
             .filter(|current| current.cast != 0)
         else {
             return false;
         };
-        let Some(ix) = self.locate(buff) else {
+        let Some(instance) = self.w.buffs.live_mut(buff) else {
             return false;
         };
         let cast = source.cast;
-        self.w.buffs[ix].affix = cast;
-        let order = self.next_registration();
+        instance.affix = cast;
+        let order = self.w.next_registration();
         self.w.affixes.push(Affix {
             owner,
             order,
@@ -254,7 +299,7 @@ impl Engine<'_> {
             let current = &self.w.affixes[i];
             if current.owner == owner
                 && !current.pending
-                && self.w.same_cast(current.cast, inherited)
+                && self.w.casts.same(current.cast, inherited)
             {
                 let current = &mut self.w.affixes[i];
                 current.references += 1;
@@ -281,7 +326,7 @@ impl Engine<'_> {
         if event.source != current.owner {
             return Ok(());
         }
-        let same = self.w.same_cast(current.cast, event.cast);
+        let same = self.w.casts.same(current.cast, event.cast);
         match event.signal {
             Signal::beforeCastSkill => {
                 let current = &mut self.w.affixes[index];
@@ -303,10 +348,10 @@ impl Engine<'_> {
                 let Some(change) = event.buff() else {
                     return Ok(());
                 };
-                let Some(output) = self.w.buffs.iter().find(|b| b.id == change.instance) else {
+                let Some(output) = self.w.buffs.get(change.instance) else {
                     return Ok(());
                 };
-                if output.affix == 0 && self.w.same_cast(output.ctx.cast, current.cast) {
+                if output.affix == 0 && self.w.casts.same(output.ctx.cast, current.cast) {
                     let current = &mut self.w.affixes[index];
                     current.references += 1;
                     current.bindings.push(Binding::Buff(change.instance));

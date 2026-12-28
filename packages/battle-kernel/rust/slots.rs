@@ -16,9 +16,7 @@ pub struct Ability {
     pub dash_limit: Option<usize>,
     pub gait_count: usize,
     pub gait_blocks: bool,
-    pub cooldowns: Vec<Option<f64>>,
-    pub cooldown_reservations: Vec<(usize, usize, f64)>,
-    pub cooldown_starts: Vec<(usize, i32)>,
+    pub cooldowns: cooldowns::Cooldowns,
     pub boundaries: Vec<inputs::Block>,
     pub plunge: Option<plunge::Plunge>,
     pub jump: Option<plunge::FreeJump>,
@@ -145,11 +143,7 @@ pub fn priority(native: usize) -> usize {
 impl Ability {
     pub fn new(a: &Actor) -> Self {
         Self {
-            cooldowns: a
-                .catalog
-                .iter()
-                .map(|binding| binding.base_period(a))
-                .collect(),
+            cooldowns: cooldowns::Cooldowns::new(a),
             slots: a
                 .slots
                 .iter()
@@ -198,11 +192,6 @@ impl Ability {
 }
 
 impl Engine<'_> {
-    pub fn next_registration(&mut self) -> usize {
-        self.w.next_registration += 1;
-        self.w.next_registration
-    }
-
     pub fn skill_binding(&self, owner: usize, key: usize) -> Option<&SkillBinding> {
         self.p
             .actors
@@ -475,7 +464,7 @@ impl Engine<'_> {
                         .ok_or(Fault::Unsupported("skill slot missing"))?
                 };
                 self.change_slot(owner, key, change.target, change.inherit, None, false)?;
-                let id = self.next_registration();
+                let id = self.w.next_registration();
                 self.w.members[owner - 1]
                     .ability
                     .replacements
@@ -524,7 +513,7 @@ impl Engine<'_> {
                 self.release_previous(s, pc)?;
                 let cache = cache.map(|v| self.read(c, &s.board, v)).transpose()?;
                 for &skill in skills {
-                    let id = self.next_registration();
+                    let id = self.w.next_registration();
                     self.w.members[owner - 1].ability.mappings.push(Mapping {
                         id,
                         skill,
@@ -559,7 +548,7 @@ impl Engine<'_> {
                     .iter()
                     .any(|a| a.pc == pc && a.interval == s.interval)
                 {
-                    let id = self.next_registration();
+                    let id = self.w.next_registration();
                     self.w.members[owner - 1]
                         .ability
                         .inherited

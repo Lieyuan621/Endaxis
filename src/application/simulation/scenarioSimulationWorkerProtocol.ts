@@ -4,7 +4,8 @@ import type {
   ScenarioSimulationPerformanceSample,
 } from './editorSimulation';
 import type { TimelineChunk, TimelinePreviewPayload } from './timelinePreviewTransfer';
-import type { PreviewProgram } from './battlePreview';
+import type { PreviewProgram, PreviewChanges } from './battlePreview';
+import type { SharedPreviewRequest } from './sharedTimeline';
 import type { TimelineAnswer, TimelineCommand } from './timelineQueries';
 import type { ScenarioBuildAttributes } from './scenarioBuildAttributes';
 import type { ScenarioDocument } from '../../core/project/schema';
@@ -46,6 +47,7 @@ export interface SimulationWorkerRequest {
   readonly previewBuild?: boolean;
   /** 编辑器只订阅绘制时间轴所需的事实，明细由对应的发布单独提供。 */
   readonly timeline?: true;
+  readonly shared?: SharedPreviewRequest;
   readonly fromStart?: true;
   /** 仅在主线程仍持有该次预览的历史时提供。 */
   readonly receiptBaseId?: number;
@@ -61,12 +63,16 @@ export interface SimulationWorkerRequest {
 /** 拖动时只更新上次已经发布的方案。换仓库、试排和回放始终发送完整请求。 */
 export type SimulationWorkerInput =
   | SimulationWorkerRequest
-  | (Pick<SimulationWorkerRequest, 'id' | 'revision' | 'endFrame' | 'timeline' | 'fromStart'> & {
+  | (Pick<
+      SimulationWorkerRequest,
+      'id' | 'revision' | 'endFrame' | 'timeline' | 'fromStart' | 'shared'
+    > & {
       readonly receiptBaseId: number;
       readonly moves: readonly SkillAnchorMove[];
     });
 
-export type EditorWorkerInput = SimulationWorkerInput | TimelineCommand;
+export type EditorWorkerInput =
+  SimulationWorkerInput | TimelineCommand | { releaseSharedPreview: true };
 export type EditorWorkerMessage =
   | SimulationWorkerMessage
   | TimelineAnswer
@@ -76,6 +82,7 @@ export type EditorWorkerMessage =
       readonly ok: true;
       readonly preview: TimelinePreviewPayload;
       readonly program?: PreviewProgram;
+      readonly shared?: { changes?: PreviewChanges };
       readonly samples: readonly ScenarioSimulationPerformanceSample[];
     };
 
@@ -130,7 +137,7 @@ export interface ReceiptChunk {
 
 /** 发送历史后缀，返回末批供调用方携带结束信息。空后缀也有末批。 */
 export function sendReceiptChunks(
-  history: CombatReceiptView,
+  history: Pick<CombatReceiptView, 'forEach'>,
   prefix: number,
   send: (chunk: ReceiptChunk) => void,
   project: (entry: CombatReceiptEntry) => CombatReceiptEntry | undefined = entry => entry,

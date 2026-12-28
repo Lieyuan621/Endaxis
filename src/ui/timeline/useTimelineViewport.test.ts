@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { describe, expect, it } from 'vitest';
+import { projectDurationBars, skillBlockInView } from './results/timelineBlockDisplay';
 import { useTimelineViewport } from './useTimelineViewport';
 
 describe('时间轴横向可见范围', () => {
@@ -36,5 +37,32 @@ describe('时间轴横向可见范围', () => {
     renderAll.value = false;
     expect(viewport.tracks?.left).toBe(0);
     expect(viewport.enemy?.left).toBe(0);
+  });
+
+  it('按实际显示位置保留块外的延迟命中，跳过命中之间的空白', () => {
+    const layout = { left: 20, width: 40 };
+    const hits = [10, 300].map(leftPx => ({ hitId: String(leftPx), stepKey: 'hit', leftPx }));
+    const visible = (left: number, right: number) =>
+      skillBlockInView({ left, right }, layout, hits, undefined, 2);
+    expect(visible(60, 160)).toBe(true);
+    expect(visible(100, 200)).toBe(false);
+    expect(visible(220, 320)).toBe(true);
+    expect(visible(321, 421)).toBe(false);
+  });
+
+  it('冷却和强化持续条按各自偏移与缩放判断，包含向左延伸的区间', () => {
+    const layout = { left: 200, width: 20 };
+    const bars = projectDurationBars(
+      false,
+      [{ castId: 'a', startFrame: 110, endFrame: 200, completed: true }],
+      100,
+      [{ castId: 'a', startFrame: 40, endFrame: 60, completed: false }],
+    );
+    const visible = (left: number, right: number, scale: number) =>
+      skillBlockInView({ left, right }, layout, [], bars, scale);
+    expect(visible(340, 380, 2)).toBe(true);
+    expect(visible(340, 380, 1)).toBe(false);
+    expect(visible(10, 100, 2)).toBe(true);
+    expect(visible(130, 160, 2)).toBe(false);
   });
 });

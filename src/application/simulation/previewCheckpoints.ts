@@ -79,7 +79,22 @@ export class PreviewCheckpoints<T> {
     private readonly now: () => number,
     private readonly clearSession: () => void,
     private readonly release?: (checkpoint: T) => void,
+    private readonly shared = false,
   ) {}
+
+  get entries(): readonly SavedPrefix<T>[] {
+    return this.#saved;
+  }
+
+  // 对方已经在同一块内存上释放了失效切面，只替换本线程的索引。
+  adopt(entries: readonly SavedPrefix<T>[]) {
+    if (!this.shared) throw new Error('Cannot adopt foreign checkpoints');
+    this.#saved.splice(0, this.#saved.length, ...entries);
+  }
+
+  resumePoint(changed: number, endFrame: number) {
+    return this.#saved.findLast(point => point.frame < changed && point.frame <= endFrame);
+  }
 
   clear(): void {
     if (this.#expiry !== undefined) clearTimeout(this.#expiry);
@@ -97,7 +112,7 @@ export class PreviewCheckpoints<T> {
   ): R {
     try {
       while (this.#saved.length && this.#saved.at(-1)!.frame >= changed) this.#dropLatest();
-      const saved = this.#saved.findLast(point => point.frame <= endFrame);
+      const saved = this.resumePoint(changed, endFrame);
       const session = open(saved);
       // 只在最后一个切面之后追加，避免把两次分叉的回执前缀混用。
       const latest = this.#saved.at(-1);
@@ -123,6 +138,8 @@ export class PreviewCheckpoints<T> {
       }
       session.advance(endFrame);
       const result = session.collectResult();
+      // 共享会话由调度方统一回收，不能让空闲的一方提前丢弃索引。
+      if (this.shared) return result;
       if (this.#expiry !== undefined) clearTimeout(this.#expiry);
       this.#expiry = setTimeout(() => this.clear(), PREVIEW_IDLE_MS);
       // Node 工具结束后，无需为预览缓存再等待一个空闲周期。

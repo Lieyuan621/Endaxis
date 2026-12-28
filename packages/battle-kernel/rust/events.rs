@@ -136,7 +136,7 @@ impl Engine<'_> {
                 .map(|hook| hook.pc);
             self.trace_sequence_resets(ctx, &scope, entries);
         }
-        let order = self.next_registration();
+        let order = self.w.next_registration();
         self.w.passives.push(Passive { ctx, order, scope });
     }
 
@@ -152,7 +152,7 @@ impl Engine<'_> {
         if let Some(actor) = self.p.actors.get(who.wrapping_sub(1)) {
             return &actor.hooks;
         }
-        if let Some(obj) = self.w.object(who).filter(|o| o.def != 0) {
+        if let Some(obj) = self.w.objects.get(who).filter(|o| o.def != 0) {
             return &self.p.summons[obj.def - 1].hooks;
         }
         &[]
@@ -263,8 +263,8 @@ impl Engine<'_> {
                     let Some(b) = self
                         .w
                         .buffs
-                        .owned_by(who)
-                        .find(|b| b.id == id && b.hook_order == order && !b.dead)
+                        .live(id)
+                        .filter(|b| b.owner == who && b.hook_order == order)
                     else {
                         continue;
                     };

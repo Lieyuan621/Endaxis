@@ -2,6 +2,71 @@ use super::*;
 
 const RESOURCE_EPSILON: f64 = 0.0001;
 
+/// 技力由全队共用。返还额度属于余额的一部分，不能再次用于触发全队回能。
+#[derive(Default, Clone)]
+pub(super) struct SkillPoints {
+    current: f64,
+    returned: f64,
+    pause: f64,
+}
+
+impl SkillPoints {
+    pub fn new(p: &Program) -> Self {
+        Self {
+            current: p.sp,
+            returned: p.returned,
+            pause: p.paused,
+        }
+    }
+
+    pub fn current(&self) -> f64 {
+        self.current
+    }
+    pub fn returned(&self) -> f64 {
+        self.returned
+    }
+    pub fn recovery_pause(&self) -> f64 {
+        self.pause
+    }
+
+    fn gain(&mut self, amount: f64, maximum: f64, refund: bool) -> f64 {
+        let before = self.current;
+        self.current = (before + amount).min(maximum);
+        let actual = self.current - before;
+        if refund {
+            self.returned += actual;
+        }
+        actual
+    }
+
+    fn paused(&mut self, dt: f64) -> bool {
+        if self.pause > RESOURCE_EPSILON {
+            self.pause -= dt;
+            return true;
+        }
+        false
+    }
+
+    fn recover(&mut self, amount: f64, maximum: f64) {
+        let overflow = amount - self.gain(amount, maximum, false);
+        if self.returned > RESOURCE_EPSILON && overflow > RESOURCE_EPSILON {
+            self.returned = (self.returned - overflow).max(0.);
+        }
+    }
+
+    /// 先消费返还额度，返回可计入本次技能回能的技力。强制施放允许余额为负。
+    fn spend(&mut self, amount: f64, forced: bool, pause: f64) -> f64 {
+        let refund = amount.min(self.returned);
+        self.returned -= refund;
+        self.current -= amount;
+        if !forced {
+            self.current = self.current.max(0.);
+        }
+        self.pause = pause;
+        amount - refund
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct SpModifier {
     pub attribute: usize,
@@ -44,10 +109,8 @@ impl Engine<'_> {
                 total.addition += v.value
             }
         };
-        for party in &self.w.party {
-            for &m in &party.modifiers {
-                add(m)
-            }
+        for modifier in self.w.party.sp_modifiers() {
+            add(modifier)
         }
         for b in self.w.buffs.iter().filter(|b| b.sp_applied && !b.dead) {
             for m in &self.p.effects[b.def - 1].shared_sp {
@@ -73,7 +136,7 @@ impl Engine<'_> {
         if base < 0. || !base.is_finite() {
             return Err(Fault::Unsupported("invalid SP gain"));
         }
-        let before = self.w.sp;
+        let before = self.w.sp.current();
         let gain = self.sp_factor(SpAttribute::gainEfficiency, self.p.sp_efficiency, refund)?;
         let source_gain = if source == self.p.skill_rules.normal_gain {
             self.sp_factor(SpAttribute::normalAttackEfficiency, 1., false)?
@@ -83,11 +146,7 @@ impl Engine<'_> {
             1.
         };
         let requested = base * (gain * source_gain);
-        self.w.sp = (before + requested).min(self.p.max_sp);
-        let actual = self.w.sp - before;
-        if refund {
-            self.w.returned += actual
-        }
+        let actual = self.w.sp.gain(requested, self.p.max_sp, refund);
         self.log.record(
             self.w.frame,
             Event::SpGain {
@@ -96,7 +155,7 @@ impl Engine<'_> {
                 cause: c.producer,
                 base,
                 previous: before,
-                current: self.w.sp,
+                current: self.w.sp.current(),
                 origin_kind: source,
                 method,
                 requested,
@@ -127,27 +186,22 @@ impl Engine<'_> {
         if self.w.frame <= 0 {
             return Ok(());
         }
-        let dt = DT * self.global_scale();
-        if self.w.pause > RESOURCE_EPSILON {
-            self.w.pause -= dt;
+        let dt = self.w.time.global_delta();
+        if self.w.sp.paused(dt) {
             return Ok(());
         }
-        let old = self.w.sp;
+        let old = self.w.sp.current();
         let gain = self.sp_factor(SpAttribute::spRecovery, self.p.regen, false)? * dt;
-        self.w.sp = (old + gain).min(self.p.max_sp);
-        if self.w.sp != old {
+        self.w.sp.recover(gain, self.p.max_sp);
+        if self.w.sp.current() != old {
             self.log.record(
                 self.w.frame,
                 Event::SpRecovery {
                     base: gain,
                     previous: old,
-                    current: self.w.sp,
+                    current: self.w.sp.current(),
                 },
             );
-        }
-        let overflow = gain - (self.w.sp - old);
-        if self.w.returned > RESOURCE_EPSILON && overflow > RESOURCE_EPSILON {
-            self.w.returned = (self.w.returned - overflow).max(0.)
         }
         Ok(())
     }
@@ -205,7 +259,7 @@ impl Engine<'_> {
                     id,
                     self.p.energy_key,
                     true,
-                    &self.w.active_modifiers(id),
+                    &self.w.buffs.active_modifiers(id),
                     &[],
                 )
                 .map_or(self.p.actors[id - 1].efficiency, |v| v.value());
@@ -254,12 +308,7 @@ impl Engine<'_> {
     }
 
     pub fn team_energy(&mut self, c: Context, coef: f64) -> Result {
-        let paid = c
-            .cast
-            .checked_sub(1)
-            .and_then(|i| self.w.non_returned.get(i))
-            .copied()
-            .unwrap_or(0.) as f32;
+        let paid = self.w.casts.get(c.cast).map_or(0., |cast| cast.paid_sp()) as f32;
         for member in 1..=self.p.actors.len() {
             let rate = if member == c.source {
                 self.p.energy_self
@@ -290,7 +339,7 @@ impl Engine<'_> {
                     if !(1..=self.p.actors.len()).contains(&actor) {
                         continue;
                     }
-                    let id = self.next_registration();
+                    let id = self.w.next_registration();
                     self.w.members[actor - 1].restrictions.push((id, pc));
                     self.refresh_restrictions(actor);
                     s.track(pc, actor, slots::Release::Restriction { id, ctx: c, clear });
@@ -461,7 +510,7 @@ impl Engine<'_> {
 
     fn can_pay_cost(&self, actor: usize, cost: &ResourceCost) -> bool {
         let available = if cost.sp {
-            self.w.sp
+            self.w.sp.current()
         } else {
             self.w.members[actor - 1].energy
         };
@@ -504,7 +553,7 @@ impl Engine<'_> {
                 rejected: payment && !forced,
                 missing_sp: sp.is_some(),
                 sp_cost: sp.unwrap_or_default(),
-                sp: self.w.sp,
+                sp: self.w.sp.current(),
                 missing_energy: energy.is_some(),
                 energy_cost: energy.unwrap_or_default(),
                 energy: self.w.members[c.owner - 1].energy,
@@ -545,23 +594,15 @@ impl Engine<'_> {
                 if amount <= RESOURCE_EPSILON {
                     continue;
                 }
-                let before = self.w.sp;
-                // 返还的技力先抵扣本次消耗，只有未返还的部分能触发全队回能。
-                let refund = amount.min(self.w.returned);
-                paid = amount - refund;
-                self.w.returned -= refund;
-                self.w.sp -= amount;
-                if !forced {
-                    self.w.sp = self.w.sp.max(0.)
-                }
-                self.w.pause = self.p.pause;
+                let before = self.w.sp.current();
+                paid = self.w.sp.spend(amount, forced, self.p.pause);
                 self.log.record(
                     self.w.frame,
                     Event::SpCost {
                         cast: c.cast,
                         base: -amount,
                         previous: before,
-                        current: self.w.sp,
+                        current: self.w.sp.current(),
                     },
                 );
             } else {
@@ -577,7 +618,7 @@ impl Engine<'_> {
             }
         }
         if paid > 1e-5 && c.cast > 0 {
-            self.w.non_returned[c.cast - 1] = paid
+            self.w.casts[c.cast].record_payment(paid);
         }
         self.log.record(
             self.w.frame,
@@ -586,10 +627,28 @@ impl Engine<'_> {
                 cast: c.cast,
                 skill: c.skill,
                 paid,
-                sp: self.w.sp,
+                sp: self.w.sp.current(),
                 energy: self.w.members[c.owner - 1].energy,
             },
         );
         self.skill_signal(c, Signal::afterSkillApplyCost)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overflow_reduces_refunded_balance_before_payment() {
+        let mut sp = SkillPoints::default();
+        sp.gain(70., 100., false);
+        assert_eq!(sp.gain(50., 100., true), 30.);
+        sp.recover(12., 100.);
+        assert_eq!(sp.returned(), 18.);
+        assert_eq!(sp.spend(13., false, 0.), 0.);
+        assert_eq!(sp.spend(100., true, 0.), 95.);
+        assert_eq!(sp.current(), -13.);
+        assert_eq!(sp.returned(), 0.);
     }
 }

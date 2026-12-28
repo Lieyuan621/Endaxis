@@ -1,15 +1,139 @@
-use super::Buff;
+use super::{buffs, grants, id_index::IdIndex, shields, targets, Context, PartTransfer, Scope};
+
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone)]
+pub struct Buff {
+    /// 实例的操作程序与可选的施法上下文分别保存。禁止继承施法不清除程序身份。
+    pub operation_skill: usize,
+    pub enhancements: Option<grants::Keywords>,
+    pub hook_order: usize,
+    pub recorded_casts: Vec<usize>,
+    pub paused: bool,
+    pub held: bool,
+    pub expired: bool,
+    pub growth: Option<buffs::Growth>,
+    pub modifier_order: usize,
+    pub combat_order: usize,
+    pub global: usize,
+    pub affix: usize,
+    pub lifetime_cast: usize,
+    pub id: usize,
+    pub owner: usize,
+    pub def: usize,
+    pub ctx: Context,
+    pub scope: Scope,
+    pub groups: targets::Groups,
+    pub transfers: Vec<PartTransfer>,
+    pub remaining: f64,
+    pub next: f64,
+    pub interval: f64,
+    pub limit: usize,
+    pub count: i32,
+    pub layers: usize,
+    pub priority: f64,
+    pub enabled: bool,
+    pub disabling: bool,
+    pub slots_replaced: bool,
+    pub tags_applied: bool,
+    pub sp_applied: bool,
+    pub finishing: bool,
+    pub dead: bool,
+    pub started: bool,
+    pub registered: bool,
+    pub parent: usize,
+    pub shields: Vec<shields::Shield>,
+    pub mods: Vec<f64>,
+}
 
 /// 全局顺序决定跨宿主查询的遍历顺序。更新和监听只访问同一宿主，沿用相同顺序。
 /// 位置只在容器内部使用，跨回调引用实例必须保留 id。
 #[derive(Clone, Default)]
 pub struct BuffStore {
     entries: Vec<Buff>,
+    by_id: IdIndex,
+    last_id: usize,
+    last_effect_order: usize,
     finished: usize,
     owners: std::collections::BTreeMap<usize, Vec<usize>>,
 }
 
 impl BuffStore {
+    pub fn allocate_id(&mut self) -> usize {
+        self.last_id = self.last_id.checked_add(1).expect("buff ID exhausted");
+        self.last_id
+    }
+
+    // 释放回调需要访问已结束而尚未回收的实例。其余流程只使用存活或启用的实例。
+    pub fn get(&self, id: usize) -> Option<&Buff> {
+        self.position(id).map(|pos| &self.entries[pos])
+    }
+
+    pub fn get_mut(&mut self, id: usize) -> Option<&mut Buff> {
+        self.position(id).map(|pos| &mut self.entries[pos])
+    }
+
+    pub fn live(&self, id: usize) -> Option<&Buff> {
+        self.live_position(id).map(|pos| &self.entries[pos])
+    }
+
+    pub fn live_mut(&mut self, id: usize) -> Option<&mut Buff> {
+        self.live_position(id).map(|pos| &mut self.entries[pos])
+    }
+
+    pub fn enabled(&self, id: usize) -> Option<&Buff> {
+        self.enabled_position(id).map(|pos| &self.entries[pos])
+    }
+
+    pub fn enabled_mut(&mut self, id: usize) -> Option<&mut Buff> {
+        self.enabled_position(id).map(|pos| &mut self.entries[pos])
+    }
+
+    pub fn position(&self, id: usize) -> Option<usize> {
+        self.by_id.get(id)
+    }
+
+    pub fn live_position(&self, id: usize) -> Option<usize> {
+        self.position(id).filter(|&pos| !self[pos].dead)
+    }
+
+    pub fn enabled_position(&self, id: usize) -> Option<usize> {
+        self.live_position(id).filter(|&pos| self[pos].enabled)
+    }
+
+    // 战斗效果与属性修正分阶段注册，共用一个先后顺序。
+    pub fn register_combat_effects(&mut self, pos: usize) {
+        self.last_effect_order += 1;
+        self[pos].combat_order = self.last_effect_order;
+    }
+
+    pub fn register_modifiers(&mut self, pos: usize) {
+        self.last_effect_order += 1;
+        self[pos].modifier_order = self.last_effect_order;
+    }
+
+    pub fn refresh_modifiers(&mut self, pos: usize) -> bool {
+        if self[pos].modifier_order == 0 {
+            return false;
+        }
+        self.register_modifiers(pos);
+        true
+    }
+
+    // 刷新属性会重新注册修正。计算用注册顺序，面板明细仍按 Buff 实例展示。
+    pub fn active_modifiers(&self, owner: usize) -> Vec<usize> {
+        let mut list: Vec<_> = self
+            .positions(owner)
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let b = &self[i];
+                b.enabled && !b.dead && b.modifier_order != 0 && !b.mods.is_empty()
+            })
+            .collect();
+        list.sort_unstable_by_key(|&i| self[i].modifier_order);
+        list
+    }
+
     pub fn iter(&self) -> std::slice::Iter<'_, Buff> {
         self.entries.iter()
     }
@@ -54,13 +178,12 @@ impl BuffStore {
         {
             return Some(cursor + 1);
         }
-        positions
-            .iter()
-            .position(|&pos| self.entries[pos].id == id)
-            .map(|pos| pos + 1)
+        let pos = self.position(id)?;
+        positions.binary_search(&pos).ok().map(|cursor| cursor + 1)
     }
 
     pub fn push(&mut self, buff: Buff) {
+        self.by_id.insert(buff.id, self.entries.len());
         self.owners
             .entry(buff.owner)
             .or_default()
@@ -92,6 +215,7 @@ impl BuffStore {
 
     pub fn remove(&mut self, position: usize) -> Buff {
         let removed = self.entries.remove(position);
+        self.by_id.remove(removed.id);
         self.finished -= usize::from(removed.dead);
         self.reindex_from(position);
         removed
@@ -102,10 +226,9 @@ impl BuffStore {
             positions.truncate(positions.partition_point(|&p| p < start));
         }
         for pos in start..self.entries.len() {
-            self.owners
-                .get_mut(&self.entries[pos].owner)
-                .unwrap()
-                .push(pos);
+            let b = &self.entries[pos];
+            self.by_id.reposition(b.id, pos);
+            self.owners.get_mut(&b.owner).unwrap().push(pos);
         }
         self.owners.retain(|_, positions| !positions.is_empty());
     }
@@ -140,7 +263,13 @@ impl BuffStore {
             return;
         };
         let before = self.entries.len();
-        self.entries.retain(|b| !b.dead || b.owner != owner);
+        self.entries.retain(|b| {
+            let discard = b.dead && b.owner == owner;
+            if discard {
+                self.by_id.remove(b.id);
+            }
+            !discard
+        });
         self.finished -= before - self.entries.len();
         self.reindex_from(first);
     }
@@ -168,12 +297,71 @@ mod tests {
     }
 
     #[test]
+    fn delayed_insert_and_finish_preserve_identity_until_recycle() {
+        let mut buffs = BuffStore::default();
+        let parent = buffs.allocate_id();
+        let child = buffs.allocate_id();
+        for id in [child, parent] {
+            buffs.push(Buff {
+                id,
+                owner: 1,
+                ..Buff::default()
+            });
+        }
+        assert!(buffs.get(0).is_none());
+        assert!(buffs.get_mut(usize::MAX).is_none());
+        assert!(buffs.enabled(parent).is_none());
+        assert!(buffs.enabled_mut(parent).is_none());
+        buffs.live_mut(parent).unwrap().enabled = true;
+        buffs.enabled_mut(parent).unwrap().layers = 2;
+        assert_eq!(buffs.enabled(parent).unwrap().layers, 2);
+        assert_eq!(buffs.live(child).unwrap().layers, 0);
+        buffs.finish(buffs.position(parent).unwrap());
+        assert!(buffs.live(parent).is_none());
+        assert!(buffs.live_mut(parent).is_none());
+        assert!(buffs.enabled(parent).is_none());
+        assert!(buffs.get(parent).unwrap().dead);
+        assert_eq!(buffs.get_mut(parent).unwrap().layers, 2);
+        buffs.recycle(1);
+        assert!(buffs.get(parent).is_none());
+        assert_eq!(buffs.get(child).unwrap().id, child);
+        assert_eq!(buffs.allocate_id(), child + 1);
+    }
+
+    #[test]
+    fn refreshed_modifiers_move_to_the_end_without_reordering_their_buffs() {
+        let mut buffs = BuffStore::default();
+        for pos in 0..2 {
+            let id = buffs.allocate_id();
+            buffs.push(Buff {
+                id,
+                owner: 1,
+                enabled: true,
+                mods: vec![0.5],
+                ..Buff::default()
+            });
+            buffs.register(pos);
+            buffs.register_modifiers(pos);
+        }
+        assert!(buffs.refresh_modifiers(0));
+        assert_eq!(buffs.active_modifiers(1), [1, 0]);
+        assert_eq!(ids(&buffs, 1), [1, 2]);
+        buffs.finish(1);
+        assert_eq!(buffs.active_modifiers(1), [0]);
+        assert_eq!(buffs.position(2), Some(1));
+        assert_eq!(buffs.live_position(2), None);
+        buffs.recycle(1);
+        assert_eq!(buffs.position(2), None);
+    }
+
+    #[test]
     fn registration_recycle_and_restore_preserve_owner_order() {
         let mut buffs = BuffStore::default();
         // 父实例启动时，在两个宿主上创建子实例。
         for (i, owner) in [1, 2, 1, 2, 1].into_iter().enumerate() {
+            let id = buffs.allocate_id();
             buffs.push(Buff {
-                id: i + 1,
+                id,
                 owner,
                 ..Buff::default()
             });
@@ -184,6 +372,8 @@ mod tests {
         buffs.register(0);
         assert_eq!(ids(&buffs, 1), [3, 5, 1]);
         assert_eq!(ids(&buffs, 2), [2, 4]);
+        assert_eq!(buffs.position(1), Some(4));
+        assert_eq!(buffs.position(2), Some(0));
         let saved = buffs.clone();
         buffs.finish(0);
         buffs.finish(1);
@@ -191,6 +381,11 @@ mod tests {
         buffs.recycle(1);
         assert_eq!(ids(&buffs, 1), [5]);
         assert_eq!(ids(&buffs, 2), [2, 4]);
+        assert!(buffs.get(1).is_none());
+        assert!(buffs.get(3).is_none());
+        assert!(buffs.get(2).unwrap().dead);
+        assert_eq!(buffs.next_after(1, 1, 5), Some(1));
+        assert_eq!(buffs.next_after(1, 0, 3), None);
         let other = buffs.positions(2)[1];
         buffs.finish(other);
         let last = buffs.finished_before(2, usize::MAX).unwrap();
@@ -200,9 +395,16 @@ mod tests {
         assert!(buffs.positions(2).is_empty());
         assert_eq!(buffs.finished, 0);
         assert_eq!(ids(&buffs, 1), [5]);
+        assert_eq!(buffs.position(5), Some(0));
+        assert!(buffs.get(2).is_none() && buffs.get(4).is_none());
+        let next = buffs.allocate_id();
         buffs.clone_from(&saved);
         assert_eq!(ids(&buffs, 1), [3, 5, 1]);
         assert_eq!(ids(&buffs, 2), [2, 4]);
         assert!(buffs.iter().all(|b| b.registered && !b.dead));
+        for (pos, buff) in buffs.iter().enumerate() {
+            assert_eq!(buffs.position(buff.id), Some(pos));
+        }
+        assert_eq!(buffs.allocate_id(), next);
     }
 }

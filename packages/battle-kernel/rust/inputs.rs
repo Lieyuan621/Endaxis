@@ -1,5 +1,6 @@
 use super::*;
-use skills::CastBinding;
+use casts::CastBinding;
+use std::sync::Arc;
 
 /// 施放身份和程序索引永不随拖动改变。只有固定输入和连续组首个启用的成员进入排程。
 #[derive(Clone, Copy)]
@@ -17,11 +18,14 @@ enum Submission {
 
 #[derive(Clone, Default)]
 pub struct Schedule {
-    pub frames: Vec<i32>,
+    frames: Vec<i32>,
     anchors: Vec<Anchor>,
     /// 输入序号只在本次排程内有效，登记后的施法编号在整场战斗中不变。
     casts: Vec<usize>,
     cursor: usize,
+    groups: Vec<Group>,
+    markers: MarkerProgress,
+    edited: Option<Arc<InputTimeline>>,
     pub trial: planning::TrialProgress,
     pub playback: Option<Box<recording::Playback>>,
 }
@@ -59,8 +63,23 @@ impl Schedule {
             casts: vec![0; p.inputs.len()],
             playback: p.recording.as_ref().map(|_| Box::default()),
             cursor: 0,
+            groups: vec![Group::default(); p.groups.len()],
+            markers: MarkerProgress::default(),
+            edited: None,
             trial: planning::TrialProgress::default(),
         }
+    }
+
+    pub fn timeline<'a>(&'a self, original: &'a InputTimeline) -> &'a InputTimeline {
+        self.edited.as_deref().unwrap_or(original)
+    }
+
+    pub fn frames(&self) -> &[i32] {
+        &self.frames
+    }
+
+    pub fn edited_timeline(&self) -> Option<Arc<InputTimeline>> {
+        self.edited.clone()
     }
 
     pub fn next_input(&self) -> Option<usize> {
@@ -77,7 +96,8 @@ impl Schedule {
     }
 
     /// 只有未提交的锚点可移动，组内后续成员的实际提交时机由接续条件决定。
-    pub fn retime(&mut self, p: &InputTimeline, input: usize, frame: i32) -> bool {
+    pub fn retime(&mut self, original: &InputTimeline, input: usize, frame: i32) -> bool {
+        let p = self.edited.as_deref().unwrap_or(original);
         let pending = &mut self.anchors[self.cursor..];
         let Some(anchor) = pending.iter().find(|a| a.input == input) else {
             return false;
@@ -95,20 +115,76 @@ impl Schedule {
 }
 
 #[derive(Clone, Default)]
-pub struct Group {
+struct Group {
     next: usize,
     stopped: bool,
 }
 
-impl World {
-    pub fn replace_future(
+/// 这些游标与已提交的技能一起恢复。拾取由光环在当帧按需匹配，不占用跨帧游标。
+#[derive(Clone, Copy, Default)]
+struct MarkerProgress {
+    switch: usize,
+    targets: usize,
+    items: usize,
+    external: usize,
+    dashes: usize,
+}
+
+fn due<'a, T>(queue: &'a [T], cursor: &mut usize, ready: impl Fn(&T) -> bool) -> &'a [T] {
+    let start = *cursor;
+    while queue.get(*cursor).is_some_and(&ready) {
+        *cursor += 1;
+    }
+    &queue[start..*cursor]
+}
+
+impl Schedule {
+    pub fn control_at(&mut self, timeline: &InputTimeline, frame: i32) -> Option<usize> {
+        let next = timeline
+            .switches
+            .get(self.markers.switch)
+            .filter(|s| s.frame == frame)?;
+        self.markers.switch += 1;
+        Some(next.actor)
+    }
+
+    pub fn target_switches<'a>(
         &mut self,
-        program: &Program,
+        timeline: &'a InputTimeline,
+        frame: i32,
+    ) -> &'a [EnemySwitch] {
+        due(&timeline.target_switches, &mut self.markers.targets, |s| {
+            s.frame <= frame
+        })
+    }
+
+    pub fn items<'a>(&mut self, timeline: &'a InputTimeline, frame: i32) -> &'a [ItemUse] {
+        due(&timeline.items, &mut self.markers.items, |s| {
+            s.frame <= frame
+        })
+    }
+
+    pub fn external<'a>(&mut self, timeline: &'a InputTimeline, frame: i32) -> &'a [ExternalInput] {
+        due(&timeline.external, &mut self.markers.external, |s| {
+            s.frame <= frame
+        })
+    }
+
+    pub fn dashes<'a>(&mut self, timeline: &'a InputTimeline, frame: i32) -> &'a [DashInput] {
+        due(&timeline.dashes, &mut self.markers.dashes, |s| {
+            s.frame <= frame
+        })
+    }
+
+    fn replacement(
+        &self,
+        original: &InputTimeline,
         next: InputTimeline,
-    ) -> std::result::Result<(), BattleError> {
-        let current = self.edited_timeline.as_deref().unwrap_or(&program.timeline);
+        completed: Option<i32>,
+    ) -> std::result::Result<Self, BattleError> {
+        let current = self.timeline(original);
         if !next.origin_keys.starts_with(&current.origin_keys)
-            || (self.started
+            || (completed.is_some()
                 && (current.trial.is_some()
                     || next.trial.is_some()
                     || current.recording.is_some()
@@ -117,36 +193,36 @@ impl World {
             return Err(BattleError::InvalidInput);
         }
         let mut schedule = Schedule::new(&next);
-        let mut groups = vec![Group::default(); next.groups.len()];
-        if self.started {
+        if let Some(frame) = completed {
             // 各队列的游标属于已经完成的帧。已执行操作一致时才能沿用这些游标。
             macro_rules! check_prefix {
                 ($($field:ident),+) => {$(
-                    let before = &current.$field[..current.$field.partition_point(|v| v.frame <= self.frame)];
-                    let after = &next.$field[..next.$field.partition_point(|v| v.frame <= self.frame)];
+                    let before = &current.$field[..current.$field.partition_point(|v| v.frame <= frame)];
+                    let after = &next.$field[..next.$field.partition_point(|v| v.frame <= frame)];
                     if before != after { return Err(BattleError::InvalidInput); }
                 )+};
             }
             check_prefix!(items, external, pickups, switches, target_switches, dashes);
+            schedule.markers = self.markers;
             schedule.cursor = schedule
                 .anchors
-                .partition_point(|a| schedule.frames[a.input] <= self.frame);
-            if schedule.cursor != self.schedule.cursor {
+                .partition_point(|a| schedule.frames[a.input] <= frame);
+            if schedule.cursor != self.cursor {
                 return Err(BattleError::InvalidInput);
             }
 
             // 帧位可能已经平移，不能拿原始的输入下标或编译帧作为施法身份。
             let mut bind = |old: usize, new: usize| {
                 let mut declaration = current.inputs[old].clone();
-                declaration.frame = self.schedule.frames[old];
+                declaration.frame = self.frames[old];
                 if declaration != next.inputs[new] {
                     return Err(BattleError::InvalidInput);
                 }
-                schedule.casts[new] = self.schedule.casts[old];
+                schedule.casts[new] = self.casts[old];
                 Ok(())
             };
             for i in 0..schedule.cursor {
-                let a = self.schedule.anchors[i];
+                let a = self.anchors[i];
                 let b = schedule.anchors[i];
                 match (a.group, b.group) {
                     (None, None) => bind(a.input, b.input)?,
@@ -159,21 +235,33 @@ impl World {
                         for (&previous, &updated) in left.casts.iter().zip(&right.casts) {
                             bind(previous - 1, updated - 1)?;
                         }
-                        groups[new] = self.groups[old].clone();
+                        schedule.groups[new] = self.groups[old].clone();
                     }
                     _ => return Err(BattleError::InvalidInput),
                 }
             }
         }
+        schedule.edited = Some(Arc::new(next));
+        Ok(schedule)
+    }
+}
+
+impl World {
+    pub fn replace_future(
+        &mut self,
+        original: &InputTimeline,
+        next: InputTimeline,
+    ) -> std::result::Result<(), BattleError> {
+        let schedule =
+            self.schedule
+                .replacement(original, next, self.started.then_some(self.frame))?;
         // 拒绝不合法的更新时，已在运行的施法和旧排程都不会被部分修改。
         for (input, &cast) in schedule.casts.iter().enumerate() {
             if cast != 0 {
-                self.casts[cast - 1].binding = CastBinding::Timeline(input);
+                self.casts[cast].binding = CastBinding::Timeline(input);
             }
         }
         self.schedule = schedule;
-        self.groups = groups;
-        self.edited_timeline = Some(std::sync::Arc::new(next));
         Ok(())
     }
 }
@@ -188,7 +276,7 @@ pub struct Block {
 
 impl<'a> Engine<'a> {
     pub fn cast_input(&self, cast: usize) -> Option<&'a Input> {
-        match self.w.casts.get(cast.checked_sub(1)?)?.binding {
+        match self.w.casts.get(cast)?.binding {
             CastBinding::Timeline(index) => self.timeline.inputs.get(index),
             _ => None,
         }
@@ -197,7 +285,7 @@ impl<'a> Engine<'a> {
     // 同一连续组的成员随锚点一起登记。时间轴后缀增删时，活动技能及其派生对象仍持有原编号。
     pub fn register_input(&mut self, input: usize) -> usize {
         let placement = &self.timeline.inputs[input];
-        let cast = self.w.register_cast(
+        let cast = self.w.casts.register(
             placement.skill,
             placement.origin,
             CastBinding::Timeline(input),
@@ -208,7 +296,7 @@ impl<'a> Engine<'a> {
     }
 
     pub fn record_placement(&mut self, cast: usize, placement: &Input) {
-        let identity = &self.w.casts[cast - 1];
+        let identity = &self.w.casts[cast];
         self.log.record(
             self.w.frame,
             Event::CastPlaced {
@@ -223,12 +311,12 @@ impl<'a> Engine<'a> {
     pub fn begin_boundary(&mut self, run: &mut Cast, finished: bool) {
         let c = run.ctx;
         let k = &self.p.skills[c.skill - 1];
-        if c.cast == 0 || !self.w.casts[c.cast - 1].is_player_input() || k.block <= 0. {
+        if c.cast == 0 || !self.w.casts[c.cast].is_player_input() || k.block <= 0. {
             return;
         }
         if k.active_boundary {
             self.publish_boundary(run, finished);
-        } else if self.w.casts[c.cast - 1].boundary.is_none() {
+        } else if self.w.casts[c.cast].boundary.is_none() {
             self.w.members[c.owner - 1].ability.boundaries.push(Block {
                 cast: c.cast,
                 began: self.w.frame,
@@ -254,7 +342,7 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let block = items.remove(index);
-            self.w.casts[block.cast - 1].boundary = Some(self.w.frame);
+            self.w.casts[block.cast].boundary = Some(self.w.frame);
             self.log.record(
                 self.w.frame,
                 Event::Boundary {
@@ -270,9 +358,9 @@ impl<'a> Engine<'a> {
         let k = &self.p.skills[c.skill - 1];
         if run.boundary
             || c.cast == 0
-            || !self.w.casts[c.cast - 1].is_player_input()
+            || !self.w.casts[c.cast].is_player_input()
             || !k.active_boundary
-            || self.w.casts[c.cast - 1].boundary.is_some()
+            || self.w.casts[c.cast].boundary.is_some()
             || c.owner > self.p.actors.len()
         {
             return;
@@ -322,7 +410,7 @@ impl<'a> Engine<'a> {
             }
         }
         run.boundary = true;
-        self.w.casts[c.cast - 1].boundary = Some(self.w.frame);
+        self.w.casts[c.cast].boundary = Some(self.w.frame);
         self.log.record(
             self.w.frame,
             Event::Boundary {
@@ -335,7 +423,7 @@ impl<'a> Engine<'a> {
     // 前一段开始、到达可操作帧或被闪避打断，最早都在下一全局帧放行接续。
     fn can_continue(&self, previous: usize) -> bool {
         let input = &self.timeline.inputs[previous - 1];
-        let record = &self.w.casts[self.w.schedule.casts[previous - 1] - 1];
+        let record = &self.w.casts[self.w.schedule.casts[previous - 1]];
         let frame = self.w.frame;
         if record.began.is_none_or(|start| start >= frame) {
             return false;
@@ -380,7 +468,7 @@ impl<'a> Engine<'a> {
                         .filter(|binding| binding.program != 0)
                         .ok_or(Fault::Unsupported("missing input replacement program"))?
                         .program;
-                    self.w.casts[cast - 1].skill = program;
+                    self.w.casts[cast].skill = program;
                     by_skill = self.p.skills[program - 1].switch_to_center;
                     self.record_placement(cast, input);
                 }
@@ -389,7 +477,7 @@ impl<'a> Engine<'a> {
         if input.automatic || by_skill {
             self.change_control(owner, cast, by_skill)?
         }
-        let c = self.skill_context(owner, self.w.casts[cast - 1].skill, cast);
+        let c = self.skill_context(owner, self.w.casts[cast].skill, cast);
         self.diagnose_input(c, input.action);
         if input.plunge {
             if !self.start_plunge(c)? {
@@ -424,7 +512,7 @@ impl<'a> Engine<'a> {
     }
 
     fn stop_group(&mut self, index: usize, by: usize) {
-        let state = &mut self.w.groups[index];
+        let state = &mut self.w.schedule.groups[index];
         state.stopped = true;
         let group = &self.timeline.groups[index];
         if let Some(&next) = group.casts.get(state.next) {
@@ -463,7 +551,7 @@ impl<'a> Engine<'a> {
                 Submission::Fixed(group),
             ));
         }
-        for (index, state) in self.w.groups.iter().enumerate() {
+        for (index, state) in self.w.schedule.groups.iter().enumerate() {
             let group = &self.timeline.groups[index];
             if state.stopped || state.next == 0 || state.next >= group.casts.len() {
                 continue;
@@ -484,7 +572,7 @@ impl<'a> Engine<'a> {
         ready.sort_by_key(|r| (r.0, r.1));
         for (scheduled, _, declaration, source) in ready {
             let own = match source {
-                Submission::Group(index) if self.w.groups[index].stopped => continue,
+                Submission::Group(index) if self.w.schedule.groups[index].stopped => continue,
                 Submission::Group(index) => Some(index),
                 Submission::Fixed(group) => group,
                 Submission::Trial => {
@@ -510,7 +598,7 @@ impl<'a> Engine<'a> {
                 },
             );
             if let Some(index) = own {
-                self.w.groups[index].next += 1;
+                self.w.schedule.groups[index].next += 1;
                 if !accepted {
                     self.stop_group(index, 0)
                 }
@@ -528,7 +616,7 @@ impl<'a> Engine<'a> {
             if accepted && !matches!(source, Submission::Group(_)) {
                 let actor = self.timeline.inputs[declaration - 1].actor;
                 for (index, group) in self.timeline.groups.iter().enumerate() {
-                    let state = &self.w.groups[index];
+                    let state = &self.w.schedule.groups[index];
                     if Some(index) != own
                         && !state.stopped
                         && state.next > 0

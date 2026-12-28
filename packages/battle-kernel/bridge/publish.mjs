@@ -8,7 +8,7 @@ import {
   collectScenarioResult,
   projectSkillDiagnostics,
 } from './projection.ts';
-import { visitEvents } from './session.mjs';
+import { readEvent, visitEvents } from './session.mjs';
 import { createSkillReceipts } from './skill-receipts.mjs';
 import { enums, constants } from '../compiled/layout.mjs';
 import {
@@ -16,26 +16,73 @@ import {
   burstTypes,
   damageDetail,
   damageReceipt,
+  deferDamage,
+  rememberDamageDetail,
   effectCastId,
 } from './damage-receipt.mjs';
 
 const { GOD, BATTLE, ENEMY, ADDITIONAL_ENEMIES, POINT } = constants.entity;
 const isEnemy = n => n === ENEMY || (n >= ADDITIONAL_ENEMIES && n < POINT);
 
+const logEvents = {
+  Opened: 'TimelineActionStarted',
+  Closed: 'TimelineActionEnded',
+  Step: 'CombatStepReached',
+  Test: 'CombatConditionEvaluated',
+};
+
+function logData(meta, name, r) {
+  if (name === 'Step') return { kind: meta.instructions[r.pc].name };
+  if (name === 'Test') {
+    const ins = meta.instructions[r.pc];
+    return { kind: ins.checks?.[r.index] ?? ins.check, passed: r.passed };
+  }
+  return { startFrame: r.start };
+}
+
+function hostId(meta, n) {
+  if (n === BATTLE) return 'battle';
+  if (n === GOD) return 'god-entity';
+  if (isEnemy(n)) return meta.enemies[n === ENEMY ? 0 : n - ADDITIONAL_ENEMIES];
+  if (n >= POINT) return undefined;
+  const count = meta.actorIds.length;
+  return n > count ? 'ability-entity:' + (n - count) : meta.actorIds[n - 1];
+}
+
+function commandData(meta, skill, castId, data) {
+  data.skillId = meta.skills[skill].id;
+  if (castId !== undefined) data.castId = castId;
+  return data;
+}
+
+// 每批共享读取函数和一份只读的二进制回执，只保留日志用到的施放归属。
+// 恢复切面后会替换施放表，下一次 Wasm 调用也会覆盖原缓冲区。
+function archiveBatch(raw, meta) {
+  const placements = new Map();
+  return {
+    raw,
+    meta,
+    placements,
+    buffs: new Map(),
+    readLog(offset) {
+      const { name, data: r } = readEvent(raw, offset);
+      const sourceId = hostId(meta, r.owner);
+      const castId = r.owner <= meta.actorIds.length ? placements.get(r.cast) : undefined;
+      const data = commandData(meta, r.skill, castId, logData(meta, name, r));
+      const event = logEvents[name];
+      return sourceId === undefined ? { event, data } : { event, sourceId, data };
+    },
+  };
+}
+
 // 这里只展开已发生的事实。恢复切面时用同一帧的回执前缀和实例身份，绝不回放动作。
-export function receiptStream(plan, prefix) {
+export function receiptStream(plan, prefix, deferDetails = false) {
   const meta = { ...plan.meta, casts: prefix ? prefix.casts.slice() : [null] },
     N = meta.actorIds.length;
   if (prefix?.recordedOrigins) meta.origins = prefix.recordedOrigins.slice();
   const collector = new CombatReceiptCollector(prefix?.collector),
     buffs = new Map(prefix?.buffs);
-  const host = n => {
-    if (n === BATTLE) return 'battle';
-    if (n === GOD) return 'god-entity';
-    if (isEnemy(n)) return meta.enemies[n === ENEMY ? 0 : n - ADDITIONAL_ENEMIES];
-    if (n >= POINT) return undefined;
-    return n > N ? 'ability-entity:' + (n - N) : meta.actorIds[n - 1];
-  };
+  const host = n => hostId(meta, n);
   const entity = n => ({ kind: 'abilityEntity', instanceId: n - N });
   const runtimeSource = n => {
     if (n === GOD) return { kind: 'godEntity' };
@@ -84,9 +131,7 @@ export function receiptStream(plan, prefix) {
   });
   // 调用方交出本次事件的字段，补充技能与施放归属后直接封存。
   const command = (event, who, cast, skill, data = {}, producedBy) => {
-    data.skillId = meta.skills[skill].id;
-    const id = who <= N ? placement(cast) : undefined;
-    if (id !== undefined) data.castId = id;
+    commandData(meta, skill, who <= N ? placement(cast) : undefined, data);
     const sourceId = host(who);
     if (producedBy === undefined) addFields(event, data, sourceId);
     else add({ event, sourceId, data, producedBy });
@@ -113,9 +158,12 @@ export function receiptStream(plan, prefix) {
     producer,
     sourceSkill,
   });
-  function append(trace, diagnostic) {
-    const calculations = [],
-      pendingHits = [];
+  function append(trace, diagnostic, archived = false) {
+    const archive =
+      deferDetails && !diagnostic
+        ? archiveBatch(archived ? trace : trace.slice(), plan.meta)
+        : undefined;
+    const pendingHits = [];
     let changes = [],
       damageEffects = [];
     // 初次施加期间允许嵌套回调。每个实例独立保留刷新前的槽值，切面中的记录只读。
@@ -142,7 +190,7 @@ export function receiptStream(plan, prefix) {
       damageEffects = [];
       return { attributes, damage };
     }
-    visitEvents(trace, (name, f, r) => {
+    visitEvents(trace, (name, f, r, offset) => {
       if (diagnostic) diagnostic.offsets.push(collector.history.length);
       frame = f;
 
@@ -487,15 +535,15 @@ export function receiptStream(plan, prefix) {
           break;
         case 'Opened':
         case 'Closed':
-          command(
-            name === 'Opened' ? 'TimelineActionStarted' : 'TimelineActionEnded',
-            r.owner,
-            r.cast,
-            r.skill,
-            {
-              startFrame: r.start,
-            },
-          );
+        case 'Step':
+        case 'Test':
+          if (archive) {
+            if (r.owner <= N && !archive.placements.has(r.cast))
+              archive.placements.set(r.cast, placement(r.cast));
+            collector.history.defer(frame, frame / 30, offset, archive.readLog);
+          } else {
+            command(logEvents[name], r.owner, r.cast, r.skill, logData(meta, name, r));
+          }
           break;
         case 'Cost':
           command('SkillCostApplied', r.owner, r.cast, r.skill, {
@@ -518,17 +566,6 @@ export function receiptStream(plan, prefix) {
                 : {}),
             },
           );
-          break;
-        case 'Step':
-          command('CombatStepReached', r.owner, r.cast, r.skill, {
-            kind: meta.instructions[r.pc].name,
-          });
-          break;
-        case 'Test':
-          command('CombatConditionEvaluated', r.owner, r.cast, r.skill, {
-            kind: meta.instructions[r.pc].checks?.[r.index] ?? meta.instructions[r.pc].check,
-            passed: r.passed,
-          });
           break;
         case 'Launch': {
           const who = r.source;
@@ -882,63 +919,21 @@ export function receiptStream(plan, prefix) {
         case 'DamageZones':
         case 'DamageFormula':
         case 'Panel':
-          damageDetail(view, pendingHits.at(-1), name, r);
-          break;
-        case 'InitialValue': {
-          const skill = meta.skills[r.skill],
-            key = meta.strings[r.key];
-          calculations.push({
-            operation: 'assign',
-            left: 0,
-            right: r.value,
-            result: r.value,
-            sourceKind: 'skillBlackboard',
-            sourceSkillId: skill.id,
-            ...(skill.level === undefined ? {} : { sourceSkillLevel: skill.level }),
-            sourceKey: key,
-          });
-          break;
-        }
+        case 'InitialValue':
         case 'BuffCountValue':
-          calculations.push({
-            operation: 'assign',
-            left: 0,
-            right: r.count,
-            result: r.count,
-            sourceKind: r.by_tag ? 'buffTagStackCount' : 'buffIdStackCount',
-            rightKey: meta.strings[r.key],
-          });
-          break;
         case 'TableValue':
-          calculations.push({
-            operation: 'multiply',
-            left: r.scale,
-            right: r.arts,
-            result: r.result,
-            sourceKind: 'skillSetting',
-            sourceColumn: r.column,
-          });
-          break;
         case 'Computed': {
-          const { operation, leftKey, rightKey } = meta.instructions[r.pc];
-          const rightCalculation = r.has_right ? calculations.pop() : undefined,
-            leftCalculation = r.has_left ? calculations.pop() : undefined;
-          calculations.push({
-            operation,
-            left: r.left,
-            right: r.right,
-            result: r.result,
-            ...(leftKey ? { leftKey } : {}),
-            ...(rightKey ? { rightKey } : {}),
-            ...(leftCalculation ? { leftCalculation } : {}),
-            ...(rightCalculation ? { rightCalculation } : {}),
-          });
+          const hit = pendingHits.at(-1);
+          if (archive) rememberDamageDetail(archive, buffs, hit, name, r, offset);
+          else damageDetail(view, hit, name, r);
           break;
         }
-        case 'Strike':
-          if (calculations.length > 1) throw Error('Malformed damage calculation');
-          add(damageReceipt(pendingHits.pop(), r, calculations.pop()));
+        case 'Strike': {
+          const hit = pendingHits.pop();
+          if (archive) deferDamage(collector.history, archive, hit, frame, r, offset);
+          else add(damageReceipt(hit, r));
           break;
+        }
         case 'SpellBurst':
           add({
             event: 'SpellBurstApplied',
@@ -1056,7 +1051,7 @@ export function receiptStream(plan, prefix) {
           if (!skillReceipts(name, r)) throw Error('Missing projection for ' + name);
       }
     });
-    if (changes.length || damageEffects.length || calculations.length || pendingHits.length)
+    if (changes.length || damageEffects.length || pendingHits.length)
       throw Error('Incomplete receipt group');
     if (diagnostic) {
       diagnostic.offsets.push(collector.history.length);
@@ -1065,6 +1060,8 @@ export function receiptStream(plan, prefix) {
   }
   return {
     append,
+    // 共享切面已经将这批数据从 Wasm 输出区取出，延迟读取日志和伤害时无需再次复制。
+    appendArchived: trace => append(trace, undefined, true),
     get length() {
       return collector.history.length;
     },
@@ -1090,7 +1087,7 @@ export function publish(plan, state, raw, prefix) {
 }
 export function project(plan, state, history) {
   const result = projectCombatResult(plan, state, history);
-  return Object.freeze({ ...result, ...projectSkillDiagnostics(result.receiptHistory) });
+  return Object.freeze({ ...result, ...projectSkillDiagnostics(result.receiptHistory.summary) });
 }
 
 export function projectCombatResult(plan, state, receiptHistory) {

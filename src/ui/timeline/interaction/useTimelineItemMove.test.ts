@@ -18,18 +18,15 @@ function fixture(
   readOnly = false,
 ) {
   const events = new EventTarget();
-  class Lane {
-    readonly dataset = { trackIndex: '0' };
-    closest() {
-      return this;
-    }
-    getBoundingClientRect() {
-      return { left: 0 };
-    }
-  }
+  const bounds = { left: -250, right: 600, top: 0, bottom: 120 };
+  const viewport = Object.assign(new EventTarget(), {
+    getBoundingClientRect: vi.fn(() => ({ ...bounds })),
+    scrollLeft: 0,
+    scrollTop: 0,
+    hasPointerCapture: () => false,
+    setPointerCapture: vi.fn(),
+  });
   vi.stubGlobal('window', events);
-  vi.stubGlobal('Element', Lane);
-  vi.stubGlobal('document', { elementFromPoint: () => new Lane() });
   vi.stubGlobal(
     'requestAnimationFrame',
     vi.fn(() => 1),
@@ -76,7 +73,7 @@ function fixture(
       items: computed(() => collectTimelineItems(scenario.value)),
       selection: actionSelection,
       interactionSession,
-      viewport: shallowRef(null),
+      viewport: shallowRef(viewport as unknown as HTMLElement),
       pointerFrame,
       snapFrames: shallowRef(1),
       headerWidth: 180,
@@ -118,6 +115,8 @@ function fixture(
     locked || blocked || readOnly ? 10 : 30,
   );
   return {
+    viewport,
+    bounds,
     scenario,
     session,
     pointerFrame,
@@ -144,6 +143,53 @@ function fixture(
 }
 
 describe('timeline item move lifecycle', () => {
+  it('拖动时复用视口坐标，紧凑模式靠近上下沿也不启动滚动', () => {
+    const f = fixture();
+    try {
+      f.move(80);
+      f.move(100);
+      f.viewport.scrollLeft = 20;
+      f.events.dispatchEvent(
+        Object.defineProperty(new Event('scroll'), 'target', { value: f.viewport }),
+      );
+      f.move(100);
+      expect(f.movement.gesture.value?.delta).toBe(110);
+      expect(f.viewport.getBoundingClientRect).toHaveBeenCalledTimes(1);
+      expect(requestAnimationFrame).not.toHaveBeenCalled();
+      f.bounds.left += 5;
+      f.events.dispatchEvent(new Event('resize'));
+      f.move(100);
+      expect(f.movement.gesture.value?.delta).toBe(105);
+      // 浏览器尚未派发滚动事件，松手时仍应按实际滚动量提交。
+      f.viewport.scrollLeft = 30;
+      f.finish(100);
+      expect(f.session.snapshot.scenario.tracks[0]!.skillCasts[0]!.placement.startFrame).toBe(125);
+    } finally {
+      f.scope.stop();
+    }
+  });
+
+  it('边缘滚动使用实际滚动量更新落点，滚到尽头后停止请求动画帧', () => {
+    const f = fixture();
+    try {
+      let left = 0;
+      Object.defineProperty(f.viewport, 'scrollLeft', {
+        get: () => left,
+        set: (value: number) => (left = Math.min(5, value)),
+      });
+      f.move(600);
+      const frames = vi.mocked(requestAnimationFrame).mock.calls;
+      expect(frames).toHaveLength(1);
+      frames[0]![0](0);
+      expect(f.movement.gesture.value?.delta).toBe(595);
+      frames[1]![0](16);
+      expect(frames).toHaveLength(2);
+      expect(f.viewport.getBoundingClientRect).toHaveBeenCalledTimes(1);
+    } finally {
+      f.scope.stop();
+    }
+  });
+
   it('keeps read-only documents intact during pointer movement', () => {
     const f = fixture(false, false, null, undefined, true);
     f.finish();

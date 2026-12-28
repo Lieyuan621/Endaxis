@@ -9,6 +9,7 @@ import { projectBuffPresentation } from '../../core/projection/buffTimelineViz';
 import type { DamageTotals } from '../../core/projection/damageTotals';
 import {
   groupTimelineReceipts,
+  receiptLowerBound,
   receiptPrefixRows,
   type TimelineReceiptGroups,
 } from '../../core/projection/timelineReceipts';
@@ -46,8 +47,10 @@ export class TimelinePreview {
   readonly length: number;
   readonly rows: readonly CombatReceiptEntry[];
   readonly groups: TimelineReceiptGroups;
-  readonly origins: CombatObjectOrigins;
-  readonly buffs: ReturnType<typeof projectBuffPresentation>;
+  #display?: {
+    origins: CombatObjectOrigins;
+    buffs: ReturnType<typeof projectBuffPresentation>;
+  };
   readonly frame: number;
   readonly prefix: number;
 
@@ -73,13 +76,21 @@ export class TimelinePreview {
       prefix ? receiptPrefixRows(previous?.rows, prefix).concat(rows) : rows,
     );
     this.groups = groupTimelineReceipts(rows, previous?.groups, prefix);
-    this.origins = new CombatObjectOrigins(this.rows);
-    this.buffs = projectBuffPresentation(this.groups.effects, frame);
     Object.freeze(this);
   }
 
+  /** 过期的结果仍能提供下一次续算的前缀。只有准备显示时才需要跨前缀的来源和状态区间。 */
+  prepareDisplay() {
+    return (this.#display ??= Object.freeze({
+      origins: new CombatObjectOrigins(this.rows),
+      buffs: projectBuffPresentation(this.groups.effects, this.frame),
+    }));
+  }
+
   get(sequence: number) {
-    return this.origins.receipt(sequence);
+    if (this.#display) return this.#display.origins.receipt(sequence);
+    const row = this.rows[receiptLowerBound(this.rows, sequence)];
+    return row?.sequence === sequence ? row : undefined;
   }
 }
 

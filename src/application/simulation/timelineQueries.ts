@@ -1,6 +1,7 @@
 import type { CombatObjectRef, CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import {
   type CombatReceiptView,
+  createReceiptPrefixLookup,
   freezeReceivedReceipt,
   restoreCombatReceiptView,
 } from '../../core/combat/receipt/combatReceiptHistory';
@@ -13,7 +14,9 @@ import {
 import { CombatObjectOrigins } from '../../core/projection/combatObjectOrigins';
 import { projectDamageTotals, type DamageTotals } from '../../core/projection/damageTotals';
 import { sendReceiptChunks } from './scenarioSimulationWorkerProtocol';
-import type { TimelineDetails } from './timelinePreview';
+import { TimelinePreview, type TimelineDetails } from './timelinePreview';
+import { projectTimelineReceipt } from '../../core/projection/timelineReceipts';
+import type { ScenarioSimulationRun } from './editorSimulation';
 
 type Query =
   | { kind: 'damage'; sequence: number }
@@ -32,15 +35,96 @@ export type TimelineAnswer = { queryId: number } & (
   | { error: string }
 );
 
+/** 本次发布的明细只读对应的历史。读取单次命中无需先构造整场来源图。 */
+class TimelineArchive {
+  private index?: CombatObjectOrigins;
+  constructor(
+    private readonly scenario: ScenarioDocument,
+    readonly history: CombatReceiptView,
+  ) {}
+
+  private origins() {
+    return (this.index ??= new CombatObjectOrigins(this.history));
+  }
+
+  damage(sequence: number) {
+    const damage = this.history.get(sequence);
+    if (damage?.event !== 'DamageApplied') throw new Error('Missing damage receipt');
+    return damage;
+  }
+
+  originGraph(sequence: number, filter: OriginRelationFilter, root?: CombatObjectRef) {
+    return projectCombatOriginGraph(this.origins(), sequence, filter, root);
+  }
+
+  totals(startFrame: number) {
+    return projectDamageTotals(this.origins(), this.scenario, startFrame);
+  }
+}
+
+function localDetails(scenario: ScenarioDocument, history: CombatReceiptView): TimelineDetails {
+  let snapshot: TimelineArchive | undefined = new TimelineArchive(scenario, history);
+  function active() {
+    if (!snapshot) throw new Error('Timeline result has been released');
+    return snapshot;
+  }
+  return {
+    async damage(sequence) {
+      return active().damage(sequence);
+    },
+    async originGraph(sequence, filter, root) {
+      return active().originGraph(sequence, filter, root);
+    },
+    async totals(startFrame) {
+      return active().totals(startFrame);
+    },
+    async history() {
+      return active().history;
+    },
+    release() {
+      snapshot = undefined;
+    },
+  };
+}
+
+/** 每个本地会话只记住上次预览。与 Worker 一样，只有共享封存段的历史才能复用预览行。 */
+export function createLocalTimelinePreview() {
+  let previous:
+    | {
+        preview: WeakRef<TimelinePreview>;
+        prefix: ReturnType<typeof createReceiptPrefixLookup>;
+      }
+    | undefined;
+  return (run: ScenarioSimulationRun, scenario: ScenarioDocument) => {
+    const { receiptHistory: history } = run;
+    const base = previous?.preview.deref();
+    const prefix = base && previous ? previous.prefix(history) : 0;
+    const rows: CombatReceiptEntry[] = [];
+    history.summary.forEach(entry => {
+      const row = projectTimelineReceipt(entry);
+      if (row) rows.push(row === entry ? row : freezeReceivedReceipt(row));
+    }, prefix);
+    const receiptHistory = new TimelinePreview(
+      { length: history.length, frame: run.frame, prefix, rows },
+      localDetails(scenario, history),
+      base,
+    );
+    if (typeof WeakRef === 'function') {
+      previous = {
+        preview: new WeakRef(receiptHistory),
+        prefix: createReceiptPrefixLookup(history),
+      };
+    }
+    return Object.freeze({ ...run, receiptHistory });
+  };
+}
+
 /** Worker 按发布编号保留固定历史。换队伍、清理切面和尝试排轴均不能改写已显示的结果。 */
 export class TimelineArchives {
-  private readonly published = new Map<
-    number,
-    { scenario: ScenarioDocument; history: CombatReceiptView; origins?: CombatObjectOrigins }
-  >();
+  private readonly published = new Map<number, TimelineArchive>();
 
   retain(id: number, scenario: ScenarioDocument, history: CombatReceiptView) {
-    this.published.set(id, { scenario, history });
+    this.published.set(id, new TimelineArchive(scenario, history));
   }
 
   handle(command: TimelineCommand, post: (message: TimelineAnswer) => void) {
@@ -52,33 +136,24 @@ export class TimelineArchives {
     try {
       const snapshot = this.published.get(command.timelineId);
       if (!snapshot) throw new Error('Timeline result has been released');
-      const { history, scenario } = snapshot;
-      const origins = () => (snapshot.origins ??= new CombatObjectOrigins(history.toArray()));
       switch (query.kind) {
         case 'damage': {
-          const damage = history.get(query.sequence);
-          if (damage?.event !== 'DamageApplied') throw new Error('Missing damage receipt');
-          post({ queryId, damage });
+          post({ queryId, damage: snapshot.damage(query.sequence) });
           return;
         }
         case 'originGraph': {
-          const originGraph = projectCombatOriginGraph(
-            origins(),
-            query.sequence,
-            query.filter,
-            query.root,
-          );
+          const originGraph = snapshot.originGraph(query.sequence, query.filter, query.root);
           post({ queryId, originGraph });
           return;
         }
         case 'totals': {
           // 起始线只改变统计范围，可以在保留同一次模拟的情况下移动。
-          const totals = projectDamageTotals(origins(), scenario, query.startFrame);
+          const totals = snapshot.totals(query.startFrame);
           post({ queryId, totals });
           return;
         }
         case 'history': {
-          const { rows } = sendReceiptChunks(history, 0, chunk =>
+          const { rows } = sendReceiptChunks(snapshot.history, 0, chunk =>
             post({ queryId, rows: chunk.rows, done: false }),
           );
           post({ queryId, rows, done: true });

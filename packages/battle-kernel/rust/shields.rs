@@ -74,7 +74,7 @@ impl Engine<'_> {
                         source,
                         rule.attribute,
                         true,
-                        &self.w.active_modifiers(source),
+                        &self.w.buffs.active_modifiers(source),
                         &[],
                     )
                     .ok_or(Fault::Unsupported("unknown shield attribute"))?
@@ -105,7 +105,7 @@ impl Engine<'_> {
             .iter()
             .filter(|s| s.owner == owner)
             .filter_map(|s| {
-                let b = self.w.buffs.iter().find(|b| b.id == s.buff)?;
+                let b = self.w.buffs.get(s.buff)?;
                 (!self.p.effects[b.def - 1].shields[s.index].infinite)
                     .then_some(b.shields[s.index].value)
             })
@@ -119,7 +119,7 @@ impl Engine<'_> {
         }
         let previous = self.finite_shields(owner);
         let buffs = &self.w.buffs;
-        let def = buffs.iter().find(|b| b.id == buff).unwrap().def;
+        let def = buffs.get(buff).unwrap().def;
         for (index, rule) in self.p.effects[def - 1].shields.iter().enumerate() {
             self.w.shields.push(ActiveShield {
                 owner,
@@ -129,16 +129,13 @@ impl Engine<'_> {
             });
         }
         let ttl = |s: &ActiveShield| {
-            buffs
-                .iter()
-                .find(|b| b.id == s.buff)
-                .map_or(f64::INFINITY, |b| {
-                    if b.remaining < 0. {
-                        f64::INFINITY
-                    } else {
-                        b.remaining
-                    }
-                })
+            buffs.get(s.buff).map_or(f64::INFINITY, |b| {
+                if b.remaining < 0. {
+                    f64::INFINITY
+                } else {
+                    b.remaining
+                }
+            })
         };
         self.w.shields.sort_by(|a, b| {
             a.owner.cmp(&b.owner).then_with(|| {
@@ -176,7 +173,7 @@ impl Engine<'_> {
             if value <= 0. {
                 break;
             }
-            let Some(buff) = self.w.buffs.iter_mut().find(|b| b.id == shield.buff) else {
+            let Some(buff) = self.w.buffs.get_mut(shield.buff) else {
                 continue;
             };
             let rule = &self.p.effects[buff.def - 1].shields[shield.index];

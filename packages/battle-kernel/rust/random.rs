@@ -9,14 +9,20 @@ pub enum Kind {
 }
 
 #[derive(Clone, Default)]
-pub struct Draws {
+pub(super) struct Sampler {
+    streams: Vec<Stream>,
+    draws: Draws,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Draws {
     pub critical: usize,
     pub probability: usize,
     pub range: usize,
 }
 
 #[derive(Clone)]
-pub struct Stream {
+struct Stream {
     kind: Kind,
     owner: Owner,
     samples: Samples,
@@ -78,11 +84,7 @@ impl Engine<'_> {
         if !self.p.sampled && kind == Kind::Range {
             return 0.5;
         }
-        let root = self
-            .w
-            .casts
-            .get(cast.wrapping_sub(1))
-            .map_or(0, |id| id.root);
+        let root = self.w.casts.get(cast).map_or(0, |id| id.root_id());
         let input = self.cast_input(root).filter(|i| i.seed.is_some());
         let owner = if input.is_some() {
             Owner::Cast(root)
@@ -91,22 +93,31 @@ impl Engine<'_> {
         } else {
             Owner::Source(source)
         };
+        self.w.random.draw(kind, owner, self.p, input)
+    }
+}
+
+impl Sampler {
+    pub fn draws(&self) -> Draws {
+        self.draws
+    }
+
+    fn draw(&mut self, kind: Kind, owner: Owner, program: &Program, input: Option<&Input>) -> f64 {
         let index = self
-            .w
-            .samples
+            .streams
             .iter()
             .position(|v| v.kind == kind && v.owner == owner)
             .unwrap_or_else(|| {
-                let i = self.w.samples.len();
-                let samples = if self.p.sampled {
-                    Samples::Random(seed(kind, self.p.seed, input))
+                let i = self.streams.len();
+                let samples = if program.sampled {
+                    Samples::Random(seed(kind, program.seed, input))
                 } else {
                     Samples::Even {
                         index: 0,
-                        shift: input.map_or(0, |cast| seed(kind, self.p.seed, Some(cast))),
+                        shift: input.map_or(0, |cast| seed(kind, program.seed, Some(cast))),
                     }
                 };
-                self.w.samples.push(Stream {
+                self.streams.push(Stream {
                     kind,
                     owner,
                     samples,
@@ -115,10 +126,10 @@ impl Engine<'_> {
             });
         // 数据验收要区分结果相同、取样次数不同的两次执行。常量期望值不计作取样。
         match kind {
-            Kind::Critical => self.w.draws.critical += 1,
-            Kind::Probability => self.w.draws.probability += 1,
-            Kind::Range => self.w.draws.range += 1,
+            Kind::Critical => self.draws.critical += 1,
+            Kind::Probability => self.draws.probability += 1,
+            Kind::Range => self.draws.range += 1,
         }
-        self.w.samples[index].samples.next()
+        self.streams[index].samples.next()
     }
 }

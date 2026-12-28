@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Phase {
+enum Phase {
     #[default]
     Unspawned,
     Present,
@@ -11,62 +11,85 @@ pub enum Phase {
     Dead,
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct Life {
-    pub phase: Phase,
+/// 实例由出生表的下标定位，生命、黑板和控制状态与该实例一起创建和恢复。
+#[derive(Clone, Default)]
+pub(super) struct EnemyState {
+    pub(super) vitals: Vitals,
+    pub(super) board: Board,
+    pub(super) last_buff: usize,
+    pub(super) knock_down: knock_down::Control,
+    phase: Phase,
     next_change: usize,
     dying: bool,
 }
 
+impl EnemyState {
+    pub(super) fn new(def: &Enemy) -> Self {
+        Self {
+            vitals: Vitals::new(def.hp, def.poise),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn spawned(&self) -> bool {
+        self.phase != Phase::Unspawned
+    }
+}
+
 impl World {
     // 养成初始化与进入战斗事件先于敌人出场表绑定，此时可给已构筑的敌人注册被动。
-    pub fn enemy_present(&self, life: &Life) -> bool {
-        !self.started || life.phase == Phase::Present
+    fn enemy_present(&self, enemy: &EnemyState) -> bool {
+        !self.started || enemy.phase == Phase::Present
     }
     // 死亡清空已有 Buff 后，光环退出动作仍可通过原目标句柄施加新 Buff。
     pub fn enemy_available(&self, id: usize) -> bool {
         enemy_index(id)
-            .and_then(|i| self.lives.get(i))
-            .is_some_and(|life| !self.started || life.phase != Phase::Unspawned)
+            .and_then(|i| self.enemies.get(i))
+            .is_some_and(|life| !self.started || life.spawned())
     }
     pub fn enemy_alive(&self, id: usize) -> bool {
         enemy_index(id)
-            .and_then(|i| self.lives.get(i))
+            .and_then(|i| self.enemies.get(i))
             .is_some_and(|life| self.enemy_present(life) || life.phase == Phase::Absent)
     }
 
-    pub fn present_enemies(&self) -> impl Iterator<Item = usize> + '_ {
-        self.lives
+    pub fn targetable_enemies(&self, include_absent: bool) -> impl Iterator<Item = usize> + '_ {
+        self.enemies
             .iter()
             .enumerate()
-            .filter_map(|(i, life)| self.enemy_present(life).then_some(enemy_id(i)))
+            .filter_map(move |(i, enemy)| {
+                (self.enemy_present(enemy) || include_absent && enemy.phase == Phase::Absent)
+                    .then_some(enemy_id(i))
+            })
+    }
+
+    pub fn present_enemies(&self) -> impl Iterator<Item = usize> + '_ {
+        self.targetable_enemies(false)
     }
 
     pub fn main_enemy(&self) -> usize {
         if self
-            .lives
-            .get(self.preferred)
+            .enemies
+            .get(self.preferred_enemy)
             .is_some_and(|life| self.enemy_present(life))
         {
-            enemy_id(self.preferred)
+            enemy_id(self.preferred_enemy)
         } else {
             self.present_enemies().next().unwrap_or(NONE)
         }
     }
-}
 
-impl Engine<'_> {
     pub fn alive(&self, id: usize) -> bool {
         if enemy_index(id).is_some() {
-            return self.w.enemy_alive(id);
+            return self.enemy_alive(id);
         }
-        if (1..=self.w.members.len()).contains(&id) {
+        if (1..=self.members.len()).contains(&id) {
             return true;
         }
         id == GOD
             || self
-                .w
-                .object(id)
+                .objects
+                .get(id)
                 .is_some_and(|obj| obj.def != 0 && obj.ending.is_none())
     }
 
@@ -74,16 +97,34 @@ impl Engine<'_> {
     pub fn can_hit_entity(&self, id: usize) -> bool {
         if let Some(index) = enemy_index(id) {
             return self
-                .w
-                .lives
+                .enemies
                 .get(index)
-                .is_some_and(|life| self.w.enemy_present(life));
+                .is_some_and(|life| self.enemy_present(life));
         }
         self.alive(id)
     }
+}
+
+impl Engine<'_> {
+    // 每个阶段遍历全部敌人后再进入下一阶段。跨敌人的回调可以读取尚未回收的状态。
+    pub(super) fn tick_enemies(&mut self) -> Result {
+        for i in 0..self.w.enemies.len() {
+            self.tick_buffs(enemy_id(i))?;
+        }
+        for i in 0..self.w.enemies.len() {
+            let who = enemy_id(i);
+            if self.w.enemy_alive(who) {
+                self.tick_poise(who)?;
+            }
+        }
+        for i in 0..self.w.enemies.len() {
+            self.recycle(enemy_id(i))?;
+        }
+        Ok(())
+    }
 
     fn transition(&mut self, index: usize, frame: i32, phase: Phase) {
-        let life = &mut self.w.lives[index];
+        let life = &mut self.w.enemies[index];
         let previous = std::mem::replace(&mut life.phase, phase);
         if previous != phase {
             self.log.record(
@@ -117,29 +158,25 @@ impl Engine<'_> {
 
     pub fn advance_enemies(&mut self) -> Result {
         let frame = self.w.frame;
-        while let Some(change) = self.timeline.target_switches.get(self.w.switch_cursor) {
-            if change.frame > frame {
-                break;
-            }
-            self.w.preferred = change.index;
-            self.w.switch_cursor += 1;
+        for change in self.w.schedule.target_switches(self.timeline, frame) {
+            self.w.preferred_enemy = change.index;
         }
         for (index, plan) in self.p.lifetimes.iter().enumerate() {
-            if frame < plan.spawn || self.w.lives[index].phase == Phase::Dead {
+            if frame < plan.spawn || self.w.enemies[index].phase == Phase::Dead {
                 continue;
             }
             let who = enemy_id(index);
-            if self.w.lives[index].phase == Phase::Unspawned {
+            if !self.w.enemies[index].spawned() {
                 self.spawn_enemy(index, plan.spawn)?;
             }
             if !self.w.enemy_alive(who) {
                 continue;
             }
-            while let Some(change) = plan.changes.get(self.w.lives[index].next_change) {
+            while let Some(change) = plan.changes.get(self.w.enemies[index].next_change) {
                 if change.frame > frame || plan.death.is_some_and(|death| death <= change.frame) {
                     break;
                 }
-                self.w.lives[index].next_change += 1;
+                self.w.enemies[index].next_change += 1;
                 self.transition(
                     index,
                     change.frame,
@@ -159,7 +196,7 @@ impl Engine<'_> {
 
     pub fn enemy_health_changed(&mut self, who: usize) -> Result {
         if let Some(index) = enemy_index(who) {
-            if self.automatic_death && self.w.enemies[index].health <= 0. {
+            if self.automatic_death() && self.w.enemies[index].vitals.health <= 0. {
                 self.kill_enemy(index, self.w.frame)?;
             }
         }
@@ -168,19 +205,19 @@ impl Engine<'_> {
 
     fn kill_enemy(&mut self, index: usize, frame: i32) -> Result {
         let who = enemy_id(index);
-        if self.w.lives[index].dying || !self.w.enemy_alive(who) {
+        if self.w.enemies[index].dying || !self.w.enemy_alive(who) {
             return Ok(());
         }
-        self.w.lives[index].dying = true;
+        self.w.enemies[index].dying = true;
         let payload = Payload {
             source: who,
             target: who,
             ..Payload::default()
         };
-        if self.w.enemies[index].health != 0. {
+        if self.w.enemies[index].vitals.health != 0. {
             self.dispatch(who, Signal::beforeSetHpDirectly, payload)?;
         }
-        let old = std::mem::replace(&mut self.w.enemies[index].health, 0.);
+        let old = std::mem::replace(&mut self.w.enemies[index].vitals.health, 0.);
         if old != 0. {
             self.dispatch(who, Signal::hpChanged, payload)?;
             self.log
@@ -192,7 +229,7 @@ impl Engine<'_> {
         self.dispatch(who, Signal::ownerDead, payload)?;
         self.notify_object_death(who)?;
         self.release_buffs(who)?;
-        self.w.lives[index].dying = false;
+        self.w.enemies[index].dying = false;
         Ok(())
     }
 }

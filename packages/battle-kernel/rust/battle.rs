@@ -53,10 +53,10 @@ impl BattleState<'_> {
         self.0.started
     }
     pub fn sp(&self) -> f64 {
-        self.0.sp
+        self.0.sp.current()
     }
     pub fn returned_sp(&self) -> f64 {
-        self.0.returned
+        self.0.sp.returned()
     }
     pub fn damage(&self) -> f64 {
         self.0.damage
@@ -69,13 +69,13 @@ impl BattleState<'_> {
         self.0.schedule.next_input()
     }
     pub fn input_frames(&self) -> &[i32] {
-        &self.0.schedule.frames
+        self.0.schedule.frames()
     }
     pub fn controlled_operator(&self) -> Option<usize> {
         self.0.main.checked_sub(1)
     }
     pub fn enemy_vitals(&self) -> impl ExactSizeIterator<Item = VitalState> + '_ {
-        self.0.enemies.iter().map(VitalState::from)
+        self.0.enemies.iter().map(|e| VitalState::from(&e.vitals))
     }
     pub fn operator_vitals(&self) -> impl ExactSizeIterator<Item = VitalState> + '_ {
         self.0.members.iter().map(|m| VitalState::from(&m.vitals))
@@ -84,7 +84,7 @@ impl BattleState<'_> {
         self.0.members.iter().map(|m| m.energy)
     }
     pub fn skill_count(&self) -> usize {
-        self.0.skills.len()
+        self.0.skills.iter().len()
     }
     pub fn object_count(&self) -> usize {
         self.0.objects.iter().filter(|o| o.active()).count()
@@ -205,10 +205,7 @@ impl Battle {
     }
     /// 返回当前输入声明。平移后的实际帧位由 BattleState::input_frames 提供。
     pub fn timeline(&self) -> &InputTimeline {
-        self.world
-            .edited_timeline
-            .as_deref()
-            .unwrap_or(&self.program.timeline)
+        self.world.schedule.timeline(&self.program.timeline)
     }
     pub fn shared_program(&self) -> SharedProgram {
         SharedProgram(Arc::clone(&self.program))
@@ -276,23 +273,18 @@ impl Battle {
         operation: impl FnOnce(&mut Engine<'_>) -> super::Result<T>,
     ) -> Call<T> {
         self.faulted = true;
-        let edited = self.world.edited_timeline.clone();
+        let edited = self.world.schedule.edited_timeline();
         let timeline = edited.as_deref().unwrap_or(&self.program.timeline);
-        let result = operation(&mut Engine {
+        let mut engine = Engine::new(
+            &self.program,
             timeline,
-            automatic_death: self.program.automatic_death,
-            p: &self.program,
-            w: &mut self.world,
-            log: super::receipts::Recorder::new(&mut self.events, timeline),
+            &mut self.world,
+            &mut self.events,
             trace,
             #[cfg(feature = "coverage")]
-            visits: &mut self.visits,
-            active: Vec::new(),
-            pending: Vec::new(),
-            processing: None,
-            depth: 0,
-        });
-        let value = result.map_err(|error| {
+            &mut self.visits,
+        );
+        let value = operation(&mut engine).map_err(|error| {
             self.events.clear();
             let frame = self.world.frame;
             match error {
@@ -313,15 +305,10 @@ impl Battle {
     pub fn retime(&mut self, index: usize, frame: i32) -> Call<()> {
         self.ready()?;
         let w = &mut self.world;
-        let timeline = w
-            .edited_timeline
-            .as_deref()
-            .unwrap_or(&self.program.timeline);
-        if index >= timeline.inputs.len()
-            || frame < w.frame
+        if frame < w.frame
             || (w.started && frame == w.frame)
             || frame > self.program.end
-            || !w.schedule.retime(timeline, index, frame)
+            || !w.schedule.retime(&self.program.timeline, index, frame)
         {
             return Err(BattleError::InvalidInput);
         }
@@ -334,7 +321,7 @@ impl Battle {
         self.program
             .validate_timeline(&timeline)
             .map_err(BattleError::InvalidProgram)?;
-        self.world.replace_future(&self.program, timeline)
+        self.world.replace_future(&self.program.timeline, timeline)
     }
 
     pub fn save(&self) -> Call<Checkpoint> {
@@ -374,29 +361,106 @@ impl Battle {
 mod tests {
     use super::*;
 
+    use crate::{
+        inputs::Schedule,
+        program::{ControlSwitch, EnemySwitch, Input},
+    };
+
+    fn timeline() -> InputTimeline {
+        InputTimeline {
+            inputs: [1, 8]
+                .into_iter()
+                .enumerate()
+                .map(|(order, frame)| Input {
+                    order,
+                    frame,
+                    actor: 1,
+                    skill: 1,
+                    action: 0,
+                    automatic: false,
+                    by_skill: false,
+                    origin: 0,
+                    seed: None,
+                    seed_id: vec![],
+                    allowed_forms: vec![],
+                    board: vec![],
+                    plunge: false,
+                })
+                .collect(),
+            switches: vec![ControlSwitch { frame: 0, actor: 2 }],
+            target_switches: vec![
+                EnemySwitch { frame: 0, index: 1 },
+                EnemySwitch { frame: 5, index: 0 },
+            ],
+            items: vec![],
+            pickups: vec![],
+            dashes: vec![],
+            groups: vec![],
+            external: vec![],
+            trial: None,
+            recording: None,
+            origin_keys: vec![],
+        }
+    }
+
     #[test]
     fn snapshot_preserves_timing_and_checks_owner() {
+        let original = timeline();
         let mut world = World::default();
         world.frame = -2;
-        world.schedule.frames = vec![0, 8];
+        world.schedule = Schedule::new(&original);
         let owner = Arc::new(());
         let mut cut = Checkpoint::capture(&owner, &world);
         world.frame = 3;
-        world.schedule.frames[1] = 9;
+        assert!(world.schedule.retime(&original, 1, 9));
+        assert_eq!(world.schedule.frames(), &[1, 9]);
         assert_eq!(cut.state().unwrap().frame(), -2);
-        assert_eq!(cut.state().unwrap().input_frames(), &[0, 8]);
+        assert_eq!(cut.state().unwrap().input_frames(), &[1, 8]);
         assert!(matches!(
             cut.checked(&Arc::new(())),
             Err(BattleError::ForeignCheckpoint)
         ));
         world.clone_from(cut.checked(&owner).unwrap());
         assert_eq!(world.frame, -2);
-        assert_eq!(world.schedule.frames[1], 8);
+        assert_eq!(world.schedule.frames(), &[1, 8]);
         cut.saved = None;
         assert!(matches!(
             cut.checked(&owner),
             Err(BattleError::ReleasedCheckpoint)
         ));
+    }
+
+    #[test]
+    fn replacing_future_inputs_keeps_consumed_markers_and_rejects_edited_history() {
+        let original = timeline();
+        let mut world = World::default();
+        world.schedule = Schedule::new(&original);
+        world.frame = 0;
+        world.started = true;
+        assert_eq!(world.schedule.control_at(&original, 0), Some(2));
+        assert_eq!(world.schedule.target_switches(&original, 0).len(), 1);
+
+        let mut changed = timeline();
+        changed.inputs[1].frame = 11;
+        changed.target_switches[0].index = 0;
+        assert_eq!(
+            world.replace_future(&original, changed),
+            Err(BattleError::InvalidInput)
+        );
+        assert_eq!(world.schedule.frames(), &[1, 8]);
+
+        let mut future = timeline();
+        future.inputs[1].frame = 11;
+        future.target_switches[1].frame = 4;
+        world.replace_future(&original, future).unwrap();
+        let edited = world.schedule.edited_timeline().unwrap();
+        assert_eq!(world.schedule.frames(), &[1, 11]);
+        assert_eq!(world.schedule.control_at(&edited, 0), None);
+        assert!(world.schedule.target_switches(&edited, 3).is_empty());
+        assert_eq!(
+            world.schedule.target_switches(&edited, 4),
+            &edited.target_switches[1..]
+        );
     }
 
     #[test]

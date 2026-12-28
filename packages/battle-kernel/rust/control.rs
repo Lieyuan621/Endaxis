@@ -2,14 +2,8 @@ use super::*;
 
 impl Engine<'_> {
     pub fn manual_control(&mut self) -> Result {
-        if let Some(next) = self
-            .timeline
-            .switches
-            .get(self.w.next_control)
-            .filter(|s| s.frame == self.w.frame)
-        {
-            self.w.next_control += 1;
-            return self.change_control(next.actor, 0, false);
+        if let Some(actor) = self.w.schedule.control_at(self.timeline, self.w.frame) {
+            return self.change_control(actor, 0, false);
         }
         let Some(request) = self.recorded_frame().and_then(|s| s.control.as_ref()) else {
             return Ok(());
@@ -28,7 +22,7 @@ impl Engine<'_> {
                 let Some(&id) = rotation[start..]
                     .iter()
                     .chain(&rotation[..start])
-                    .find(|&&id| id != old && self.alive(id))
+                    .find(|&&id| id != old && self.w.alive(id))
                 else {
                     return Ok(());
                 };
@@ -36,7 +30,7 @@ impl Engine<'_> {
             }
         };
         if actor != old
-            && self.alive(actor)
+            && self.w.alive(actor)
             && self.w.members[actor - 1]
                 .center
                 .switch_ready
@@ -214,7 +208,7 @@ impl<'a> Engine<'a> {
 
     // 处决先按按钮选技条件筛选。中断窗口只在确定实际候选技能后判断。
     pub fn available_finisher(&self, owner: usize) -> Option<usize> {
-        if self.w.presentation || !self.alive(owner) || self.in_air(owner) {
+        if self.w.presentation || !self.w.alive(owner) || self.in_air(owner) {
             return None;
         }
         let actor = &self.p.actors[owner - 1];
@@ -242,7 +236,7 @@ impl<'a> Engine<'a> {
         let actor = &self.p.actors[owner - 1];
         let k = &self.p.skills[c.skill - 1];
         if action == Category::comboSkill {
-            if let Some((first, w)) = self.first_combo() {
+            if let Some((first, w)) = self.w.combo.front(&self.p.actors).window {
                 if first == owner && w.slot == 0 {
                     return Ok(Some(w.skill));
                 }
@@ -277,12 +271,7 @@ impl<'a> Engine<'a> {
         if let Some(key) = self.available_finisher(owner) {
             return Ok(Some(key));
         }
-        let active = self
-            .w
-            .skills
-            .iter()
-            .find(|r| r.ctx.owner == owner)
-            .map(|r| r.ctx.cast);
+        let active = self.w.skills.current(owner).map(|r| r.ctx.cast);
         let key = self.basic_route(owner, active).skill;
         if key == 0 {
             Err(4)
@@ -349,12 +338,12 @@ impl<'a> Engine<'a> {
             issue = true;
             self.log.record(self.w.frame, event);
         }
-        self.w.casts[c.cast - 1].input_issue = issue;
+        self.w.casts[c.cast].input_issue = issue;
     }
 
     // 一次性接续与手排诊断使用同一套打断规则。试探阶段不发布诊断。
     pub fn input_interruption(&self, c: Context, assessed: usize) -> Option<Event> {
-        let current = self.w.skills.iter().find(|v| v.ctx.owner == c.owner)?;
+        let current = self.w.skills.current(c.owner)?;
         let k = &self.p.skills[c.skill - 1];
         let old = &self.p.skills[current.ctx.skill - 1];
         let (transition, kind) = if assessed == k.id {

@@ -4,21 +4,26 @@ use conditions::matches;
 use rules::compare;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReentryHost {
+enum ReentryHost {
     Listener { owner: usize, response: usize },
     Modifier(ModifierId),
     Apply { owner: usize },
+}
+
+/// 同步动作可能再次调用自身。仅当前调用链参与重入判断。
+#[derive(Default)]
+pub(super) struct CallStack {
+    active: Vec<(usize, ReentryHost)>,
+    depth: u32,
 }
 
 impl Engine<'_> {
     // 伤害等动作可以同步结束、禁用或释放宿主。下一步须重新检查，已开始的动作仍执行清理。
     fn can_execute_action(&self, c: Context, scope: &Scope) -> bool {
         match scope.sequence_owner {
-            SequenceOwner::Buff(id) | SequenceOwner::BuffResponse(id) => self
-                .w
-                .buffs
-                .owned_by(c.owner)
-                .any(|b| b.id == id && b.enabled && !b.dead),
+            SequenceOwner::Buff(id) | SequenceOwner::BuffResponse(id) => {
+                self.w.buffs.enabled(id).is_some_and(|b| b.owner == c.owner)
+            }
             SequenceOwner::PassiveResponse(order) => {
                 self.w.passives.iter().any(|p| p.order == order)
             }
@@ -115,17 +120,17 @@ impl Engine<'_> {
         if pc == 0 {
             return Ok(true);
         }
-        if self.depth >= 80 {
+        if self.calls.depth >= 80 {
             return Err(Fault::Unsupported("recursive graph"));
         }
-        self.depth += 1;
-        let active = self.active.len();
+        self.calls.depth += 1;
+        let active = self.calls.active.len();
         let result = self.sequence(c, s, pc, instant);
-        self.active.truncate(active);
+        self.calls.active.truncate(active);
         if s.semantic_host != 0 {
             self.sync_semantic(c, s)?;
         }
-        self.depth -= 1;
+        self.calls.depth -= 1;
         result
     }
     fn sequence(
@@ -179,10 +184,10 @@ impl Engine<'_> {
             };
             if let Some(host) = host {
                 let key = (pc, host);
-                if self.active.contains(&key) {
+                if self.calls.active.contains(&key) {
                     return Ok(false);
                 }
-                self.active.push(key);
+                self.calls.active.push(key);
             }
             let trace = self.begin_node(c, s, pc, trace::EXECUTE);
             if c.skill > 0
@@ -243,7 +248,7 @@ impl Engine<'_> {
                 }
             }
             if host.is_some() {
-                self.active.pop();
+                self.calls.active.pop();
             }
             if !passed {
                 return Ok(false);
@@ -329,12 +334,7 @@ impl Engine<'_> {
                 return Ok(passed || always);
             }
             Op::CurrentLayers { key } => {
-                let Some(buff) = self
-                    .w
-                    .buffs
-                    .iter()
-                    .find(|b| c.producer == Producer::Buff(b.id))
-                else {
+                let Some(buff) = c.producer.buff().and_then(|id| self.w.buffs.get(id)) else {
                     return Err(Fault::Unsupported("layer read outside buff lifecycle"));
                 };
                 self.event_number(c, &mut s.board, key, buff.layers as f64, false);
@@ -354,7 +354,7 @@ impl Engine<'_> {
                     .into_iter()
                     .flat_map(|who| self.w.buffs.owned_by(who))
                     .filter(|b| {
-                        b.registered && !b.dead && (!same || self.w.same_cast(c.cast, b.ctx.cast))
+                        b.registered && !b.dead && (!same || self.w.casts.same(c.cast, b.ctx.cast))
                     })
                     .map(|b| {
                         // 按 ID 逐项累加，重复 ID 也会重复计数。标签查询只匹配一次。
@@ -434,11 +434,10 @@ impl Engine<'_> {
                 self.add_party(pc, c, s, who)?;
             }
             Op::FinishParent => {
-                let id = self
-                    .w
-                    .buffs
-                    .iter()
-                    .find(|b| c.producer == Producer::Buff(b.id))
+                let id = c
+                    .producer
+                    .buff()
+                    .and_then(|id| self.w.buffs.get(id))
                     .map_or(0, |b| b.global);
                 if id == 0 {
                     return Ok(false);
@@ -776,7 +775,7 @@ impl Engine<'_> {
                                 "ability entity duration must be finite",
                             ));
                         }
-                        let o = self.w.object_mut(id).filter(|o| o.def != 0).ok_or(
+                        let o = self.w.objects.get_mut(id).filter(|o| o.def != 0).ok_or(
                             Fault::Unsupported("missing ability entity for duration assignment"),
                         )?;
                         if o.lifetime >= 0. {
@@ -795,11 +794,11 @@ impl Engine<'_> {
                 }
             }
             Op::SetEntityTargets { ref target } => {
-                if self.w.object(c.owner).is_none_or(|o| o.def == 0) {
+                if self.w.objects.get(c.owner).is_none_or(|o| o.def == 0) {
                     return Ok(false);
                 }
                 let group = self.targets(c, s, target)?;
-                let o = self.w.object_mut(c.owner).unwrap();
+                let o = self.w.objects.get_mut(c.owner).unwrap();
                 o.ctx.input = group.first().copied().unwrap_or(NONE);
                 o.targets = group;
             }
@@ -899,11 +898,10 @@ impl Engine<'_> {
                         let batch = self
                             .w
                             .buffs
-                            .iter()
+                            .owned_by(owner)
                             .filter(|b| {
                                 b.registered
                                     && !b.dead
-                                    && b.owner == owner
                                     && (!specific || sources.first() == Some(&b.ctx.source))
                                     && matches(tags, mode, |k| {
                                         self.p.effects[b.def - 1].tags.contains(&k)
@@ -917,11 +915,10 @@ impl Engine<'_> {
                         let batch = self
                             .w
                             .buffs
-                            .iter()
+                            .owned_by(owner)
                             .filter(|b| {
                                 b.registered
                                     && !b.dead
-                                    && b.owner == owner
                                     && (!specific || sources.first() == Some(&b.ctx.source))
                                     && self.p.effects[b.def - 1].id == *id
                             })

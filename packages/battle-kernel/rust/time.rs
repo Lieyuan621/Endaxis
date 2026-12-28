@@ -1,6 +1,30 @@
 use super::*;
 use rules::{bezier, bezier_parameter};
 
+#[derive(Default, Clone)]
+pub(super) struct Clocks {
+    local: Vec<Dilation>,
+    global: Vec<Dilation>,
+    ignored: Vec<usize>,
+    bindings: Vec<ScaleBinding>,
+    next: usize,
+}
+
+#[derive(Clone)]
+struct Dilation {
+    actor: usize,
+    action_cast: usize,
+    id: usize,
+    curve: usize,
+    elapsed: f64,
+    ctx: Context,
+    target: usize,
+    scale: f64,
+    ignored: Vec<usize>,
+    duration: f64,
+    influence: f64,
+}
+
 /// 同一宿主本帧的推进量。顿帧可在回调中改变，不跨宿主保存。
 #[derive(Clone, Copy)]
 pub(super) struct FrameTime {
@@ -46,7 +70,33 @@ fn sample(keys: &[Knot], t: f64) -> f64 {
         parameter,
     )
 }
+#[repr(u8)]
+enum Phase {
+    Expired = 0,
+    Started = 1,
+    Rejected = 2,
+    Replaced = 3,
+    Stopped = 4,
+}
+
 impl Dilation {
+    fn event(&self, phase: Phase) -> Event {
+        Event::Clock {
+            phase: phase as u8,
+            id: self.id,
+            target: self.target,
+            actor: self.actor,
+            cast: self.ctx.cast,
+            cause: self.ctx.producer,
+            curve: self.curve,
+            scale: self.scale,
+            duration: self.duration,
+            origin: self.ctx.origin,
+            owner: self.ctx.owner,
+            skill: self.ctx.skill,
+            action_cast: self.action_cast,
+        }
+    }
     fn tick(&mut self, def: &Curve, dt: f64) {
         if !def.keys.is_empty() {
             let progress = if self.duration > 0. {
@@ -62,7 +112,7 @@ impl Dilation {
 
 // 来源变化按发射顺序同步传播。初值使用 additionalScale，后续数值通知取来源的 selfScale。
 #[derive(Clone, Copy)]
-pub struct ScaleBinding {
+struct ScaleBinding {
     id: usize,
     source: usize,
     inherited: f64,
@@ -83,7 +133,7 @@ impl Engine<'_> {
         for query in queries {
             match query {
                 ObjectQuery::Current => {
-                    let owner = self.w.object(c.owner).ok_or(Fault::Unsupported(
+                    let owner = self.w.objects.get(c.owner).ok_or(Fault::Unsupported(
                         "time dilation requires an ability entity owner",
                     ))?;
                     if owner.active() {
@@ -103,18 +153,18 @@ impl Engine<'_> {
                                 "time dilation context requires ability entities",
                             ));
                         }
-                        if self.w.object(id).is_some_and(|o| o.active()) {
+                        if self.w.objects.get(id).is_some_and(|o| o.active()) {
                             ids.push(id)
                         }
                     }
                 }
                 ObjectQuery::Children { filters } => {
-                    for o in &self.w.objects {
+                    for o in self.w.objects.iter() {
                         if o.def != 0
                             && o.source == actor
                             && filters
                                 .iter()
-                                .all(|q| self.tag_query(self.w.buff_source(o.id), q))
+                                .all(|q| self.tag_query(self.w.objects.buff_source(o.id), q))
                         {
                             ids.push(o.id);
                         }
@@ -141,7 +191,7 @@ impl Engine<'_> {
             self.clock_objects(c, s, self.effect_operator(c, actor), objects, false)?
         };
         for id in targets.into_iter().filter(|&id| !is_point(id)) {
-            self.ignore_global(id, ignore);
+            self.w.time.ignore_global(id, ignore);
             if revert {
                 s.overrides.push((s.interval, id, !ignore));
             }
@@ -166,8 +216,8 @@ impl Engine<'_> {
         let actor = self.effect_operator(c, def.actor);
         let mut ids = vec![];
         if ultimate {
-            let source = if c.skill != 0 && self.w.object(c.owner).is_some() {
-                self.w.object_source(c.owner)
+            let source = if c.skill != 0 && self.w.objects.get(c.owner).is_some() {
+                self.w.objects.source(c.owner)
             } else {
                 c.source
             };
@@ -202,7 +252,7 @@ impl Engine<'_> {
             }
             if include_target {
                 if attacker.is_some() {
-                    ids.extend(group.into_iter().map(|id| self.w.buff_source(id)));
+                    ids.extend(group.into_iter().map(|id| self.w.objects.buff_source(id)));
                 } else {
                     ids.extend(group);
                 }
@@ -217,26 +267,6 @@ impl Engine<'_> {
             }
         }
         Ok(())
-    }
-    fn dilation(&mut self, event: u8, d: &Dilation) {
-        self.log.record(
-            self.w.frame,
-            Event::Clock {
-                phase: event,
-                id: d.id,
-                target: d.target,
-                actor: d.actor,
-                cast: d.ctx.cast,
-                cause: d.ctx.producer,
-                curve: d.curve,
-                scale: d.scale,
-                duration: d.duration,
-                origin: d.ctx.origin,
-                owner: d.ctx.owner,
-                skill: d.ctx.skill,
-                action_cast: d.action_cast,
-            },
-        );
     }
     fn start_clock(
         &mut self,
@@ -256,11 +286,10 @@ impl Engine<'_> {
                 "invalid time dilation duration or constant",
             ));
         }
-        self.w.next_clock += 1;
-        let mut d = Dilation {
+        let d = Dilation {
             actor: self.effect_operator(ctx, def.actor),
             action_cast: self.bound_action_cast(ctx),
-            id: self.w.next_clock,
+            id: self.w.time.allocate_id(),
             curve,
             elapsed: 0.,
             ctx: Context {
@@ -276,73 +305,112 @@ impl Engine<'_> {
         if link {
             s.own_clock(d.id);
         }
+        let frame = self.w.frame;
+        self.w.time.start(d, constant, &self.p.curves, |event| {
+            self.log.record(frame, event)
+        });
+        Ok(())
+    }
+    pub fn update_clocks(&mut self) {
+        let frame = self.w.frame;
+        self.w
+            .time
+            .advance(&self.p.curves, |event| self.log.record(frame, event));
+        self.w
+            .markers
+            .advance(&self.w.time, self.w.members.len(), self.w.enemies.len());
+    }
+    pub fn stop_clock(&mut self, id: usize) {
+        if let Some(d) = self.w.time.stop(id) {
+            self.log.record(self.w.frame, d.event(Phase::Stopped));
+        }
+    }
+}
+
+impl Clocks {
+    fn allocate_id(&mut self) -> usize {
+        self.next += 1;
+        self.next
+    }
+
+    fn start(
+        &mut self,
+        mut d: Dilation,
+        constant: f64,
+        curves: &[Curve],
+        mut emit: impl FnMut(Event),
+    ) {
+        let def = &curves[d.curve - 1];
         if !def.bypass {
-            let n = if def.global {
-                self.w.global.len()
-            } else {
-                self.w.clocks.len()
-            };
-            for i in (0..n).rev() {
-                let clocks = if def.global {
-                    &mut self.w.global
-                } else {
-                    &mut self.w.clocks
-                };
+            let clocks = self.list_mut(def.global);
+            for i in (0..clocks.len()).rev() {
                 let other = &clocks[i];
-                if other.target != target || self.p.curves[other.curve - 1].slot != def.slot {
+                if other.target != d.target || curves[other.curve - 1].slot != def.slot {
                     continue;
                 }
-                if self.p.curves[other.curve - 1].priority > def.priority {
-                    self.dilation(2, &d);
-                    return Ok(());
+                if curves[other.curve - 1].priority > def.priority {
+                    emit(d.event(Phase::Rejected));
+                    return;
                 }
                 let replaced = clocks.remove(i);
-                self.dilation(3, &replaced);
+                emit(replaced.event(Phase::Replaced));
             }
         }
         d.scale = constant;
         d.tick(def, 0.);
-        self.dilation(1, &d);
-        if def.global {
-            self.w.global.push(d)
-        } else {
-            self.w.clocks.push(d)
-        }
+        emit(d.event(Phase::Started));
+        self.list_mut(def.global).push(d);
         self.refresh_inherited();
-        Ok(())
     }
-    pub fn update_clocks(&mut self) {
-        let global_dt = DT * self.global_scale();
+
+    fn advance(&mut self, curves: &[Curve], mut emit: impl FnMut(Event)) {
+        let global_dt = self.global_delta();
         for global in [false, true] {
             let len = if global {
-                self.w.global.len()
+                self.global.len()
             } else {
-                self.w.clocks.len()
+                self.local.len()
             };
             for i in (0..len).rev() {
-                let clocks = if global {
-                    &mut self.w.global
-                } else {
-                    &mut self.w.clocks
-                };
+                let clocks = self.list_mut(global);
                 let d = &mut clocks[i];
-                let def = &self.p.curves[d.curve - 1];
+                let def = &curves[d.curve - 1];
                 if d.duration >= 0. && d.elapsed > d.duration + EPS {
                     let expired = clocks.remove(i);
                     self.refresh_inherited();
-                    self.dilation(0, &expired);
+                    emit(expired.event(Phase::Expired));
                 } else {
                     d.tick(def, if def.scaled { global_dt } else { DT });
                     self.refresh_inherited();
                 }
             }
         }
-        self.advance_marker_clocks();
     }
+
+    fn stop(&mut self, id: usize) -> Option<Dilation> {
+        for global in [false, true] {
+            let clocks = self.list_mut(global);
+            if let Some(i) = clocks.iter().position(|d| d.id == id) {
+                let d = clocks.remove(i);
+                self.refresh_inherited();
+                return Some(d);
+            }
+        }
+        None
+    }
+
+    fn list_mut(&mut self, global: bool) -> &mut Vec<Dilation> {
+        if global {
+            &mut self.global
+        } else {
+            &mut self.local
+        }
+    }
+
     fn active_global(&self) -> Option<&Dilation> {
         let mut scale = f64::MAX;
         let mut current = None;
-        for d in &self.w.global {
+        for d in &self.global {
             if d.scale < scale - EPS {
                 scale = d.scale;
                 current = Some(d)
@@ -350,7 +418,11 @@ impl Engine<'_> {
         }
         current
     }
-    pub fn global_scale(&self) -> f64 {
+    pub fn global_delta(&self) -> f64 {
+        DT * self.global_scale()
+    }
+
+    fn global_scale(&self) -> f64 {
         self.active_global().map_or(1., |d| d.scale)
     }
     pub(super) fn frame_time(&self, id: usize) -> FrameTime {
@@ -369,44 +441,27 @@ impl Engine<'_> {
             },
         }
     }
-    pub fn stop_clock(&mut self, id: usize) {
-        for global in [false, true] {
-            let clocks = if global {
-                &mut self.w.global
-            } else {
-                &mut self.w.clocks
-            };
-            if let Some(i) = clocks.iter().position(|d| d.id == id) {
-                let d = clocks.remove(i);
-                self.refresh_inherited();
-                self.dilation(4, &d);
-                return;
-            }
-        }
-    }
     fn local_scale(&self, id: usize) -> f64 {
         let inherited = self
-            .w
-            .scale_bindings
+            .bindings
             .iter()
             .find(|b| b.id == id)
             .map_or(1., |b| b.inherited);
-        self.w
-            .clocks
+        self.local
             .iter()
             .filter(|d| d.target == id)
             .fold(inherited, |a, d| a * d.scale)
     }
     fn ignores_global(&self, id: usize) -> bool {
-        self.w.ignore_global.contains(&id) || self.w.global.iter().any(|d| d.ignored.contains(&id))
+        self.ignored.contains(&id) || self.global.iter().any(|d| d.ignored.contains(&id))
     }
     fn set_ignore(&mut self, id: usize, ignore: bool) {
         if ignore {
-            if !self.w.ignore_global.contains(&id) {
-                self.w.ignore_global.push(id);
+            if !self.ignored.contains(&id) {
+                self.ignored.push(id);
             }
         } else {
-            self.w.ignore_global.retain(|&v| v != id);
+            self.ignored.retain(|&v| v != id);
         }
     }
     pub fn ignore_global(&mut self, id: usize, ignore: bool) {
@@ -425,13 +480,13 @@ impl Engine<'_> {
         self.effective_scale(id, self.global_scale(), self.local_scale(id))
     }
     pub fn inherit_time_scale(&mut self, id: usize, source: usize) -> Result {
-        if source == id || self.w.scale_bindings.iter().any(|b| b.id == id) {
+        if source == id || self.bindings.iter().any(|b| b.id == id) {
             return Err(Fault::Unsupported("invalid time-scale inheritance"));
         }
         // 投射物按身份递增分配，发射来源必定先于新实例存在。
         let ignores = self.ignores_global(source);
         let source_final = self.entity_scale(source);
-        self.w.scale_bindings.push(ScaleBinding {
+        self.bindings.push(ScaleBinding {
             id,
             source,
             inherited: 1.,
@@ -442,17 +497,17 @@ impl Engine<'_> {
         Ok(())
     }
     pub fn release_time_scale(&mut self, id: usize) {
-        if let Some(i) = self.w.scale_bindings.iter().position(|b| b.id == id) {
-            self.w.scale_bindings.remove(i);
+        if let Some(i) = self.bindings.iter().position(|b| b.id == id) {
+            self.bindings.remove(i);
             self.ignore_global(id, false);
         }
     }
     fn refresh_inherited(&mut self) {
-        for i in 0..self.w.scale_bindings.len() {
-            let binding = self.w.scale_bindings[i];
+        for i in 0..self.bindings.len() {
+            let binding = self.bindings[i];
             let ignores = self.ignores_global(binding.source);
             if binding.source_ignores_global != ignores {
-                self.w.scale_bindings[i].source_ignores_global = ignores;
+                self.bindings[i].source_ignores_global = ignores;
                 self.set_ignore(binding.id, ignores);
             }
             let local = self.local_scale(binding.source);
@@ -461,8 +516,8 @@ impl Engine<'_> {
             if delta <= (1e-6 * scale.abs().max(binding.source_final.abs())).max(1.121039e-44) {
                 continue;
             }
-            self.w.scale_bindings[i].source_final = scale;
-            self.w.scale_bindings[i].inherited = local;
+            self.bindings[i].source_final = scale;
+            self.bindings[i].inherited = local;
         }
     }
     // 顿帧即时影响后续宿主；强制全局与自身倍率的时钟不受忽略全局开关影响。
@@ -470,6 +525,6 @@ impl Engine<'_> {
         DT * self.entity_scale(id)
     }
     pub fn global_and_local_delta(&self, id: usize) -> f64 {
-        DT * self.global_scale() * self.local_scale(id)
+        self.global_delta() * self.local_scale(id)
     }
 }

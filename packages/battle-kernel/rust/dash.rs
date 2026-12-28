@@ -3,7 +3,6 @@ use super::*;
 // 连续闪避计时由玩家共用，窗体和临时 Buff 的生命周期归各自的主控干员。
 #[derive(Clone, Default)]
 pub struct Controller {
-    next: usize,
     elapsed: Option<f64>,
     count: usize,
     pub spent: f64,
@@ -52,7 +51,7 @@ impl Center {
 
 impl Engine<'_> {
     pub fn advance_centers(&mut self) {
-        let global = self.global_scale() * DT * 30.;
+        let global = self.w.time.global_delta() * 30.;
         if let Some(time) = self.w.dash.elapsed.as_mut() {
             *time += global
         }
@@ -60,7 +59,7 @@ impl Engine<'_> {
             if self.w.members[i].ability.jump.is_some() {
                 self.advance_free_jump(i + 1);
             }
-            let delta = self.delta(i + 1) * 30.;
+            let delta = self.w.time.delta(i + 1) * 30.;
             let c = &mut self.w.members[i].center;
             c.block = (c.block - delta).max(0.);
             c.allow = (c.allow - delta).max(0.);
@@ -69,12 +68,11 @@ impl Engine<'_> {
     }
 
     pub fn apply_dashes(&mut self) -> Result {
+        let dashes = self.w.schedule.dashes(self.timeline, self.w.frame);
         if let Some(dodge) = self.recorded_frame().and_then(|frame| frame.dodge.as_ref()) {
             let actor = self.w.main;
-            let manual = self
-                .timeline
-                .dashes
-                .get(self.w.dash.next)
+            let manual = dashes
+                .first()
                 .is_some_and(|d| d.frame == self.w.frame && !d.success);
             if actor != 0 && !manual {
                 self.enter_dash(
@@ -90,11 +88,7 @@ impl Engine<'_> {
                 )?;
             }
         }
-        while let Some(d) = self.timeline.dashes.get(self.w.dash.next) {
-            if d.frame > self.w.frame {
-                break;
-            }
-            self.w.dash.next += 1;
+        for d in dashes {
             if d.frame != self.w.frame {
                 continue;
             }
@@ -164,7 +158,7 @@ impl Engine<'_> {
             .iter()
             .enumerate()
             .fold(0u32, |v, (i, &active)| v | ((active as u32) << i));
-        if press.is_some() && (flags != 0 || self.w.dash.overdraft || !self.alive(owner)) {
+        if press.is_some() && (flags != 0 || self.w.dash.overdraft || !self.w.alive(owner)) {
             return Ok(());
         }
         let shared = &mut self.w.dash;
@@ -179,12 +173,8 @@ impl Engine<'_> {
         }
         self.leave_dash(owner)?;
         self.cancel_plunge(owner);
-        let (cast, program, native, frame) = self
-            .w
-            .skills
-            .iter()
-            .find(|r| r.ctx.owner == owner)
-            .map_or((0, 0, 0, 0.), |r| {
+        let (cast, program, native, frame) =
+            self.w.skills.current(owner).map_or((0, 0, 0, 0.), |r| {
                 (
                     r.ctx.cast,
                     r.ctx.skill,
