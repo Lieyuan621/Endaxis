@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { formatFrameSeconds } from '../timeFormatting';
-import type { TimelineViewport } from '../useTimelineViewport';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { EaTooltip } from '@/design-system';
 /**
@@ -25,7 +24,6 @@ import {
 import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
 import {
   durationBarLayout,
-  hitInBlockRange,
   skillCooldownColor,
   skillTypeColor,
   type TimelineBlockDisplay,
@@ -60,7 +58,6 @@ const props = defineProps<
       warningFallbackText: string;
       /** 技能块上的独立命中点标记，点击后打开命中详情。 */
       hits: readonly TimelineHitMarkerView[];
-      viewport: TimelineViewport;
       /** 由该技能产生的时间膨胀流光，沿用旧版从技能块左侧开始并裁剪到块内。 */
       timeDilationSegments?: readonly { readonly left: number; readonly width: number }[];
       pxPerFrame: number;
@@ -153,21 +150,6 @@ onBeforeUnmount(() => {
   if (hovered.value) setHovered(false);
 });
 
-const visibleHits = computed<readonly TimelineHitMarkerView[] | undefined>(previous => {
-  const hits = props.hits;
-  if (hits.length === 0) return undefined;
-  const range = props.viewport.tracks;
-  if (!range) return hits;
-  const start = range.left - props.left;
-  const end = range.right - props.left;
-  const visible = hits.filter(hit => hitInBlockRange(hit, start, end));
-  if (visible.length === 0) return undefined;
-  if (visible.length === hits.length) return hits;
-  return previous?.length === visible.length && visible.every((hit, i) => hit === previous[i])
-    ? previous
-    : visible;
-});
-
 function markerStyle(marker: TimelineHitMarkerView): Record<string, string> {
   return {
     left: `${projectTimelineHitMarkerLeftPx(marker.leftPx)}px`,
@@ -231,7 +213,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
     </template>
     <span v-if="durationPending" class="duration-pending-mark" aria-hidden="true"></span>
     <span
-      v-for="hit in visibleHits"
+      v-for="hit in hits"
       :key="`${hit.hitId}:${hit.executionFrame ?? 'preview'}`"
       class="hit-marker"
       :class="{

@@ -1,4 +1,5 @@
 import { createTimelineAxis } from '../timelineGeometry';
+import { useTimelineViewport } from '../useTimelineViewport';
 import { describe, expect, it } from 'vitest';
 import { computed, createSSRApp, h, type Component } from 'vue';
 import { createI18n } from 'vue-i18n';
@@ -14,6 +15,52 @@ function createApp(component: Component) {
 }
 
 describe('失衡资源曲线的节点显示', () => {
+  it('按视口保留边缘圆点和同帧变更，滚动和导出不改变曲线或读数', async () => {
+    const draw = (scrollLeft: number, renderAll = false) =>
+      renderToString(
+        createApp({
+          setup() {
+            const viewport = useTimelineViewport(
+              computed(() => scrollLeft),
+              computed(() => 400),
+              180,
+              computed(() => renderAll),
+            );
+            return () =>
+              h(TimelineResourceCurves, {
+                curve: {
+                  resource: 'poise',
+                  maxValue: 300,
+                  points: [0, 254, 254, 914, 1200].map((frame, sequence) => ({
+                    frame,
+                    time: frame / 30,
+                    sequence,
+                    value: 300 - sequence * 10,
+                  })),
+                },
+                viewport,
+                timelineWidth: 1300,
+                durationFrames: 1300,
+                cursorFrame: 1200,
+                axis: createTimelineAxis(0, 1, true),
+                trackHeaderWidth: 180,
+              });
+          },
+        }),
+      );
+    const first = await draw(0);
+    const scrolled = await draw(180 + 256);
+    const full = await draw(180 + 256, true);
+    const circles = (html: string) => [...html.matchAll(/<circle[^>]* cx="(\d+)"/g)].map(m => m[1]);
+    expect(circles(first)).toEqual(['180', '434', '434']);
+    expect(circles(scrolled)).toEqual(['434', '434', '1094']);
+    expect(circles(full)).toEqual(['180', '434', '434', '1094', '1380']);
+    for (const html of [first, scrolled]) {
+      expect(html.match(/<path [^>]+>/g)).toEqual(full.match(/<path [^>]+>/g));
+      expect(html.match(/<small[^>]*><span[^>]*>([^<]+)/)?.[1]).toBe('40');
+    }
+  });
+
   it('显示节点位置和跨越节点后的条纹时段', async () => {
     const html = await renderToString(
       createApp({

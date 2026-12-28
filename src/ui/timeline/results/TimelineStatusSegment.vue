@@ -62,8 +62,7 @@ const emit = defineEmits<{
           :tabindex="interactive ? 0 : undefined"
           :aria-label="interactive ? title : undefined"
           @click.stop="interactive && emit('activate')"
-          @keydown.enter.stop.prevent="interactive && emit('activate')"
-          @keydown.space.stop.prevent="interactive && emit('activate')"
+          @keydown.enter.space.stop.prevent="interactive && emit('activate')"
         >
           <template v-if="$slots.content" #default
             ><span class="timeline-status-segment__content"><slot name="content" /></span

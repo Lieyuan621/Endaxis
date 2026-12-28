@@ -75,11 +75,11 @@ export function useHitDetailSelection(props: HitSelectionProps, emit: HitDetailE
       emit('setWeaknessBreakStagger', weaknessKey.value, stagger);
   }
   const expanded = reactive({
-    attack: new Set<number>(),
-    critical: new Set<number>(),
-    multiplier: new Set<number>(),
+    attack: new Set<string | number>(),
+    critical: new Set<string | number>(),
+    multiplier: new Set<string | number>(),
   });
-  function toggle(group: keyof typeof expanded, key: number) {
+  function toggle(group: keyof typeof expanded, key: string | number) {
     const open = expanded[group];
     if (open.has(key)) open.delete(key);
     else open.add(key);
@@ -87,7 +87,7 @@ export function useHitDetailSelection(props: HitSelectionProps, emit: HitDetailE
   function collapse() {
     for (const group of Object.values(expanded)) group.clear();
   }
-  // 回执序号只在当前结果内有效；换一组结果后不能继承上一组的展开状态。
+  // 回执序号只在本次结果内有效。重算后仅保留仍在组内的稳定命中身份。
   watch(
     [damageEntries, () => props.initialSequence],
     ([entries, initial], [previous, oldInitial]) => {
@@ -103,7 +103,12 @@ export function useHitDetailSelection(props: HitSelectionProps, emit: HitDetailE
           : -1;
       damageIndex.value =
         index >= 0 ? index : Math.max(0, initialHit ? entries.indexOf(initialHit) : 0);
-      collapse();
+      const identities = new Set(entries.map(entry => entry.data?.hitIdentity));
+      for (const group of Object.values(expanded)) {
+        for (const key of group) {
+          if (typeof key !== 'string' || !identities.has(key)) group.delete(key);
+        }
+      }
     },
     { immediate: true },
   );

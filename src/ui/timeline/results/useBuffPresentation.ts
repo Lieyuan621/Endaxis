@@ -34,11 +34,11 @@ interface BuffPresentation {
   readonly tooltip: string;
   readonly icon: string | undefined;
 }
-/** 全局回执序号会随其他技能的编辑变化。同一实例同帧切段时按显示顺序区分。 */
+/** 拖动技能会改变帧位和全局回执序号。用实例内的分段顺序复用已挂载的状态条。 */
 export function createBuffSegmentKey() {
   const counts = new Map<string, number>();
   return (segment: BuffTimelineSegment) => {
-    const key = `${segment.targetId}:${segment.buffId}:${segment.instanceId}:${segment.startFrame}`;
+    const key = `${segment.targetId}:${segment.buffId}:${segment.instanceId}`;
     const index = counts.get(key) ?? 0;
     counts.set(key, index + 1);
     return `${key}:${index}`;

@@ -38,6 +38,7 @@ import { summarizeLastHitBuffs } from './lastHitBuffSummary';
 import { hasHitOverride } from '../../../core/projection/hitEffectProjection';
 import type { layoutEnemyEffects } from './enemyDamageHitLayout';
 import { findBuffDamageSegment } from './enemyBuffDamageHits';
+import { enemyDamageHitInView } from './enemyEffectViewport';
 import { ENEMY_STATUS_CONTENT_TOP, enemyStatusRowSize } from './monitorSectionMinimums';
 import { ArrowLeft } from '@element-plus/icons-vue';
 
@@ -102,33 +103,55 @@ const rowPitch = computed(() => iconSize.value + 4);
 const durationBarColor = useDurationBarColor();
 const ICON_TOP = ENEMY_STATUS_CONTENT_TOP;
 
-// 状态内容保持时间轴世界坐标；滚动只平移容器，避免逐项重算 Buff 详情与图标。
-
 const width = computed(() => Math.max(1, props.trackHeaderWidth + props.timelineWidth));
 
 // 能力实体借用敌人状态区的布局，点击仍按实体身份查询。
-const entitySegments = computed(() =>
-  [...props.statusRows.entityLanes].flatMap(([segment, lane]) =>
-    segment.kind === 'abilityEntityCount' ? [{ ...segment, lane }] : [],
-  ),
-);
-const entityDamageHits = computed(() =>
-  (props.entityHits ?? []).map(hit => ({
-    ...hit,
-    top: entityTop(hit.lane) + iconSize.value - 3 + hit.stackIndex * 7,
-  })),
-);
+const entitySegments = computed(() => {
+  const range = props.viewport?.enemy;
+  const x = props.axis.monitorX;
+  const result = [];
+  for (const [segment, lane] of props.statusRows.entityLanes) {
+    if (segment.kind !== 'abilityEntityCount') continue;
+    const left = x(segment.startFrame);
+    const right = x(segment.endFrame);
+    if (range && (left > range.right || Math.max(left + iconSize.value + 3, right) < range.left))
+      continue;
+    result.push({
+      segment: { ...segment, lane },
+      left,
+      width: Math.max(0, right - left - iconSize.value - 2),
+    });
+  }
+  return result;
+});
 function entityTop(lane: number) {
   return ICON_TOP + lane * rowPitch.value;
 }
+function hitTop(row: number, stackIndex = 0) {
+  return entityTop(row) + iconSize.value - 3 + stackIndex * 7;
+}
+const entityDamageHits = computed(() => {
+  const range = props.viewport?.enemy;
+  const result = [];
+  for (const hit of props.entityHits ?? []) {
+    const x = props.axis.monitorX(hit.frame);
+    if (enemyDamageHitInView(range, x)) result.push({ hit, x });
+  }
+  return result;
+});
 const damageBuffs = computed(() => indexBuffSegments(props.viz.damageBuffs ?? []));
-const damageHits = computed(() =>
-  props.statusRows.damageHits.map(({ group, row, standalone }) => {
+const damageHits = computed(() => {
+  const range = props.viewport?.enemy;
+  const result = [];
+  for (const { group, row, standalone } of props.statusRows.damageHits) {
     const entry = group[0]!;
+    // 与附着行共用布局，伤害不参与图标横向错位。独立图标使用默认的 20px。
+    const x = props.axis.monitorX(entry.frame);
+    if (!enemyDamageHitInView(range, x, standalone ? 20 : 0)) continue;
     const buff = standalone
       ? findBuffDamageSegment(entry, damageBuffs.value.forDamage(entry))
       : undefined;
-    return {
+    result.push({
       sequence: entry.sequence,
       hasOverride: group.some(hasHitOverride),
       standaloneIcon: standalone
@@ -136,17 +159,13 @@ const damageHits = computed(() =>
           props.damageIcon(entry) ??
           DEFAULT_GAME_ICON_PATH)
         : undefined,
-      x: props.axis.monitorX(entry.frame),
-      top:
-        ICON_TOP +
-        // 与附着行共用布局；伤害不参与图标横向错位。
-        row * rowPitch.value +
-        iconSize.value -
-        3,
+      x,
+      top: hitTop(row),
       title: props.damageTitle(group, standalone),
-    };
-  }),
-);
+    });
+  }
+  return result;
+});
 
 const lastHitSummary = computed(() =>
   summarizeLastHitBuffs(props.statusRows.segments, props.snapshotFrame),
@@ -158,13 +177,14 @@ const visibleLastHitBuffs = computed(() =>
   })),
 );
 const lastHitBuffOverflow = computed(() => lastHitSummary.value.overflow);
-const contentHeight = computed(() =>
-  Math.max(
-    ICON_TOP + props.statusRows.rowCount * rowPitch.value,
-    ...damageHits.value.map(hit => hit.top + 12),
-    ...entityDamageHits.value.map(hit => hit.top + 12),
-  ),
-);
+// 横向滚动只改变挂载的命中点，纵向滚动范围始终由全轴决定。
+const contentHeight = computed(() => {
+  let bottom = ICON_TOP + props.statusRows.rowCount * rowPitch.value;
+  for (const { row } of props.statusRows.damageHits) bottom = Math.max(bottom, hitTop(row) + 12);
+  for (const hit of props.entityHits ?? [])
+    bottom = Math.max(bottom, hitTop(hit.lane, hit.stackIndex) + 12);
+  return bottom;
+});
 function scrollEffects(event: WheelEvent) {
   const viewport = event.currentTarget;
   if (!(viewport instanceof HTMLElement)) return;
@@ -250,27 +270,23 @@ function scrollEffects(event: WheelEvent) {
         <TimelineEnemyEffectMarkers
           :markers="viz.markers"
           :positions="statusRows.markerPositions"
+          :range="viewport?.enemy"
           :icon-size="iconSize"
           :top="ICON_TOP"
           :frame-px="axis.monitorX"
           @open-damage-detail="emit('open-damage-detail', $event)"
         />
         <TimelineStatusSegment
-          v-for="segment in entitySegments"
+          v-for="{ segment, left, width } in entitySegments"
           :key="`${segment.operatorId}:${segment.abilityEntityId}:${segment.startFrame}:${segment.entities.map(entity => entity.instanceId).join(',')}`"
-          :left="axis.monitorX(segment.startFrame)"
+          :left="left"
           :top="entityTop(segment.lane)"
           :title="t(segment.nameKey)"
           :icon-width="iconSize"
           :icon-height="iconSize"
           :count="segment.entities.length > 1 ? segment.entities.length : undefined"
           :icon="resolveImage(segment.icon)"
-          :width="
-            Math.max(
-              0,
-              axis.monitorX(segment.endFrame) - axis.monitorX(segment.startFrame) - iconSize - 2,
-            )
-          "
+          :width="width"
           :duration-color="
             resolveDurationBarColor(durationBarColor, 'enemy', { buffId: segment.abilityEntityId })
           "
@@ -278,10 +294,10 @@ function scrollEffects(event: WheelEvent) {
           @activate="emit('open-entity-detail', segment, t(segment.nameKey))"
         />
         <TimelineDamageHit
-          v-for="hit in entityDamageHits"
+          v-for="{ hit, x } in entityDamageHits"
           :key="`${hit.castId}:${hit.hitId}:${hit.frame}`"
-          :x="axis.monitorX(hit.frame)"
-          :y="hit.top"
+          :x="x"
+          :y="hitTop(hit.lane, hit.stackIndex)"
           :title="hit.title"
           :has-override="hit.hasOverride"
           @activate="emit('open-entity-hit', hit)"

@@ -11,7 +11,7 @@ import { ENEMY_STATUS_CONTENT_TOP } from './monitorSectionMinimums';
 import { computed } from 'vue';
 import { useDurationBarColor } from './durationBarColorContext';
 import type { AttachmentConversion } from '../../../core/projection/enemyEffectViz';
-import { projectBuffTimelineColors } from './buffTimelineColors';
+import { createBuffColorResolver } from './buffTimelineColors';
 import { useI18n } from 'vue-i18n';
 import type { PositionedDisplayBuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
 import { corrosionTooltipAtOffset, showBuffLayerBadge } from './buffDisplayName';
@@ -38,7 +38,7 @@ const emit = defineEmits<{
 const iconSize = computed(() => props.rowSize ?? 18);
 const durationBarColor = useDurationBarColor();
 const colors = computed(() =>
-  projectBuffTimelineColors(
+  createBuffColorResolver(
     props.segments,
     props.attachmentConversions ?? [],
     durationBarColor.value,
@@ -67,14 +67,18 @@ const items = computed(() => {
   const x = monitor ? props.axis.monitorX : props.axis.x;
   const result = [];
   const segmentKey = createBuffSegmentKey();
+  const size = iconSize.value;
+  const resolveColors = colors.value;
+  const { hiddenIcons, presentation: presenter } = props;
   for (const segment of props.segments) {
+    // 按完整顺序编号，滚动时移出视口的同一实例前段也参与计数。
+    const key = segmentKey(segment);
     const start = x(segment.startFrame);
     const right = x(segment.durationEndFrame ?? segment.endFrame);
-    if (range && (Math.max(start + iconSize.value, right) < range.left || start > range.right))
-      continue;
-    const presentation = props.presentation.presentationFor(segment);
-    const hideIcon = props.hiddenIcons?.has(segment) ?? false;
-    const left = start + (hideIcon ? iconSize.value : 0);
+    if (range && (Math.max(start + size, right) < range.left || start > range.right)) continue;
+    const presentation = presenter.presentationFor(segment);
+    const hideIcon = hiddenIcons?.has(segment) ?? false;
+    const left = start + (hideIcon ? size : 0);
     result.push({
       segment,
       ...presentation,
@@ -82,13 +86,13 @@ const items = computed(() => {
         t,
         te,
       }),
-      ...colors.value.get(segment)!,
-      key: segmentKey(segment),
+      ...resolveColors(segment),
+      key,
       left,
       hideIcon,
       top: top(segment),
       attachment: (monitor ? attachmentBuffIds : operatorAttachments).has(segment.buffId),
-      width: Math.max(0, right - start - iconSize.value - (monitor ? 2 : 4)),
+      width: Math.max(0, right - start - size - (monitor ? 2 : 4)),
     });
   }
   return result;

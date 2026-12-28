@@ -179,6 +179,7 @@ export function resolveBuffEffectSummary(
 ): string | undefined {
   if (!segment.enabled) return undefined;
   if (isCorrosionTimelineBuff(segment.buffId)) return i18n.t('buffEffects.corrosionOverTime');
+  if (!segment.attributeEffects?.length && !segment.damageEffects?.length) return undefined;
   const attributes = aggregateAttributeEffects(segment.attributeEffects ?? []);
   const resistances = [
     'PhysicalResistance',

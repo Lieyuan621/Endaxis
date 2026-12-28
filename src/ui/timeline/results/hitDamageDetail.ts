@@ -46,7 +46,7 @@ interface DetailRow {
 interface DamageDetail {
   readonly attributeSources: Readonly<Record<string, readonly DetailRow[]>>;
   readonly formulaTooltip?: string;
-  readonly key: number;
+  readonly key: string | number;
   readonly headline: number;
   readonly expectedDamage: number;
   readonly criticalDamage: number;
@@ -813,7 +813,7 @@ export function projectHitDamageDetail(
         ),
       ]),
     ),
-    key: entry.sequence,
+    key: typeof data.hitIdentity === 'string' ? data.hitIdentity : entry.sequence,
     headlineLabel: formulaLabel,
     headline: formulaResult,
     isForced: forced,

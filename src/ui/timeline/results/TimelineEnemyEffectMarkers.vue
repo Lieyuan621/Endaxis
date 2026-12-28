@@ -6,10 +6,13 @@ import { elementalAttachments } from '../../../data/buffs/elementalAttachments';
 import { resolveImage } from '../../imageResources';
 import { DEFAULT_GAME_ICON_PATH, getSpellBurstIconPath } from '../../gameAssetPaths';
 import { resolveBuffDisplayName } from './buffDisplayName';
+import type { TimelineViewport } from '../useTimelineViewport';
+import { enemyMarkerXInView } from './enemyEffectViewport';
 import TimelineStatusMarker from './TimelineStatusMarker.vue';
 const props = defineProps<{
   markers: readonly EnemyEffectMarker[];
   positions: readonly { row: number; slot: number }[];
+  range?: TimelineViewport['tracks'];
   iconSize: number;
   top: number;
   framePx: (frame: number) => number;
@@ -22,8 +25,13 @@ function spellBurstTitle(burstType: string | undefined): string {
   return te(key) ? t(key) : `${t('timeline.effect.burst')} ${burstType}`;
 }
 
-const markers = computed(() =>
-  props.markers.map((marker, index) => {
+const markers = computed(() => {
+  const { markers, positions, range, iconSize, framePx, top } = props;
+  const result = [];
+  for (const [index, marker] of markers.entries()) {
+    const position = positions[index];
+    const x = enemyMarkerXInView(range, framePx(marker.frame), position?.slot ?? 0, iconSize);
+    if (x === undefined) continue;
     const attachment =
       marker.kind === 'attachmentTrigger'
         ? elementalAttachments.buffs.find(
@@ -39,19 +47,20 @@ const markers = computed(() =>
       marker.kind === 'attachmentTrigger'
         ? resolveBuffDisplayName(attachment?.id ?? marker.element ?? '', { t, te })
         : spellBurstTitle(marker.burstType);
-    return {
+    result.push({
       key: `${index}:${marker.kind}:${marker.frame}:${marker.burstType ?? ''}`,
       icon,
       damageSequence: marker.damageSequence,
       hasOverride: marker.hasOverride,
       // 瞬时标记的角标表示一次触发，不表示新增持续附着层数。
       badge: 1,
-      x: props.framePx(marker.frame) + (props.positions[index]?.slot ?? 0) * (props.iconSize + 2),
-      top: props.top + (props.positions[index]?.row ?? 0) * (props.iconSize + 4),
+      x,
+      top: top + (position?.row ?? 0) * (iconSize + 4),
       title,
-    };
-  }),
-);
+    });
+  }
+  return result;
+});
 </script>
 <template>
   <TimelineStatusMarker

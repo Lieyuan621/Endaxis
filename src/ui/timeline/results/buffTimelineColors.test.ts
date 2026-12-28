@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import type { BuffTimelineSegment } from '../../../core/projection/buffTimelineViz';
-import { projectBuffTimelineColors } from './buffTimelineColors';
+import { createBuffColorResolver } from './buffTimelineColors';
 import { normalizeDurationBarColorPrefs } from './durationBarColor';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
 
@@ -34,14 +34,14 @@ it('附着转换把明确后继的颜色传到共享连接线，并遵循面板�
     outputInstanceId: 2,
   };
   const prefs = normalizeDurationBarColorPrefs({ surfaces: { track: false, enemy: true } });
-  const colors = projectBuffTimelineColors([head, tail], [conversion], prefs, 'enemy');
-  const from = colors.get(head)!;
+  const colors = createBuffColorResolver([head, tail], [conversion], prefs, 'enemy');
+  const from = colors(head);
   expect(from.color).toBeTruthy();
-  expect(from.endColor).toBe(colors.get(tail)!.color);
+  expect(from.endColor).toBe(colors(tail).color);
   expect(from.endColor).not.toBe(from.color);
-  const unlinked = projectBuffTimelineColors([head, tail], [], prefs, 'enemy').get(head)!;
+  const unlinked = createBuffColorResolver([head, tail], [], prefs, 'enemy')(head);
   expect(unlinked.endColor).toBe(unlinked.color);
-  const track = projectBuffTimelineColors([head, tail], [conversion], prefs, 'track').get(head)!;
+  const track = createBuffColorResolver([head, tail], [conversion], prefs, 'track')(head);
   expect(track.color).toBe('#8c8c8c');
   expect(track.endColor).toBe(track.color);
   const html = await renderToString(

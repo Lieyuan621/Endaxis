@@ -65,13 +65,18 @@ const {
   toggle,
   onClose,
 } = useHitDetailSelection(props, emit);
-const fullEntry = useTimelineQuery(() => {
+const { result: fullEntry, pending } = useTimelineQuery(() => {
   const hit = selectedEntry.value;
   return hit && props.objects.details ? props.objects.details.damage(hit.sequence) : hit;
 });
-const detail = computed(
-  () => fullEntry.value && projectHitDamageDetail(fullEntry.value, props, labels.value),
-);
+const detail = computed<ReturnType<typeof projectHitDamageDetail> | undefined>(previous => {
+  // 同一命中重算时保留已展示的明细，避免用旧回执和新来源重新拼装。
+  if (pending.value) {
+    const identity = selectedEntry.value?.data?.hitIdentity;
+    return typeof identity === 'string' && previous?.key === identity ? previous : undefined;
+  }
+  return fullEntry.value && projectHitDamageDetail(fullEntry.value, props, labels.value);
+});
 const attackRows = computed(() => {
   const hit = detail.value;
   if (!hit?.attackDetail) return null;
@@ -125,7 +130,7 @@ const criticalLabel = computed(() => {
           ><EaChevronIcon :size="14"
         /></EaButton>
       </div>
-      <div v-if="detail" :key="detail.key" class="ea-detail-breakdown">
+      <div v-if="detail && selectedEntry" :key="detail.key" class="ea-detail-breakdown">
         <template v-if="detail.contextRows.length > 0">
           <div class="section-label">{{ labels.context }}</div>
           <table class="stat-table hit-context">
@@ -354,7 +359,11 @@ const criticalLabel = computed(() => {
             </template>
           </tbody>
         </table>
-        <CombatObjectOriginGraph v-bind="objects" kind="damage" :sequence="detail.key" />
+        <CombatObjectOriginGraph
+          v-bind="objects"
+          kind="damage"
+          :sequence="selectedEntry.sequence"
+        />
       </div>
       <div v-else class="hit-detail-empty">—</div>
 

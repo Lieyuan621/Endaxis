@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { describe, expect, it } from 'vitest';
-import { projectDurationBars, skillBlockInView } from './results/timelineBlockDisplay';
+import { projectDurationBars, visibleSkillBlockHits } from './results/timelineBlockDisplay';
 import { useTimelineViewport } from './useTimelineViewport';
 
 describe('时间轴横向可见范围', () => {
@@ -43,11 +43,15 @@ describe('时间轴横向可见范围', () => {
     const layout = { left: 20, width: 40 };
     const hits = [10, 300].map(leftPx => ({ hitId: String(leftPx), stepKey: 'hit', leftPx }));
     const visible = (left: number, right: number) =>
-      skillBlockInView({ left, right }, layout, hits, undefined, 2);
-    expect(visible(60, 160)).toBe(true);
-    expect(visible(100, 200)).toBe(false);
-    expect(visible(220, 320)).toBe(true);
-    expect(visible(321, 421)).toBe(false);
+      visibleSkillBlockHits({ left, right }, layout, hits, undefined, 2);
+    expect(visible(60, 160)).toEqual([]);
+    expect(visible(100, 200)).toBeUndefined();
+    expect(visible(220, 320)).toEqual([hits[1]]);
+    expect(visible(321, 421)).toBeUndefined();
+    expect(visibleSkillBlockHits(undefined, layout, hits, undefined, 2)).toBe(hits);
+    expect(
+      visibleSkillBlockHits({ left: 100, right: 200 }, layout, hits, undefined, 2, true),
+    ).toEqual([]);
   });
 
   it('冷却和强化持续条按各自偏移与缩放判断，包含向左延伸的区间', () => {
@@ -59,7 +63,7 @@ describe('时间轴横向可见范围', () => {
       [{ castId: 'a', startFrame: 40, endFrame: 60, completed: false }],
     );
     const visible = (left: number, right: number, scale: number) =>
-      skillBlockInView({ left, right }, layout, [], bars, scale);
+      visibleSkillBlockHits({ left, right }, layout, [], bars, scale) !== undefined;
     expect(visible(340, 380, 2)).toBe(true);
     expect(visible(340, 380, 1)).toBe(false);
     expect(visible(10, 100, 2)).toBe(true);

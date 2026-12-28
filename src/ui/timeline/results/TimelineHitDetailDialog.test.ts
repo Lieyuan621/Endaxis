@@ -889,6 +889,7 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
     state.damageIndex.value = 0;
     expect(state.criticalSelection.value).toBe(false);
     state.toggle('critical', 7);
+    state.toggle('attack', 'second');
     expect(state.expanded.critical.has(7)).toBe(true);
     state.setCriticalSelection(null);
     state.setWeaknessSelection(true);
@@ -902,6 +903,7 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
     expect(state.damageIndex.value).toBe(0);
     expect(state.criticalKey.value).toBe('second');
     expect(state.expanded.critical.size).toBe(0);
+    expect(state.expanded.attack.has('second')).toBe(true);
     const current = () =>
       projectHitDamageDetail(
         state.selectedEntry.value!,
@@ -909,7 +911,12 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
         { ...labels, ...props.labels },
       );
     const detail = current();
-    expect(detail).toMatchObject({ headline: 85, headlineLabel: '强制非暴击伤害', isForced: true });
+    expect(detail).toMatchObject({
+      key: 'second',
+      headline: 85,
+      headlineLabel: '强制非暴击伤害',
+      isForced: true,
+    });
     const resultRow = () => current().multiplierRows.find(row => row.label === '结果')!;
     expect(resultRow()).toMatchObject({
       detail: '未暴击',

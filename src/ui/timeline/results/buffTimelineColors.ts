@@ -7,21 +7,17 @@ import {
   type DurationColorSurface,
 } from './durationBarColor';
 
-/** 颜色跟随明确的转换实例；布局、可见性和坐标由调用方决定。 */
-export function projectBuffTimelineColors<T extends BuffTimelineSegment>(
+/** 转换关系基于全轴建立，颜色只为实际显示的段计算。 */
+export function createBuffColorResolver<T extends BuffTimelineSegment>(
   segments: readonly T[],
   conversions: readonly AttachmentConversion[],
   preferences: DurationBarColorPrefs,
   surface: DurationColorSurface,
 ) {
   const links = projectAttachmentConversionLinks(segments, conversions);
-  return new Map(
-    segments.map(segment => [
-      segment,
-      {
-        color: resolveDurationBarColor(preferences, surface, segment),
-        endColor: resolveDurationBarColor(preferences, surface, links.get(segment) ?? segment),
-      },
-    ]),
-  );
+  return (segment: T) => {
+    const color = resolveDurationBarColor(preferences, surface, segment);
+    const next = links.get(segment);
+    return { color, endColor: next ? resolveDurationBarColor(preferences, surface, next) : color };
+  };
 }

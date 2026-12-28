@@ -37,28 +37,27 @@ export function durationBarLayout(bar: TimelineDurationBar, pxPerFrame: number) 
   };
 }
 
-export function hitInBlockRange(hit: TimelineHitMarkerView, start: number, end: number) {
-  const offset = projectTimelineHitMarkerLeftPx(hit.leftPx);
-  return offset >= start && offset <= end;
-}
-
-/** 命中点、冷却条和强化条可以越过块边缘，命中点之间的空白不占显示范围。 */
-export function skillBlockInView(
-  range: NonNullable<TimelineViewport['tracks']>,
+/** 块、命中、持续条都在视口外时省略整块。选中和拖动中的块仍需挂载。 */
+export function visibleSkillBlockHits<T extends TimelineHitMarkerView>(
+  range: TimelineViewport['tracks'],
   layout: Pick<TimelineSkillBlockLayout, 'left' | 'width'>,
-  hits: readonly TimelineHitMarkerView[],
+  hits: readonly T[],
   bars: readonly TimelineDurationBar[] | undefined,
   pxPerFrame: number,
-): boolean {
+  keepMounted = false,
+): readonly T[] | undefined {
+  if (!range) return hits;
   const start = range.left - layout.left;
   const end = range.right - layout.left;
-  if (start <= layout.width && end >= 0) return true;
-  if (end >= 0 && hits.some(hit => hitInBlockRange(hit, start, end))) return true;
+  const visible = hits.filter(hit => {
+    const offset = projectTimelineHitMarkerLeftPx(hit.leftPx);
+    return offset >= start && offset <= end;
+  });
+  if (keepMounted || visible.length || (start <= layout.width && end >= 0)) return visible;
   for (const bar of bars ?? noDurationBars) {
     const { left, width } = durationBarLayout(bar, pxPerFrame);
-    if (left <= end && left + width >= start) return true;
+    if (left <= end && left + width >= start) return visible;
   }
-  return false;
 }
 
 const noDurationBars = [] as const;

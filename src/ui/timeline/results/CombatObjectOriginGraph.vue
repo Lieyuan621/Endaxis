@@ -78,7 +78,7 @@ const relationOptions = computed(() => [
 function selectRelation(value: EaSelectValue | EaSelectValue[]) {
   if (typeof value === 'string') filter.value = value as OriginRelationFilter;
 }
-const sourceGraph = useTimelineQuery(() => {
+const { result: sourceGraph } = useTimelineQuery(() => {
   if (!open.value) return;
   return props.details
     ? props.details.originGraph(props.sequence, filter.value, props.root)

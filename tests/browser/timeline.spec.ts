@@ -86,14 +86,24 @@ test('暴击方框保留标签并同步三态的原生勾选状态', async ({ pa
   const critical = dialog.getByRole('checkbox', { name: '暴击', exact: true });
   const label = dialog.locator('.el-dialog__footer').getByText('暴击', { exact: true });
   await expect(critical).toHaveJSProperty('indeterminate', true);
+  const breakdown = await dialog.locator('.ea-detail-breakdown').elementHandle();
+  const attack = dialog.locator('.expandable-row').first();
+  await attack.click();
+  await expect(attack.locator('.expand-icon')).toHaveClass(/is-open/);
   await label.click();
   await expect(critical).toHaveJSProperty('checked', true);
+  await expect(dialog.locator('.damage-label')).toHaveText('强制暴击伤害');
+  expect(await breakdown.evaluate(node => node.isConnected)).toBe(true);
+  await expect(attack.locator('.expand-icon')).toHaveClass(/is-open/);
   await critical.press('Space');
   await expect(critical).toHaveJSProperty('checked', false);
   await expect(critical).toHaveJSProperty('indeterminate', false);
+  await expect(dialog.locator('.damage-label')).toHaveText('强制非暴击伤害');
   await label.click();
   await expect(critical).toHaveJSProperty('indeterminate', true);
   await expect(critical).toHaveJSProperty('checked', false);
+  await expect(dialog.locator('.damage-label')).toHaveText('期望伤害');
+  expect(await breakdown.evaluate(node => node.isConnected)).toBe(true);
   await expect(dialog.getByRole('checkbox', { name: '打断敌人蓄力' })).not.toBeChecked();
 });
 

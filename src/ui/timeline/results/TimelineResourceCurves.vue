@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import type { TimelineAxis } from '../timelineGeometry';
+import type { TimelineViewport } from '../useTimelineViewport';
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 /** 每个资源监控区只渲染自己的曲线。干员终结技能量由各自的轨道展示。 */
 import { computed, ref, watch } from 'vue';
@@ -28,6 +29,7 @@ const props = defineProps<{
   durationFrames: number;
   cursorFrame: number;
   axis: TimelineAxis;
+  viewport?: TimelineViewport;
   /** 时间轴内容区左侧轨道头宽度；曲线从这里开始画，和标尺对齐。 */
   trackHeaderWidth: number;
   poiseBrokenSegments?: readonly PoiseSegment[];
@@ -92,24 +94,29 @@ const labels = computed(() => ({
   ),
 }));
 
-function pointX(frame: number): number {
-  return props.trackHeaderWidth + props.axis.monitorX(frame);
-}
-
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
-function pointY(value: number): number {
+// 每次缩放或尺寸变化只读取一遍绘图参数，整条曲线共用同一组换算。
+const pointX = computed(() => {
+  const { trackHeaderWidth, axis } = props;
+  return (frame: number) => trackHeaderWidth + axis.monitorX(frame);
+});
+const pointY = computed(() => {
   const max = props.curve?.maxValue ?? 0;
   const sp = props.curve?.resource === 'sp';
   const min = sp ? -SP_NEGATIVE_BUFFER : 0;
-  const ratio = (value - min) / ((max > 0 ? max : 1) - min);
-  // 技力可以低于显示下界，由 SVG 裁切，以保留曲线斜率。
-  return (1 - (sp ? ratio : clamp(ratio, 0, 1))) * height.value;
-}
+  const span = (max > 0 ? max : 1) - min;
+  const h = height.value;
+  return (value: number) => {
+    const ratio = (value - min) / span;
+    // 技力可以低于显示下界，由 SVG 裁切，以保留曲线斜率。
+    return (1 - (sp ? ratio : clamp(ratio, 0, 1))) * h;
+  };
+});
 
-const baseline = computed(() => pointY(0));
+const baseline = computed(() => pointY.value(0));
 // 瞬时跳变、保持段与终点只补在绘图路径中。线条和填充复用同一组坐标。
 const paths = computed(() => {
   const duration = Math.max(0, props.durationFrames);
@@ -123,11 +130,11 @@ const paths = computed(() => {
         );
   const first = values[0];
   if (!first) return { line: '', fill: '' };
-  const coordinates = values
-    .map(point => `${pointX(point.frame)} ${pointY(point.value)}`)
-    .join(' L ');
-  const startX = props.curve?.resource === 'sp' ? pointX(first.frame) : 0;
-  const endX = pointX(values.at(-1)!.frame);
+  const x = pointX.value;
+  const y = pointY.value;
+  const coordinates = values.map(point => `${x(point.frame)} ${y(point.value)}`).join(' L ');
+  const startX = props.curve?.resource === 'sp' ? x(first.frame) : 0;
+  const endX = x(values.at(-1)!.frame);
   return {
     line: `M ${coordinates}`,
     fill: `M ${startX} ${baseline.value} L ${coordinates} L ${endX} ${baseline.value} Z`,
@@ -158,6 +165,24 @@ function pointTitle(point: ResourceDisplayPoint): string {
   return `${formatNumber(point.frame)}f / ${formatNumber(point.frame / PROJECT_FPS)}s · ${formatNumber(point.value)}`;
 }
 
+// 曲线和读数仍使用全部节点，只有可交互的圆点和标题按监控区视口挂载。
+const visiblePoints = computed(() => {
+  const range = props.viewport?.enemy;
+  const header = props.trackHeaderWidth;
+  const left = range ? header + range.left - POINT_RADIUS - 1 : -Infinity;
+  const right = range ? header + range.right + POINT_RADIUS + 1 : Infinity;
+  const x = pointX.value;
+  const y = pointY.value;
+  const markers = [];
+  for (const [index, point] of points.value.entries()) {
+    if (point.source === 'autoRecovery') continue;
+    const cx = x(point.frame);
+    if (cx > right) break;
+    if (cx >= left) markers.push({ index, point, cx, cy: y(point.value) });
+  }
+  return markers;
+});
+
 const spWarnings = computed(() => {
   if (props.curve?.resource !== 'sp') return [];
   const { points } = props.curve;
@@ -165,14 +190,18 @@ const spWarnings = computed(() => {
   const gap = clamp(Math.round(h * 0.08), 4, 10);
   const topPadding = clamp(Math.round(h * 0.07), 4, 10);
   const bottomPadding = clamp(Math.round(h * 0.09), 6, 12);
-  return points.flatMap((point, index) => {
-    const previous = points[index - 1];
-    if (point.source === 'autoRecovery' || point.value >= 0 || previous === undefined) return [];
-    if (point.value >= previous.value) return [];
-    const curveY = clamp(pointY(previous.value), 0, h);
+  const y = pointY.value;
+  const warnings = [];
+  for (let index = 1; index < points.length; index++) {
+    const point = points[index]!;
+    if (point.source === 'autoRecovery' || point.value >= 0) continue;
+    const previous = points[index - 1]!;
+    if (point.value >= previous.value) continue;
+    const curveY = clamp(y(previous.value), 0, h);
     const top = clamp(curveY - 18 - gap, topPadding, Math.max(topPadding, h - 18 - bottomPadding));
-    return [{ frame: point.frame, top }];
-  });
+    warnings.push({ frame: point.frame, top });
+  }
+  return warnings;
 });
 </script>
 
@@ -376,13 +405,13 @@ const spWarnings = computed(() => {
             />
             <path class="curve-line" :d="paths.line" />
           </g>
-          <g v-memo="[points, curve.maxValue, height, axis, trackHeaderWidth]">
+          <g v-memo="[visiblePoints, curve.resource]">
             <circle
-              v-for="(point, index) in points.filter(point => point.source !== 'autoRecovery')"
+              v-for="{ point, index, cx, cy } in visiblePoints"
               :key="`${point.frame}:${index}`"
               class="curve-point"
-              :cx="pointX(point.frame)"
-              :cy="pointY(point.value)"
+              :cx="cx"
+              :cy="cy"
               :r="POINT_RADIUS"
               :class="{ 'is-negative': curve.resource === 'sp' && point.value < 0 }"
             >

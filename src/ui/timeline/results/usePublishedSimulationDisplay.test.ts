@@ -249,6 +249,14 @@ it('编辑器在两次发布间更换同一技能块的定义，强化与冻屏�
     ),
   )!;
   try {
+    // 仅帧位变化时，沿用编辑器已经解析的技能定义。
+    const moved: typeof scenario = { ...scenario, tracks: [...scenario.tracks] };
+    const track = scenario.tracks[0]!;
+    moved.tracks[0] = {
+      ...track,
+      skillCasts: [{ ...track.skillCasts[0]!, placement: { startFrame: 1 } }],
+    };
+    published.value = { scenario: moved, run };
     tracks.value = initial;
     expect(display.enhancementsByCast.value.get('s1')).toMatchObject([
       { startFrame: 1, endFrame: 30 },
