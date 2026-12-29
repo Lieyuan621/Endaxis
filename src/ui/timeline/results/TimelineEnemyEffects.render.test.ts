@@ -54,7 +54,7 @@ it('按错位后的图标和命中边缘筛选敌人状态，保留全轴高度�
           trackHeaderWidth: 180,
           timelineWidth: 1200,
           durationFrames: 1200,
-          snapshotFrame: null,
+          buffSample: null,
           enemyName: 'enemy',
           health: { current: 100, maximum: 100, ratio: 1 },
           enemyLevel: 1,

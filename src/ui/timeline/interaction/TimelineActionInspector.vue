@@ -4,6 +4,8 @@ import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import TimelineInspectorFrame from './TimelineInspectorFrame.vue';
 import type { TimelineItem } from './timelineItems';
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
+import TimelineSkillIcon from '../components/TimelineSkillIcon.vue';
+import type { TimelineSkillSegmentDisplay } from '../timelineSkillLabels';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
@@ -42,6 +44,7 @@ interface InspectorConnection {
 const props = defineProps<{
   cast: SkillCastDocument | null;
   label: string;
+  segment?: TimelineSkillSegmentDisplay;
   currentDefinition: SkillDefinition | null;
   skillLevel: number;
   item: TimelineItem | null;
@@ -140,9 +143,13 @@ function setInitialValue(key: string, value: number | undefined) {
 
 <template>
   <section class="properties-panel">
-    <TimelinePanelHeader>{{
-      cast === null ? t('propertiesPanel.noSelection') : label
-    }}</TimelinePanelHeader>
+    <TimelinePanelHeader :title="segment?.segmentName">
+      <template v-if="!cast">{{ t('propertiesPanel.noSelection') }}</template>
+      <template v-else>
+        <TimelineSkillIcon v-if="segment?.icon" :src="segment.icon" :size="26" />
+        {{ segment?.segmentName ? `${segment.shortLabel} · ${segment.segmentName}` : label }}
+      </template>
+    </TimelinePanelHeader>
 
     <div v-if="cast !== null" class="scrollable-content">
       <section class="section-container">

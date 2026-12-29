@@ -34,7 +34,12 @@ import { showBuffLayerBadge } from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import TimelineMonitorGrid from './TimelineMonitorGrid.vue';
-import { summarizeLastHitBuffs } from './lastHitBuffSummary';
+import { formatTimelineFrame } from '../timeFormatting';
+import {
+  summarizeActiveEnemyBuffs,
+  summarizeLastHitBuffs,
+  type EnemyBuffSample,
+} from './enemyBuffSummary';
 import { hasHitOverride } from '../../../core/projection/hitEffectProjection';
 import type { layoutEnemyEffects } from './enemyDamageHitLayout';
 import { findBuffDamageSegment } from './enemyBuffDamageHits';
@@ -61,7 +66,7 @@ const props = defineProps<{
   /** 分桶后的可见世界坐标；导出时留空以绘制全部效果。 */
   viewport?: TimelineViewport;
 
-  snapshotFrame: number | null;
+  buffSample: EnemyBuffSample;
   health: CombatHudGaugeSnapshot;
   enemyName: string;
   damageTitle: (group: readonly CombatReceiptEntry[], showSource: boolean) => string;
@@ -167,16 +172,28 @@ const damageHits = computed(() => {
   return result;
 });
 
-const lastHitSummary = computed(() =>
-  summarizeLastHitBuffs(props.statusRows.segments, props.snapshotFrame),
-);
-const visibleLastHitBuffs = computed(() =>
-  lastHitSummary.value.buffs.map(segment => ({
+const sampleLabel = computed(() => {
+  const sample = props.buffSample;
+  if (!sample) return t('timeline.enemies.noHit');
+  const time = formatTimelineFrame(sample.frame);
+  if (sample.kind === 'outside') return t('timeline.enemies.outsideSimulation', { time });
+  return sample.kind === 'seek'
+    ? t('timeline.enemies.buffsAtSelection', { time })
+    : t('timeline.enemies.buffsAtLastHit', { time });
+});
+const buffSummary = computed(() => {
+  const sample = props.buffSample;
+  if (!sample || sample.kind === 'outside') return { buffs: [], overflow: 0 };
+  return sample.kind === 'seek'
+    ? summarizeActiveEnemyBuffs(props.statusRows.segments, sample.frame)
+    : summarizeLastHitBuffs(props.statusRows.segments, sample.frame);
+});
+const visibleBuffs = computed(() =>
+  buffSummary.value.buffs.map(segment => ({
     segment,
     ...props.presentation.presentationFor(segment),
   })),
 );
-const lastHitBuffOverflow = computed(() => lastHitSummary.value.overflow);
 // 横向滚动只改变挂载的命中点，纵向滚动范围始终由全轴决定。
 const contentHeight = computed(() => {
   let bottom = ICON_TOP + props.statusRows.rowCount * rowPitch.value;
@@ -211,13 +228,13 @@ function scrollEffects(event: WheelEvent) {
       :health="health"
       :name="enemyName"
       :level="enemyLevel"
+      :sample-label="sampleLabel"
       :compact="compact"
     >
       <template v-if="showOverviewReturn" #header-action>
         <button
           type="button"
           class="enemy-overview-return"
-          :title="t('timeline.enemies.backToOverview')"
           :aria-label="t('timeline.enemies.backToOverview')"
           @click="emit('return-overview')"
         >
@@ -225,23 +242,22 @@ function scrollEffects(event: WheelEvent) {
           <span v-if="!compact">{{ t('timeline.enemies.title') }}</span>
         </button>
       </template>
-      <span v-if="visibleLastHitBuffs.length > 0" class="last-hit-buffs">
+      <span v-if="visibleBuffs.length > 0" class="enemy-snapshot-buffs">
         <TimelineStatusIcon
           as="button"
           :size="18"
-          v-for="buff in visibleLastHitBuffs"
+          v-for="buff in visibleBuffs"
           :key="buff.segment.buffId"
           :src="buff.icon"
           fallback="+"
           :count="showBuffLayerBadge(buff.segment) ? Math.max(1, buff.segment.layers) : undefined"
           type="button"
-          class="anomaly-icon-box last-hit-buff"
-          :title="buff.tooltip"
+          class="enemy-snapshot-buff"
+          :aria-label="buff.tooltip"
           @click.stop="emit('open-buff-detail', presentation.detailFor(buff.segment))"
-        >
-        </TimelineStatusIcon>
-        <strong v-if="lastHitBuffOverflow > 0" class="last-hit-buff-more">
-          +{{ lastHitBuffOverflow }}
+        />
+        <strong v-if="buffSummary.overflow > 0" class="enemy-snapshot-buff-more">
+          +{{ buffSummary.overflow }}
         </strong>
       </span>
     </EnemyCombatHudSnapshot>
@@ -380,7 +396,7 @@ html[data-theme='light'] .enemy-overview-return:focus-visible {
   inset: 0 auto auto 0;
 }
 
-.last-hit-buffs {
+.enemy-snapshot-buffs {
   margin-top: 2px;
   min-height: 0;
   display: flex;
@@ -389,13 +405,13 @@ html[data-theme='light'] .enemy-overview-return:focus-visible {
   gap: 4px;
 }
 
-.anomaly-icon-box.last-hit-buff {
+.anomaly-icon-box.enemy-snapshot-buff {
   appearance: none;
   flex: 0 0 18px;
   padding: 0;
 }
 
-.last-hit-buff-more {
+.enemy-snapshot-buff-more {
   color: var(--ea-fg-muted, rgb(255 255 255 / 55%));
   font:
     700 10px/1 'Roboto Mono',

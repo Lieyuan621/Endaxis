@@ -7,6 +7,7 @@ import {
 } from '../timelineOperationMarkers';
 import TimelineProjectFiles from '../components/TimelineProjectFiles.vue';
 import TimelineScenarioButtons from '../components/TimelineScenarioButtons.vue';
+import TimelineSkillIcon from '../components/TimelineSkillIcon.vue';
 import { useScenarioRename, type TimelineProjectMenu } from '../useTimelineProjectMenu';
 
 import type { LoadoutDialog, LoadoutDialogContent } from '../library/useTimelineLoadoutEditor';
@@ -25,7 +26,6 @@ import {
   watch,
 } from 'vue';
 import { useDisplayPreference } from '../../useDisplayPreference';
-import { lightTrackColors } from '../../gameColors';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
 import { usePointerDrag } from '../../interaction/usePointerDrag';
 import { preferenceFields } from '../../../data/browserPreferences';
@@ -59,25 +59,31 @@ import {
   type MobileTrack,
   type MobileCastDamage,
   formatMobileSeconds as formatFrame,
+  mobileSkillLabel,
   PX_PER_FRAME,
   PX_PER_SECOND,
 } from './mobileCastPresentation';
 
 export interface MobileLibraryEntry {
   entryKey: string;
-  label: string;
+  groupLabel: string;
+  name: string;
   operationType: string;
-  color: string;
+  edgeColor: string;
+  groupSelected: boolean;
   icon: string;
   durationFrames: number;
-  skills: readonly { skillKey: string; label: string }[];
+  recommendedSkillKey?: string;
+  skills: readonly { skillKey: string; label: string; segmentName?: string; icon?: string }[];
 }
+
+type LibrarySelection = { entryKey: string; skillKey?: string; label: string };
 
 const props = defineProps<{
   menu: TimelineProjectMenu;
   hasRecording?: boolean;
   tracks: readonly MobileTrack[];
-  library: readonly MobileLibraryEntry[];
+  resolveLibrary: (selection: LibrarySelection | null) => readonly MobileLibraryEntry[];
   selectedTrack: TrackIndex;
   selectedCastId: string | null;
   selectedDamage: MobileCastDamage;
@@ -188,8 +194,8 @@ const {
 const { renaming, renameDraft, beginRename, finishRename, cancelRename } = useScenarioRename(
   () => props.menu,
 );
-const placement = ref<{ entryKey: string; skillKey?: string; label: string } | null>(null);
-type LibrarySelection = NonNullable<typeof placement.value>;
+const placement = ref<LibrarySelection | null>(null);
+const library = computed(() => props.resolveLibrary(placement.value));
 const libraryDrag = ref<{ label: string; x: number; y: number; frame: number | null } | null>(null);
 const guideFrame = ref<number | null>(null);
 const timelineDrag = usePointerDrag('mobile-timeline', useInteractionSession());
@@ -392,9 +398,12 @@ const selectedCastDamage = computed(() =>
 const selectedEffectDamage = computed(() =>
   props.selectedDamage.effectHits.reduce((sum, hit) => sum + hit.damage, 0),
 );
-const placementHint = computed(() => placement.value?.label ?? '');
 
-function beginPlacement(entry: MobileLibraryEntry, skillKey?: string, label = entry.label): void {
+function beginPlacement(
+  entry: MobileLibraryEntry,
+  skillKey?: string,
+  label = entry.groupLabel,
+): void {
   placement.value = { entryKey: entry.entryKey, ...(skillKey ? { skillKey } : {}), label };
   libraryOpen.value = false;
   view.value = 'timeline';
@@ -1015,7 +1024,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 
     <div v-if="view === 'timeline' && placement" class="mobile-placement-banner">
       <div>
-        <strong>{{ placementHint }}</strong
+        <strong>{{ placement.label }}</strong
         ><span>{{ t('timeline.mobile.skillLibrary.placeHint') }}</span>
       </div>
       <EaButton size="sm" @click="placement = null">{{ t('common.cancel') }}</EaButton>
@@ -1209,9 +1218,9 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
       <div
         v-if="libraryDrag"
         class="mobile-library-drag-preview"
-        :style="{ left: `${libraryDrag.x}px`, top: `${libraryDrag.y}px` }"
+        :style="{ '--drag-x': `${libraryDrag.x}px`, top: `${libraryDrag.y}px` }"
       >
-        {{ libraryDrag.label }}
+        <strong>{{ libraryDrag.label }}</strong>
         <span v-if="libraryDrag.frame !== null">{{ formatFrame(libraryDrag.frame) }}</span>
       </div>
     </Teleport>
@@ -1243,33 +1252,25 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
           <article
             v-for="entry in library"
             :key="entry.entryKey"
-            class="skill-library-item"
-            :style="{
-              '--skill-accent':
-                appearance === 'light' ? lightTrackColors(entry.color).edge : entry.color,
-            }"
+            class="skill-library-item skill-edge-group"
+            :style="{ '--skill-edge': entry.edgeColor }"
           >
             <EaButton
               :disabled="scenarioReadOnly"
-              class="skill-library-main"
+              class="skill-library-main skill-main-edge"
+              :pressed="entry.groupSelected"
               @touchstart="
                 !scenarioReadOnly &&
-                libraryTouch.start($event, { entryKey: entry.entryKey, label: entry.label })
+                libraryTouch.start($event, { entryKey: entry.entryKey, label: entry.groupLabel })
               "
               @contextmenu.prevent
               @click="beginPlacement(entry)"
             >
-              <img
-                v-if="entry.icon"
-                :src="entry.icon"
-                alt=""
-                draggable="false"
-                class="skill-library-icon"
-              />
+              <TimelineSkillIcon v-if="entry.icon" :src="entry.icon" :size="38" />
               <span class="skill-library-copy"
                 ><span class="skill-library-meta"
                   >{{ entry.operationType }} · {{ formatFrame(entry.durationFrames) }}</span
-                ><strong>{{ entry.label }}</strong></span
+                ><strong>{{ entry.name }}</strong></span
               >
             </EaButton>
             <div v-if="entry.skills.length > 1" class="skill-segment-list">
@@ -1277,19 +1278,36 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 :disabled="scenarioReadOnly"
                 v-for="skill in entry.skills"
                 :key="skill.skillKey"
-                class="skill-segment-button"
+                class="skill-segment-button skill-segment-edge"
+                :class="{
+                  'has-details': skill.icon || skill.segmentName,
+                  'is-recommended': entry.recommendedSkillKey === skill.skillKey,
+                }"
+                :pressed="
+                  placement?.entryKey === entry.entryKey && placement.skillKey === skill.skillKey
+                "
+                :aria-description="
+                  entry.recommendedSkillKey === skill.skillKey
+                    ? t('actionLibrary.hints.recommendedSegment')
+                    : undefined
+                "
                 @touchstart="
                   !scenarioReadOnly &&
                   libraryTouch.start($event, {
                     entryKey: entry.entryKey,
                     skillKey: skill.skillKey,
-                    label: skill.label,
+                    label: mobileSkillLabel(skill),
                   })
                 "
                 @contextmenu.prevent
-                @click="beginPlacement(entry, skill.skillKey, skill.label)"
-                >{{ skill.label }}</EaButton
+                @click="beginPlacement(entry, skill.skillKey, mobileSkillLabel(skill))"
               >
+                <span>
+                  <TimelineSkillIcon v-if="skill.icon" :src="skill.icon" />
+                  {{ skill.label }}
+                </span>
+                <strong v-if="skill.segmentName">{{ skill.segmentName }}</strong>
+              </EaButton>
             </div>
           </article>
         </div>
@@ -1437,9 +1455,10 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 <img v-if="selectedCastTrack?.avatar" :src="selectedCastTrack.avatar" alt="" />
               </div>
               <div class="actioninfo-hero__meta">
-                <strong class="actioninfo-hero__name">{{ selectedCast.label }}</strong
+                <strong class="actioninfo-hero__name">{{ mobileSkillLabel(selectedCast) }}</strong
                 ><span class="actioninfo-hero__sub">{{ selectedCastTrack?.name }}</span>
               </div>
+              <TimelineSkillIcon v-if="selectedCast.icon" :src="selectedCast.icon" :size="38" />
             </div>
             <div class="actioninfo-hero__time">
               <div class="time-chip">
@@ -1608,6 +1627,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   </div>
 </template>
 
+<style scoped src="../library/skillLibraryEdges.css"></style>
 <style scoped>
 .mobile-viewer-root {
   height: 100vh;
@@ -1853,6 +1873,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 }
 .mobile-placement-banner div {
   min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   font-size: 11px;
@@ -2102,6 +2123,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   pointer-events: none;
 }
 .mobile-track-col {
+  container-type: inline-size;
   position: relative;
   z-index: 3;
   border-left: 1px solid var(--ea-border-soft);
@@ -2312,7 +2334,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   overscroll-behavior: contain;
 }
 .skill-library-item {
-  border-left: 3px solid var(--skill-accent);
+  --skill-edge-width: 3px;
   background: var(--ea-fill-soft);
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -2320,14 +2342,23 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 }
 .mobile-library-drag-preview {
   position: fixed;
+  left: 0;
   z-index: 4000;
-  transform: translate(-50%, calc(-100% - 16px));
+  display: flex;
+  gap: 6px;
+  width: max-content;
+  max-width: 75vw;
+  transform: translate(clamp(4px, var(--drag-x) - 50%, 100vw - 100% - 4px), calc(-100% - 16px));
   padding: 5px 9px;
   border: 1px solid var(--ea-gold);
   background: var(--ea-panel);
   color: var(--ea-fg);
   pointer-events: none;
   white-space: nowrap;
+}
+.mobile-library-drag-preview strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .mobile-library-drop-line {
   position: absolute;
@@ -2337,24 +2368,18 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   pointer-events: none;
 }
 .skill-library-main.ea-button {
-  display: flex;
   width: 100%;
+  height: auto;
   min-height: 58px;
-  align-items: center;
   justify-content: flex-start;
   gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--ea-border-soft);
-  border-left: 0;
-  background: transparent;
-  color: var(--ea-fg);
+  padding: 8px 10px 8px 13px;
   text-align: left;
 }
-.skill-library-icon {
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
-  object-fit: contain;
+.skill-library-main:not([aria-pressed='true']) {
+  border-color: var(--ea-border-soft);
+  background: transparent;
+  color: var(--ea-fg);
 }
 .skill-library-copy {
   display: flex;
@@ -2364,6 +2389,7 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   gap: 3px;
 }
 .skill-library-copy strong {
+  white-space: normal;
   overflow-wrap: anywhere;
   font-size: 13px;
 }
@@ -2378,15 +2404,43 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   overflow-x: auto;
 }
 .skill-segment-button.ea-button {
-  min-width: 36px;
-  height: 30px;
-  flex: 0 0 auto;
-  border: 1px solid var(--ea-border);
-  background: var(--ea-fill-muted);
-  color: var(--ea-fg-secondary);
+  --ea-selection-bg: var(--ea-fill-muted);
   font:
     700 11px 'Roboto Mono',
     monospace;
+}
+.skill-segment-button:not([aria-pressed='true']) {
+  border-color: var(--ea-border);
+  background: var(--ea-fill-muted);
+  color: var(--ea-fg-secondary);
+}
+.skill-segment-button:not(.has-details) {
+  min-width: 36px;
+  height: 30px;
+  flex: 0 0 auto;
+}
+.skill-segment-button.has-details {
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  height: auto;
+  min-height: 36px;
+  padding: 4px 4px 4px 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.skill-segment-button.has-details > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.skill-segment-button strong {
+  color: var(--ea-fg);
+  font:
+    700 12px/1.25 'Segoe UI',
+    sans-serif;
+  text-wrap: balance;
 }
 .skill-library-empty {
   padding: 36px 16px;
@@ -2603,6 +2657,8 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
 .actioninfo-hero__meta {
   display: flex;
   min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
   flex-direction: column;
   gap: 6px;
 }

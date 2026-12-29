@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
+import { useI18n } from 'vue-i18n';
+import TimelineSkillIcon from '../components/TimelineSkillIcon.vue';
+import type { LibrarySegment } from '../timelineSkillLabels';
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
+const { t } = useI18n();
 defineProps<{
   name: string;
   typeLabel: string;
   duration: number;
   icon: string;
   accentColor: string;
-  selected: boolean;
-  segments: readonly { id: string; label: string; selected: boolean }[];
+  edgeColor: string;
+  groupSelected: boolean;
+  recommendedSkillKey?: string;
+  segments: readonly LibrarySegment[];
 }>();
 
 defineEmits<{
@@ -26,14 +32,18 @@ function prepareDrag(event: PointerEvent) {
 </script>
 
 <template>
-  <div class="skill-item" :style="{ '--accent-color': accentColor }" @selectstart.prevent>
+  <div
+    class="skill-item skill-edge-group"
+    :style="{ '--accent-color': accentColor, '--skill-edge': edgeColor }"
+    @selectstart.prevent
+  >
     <div
-      class="skill-card"
-      :class="{ 'is-selected': selected }"
-      :title="typeLabel || name"
+      class="skill-card skill-main-edge"
+      :class="{ 'is-selected': groupSelected }"
+      :title="name && typeLabel ? `${typeLabel} · ${name}` : typeLabel || name"
       role="button"
       tabindex="0"
-      :aria-pressed="selected"
+      :aria-pressed="groupSelected"
       draggable="false"
       @pointerdown="prepareDrag"
       @touchstart.passive="!scenarioReadOnly && $emit('touch-skill', $event)"
@@ -42,7 +52,6 @@ function prepareDrag(event: PointerEvent) {
       @keydown.enter.prevent="$emit('select')"
       @keydown.space.stop.prevent="$emit('select')"
     >
-      <div class="card-edge"></div>
       <div class="card-body">
         <div class="skill-meta">
           <span class="skill-secondary">{{ name }}</span>
@@ -59,10 +68,20 @@ function prepareDrag(event: PointerEvent) {
 
     <div v-if="segments.length > 1" class="attack-segment-row" @click.stop>
       <div
-        v-for="(segment, index) in segments"
+        v-for="segment in segments"
         :key="segment.id"
-        class="attack-segment-chip"
-        :class="{ 'is-selected': segment.selected, 'is-last': index === segments.length - 1 }"
+        class="attack-segment-chip skill-segment-edge"
+        :title="segment.segmentName"
+        :aria-label="segment.segmentName && `${segment.label} · ${segment.segmentName}`"
+        :aria-description="
+          recommendedSkillKey === segment.id
+            ? t('actionLibrary.hints.recommendedSegment')
+            : undefined
+        "
+        :class="{
+          'is-selected': segment.selected,
+          'is-recommended': recommendedSkillKey === segment.id,
+        }"
         draggable="false"
         @pointerdown="prepareDrag"
         role="button"
@@ -74,18 +93,19 @@ function prepareDrag(event: PointerEvent) {
         @keydown.enter.stop.prevent="$emit('select', segment.id)"
         @keydown.space.stop.prevent="$emit('select', segment.id)"
       >
+        <TimelineSkillIcon v-if="segment.icon" :src="segment.icon" />
         {{ segment.label }}
       </div>
     </div>
   </div>
 </template>
 
+<style scoped src="./skillLibraryEdges.css"></style>
 <style scoped>
 .skill-item {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  --accent-color: #8c8c8c;
 }
 
 /* Safari 必须同时禁用文字选择，并将卡片而非其文字/图片作为拖动源。 */
@@ -111,7 +131,6 @@ function prepareDrag(event: PointerEvent) {
 }
 
 .skill-card {
-  position: relative;
   height: 60px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -139,7 +158,7 @@ function prepareDrag(event: PointerEvent) {
   align-items: center;
 }
 .attack-segment-chip {
-  position: relative;
+  gap: 3px;
   flex: 1 1 0;
   height: 22px;
   display: flex;
@@ -161,16 +180,7 @@ function prepareDrag(event: PointerEvent) {
     color 0.15s ease,
     box-shadow 0.15s ease;
 }
-.attack-segment-chip::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  background-color: var(--accent-color);
-  box-shadow: 2px 0 10px color-mix(in srgb, var(--accent-color) 25%, transparent);
-  opacity: 0.75;
-}
-.attack-segment-chip:not(.is-last)::after {
+.attack-segment-chip:not(:last-child)::after {
   content: '>';
   position: absolute;
   right: -6px;
@@ -185,13 +195,6 @@ function prepareDrag(event: PointerEvent) {
   box-shadow: 0 0 10px color-mix(in srgb, var(--ea-gold) 12%, transparent);
 }
 
-.card-edge {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  background-color: var(--accent-color);
-  box-shadow: 2px 0 10px var(--accent-color);
-}
 .card-body {
   padding: 10px 12px 10px 16px;
   height: 100%;
@@ -269,7 +272,6 @@ function prepareDrag(event: PointerEvent) {
   filter: brightness(1.2) drop-shadow(0 0 5px var(--accent-color));
   opacity: 0.9;
   margin: 0 2px 2px 0;
-  pointer-events: none;
   transition:
     filter 0.2s ease,
     opacity 0.2s ease,
@@ -290,14 +292,8 @@ html[data-theme='light'] .skill-card {
   background: var(--ea-workbench-main);
   border-color: var(--ea-border);
 }
-html[data-theme='light'] .card-body,
-html[data-theme='light'] .card-edge,
-html[data-theme='light'] .attack-segment-chip::before {
+html[data-theme='light'] .card-body {
   box-shadow: none;
-}
-html[data-theme='light'] .card-edge,
-html[data-theme='light'] .attack-segment-chip::before {
-  background-color: color-mix(in srgb, var(--accent-color) 75%, var(--ea-accent));
 }
 html[data-theme='light'] .skill-secondary,
 html[data-theme='light'] .skill-time {
@@ -314,7 +310,7 @@ html[data-theme='light'] .weapon-icon-inner {
   filter: brightness(0) opacity(0.72);
   opacity: 1;
 }
-html[data-theme='light'] .attack-segment-chip:not(.is-last)::after {
+html[data-theme='light'] .attack-segment-chip:not(:last-child)::after {
   color: var(--ea-fg-muted);
 }
 html[data-theme='light'] .skill-card.is-selected,
@@ -340,7 +336,7 @@ html[data-theme='light'] .attack-segment-chip:focus-visible,
     border-color: var(--accent-color);
     transform: translateY(-2px);
   }
-  .attack-segment-chip:hover {
+  .attack-segment-chip:hover:not(.is-selected) {
     border-color: var(--accent-color);
     color: #fff;
     background: rgba(255, 255, 255, 0.06);

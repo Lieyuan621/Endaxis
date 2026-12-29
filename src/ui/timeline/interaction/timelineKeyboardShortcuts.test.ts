@@ -10,7 +10,7 @@ describe('快捷放置技能段', () => {
   };
 
   it.each(['battleSkill', 'comboSkill', 'ultimate'] as const)(
-    '%s 先逐段再整组，换卡从头开始',
+    '%s 无推荐时从首段开始，整组排在最后',
     operationType => {
       const entry = { ...card, operationType };
       const { entryKey } = entry;
@@ -22,6 +22,35 @@ describe('快捷放置技能段', () => {
     },
   );
 
+  it.each(['battleSkill', 'comboSkill', 'ultimate'] as const)(
+    '%s 从推荐段开始，轮过全部单段后才选整组，再回到本轮起点',
+    operationType => {
+      const entry = {
+        ...card,
+        operationType,
+        skills: [...card.skills, { skillKey: 'third', timelineBlockFrames: 30 }],
+      };
+      const press = (skillKey: string | undefined) =>
+        nextShortcutSkillKey(entry, { entryKey: entry.entryKey, skillKey }, 'second');
+      expect(nextShortcutSkillKey(entry, undefined, 'second')).toBe('second');
+      expect(press('second')).toBe('third');
+      expect(press('third')).toBe('first');
+      expect(press('first')).toBeUndefined();
+      expect(press(undefined)).toBe('second');
+      expect(nextShortcutSkillKey(entry, { entryKey: 'other', skillKey: 'first' }, 'third')).toBe(
+        'third',
+      );
+    },
+  );
+
+  it('推荐段不在当前卡片中时从首段开始，整组仍放在最后', () => {
+    const entry = { ...card, operationType: 'battleSkill' } as const;
+    expect(nextShortcutSkillKey(entry, undefined, 'missing')).toBe('first');
+    expect(
+      nextShortcutSkillKey(entry, { entryKey: entry.entryKey, skillKey: 'second' }, 'missing'),
+    ).toBeUndefined();
+  });
+
   it('普攻从整组开始，先选重击再倒序选到 A1，随后回到整组', () => {
     const attack = {
       ...card,
@@ -30,6 +59,7 @@ describe('快捷放置技能段', () => {
     } as const;
     const { entryKey } = attack;
     expect(nextShortcutSkillKey(attack)).toBeUndefined();
+    expect(nextShortcutSkillKey(attack, undefined, 'second')).toBeUndefined();
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: undefined })).toBe('heavy');
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'heavy' })).toBe('second');
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'second' })).toBe('first');
@@ -44,6 +74,7 @@ describe('快捷放置技能段', () => {
       skills: card.skills.slice(0, 1),
     } as const;
     expect(nextShortcutSkillKey(single)).toBeUndefined();
+    expect(nextShortcutSkillKey(single, undefined, 'first')).toBeUndefined();
     expect(nextShortcutSkillKey(single, { entryKey, skillKey: undefined })).toBeUndefined();
   });
 });
@@ -85,11 +116,13 @@ function commands() {
 }
 
 describe('handleTimelineEditorShortcut', () => {
-  it('按住技能键不轮换，方向键仍可持续微调', () => {
+  it('按住技能键或 Esc 不重复触发，方向键仍可持续微调', () => {
     const handlers = commands();
     handleTimelineEditorShortcut(keyboardEvent('2', { repeat: true }), handlers);
+    handleTimelineEditorShortcut(keyboardEvent('Escape', { repeat: true }), handlers);
     handleTimelineEditorShortcut(keyboardEvent('ArrowRight', { repeat: true }), handlers);
     expect(handlers.placeSkill).not.toHaveBeenCalled();
+    expect(handlers.cancelPlacement).not.toHaveBeenCalled();
     expect(handlers.nudgeRight).toHaveBeenCalledOnce();
   });
 

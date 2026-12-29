@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeLastHitBuffs } from './lastHitBuffSummary';
+import { summarizeActiveEnemyBuffs, summarizeLastHitBuffs } from './enemyBuffSummary';
 
 const buff = (buffId: string, startFrame = 0, endFrame = 10, layers = 1) => ({
   buffId,
   startFrame,
   endFrame,
   layers,
+});
+
+describe('主动回看敌人状态', () => {
+  it('到期帧排除旧状态并显示新层数，末次受击仍保留终点状态', () => {
+    const phases = [buff('expired'), buff('layers', 0, 10, 4), buff('layers', 10, 20, 2)];
+    expect(summarizeActiveEnemyBuffs(phases, 10).buffs).toEqual([phases[2]]);
+    expect(summarizeLastHitBuffs(phases, 10).buffs).toEqual([phases[0], phases[2]]);
+    expect(summarizeActiveEnemyBuffs(phases, 20).buffs).toEqual([]);
+  });
+
+  it('同类有效状态取最高层数，按图标数量限制显示', () => {
+    const phases = [buff('b'), buff('a', -5, 5, 3), buff('a')];
+    expect(summarizeActiveEnemyBuffs(phases, 0, 1)).toEqual({ buffs: [phases[1]], overflow: 1 });
+    expect(summarizeActiveEnemyBuffs(phases, -1).buffs).toEqual([phases[1]]);
+  });
 });
 
 describe('last hit buff summary', () => {

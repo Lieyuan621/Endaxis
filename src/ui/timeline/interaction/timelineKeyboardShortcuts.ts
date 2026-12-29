@@ -7,25 +7,32 @@ import {
   type SkillShortcutId,
 } from './timelineShortcutBindings';
 
-/** 普攻从整组开始，先选末段重击再倒序。其他多段技能从首段开始，最后选整组。 */
+/** 普攻从整组开始倒序。其他多段技能从本轮推荐段开始正序轮换，最后选整组。 */
 export function nextShortcutSkillKey(
   entry: TimelineSkillLibraryEntryViewModel,
   current?: { readonly entryKey: string; readonly skillKey: string | undefined },
+  firstSkillKey?: string,
 ): string | undefined {
   const { operationType, skills } = entry;
   if (skills.length < 2) return undefined;
-  const basic = operationType === 'basicAttack';
+  if (operationType === 'basicAttack') {
+    if (current?.entryKey !== entry.entryKey) return undefined;
+    if (current.skillKey === undefined) return skills.at(-1)?.skillKey;
+    const index = skills.findIndex(skill => skill.skillKey === current.skillKey);
+    return skills[index - 1]?.skillKey;
+  }
   if (
-    !basic &&
     operationType !== 'battleSkill' &&
     operationType !== 'comboSkill' &&
     operationType !== 'ultimate'
   )
     return undefined;
-  if (current?.entryKey !== entry.entryKey) return basic ? undefined : skills[0]?.skillKey;
-  if (current.skillKey === undefined) return basic ? skills.at(-1)?.skillKey : skills[0]?.skillKey;
+  const first = skills.find(skill => skill.skillKey === firstSkillKey) ?? skills[0]!;
+  if (current?.entryKey !== entry.entryKey || current.skillKey === undefined) return first.skillKey;
   const index = skills.findIndex(skill => skill.skillKey === current.skillKey);
-  return skills[index + (basic ? -1 : 1)]?.skillKey;
+  if (index === -1) return first.skillKey;
+  const next = skills[(index + 1) % skills.length]!;
+  return next.skillKey === first.skillKey ? undefined : next.skillKey;
 }
 
 export type SelectionCommand = 'copy' | 'cut' | 'paste' | 'delete';
@@ -83,8 +90,9 @@ export function handleTimelineEditorShortcut(
     case 'plungingAttack':
     case 'finisher':
       return !event.repeat && commands.placeSkill(id);
+    case 'cancelPlacement':
     case 'delete':
-      return !event.repeat && commands.delete();
+      return !event.repeat && commands[id]();
     case 'nudgeLeft':
     case 'nudgeRight':
       return commands[id](event.repeat);

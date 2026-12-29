@@ -2,6 +2,7 @@ import type { OperationType } from '../../../core/game-data/operatorDefinition';
 import type { Appearance } from '../../appearance/appearance';
 import { lightTrackColors } from '../../gameColors';
 import type { TimelineSkillBlockLayout } from '../timelineEditorViewModel';
+import type { TimelineSkillSegmentDisplay } from '../timelineSkillLabels';
 import type { TimelineViewport } from '../useTimelineViewport';
 import {
   projectTimelineHitMarkerLeftPx,
@@ -10,6 +11,7 @@ import {
 
 export interface TimelineBlockDisplay {
   label: string;
+  segment?: TimelineSkillSegmentDisplay;
   warningText: string;
   showDecorations: boolean;
   durationBars?: readonly TimelineDurationBar[];

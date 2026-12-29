@@ -536,6 +536,10 @@
       "mainTarget": "Main attack target",
       "setMainTarget": "Set main attack target",
       "backToOverview": "Back to overview",
+      "buffsAtLastHit": "Buffs at last hit · {time}",
+      "buffsAtSelection": "Buffs at {time} · Esc to exit preview",
+      "noHit": "No hits recorded",
+      "outsideSimulation": "{time} is outside the simulation · Esc to exit preview",
       "name": "Enemy name",
       "spawn": "Spawn",
       "enter": "Enter",
@@ -2446,7 +2450,8 @@
     },
     "hints": {
       "noRefineNonGold": "No Artificing on non-gold gear",
-      "clickOrDrag": "Click to select / Drag out then place on the timeline"
+      "clickOrDrag": "Click to select / Drag out then place on the timeline",
+      "recommendedSegment": "Recommended next stage"
     },
     "tabs": {
       "operator": "Attributes",
@@ -3146,6 +3151,16 @@
     "artsIntensity": "Arts Intensity",
     "artsIntensityDetail": "{value} pts",
     "additionalScale": "Additional multiplier"
+  },
+  "skillSegmentNames": {
+    "cloudtrapper": "Cloudtrapper",
+    "trailAndMangle": "Trail and Mangle",
+    "worldSplitter": "World Splitter",
+    "initialStroke": "Initial Stroke",
+    "finalStroke": "Final Stroke",
+    "boltRush": "Bolt Rush",
+    "leaveMyFriendsAlone": "LEAVE MY FRIENDS ALONE!",
+    "zoneMarking": "Zone Marking"
   },
   "skillNames": {
     "enhanced": {

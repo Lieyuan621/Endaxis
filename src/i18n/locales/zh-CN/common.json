@@ -536,6 +536,10 @@
       "mainTarget": "主攻击目标",
       "setMainTarget": "设为主攻击目标",
       "backToOverview": "返回敌人总览",
+      "buffsAtLastHit": "Buff 取样 · 末次受击 {time}",
+      "buffsAtSelection": "Buff 取样 · 回看 {time}（Esc 退出）",
+      "noHit": "暂无受击记录",
+      "outsideSimulation": "{time} 超出模拟范围（Esc 退出回看）",
       "name": "敌人名称",
       "spawn": "出生",
       "enter": "切入",
@@ -2446,7 +2450,8 @@
     },
     "hints": {
       "noRefineNonGold": "非金色装备无精锻",
-      "clickOrDrag": "点击选中技能 / 拖出后放到时间轴"
+      "clickOrDrag": "点击选中技能 / 拖出后放到时间轴",
+      "recommendedSegment": "推荐下一段"
     },
     "tabs": {
       "operator": "属性",
@@ -3146,6 +3151,16 @@
     "artsIntensity": "源石技艺强度",
     "artsIntensityDetail": "{value} 点",
     "additionalScale": "额外倍率"
+  },
+  "skillSegmentNames": {
+    "cloudtrapper": "断云",
+    "trailAndMangle": "追形",
+    "worldSplitter": "开天",
+    "initialStroke": "起墨",
+    "finalStroke": "收笔",
+    "boltRush": "奔霆",
+    "leaveMyFriendsAlone": "离我的朋友远点！",
+    "zoneMarking": "区域标记"
   },
   "skillNames": {
     "enhanced": {

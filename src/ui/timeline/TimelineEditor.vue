@@ -27,6 +27,7 @@ import {
 } from './interaction/enemyTrackClipboard';
 import TimelineEnemyEffectMarkers from './results/TimelineEnemyEffectMarkers.vue';
 import { enemyDamageHitInView } from './results/enemyEffectViewport';
+import { summarizeActiveEnemyBuffs, type EnemyBuffSample } from './results/enemyBuffSummary';
 import TimelineDamageHit from './results/TimelineDamageHit.vue';
 import TimelineFramedMarker from './results/TimelineFramedMarker.vue';
 import TimelineControlSwitchMarker from './results/TimelineControlSwitchMarker.vue';
@@ -76,7 +77,7 @@ import { elementalAttachments } from '../../data/buffs/elementalAttachments';
 import { contingencyContractSeasons } from '../../data/contingencyContract/contingencyContractCatalog';
 import { ALL_GAME_TEXT_FAMILIES, ensureEditorMessages, setLocale } from '../../i18n';
 import { useAppearance } from '../appearance/useAppearance';
-import { ELEMENT_COLORS } from '../gameColors';
+import { ELEMENT_COLORS, lightTrackColors } from '../gameColors';
 import {
   getConsumableGameName,
   getEnemyGameName,
@@ -382,6 +383,8 @@ import {
   resolveOperatorPresentationFormKey,
   resolveOperatorSkillIcon,
 } from './library/operatorFormPresentation';
+import { skillSegmentName } from './library/skillSegmentNames';
+import { indexSkillSlotChanges, lastSkillActionFrame } from './library/skillSlotTimeline';
 import { type LoadoutDialog, useTimelineLoadoutEditor } from './library/useTimelineLoadoutEditor';
 import { useTimelineProjectExport } from './useTimelineProjectExport';
 import { createProjectDocumentIdAllocator } from '../../application/editor/projectDocumentIdAllocator';
@@ -450,6 +453,7 @@ import {
   skillLibraryNameEntry,
   skillSegmentLabel,
   timelineSkillBlockLabel,
+  type TimelineSkillSegmentDisplay,
   type TimelineSkillSegmentLabels,
 } from './timelineSkillLabels';
 import {
@@ -692,6 +696,11 @@ const editorClipboard = shallowRef<
   | null
 >(null);
 const cursorFrame = ref(30);
+const timelineSeekFrame = ref<number | null>(null);
+function setCursorFrame(frame: number, previewFrame: number | null = frame): void {
+  cursorFrame.value = frame;
+  timelineSeekFrame.value = previewFrame;
+}
 const cursorGuide = shallowRef<TimelineCursorGuidePosition | null>(null);
 const timelinePointerClientX = ref<number | null>(null);
 const snapFrames = ref<number>(PRECISE_TIMELINE_SNAP_FRAMES);
@@ -734,10 +743,15 @@ type TimelineDragPayload = { kind: 'trackOrder'; trackIndex: TrackIndex };
 
 const dragPayload = ref<TimelineDragPayload | null>(null);
 const trackOrderDropTarget = ref<TrackIndex | null>(null);
+interface LibraryCardSelection {
+  readonly entryKey: string;
+  readonly skillKey?: string;
+}
 interface TimelineLibraryPlacement {
   readonly entryKey: string;
   readonly operationType: OperationType;
   readonly skillKey: string | undefined;
+  readonly firstSkillKey?: string;
   readonly source: 'shortcut' | 'pointer';
 }
 const libraryPlacement = ref<TimelineLibraryPlacement | null>(null);
@@ -761,6 +775,7 @@ let trackOrderLease: InteractionLease | null = null;
 const selectedLibrarySkill = computed(() =>
   timelineFocus.value?.kind === 'library' ? timelineFocus.value : null,
 );
+const activeLibrarySelection = computed(() => libraryPlacement.value ?? selectedLibrarySkill.value);
 let lastPlacementPointer: { x: number; y: number } | null = null;
 const alignmentGuide = ref<{
   readonly targetCastId: string;
@@ -1515,6 +1530,7 @@ const mobileTracks = computed<MobileTrack[]>(() =>
         return {
           id: cast.id,
           label: timelineCastLabel(cast, track),
+          ...castSegment(cast, track),
           startFrame: cast.startFrame,
           visualStartFrame,
           durationFrames: endFrame - visualStartFrame,
@@ -1554,27 +1570,34 @@ const mobileTracks = computed<MobileTrack[]>(() =>
     };
   }),
 );
-const mobileLibrary = computed<MobileLibraryEntry[]>(() =>
-  selectedTrackModel.value.skillLibrary.map(entry => ({
-    entryKey: entry.entryKey,
-    label: skillLibraryEntryName(entry),
-    operationType: skillLibraryTypeLabel(entry),
-    color: skillAccentColor(entry.operationType, selectedTrackModel.value.operatorElement),
-    icon:
-      entry.operationType === 'battleSkill' ||
-      entry.operationType === 'comboSkill' ||
-      entry.operationType === 'ultimate'
-        ? libraryIcon(entry)
-        : '',
-    durationFrames: libraryPlacementFrames(entry),
-    skills: entry.skills.map(skill => ({
-      skillKey: skill.skillKey,
-      label:
-        skillSegmentLabel(entry, skill.skillKey, skillSegmentLabels.value, 'timeline') ??
-        skill.skillKey,
-    })),
-  })),
-);
+function resolveMobileLibrary(selection: LibraryCardSelection | null): MobileLibraryEntry[] {
+  return selectedTrackModel.value.skillLibrary.map(entry => {
+    const groupLabel = skillLibraryEntryName(entry);
+    const operationType = skillLibraryTypeLabel(entry);
+    return {
+      entryKey: entry.entryKey,
+      groupLabel,
+      operationType,
+      ...libraryCardContent(
+        entry,
+        selection,
+        groupLabel,
+        isSlotOperation(entry.operationType) ? libraryIcon(entry) : '',
+      ),
+      skills: entry.skills.map(({ skillKey }) => {
+        const segment = librarySegment(entry, skillKey);
+        return {
+          skillKey,
+          segmentName: segment?.segmentName,
+          icon: segment?.icon,
+          label:
+            skillSegmentLabel(entry, skillKey, skillSegmentLabels.value, 'timeline') ??
+            operationType,
+        };
+      }),
+    };
+  });
+}
 const selectedLibraryEntry = computed(() => {
   const selection = selectedLibrarySkill.value;
   if (selection === null) return null;
@@ -1642,7 +1665,7 @@ const libraryTouchDrag = useLibraryTouchDrag<{
   allowHorizontalPickup: true,
   pickup({ entry, skillKey }, point) {
     updateLibraryPlacementPointer(point);
-    beginLibraryPlacement(entry, skillKey);
+    beginLibraryPlacement(pointerPlacement(entry, skillKey));
   },
   move(_item, point) {
     updateLibraryPlacementPointer(point);
@@ -1675,12 +1698,10 @@ watch(selectedTrack, () => {
     cancelLibraryPlacement();
     return;
   }
-  libraryPlacement.value = {
-    entryKey: replacement.entryKey,
-    operationType: replacement.operationType,
-    skillKey: placement.source === 'shortcut' ? nextShortcutSkillKey(replacement) : undefined,
-    source: placement.source,
-  };
+  libraryPlacement.value =
+    placement.source === 'shortcut'
+      ? shortcutPlacement(replacement)
+      : pointerPlacement(replacement);
 });
 const simulationService = new WorkerScenarioSimulationService(
   new Worker(
@@ -1824,27 +1845,19 @@ const dodgeMarkerDiagnosticsById = computed(
 );
 const selectedLibraryInspectorModel = computed(() => {
   const entry = selectedLibraryEntry.value;
-  if (entry === null) {
-    return {
-      name: '',
-      operatorName: '',
-      typeLabel: '',
-      skillGroupKey: '',
-      durationFrames: 0,
-      segments: [] as readonly string[],
-    };
-  }
+  if (entry === null) return null;
   const skillKey = selectedLibrarySkill.value?.skillKey;
+  const segment = skillKey ? librarySegment(entry, skillKey) : undefined;
   return {
-    name:
-      skillKey === undefined
-        ? skillLibraryEntryName(entry)
-        : skillName(skillKey, selectedTrackModel.value.operatorSlug),
+    name: segment?.segmentName ?? skillLibraryEntryName(entry),
+    icon: libraryIcon(entry, skillKey),
     operatorName: operatorName(selectedTrackModel.value.operatorSlug),
-    typeLabel: skillLibraryTypeLabel(entry),
+    typeLabel:
+      (skillKey && skillSegmentLabel(entry, skillKey, skillSegmentLabels.value, 'timeline')) ||
+      skillLibraryTypeLabel(entry),
     skillGroupKey: entry.skillGroupKey,
     durationFrames: libraryPlacementFrames(entry, skillKey),
-    segments: skillSegments(entry).map(segment => segment.label),
+    segments: skillSegments(entry),
   };
 });
 const loadoutNames = computed(() => {
@@ -1910,6 +1923,7 @@ const selectedCastModel = computed(() => {
     trackIndex: track.trackIndex,
     cast,
     label: timelineCastLabel(model, track),
+    segment: castSegment(model, track),
     currentDefinition,
     operator,
     skillLevel: source === undefined ? 1 : (document?.operator?.skillLevels[source] ?? 1),
@@ -2724,6 +2738,15 @@ const enemySettingsProps = computed(() => ({
 }));
 const monitoredTimeline = computed(() => enemyTimelines.value?.get(monitoredEnemyId.value));
 const monitoredCurves = computed(() => monitoredTimeline.value?.curves);
+const enemyBuffSample = computed<EnemyBuffSample>(() => {
+  const frame = timelineSeekFrame.value;
+  if (frame !== null) {
+    const run = simulationRun.value;
+    return { kind: run && frame <= run.frame ? 'seek' : 'outside', frame };
+  }
+  const hit = monitoredCurves.value?.lastDamageFrame;
+  return hit == null ? null : { kind: 'lastHit', frame: hit };
+});
 const monitoredHealthCurve = computed(() => monitoredCurves.value?.health ?? null);
 const monitoredPoiseCurve = computed(() => monitoredCurves.value?.poise ?? null);
 const enemyEffectViz = computed(
@@ -3054,6 +3077,7 @@ const visibleSkillBlocksByTrack = skillTrackModels.map((model, trackIndex) => {
         ),
         display: {
           label,
+          segment: castSegment(cast, track),
           showDecorations,
           warningText: castWarningTitle(cast, track, label),
           durationBars: bars && stableBlockItems(bars, old?.display.durationBars),
@@ -3219,16 +3243,13 @@ const cursorGuideMetrics = computed(() => {
 });
 
 const cursorEnemyEffects = computed(() => {
-  const frame = guideSampleFrame.value;
-  const byBuffId = new Map<
-    string,
-    { buffId: string; title: string; icon: string | null; layers: number }
-  >();
-  for (const segment of enemyEffectRows.value.segments) {
-    if (segment.startFrame > frame || segment.endFrame <= frame) continue;
-    const previous = byBuffId.get(segment.buffId);
-    if (previous !== undefined && previous.layers >= segment.layers) continue;
-    byBuffId.set(segment.buffId, {
+  const { buffs, overflow } = summarizeActiveEnemyBuffs(
+    enemyEffectRows.value.segments,
+    guideSampleFrame.value,
+    mobileLayout.value ? 8 : 10,
+  );
+  return {
+    effects: buffs.map(segment => ({
       buffId: segment.buffId,
       title:
         buffDisplayName(segment) ??
@@ -3241,13 +3262,8 @@ const cursorEnemyEffects = computed(() => {
         ),
       icon: buffIcon(segment) ?? resolveImage(segment.icon) ?? null,
       layers: segment.layers,
-    });
-  }
-  const all = [...byBuffId.values()].sort((left, right) => left.buffId.localeCompare(right.buffId));
-  const limit = mobileLayout.value ? 8 : 10;
-  return {
-    effects: all.slice(0, limit),
-    overflow: Math.max(0, all.length - limit),
+    })),
+    overflow,
   };
 });
 
@@ -3273,12 +3289,6 @@ function operatorName(slug: string | null): string {
 
 function enemyName(enemyId: string): string {
   return getEnemyGameName(enemyId, locale.value);
-}
-
-function skillName(groupKey: string, slug: string | null): string {
-  if (slug === null) return groupKey;
-  const definition = editorGameDataRepository.getOperator(slug);
-  return getOperatorCombatSkillName(definition?.assetSlug ?? slug, groupKey, locale.value);
 }
 
 type BuffPresentationSource = {
@@ -3472,12 +3482,15 @@ function openOperatorPassiveUiDetail(
   passiveUiDetailTitle.value = title;
 }
 
-function skillLibraryEntryName(entry: TimelineSkillLibraryEntryViewModel): string {
-  const assetSlug = selectedTrackModel.value.operatorAssetSlug;
+function skillLibraryEntryName(
+  entry: TimelineSkillLibraryEntryViewModel,
+  track = selectedTrackModel.value,
+): string {
+  const assetSlug = track.operatorAssetSlug;
   if (assetSlug === null) return entry.variantKey ?? entry.skillGroupKey;
   const nameEntry =
     entry.operationType === 'finisher' || entry.operationType === 'plungingAttack'
-      ? (selectedTrackModel.value.skillLibrary.find(
+      ? (track.skillLibrary.find(
           candidate =>
             candidate.operationType === 'basicAttack' && candidate.variantKey === undefined,
         ) ?? entry)
@@ -3487,7 +3500,7 @@ function skillLibraryEntryName(entry: TimelineSkillLibraryEntryViewModel): strin
     nameEntry.skillGroupKey,
     locale.value,
     undefined,
-    nameEntry.variantKey,
+    nameEntry.variantKey ?? trackSkillViews.value[track.trackIndex]?.formKey,
   );
 }
 
@@ -3498,6 +3511,103 @@ const skillSegmentLabels = computed<TimelineSkillSegmentLabels>(() => ({
   ultimate: t('skillType.ultimate'),
   formatName: (nameKey, baseName, short) => operationName(nameKey, baseName, short, { t, te }),
 }));
+
+function isSlotOperation(type: OperationType) {
+  return type === 'battleSkill' || type === 'comboSkill' || type === 'ultimate';
+}
+
+// 同一技能可能被多组引用。按轨道预先解析展示信息，拖动只查表。
+const segmentViewsByTrack = skillTrackModels.map(model =>
+  computed(() => {
+    const track = model.value;
+    const groups = new Map<string, Map<string, TimelineSkillSegmentDisplay>>();
+    for (const entry of track.skillLibrary) {
+      if (entry.skills.length < 2 || !isSlotOperation(entry.operationType)) continue;
+      const view = trackSkillViews.value[track.trackIndex];
+      const segments =
+        groups.get(entry.skillGroupKey) ?? new Map<string, TimelineSkillSegmentDisplay>();
+      groups.set(entry.skillGroupKey, segments);
+      const icons = entry.skills.map(skill => view?.icon(entry.operationType, skill.skillKey));
+      const distinct = icons.some(icon => icon !== icons[0]);
+      for (const [i, { skillKey }] of entry.skills.entries()) {
+        const shortLabel = skillSegmentLabel(entry, skillKey, skillSegmentLabels.value, 'library');
+        if (!shortLabel) continue;
+        segments.set(skillKey, {
+          shortLabel,
+          segmentName: skillSegmentName(skillKey, t, () => skillLibraryEntryName(entry, track)),
+          icon: distinct ? icons[i] : undefined,
+        });
+      }
+    }
+    return groups;
+  }),
+);
+
+function librarySegment(entry: TimelineSkillLibraryEntryViewModel, skillKey: string) {
+  return segmentViewsByTrack[selectedTrack.value]!.value.get(entry.skillGroupKey)?.get(skillKey);
+}
+
+const skillSlotAtFrame = computed(() => indexSkillSlotChanges(receiptGroups.value.actions));
+const lastActionFrame = computed(() => lastSkillActionFrame(publishedCastTiming.value));
+
+function automaticLibrarySkillKey(entry: TimelineSkillLibraryEntryViewModel) {
+  if (entry.skills.length < 2 || entry.variantKey || !isSlotOperation(entry.operationType)) return;
+  const track = selectedTrackModel.value;
+  const operator = loadoutModels.value[track.trackIndex]?.operator?.definition;
+  const route = operator?.playerActionRoutes?.[entry.operationType];
+  if (route?.kind !== 'skillSlot') return;
+  const slot = operator?.skillSlots?.find(slot => slot.key === route.skillSlotKey);
+  if (!slot || slot.baseSkillKey !== entry.skills[0]?.skillKey) return;
+
+  // 只有主动定位才覆盖默认接续位置，桌面鼠标经过轨道时保持不变。
+  const guideFrame = mobileLayout.value ? cursorGuide.value?.sampleFrame : undefined;
+  const frame = guideFrame ?? timelineSeekFrame.value ?? lastActionFrame.value;
+  const published = publishedSimulation.value;
+  const source = published?.scenario.tracks[track.trackIndex];
+  if (
+    !published ||
+    published.scenario.id !== activeProjectScenarioId.value ||
+    source?.id !== track.operatorInstanceId ||
+    source.operator?.operatorSlug !== track.operatorSlug ||
+    frame > published.run.frame
+  )
+    return;
+  const key = skillSlotAtFrame.value(source.id, slot.key, frame);
+  if (key && key !== slot.baseSkillKey && entry.skills.some(skill => skill.skillKey === key))
+    return key;
+}
+
+// 主卡按整组放置。推荐只切换图标和分段提示，手动选段才切换名称与时长。
+function libraryCardContent(
+  entry: TimelineSkillLibraryEntryViewModel,
+  selection: LibraryCardSelection | null,
+  name: string,
+  icon: string,
+) {
+  const selected = selection?.entryKey === entry.entryKey;
+  const recommendedSkillKey = selected ? undefined : automaticLibrarySkillKey(entry);
+  const key = selected ? selection.skillKey : recommendedSkillKey;
+  const segment = key ? librarySegment(entry, key) : undefined;
+  const accentColor = skillAccentColor(
+    entry.operationType,
+    selectedTrackModel.value.operatorElement,
+  );
+  return {
+    recommendedSkillKey,
+    groupSelected: selected && key === undefined,
+    accentColor,
+    edgeColor: appearance.value === 'light' ? lightTrackColors(accentColor).edge : accentColor,
+    name: selected && segment?.segmentName ? segment.segmentName : name,
+    icon: segment?.icon ?? icon,
+    durationFrames: libraryPlacementFrames(entry, selected && segment ? key : undefined),
+  };
+}
+
+function castSegment(cast: TimelineSkillCastViewModel, track: TimelineTrackViewModel) {
+  if (!cast.resolved || cast.resolutionIssue) return undefined;
+  const { group, definition } = cast.resolved;
+  return segmentViewsByTrack[track.trackIndex]!.value.get(group.key)?.get(definition.key);
+}
 
 function skillLibraryTypeLabel(entry: TimelineSkillLibraryEntryViewModel): string {
   const type = skillTypeLabel(entry.operationType);
@@ -3558,13 +3668,11 @@ function skillAccentColor(
   return skillTypeColor(operationType);
 }
 
-function libraryIcon(entry: TimelineSkillLibraryEntryViewModel): string {
-  return (
-    trackSkillViews.value[selectedTrack.value]?.icon(
-      entry.operationType,
-      entry.skills[0]?.skillKey,
-    ) ?? ''
-  );
+function libraryIcon(
+  entry: TimelineSkillLibraryEntryViewModel,
+  skillKey = entry.skills[0]?.skillKey,
+): string {
+  return trackSkillViews.value[selectedTrack.value]?.icon(entry.operationType, skillKey) ?? '';
 }
 
 function libraryDurationSeconds(frames: number): number {
@@ -3599,7 +3707,7 @@ function locateBattleLogEntry(frame: number, castId: string | null): void {
     -battleSettings.value.prepFrames,
     Math.min(battleSettings.value.durationFrames, frame),
   );
-  cursorFrame.value = targetFrame;
+  setCursorFrame(targetFrame);
   if (castId !== null) selectItem('skill', castId);
   void nextTick(() => {
     const viewport = timelineScroll.value;
@@ -3744,16 +3852,18 @@ function beginCastMove(event: PointerEvent, id: string): void {
 const libraryCards = computed(() => {
   const track = selectedTrackModel.value;
   return track.skillLibrary.map(entry => {
-    const typeLabel = skillLibraryTypeLabel(entry);
+    const { durationFrames, ...card } = libraryCardContent(
+      entry,
+      activeLibrarySelection.value,
+      skillLibraryCardName(entry),
+      libraryIcon(entry),
+    );
     return {
       entry,
       display: {
-        name: skillLibraryCardName(entry),
-        typeLabel,
-        duration: libraryDurationSeconds(libraryPlacementFrames(entry)),
-        icon: libraryIcon(entry),
-        accentColor: skillAccentColor(entry.operationType, track.operatorElement),
-        selected: libraryEntrySelected(entry),
+        ...card,
+        typeLabel: skillLibraryTypeLabel(entry),
+        duration: libraryDurationSeconds(durationFrames),
         segments: skillSegments(entry),
       },
     };
@@ -3761,33 +3871,40 @@ const libraryCards = computed(() => {
 });
 
 function skillSegments(entry: TimelineSkillLibraryEntryViewModel) {
-  return entry.skills.map(skill => ({
-    id: skill.skillKey,
-    label:
-      skillSegmentLabel(entry, skill.skillKey, skillSegmentLabels.value, 'library') ??
-      skillName(skill.skillKey, selectedTrackModel.value.operatorSlug),
-    selected:
-      (libraryPlacement.value?.entryKey === entry.entryKey &&
-        libraryPlacement.value?.skillKey === skill.skillKey) ||
-      (selectedLibrarySkill.value?.entryKey === entry.entryKey &&
-        selectedLibrarySkill.value?.skillKey === skill.skillKey),
-  }));
+  const selection = activeLibrarySelection.value;
+  return entry.skills.map(({ skillKey }) => {
+    const segment = librarySegment(entry, skillKey);
+    return {
+      id: skillKey,
+      segmentName: segment?.segmentName,
+      icon: segment?.icon,
+      label:
+        segment?.shortLabel ??
+        skillSegmentLabel(entry, skillKey, skillSegmentLabels.value, 'library') ??
+        skillLibraryEntryName(entry),
+      selected: selection?.entryKey === entry.entryKey && selection.skillKey === skillKey,
+    };
+  });
 }
 
-function selectTimelinePosition(event: MouseEvent): void {
+let placedOnLane = false;
+function handleTimelineLaneClick(event: MouseEvent): void {
+  if (consumeLaneClickSuppression()) return;
   const lane = event.currentTarget as HTMLElement;
-  cursorFrame.value = Math.max(
+  const frame = Math.max(
     -battleSettings.value.prepFrames,
     Math.min(
       battleSettings.value.durationFrames,
       timelinePointerActualFrame(event.clientX - lane.getBoundingClientRect().left),
     ),
   );
+  // pointerup 放置后紧随的 click 只定位粘贴光标，不当作用户主动回看。
+  setCursorFrame(frame, placedOnLane ? null : frame);
   clearTimelineSelection();
 }
 
 function seekTimeline(frame: number): void {
-  cursorFrame.value = frame;
+  setCursorFrame(frame);
   clearTimelineSelection();
 }
 
@@ -3805,6 +3922,7 @@ const { isPanning, beginViewportPan } = useTimelineViewportPan({
 });
 
 function captureLibraryPlacementPointerDown(event: PointerEvent): void {
+  placedOnLane = false;
   if (libraryPlacement.value !== null) {
     event.preventDefault();
     event.stopPropagation();
@@ -3882,11 +4000,6 @@ function removeSelectedMarker(): void {
   const item = primaryItem.value;
   if (item && item.ref.kind !== 'skill')
     commitScenario('removeTimelineItems', current => removeTimelineItems(current, [item]));
-}
-
-function handleTimelineLaneClick(event: MouseEvent): void {
-  if (consumeLaneClickSuppression()) return;
-  selectTimelinePosition(event);
 }
 
 function pointerMarkerFrame(clientX: number, grabOffsetPx = 0, minimumFrame = 0): number {
@@ -4197,11 +4310,35 @@ function findPlacementEntry(type: OperationType) {
   );
 }
 
-function beginLibraryPlacement(
+function pointerPlacement(
   entry: TimelineSkillLibraryEntryViewModel,
   skillKey?: string,
-  source: TimelineLibraryPlacement['source'] = 'pointer',
-): void {
+): TimelineLibraryPlacement {
+  return {
+    entryKey: entry.entryKey,
+    operationType: entry.operationType,
+    skillKey,
+    source: 'pointer',
+  };
+}
+
+function shortcutPlacement(
+  entry: TimelineSkillLibraryEntryViewModel,
+  current?: TimelineLibraryPlacement,
+): TimelineLibraryPlacement {
+  // 同一轮按键固定起点，后续模拟结果也不能打乱手动轮换的顺序。
+  const firstSkillKey =
+    current?.entryKey === entry.entryKey ? current.firstSkillKey : automaticLibrarySkillKey(entry);
+  return {
+    entryKey: entry.entryKey,
+    operationType: entry.operationType,
+    skillKey: nextShortcutSkillKey(entry, current, firstSkillKey),
+    firstSkillKey,
+    source: 'shortcut',
+  };
+}
+
+function beginLibraryPlacement(placement: TimelineLibraryPlacement): void {
   if (scenarioReadOnly.value) return;
   if (libraryPlacementLease === null) {
     libraryPlacementLease = interactionSession.tryStart(
@@ -4212,12 +4349,7 @@ function beginLibraryPlacement(
     if (libraryPlacementLease === null) return;
   }
   skillPlacementTransaction.cancel();
-  libraryPlacement.value = {
-    entryKey: entry.entryKey,
-    operationType: entry.operationType,
-    skillKey,
-    source,
-  };
+  libraryPlacement.value = placement;
   clearTimelineSelection();
 }
 
@@ -4230,14 +4362,6 @@ function cancelLibraryPlacement(): boolean {
   return true;
 }
 
-function libraryEntrySelected(entry: TimelineSkillLibraryEntryViewModel): boolean {
-  const placement = libraryPlacement.value;
-  return (
-    (placement !== null && placement.entryKey === entry.entryKey) ||
-    selectedLibrarySkill.value?.entryKey === entry.entryKey
-  );
-}
-
 function placePendingLibrarySkill(event: PointerEvent, trackIndex: TrackIndex): boolean {
   if (libraryPlacement.value === null || event.button !== 0) return false;
   event.preventDefault();
@@ -4246,7 +4370,7 @@ function placePendingLibrarySkill(event: PointerEvent, trackIndex: TrackIndex): 
     ElMessage.warning(t('timeline.shortcut.placeActiveTrackOnly'));
     return true;
   }
-  dropLibrarySkillAt(event, event.target);
+  placedOnLane = dropLibrarySkillAt(event, event.target);
   return true;
 }
 
@@ -4268,7 +4392,7 @@ function dropLibrarySkillAt(
     snapFrames: snapFrames.value,
     maximumFrame: battleSettings.value.durationFrames,
   });
-  cursorFrame.value = frame;
+  setCursorFrame(frame, null);
   cancelLibraryPlacement();
   void placeGroup(
     entry.skillGroupKey,
@@ -4357,7 +4481,7 @@ async function placeGroup(
       last.source.kind === 'operatorSkill' ? last.source.skillKey : skillKey,
       variantKey,
     );
-    cursorFrame.value = resolvedSkillCastStartFrames.value.get(last.id)! + lastSkillDuration;
+    setCursorFrame(resolvedSkillCastStartFrames.value.get(last.id)! + lastSkillDuration, null);
   }
 }
 
@@ -4383,9 +4507,9 @@ function placeSkillByShortcut(skillType: SkillShortcutId): boolean {
   }
   const current =
     libraryPlacement.value?.source === 'shortcut' ? libraryPlacement.value : undefined;
-  const skillKey = nextShortcutSkillKey(entry, current);
-  if (current?.entryKey === entry.entryKey && current.skillKey === skillKey) return true;
-  beginLibraryPlacement(entry, skillKey, 'shortcut');
+  const placement = shortcutPlacement(entry, current);
+  if (current?.entryKey === entry.entryKey && current.skillKey === placement.skillKey) return true;
+  beginLibraryPlacement(placement);
   if (current === undefined && libraryPlacement.value !== null) {
     ElMessage.info({
       message:
@@ -4454,7 +4578,7 @@ function beginSkillDrag(
   event.preventDefault();
   if (!(event.currentTarget instanceof HTMLElement) || !event.currentTarget.draggable) return;
   lastPlacementPointer = { x: event.clientX, y: event.clientY };
-  beginLibraryPlacement(entry, skillKey);
+  beginLibraryPlacement(pointerPlacement(entry, skillKey));
 }
 
 function beginTrackOrderDrag(event: DragEvent, trackIndex: TrackIndex): void {
@@ -4523,7 +4647,7 @@ function resetScenario(mode: TimelineResetMode): void {
   const changed = projectSession.commitScenarioReplacement('resetScenarios', command);
   if (!changed) return;
   resetTransientScenarioUi();
-  cursorFrame.value = 0;
+  setCursorFrame(0, null);
   timelineScroll.value?.scrollTo({ left: 0, top: 0 });
 }
 
@@ -4536,7 +4660,7 @@ function resetTransientScenarioUi(): void {
   discardItemMove();
   interactionSession.cancel();
   activateTrack(0, false);
-  cursorFrame.value = 30;
+  setCursorFrame(30, null);
   cursorGuide.value = null;
   skillHover.castId = null;
   alignmentGuide.value = null;
@@ -5125,6 +5249,10 @@ const editorShortcuts: TimelineKeyboardCommands = {
   placeSkill: placeSkillByShortcut,
   cancelPlacement() {
     const cancelled = cancelLibraryPlacement();
+    if (!cancelled && timelineSeekFrame.value !== null) {
+      timelineSeekFrame.value = null;
+      return true;
+    }
     if (cancelled)
       ElMessage.info({ message: t('timeline.shortcut.placeCancelled'), duration: 800 });
     return cancelled;
@@ -5338,7 +5466,7 @@ function setMobileGuideFrame(frame: number | null): void {
     :menu="projectMenu"
     :tracks="mobileTracks"
     :selected-damage="mobileSelectedDamage"
-    :library="mobileLibrary"
+    :resolve-library="resolveMobileLibrary"
     :selected-track="selectedTrack"
     :selected-cast-id="selectedCastId"
     :prep-frames="scenario.battle.prepFrames"
@@ -6100,7 +6228,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :viewport="timelineViewport"
                   :axis="timelineAxis"
                   :track-header-width="TIMELINE_TRACK_HEADER_WIDTH"
-                  :snapshot-frame="monitoredCurves.lastDamageFrame"
+                  :buff-sample="enemyBuffSample"
                   :health="monitoredCurves.finalHealth"
                   :enemy-name="monitoredEnemyName"
                   :damage-title="enemyDamageHitTitle"
@@ -6209,6 +6337,7 @@ function setMobileGuideFrame(frame: number | null): void {
         v-else-if="tool === 'inspector' && selectedLibraryEntry === null && selectedMarker === null"
         :cast="selectedCastModel?.cast ?? null"
         :label="selectedCastModel?.label ?? ''"
+        :segment="selectedCastModel?.segment"
         :current-definition="selectedCastModel?.currentDefinition ?? null"
         :actual-duration-frames="
           selectedCastId === null ? undefined : skillCastActualDurationFrames.get(selectedCastId)
@@ -6236,7 +6365,7 @@ function setMobileGuideFrame(frame: number | null): void {
         @update-connection="updateSelectedCastConnection"
       />
       <TimelineLibrarySkillInspector
-        v-else-if="tool === 'inspector'"
+        v-else-if="tool === 'inspector' && selectedLibraryInspectorModel"
         v-bind="selectedLibraryInspectorModel"
       />
       <SimulationPerformanceAudit

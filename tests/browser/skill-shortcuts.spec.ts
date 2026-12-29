@@ -1,7 +1,7 @@
 import { createDefaultOperatorInstance } from '../../src/application/editor/loadoutBuildFactory';
 import { setTrackOperator } from '../../src/application/editor/trackCommands';
 import { si } from '../../src/data/operators/si.generated';
-import { box, expect, openProject, perlicaProject, test } from './helpers';
+import { activeSkillEdge, box, expect, openProject, perlicaProject, test } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   const project = perlicaProject();
@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
   await openProject(page, project);
 });
 
-test('祀的战技先选单段，按住不跳段，放置或取消后从第一段重新开始', async ({ page }) => {
+test('祀的战技按住不跳段，手动选择可覆盖推荐，取消后重新推荐', async ({ page }) => {
   const lane = page.locator('.track-lane').nth(1);
   const ghost = page.locator('#custom-drag-ghost');
   const selected = page.locator('.attack-segment-chip.is-selected');
@@ -41,6 +41,96 @@ test('祀的战技先选单段，按住不跳段，放置或取消后从第一�
   await expect(lane.locator('.timeline-action-block')).toHaveCount(1);
 });
 
+test('祀的战技推荐只切换图标和分段提示，手动选段才切换名称与时长', async ({ page }) => {
+  const lane = page.locator('.track-lane').nth(1);
+  const { x, y } = await box(lane);
+  await page.keyboard.press('F2');
+  const card = page.locator('.skill-item').filter({ hasText: 'C3' });
+  const name = card.locator('.skill-secondary');
+  const icon = card.locator('.weapon-icon-inner');
+  const duration = card.locator('.skill-time');
+  const recommended = card.locator('.attack-segment-chip.is-recommended');
+  const groupTime = await duration.innerText();
+  expect(await activeSkillEdge(card)).toBe(0);
+  await page.mouse.move(x + 200, y + 50);
+  await page.keyboard.press('2');
+  await page.mouse.click(x + 200, y + 50);
+  await expect(recommended).toHaveText('C2');
+  await expect(recommended).toHaveAttribute('aria-pressed', 'false');
+  expect(await activeSkillEdge(card)).toBe(2);
+  await expect(name).toHaveText('河山共影');
+  await expect(icon).toHaveAttribute('src', /\/si\/battle(?: |%20)02\.webp$/);
+  await expect(duration).toHaveText(groupTime);
+  await expect(card.locator('.is-selected')).toHaveCount(0);
+
+  const ghost = page.locator('#custom-drag-ghost');
+  await page.mouse.move(x + 50, y + 50);
+  await page.keyboard.press('2');
+  await expect(ghost).toHaveText('战技 2');
+  await expect(card.locator('.attack-segment-chip.is-selected')).toHaveText('C2');
+  await expect(card.locator('.skill-card')).toHaveAttribute('aria-pressed', 'false');
+  expect(await activeSkillEdge(card)).toBe(2);
+  await expect(recommended).toHaveCount(0);
+  await expect(name).toHaveText('起墨');
+  await expect(duration).not.toHaveText(groupTime);
+  await page.mouse.move(x + 380, y + 50);
+  await expect(ghost).toHaveText('战技 2');
+  await page.keyboard.press('2');
+  await page.mouse.move(x + 60, y + 50);
+  await expect(ghost).toHaveText('战技 3');
+  await expect(name).toHaveText('收笔');
+  expect(await activeSkillEdge(card)).toBe(3);
+  for (const label of ['战技 1', '战技', '战技 2']) {
+    await page.keyboard.press('2');
+    await expect(ghost).toHaveText(label);
+  }
+  await page.keyboard.press('2');
+  await page.keyboard.press('F1');
+  await expect(ghost).toHaveText('战技');
+  await page.keyboard.press('F2');
+  await expect(ghost).toHaveText('战技 2');
+  await page.keyboard.press('Escape');
+  await expect(recommended).toHaveText('C2');
+  await expect(name).toHaveText('河山共影');
+  await expect(duration).toHaveText(groupTime);
+  await card.locator('.attack-segment-chip').last().click();
+  await expect(recommended).toHaveCount(0);
+  await expect(name).toHaveText('收笔');
+  await expect(duration).not.toHaveText(groupTime);
+  await card.locator('.skill-card').click();
+  await expect(recommended).toHaveCount(0);
+  await expect(card.locator('.skill-card')).toHaveAttribute('aria-pressed', 'true');
+  expect(await activeSkillEdge(card)).toBe(0);
+  await expect(duration).toHaveText(groupTime);
+  await page.mouse.click(x + 350, y + 50);
+  await expect(recommended).toHaveText('C2');
+  await page.mouse.click(x + 50, y + 50);
+  await expect(recommended).toHaveCount(0);
+  await expect(name).toHaveText('河山共影');
+  await expect(icon).toHaveAttribute('src', /\/si\/battle(?: |%20)01\.webp$/);
+  await page.keyboard.press('2');
+  await expect(ghost).toHaveText('战技 1');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(x + 350, y + 50);
+  await expect(recommended).toHaveText('C2');
+  await page.keyboard.press('2');
+  await expect(ghost).toHaveText('战技 2');
+  await page.mouse.click(x + 350, y + 50);
+  await expect(recommended).toHaveText('C3');
+  await expect(name).toHaveText('河山共影');
+  await expect(duration).toHaveText(groupTime);
+  await expect(icon).toHaveAttribute('src', /\/si\/battle(?: |%20)03\.webp$/);
+  await page.keyboard.press('2');
+  await expect(ghost).toHaveText('战技 3');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  await expect(recommended).toHaveText('C2');
+  await page.keyboard.press('Control+z');
+  await expect(recommended).toHaveCount(0);
+  await expect(duration).toHaveText(groupTime);
+  await expect(lane.locator('.timeline-action-block')).toHaveCount(0);
+});
+
 test('战技最后一段后可选整组并循环，整组按顺序放置三个技能块', async ({ page }) => {
   const lane = page.locator('.track-lane').nth(1);
   const ghost = page.locator('#custom-drag-ghost');
@@ -56,14 +146,15 @@ test('战技最后一段后可选整组并循环，整组按顺序放置三个�
   await page.keyboard.press('2');
   await expect(page.locator('.attack-segment-chip.is-selected')).toHaveCount(0);
   await page.mouse.click(x + 200, y + 50);
-  await expect(lane.locator('.timeline-action-block .action-label')).toHaveText([
-    '战技 1',
-    '战技 2',
-    '战技 3',
-  ]);
+  const blocks = lane.locator('.timeline-action-block');
+  await expect(blocks).toHaveCount(3);
+  for (const [index, name] of ['河山共影', '起墨', '收笔'].entries()) {
+    await expect(blocks.nth(index)).toHaveAccessibleName(`战技 ${index + 1} · ${name}`);
+  }
+  await expect(blocks.last().locator('.action-label')).toHaveText('C3');
 });
 
-test('收起技能库后仍能选轨和放置，换轨重置段数，普攻仍然整组优先', async ({ page }) => {
+test('收起技能库后仍能选轨和放置，换轨后重新选段，普攻仍然整组优先', async ({ page }) => {
   const library = page.getByRole('button', { name: '干员技能库', exact: true });
   const ghost = page.locator('#custom-drag-ghost');
   const lanes = page.locator('.track-lane');

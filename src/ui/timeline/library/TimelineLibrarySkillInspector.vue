@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import TimelinePanelHeader from '../components/TimelinePanelHeader.vue';
+import TimelineSkillIcon from '../components/TimelineSkillIcon.vue';
+import type { LibrarySegment } from '../timelineSkillLabels';
 import { useI18n } from 'vue-i18n';
 
 defineProps<{
   name: string;
+  icon: string;
   operatorName: string;
   typeLabel: string;
   skillGroupKey: string;
   durationFrames: number;
-  segments: readonly string[];
+  segments: readonly LibrarySegment[];
 }>();
 
 const { t } = useI18n({ useScope: 'global' });
@@ -16,7 +19,10 @@ const { t } = useI18n({ useScope: 'global' });
 
 <template>
   <section class="properties-panel library-skill-inspector">
-    <TimelinePanelHeader class="inset-header">{{ name }}</TimelinePanelHeader>
+    <TimelinePanelHeader class="inset-header" :title="name">
+      <TimelineSkillIcon v-if="icon" :src="icon" :size="26" />
+      {{ name }}
+    </TimelinePanelHeader>
 
     <div class="scrollable-content">
       <section class="section-container">
@@ -51,9 +57,16 @@ const { t } = useI18n({ useScope: 'global' });
         <div class="panel-tag-mini">{{ t('timeline.libraryInspector.skillChain') }}</div>
         <div v-if="segments.length === 0" class="empty-hint">—</div>
         <ol v-else class="segment-list">
-          <li v-for="(segment, index) in segments" :key="`${index}:${segment}`">
-            <span>{{ index + 1 }}</span>
-            <strong>{{ segment }}</strong>
+          <li
+            v-for="(segment, index) in segments"
+            :key="segment.id"
+            :aria-current="segment.selected"
+          >
+            <span>{{ segment.segmentName ? segment.label : index + 1 }}</span>
+            <strong :title="segment.segmentName">
+              <TimelineSkillIcon v-if="segment.icon" :src="segment.icon" />
+              {{ segment.segmentName ?? segment.label }}
+            </strong>
           </li>
         </ol>
       </section>
@@ -63,7 +76,6 @@ const { t } = useI18n({ useScope: 'global' });
 
 <style scoped>
 .properties-panel {
-  --right-panel-container-radius: 0;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -150,6 +162,10 @@ const { t } = useI18n({ useScope: 'global' });
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.segment-list li[aria-current='true'] :is(strong, span) {
+  color: var(--ea-primary-fg);
 }
 
 .empty-hint {

@@ -27,6 +27,9 @@ export type MobileDurationBar = {
 export interface MobileCast {
   id: string;
   label: string;
+  shortLabel?: string;
+  segmentName?: string;
+  icon?: string;
   startFrame: number;
   visualStartFrame: number;
   durationFrames: number;
@@ -36,6 +39,13 @@ export interface MobileCast {
   locked: boolean;
   combatBadges: readonly { id: string; icon: string; title: string; layers: number }[];
   durationBars: readonly MobileDurationBar[];
+}
+
+export function mobileSkillLabel({
+  label,
+  segmentName,
+}: Pick<MobileCast, 'label' | 'segmentName'>): string {
+  return segmentName ? `${label} · ${segmentName}` : label;
 }
 
 export interface MobileTrack {

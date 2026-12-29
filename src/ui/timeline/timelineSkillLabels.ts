@@ -1,5 +1,19 @@
 import type { TimelineSkillLibraryEntryViewModel } from './timelineEditorViewModel';
 
+export interface TimelineSkillSegmentDisplay {
+  readonly shortLabel: string;
+  readonly segmentName?: string;
+  readonly icon?: string;
+}
+
+export interface LibrarySegment {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: string;
+  readonly segmentName?: string;
+  readonly selected: boolean;
+}
+
 export interface TimelineSkillSegmentLabels {
   readonly heavyAttack: string;
   readonly battleSkill: string;

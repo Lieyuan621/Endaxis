@@ -90,7 +90,11 @@ const TYPE_SHORTHAND: Readonly<Partial<Record<OperationType, string>>> = {
 };
 
 const displayLabel = computed(() => {
-  if (props.pxPerFrame * PROJECT_FPS >= 30) return props.label;
+  const compact = props.pxPerFrame * PROJECT_FPS < 30;
+  // 直接用已有块宽估算，缩小时也保留段号。
+  if (props.segment && (compact || props.width < 8 + props.label.length * 11))
+    return props.segment.shortLabel;
+  if (!compact) return props.label;
   return props.operationType === null ? '?' : (TYPE_SHORTHAND[props.operationType] ?? '?');
 });
 
@@ -173,6 +177,8 @@ function durationBarStyle(bar: TimelineDurationBar) {
     :aria-pressed="selected"
     class="timeline-action-block"
     :data-timeline-action-id="actionId"
+    :title="segment?.segmentName && `${label} · ${segment.segmentName}`"
+    :aria-label="segment?.segmentName && `${label} · ${segment.segmentName}`"
     :class="{
       'is-perfect-combo': perfect,
       'is-disabled': disabled,
@@ -202,7 +208,9 @@ function durationBarStyle(bar: TimelineDurationBar) {
         aria-hidden="true"
       />
     </template>
-    <span class="action-label">{{ displayLabel }}</span>
+    <span class="action-label" :class="{ 'is-tiny-segment': segment && width < 24 }">{{
+      displayLabel
+    }}</span>
     <template v-if="showDecorations && operationType === 'ultimate' && !disabled">
       <span class="ultimate-side-bar ultimate-side-bar--left" aria-hidden="true"></span>
       <span
@@ -612,6 +620,14 @@ function durationBarStyle(bar: TimelineDurationBar) {
   overflow: visible;
   text-overflow: clip;
   white-space: nowrap;
+}
+
+/* 被打断后可能只剩一帧，段号下移以避开相邻的居中文字。 */
+.action-label.is-tiny-segment {
+  position: absolute;
+  bottom: 2px;
+  font-size: 11px;
+  pointer-events: none;
 }
 
 .ultimate-side-bar {

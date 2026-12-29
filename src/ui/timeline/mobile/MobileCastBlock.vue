@@ -6,6 +6,7 @@ import {
   type MobileCast,
   type MobileDurationBar,
   formatMobileSeconds,
+  mobileSkillLabel,
   PX_PER_FRAME,
 } from './mobileCastPresentation';
 
@@ -101,7 +102,7 @@ const bands = computed(() => {
     }"
     role="button"
     tabindex="0"
-    :aria-label="cast.label"
+    :aria-label="mobileSkillLabel(cast)"
     @pointerdown="emit('start', $event)"
     @contextmenu.prevent
     @click.stop="emit('select')"
@@ -115,7 +116,11 @@ const bands = computed(() => {
       :style="{ top: `${band.top}px`, height: `${band.height}px` }"
       aria-hidden="true"
     />
-    <span class="mobile-action-text">{{ cast.label }}</span>
+    <span v-if="cast.shortLabel" class="mobile-action-text is-segment">
+      <span class="segment-short">{{ cast.shortLabel }}</span>
+      <span class="segment-full">{{ cast.label }}</span>
+    </span>
+    <span v-else class="mobile-action-text">{{ cast.label }}</span>
     <small v-if="drag" class="mobile-action-drag-time">{{
       formatMobileSeconds(drag.previewFrame)
     }}</small>
@@ -270,9 +275,26 @@ const bands = computed(() => {
   text-align: center;
   text-shadow: var(--ea-action-fg-shadow);
 }
+.segment-short {
+  letter-spacing: 0;
+}
+.segment-full {
+  display: none;
+}
+@container (min-width: 120px) {
+  .segment-short {
+    display: none;
+  }
+  .segment-full {
+    display: inline;
+  }
+}
 .mobile-action-block.has-multiple-badges .mobile-action-text {
   padding-right: 34px;
   padding-left: 4px;
+}
+.mobile-action-block.has-multiple-badges .mobile-action-text.is-segment {
+  padding-left: 1px;
 }
 .mobile-action-drag-time {
   position: absolute;

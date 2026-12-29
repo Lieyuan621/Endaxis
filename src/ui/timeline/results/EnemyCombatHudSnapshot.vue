@@ -1,14 +1,26 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { CombatHudGaugeSnapshot } from '../../../core/projection/combatHudSnapshot';
+import TimelinePointerTooltip from './TimelinePointerTooltip.vue';
 
+defineOptions({ inheritAttrs: false });
 const { t } = useI18n();
-defineProps<{
+const props = defineProps<{
   health: CombatHudGaugeSnapshot;
   name: string;
   level: number;
+  sampleLabel: string;
   compact?: boolean;
 }>();
+
+const enemyLabel = computed(() => `${props.name} · Lv.${props.level}`);
+const buttonLabel = ref<string | null>(null);
+// 整个状态栏只使用一个浮层。进入图标时以该按钮的说明替换敌人名。
+function updateLabel(event: Event) {
+  const button = event.target instanceof Element ? event.target.closest('button') : null;
+  buttonLabel.value = button?.getAttribute('aria-label') ?? null;
+}
 
 function formatNumber(value: number | null): string {
   if (value === null) return '—';
@@ -17,32 +29,41 @@ function formatNumber(value: number | null): string {
 </script>
 
 <template>
-  <section
-    class="enemy-hud-snapshot"
-    :class="{ 'is-compact': compact }"
-    :title="`${name} · Lv.${level}`"
+  <TimelinePointerTooltip
+    :text="`${buttonLabel ?? enemyLabel}\n${sampleLabel}`"
+    v-slot="{ events }"
   >
-    <header>
-      <strong>{{
-        t(
-          compact
-            ? 'resourceMonitor.modules.enemyStatusCompact'
-            : 'resourceMonitor.modules.enemyStatus',
-        )
-      }}</strong>
-      <slot name="header-action" />
-    </header>
-    <div class="gauge">
-      <span class="gauge__value">
-        {{ formatNumber(health.current)
-        }}<span class="gauge__value-max">/{{ formatNumber(health.maximum) }}</span>
-      </span>
-      <span class="gauge__track">
-        <span class="gauge__fill" :style="{ width: `${(health.ratio ?? 0) * 100}%` }"></span>
-      </span>
-    </div>
-    <slot />
-  </section>
+    <section
+      v-bind="$attrs"
+      class="enemy-hud-snapshot"
+      :class="{ 'is-compact': compact }"
+      :aria-label="`${enemyLabel}\n${sampleLabel}`"
+      v-on="events"
+      @pointerover="updateLabel"
+      @focusin="updateLabel"
+    >
+      <header>
+        <strong>{{
+          t(
+            compact
+              ? 'resourceMonitor.modules.enemyStatusCompact'
+              : 'resourceMonitor.modules.enemyStatus',
+          )
+        }}</strong>
+        <slot name="header-action" />
+      </header>
+      <div class="gauge">
+        <span class="gauge__value">
+          {{ formatNumber(health.current)
+          }}<span class="gauge__value-max">/{{ formatNumber(health.maximum) }}</span>
+        </span>
+        <span class="gauge__track">
+          <span class="gauge__fill" :style="{ width: `${(health.ratio ?? 0) * 100}%` }"></span>
+        </span>
+      </div>
+      <slot />
+    </section>
+  </TimelinePointerTooltip>
 </template>
 
 <style scoped>
@@ -152,7 +173,7 @@ html[data-theme='light'] .gauge__value-max {
   grid-row: 2;
 }
 
-.is-compact :slotted(.last-hit-buffs) {
+.is-compact :slotted(.enemy-snapshot-buffs) {
   grid-column: 1 / -1;
   grid-row: 3;
   margin-top: 0;

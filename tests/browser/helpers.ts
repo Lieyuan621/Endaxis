@@ -22,6 +22,18 @@ export const test = base.extend<{ checkBrowserErrors: void }>({
 });
 export { expect };
 
+/** 返回唯一高亮的按钮位置，0 为主卡，其余按分段顺序编号。 */
+export async function activeSkillEdge(card: Locator) {
+  const edges = await card.locator('.skill-main-edge, .skill-segment-edge').evaluateAll(buttons =>
+    buttons.map(button => {
+      const edge = getComputedStyle(button, '::before');
+      return edge.content !== 'none' && edge.opacity === '1';
+    }),
+  );
+  expect(edges.filter(Boolean)).toHaveLength(1);
+  return edges.indexOf(true);
+}
+
 export async function box(locator: Locator) {
   await expect(locator).toBeVisible();
   const bounds = await locator.boundingBox();
