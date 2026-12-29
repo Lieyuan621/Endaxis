@@ -7,7 +7,10 @@ import type { GearDefinition } from '../../../core/game-data/equipmentDefinition
 import type { TrackDocument } from '../../../core/project/schema';
 import {
   getOperatorGameName,
+  getOperatorUiLabel,
   getWeaponGameName,
+  getWeaponSkillName,
+  getWeaponUiLabel,
   getGearPieceGameName,
   getGearSetGameName,
 } from '../../gameText';
@@ -32,9 +35,8 @@ const opOptions = computed(() =>
     label: o.displayName ?? getOperatorGameName(o.assetSlug ?? o.slug, locale.value),
   })),
 );
-const emptyOption = computed(() => ({ value: unequipped, label: t('teamScan.empty') }));
 const weaponOptions = computed(() => [
-  emptyOption.value,
+  { value: unequipped, label: t('actionLibrary.fallback.noWeapon') },
   ...ordered(
     props.data.getWeapons().filter(w => !op.value || w.weaponType === op.value.weaponType),
     props.reading.weapon.candidates,
@@ -105,7 +107,7 @@ const optionsBySlot = computed(() =>
     slots.map(s => [
       s,
       [
-        emptyOption.value,
+        { value: unequipped, label: t('actionLibrary.fallback.noEquip') },
         ...gearOptions.value[s].map(g => ({ value: g.slug, label: gearName(g) })),
       ],
     ]),
@@ -117,7 +119,7 @@ function candidates(s: Slot) {
 }
 function facts(g: GearDefinition) {
   return [
-    t('teamScan.requirement', { level: g.levelRequirement }),
+    `Lv${g.levelRequirement}`,
     g.gearSetSlug
       ? getGearSetGameName(g.gearSetSlug, locale.value)
       : t('timeline.gearDialog.noSet'),
@@ -132,31 +134,39 @@ function numberOptions(min: number, max: number) {
 }
 const levelOptions = levels.map(value => ({ value, label: String(value) }));
 const potentialOptions = numberOptions(0, 5);
-const traitOptions = computed(
-  () =>
-    weapon.value?.traits.map((_, i) => {
-      const { min, max } = traitRange(weapon.value!, i, props.member);
-      return numberOptions(min, max);
-    }) ?? [],
-);
-const rings: Ring[] = ['base', 'full', 'partial', 'unknown'];
-const ringOptions = computed(() =>
-  rings.map(value => ({ value, label: t('teamScan.' + value), disabled: value === 'unknown' })),
-);
+const traitFields = computed(() => {
+  const w = weapon.value;
+  if (!w) return [];
+  return w.traits.map(({ key }, i) => {
+    const { min, max } = traitRange(w, i, props.member);
+    const fallback = t('objectOrigins.traitNumber', { number: i + 1 });
+    const label =
+      key === 'skill1' || key === 'skill2' || key === 'skill3'
+        ? getWeaponSkillName(w.assetSlug ?? w.slug, key, locale.value, fallback)
+        : fallback;
+    return { label, options: numberOptions(min, max) };
+  });
+});
+const ringOptions = computed<{ value: Ring; label: string; disabled?: boolean }[]>(() => [
+  { value: 'base', label: t('timelineGrid.equipmentDialog.refineBase') },
+  { value: 'full', label: t('teamScan.full') },
+  { value: 'partial', label: t('teamScan.partial') },
+  { value: 'unknown', label: t('teamScan.unknown'), disabled: true },
+]);
 </script>
 <template>
   <div class="member-review">
     <section class="identity">
-      <img :src="reading.portrait" :alt="t('teamScan.operator')" />
+      <img :src="reading.portrait" :alt="t('timeline.operatorTab')" />
       <div class="fields">
         <ReviewSelect
-          :label="t('teamScan.operator')"
+          :label="t('timeline.operatorTab')"
           :model-value="member.operator"
           :options="opOptions"
           @update:model-value="changeOp"
         />
         <ReviewSelect
-          :label="t('teamScan.level')"
+          :label="t('armory.common.level')"
           v-model="member.level"
           :options="levelOptions"
           :hint="
@@ -166,29 +176,29 @@ const ringOptions = computed(() =>
           "
         />
         <ReviewSelect
-          :label="t('teamScan.potential')"
+          :label="t('armory.common.potential')"
           v-model="member.potential"
           :options="potentialOptions"
         />
         <EaCheckbox
           v-if="member.level && member.level !== 1 && member.level !== 90"
           v-model="member.promoted"
-          >{{ t('teamScan.promoted') }}</EaCheckbox
+          >{{ getOperatorUiLabel('promoted', locale) }}</EaCheckbox
         >
       </div>
     </section>
     <section class="weapon">
-      <img :src="reading.weaponCrop" :alt="t('teamScan.weapon')" />
+      <img :src="reading.weaponCrop" :alt="t('timeline.weaponTab')" />
       <div class="fields">
         <ReviewSelect
-          :label="t('teamScan.weapon')"
+          :label="t('timeline.weaponTab')"
           :model-value="member.weapon"
           :options="weaponOptions"
           @update:model-value="changeWeapon"
         />
         <template v-if="member.weapon !== unequipped">
           <ReviewSelect
-            :label="t('teamScan.level')"
+            :label="t('armory.common.level')"
             v-model="member.weaponLevel"
             :options="levelOptions"
             :hint="
@@ -198,21 +208,21 @@ const ringOptions = computed(() =>
             "
           />
           <ReviewSelect
-            :label="t('teamScan.potential')"
+            :label="t('armory.common.potential')"
             v-model="member.weaponPotential"
             :options="potentialOptions"
           />
           <EaCheckbox
             v-if="member.weaponLevel && member.weaponLevel !== 1 && member.weaponLevel !== 90"
             v-model="member.tuned"
-            >{{ t('teamScan.tuned') }}</EaCheckbox
+            >{{ getWeaponUiLabel('tuned', locale) }}</EaCheckbox
           >
           <ReviewSelect
-            v-for="(options, i) in traitOptions"
+            v-for="(field, i) in traitFields"
             :key="i"
-            :label="t('objectOrigins.traitNumber', { number: i + 1 })"
+            :label="field.label"
             v-model="member.traits[i]"
-            :options="options"
+            :options="field.options"
           />
         </template>
       </div>
@@ -256,7 +266,7 @@ const ringOptions = computed(() =>
         <small>{{ facts(gear(s)!) }}</small>
         <div class="fields">
           <ReviewSelect
-            :label="t('teamScan.refine')"
+            :label="t('timelineGrid.equipmentDialog.refine')"
             :model-value="member.gears[s].ring"
             :options="ringOptions"
             @update:model-value="changeRing(s, $event)"

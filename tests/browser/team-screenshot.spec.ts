@@ -75,6 +75,24 @@ test('模板加载失败时仍能手动选择，缺项会阻止应用', async ({
   await expect(dialog.getByRole('button', { name: '应用到当前方案' })).toBeDisabled();
 });
 
+test('截图核对沿用配装页的干员精英化和武器突破叫法', async ({ page }) => {
+  const dialog = await openScan(page);
+  await dialog.locator('input[type=file]').setInputFiles(await cardImage());
+  await waitForCards(page);
+  await expect(dialog.locator('.defaults')).toContainText('干员的精英化状态和武器的突破状态');
+  for (const [section, label] of [
+    ['.identity', '精英化'],
+    ['.weapon', '突破'],
+  ] as const) {
+    const fields = dialog.locator(section);
+    const level = fields.getByRole('combobox', { name: '等级', exact: true });
+    await level.press('Enter');
+    const list = page.locator(`[id="${await level.getAttribute('aria-controls')}"]`);
+    await list.getByRole('option', { name: '80', exact: true }).click();
+    await expect(fields.getByRole('checkbox', { name: label, exact: true })).toBeChecked();
+  }
+});
+
 test('识别仅下载一次版本化模板，不上传文件或拉取图标原图', async ({ page }) => {
   const dialog = await openScan(page);
   await expect(dialog).toContainText('不会上传');

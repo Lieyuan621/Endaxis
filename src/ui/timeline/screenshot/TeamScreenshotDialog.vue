@@ -171,7 +171,7 @@ async function applyTeam() {
             {{ t('teamScan.missingTemplates') }}
           </p>
           <p class="defaults">{{ t('teamScan.defaults') }}</p>
-          <nav :aria-label="t('teamScan.operator')">
+          <nav :aria-label="t('timeline.operatorTab')">
             <EaButton
               v-for="(member, i) in members"
               :key="i"
