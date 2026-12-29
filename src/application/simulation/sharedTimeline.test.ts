@@ -66,7 +66,7 @@ it('在途预览只保留最后一次拖动，回包后直接在主线程续算�
         ok: true,
         preview: payload,
         shared: { changes },
-        samples: [{ ...observed[0]!, totalMs: 20 }],
+        samples: [{ ...observed[0]!, totalMs: 8 }],
       }),
     });
     await inFlight;
@@ -116,8 +116,8 @@ it('后台慢轴的快续算可直接交给主线程，新增切面也能交还�
   try {
     const cold = worker.run(first, scenarioAt(800), 1000, {}, samples);
     expect(cold.changes?.cuts.map(item => item.cut.frame)).toEqual([500]);
-    expect(samples[0]!.totalMs).toBeGreaterThan(50);
-    main.receive(structuredClone(cold.changes), samples[0]);
+    // 即使只略超预算，也不能在拖动时同步重算。
+    main.receive(structuredClone(cold.changes), { ...samples[0]!, totalMs: 8.1 });
     expect(main.tryLocal(scenarioAt(801), 1000)).toBeUndefined();
 
     clock.mockImplementation(() => ++time);
@@ -157,7 +157,7 @@ it('共享程序重新编排技能时同步追加的来源和回执，重编构�
   const samples: ScenarioSimulationPerformanceSample[] = [];
   const scenario = scenarioAt(800);
   const initial = worker.run(first, scenario, 1000, {}, samples);
-  main.receive(structuredClone(initial.changes), { ...samples[0]!, totalMs: 50 });
+  main.receive(structuredClone(initial.changes), { ...samples[0]!, totalMs: 8 });
   scenario.tracks[0]!.skillCasts.at(-1)!.id = 'cast:renamed';
   const edited = main.tryLocal(scenario, 1000)!;
   const delta = structuredClone(main.send());

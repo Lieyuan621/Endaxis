@@ -26,10 +26,14 @@ const UPPER_BUFF_EDGE_INSET = 5;
 /** 旧版下方容器距边缘 2px，图标在 24px 行内另缩进 3px。 */
 const LOWER_BUFF_EDGE_INSET = 5;
 
+function lowerBuffInset(lane: number) {
+  return LOWER_BUFF_EDGE_INSET + lane * TIMELINE_BUFF_LANE_PITCH;
+}
+
 /** 与旧版一致：下方状态从轨道外缘向上排列，不从技能底边向下挤占附属标记。 */
 export function timelineLowerBuffTop(actionTop: number, lane: number): number {
   const trackHeight = actionTop * 2 + 50;
-  return trackHeight - LOWER_BUFF_EDGE_INSET - BUFF_ICON_SIZE - lane * TIMELINE_BUFF_LANE_PITCH;
+  return trackHeight - lowerBuffInset(lane) - BUFF_ICON_SIZE;
 }
 
 /** 紧凑轨道按已有高度比例填满可视区域；不增加额外的上下空白。 */
@@ -88,6 +92,16 @@ export function resolveCompactTrackHeights(
 /** 与旧版一致：上方状态从轨道外缘向下排列，空间不足时在技能区域边界被裁切。 */
 export function timelineUpperBuffTop(lane: number): number {
   return UPPER_BUFF_EDGE_INSET + lane * TIMELINE_UPPER_BUFF_LANE_PITCH;
+}
+
+/** 技能带上下留白相同。仅跳过整行都被裁掉的状态，给层数角标和阴影留出余量。 */
+export function timelineBuffLaneVisible(
+  placement: 'upper' | 'lower',
+  lane: number,
+  actionTop: number,
+): boolean {
+  const inset = placement === 'upper' ? timelineUpperBuffTop(lane) : lowerBuffInset(lane);
+  return inset < actionTop + BUFF_LAYER_MARGIN;
 }
 
 /**

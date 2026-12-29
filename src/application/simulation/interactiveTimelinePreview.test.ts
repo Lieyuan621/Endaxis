@@ -92,17 +92,17 @@ function harness() {
   };
 }
 
-it('50 ms 以内只对拖动启用主线程，耗时和完整回执都在本次更新中可用', async () => {
+it('8 ms 以内只对拖动启用主线程，耗时和完整回执都在本次更新中可用', async () => {
   const h = harness();
   const samples: number[] = [];
   h.service.subscribePerformance(sample => samples.push(sample.totalMs));
-  await h.measure(50);
+  await h.measure(8);
   const ordinary = await h.run();
   expect(h.workerRun).toHaveBeenCalledOnce();
   h.begin();
-  h.setDuration(50);
+  h.setDuration(8);
   const result = h.run();
-  expect(samples).toEqual([50, 50]);
+  expect(samples).toEqual([8, 8]);
   expect((await result).receiptHistory.length).toBe(ordinary.receiptHistory.length);
   await h.run();
   expect(h.localRun).toHaveBeenCalledTimes(2);
@@ -113,7 +113,7 @@ it('主线程超时后从下个落点转到后台，本次拖动不再切回', a
   const h = harness();
   await h.measure(5);
   h.begin();
-  h.setDuration(51);
+  h.setDuration(8.1);
   await h.run();
   await h.run();
   await h.measure(2, 'restart');
@@ -130,8 +130,8 @@ it('后台已交付编译结果时，只扣除主线程实际省去的编译时�
   const h = harness();
   const samples: ScenarioSimulationPerformanceSample[] = [];
   h.service.subscribePerformance(sample => samples.push(sample));
-  await h.measure(105, 'compile', true, 55);
-  expect(samples[0]?.totalMs).toBe(105);
+  await h.measure(63, 'compile', true, 55);
+  expect(samples[0]?.totalMs).toBe(63);
   h.begin();
   await h.run();
   expect(h.localRun).toHaveBeenCalledOnce();
@@ -146,7 +146,7 @@ it('后台已交付编译结果时，只扣除主线程实际省去的编译时�
 
 it('冷启动超时后用真实落点重测，快速整轴重跑允许下次拖动恢复同步', async () => {
   const h = harness();
-  await h.measure(105, 'compile', true, 54);
+  await h.measure(63, 'compile', true, 54);
   expect(h.prepare).not.toHaveBeenCalled();
   h.begin();
   await h.run();
@@ -154,7 +154,7 @@ it('冷启动超时后用真实落点重测，快速整轴重跑允许下次拖�
   await h.measure(54, 'restart');
   await h.run();
   expect(h.workerRun.mock.lastCall?.[2]?.fromStart).toBe(false);
-  await h.measure(12, 25);
+  await h.measure(4, 25);
   expect(h.prepare).not.toHaveBeenCalled();
   h.begin();
   await h.run();
@@ -172,13 +172,13 @@ it('快速续算、试排和其他构筑不能单独证明主线程能按时完�
   const h = harness();
   h.begin();
   await h.run();
-  await h.measure(50.1);
+  await h.measure(8.1);
   await h.measure(1, 25);
   await h.measure(1, 'compile', false);
   h.begin();
   await h.run();
   expect(h.prepare).not.toHaveBeenCalled();
-  await h.measure(10);
+  await h.measure(5);
   h.begin();
   await h.run({ ...h.scenario, id: 'other' });
   h.begin();

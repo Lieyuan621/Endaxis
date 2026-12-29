@@ -2,16 +2,18 @@
 /** 开奖时显示技能图标和种类角标，名称放在悬停提示与详情中。 */
 import { computed, ref } from 'vue';
 import { formatFrameSeconds } from '../timeFormatting';
+import type { TimelineViewport } from '../useTimelineViewport';
 import { useI18n } from 'vue-i18n';
 import { EaDialog } from '@/design-system';
 import type { OperatorSkillOutcome } from '../../operators/skillOutcomeRegistry';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
-import { timelineUpperBuffTop } from './timelineTrackEffectLayout';
+import { timelineBuffLaneVisible, timelineUpperBuffTop } from './timelineTrackEffectLayout';
 
 const props = defineProps<{
   outcomes: readonly OperatorSkillOutcome[];
   framePx: (frame: number) => number;
+  viewport: TimelineViewport;
   actionTop: number;
   lane: number;
 }>();
@@ -34,16 +36,30 @@ const groups = computed(() => {
     };
   });
 });
-const selected = computed(() => groups.value.find(group => group.castId === selectedCastId.value));
+const selected = computed(() => {
+  const id = selectedCastId.value;
+  return id === null ? undefined : groups.value.find(group => group.castId === id);
+});
+const ICON_PITCH = 22;
+// 同一技能的结果并排显示。只筛选图标组，滚出视口时已打开的详情仍使用完整分组。
+const visibleGroups = computed(() => {
+  const range = props.viewport.tracks;
+  if (!range) return groups.value;
+  if (!timelineBuffLaneVisible('upper', props.lane, props.actionTop)) return [];
+  return groups.value.filter(group => {
+    const left = props.framePx(group.frame);
+    return left <= range.right && left + group.results.length * ICON_PITCH >= range.left;
+  });
+});
 </script>
 
 <template>
   <div class="skill-outcomes" :style="{ '--buff-action-top': `${actionTop}px` }">
-    <template v-for="group in groups" :key="group.castId">
+    <template v-for="group in visibleGroups" :key="group.castId">
       <TimelineStatusSegment
         v-for="(result, index) in group.results"
         :key="result.receiptSequence"
-        :left="framePx(group.frame) + index * 22"
+        :left="framePx(group.frame) + index * ICON_PITCH"
         :top="timelineUpperBuffTop(lane)"
         :width="0"
         :count="result.badge"

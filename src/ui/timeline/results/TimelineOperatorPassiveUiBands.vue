@@ -12,7 +12,7 @@ import TimelineDamageHit from './TimelineDamageHit.vue';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
 import { passiveUiSkins } from '../../operators/passive-ui/registry';
 import { numericPassiveUiText } from '../../operators/passive-ui/state';
-import { timelineUpperBuffTop } from './timelineTrackEffectLayout';
+import { timelineBuffLaneVisible, timelineUpperBuffTop } from './timelineTrackEffectLayout';
 import { useDurationBarColor } from './durationBarColorContext';
 import { resolveDurationBarColor } from './durationBarColor';
 
@@ -66,9 +66,14 @@ function segmentName(segment: PositionedOperatorPassiveUiTimelineSegment): strin
   return `${props.operatorName} · ${t(`timeline.passiveUi.appearances.${segment.appearance}`)}`;
 }
 
-function visible(left: number, right = left) {
+function visible(lane: number, left: number, right = left) {
   const range = props.viewport?.tracks;
-  return !range || (right >= range.left && left <= range.right);
+  return (
+    !range ||
+    (right >= range.left &&
+      left <= range.right &&
+      timelineBuffLaneVisible('upper', lane, props.actionTop))
+  );
 }
 
 const items = computed(() =>
@@ -78,7 +83,7 @@ const items = computed(() =>
       return [];
     const left = props.axis.x(segment.startFrame);
     const right = props.axis.x(segment.endFrame);
-    if (!visible(left, right)) return [];
+    if (!visible(segment.lane, left, right)) return [];
     const title = segmentTitle(segment);
     const renderedIconWidth = iconWidth(segment);
     return {
@@ -109,7 +114,7 @@ const items = computed(() =>
 const hitItems = computed(() =>
   (props.hits ?? []).flatMap(hit => {
     const left = props.axis.x(hit.frame);
-    return visible(left)
+    return visible(hit.lane, left)
       ? [{ ...hit, left, top: timelineUpperBuffTop(hit.lane) + 18 + hit.stackIndex * 7 }]
       : [];
   }),

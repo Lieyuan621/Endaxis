@@ -12,23 +12,31 @@ const props = defineProps<{
   horizontalOffset: number;
 }>();
 
-const visibleBands = computed(() =>
-  props.bands
-    .filter(band => band.sourceCastId !== undefined && props.isSourceHighlighted(band.sourceCastId))
-    .map(band => ({
-      ...band,
-      left: props.horizontalOffset + props.axis.x(band.startFrame),
-      width: Math.max(1, props.axis.x(band.endFrame) - props.axis.x(band.startFrame)),
-      duration: formatFrameSeconds(band.endFrame - band.startFrame, 'compact'),
-    })),
-);
+const visibleBands = computed(() => {
+  const counts = new Map<string, number>();
+  const visible = [];
+  for (const { sourceCastId, startFrame, endFrame } of props.bands) {
+    if (sourceCastId === undefined || !props.isSourceHighlighted(sourceCastId)) continue;
+    // 拖过其他命中时，模拟会重新分配实例编号。按同次施放内的区间顺序复用遮罩，避免重播淡入。
+    const index = counts.get(sourceCastId) ?? 0;
+    counts.set(sourceCastId, index + 1);
+    const start = props.axis.x(startFrame);
+    visible.push({
+      key: `${sourceCastId}:${index}`,
+      left: props.horizontalOffset + start,
+      width: Math.max(1, props.axis.x(endFrame) - start),
+      duration: formatFrameSeconds(endFrame - startFrame, 'compact'),
+    });
+  }
+  return visible;
+});
 </script>
 
 <template>
   <div class="time-dilation-bands" aria-hidden="true">
     <span
       v-for="band in visibleBands"
-      :key="`${band.kind}:${band.instanceId}`"
+      :key="band.key"
       class="time-dilation-band"
       :style="{ left: `${band.left}px`, width: `${band.width}px` }"
     >

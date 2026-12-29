@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { formatFrameSeconds } from '../timeFormatting';
 import type { TimelineAxis } from '../timelineGeometry';
+import type { TimelineViewport } from '../useTimelineViewport';
+import { visibleComboBands } from './timelineBlockDisplay';
 /** 复刻旧版轨道底边的连携窗口线；几何只读取运行时生命周期投影。 */
 import { computed } from 'vue';
 import { PROJECT_FPS } from '../../../core/project/schema';
@@ -9,10 +11,11 @@ import type { ComboWindowTimelineSegment } from '../../../core/projection/comboW
 const props = defineProps<{
   segments: readonly ComboWindowTimelineSegment[];
   axis: TimelineAxis;
+  viewport: TimelineViewport;
   actionTop: number;
   label: string;
   lockedLabel: string;
-  perfectLabel?: string;
+  perfectLabel: string;
 }>();
 
 /** 旧版连携窗口固定使用连携技主题金色，不跟随干员属性色。 */
@@ -20,11 +23,13 @@ const COMBO_WINDOW_COLOR = 'var(--ea-gold-line, #fdd900)';
 const ACTION_HEIGHT = 50;
 
 const items = computed(() =>
-  props.segments.map(segment => {
+  visibleComboBands(props.viewport.tracks, props.segments, props.axis.x).map(segment => {
     const durationFrames = Math.max(0, segment.endFrame - segment.startFrame);
     const left = props.axis.x(segment.startFrame);
     return {
-      ...segment,
+      key: `${segment.operatorId}:${segment.sequence}:${segment.startFrame}`,
+      locked: segment.locked,
+      perfectTiming: segment.perfectTiming && !segment.locked,
       left,
       width: props.axis.x(segment.endFrame) - left,
       duration:
@@ -44,10 +49,10 @@ const items = computed(() =>
   >
     <div
       v-for="item in items"
-      :key="`${item.operatorId}:${item.sequence}:${item.startFrame}`"
+      :key="item.key"
       class="combo-window-bar"
-      :class="[`is-${item.outcome}`, { 'perfect-timing-bar': item.perfectTiming && !item.locked }]"
-      :title="item.locked ? lockedLabel : item.perfectTiming ? (perfectLabel ?? label) : label"
+      :class="{ 'perfect-timing-bar': item.perfectTiming }"
+      :title="item.locked ? lockedLabel : item.perfectTiming ? perfectLabel : label"
       :style="{
         left: `${item.left}px`,
         width: `${item.width}px`,

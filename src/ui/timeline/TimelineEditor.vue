@@ -140,6 +140,7 @@ import {
 import TimelineActionBlock from './interaction/TimelineActionBlock.vue';
 import {
   projectDurationBars,
+  visibleComboBands,
   visibleSkillBlockHits,
   stableBlockItems,
   skillTypeColor,
@@ -2763,6 +2764,17 @@ const operatorSkillOutcomes = computed(() =>
   projectOperatorSkillOutcomes(receiptGroups.value.actions),
 );
 
+const visibleComboCooldownsByTrack = computed(() => {
+  const bands = visibleComboBands(
+    timelineViewport.tracks,
+    controlledComboCooldownBands.value,
+    timelineAxis.value.x,
+  );
+  return trackModels.value.map(track =>
+    bands.filter(band => band.operatorId === track.operatorInstanceId),
+  );
+});
+
 // 同一条轨道的技能、状态和连线共用一份布局。
 const trackRows = computed(() =>
   trackModels.value.map(track => {
@@ -2785,9 +2797,6 @@ const trackRows = computed(() =>
       outcomes,
       outcomeLane,
       comboWindows: comboWindowSegments.value.filter(segment => segment.operatorId === targetId),
-      comboCooldowns: controlledComboCooldownBands.value.filter(
-        band => band.operatorId === targetId,
-      ),
     };
     return { track, layout, effects };
   }),
@@ -5750,7 +5759,7 @@ function setMobileGuideFrame(frame: number | null): void {
               >
                 <template v-if="timelineViewLayers.skillDecorations && effects.visible">
                   <div
-                    v-for="band in effects.comboCooldowns"
+                    v-for="band in visibleComboCooldownsByTrack[track.trackIndex]"
                     :key="`${band.skillId}:${band.startFrame}`"
                     class="controlled-combo-cooldown-bar"
                     :style="{
@@ -5780,8 +5789,11 @@ function setMobileGuideFrame(frame: number | null): void {
                   @open-detail="openBuffDetail"
                 />
                 <TimelineOperatorSkillOutcomes
-                  v-if="timelineViewLayers.upperEffects && effects.visible"
+                  v-if="
+                    timelineViewLayers.upperEffects && effects.visible && effects.outcomes.length
+                  "
                   :outcomes="effects.outcomes"
+                  :viewport="timelineViewport"
                   :frame-px="timelineFramePx"
                   :action-top="layout.actionTop"
                   :lane="effects.outcomeLane"
@@ -5814,6 +5826,7 @@ function setMobileGuideFrame(frame: number | null): void {
                 <TimelineComboWindowBands
                   v-if="timelineViewLayers.comboWindows && effects.visible"
                   :segments="effects.comboWindows"
+                  :viewport="timelineViewport"
                   :axis="timelineAxis"
                   :action-top="layout.actionTop"
                   :label="t('timeline.header.viewLayers.comboWindows')"

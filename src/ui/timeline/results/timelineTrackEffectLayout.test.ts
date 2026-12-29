@@ -4,11 +4,24 @@ import {
   resizeTimelineTrackPair,
   resolveCompactTrackHeights,
   TIMELINE_TRACK_MIN_HEIGHT,
+  timelineBuffLaneVisible,
   timelineLowerBuffTop,
   timelineUpperBuffTop,
 } from './timelineTrackEffectLayout';
 
 describe('timeline track effect layout', () => {
+  it('紧凑轨道只跳过完全裁掉的行，保留露出部分的图标和下方角标', () => {
+    // 高 140px 时两侧各留 45px。第三行从上边距 53px 或下边距 49px 开始。
+    for (const side of ['upper', 'lower'] as const) {
+      expect(timelineBuffLaneVisible(side, 0, 8)).toBe(true);
+      expect(timelineBuffLaneVisible(side, 1, 30)).toBe(true);
+      expect(timelineBuffLaneVisible(side, 2, 45)).toBe(false);
+      expect(timelineBuffLaneVisible(side, 2, 55)).toBe(true);
+    }
+    expect(timelineBuffLaneVisible('lower', 2, 47)).toBe(true);
+    expect(timelineBuffLaneVisible('upper', 2, 47)).toBe(false);
+  });
+
   it('fills available height and preserves resized proportions across viewport changes', () => {
     expect(resolveCompactTrackHeights([160, 160, 160, 160], 720)).toEqual([180, 180, 180, 180]);
     expect(resolveCompactTrackHeights([200, 120, 160, 160], 800)).toEqual([250, 150, 200, 200]);

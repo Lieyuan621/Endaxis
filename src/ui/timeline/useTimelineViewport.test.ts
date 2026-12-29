@@ -1,6 +1,10 @@
 import { ref } from 'vue';
 import { describe, expect, it } from 'vitest';
-import { projectDurationBars, visibleSkillBlockHits } from './results/timelineBlockDisplay';
+import {
+  projectDurationBars,
+  visibleComboBands,
+  visibleSkillBlockHits,
+} from './results/timelineBlockDisplay';
 import { useTimelineViewport } from './useTimelineViewport';
 
 describe('时间轴横向可见范围', () => {
@@ -52,6 +56,19 @@ describe('时间轴横向可见范围', () => {
     expect(
       visibleSkillBlockHits({ left: 100, right: 200 }, layout, hits, undefined, 2, true),
     ).toEqual([]);
+  });
+
+  it('连携窗口和手动冷却保留横跨视口的长条、边沿标记和短条的时长文字', () => {
+    const bands = [
+      { startFrame: 0, endFrame: 10 },
+      { startFrame: 0, endFrame: 200 },
+      { startFrame: 90, endFrame: 91 },
+      { startFrame: 150, endFrame: 151 },
+      { startFrame: 151, endFrame: 152 },
+    ];
+    const x = (frame: number) => frame * 2;
+    expect(visibleComboBands({ left: 200, right: 300 }, bands, x)).toEqual(bands.slice(1, 4));
+    expect(visibleComboBands(undefined, bands, x)).toBe(bands);
   });
 
   it('冷却和强化持续条按各自偏移与缩放判断，包含向左延伸的区间', () => {

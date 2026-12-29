@@ -10,7 +10,8 @@ import type { TimelineSimulationRun } from './timelinePreview';
 import { createLocalTimelinePreview } from './timelineQueries';
 import type { WorkerScenarioSimulationService } from './workerScenarioSimulationService';
 
-export const INTERACTIVE_SIMULATION_BUDGET_MS = 50;
+// 60 Hz 下每帧约 16.7 ms，给指针处理、预览投影和绘制留出至少半帧。
+export const INTERACTIVE_SIMULATION_BUDGET_MS = 8;
 
 type LocalSimulation = Pick<EditorSimulation, 'simulate' | 'subscribePerformance' | 'clearCache'>;
 type WorkerPreview = Pick<

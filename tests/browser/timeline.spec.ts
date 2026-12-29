@@ -9,6 +9,8 @@ import {
   test,
 } from './helpers';
 import { createEmptyProject } from '../../src/core/project/createProject';
+import { createTestTrack } from '../../src/core/project/fixtures/track';
+import { placeSkillGroup } from '../../src/application/editor/skillGroupPlacement';
 import {
   createDefaultGearInstance,
   createDefaultOperatorInstance,
@@ -18,6 +20,7 @@ import armor from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_s
 import gloves from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_suit_atb01_hand_01.generated';
 import accessory from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_suit_atb01_edc_01.generated';
 import weapon from '../../src/data/equipment/generated-weapons/funnel/wpn_funnel_0001.generated';
+import { endministrator } from '../../src/data/operators/endministrator.generated';
 import { tangtang } from '../../src/data/operators/tangtang.generated';
 import { setTrackOperator } from '../../src/application/editor/trackCommands';
 
@@ -549,6 +552,39 @@ test('已有连线的点击区不遮挡同一端口的下一次拖动', async ({
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 3 });
   await page.mouse.up();
   await expect(lines).toHaveCount(2);
+});
+
+test('拖动终结技跨过其他干员的普攻命中时，冻屏遮罩持续跟随且不重建', async ({ page }) => {
+  const project = perlicaProject('ultimate', 12);
+  const scenario = project.scenarios[0]!;
+  scenario.tracks[0]!.initialState = { ultimateEnergy: 80, maxUltimateEnergyOverride: 80 };
+  scenario.tracks[1] = createTestTrack('track-2', endministrator.slug);
+  project.scenarios[0] = placeSkillGroup({
+    scenario,
+    trackIndex: 1,
+    operator: endministrator,
+    skillGroupKey: 'basicAttack',
+    startFrame: 0,
+    ids: { allocate: () => crypto.randomUUID() },
+  }).scenario;
+  await openProject(page, project);
+
+  const ultimate = page.locator('.timeline-action-block[data-operation-type="ultimate"]');
+  const band = page.locator('.time-dilation-band');
+  const gauge = page.locator('.track-lane').first().locator('.full-gauge-line').first();
+  const fullEnd = async () => Number(await gauge.getAttribute('x2'));
+  const before = await box(ultimate);
+  await page.mouse.move(before.x + 20, before.y + 25);
+  const original = await band.elementHandle();
+  const start = await fullEnd();
+  await page.mouse.down();
+  await page.mouse.move(before.x + 220, before.y + 25, { steps: 4 });
+  // 等到新的模拟结果实际发布，避免只检查到指针移动时的临时预览。
+  await expect.poll(fullEnd).toBeCloseTo(start + 200, 0);
+  expect((await box(band)).x).toBeCloseTo((await box(ultimate)).x, 0);
+  await page.mouse.up();
+  await expect(ultimate).not.toHaveClass(/is-moving/);
+  expect(await original.evaluate(node => node.isConnected)).toBe(true);
 });
 
 test('拖入连续组后确认插入，并能撤销加入操作', async ({ page }) => {

@@ -32,7 +32,11 @@ const chart = computed(() => {
       if (ratio === 1) {
         const next = points[index + 1];
         const right = next ? axis.x(next.frame) : endX;
-        if (right > x) fullSegments.push({ x1: x, x2: right });
+        if (right <= x) continue;
+        // 满能量后仍可能收到回能事件。折线保留每个变化点，相接的高亮共用一组动画。
+        const last = fullSegments.at(-1);
+        if (last?.x2 === x) last.x2 = right;
+        else fullSegments.push({ x1: x, x2: right });
       }
     }
     if (path) path += ` H ${endX}`;

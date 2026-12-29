@@ -17,25 +17,31 @@ import type { PositionedDisplayBuffTimelineSegment } from '../../../core/project
 import { corrosionTooltipAtOffset, showBuffLayerBadge } from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
-import { timelineLowerBuffTop, timelineUpperBuffTop } from './timelineTrackEffectLayout';
+import {
+  timelineBuffLaneVisible,
+  timelineLowerBuffTop,
+  timelineUpperBuffTop,
+} from './timelineTrackEffectLayout';
 
-const props = defineProps<{
-  presentation: BuffTimelinePresentation;
-  rowSize?: number;
-  attachmentConversions?: readonly AttachmentConversion[];
-  segments: readonly PositionedDisplayBuffTimelineSegment[];
-  viewport?: TimelineViewport;
-  hiddenIcons?: ReadonlySet<PositionedDisplayBuffTimelineSegment>;
-  axis: TimelineAxis;
-  placement: 'upper' | 'lower' | 'overview' | 'monitor';
-  actionTop?: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    presentation: BuffTimelinePresentation;
+    rowSize?: number;
+    attachmentConversions?: readonly AttachmentConversion[];
+    segments: readonly PositionedDisplayBuffTimelineSegment[];
+    viewport?: TimelineViewport;
+    hiddenIcons?: ReadonlySet<PositionedDisplayBuffTimelineSegment>;
+    axis: TimelineAxis;
+    placement: 'upper' | 'lower' | 'overview' | 'monitor';
+    actionTop?: number;
+  }>(),
+  { rowSize: 18, actionTop: 55 },
+);
 const { t, te } = useI18n({ useScope: 'global' });
 const emit = defineEmits<{
   'open-detail': [target: BuffDetailTarget];
 }>();
 
-const iconSize = computed(() => props.rowSize ?? 18);
 const durationBarColor = useDurationBarColor();
 const colors = computed(() =>
   createBuffColorResolver(
@@ -45,7 +51,6 @@ const colors = computed(() =>
     props.placement === 'monitor' || props.placement === 'overview' ? 'enemy' : 'track',
   ),
 );
-const ACTION_TOP_FALLBACK = 55;
 const operatorAttachments = new Set([
   ...attachmentBuffIds,
   'buff_common_enemy_spell_fire_attached',
@@ -54,25 +59,25 @@ const operatorAttachments = new Set([
   'buff_common_enemy_spell_natural_attached',
 ]);
 
-function top(segment: PositionedDisplayBuffTimelineSegment) {
-  if (props.placement === 'upper') return timelineUpperBuffTop(segment.lane);
-  if (props.placement === 'lower')
-    return timelineLowerBuffTop(props.actionTop ?? ACTION_TOP_FALLBACK, segment.lane);
-  return ENEMY_STATUS_CONTENT_TOP + segment.lane * (iconSize.value + 4);
+function top(lane: number) {
+  if (props.placement === 'upper') return timelineUpperBuffTop(lane);
+  if (props.placement === 'lower') return timelineLowerBuffTop(props.actionTop, lane);
+  return ENEMY_STATUS_CONTENT_TOP + lane * (props.rowSize + 4);
 }
 
 const items = computed(() => {
-  const monitor = props.placement === 'monitor';
+  const { placement, actionTop, rowSize: size, hiddenIcons, presentation: presenter } = props;
+  const monitor = placement === 'monitor';
   const range = monitor ? props.viewport?.enemy : props.viewport?.tracks;
+  const clipLanes = range && (placement === 'upper' || placement === 'lower');
   const x = monitor ? props.axis.monitorX : props.axis.x;
   const result = [];
   const segmentKey = createBuffSegmentKey();
-  const size = iconSize.value;
   const resolveColors = colors.value;
-  const { hiddenIcons, presentation: presenter } = props;
   for (const segment of props.segments) {
     // 按完整顺序编号，滚动时移出视口的同一实例前段也参与计数。
     const key = segmentKey(segment);
+    if (clipLanes && !timelineBuffLaneVisible(placement, segment.lane, actionTop)) continue;
     const start = x(segment.startFrame);
     const right = x(segment.durationEndFrame ?? segment.endFrame);
     if (range && (Math.max(start + size, right) < range.left || start > range.right)) continue;
@@ -81,7 +86,8 @@ const items = computed(() => {
     const left = start + (hideIcon ? size : 0);
     result.push({
       segment,
-      ...presentation,
+      icon: presentation.icon,
+      tooltip: presentation.tooltip,
       textAtOffset: corrosionTooltipAtOffset(segment, presentation.title, left, x, {
         t,
         te,
@@ -90,7 +96,7 @@ const items = computed(() => {
       key,
       left,
       hideIcon,
-      top: top(segment),
+      top: top(segment.lane),
       attachment: (monitor ? attachmentBuffIds : operatorAttachments).has(segment.buffId),
       width: Math.max(0, right - start - size - (monitor ? 2 : 4)),
     });
@@ -104,12 +110,12 @@ const items = computed(() => {
     v-if="items.length > 0"
     class="timeline-buff-bands"
     :class="`is-${placement}`"
-    :style="{ '--buff-action-top': `${actionTop ?? ACTION_TOP_FALLBACK}px` }"
+    :style="{ '--buff-action-top': `${actionTop}px` }"
     aria-label="Buff timeline"
   >
     <TimelineStatusSegment
-      :icon-width="iconSize"
-      :icon-height="iconSize"
+      :icon-width="rowSize"
+      :icon-height="rowSize"
       v-for="item in items"
       :key="item.key"
       :left="item.left"
