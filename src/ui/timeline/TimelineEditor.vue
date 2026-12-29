@@ -216,7 +216,10 @@ import {
   loadOperatorBuildPresets,
   saveOperatorBuildPresets,
 } from '../../data/browserOperatorBuildPresets';
-import type { OperatorBuildPreset } from '../../application/editor/operatorBuildPreset';
+import {
+  applyTeamBuilds,
+  type OperatorBuildPreset,
+} from '../../application/editor/operatorBuildPreset';
 import { openProject } from '../../application/openProject';
 import type { CombatReceiptEntry } from '../../core/combat/receipt/combatReceipt';
 import {
@@ -527,6 +530,10 @@ const AssetWorkspace = import.meta.env.DEV
   : undefined;
 const OperatorPresetsDialog = defineLazyDialog(() => import('./library/OperatorPresetsDialog.vue'));
 const showOperatorPresets = ref(false);
+const TeamScreenshotDialog = defineLazyDialog(
+  () => import('./screenshot/TeamScreenshotDialog.vue'),
+);
+const showTeamScreenshot = ref(false);
 const OperatorPresetTransferDialog = defineLazyDialog(
   () => import('./library/OperatorPresetTransferDialog.vue'),
 );
@@ -1310,6 +1317,29 @@ async function openOperatorPresets(trackIndex?: TrackIndex): Promise<void> {
     if (trackIndex !== undefined) selectTrack(trackIndex);
     showOperatorPresets.value = true;
   });
+}
+
+function openTeamScreenshot(): void {
+  if (scenarioReadOnly.value) return;
+  loadoutDialog.value = null;
+  showTeamScreenshot.value = true;
+}
+
+async function prepareTeamScreenshot(tracks: readonly unknown[]): Promise<void> {
+  const changed = await gameDataRepository.ensureProjectDefinitions({
+    tracks,
+    definitionLibrary: projectDefinitionLibrary.value,
+  });
+  if (changed) operatorDefinitionRevision.value += 1;
+}
+
+function applyTeamScreenshot(builds: readonly (OperatorBuildPreset['build'] | null)[]): boolean {
+  if (scenarioReadOnly.value) return false;
+  const applied = commitScenario('importTeamScreenshot', current =>
+    applyTeamBuilds(current, builds, editorGameDataRepository, ids.batch()),
+  );
+  if (applied) clearTimelineSelection();
+  return applied;
 }
 
 function openTrackOperator(trackIndex: TrackIndex, event?: MouseEvent): void {
@@ -4418,6 +4448,7 @@ const projectMenu = useTimelineProjectMenu(
   {
     open: requestOpenProject,
     receive: requestReceiveProject,
+    teamScreenshot: openTeamScreenshot,
     export: () => openFileExport(),
     reset: () => {
       resetDialogVisible.value = true;
@@ -4441,6 +4472,7 @@ function resetScenario(mode: TimelineResetMode): void {
 }
 
 function resetTransientScenarioUi(): void {
+  showTeamScreenshot.value = false;
   groupInsertPrompt.value = null;
   workspace?.close();
   executionTraceRequest.value = null;
@@ -4468,6 +4500,7 @@ function resetTransientScenarioUi(): void {
 
 watch(scenarioReadOnly, locked => {
   if (!locked) return;
+  showTeamScreenshot.value = false;
   cancelItemMove();
   interactionSession.cancel();
   connectionToolEnabled.value = false;
@@ -6216,8 +6249,17 @@ function setMobileGuideFrame(frame: number | null): void {
     @close="consumableDialogTarget = null"
     @select="addConsumableFromDialog"
   />
+  <TeamScreenshotDialog
+    v-if="showTeamScreenshot"
+    :scenario="scenario"
+    :data="editorGameDataRepository"
+    :prepare="prepareTeamScreenshot"
+    :apply="applyTeamScreenshot"
+    @close="showTeamScreenshot = false"
+  />
   <TimelineLoadoutDialog
     v-if="loadoutDialog"
+    @import-team="openTeamScreenshot"
     :editor="loadoutEditor"
     :names="loadoutNames"
     :selections="scenario.mechanics.selections"

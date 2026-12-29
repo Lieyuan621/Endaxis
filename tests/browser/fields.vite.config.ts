@@ -1,10 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
+import { teamScreenshotCatalog } from '../../tools/team-screenshot/catalogPlugin';
 
 export default defineConfig({
   cacheDir: 'node_modules/.vite-fields',
-  plugins: [vue({ template: { transformAssetUrls: { includeAbsolute: false } } })],
+  plugins: [
+    vue({ template: { transformAssetUrls: { includeAbsolute: false } } }),
+    teamScreenshotCatalog(),
+  ],
   resolve: { alias: { '@': fileURLToPath(new URL('../../src', import.meta.url)) } },
   optimizeDeps: { entries: ['tests/browser/index.html'] },
   server: {

@@ -23,6 +23,7 @@ test('分享预览可以切换并导出所选方案', async ({ page }) => {
   await page.getByRole('button', { name: '文件', exact: true }).click();
   const menu = page.locator('.header-project-panel');
   await expect(menu.getByRole('button', { name: '导入文件', exact: true })).toBeDisabled();
+  await expect(menu.getByRole('button', { name: '从结算截图导入', exact: true })).toBeDisabled();
   await menu.getByRole('button', { name: '导出', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '导出', exact: true });
   await dialog.getByRole('radio', { name: '当前方案', exact: true }).click();
@@ -45,6 +46,18 @@ test('项目中单个只读方案的控件随当前方案切换', async ({ page 
   await page.getByRole('button', { name: '首个方案', exact: true }).click();
   await expect(rename).toBeDisabled();
   await expect(page.getByRole('button', { name: '已编辑方案', exact: true })).toBeVisible();
+});
+
+test('截图导入只允许修改可编辑的方案', async ({ page }) => {
+  await page.goto('/tests/browser/index.html?timelineAccess=restricted');
+  const files = page.getByRole('button', { name: '文件', exact: true });
+  const entry = page.getByRole('button', { name: '从结算截图导入', exact: true });
+  await files.click();
+  await expect(entry).toBeDisabled();
+  await files.click();
+  await page.getByRole('button', { name: '第二方案', exact: true }).click();
+  await files.click();
+  await expect(entry).toBeEnabled();
 });
 
 test('开发控制台能单独切换各方案的只读设置', async ({ page }) => {

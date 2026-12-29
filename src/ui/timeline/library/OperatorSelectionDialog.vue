@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SelectionIconFrame from './SelectionIconFrame.vue';
-import { EaFilterChip } from '../../../design-system/index';
+import { useTimelineEditorAccess } from '../timelineEditorAccess';
+import { EaButton, EaFilterChip } from '../../../design-system/index';
 import { computed, ref } from 'vue';
 import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
 import LoadoutSelectionDialog from './LoadoutSelectionDialog.vue';
@@ -26,8 +27,10 @@ const emit = defineEmits<{
   close: [];
   select: [slug: string];
   clear: [];
+  importTeam: [];
 }>();
 
+const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t, locale } = useI18n({ useScope: 'global' });
 const elementFilter = ref<DamageElement | 'ALL'>('ALL');
 const classFilter = ref<OperatorRole | 'ALL'>('ALL');
@@ -100,6 +103,11 @@ const items = computed(() =>
       @clear="emit('clear')"
       @close="emit('close')"
     >
+      <template #actions>
+        <EaButton :disabled="scenarioReadOnly" @click="emit('importTeam')">{{
+          t('teamScan.title')
+        }}</EaButton>
+      </template>
       <template #filters
         ><div class="element-filters">
           <EaFilterChip

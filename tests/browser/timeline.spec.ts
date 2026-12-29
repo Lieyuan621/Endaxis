@@ -377,14 +377,20 @@ test('完整覆盖时，即使方案 ID 相同也不沿用上一个项目的滚�
   await expect(timeline).toHaveJSProperty('scrollLeft', 0, { timeout: 1100 });
 });
 
-test('桌面项目菜单集中加载、接收、导出与重置，并与显示菜单互斥', async ({ page }) => {
+test('桌面文件菜单包含截图导入等五项操作，并与显示菜单互斥', async ({ page }) => {
   await page.goto('/timeline');
   const projectButton = page.getByRole('button', { name: '文件', exact: true });
   const displayButton = page.getByRole('button', { name: '显示', exact: true });
   const projectPanel = page.locator('.header-project-panel');
 
   await projectButton.click();
-  await expect(projectPanel.locator('.header-project-action')).toHaveCount(4);
+  await expect(projectPanel.getByRole('button')).toHaveText([
+    '导入文件',
+    '接收',
+    '从结算截图导入',
+    '导出',
+    '重置',
+  ]);
   await displayButton.click();
   await expect(projectPanel).not.toBeVisible();
   await expect(page.locator('.timeline-display-menu')).toBeVisible();

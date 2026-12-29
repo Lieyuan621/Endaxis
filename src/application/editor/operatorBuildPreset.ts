@@ -37,27 +37,52 @@ export function applyOperatorBuildPreset(
   gameData: GameDataRepository,
   ids: TimelineDocumentIdAllocator,
 ): ScenarioDocument {
-  const { operator, weapon, gears } = copyBuild(preset.build);
+  const result = replaceBuild(scenario, trackIndex, preset.build, gameData, ids);
+  resolveScenarioBuilds(result, gameData);
+  return result;
+}
+
+/** 一次校验并提交整队，避免中途的临时组合触发构筑校验或留下部分更改。 */
+export function applyTeamBuilds(
+  scenario: ScenarioDocument,
+  builds: readonly (OperatorBuildPreset['build'] | null)[],
+  gameData: GameDataRepository,
+  ids: TimelineDocumentIdAllocator,
+): ScenarioDocument {
+  if (builds.length !== 4 || !builds.every(build => build !== null))
+    throw new Error('Incomplete team configuration');
+  const result = builds.reduce(
+    (current, build, index) => replaceBuild(current, index as TrackIndex, build, gameData, ids),
+    scenario,
+  );
+  resolveScenarioBuilds(result, gameData);
+  return result;
+}
+
+function replaceBuild(
+  scenario: ScenarioDocument,
+  trackIndex: TrackIndex,
+  build: OperatorBuildPreset['build'],
+  gameData: GameDataRepository,
+  ids: TimelineDocumentIdAllocator,
+): ScenarioDocument {
+  const { operator, weapon, gears } = copyBuild(build);
   const definition = gameData.getOperator(operator.operatorSlug);
   if (!definition) throw new Error(`Missing operator: ${operator.operatorSlug}`);
   const track = scenario.tracks[trackIndex];
-  const result =
-    track?.operator?.operatorSlug === operator.operatorSlug
-      ? replaceTrack(
-          scenario,
-          trackIndex,
-          reconcileBuildEnergy(scenario, { ...track, operator, weapon, gears }, definition),
-        )
-      : setTrackOperator(scenario, trackIndex, {
-          id: ids.allocate('track'),
-          operator,
-          weapon,
-          gears,
-          definition,
-        });
-  // 复用正式构筑解析，缺失资源或不兼容装备不能部分应用。
-  resolveScenarioBuilds(result, gameData);
-  return result;
+  return track?.operator?.operatorSlug === operator.operatorSlug
+    ? replaceTrack(
+        scenario,
+        trackIndex,
+        reconcileBuildEnergy(scenario, { ...track, operator, weapon, gears }, definition),
+      )
+    : setTrackOperator(scenario, trackIndex, {
+        id: ids.allocate('track'),
+        operator,
+        weapon,
+        gears,
+        definition,
+      });
 }
 
 /** 比较完整构筑内容，忽略对象键的插入顺序；名称和预设身份不参与比较。 */

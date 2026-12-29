@@ -5,7 +5,7 @@ import { useTimelineEditorAccess } from '../timelineEditorAccess';
 import type { TimelineProjectMenu } from '../useTimelineProjectMenu';
 const props = defineProps<{ menu: TimelineProjectMenu; mobile?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
-const { projectReadOnly } = useTimelineEditorAccess();
+const { projectReadOnly, scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n();
 const files = [
   { action: 'open', label: 'common.load', title: 'timeline.header.loadTooltip' },
@@ -14,6 +14,7 @@ const files = [
     label: props.mobile ? 'timeline.mobile.import' : 'common.receive',
     title: 'timeline.header.receiveTooltip',
   },
+  { action: 'teamScreenshot', label: 'teamScan.title', title: undefined },
   { action: 'export', label: 'common.export', title: undefined },
 ] as const;
 function run(action: (typeof files)[number]['action']) {
@@ -28,18 +29,20 @@ function run(action: (typeof files)[number]['action']) {
     size="sm"
     :class="
       mobile
-        ? 'mobile-project-action'
+        ? ['mobile-project-action', { 'mobile-project-action--wide': action === 'teamScreenshot' }]
         : [
             'header-more-action',
             'header-project-action',
-            { 'header-project-action--wide': action === 'export' },
+            { 'header-project-action--wide': action === 'export' || action === 'teamScreenshot' },
           ]
     "
-    :disabled="action !== 'export' && projectReadOnly"
+    :disabled="
+      action === 'teamScreenshot' ? scenarioReadOnly : action !== 'export' && projectReadOnly
+    "
     :title="!mobile && title ? t(title) : undefined"
     @click="run(action)"
   >
-    <EaImportIcon v-if="action === 'open'" :size="14" />
+    <EaImportIcon v-if="action === 'open' || action === 'teamScreenshot'" :size="14" />
     <EaExportIcon v-else-if="action === 'export'" :size="14" />
     <svg
       v-else
