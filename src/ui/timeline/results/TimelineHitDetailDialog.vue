@@ -166,19 +166,11 @@ const criticalLabel = computed(() => {
               }}</span>
             </span>
           </div>
-          <table class="stat-table">
+          <table v-if="detail.resultRows.length" class="stat-table">
             <tbody>
-              <tr v-if="detail.canCritical" class="dim">
-                <td class="label-cell">{{ labels.criticalDamage }}</td>
-                <td class="value-cell">{{ hitNumber(detail.criticalDamage) }}</td>
-              </tr>
-              <tr v-if="randomMode === 'sampled'" class="dim">
-                <td class="label-cell">{{ labels.expectedDamage }}</td>
-                <td class="value-cell">{{ hitNumber(detail.expectedDamage) }}</td>
-              </tr>
-              <tr class="dim">
-                <td class="label-cell">{{ labels.nonCriticalDamage }}</td>
-                <td class="value-cell">{{ hitNumber(detail.nonCriticalDamage) }}</td>
+              <tr v-for="row in detail.resultRows" :key="row.label" class="dim">
+                <td class="label-cell">{{ row.label }}</td>
+                <td class="value-cell">{{ row.value }}</td>
               </tr>
             </tbody>
           </table>
@@ -188,6 +180,7 @@ const criticalLabel = computed(() => {
         <table class="stat-table">
           <tbody>
             <tr
+              v-if="detail.attackValue !== undefined"
               class="expandable-row"
               :class="{
                 'is-disabled': detail.attackDetail === null && !detail.hasAttackModifiers,
@@ -221,7 +214,7 @@ const criticalLabel = computed(() => {
               </td>
               <td class="value-cell">{{ detail.attackValue }}</td>
             </tr>
-            <template v-if="expanded.attack.has(detail.key)">
+            <template v-if="detail.attackValue !== undefined && expanded.attack.has(detail.key)">
               <StatDetailRows v-if="attackRows" :rows="attackRows" />
               <template v-for="slot in detail.otherAttackSlots" :key="slot">
                 <tr class="sub-row dim">
@@ -285,8 +278,10 @@ const criticalLabel = computed(() => {
           </tbody>
         </table>
 
-        <div class="section-label">{{ labels.multipliers }}</div>
-        <table class="stat-table">
+        <div v-if="detail.multiplierRows.length" class="section-label">
+          {{ labels.multipliers }}
+        </div>
+        <table v-if="detail.multiplierRows.length" class="stat-table">
           <tbody>
             <template v-for="row in detail.multiplierRows" :key="row.label">
               <tr
@@ -320,8 +315,8 @@ const criticalLabel = computed(() => {
                   <td class="label-cell indent-1">{{ labels.criticalRateStat }}</td>
                   <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
                 </tr>
-                <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
-                  <td class="label-cell indent-2">{{ labels.criticalRate }}</td>
+                <tr v-if="detail.criticalRateRaw > 1" class="sub-row dim">
+                  <td class="label-cell indent-2">{{ labels.criticalRateRaw }}</td>
                   <td class="value-cell">{{ pct(detail.criticalRateRaw) }}</td>
                 </tr>
                 <tr
@@ -331,15 +326,13 @@ const criticalLabel = computed(() => {
                 >
                   <td
                     class="label-cell"
-                    :class="
-                      detail.canCritical && detail.criticalRateRaw > 1 ? 'indent-3' : 'indent-2'
-                    "
+                    :class="detail.criticalRateRaw > 1 ? 'indent-3' : 'indent-2'"
                   >
                     {{ source.label }}
                   </td>
                   <td class="value-cell">{{ source.value }}</td>
                 </tr>
-                <tr v-if="detail.canCritical && detail.criticalRateRaw > 1" class="sub-row dim">
+                <tr v-if="detail.criticalRateRaw > 1" class="sub-row dim">
                   <td class="label-cell indent-2">{{ labels.criticalRateCap }}</td>
                   <td class="value-cell">{{ pct(detail.criticalRateEffective) }}</td>
                 </tr>

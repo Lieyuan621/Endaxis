@@ -1,15 +1,17 @@
 import { expect, it, vi } from 'vitest';
 import { reactive, effectScope, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
+import { DAMAGE_TYPES } from '../../../core/game-data/operatorDefinition';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
 import { CombatObjectOrigins } from '../../../core/projection/combatObjectOrigins';
+import en from '../../../i18n/locales/en/common.json';
 import zh from '../../../i18n/locales/zh-CN/common.json';
 import {
   projectHitDamageDetail,
   skillMultiplierCalculationRows,
   type HitDamageSources,
 } from './hitDamageDetail';
-import { hitDetailLabels, type HitDetailLabels } from './hitDetailLabels';
+import { hitDetailLabels } from './hitDetailLabels';
 import { useHitDetailSelection } from './useHitDetailSelection';
 
 const sources: HitDamageSources = {
@@ -116,6 +118,81 @@ it('缺少伤害分类和施放事实时，不能用技能类型或推测的技�
     actionPresentation: () => ({ name: '未证实', kind: '技能' }),
   };
   expect(projectHitDamageDetail(hit, { ...sources, objects }, zhLabels).contextRows).toEqual([]);
+});
+
+it('所有伤害属性都能从中英文共用的伤害类型表取名', () => {
+  for (const type of DAMAGE_TYPES) {
+    expect(zh.timeline.skillEditing.damageTypes[type]).toBeTruthy();
+    expect(en.timeline.skillEditing.damageTypes[type]).toBeTruthy();
+  }
+});
+
+it('固定伤害只展示有效信息，基础伤害与飘字按相同规则取整，公式保留精度', () => {
+  const data = {
+    damageType: 'fixed',
+    canCritical: false,
+    standardCalculation: false,
+    value: 76.9325,
+    baseDamage: 76.9325,
+    defenseMultiplier: 1,
+    enemyDefense: 100,
+  };
+  const detail = projectHitDamageDetail({ ...hit, data }, sources, zhLabels);
+  expect(detail.headline).toBe(76.9325);
+  expect(detail.baseRows).toEqual([{ kind: 'baseDamage', label: '基础伤害', value: '77' }]);
+  expect(detail.resultRows).toEqual([]);
+  expect(detail.attackValue).toBeUndefined();
+  expect(detail.multiplierRows).toEqual([]);
+  expect(detail.formulaTooltip).toContain('基础伤害（76.933）');
+  const absorbed = projectHitDamageDetail(
+    { ...hit, data: { ...data, value: 50, expectedDamage: data.value } },
+    { ...sources, randomMode: 'sampled' },
+    zhLabels,
+  );
+  expect(absorbed.resultRows).toEqual([{ label: '期望伤害', value: '77' }]);
+});
+
+it('真实伤害保留暴击，普通不可暴击伤害保留有效攻击与防御', () => {
+  const data = { damageType: 'true', attack: 100, canCritical: true, defenseMultiplier: 1 };
+  const direct = projectHitDamageDetail({ ...hit, data }, sources, zhLabels);
+  expect(direct.multiplierRows.map(row => row.label)).toEqual(['暴击期望']);
+  const normal = projectHitDamageDetail(
+    {
+      ...hit,
+      data: { ...data, damageType: 'physical', canCritical: false, defenseMultiplier: 0.5 },
+    },
+    sources,
+    zhLabels,
+  );
+  expect(normal.attackValue).toBe('100');
+  expect(normal.multiplierRows.map(row => row.label)).toEqual(['防御修正']);
+});
+
+it('仅单一系统连击省略悬浮提示，层数和自定义来源保留', () => {
+  const combo = (buffId: string) =>
+    projectHitDamageDetail(
+      {
+        ...hit,
+        data: { 'damageScale:combo': 1.3 },
+        appliedDamageModifiers: [
+          {
+            kind: 'damageScale',
+            side: 'attacker',
+            zone: 'combo',
+            sourceId: 'a',
+            buffId,
+            addition: 0.3,
+            consumedStacks: 1,
+          },
+        ],
+      },
+      sources,
+      zhLabels,
+    ).multiplierRows.find(row => row.label === '连击加成')!;
+  const system = combo('buff_common_affixes_skillimbue_atk');
+  expect(system).toMatchObject({ detail: '1 层', value: 'x1.3' });
+  expect(system.tooltip).toBeUndefined();
+  expect(combo('自定义连击').tooltip).toBe('自定义连击 +30%');
 });
 
 it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次', () => {
@@ -239,10 +316,13 @@ it('按旧版顺序展示独立乘区，失衡只从独立增伤中拆出一次'
   ]);
   expect(rows.find(row => row.label === 'bonus')!.detail).toBe('+32%');
   expect(rows.find(row => row.label === 'combo')!.detail).toBe('3 层');
+  expect(rows.find(row => row.label === 'combo')!.tooltip).toBeTruthy();
   expect(rows.find(row => row.label === 'critical')!.detail).toBe('5% × 50%');
   expect(rows.find(row => row.label === 'resistance')!.detail).toBe('40% → 20%');
   expect(rows.find(row => row.label === 'product')!.factor).toBeCloseTo(1.2);
-  expect(rows.find(row => row.label === 'stagger')!.factor).toBeCloseTo(1.3);
+  const stagger = rows.find(row => row.label === 'stagger')!;
+  expect(stagger.factor).toBeCloseTo(1.3);
+  expect(stagger.tooltip).toBeUndefined();
   expect(rows.reduce((value: number, row) => value * row.factor!, 1)).toBeCloseTo(
     1.452 * 1.025 * 1.2 * 1.56 * 1.05 * 1.1 * 1.3 * 0.5 * 0.8 * 1.5 * 1.454 * 1.72 * 1.1,
   );
@@ -317,7 +397,6 @@ it('keeps flat, additive percentage and independent attack sources separate with
     {
       ...labels,
       attack: 'ATK',
-      criticalRate: 'CRIT',
       levelCoefficient: '等级系数',
       defenseMultiplier: '防御修正',
       artsIntensity: '源石技艺强度',
@@ -395,15 +474,7 @@ it('projects the full attack breakdown from the frozen hit receipt instead of a 
       attackDetailWillCoefficient: 0,
     },
   };
-  const detail = projectHitDamageDetail(entry, sources, {
-    ...labels,
-    attack: 'ATK',
-    basicTotal: 'Basic Total',
-    attributeBonus: 'Attribute Bonus',
-    attributeLabel: (s: string) => s,
-    criticalRate: 'CRIT',
-    defenseDetail: () => '',
-  }).attackDetail!;
+  const detail = projectHitDamageDetail(entry, sources, labels).attackDetail!;
   expect(detail).toMatchObject({
     basicTotal: 319,
     baseAttackTotal: 319,
@@ -483,37 +554,11 @@ it('projects expandable crit rows from the frozen hit facts', () => {
       },
     ],
   };
-  const testLabels: HitDetailLabels = {
-    ...labels,
-    skillMultiplier: 'Damage Multiplier',
-    baseMultiplier: '基础倍率',
-    fixedMultiplier: '额外倍率',
-    hitFraction: '本次命中占比',
-    fromSource: (name: string) => `from ${name}`,
-    skillMultiplierKeyLabel: (key: string) =>
-      (
-        ({
-          atk_scale: '基础倍率',
-          atk_scale_enhence: '强化倍率',
-          damage_enhence: '伤害强化',
-          atk_scale_final: '计算后倍率',
-          atk_up_per_conduct: '每层导电倍率加成',
-          conductCnt: '导电层数',
-          atk_up_final: '导电倍率加成',
-          final_rate: '末段雷击倍率',
-        }) as Record<string, string>
-      )[key],
-    multiplierAddition: '倍率加算',
-    buffStackSourceLabel: (kind: string, key: string) =>
-      kind === 'tag' && key === 'Skill/Character/Common/SpellInflict/CrystInflict'
-        ? '寒冷附着'
-        : undefined,
-    artsIntensity: '技艺强度',
-    stacksDetail: (stacks: string) => `${stacks} 层`,
-    criticalRate: 'CRIT',
-    criticalDamage: 'CRIT DMG',
-    defenseDetail: () => '',
-  };
+  const testLabels = hitDetailLabels(t, te, (kind, key) =>
+    kind === 'tag' && key === 'Skill/Character/Common/SpellInflict/CrystInflict'
+      ? '寒冷附着'
+      : undefined,
+  );
   const detail = projectHitDamageDetail(entry, sources, testLabels);
   for (const layers of [0, 1, 3]) {
     expect(
@@ -548,7 +593,7 @@ it('projects expandable crit rows from the frozen hit facts', () => {
   }
   expect(detail.baseRows[0]).toMatchObject({
     kind: 'skillMultiplier',
-    label: 'Damage Multiplier',
+    label: '伤害倍率',
     value: '324%',
   });
   expect(detail.skillMultiplierSources).toEqual([
@@ -769,7 +814,7 @@ it('projects expandable crit rows from the frozen hit facts', () => {
     ),
   ).toEqual([
     { label: '基础倍率', value: '160%' },
-    { label: '技艺强度', value: 'x1.25' },
+    { label: '源石技艺强度', value: 'x1.25' },
   ]);
   expect(
     skillMultiplierCalculationRows(
@@ -826,14 +871,21 @@ it('projects expandable crit rows from the frozen hit facts', () => {
   ]);
   expect(detail.criticalRateRaw).toBe(1.25);
   expect(detail.criticalRateEffective).toBe(1);
-  expect(
-    detail.multiplierRows.find(
-      (row: { expandsCriticalDetails?: boolean }) => row.expandsCriticalDetails,
-    )?.detail,
-  ).toBe('100% × 60%');
+  const critical = detail.multiplierRows.find(row => row.expandsCriticalDetails)!;
+  expect(critical.detail).toBe('100% × 60%');
+  expect(critical.tooltip).toBeUndefined();
   expect(detail.criticalDamageIncrease).toBe(0.6);
   expect(detail.criticalRateSources).toEqual([{ label: 'rate-buff', value: '+25%' }]);
   expect(detail.criticalDamageSources).toEqual([{ label: 'damage-buff', value: '+10%' }]);
+
+  const sampled = projectHitDamageDetail(
+    { ...entry, data: { ...entry.data, isCritical: true, criticalMultiplier: 1.6 } },
+    { ...sources, randomMode: 'sampled' },
+    testLabels,
+  );
+  const result = sampled.multiplierRows.find(row => row.expandsCriticalDetails)!;
+  expect(result.detail).toBe('暴击率 100% · 暴击');
+  expect(result.tooltip).toBeUndefined();
 });
 
 it('按当前页的身份设置标记，重算后跟随同一命中并显示已结算的非暴击结果', async () => {
@@ -863,18 +915,6 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
     randomMode: 'expected' as HitDamageSources['randomMode'],
     criticalOverrides: { second: false },
     weaknessBreaks: {},
-    labels: {
-      criticalResult: '结果',
-      criticalHit: '暴击',
-      nonCriticalHit: '未暴击',
-      forceNonCritical: '强制不暴击',
-      criticalExpectation: '期望',
-      expectedDamage: '期望伤害',
-      actualDamage: '本次伤害',
-      forcedDamage: '强制暴击伤害',
-      forcedNonCriticalDamage: '强制非暴击伤害',
-      defenseDetail: () => '',
-    },
   });
   const scope = effectScope();
   try {
@@ -908,7 +948,7 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
       projectHitDamageDetail(
         state.selectedEntry.value!,
         { ...sources, randomMode: props.randomMode },
-        { ...labels, ...props.labels },
+        zhLabels,
       );
     const detail = current();
     expect(detail).toMatchObject({
@@ -917,11 +957,10 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
       headlineLabel: '强制非暴击伤害',
       isForced: true,
     });
-    const resultRow = () => current().multiplierRows.find(row => row.label === '结果')!;
+    const resultRow = () => current().multiplierRows.find(row => row.label === '暴击结果');
     expect(resultRow()).toMatchObject({
       detail: '未暴击',
       expandsCriticalDetails: false,
-      tooltip: undefined,
       factor: 1,
     });
     state.damageIndex.value = 1;
@@ -938,13 +977,12 @@ it('按当前页的身份设置标记，重算后跟随同一命中并显示已�
       },
     };
     expect(current().headlineLabel).toBe('本次伤害');
-    expect(resultRow().expandsCriticalDetails).toBe(true);
+    expect(resultRow()).toBeUndefined();
     state.damageIndex.value = 0;
     expect(current().headlineLabel).toBe('强制暴击伤害');
     expect(resultRow()).toMatchObject({
       detail: '暴击',
       expandsCriticalDetails: false,
-      tooltip: undefined,
       factor: 1.5,
     });
   } finally {

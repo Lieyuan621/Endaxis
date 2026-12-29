@@ -1937,7 +1937,8 @@
         "cryo": "寒冷",
         "lifeDrain": "生命汲取",
         "nature": "自然",
-        "ether": "超域"
+        "ether": "超域",
+        "fixed": "固定"
       },
       "damageTagNames": {
         "normalAttack": "普通攻击",
@@ -2752,14 +2753,6 @@
     }
   },
   "hitEditor": {
-    "elements": {
-      "fixed": "固定",
-      "physical": "物理",
-      "heat": "灼热",
-      "cryo": "寒冷",
-      "electric": "电磁",
-      "nature": "自然"
-    },
     "skillTypes": {
       "basicAttack": "普攻",
       "battleSkill": "战技",
@@ -3119,7 +3112,6 @@
     "criticalResult": "暴击结果",
     "criticalHit": "暴击",
     "nonCriticalHit": "未暴击",
-    "cannotCritical": "不可暴击",
     "attack": "攻击",
     "multiplier": "伤害倍率",
     "multiplierAddition": "倍率加算",

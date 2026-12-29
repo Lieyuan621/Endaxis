@@ -19,6 +19,7 @@ import type {
 import type { OperatorPanelContributionReceipt } from '../../../core/compiler/resolveOperatorPanel';
 import type { DamageTag } from '../../../core/game-data/operatorDefinition';
 import { hitAttackBreakdown, type AttackBreakdown } from '../../../core/projection/attackBreakdown';
+import { isLinkBuff } from '../../../core/projection/timelineReceipts';
 import type { HitDetailLabels } from './hitDetailLabels';
 
 export interface HitDamageSources {
@@ -48,13 +49,10 @@ interface DamageDetail {
   readonly formulaTooltip?: string;
   readonly key: string | number;
   readonly headline: number;
-  readonly expectedDamage: number;
-  readonly criticalDamage: number;
-  readonly nonCriticalDamage: number;
-  readonly canCritical: boolean;
+  readonly resultRows: readonly DetailRow[];
   readonly headlineLabel: string;
   readonly isForced: boolean;
-  readonly attackValue: string;
+  readonly attackValue?: string;
   readonly criticalRateRaw: number;
   readonly criticalRateEffective: number;
   readonly criticalDamageIncrease: number;
@@ -148,17 +146,13 @@ function renderModifierRows(
         ([, attribute]) => attribute === item.attribute,
       )?.[0];
       const label =
-        item.attribute === 'criticalRate'
-          ? labels.criticalRate
-          : item.attribute === 'criticalDamageIncrease'
-            ? labels.criticalDamage
-            : item.attribute === 'Atk'
-              ? labels.attack
-              : ['strength', 'agility', 'intellect', 'will'].includes(item.attribute)
-                ? labels.attributeLabel(item.attribute)
-                : factorAttribute !== undefined
-                  ? `${labels.attributeLabel(factorAttribute)} ${labels.scalingCoefficient}`
-                  : '';
+        item.attribute === 'Atk'
+          ? labels.attack
+          : ['strength', 'agility', 'intellect', 'will'].includes(item.attribute)
+            ? labels.attributeLabel(item.attribute)
+            : factorAttribute !== undefined
+              ? `${labels.attributeLabel(factorAttribute)} ${labels.scalingCoefficient}`
+              : '';
       if (label) value = `${label} ${value}`;
     }
     return { label: name, value };
@@ -472,9 +466,9 @@ export function projectHitDamageDetail(
   const damageType = typeof data.damageType === 'string' ? data.damageType : null;
   const standardCalculation = data.standardCalculation === true;
   const damageScaleMultiplier = finiteNumber(data.damageScaleMultiplier, 1);
+  const canCritical = data.canCritical !== false;
   const criticalRate = finiteNumber(data.criticalRate);
-  const criticalRateEffective =
-    data.canCritical === false ? 0 : Math.min(Math.max(criticalRate, 0), 1);
+  const criticalRateEffective = canCritical ? Math.min(Math.max(criticalRate, 0), 1) : 0;
   const criticalDamageIncrease = finiteNumber(data.criticalDamageIncrease);
   const criticalExpectation = finiteNumber(data.criticalExpectationMultiplier, 1);
   const criticalMultiplier = finiteNumber(data.criticalMultiplier, 1);
@@ -502,6 +496,14 @@ export function projectHitDamageDetail(
   if (damageType !== null) {
     contextRows.push({ label: labels.element, value: props.damageTypeLabel(damageType) });
   }
+  const resultRows: DetailRow[] = [];
+  if (canCritical)
+    resultRows.push({ label: labels.criticalDamage, value: hitNumber(criticalDamage) });
+  // 吸收伤害后，即便无法暴击，抽样的实际值也可能和期望值不同。
+  if (props.randomMode === 'sampled' && (canCritical || expectedDamage !== actualValue))
+    resultRows.push({ label: labels.expectedDamage, value: hitNumber(expectedDamage) });
+  if (canCritical)
+    resultRows.push({ label: labels.nonCriticalDamage, value: hitNumber(nonCriticalDamage) });
   const baseRows: DamageDetail['baseRows'] = [
     ...(standardCalculation
       ? [
@@ -512,7 +514,7 @@ export function projectHitDamageDetail(
           },
         ]
       : []),
-    { kind: 'baseDamage', label: labels.baseDamage, value: num(data.baseDamage) },
+    { kind: 'baseDamage', label: labels.baseDamage, value: hitNumber(data.baseDamage) },
   ];
   const skillMultiplierSourceKey =
     typeof data.skillMultiplierSourceKey === 'string' ? data.skillMultiplierSourceKey : undefined;
@@ -536,23 +538,6 @@ export function projectHitDamageDetail(
     modifierRows(items)
       .map(row => `${row.label} ${row.value}`)
       .join('\n') || undefined;
-  const criticalTooltip = modifierTooltip(
-    attributes('attacker', ['criticalRate', 'criticalDamageIncrease']),
-  );
-  const criticalSources = (attribute: 'criticalRate' | 'criticalDamageIncrease') =>
-    attributes('attacker', [attribute]).map(item => {
-      const row = modifierRows([item])[0]!;
-      const value =
-        item.kind === 'attribute' &&
-        (item.slot === 'finalMultiplier' || item.slot === 'baseFinalMultiplier')
-          ? mult(item.value)
-          : item.kind === 'attribute'
-            ? `${item.value >= 0 ? '+' : ''}${pct(item.value)}`
-            : row.value;
-      return { label: row.label, value };
-    });
-  const criticalRateSources = criticalSources('criticalRate');
-  const criticalDamageSources = criticalSources('criticalDamageIncrease');
   const hasZones = DAMAGE_SCALE_ZONES.some(zone => typeof data[`damageScale:${zone}`] === 'number');
   const staggerSources = modifiers.filter(
     item =>
@@ -623,7 +608,10 @@ export function projectHitDamageDetail(
             : `${value >= 1 ? '+' : ''}${pct(value - 1)}`,
         value: mult(value),
         factor: value,
-        tooltip: modifierTooltip(sources),
+        tooltip:
+          zone === 'combo' && sources.length === 1 && isLinkBuff(sources[0]?.buffId)
+            ? undefined
+            : modifierTooltip(sources),
       });
     }
   } else if (differsFromOne(damageScaleMultiplier)) {
@@ -637,32 +625,27 @@ export function projectHitDamageDetail(
     });
   }
   const forced = typeof data.hitCriticalOverride === 'boolean' && data.canCritical === true;
+  const criticalSources = (attribute: 'criticalRate' | 'criticalDamageIncrease') =>
+    canCritical && !forced ? modifierRows(attributes('attacker', [attribute])) : [];
   const useExpectation = props.randomMode === 'expected' && !forced;
-  if (useExpectation) {
+  if (canCritical && useExpectation) {
     multiplierRows.push({
       expandsCriticalDetails: true,
       label: labels.criticalExpectation,
       order: 3,
-      tooltip: criticalTooltip,
       detail: `${pct(criticalRateEffective)} × ${pct(criticalDamageIncrease)}`,
       value: mult(criticalExpectation),
       factor: criticalExpectation,
     });
-  } else {
-    const criticalResult =
-      data.canCritical === false
-        ? labels.cannotCritical
-        : isCritical
-          ? labels.criticalHit
-          : labels.nonCriticalHit;
+  } else if (canCritical) {
+    const criticalResult = isCritical ? labels.criticalHit : labels.nonCriticalHit;
     multiplierRows.push({
       expandsCriticalDetails: !forced,
       label: labels.criticalResult,
       order: 3,
-      tooltip: forced ? undefined : criticalTooltip,
       detail: forced
         ? criticalResult
-        : `${labels.criticalRate} ${pct(criticalRateEffective)} · ${criticalResult}`,
+        : `${labels.criticalRateStat} ${pct(criticalRateEffective)} · ${criticalResult}`,
       value: mult(criticalMultiplier),
       factor: criticalMultiplier,
     });
@@ -689,13 +672,18 @@ export function projectHitDamageDetail(
       factor: damageTakenMultiplier,
     });
   }
-  multiplierRows.push({
-    label: labels.defenseMultiplier,
-    order: 10,
-    detail: labels.defenseDetail(num(data.enemyDefense)),
-    value: mult(finiteNumber(data.defenseMultiplier, 1)),
-    factor: finiteNumber(data.defenseMultiplier, 1),
-  });
+  const defenseMultiplier = finiteNumber(data.defenseMultiplier, 1);
+  const ignoresDefense =
+    damageType === 'fixed' || damageType === 'lifeDrain' || damageType === 'true';
+  if (!ignoresDefense || differsFromOne(defenseMultiplier)) {
+    multiplierRows.push({
+      label: labels.defenseMultiplier,
+      order: 10,
+      detail: labels.defenseDetail(num(data.enemyDefense)),
+      value: mult(defenseMultiplier),
+      factor: defenseMultiplier,
+    });
+  }
   if (typeof data.levelCoefficient === 'number') {
     multiplierRows.push({
       label: labels.levelCoefficient,
@@ -755,7 +743,6 @@ export function projectHitDamageDetail(
       label: labels.staggerMultiplier,
       order: 12,
       factor: staggerMultiplier,
-      tooltip: modifierTooltip(staggerSources),
     },
     {
       label: labels.finisherMultiplier,
@@ -817,16 +804,13 @@ export function projectHitDamageDetail(
     headlineLabel: formulaLabel,
     headline: formulaResult,
     isForced: forced,
-    expectedDamage,
-    criticalDamage,
-    nonCriticalDamage,
-    canCritical: data.canCritical !== false,
-    attackValue: num(data.attack),
+    resultRows,
+    attackValue: typeof data.attack === 'number' ? num(data.attack) : undefined,
     criticalRateRaw: criticalRate,
     criticalRateEffective,
     criticalDamageIncrease,
-    criticalRateSources,
-    criticalDamageSources,
+    criticalRateSources: criticalSources('criticalRate'),
+    criticalDamageSources: criticalSources('criticalDamageIncrease'),
     hasAttackModifiers: attackModifiers.length > 0,
     attackSlotValues,
     attackSlotSources,

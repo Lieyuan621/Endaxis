@@ -593,9 +593,8 @@ const MobileTimelineWorkbench = defineAsyncComponent(
 const { t, te, locale } = useI18n({ useScope: 'global' });
 const skillTypeLabel = createTimelineLabelLookup(type => t(skillTypeLabelKey(type)));
 const damageElementLabel = createTimelineLabelLookup(element => {
-  const key = `hitEditor.elements.${element}`;
-  const translated = t(key);
-  return translated === key ? element : translated;
+  const key = `timeline.skillEditing.damageTypes.${element}`;
+  return te(key) ? t(key) : element;
 });
 const hitInflictionSuffix = computed(() => t('timeline.hitInflictionSuffix'));
 const { appearance, setAppearance } = useAppearance();

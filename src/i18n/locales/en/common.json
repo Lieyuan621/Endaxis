@@ -1937,7 +1937,8 @@
         "cryo": "Cryo",
         "lifeDrain": "Life drain",
         "nature": "Nature",
-        "ether": "Ether"
+        "ether": "Ether",
+        "fixed": "Fixed"
       },
       "damageTagNames": {
         "normalAttack": "Basic attack",
@@ -2752,14 +2753,6 @@
     }
   },
   "hitEditor": {
-    "elements": {
-      "fixed": "Fixed",
-      "physical": "Physical",
-      "heat": "Heat",
-      "cryo": "Cryo",
-      "electric": "Electric",
-      "nature": "Nature"
-    },
     "skillTypes": {
       "basicAttack": "Basic attack",
       "battleSkill": "Battle skill",
@@ -3119,7 +3112,6 @@
     "criticalResult": "Critical Result",
     "criticalHit": "Critical",
     "nonCriticalHit": "Not Critical",
-    "cannotCritical": "Cannot Crit",
     "attack": "Attack",
     "multiplier": "Damage Multiplier",
     "multiplierAddition": "Multiplier bonus",
