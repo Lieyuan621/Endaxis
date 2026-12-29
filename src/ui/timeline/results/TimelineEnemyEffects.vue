@@ -31,6 +31,7 @@ import {
 import type { CombatHudGaugeSnapshot } from '../../../core/projection/combatHudSnapshot';
 import EnemyCombatHudSnapshot from './EnemyCombatHudSnapshot.vue';
 import { showBuffLayerBadge } from './buffDisplayName';
+import { useBuffMotion } from './useBuffMotion';
 import type { BuffDetailTarget } from './buffDetail';
 import { DEFAULT_GAME_ICON_PATH } from '../../gameAssetPaths';
 import TimelineMonitorGrid from './TimelineMonitorGrid.vue';
@@ -191,9 +192,12 @@ const buffSummary = computed(() => {
 const visibleBuffs = computed(() =>
   buffSummary.value.buffs.map(segment => ({
     segment,
+    count: showBuffLayerBadge(segment) ? Math.max(1, segment.layers) : undefined,
     ...props.presentation.presentationFor(segment),
   })),
 );
+const snapshotBuffs = ref<HTMLElement | null>(null);
+useBuffMotion(snapshotBuffs, visibleBuffs, 'summary');
 // 横向滚动只改变挂载的命中点，纵向滚动范围始终由全轴决定。
 const contentHeight = computed(() => {
   let bottom = ICON_TOP + props.statusRows.rowCount * rowPitch.value;
@@ -242,7 +246,7 @@ function scrollEffects(event: WheelEvent) {
           <span v-if="!compact">{{ t('timeline.enemies.title') }}</span>
         </button>
       </template>
-      <span v-if="visibleBuffs.length > 0" class="enemy-snapshot-buffs">
+      <span v-if="visibleBuffs.length > 0" ref="snapshotBuffs" class="enemy-snapshot-buffs">
         <TimelineStatusIcon
           as="button"
           :size="18"
@@ -250,7 +254,7 @@ function scrollEffects(event: WheelEvent) {
           :key="buff.segment.buffId"
           :src="buff.icon"
           fallback="+"
-          :count="showBuffLayerBadge(buff.segment) ? Math.max(1, buff.segment.layers) : undefined"
+          :count="buff.count"
           type="button"
           class="enemy-snapshot-buff"
           :aria-label="buff.tooltip"

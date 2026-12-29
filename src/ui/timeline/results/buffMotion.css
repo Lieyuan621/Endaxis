@@ -1,0 +1,42 @@
+/* 位置与条长直接使用最新帧。只在变化处短暂强调，条纹和点击范围保持不动。 */
+@media (prefers-reduced-motion: no-preference) {
+  .timeline-buff-enter {
+    animation: timeline-buff-enter 120ms ease-out;
+  }
+
+  .timeline-buff-layers .anomaly-stacks {
+    animation: timeline-buff-layers 120ms ease-out;
+  }
+
+  .timeline-buff-end .generic-buff-bar::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(12px, 100%);
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--ea-fg));
+    opacity: 0;
+    animation: timeline-buff-end 150ms ease-out;
+  }
+}
+
+@keyframes timeline-buff-enter {
+  from {
+    opacity: 0.45;
+  }
+}
+
+@keyframes timeline-buff-layers {
+  from {
+    color: white;
+    background-color: var(--ea-gold-ink, #594914);
+    box-shadow: 0 0 0 1px var(--ea-gold-line, var(--ea-gold));
+  }
+}
+
+@keyframes timeline-buff-end {
+  from {
+    opacity: 0.85;
+  }
+}

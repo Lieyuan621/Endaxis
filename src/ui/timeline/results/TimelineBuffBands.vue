@@ -8,7 +8,7 @@ import {
 } from './useBuffPresentation';
 import { ENEMY_STATUS_CONTENT_TOP } from './monitorSectionMinimums';
 /** 已定位的 Buff 展示段；不决定面板的状态筛选和行分配。 */
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useDurationBarColor } from './durationBarColorContext';
 import type { AttachmentConversion } from '../../../core/projection/enemyEffectViz';
 import { createBuffColorResolver } from './buffTimelineColors';
@@ -17,6 +17,7 @@ import type { PositionedDisplayBuffTimelineSegment } from '../../../core/project
 import { corrosionTooltipAtOffset, showBuffLayerBadge } from './buffDisplayName';
 import type { BuffDetailTarget } from './buffDetail';
 import TimelineStatusSegment from './TimelineStatusSegment.vue';
+import { useBuffMotion } from './useBuffMotion';
 import {
   timelineBuffLaneVisible,
   timelineLowerBuffTop,
@@ -81,8 +82,10 @@ const items = computed(() => {
     const start = x(segment.startFrame);
     const right = x(segment.durationEndFrame ?? segment.endFrame);
     if (range && (Math.max(start + size, right) < range.left || start > range.right)) continue;
-    const presentation = presenter.presentationFor(segment);
     const hideIcon = hiddenIcons?.has(segment) ?? false;
+    const width = Math.max(0, right - start - size - (monitor ? 2 : 4));
+    if (hideIcon && width === 0) continue;
+    const presentation = presenter.presentationFor(segment);
     const left = start + (hideIcon ? size : 0);
     result.push({
       segment,
@@ -96,18 +99,22 @@ const items = computed(() => {
       key,
       left,
       hideIcon,
+      count: !hideIcon && showBuffLayerBadge(segment) ? segment.layers : undefined,
       top: top(segment.lane),
       attachment: (monitor ? attachmentBuffIds : operatorAttachments).has(segment.buffId),
-      width: Math.max(0, right - start - size - (monitor ? 2 : 4)),
+      width,
     });
   }
   return result;
 });
+const bands = ref<HTMLElement | null>(null);
+useBuffMotion(bands, items);
 </script>
 
 <template>
   <div
     v-if="items.length > 0"
+    ref="bands"
     class="timeline-buff-bands"
     :class="`is-${placement}`"
     :style="{ '--buff-action-top': `${actionTop}px` }"
@@ -129,7 +136,7 @@ const items = computed(() => {
       :duration-color="item.color"
       :end-color="item.endColor"
       :attachment="item.attachment"
-      :count="showBuffLayerBadge(item.segment) ? item.segment.layers : undefined"
+      :count="item.count"
       interactive
       @activate="emit('open-detail', presentation.detailFor(item.segment))"
     />

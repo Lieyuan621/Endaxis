@@ -178,6 +178,7 @@ import type { BuffDetailTarget } from './results/buffDetail';
 import { useTimelinePreferences } from './useTimelinePreferences';
 import SimulationPerformanceAudit from './results/SimulationPerformanceAudit.vue';
 import TimelineBuffBands from './results/TimelineBuffBands.vue';
+import { provideBuffMotion } from './results/useBuffMotion';
 import { useBuffPresentation, attachmentBuffIds } from './results/useBuffPresentation';
 import TimelineComboWindowBands from './results/TimelineComboWindowBands.vue';
 import { useTimelineViewport } from './useTimelineViewport';
@@ -994,6 +995,9 @@ const unsubscribeProjectSession = projectSession.subscribe(snapshot => {
   }
   if (!projectReadOnly.value) emit('projectChange', snapshot.project);
   projectSnapshot.value = snapshot;
+  // 拖动和微调会改写起始帧。即使最终结果在松手后才到，也不能把平移的段当作新增。
+  const moving = snapshot.lastCommand === 'moveTimelineItems';
+  buffMotion.prepare(moving || definitionsChanged || renderAllTimelineEffects.value ? null : next);
 });
 onScopeDispose(() => {
   unsubscribeProjectSession();
@@ -1757,6 +1761,24 @@ const {
   service: timelinePreview,
   currentDrag: currentItemDrag,
 });
+const buffMotion = provideBuffMotion(publishedSimulation);
+watch(
+  [
+    currentItemDrag,
+    timelineScrollLeft,
+    timelineScrollTop,
+    timelineViewportWidth,
+    timelineViewportHeight,
+    timelineZoomPercent,
+    buffLayoutMode,
+    timelineViewLayers,
+    compactTrackHeights,
+    renderAllTimelineEffects,
+    timelineSeekFrame,
+  ],
+  buffMotion.cancel,
+  { flush: 'sync' },
+);
 let initialReadyEmitted = false;
 watch(
   [simulationRun, simulationError],
