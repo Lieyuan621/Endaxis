@@ -36,6 +36,8 @@ export interface UseScenarioSimulationOptions<
   readonly service: Pick<EditorSimulation, 'subscribePerformance'> & {
     simulate(scenario: ScenarioDocument, endFrame: number): Promise<T>;
   };
+  /** 同一次指针拖动共用一个身份。松手、取消和普通编辑时为空。 */
+  readonly currentDrag?: () => object | null;
   /** 可选的启动延迟；实时编辑默认立即开始。 */
   readonly debounceMs?: number;
 }
@@ -73,6 +75,9 @@ export interface UseScenarioSimulationResult<
 }
 
 const DEFAULT_DEBOUNCE_MS = 0;
+// 只有本次拖动已算出过期结果才合并落点。停顿约两帧就跑，持续移动时定期试探能否快速续算。
+const DRAG_PAUSE_MS = 40;
+const DRAG_RECHECK_MS = 160;
 
 function isExpectedSimulationAbort(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
@@ -131,6 +136,8 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
   let publicationEpoch = 0;
   let scenarioId = options.scenario.value.id;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  let laggingDrag: { id: object; recheckAt: number } | undefined;
+  let lastChangeAt = 0;
   let rerunRequested = false;
   let activeRunCount = 0;
   const queuedResolvers: Array<(published: boolean) => void> = [];
@@ -154,8 +161,26 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
     );
   }
 
+  function startScheduled(delayMs: number): void {
+    if (laggingDrag && laggingDrag.id === options.currentDrag?.()) {
+      // 在途计算已消耗的等待时间也计入停顿。不能在收到旧结果后再多等一轮。
+      const due = Math.min(lastChangeAt + DRAG_PAUSE_MS, laggingDrag.recheckAt);
+      delayMs = Math.max(delayMs, due - performance.now());
+    }
+    if (delayMs <= 0) {
+      void runSimulation();
+      return;
+    }
+    pendingTimer = setTimeout(() => {
+      pendingTimer = null;
+      void runSimulation();
+    }, delayMs);
+  }
+
   async function runSimulation(): Promise<boolean> {
     const scenario = options.scenario.value;
+    const drag = options.currentDrag?.();
+    laggingDrag = undefined;
     const runId = ++latestRunId;
     const epoch = publicationEpoch;
     let aborted = false;
@@ -179,6 +204,15 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
         !returnedToPublishedScenario;
       if (!canPublish) {
         releaseTimeline(result);
+        if (
+          drag &&
+          drag === options.currentDrag?.() &&
+          epoch === publicationEpoch &&
+          rerunRequested &&
+          !returnedToPublishedScenario
+        ) {
+          laggingDrag = { id: drag, recheckAt: performance.now() + DRAG_RECHECK_MS };
+        }
         return false;
       }
       publish(isCurrent ? options.scenario.value : scenario, result);
@@ -214,6 +248,8 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
         ) {
           stale.value = false;
           for (const resolve of resolvers) resolve(true);
+        } else if (!resolvers.length) {
+          startScheduled(0);
         } else {
           void runSimulation().then(published => {
             for (const resolve of resolvers) resolve(published);
@@ -227,8 +263,10 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
     if (scenarioId !== options.scenario.value.id) {
       scenarioId = options.scenario.value.id;
       publicationEpoch += 1;
+      laggingDrag = undefined;
     }
     cancelPendingTimer();
+    if (options.currentDrag?.()) lastChangeAt = performance.now();
     error.value = null;
     // 保留旧结果仅适用于同一方案的编辑，不能跨方案展示另一条轴的曲线。
     if (publishedState.value?.scenario.id !== options.scenario.value.id) {
@@ -244,15 +282,7 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
     }
     // 覆盖仍在防抖等待中的旧请求。
     latestRunId += 1;
-    const delayMs = debounceMs;
-    if (delayMs === 0) {
-      void runSimulation();
-      return;
-    }
-    pendingTimer = setTimeout(() => {
-      pendingTimer = null;
-      void runSimulation();
-    }, delayMs);
+    startScheduled(debounceMs);
   }
 
   function simulateNow(): Promise<boolean> {
@@ -281,6 +311,7 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
 
   function resetPublication(): void {
     clearResults();
+    laggingDrag = undefined;
     publicationEpoch += 1;
     latestRunId += 1;
     cancelPendingTimer();
@@ -302,6 +333,7 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
         if (current.scenario.battle !== next.battle)
           publishedState.value = Object.freeze({ scenario: next, run: current.run });
         cancelPendingTimer();
+        laggingDrag = undefined;
         if (activeRunCount === 0) stale.value = false;
         else if (!sameInputs) rerunRequested = true;
       } else if (
@@ -311,6 +343,7 @@ export function useScenarioSimulation<T extends TimelineSimulationRun = Scenario
         sameScenarioSimulationInputs(previousResult.scenario, next)
       ) {
         cancelPendingTimer();
+        laggingDrag = undefined;
         publish(next, previousResult.run);
         stale.value = false;
       } else if (!sameInputs) scheduleSimulation();

@@ -238,6 +238,7 @@ import {
 import {
   MAX_BATTLE_DURATION_FRAMES,
   PROJECT_FPS,
+  TRACK_INDICES,
   type EndaxisProjectDocument,
   type ScenarioDocument,
   type TrackIndex,
@@ -451,7 +452,11 @@ import {
   timelineSkillBlockLabel,
   type TimelineSkillSegmentLabels,
 } from './timelineSkillLabels';
-import { projectTimelineSkillWindows } from './timelineSkillWindows';
+import {
+  mergeSkillRows,
+  projectTimelineSkillWindowRows,
+  type TimelineSkillWindowRows,
+} from './timelineSkillWindows';
 import { useTimelineEnemyEditor } from './useTimelineEnemyEditor';
 
 import ConsumableSelectionDialog from './components/ConsumableSelectionDialog.vue';
@@ -1695,6 +1700,7 @@ const simulationService = new WorkerScenarioSimulationService(
       }
     : undefined,
 );
+const currentItemDrag = () => activeTimelineItemMove(interactionSession);
 const timelinePreview = new InteractiveTimelinePreview(
   simulationService,
   async () => {
@@ -1702,7 +1708,7 @@ const timelinePreview = new InteractiveTimelinePreview(
       await import('../../application/simulation/editorSimulationService');
     return createEditorSimulationService(editorGameDataRepository);
   },
-  () => activeTimelineItemMove(interactionSession),
+  currentItemDrag,
 );
 function clearSimulationCaches() {
   simulationService.clearCache();
@@ -1729,6 +1735,7 @@ const {
 } = useScenarioSimulation({
   scenario,
   service: timelinePreview,
+  currentDrag: currentItemDrag,
 });
 let initialReadyEmitted = false;
 watch(
@@ -2600,19 +2607,27 @@ function castActualDurationFrame(castId: string): number {
   );
 }
 
-const skillWindows = computed(() =>
-  projectTimelineSkillWindows(trackModels.value, {
-    starts: skillCastActualStartFrames.value,
-    placements: displayedSkillCastStartFrames.value,
-    durations: skillCastActualDurationFrames.value,
-    interruptions: skillCastInterruptions.value,
-  }),
+const skillWindowRows = computed<TimelineSkillWindowRows>(previous =>
+  projectTimelineSkillWindowRows(
+    trackModels.value,
+    {
+      starts: skillCastActualStartFrames.value,
+      placements: displayedSkillCastStartFrames.value,
+      durations: skillCastActualDurationFrames.value,
+      interruptions: skillCastInterruptions.value,
+    },
+    previous,
+  ),
 );
-const skillCastBlockLayout = computed(() => {
-  const layout = new Map<string, TimelineSkillBlockLayout>();
-  for (const track of trackModels.value) {
+const skillWindows = computed(() => mergeSkillRows(skillWindowRows.value.rows));
+const skillTrackModels = TRACK_INDICES.map(index => computed(() => trackModels.value[index]!));
+const skillLayoutRows = skillTrackModels.map((model, index) => {
+  const windows = computed(() => skillWindowRows.value.rows[index]!);
+  return computed(() => {
+    const track = model.value;
+    const layout = new Map<string, TimelineSkillBlockLayout>();
     const blocks = track.skillCasts.map(cast => {
-      const { startFrame, endFrame } = skillWindows.value.get(cast.id)!;
+      const { startFrame, endFrame } = windows.value.get(cast.id)!;
       return {
         id: cast.id,
         color: cast.color ?? skillAccentColor(cast.operationType, track.operatorElement),
@@ -2631,9 +2646,10 @@ const skillCastBlockLayout = computed(() => {
         stackOrder,
       });
     });
-  }
-  return layout;
+    return layout;
+  });
 });
+const skillCastBlockLayout = computed(() => mergeSkillRows(skillLayoutRows.map(row => row.value)));
 
 function timelinePixelFrame(pointerPx: number): number {
   return timelineAxis.value.frame(pointerPx);
@@ -2719,12 +2735,14 @@ const collapsedMonitorSectionCount = ref(0);
 function durationBarsForCast(cast: TimelineSkillCastViewModel) {
   if (!compatibleSkillCastReceiptIds.value.has(cast.id)) return [];
   const actualStart = skillCastPlacementActualFrames.value.get(cast.id);
+  const enhancements = enhancementsByCast.value.get(cast.id);
   return projectDurationBars(
     cast.operationType === 'ultimate',
     cooldownsByCast.value.get(cast.id),
     actualStart ?? cast.startFrame,
-    enhancementsByCast.value.get(cast.id),
-    actualStart ?? displayedSkillCastStartFrames.value.get(cast.id),
+    enhancements,
+    actualStart ??
+      (enhancements?.length ? displayedSkillCastStartFrames.value.get(cast.id) : undefined),
   );
 }
 
@@ -2980,14 +2998,16 @@ const actionBlockLabels = computed(() => ({
 
 interface SkillBlockModel {
   cast: TimelineSkillCastViewModel;
+  layout: TimelineSkillBlockLayout;
   hits: readonly TimelineHitMarkerView[];
   display: TimelineBlockDisplay;
 }
 
-// 命中与持续条相对技能起点定位，滚动、选择和移动预览无需重新投影。
-const skillBlockContents = computed(() => {
-  const scale = pxPerFrame.value;
-  return trackModels.value.map(track => {
+// 每轨单独订阅布局。移动其他轨道时，沿用本轨已裁剪的命中、持续条和提示。
+const visibleSkillBlocksByTrack = skillTrackModels.map((model, trackIndex) => {
+  const skillBlockContents = computed(() => {
+    const track = model.value;
+    const scale = pxPerFrame.value;
     const visible = isOperatorEffectsVisible(track.trackIndex);
     const showHits = visible && timelineViewLayers.value.hitMarkers;
     const showDecorations = visible && timelineViewLayers.value.skillDecorations;
@@ -3001,27 +3021,25 @@ const skillBlockContents = computed(() => {
       })),
     };
   });
-});
 
-// 连线和选择仍使用全轴布局。裁剪到可见命中后再解析名称、提示和诊断。
-const visibleSkillBlocksByTrack = computed<SkillBlockModel[][]>(previous => {
-  const range = timelineViewport.tracks;
-  const layouts = skillCastBlockLayout.value;
-  const scale = pxPerFrame.value;
-  const selected = actionSelection.value.selectedIds;
-  const connecting = connectionDrag.value?.skillCastId;
-  const dragging = draggingPlan.value !== null;
-  return skillBlockContents.value.map(({ track, showDecorations, contents }, trackIndex) => {
-    const prior = new Map(previous?.[trackIndex]?.map(block => [block.cast.id, block]));
+  return computed<SkillBlockModel[]>(previous => {
+    const range = timelineViewport.tracks;
+    const layouts = skillLayoutRows[trackIndex]!.value;
+    const scale = pxPerFrame.value;
+    const connecting = connectionDrag.value?.skillCastId;
+    const dragging = draggingPlan.value !== null;
+    const { track, showDecorations, contents } = skillBlockContents.value;
+    const prior = new Map(previous?.map(block => [block.cast.id, block]));
     const blocks: SkillBlockModel[] = [];
     for (const { cast, hits: allHits, bars } of contents) {
+      const layout = layouts.get(cast.id)!;
       const hits = visibleSkillBlockHits(
         range,
-        layouts.get(cast.id)!,
+        layout,
         allHits,
         bars,
         scale,
-        selected.has(cast.id) ||
+        isItemSelected('skill', cast.id) ||
           connecting === cast.id ||
           (dragging && itemDragging('skill', cast.id)),
       );
@@ -3030,6 +3048,7 @@ const visibleSkillBlocksByTrack = computed<SkillBlockModel[][]>(previous => {
       const label = timelineCastLabel(cast, track);
       blocks.push({
         cast,
+        layout,
         hits: stableBlockItems(
           hits.map(({ label, ...hit }) => (label ? { ...hit, title: hitMarkerTitle(label) } : hit)),
           old?.hits,
@@ -5880,17 +5899,19 @@ function setMobileGuideFrame(frame: number | null): void {
                   @select="selectSkillCastGroup(group.ids)"
                 />
                 <div
-                  v-for="{ cast, display, hits } in visibleSkillBlocksByTrack[track.trackIndex]"
+                  v-for="{ cast, display, hits, layout: blockLayout } in visibleSkillBlocksByTrack[
+                    track.trackIndex
+                  ]!.value"
                   :key="cast.id"
                   class="cast-position"
-                  :style="{ left: `${skillCastBlockLayout.get(cast.id)!.left}px` }"
+                  :style="{ left: `${blockLayout.left}px` }"
                 >
                   <TimelineActionBlock
                     :action-id="cast.id"
                     :hits="hits"
                     v-bind="{
                       ...display,
-                      ...skillCastBlockLayout.get(cast.id)!,
+                      ...blockLayout,
                       ...actionBlockLabels,
                     }"
                     :time-dilation-segments="

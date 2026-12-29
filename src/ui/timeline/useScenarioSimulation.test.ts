@@ -6,7 +6,7 @@ import {
 import { trackSkillCastChains } from '../../core/project/skillCastPlacement';
 import { createTestTrack } from '../../core/project/fixtures/track';
 import { effectScope, nextTick, shallowRef } from 'vue';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ScenarioDocument } from '../../core/project/schema';
 import { createScenarioEditorSession } from '../../test/scenarioEditorSession';
 import { createEmptyScenario } from '../../core/project/createProject';
@@ -84,7 +84,118 @@ function withDuration(scenario: ScenarioDocument, durationFrames: number): Scena
   return { ...scenario, battle: { ...scenario.battle, durationFrames } };
 }
 
+async function dragHarness() {
+  const scenario = shallowRef(createPerlicaScenario());
+  const run = service.simulateNow(scenario.value, 300);
+  const frames: number[] = [];
+  const scope = effectScope();
+  let drag: object | null = null;
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    scope.stop();
+    vi.useRealTimers();
+  });
+  const result = scope.run(() =>
+    useScenarioSimulation({
+      scenario,
+      currentDrag: () => drag,
+      service: {
+        subscribePerformance: () => () => {},
+        simulate: async current => {
+          frames.push(current.battle.durationFrames);
+          return run;
+        },
+      },
+    }),
+  )!;
+  await Promise.resolve();
+  drag = {};
+  return {
+    result,
+    frames,
+    move(frame: number) {
+      scenario.value = withDuration(scenario.value, frame);
+    },
+    release() {
+      drag = null;
+      return result.ensureCurrentSimulation();
+    },
+    nextDrag() {
+      drag = {};
+    },
+  };
+}
+
 describe('useScenarioSimulation', () => {
+  it('快拖动立即模拟，落点过期才合并，短暂停顿发布最新结果后恢复即时预览', async () => {
+    const { result, frames, move } = await dragHarness();
+    move(301);
+    await Promise.resolve();
+    move(302);
+    move(303);
+    await vi.advanceTimersByTimeAsync(15);
+    move(304);
+    await vi.advanceTimersByTimeAsync(24);
+    expect(frames).toEqual([300, 301, 302]);
+    expect(result.stale.value).toBe(true);
+    expect(result.published.value?.scenario.battle.durationFrames).toBe(301);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(result.published.value?.scenario.battle.durationFrames).toBe(304);
+    move(305);
+    expect(frames).toEqual([300, 301, 302, 304, 305]);
+  });
+
+  it('收到过期结果时如果已经停稳，立即计算最新落点', async () => {
+    const { frames, move } = await dragHarness();
+    move(301);
+    move(302);
+    // 同步推进时钟，让在途请求在停顿之后才返回。
+    vi.advanceTimersByTime(55);
+    await Promise.resolve();
+    expect(frames).toEqual([300, 301, 302]);
+  });
+
+  it('持续移动会重新试算，松手时跳过剩余等待且不会重复启动', async () => {
+    const { result, frames, move, release } = await dragHarness();
+    move(301);
+    move(302);
+    // 每 16 ms 一次移动，直到上个结果过期后的第 160 ms。
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(16);
+      move(303 + i);
+    }
+    expect(frames).toEqual([300, 301, 311, 312]);
+    move(313);
+    await Promise.resolve();
+    expect(frames.at(-1)).toBe(312);
+    const done = release();
+    expect(frames.at(-1)).toBe(313);
+    expect(await done).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(result.published.value?.scenario.battle.durationFrames).toBe(313);
+    expect(frames).toEqual([300, 301, 311, 312, 313]);
+  });
+
+  it('退回已发布落点、下一次手势和项目重置均不沿用上次拖动的等待', async () => {
+    const { result, frames, move, nextDrag } = await dragHarness();
+    move(301);
+    move(302);
+    await Promise.resolve();
+    move(300);
+    expect(result.stale.value).toBe(false);
+    move(303);
+    move(304);
+    await Promise.resolve();
+    nextDrag();
+    move(305);
+    move(306);
+    await Promise.resolve();
+    result.resetPublication();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(frames).toEqual([300, 301, 303, 305]);
+    expect(result.published.value).toBeNull();
+  });
+
   it('循环分界线和终止线外平移不重算，技能压线时必须重算', async () => {
     const initial = placeSkillGroup({
       scenario: createPerlicaScenario(),
