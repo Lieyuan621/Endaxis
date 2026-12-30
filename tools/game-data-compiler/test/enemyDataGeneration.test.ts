@@ -151,6 +151,7 @@ describe('enemy data generation', () => {
       'eny-variant',
     ]);
     expect(content).not.toContain("name: 'Stage'");
+    expect(content).toContain("series: 'dangerRecurrence'");
     const stageNameKey = result.stages[0]!.nameKey;
     for (const locale of ['zh-CN', 'en']) {
       const messages = JSON.parse(
@@ -174,7 +175,11 @@ describe('enemy data generation', () => {
     };
     const dungeonPathForContract = join(root, 'DungeonTable.json');
     const originalDungeons = JSON.parse(await readFile(dungeonPathForContract, 'utf8'));
-    await writeJson(dungeonPathForContract, { ...originalDungeons, contract });
+    await writeJson(dungeonPathForContract, {
+      ...originalDungeons,
+      contract,
+      fragment: { ...originalDungeons.stage, dungeonSeriesId: 'series_minibossrush01' },
+    });
     const spawnerDirectory = join(root, 'spawners');
     await mkdir(join(spawnerDirectory, 'contract_scene'), { recursive: true });
     const buffs = [{ buffId: 'hp', blackboard: [] }];
@@ -210,6 +215,9 @@ describe('enemy data generation', () => {
       spawnerDirectory,
       buffDirectory,
     });
+    const catalog = await readFile(withContract.output, 'utf8');
+    expect(catalog).toContain("contract_series: 'contract'");
+    expect(catalog).toContain("series_minibossrush01: 'dangerFragments'");
     const contractStage = withContract.stages.find(stage => stage.id === 'contract')!;
     expect(contractStage.enemies).toHaveLength(1);
     expect(contractStage.enemies[0]).toMatchObject({
@@ -232,6 +240,11 @@ describe('enemy data generation', () => {
       await readFile(join(args.localeDirectory, 'zh', 'stages.json'), 'utf8'),
     );
     expect(contractMessages[contractStage.seriesNameKey]).toBe('Contract');
+    await writeJson(dungeonPathForContract, {
+      ...originalDungeons,
+      contract: { ...contract, dungeonSeriesId: 'series' },
+    });
+    await expect(generateEnemyStageCatalog(args)).rejects.toThrow('conflicting stage categories');
     await writeJson(dungeonPathForContract, originalDungeons);
     await generateEnemyStageCatalog(args);
     const dungeonPath = join(root, 'DungeonTable.json');
@@ -328,6 +341,9 @@ describe('enemy data generation', () => {
       },
     ]);
     expect(result.files).toHaveLength(1);
+    const catalog = await readFile(result.output, 'utf8');
+    expect(catalog).toContain("a: 'monument'");
+    expect(catalog).not.toContain("b: 'monument'");
     const labels = JSON.parse(await readFile(join(root, 'locale', 'en', 'stages.json'), 'utf8'));
     expect(labels).toMatchObject({
       group_bossA: 'Boss A',

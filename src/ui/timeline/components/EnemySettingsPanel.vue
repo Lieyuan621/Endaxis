@@ -8,7 +8,7 @@ import type { StageEnemyIdentity } from '../../../core/project/schema';
 import { resolveImage } from '../../imageResources';
 import { generatedEnemyStages } from '../../../data/enemies/generated/stages.generated';
 import EnemyStagePicker from './EnemyStagePicker.vue';
-import { getStageName, getEnemyGameName } from '../../../data/gameText';
+import { getStageTitleParts, getEnemyGameName, getGameElementName } from '../../../data/gameText';
 import type { StageEnemySelection } from '../../../application/editor/enemyEditorCommands';
 import { ElIcon, ElMessageBox } from 'element-plus';
 import {
@@ -160,9 +160,8 @@ const sourceStage = computed(() =>
 const sourceStageName = computed(() => {
   const stage = sourceStage.value;
   if (!stage) return '';
-  const name = getStageName(stage.nameKey, locale.value);
-  const difficulty = getStageName(stage.difficultyNameKey, locale.value);
-  return difficulty && difficulty !== name ? `${name} · ${difficulty}` : name;
+  const { name, difficulty } = getStageTitleParts(stage, locale.value);
+  return difficulty ? `${name} · ${difficulty}` : name;
 });
 const spawnDefinition = computed(() =>
   resolveEnemySpawn(props.enemy.source, sourceStage.value ?? null),
@@ -323,7 +322,6 @@ function addKnotThreshold(): void {
 <template>
   <section class="enemy-settings-panel">
     <EaButton
-      type="button"
       class="enemy-select-module"
       :disabled="scenarioReadOnly"
       @click="selectorVisible = true"
@@ -363,25 +361,29 @@ function addKnotThreshold(): void {
         <span class="summary-label">{{ t('resourceMonitor.labels.staggerNodes') }}</span
         ><span class="summary-value">{{ enemy.editable.stagger.knotThresholds.length }}</span>
       </div>
-      <div class="summary-row summary-row--resistance">
-        <span class="summary-label">{{ t('resourceMonitor.labels.resistanceTitle') }}</span>
-        <span class="summary-value summary-value--res">
-          <template v-for="(item, index) in resistanceSummary" :key="item.type">
-            <span v-if="index > 0" class="res-sep">/</span>
-            <span class="res-value" :style="{ color: item.color }">{{
-              formatAttribute(item.value)
-            }}</span>
-          </template>
-        </span>
-      </div>
-      <EaButton size="sm" type="button" class="stats-edit-button" @click="statsVisible = true">
-        {{
-          scenarioReadOnly
-            ? t('resourceMonitor.enemy.viewStats')
-            : t('resourceMonitor.enemy.editStats')
-        }}
-      </EaButton>
+      <dl
+        class="summary-row summary-row--resistance"
+        :aria-label="t('resourceMonitor.labels.resistanceTitle')"
+      >
+        <div
+          v-for="item in resistanceSummary"
+          :key="item.type"
+          :title="t(`resourceMonitor.resistance.${item.type}`)"
+        >
+          <dt class="summary-label">{{ getGameElementName(item.type, locale) }}</dt>
+          <dd class="summary-value res-value" :style="{ color: item.color }">
+            {{ formatAttribute(item.value) }}
+          </dd>
+        </div>
+      </dl>
     </div>
+    <EaButton size="sm" class="stats-edit-button" @click="statsVisible = true">
+      {{
+        scenarioReadOnly
+          ? t('resourceMonitor.enemy.viewStats')
+          : t('resourceMonitor.enemy.editStats')
+      }}
+    </EaButton>
 
     <InputRegionBoundary label="enemy-selection" :active="selectorVisible" modal>
       <EaDialog
@@ -404,6 +406,7 @@ function addKnotThreshold(): void {
         <EnemyStagePicker
           v-if="selectionMode === 'stage'"
           :enemies="enemies"
+          :current-stage="sourceStage"
           @select-all="applyStage"
           @select="
             (id, level, stage) => {
@@ -413,17 +416,29 @@ function addKnotThreshold(): void {
           "
         >
           <template
-            #enemy="{ definition: candidate, displayName, level, count, unavailable, select }"
+            #enemy="{
+              definition: candidate,
+              displayName,
+              level,
+              count,
+              source,
+              unavailable,
+              select,
+            }"
           >
             <EaButton
-              type="button"
               class="enemy-card enemy-card--stage"
               variant="ghost"
               :class="{ 'has-tier': candidate && candidate.tier !== 'normal' }"
               :style="{ '--tier-color': candidate ? tierColor(candidate.tier) : undefined }"
               :disabled="Boolean(unavailable)"
               :title="unavailable || displayName"
-              :pressed="definition?.id === candidate?.id && enemy.source.level === level"
+              :pressed="
+                sourceStage?.id === source.stageId &&
+                (spawnDefinition
+                  ? spawnDefinition.id === source.spawnId
+                  : definition?.id === candidate?.id && enemy.source.level === level)
+              "
               @click="select"
             >
               <span class="card-avatar">
@@ -437,7 +452,6 @@ function addKnotThreshold(): void {
                 <small
                   >Lv{{ level ?? '?' }} ·
                   <span
-                    class="stage-enemy-count"
                     :title="
                       count === null ? t('resourceMonitor.enemy.stageCountUnknown') : undefined
                     "
@@ -463,7 +477,6 @@ function addKnotThreshold(): void {
                   size="sm"
                   v-for="level in levelOptions"
                   :key="level"
-                  type="button"
                   @click="selectLevel(level)"
                   :pressed="selectedLevel === level"
                 >
@@ -477,9 +490,7 @@ function addKnotThreshold(): void {
               <EaFilterChip
                 v-for="category in categoryFilters"
                 :key="category"
-                type="button"
                 :selected="categoryFilter === category"
-                accent="var(--ea-gold)"
                 @click="categoryFilter = category"
               >
                 {{
@@ -491,7 +502,6 @@ function addKnotThreshold(): void {
               <EaFilterChip
                 v-for="tier in TIERS"
                 :key="tier.value"
-                type="button"
                 :selected="tierFilter === tier.value"
                 :accent="tier.color"
                 @click="tierFilter = tier.value"
@@ -507,7 +517,6 @@ function addKnotThreshold(): void {
               </div>
               <div class="group-items">
                 <EaButton
-                  type="button"
                   class="enemy-card enemy-card--custom"
                   variant="ghost"
                   @click="selectCustom"
@@ -538,7 +547,6 @@ function addKnotThreshold(): void {
                 <EaButton
                   v-for="candidate in group.enemies"
                   :key="candidate.id"
-                  type="button"
                   class="enemy-card"
                   variant="ghost"
                   :class="{ 'has-tier': candidate.tier !== 'normal' }"
@@ -618,9 +626,7 @@ function addKnotThreshold(): void {
           </div>
           <fieldset class="stats-form" :disabled="scenarioReadOnly">
             <section class="section stats-section">
-              <div class="stats-columns">
-                <div class="section-title">{{ t('resourceMonitor.enemy.basicAttributes') }}</div>
-              </div>
+              <div class="section-title">{{ t('resourceMonitor.enemy.basicAttributes') }}</div>
               <label v-for="field in basicFields" :key="field.key">
                 <span>{{ field.label }}</span>
                 <EaNumberInput
@@ -632,9 +638,7 @@ function addKnotThreshold(): void {
               </label>
             </section>
             <section class="section stats-section">
-              <div class="stats-columns">
-                <div class="section-title">{{ t('resourceMonitor.enemy.staggerAttributes') }}</div>
-              </div>
+              <div class="section-title">{{ t('resourceMonitor.enemy.staggerAttributes') }}</div>
               <label
                 ><span>{{ t('resourceMonitor.labels.maxStagger') }}</span
                 ><EaNumberInput v-bind="numberInput" v-model="draft.stagger.maximum" :min="0"
@@ -648,7 +652,6 @@ function addKnotThreshold(): void {
                     class="knot-threshold-row"
                   >
                     <EaButton
-                      type="button"
                       variant="danger"
                       size="sm"
                       icon-only
@@ -666,13 +669,7 @@ function addKnotThreshold(): void {
                       :step="0.01"
                     />
                   </div>
-                  <EaButton
-                    size="sm"
-                    type="button"
-                    class="add-knot-button"
-                    :disabled="!canAddKnotThreshold"
-                    @click="addKnotThreshold"
-                  >
+                  <EaButton size="sm" :disabled="!canAddKnotThreshold" @click="addKnotThreshold">
                     <el-icon><Plus /></el-icon>
                     {{ t('resourceMonitor.labels.staggerNodes') }}
                   </EaButton>
@@ -730,16 +727,8 @@ function addKnotThreshold(): void {
         </div>
         <template #footer>
           <EaDialogActions>
-            <EaButton size="sm" type="button" @click="statsVisible = false">{{
-              t('common.close')
-            }}</EaButton>
-            <EaButton
-              size="sm"
-              type="button"
-              variant="primary"
-              :disabled="scenarioReadOnly"
-              @click="saveDraft"
-            >
+            <EaButton size="sm" @click="statsVisible = false">{{ t('common.close') }}</EaButton>
+            <EaButton size="sm" variant="primary" :disabled="scenarioReadOnly" @click="saveDraft">
               {{ t('common.confirm') }}
             </EaButton>
           </EaDialogActions>
@@ -759,8 +748,12 @@ function addKnotThreshold(): void {
   background: var(--ea-workbench-panel, #252526);
   color: var(--ea-fg, #f0f0f0);
 }
+.left-bottom .enemy-settings-panel {
+  container: enemy-panel / size;
+}
 .enemy-select-module {
   position: relative;
+  flex: none;
   width: 100%;
   height: auto;
   padding: 8px 10px;
@@ -874,32 +867,27 @@ function addKnotThreshold(): void {
 .stats-summary {
   flex: 1 1 0;
   min-height: 0;
-  padding: 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 10px 10px 6px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .summary-row {
-  padding: 6px 8px;
+  flex: none;
+  padding: 5px 8px;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   background: var(--ea-fill-soft);
   font-size: 11px;
+  line-height: 15px;
 }
 .summary-label {
   color: var(--ea-fg-secondary, rgba(255, 255, 255, 0.48));
-  font-size: 11px;
   white-space: nowrap;
-}
-.summary-value--res {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0;
-  font-family: 'Roboto Mono', monospace;
-  font-size: 11px;
-  letter-spacing: 0.02em;
 }
 .summary-value {
   color: var(--ea-fg, rgba(255, 255, 255, 0.86));
@@ -911,17 +899,40 @@ function addKnotThreshold(): void {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.res-sep {
-  margin: 0 2px;
-  color: var(--ea-fg-faint);
+.summary-row--resistance {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  margin: 0;
+  padding-inline: 4px;
+  line-height: 14px;
+  text-align: center;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .res-value {
+  margin: 3px 0 0;
+  min-width: max-content;
+  text-align: center;
   font-weight: 800;
 }
 .stats-edit-button {
-  margin-top: auto;
-  width: 100%;
-  justify-content: center;
+  flex: none;
+  margin: 0 10px 10px;
+}
+@container enemy-panel (height < 238px) {
+  .stats-summary {
+    padding-block: 5px 4px;
+    gap: 4px;
+  }
+  .stats-edit-button {
+    margin-bottom: 5px;
+  }
+}
+@container enemy-panel (height < 220px) {
+  .summary-row {
+    padding-block: 2px;
+  }
 }
 :global(.next-enemy-selector.ea-dialog--scroll-body) {
   height: min(720px, calc(100dvh - 32px));
@@ -1115,7 +1126,7 @@ function addKnotThreshold(): void {
   color: var(--ea-fg-muted);
   font-size: 10px;
 }
-.group-header {
+:deep(.group-header) {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -1127,7 +1138,7 @@ function addKnotThreshold(): void {
   font-weight: 800;
   letter-spacing: 1px;
 }
-.group-header span {
+:deep(.group-header span) {
   font-size: 11px;
   color: var(--ea-fg-faint);
   font-weight: normal;
@@ -1156,6 +1167,10 @@ function addKnotThreshold(): void {
 }
 .enemy-card--stage:disabled {
   opacity: 0.75;
+}
+.enemy-card--stage:lang(en) .tier-strip {
+  padding: 0;
+  letter-spacing: 0;
 }
 .enemy-card--custom {
   --tier-color: var(--ea-gold);
@@ -1249,8 +1264,6 @@ html[data-theme='light'] .next-enemy-selector .card-avatar {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-items: start;
-}
-.stats-form {
   margin: 0;
   padding: 0;
   border: 0;
@@ -1318,6 +1331,7 @@ html[data-theme='light'] .next-enemy-selector .card-avatar {
   min-width: 0;
 }
 .section-title {
+  margin-bottom: 8px;
   font-weight: 700;
   letter-spacing: 2px;
 }
@@ -1327,14 +1341,6 @@ html[data-theme='light'] .next-enemy-selector .card-avatar {
   grid-template-columns: minmax(0, 1fr) 132px;
   align-items: center;
   gap: 12px;
-}
-.stats-columns {
-  padding-bottom: 8px;
-  color: var(--ea-dialog-hint);
-  font-size: 11px;
-}
-.stats-section > label,
-.knot-threshold-field {
   padding: 5px 0;
   border-bottom: 1px solid var(--ea-border-soft);
 }
@@ -1372,11 +1378,6 @@ html[data-theme='light'] .next-enemy-selector .card-avatar {
   gap: 4px;
   width: 100%;
 }
-.add-knot-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 .stats-section--resistances {
   grid-column: 1 / -1;
 }
@@ -1384,7 +1385,6 @@ html[data-theme='light'] .next-enemy-selector .card-avatar {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
-  margin-top: 8px;
 }
 .resistance-grid label {
   display: flex;
@@ -1398,7 +1398,6 @@ html[data-theme='light'] .next-enemy-selector .card-avatar {
 }
 .birth-effects > .section-title {
   grid-column: 1 / -1;
-  margin-bottom: 8px;
 }
 .birth-effects > div:not(.section-title) {
   display: grid;

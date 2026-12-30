@@ -43,6 +43,15 @@ export function getStageName(key: string, locale?: string | null): string {
   return gameText('stages', locale)[key] ?? '';
 }
 
+export function getStageTitleParts(
+  stage: (typeof generatedEnemyStages)[number],
+  locale?: string | null,
+) {
+  const name = getStageName(stage.nameKey, locale);
+  const difficulty = getStageName(stage.difficultyNameKey, locale);
+  return { name, difficulty: name.trimEnd().endsWith(difficulty) ? '' : difficulty };
+}
+
 function readTrimmedText(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }

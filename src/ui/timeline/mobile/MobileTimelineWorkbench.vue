@@ -2293,6 +2293,9 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   flex: none;
   min-height: auto;
 }
+.mobile-drawer :deep(.enemy-settings-panel .stats-edit-button) {
+  height: var(--ea-control-height-lg);
+}
 .skill-library-shell {
   display: flex;
   flex-direction: column;
