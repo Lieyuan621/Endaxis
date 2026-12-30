@@ -1,5 +1,4 @@
-// Opaque, lossless WebP. Store alpha separately so a second round trip through
-// Canvas cannot quantize the RGB channels of translucent template pixels.
+// 图集使用不透明的无损 WebP，透明度单独保存，避免 Canvas 回读时再次量化半透明像素的颜色。
 export const referenceSize = 48;
 export const frameBytes = referenceSize * referenceSize * 4;
 const columns = 16;

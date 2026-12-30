@@ -10,7 +10,7 @@ import {
   type CatalogEntries,
 } from '../../src/ui/timeline/screenshot/reviewCatalog';
 
-// Only run in the build tool. Don't import hundreds of simulation modules in the picker.
+// 在构建时提取核对所需的字段，避免选择器加载全部战斗模拟模块。
 export const entries: CatalogEntries = {
   operators: operatorDefinitions.map(
     ({ slug, displayName, assetSlug, weaponType }: OperatorDefinition) => ({

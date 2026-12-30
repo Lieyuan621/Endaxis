@@ -327,7 +327,7 @@ section {
   flex: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-/* Adding the promotion checkbox must not resize an open level selector. */
+/* 精英化选项出现时保持等级选择框的宽度，避免已展开的下拉框错位。 */
 .identity .fields > :first-child,
 .identity .fields > .ea-checkbox {
   grid-column: 1 / -1;

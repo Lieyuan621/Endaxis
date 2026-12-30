@@ -93,6 +93,27 @@ test('截图核对沿用配装页的干员精英化和武器突破叫法', async
   }
 });
 
+test('截图核对期间隔离时间轴快捷键，Esc 先收起选项再关闭弹窗', async ({ page }) => {
+  const dialog = await openScan(page);
+  await dialog.locator('input[type=file]').setInputFiles(await cardImage());
+  await waitForCards(page);
+  const tool = page.getByText('连接工具：开启', { exact: true });
+  await dialog.getByRole('button', { name: '选择截图' }).press('Alt+L');
+  await expect(tool).toHaveCount(0);
+
+  const level = dialog.locator('.identity').getByRole('combobox', { name: '等级' });
+  await level.press('Enter');
+  await expect(level).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(level).toHaveAttribute('aria-expanded', 'false');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  await page.keyboard.press('Alt+L');
+  await expect(tool).toBeVisible();
+});
+
 test('识别仅下载一次版本化模板，不上传文件或拉取图标原图', async ({ page }) => {
   const dialog = await openScan(page);
   await expect(dialog).toContainText('不会上传');

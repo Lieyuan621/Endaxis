@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 
-/** Draw just the four card boundaries. No portraits, player data or screenshots are needed. */
+/** 只绘制四张卡片的边界，让定位测试无需依赖玩家截图。 */
 export function syntheticTeamCards(width: number) {
   const cards = Array.from({ length: 4 }, (_, i) => {
     const x = Math.round(width / 2) + i * 236;

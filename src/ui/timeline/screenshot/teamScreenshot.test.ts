@@ -30,7 +30,7 @@ import {
 } from './teamBuild';
 import type { CardReading } from './recognizeTeam';
 import { applyTeamBuilds } from '../../../application/editor/operatorBuildPreset';
-import { gameDataRepository as data } from '../../../data/gameDataRepository';
+import { gameDataRepository } from '../../../data/gameDataRepository';
 import {
   ActiveScenarioEditorSession,
   ProjectEditorSession,
@@ -42,8 +42,8 @@ import { frameBytes, packAtlas, unpackAtlas } from './artworkAtlas';
 import { createReviewCatalog } from './reviewCatalog';
 import { readCards } from './readCards';
 
-describe('local recognition catalog', () => {
-  it('preserves transparent colors and a partial last row across a lossless WebP round trip', async () => {
+describe('本地识别图集', () => {
+  it('无损 WebP 编解码保留透明像素的颜色和末行未排满的图标', async () => {
     const frames = Array.from({ length: 17 }, (_, n) =>
       Uint8ClampedArray.from({ length: frameBytes }, (_, i) => (i * 31 + n * 7) % 256),
     );
@@ -58,7 +58,7 @@ describe('local recognition catalog', () => {
     );
     expect(() => unpackAtlas(new Uint8ClampedArray(5), 1)).toThrow();
   });
-  it('keeps matching available icons when an unrelated reference is missing', async () => {
+  it('缺少部分图标时仍能匹配其他装备，并保留共用图标的候选', async () => {
     const image = {
       width: 1300,
       height: 1300,
@@ -83,12 +83,12 @@ describe('local recognition catalog', () => {
     expect(row!.gears.armor.art.candidates).toContain('a');
     expect(row!.gears.gloves.art).toEqual({ selected: null, candidates: ['c', 'copy'] });
   });
-  it('merges project resources with the review list without duplicating built-ins', () => {
-    const builtin = data.getOperators()[0]!;
+  it('合并项目资源时不重复列出内置干员，保留共用头像的自定义干员', () => {
+    const builtin = gameDataRepository.getOperators()[0]!;
     const custom = { ...builtin, slug: 'project:operator:1', assetSlug: builtin.slug };
     const catalog = createReviewCatalog(
       { operators: [builtin], weapons: [], gears: [] },
-      { ...data, getOperators: () => [builtin, custom] },
+      { ...gameDataRepository, getOperators: () => [builtin, custom] },
     );
     expect(catalog.getOperators().map(o => o.slug)).toEqual([builtin.slug, custom.slug]);
     expect(catalog.getOperator(custom.slug)?.assetSlug).toBe(builtin.slug);
@@ -100,7 +100,7 @@ describe('local recognition catalog', () => {
   });
 });
 
-describe('result card reader', () => {
+describe('结算卡片识别', () => {
   it('小号等级允许笔画中间变灰，断掉一位或只有灰色轮廓时不猜等级', () => {
     const card: Card = { left: 0, top: 0, scale: 1 };
     const width = 28,
@@ -124,7 +124,7 @@ describe('result card reader', () => {
     image.data = original.map(v => Math.min(v, 190));
     expect(read()).toBeNull();
   });
-  it('accepts small compression gaps but rejects a missing lower boundary', async () => {
+  it('允许压缩造成的细小断口，缺少下边界时拒绝导入', async () => {
     const { info, data } = await syntheticTeamCards(1920)
       .ensureAlpha()
       .raw()
@@ -169,7 +169,7 @@ describe('result card reader', () => {
     paint(960, 766, 202, 20, 85);
     expect(locateCards(image)).toEqual([]);
   });
-  it.each([1920, 2420])('locates four generated cards at width %i', async width => {
+  it.each([1920, 2420])('在宽度为 %i 像素的合成截图中定位四张卡片', async width => {
     const jpeg = await syntheticTeamCards(width).jpeg().toBuffer();
     const { info, data } = await sharp(jpeg)
       .ensureAlpha()
@@ -229,7 +229,7 @@ describe('result card reader', () => {
   ]) {
     const localSample = resolve('.local/team-screenshot', file);
     it.skipIf(!existsSync(localSample))(
-      `reads four cards in local ${file} at height ${height}`,
+      `从 ${height} 像素高的 ${file} 读取四人的等级、潜能、词条和精锻状态`,
       async () => {
         const { info, data: rgba } = await sharp(localSample)
           .resize({ height })
@@ -258,7 +258,7 @@ describe('result card reader', () => {
       },
     );
   }
-  it('distinguishes a mixed ring from base, maximum, and an obscured badge', () => {
+  it('区分初始、满精锻和部分精锻，标记被遮挡时留待核对', () => {
     const card: Card = { left: 0, top: -990, scale: 1 };
     const image: Pixels = { width: 80, height: 60, data: new Uint8Array(80 * 60 * 4) };
     const o = gearOrigin('armor');
@@ -283,9 +283,9 @@ describe('result card reader', () => {
     expect(locateCards(image)).toEqual([]);
   });
 });
-describe('team build import', () => {
+describe('整队配装导入', () => {
   const scenario = createEmptyScenario('team-import', 'Team');
-  const operator = data.getOperators()[0]!;
+  const operator = gameDataRepository.getOperators()[0]!;
   const emptySlot = (): GearChoice => ({ slug: unequipped, ring: 'unknown', levels: [] });
   const choice: MemberChoice = {
     operator: operator.slug,
@@ -304,8 +304,8 @@ describe('team build import', () => {
       accessory2: emptySlot(),
     },
   };
-  it('requires an explicit node for an intermediate level and explicit levels on mixed gear', () => {
-    const g = data.getGears().find(g => g.traits.some(t => t.levelCount > 1))!;
+  it('非节点等级需要手动选择，部分精锻需要逐条确认', () => {
+    const g = gameDataRepository.getGears().find(g => g.traits.some(t => t.levelCount > 1))!;
     const gear: GearChoice = { slug: null, levels: [], ring: 'partial' };
     setGear(gear, g.slug, g);
     expect(gear.levels).toContain(null);
@@ -323,8 +323,8 @@ describe('team build import', () => {
       traits: [],
       gears: { armor: partial, gloves: partial, accessory1: partial, accessory2: partial },
     };
-    expect(initialChoice(reading, null, data).level).toBeNull();
-    expect(resolveMember({ ...choice, level: null }, null, data)).toBeNull();
+    expect(initialChoice(reading, null, gameDataRepository).level).toBeNull();
+    expect(resolveMember({ ...choice, level: null }, null, gameDataRepository)).toBeNull();
     gear.ring = 'full';
     setGear(gear, g.slug, g);
     expect(gear.levels).toEqual(g.traits.map(t => t.levelCount - 1));
@@ -335,12 +335,14 @@ describe('team build import', () => {
     const session = new ProjectEditorSession(initial, { historyLimit: 2, access });
     const active = new ActiveScenarioEditorSession(session);
     const ids = createProjectDocumentIdAllocator(() => session.snapshot.project);
-    const members = data
+    const members = gameDataRepository
       .getOperators()
       .slice(0, 4)
-      .map(op => resolveMember({ ...choice, operator: op.slug }, null, data));
+      .map(op => resolveMember({ ...choice, operator: op.slug }, null, gameDataRepository));
     const run = (builds: typeof members) =>
-      active.commit('importTeamScreenshot', s => applyTeamBuilds(s, builds, data, ids.batch()));
+      active.commit('importTeamScreenshot', s =>
+        applyTeamBuilds(s, builds, gameDataRepository, ids.batch()),
+      );
     expect(run(members)).toBe(false);
     expect(session.snapshot.project).toBe(initial);
     access.readOnly = false;
@@ -356,7 +358,7 @@ describe('team build import', () => {
     active.dispose();
   });
 
-  it('keeps matching tracks and rejects an incomplete fourth member atomically', () => {
+  it('同一干员保留原轨道，换人清理关联标记，第四人不完整时整队不写入', () => {
     const track = {
       id: 'original',
       operator: { ...createDefaultOperatorInstance(operator), trustLevel: 1 },
@@ -391,19 +393,24 @@ describe('team build import', () => {
       ],
     };
     let next = 0;
-    const build = resolveMember(choice, track, data);
-    const result = applyTeamBuilds(initial, Array(4).fill(build), data, {
+    const build = resolveMember(choice, track, gameDataRepository);
+    const result = applyTeamBuilds(initial, Array(4).fill(build), gameDataRepository, {
       allocate: () => String(++next),
     });
     expect(result.tracks[0]?.id).toBe('original');
     expect(result.tracks[0]?.operator?.trustLevel).toBe(1);
     expect(result.tracks[0]?.skillCasts).toEqual(track.skillCasts);
     expect(result.markers).toEqual(initial.markers);
-    const other = data.getOperators().find(o => o.slug !== operator.slug)!;
+    const other = gameDataRepository.getOperators().find(o => o.slug !== operator.slug)!;
     const replaced = applyTeamBuilds(
       initial,
-      [resolveMember({ ...choice, operator: other.slug }, track, data), build, build, build],
-      data,
+      [
+        resolveMember({ ...choice, operator: other.slug }, track, gameDataRepository),
+        build,
+        build,
+        build,
+      ],
+      gameDataRepository,
       { allocate: () => String(++next) },
     );
     expect(replaced.tracks[0]?.initialState).toEqual({ ultimateEnergy: 0 });
@@ -414,8 +421,13 @@ describe('team build import', () => {
     expect(() =>
       applyTeamBuilds(
         initial,
-        [build, build, build, resolveMember({ ...choice, potential: null }, null, data)],
-        data,
+        [
+          build,
+          build,
+          build,
+          resolveMember({ ...choice, potential: null }, null, gameDataRepository),
+        ],
+        gameDataRepository,
         { allocate: () => String(++next) },
       ),
     ).toThrow();

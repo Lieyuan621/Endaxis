@@ -1,4 +1,4 @@
-/** Rectangles are in the reference card's coordinate system, relative to its left edge. */
+/** 矩形以参考卡片左上角为原点，坐标和宽高均按参考尺寸计。 */
 export type Rect = readonly [x: number, y: number, width: number, height: number];
 export interface Pixels {
   width: number;
@@ -134,15 +134,13 @@ function hasCardBorders(image: Pixels, { left, top, scale }: Card) {
   return false;
 }
 
-/** The black strips below the portraits and weapons span exactly one card width.
- * Find both across all four cards, so incidental dark regions don't qualify. */
+/** 肖像和武器下方的黑边与卡片等宽。核对四张卡的两道黑边，排除画面中其他暗色区域。 */
 export function locateCards(image: Pixels): Card[] {
   const { width, height, data } = image;
   if (width < height || height < 450) return [];
   const darkAt = (x: number, y: number, tolerance: number) =>
     darkPixel(data, pixel(image, x, y), tolerance);
-  // JPEG ringing can fragment an otherwise intact lower strip. Require dark
-  // interiors AND a contrasting outer edge on each of the four cards.
+  // JPEG 压缩可能使下黑边断开，逐卡检查内部暗色像素的占比和外侧反差。
   const compressedStrip = (x: number, w: number, y: number) => {
     if (darkAt(x - w * 0.04, y, 7) && darkAt(x + w * 1.04, y, 7)) return false;
     let matches = 0;
@@ -162,8 +160,7 @@ export function locateCards(image: Pixels): Card[] {
     const spans = runs(y);
     for (let i = 0; i + 3 < spans.length; i++) {
       const four = spans.slice(i, i + 4);
-      // HUD safe-area margins vary on wide displays. Fit the four card centres
-      // instead of assuming the last card is close to the edge of the image.
+      // 超宽屏的界面留白不固定，按四张卡的中心间距估算缩放比例。
       const centres = four.map(s => s.x + s.width / 2);
       const pitch = (centres[3]! - centres[0]!) / 3;
       const scale = pitch / (teamSpan / 3);
@@ -175,7 +172,7 @@ export function locateCards(image: Pixels): Card[] {
         )
       )
         continue;
-      // The lower edge of the portrait strip meets the projecting weapon panel at y=790.
+      // 参考卡片中，肖像下方的黑边与武器面板在纵坐标 790 处相接。
       const seam = (left: number) => {
         const x = left + 8 * scale;
         for (let v = y + 1; v < y + 52 * scale; v++) {
@@ -243,8 +240,7 @@ export function readRing(image: Pixels, card: Card, slot: Slot): Ring {
   const { x, y } = gearOrigin(slot);
   let blue = 0,
     gray = 0;
-  // JPEG/WebP edges can move the fitted card by a few pixels. Recenter on the
-  // dark hole and keep the annulus with the most observed badge pixels.
+  // 压缩图片的卡片边缘可能偏移几像素。围绕深色圆心微调位置，取蓝灰标记最多的圆环。
   for (const dx of [0, -2, 2, -4, 4])
     for (const dy of [0, -2, 2]) {
       const cx = card.left + (x + 20 + dx) * card.scale;
@@ -280,8 +276,7 @@ export function readRing(image: Pixels, card: Card, slot: Slot): Ring {
   return 'unknown';
 }
 
-/** The newest stroke is yellow. Its direction distinguishes the calibrated ranks.
- * A completed star has a pale gold outline around white strokes instead. */
+/** 由黄色笔画的朝向判断潜能。满潜时五条笔画全白，外围有浅金色描边。 */
 export function readPotential(image: Pixels, card: Card, rect: Rect): number | null {
   const [left, top, w, h] = absolute(card, rect);
   const strokes = [
@@ -331,7 +326,7 @@ export function readPotential(image: Pixels, card: Card, rect: Rect): number | n
     const length = Math.hypot(xx - yy, 2 * xy);
     if (length / (xx + yy) > 0.84 && length / points.length > 25) {
       const angle = (Math.atan2(2 * xy, xx - yy) * 90) / Math.PI;
-      // A base-rank star has a descending yellow stroke and four unlit grey strokes.
+      // 零潜时只有一条向右下方的黄色笔画，其余四条均为灰色。
       if (Math.abs(angle - 38) < 10 && mx < 23 && my < 21) {
         const grey = strokeColors.slice(1).filter(color => {
           const low = Math.min(...color),
@@ -349,7 +344,7 @@ export function readPotential(image: Pixels, card: Card, rect: Rect): number | n
         if (Math.abs(angle - expected) < 10) return rank;
     }
   }
-  // Check the five actual white strokes before accepting the full-rank glow.
+  // 核对五条白色笔画，避免只凭金色辉光误判满潜。
   if (
     background.filter(value => value < 185).length >= (gold >= 8 ? 2 : 3) &&
     strokeColors.every(color => Math.min(...color) > 223)

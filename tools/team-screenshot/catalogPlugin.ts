@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import { runnerImport, type Plugin } from 'vite';
 import { packAtlas, referenceSize } from '../../src/ui/timeline/screenshot/artworkAtlas';
+import type * as catalogEntries from './entries';
 
 const id = 'virtual:team-screenshot-catalog';
 const devPath = '/__team-screenshot/artwork.webp';
 
-// WebP decoding premultiplies the channels before Canvas reads them back.
-// Use the same single-precision conversion and Uint8ClampedArray rounding once.
+// 浏览器解码 WebP 时会预乘透明度。按 Canvas 回读时的单精度换算和取整方式预先制表。
 const canvasChannel = new Uint8ClampedArray(256 * 256);
 const f = Math.fround;
 for (let a = 1; a <= 255; a++) {
@@ -17,14 +17,13 @@ for (let a = 1; a <= 255; a++) {
   }
 }
 
-// Same nearest-neighbour 192 × 192 grid and alpha-weighted 4 × 4 averages as
-// the browser matcher. Avoid lossy re-encoding and platform-specific minification.
+// 先按最近邻采样到 192 × 192，再对每个 4 × 4 区域按透明度加权求平均，
+// 避免不同浏览器的缩图算法影响匹配结果。
 export function sampleArtwork(pixels: Uint8Array, width: number, height: number) {
   const size = referenceSize;
   const samples = 4;
   const result = new Uint8ClampedArray(size * size * 4);
-  // At an exact texel boundary Canvas picks the lower coordinate. One third
-  // of samples hit such a boundary on a 128px icon enlarged to 192px.
+  // 采样点恰好落在像素边界时，Canvas 取较小坐标。128 像素放大到 192 时有三分之一的点落在边界。
   const coord = (i: number, length: number) =>
     Math.ceil(((i + 0.5) * length) / (size * samples)) - 1;
   for (let y = 0; y < size; y++)
@@ -86,7 +85,7 @@ export function teamScreenshotCatalog(): Plugin {
         },
       ] = await Promise.all([
         import('sharp'),
-        runnerImport<typeof import('./entries')>(entry, { root, configFile: false }),
+        runnerImport<typeof catalogEntries>(entry, { root, configFile: false }),
       ]);
       this.addWatchFile(entry);
       for (const file of dependencies) this.addWatchFile(file);
@@ -101,8 +100,7 @@ export function teamScreenshotCatalog(): Plugin {
           .raw()
           .toBuffer({ resolveWithObject: true });
         const frame = sampleArtwork(data, info.width, info.height);
-        // Identical artwork can have distinct item IDs. Score once and retain
-        // every ID for the reviewer's choice.
+        // 同图装备可能对应多个型号。像素只存一份，保留全部资源标识供用户核对。
         const pixels = Buffer.from(frame.buffer).toString('base64');
         const existing = groups.get(pixels);
         if (existing) existing.push(key);

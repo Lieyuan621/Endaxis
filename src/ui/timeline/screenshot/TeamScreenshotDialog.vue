@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EaButton, EaDialog, EaDialogActions } from '@/design-system';
 import type { OperatorBuildPreset } from '../../../application/editor/operatorBuildPreset';
-import InputRegionBoundary from '../../keyboard/InputRegionBoundary.vue';
+import { useInteractionSession } from '../../interaction/interactionSessionContext';
+import { useDialogInteractionBoundary } from '../../interaction/useDialogInteractionBoundary';
+import { useKeyboardInputRegion } from '../../keyboard/keyboardShortcutRouter';
 import { useTimelineEditorAccess } from '../timelineEditorAccess';
 import { getOperatorGameName } from '../../gameText';
 import type {
@@ -27,6 +29,13 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const { scenarioReadOnly } = useTimelineEditorAccess();
+// 父组件只在弹窗打开时挂载本组件，卸载时自动释放键盘与手势限制。
+const session = useInteractionSession();
+const isOpen = () => true;
+const region = useKeyboardInputRegion({ label: 'team-screenshot', modal: true, active: isOpen });
+// 让展开的下拉框先处理 Esc，避免收起候选时丢失整队核对结果。
+useDialogInteractionBoundary(session, isOpen, undefined, region);
+
 const catalog = computed(() => createReviewCatalog(entries, props.data));
 const unavailable = ref(false);
 const applying = ref(false);
@@ -40,6 +49,15 @@ let controller: AbortController | undefined;
 function close() {
   controller?.abort();
   emit('close');
+}
+function onSelectEscape(event: KeyboardEvent) {
+  // 选择框收起后仍会拦截 Esc，只有此时才代弹窗处理下一次按键。
+  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  if (!(event.target instanceof HTMLElement)) return;
+  if (!event.target.matches('[role="combobox"][aria-expanded="false"]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  close();
 }
 onBeforeUnmount(() => controller?.abort());
 async function read(event: Event) {
@@ -143,77 +161,73 @@ async function applyTeam() {
 }
 </script>
 <template>
-  <InputRegionBoundary label="team-screenshot" :active="true" modal>
-    <EaDialog
-      :model-value="true"
-      :title="t('teamScan.title')"
-      size="lg"
-      scroll-mode="body"
-      @close="close"
-    >
-      <div class="scan-body">
-        <p v-if="!readings.length">{{ t('teamScan.instructions') }}</p>
-        <p class="privacy">{{ t('teamScan.privacy') }}</p>
-        <input
-          ref="fileInput"
-          hidden
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          @change="read"
-        />
-        <EaButton :disabled="applying" @click="fileInput?.click()">{{
-          t('teamScan.file')
-        }}</EaButton>
-        <span v-if="busy" role="status">{{ t('teamScan.scanning') }}</span>
-        <p v-if="error && !readings.length" role="alert">{{ error }}</p>
-        <template v-if="readings.length">
-          <p v-if="unavailable" class="warning" role="status">
-            {{ t('teamScan.missingTemplates') }}
-          </p>
-          <p class="defaults">{{ t('teamScan.defaults') }}</p>
-          <nav :aria-label="t('timeline.operatorTab')">
-            <EaButton
-              v-for="(member, i) in members"
-              :key="i"
-              :pressed="i === active"
-              :variant="i === active ? 'primary' : 'secondary'"
-              @click="active = i"
-            >
-              {{ i + 1 }} · {{ name(member.operator) }}
-              <span v-if="!builds[i]">{{ t('teamScan.pending') }}</span></EaButton
-            >
-          </nav>
-          <MemberReview
-            :key="active"
-            :inert="applying"
-            :member="members[active]!"
-            :track="scenario.tracks[active] ?? null"
-            :reading="readings[active]!"
-            :data="catalog"
-          />
-        </template>
-      </div>
-      <template #footer>
-        <div v-if="error && readings.length" role="alert">{{ error }}</div>
-        <div v-if="changes.length" class="impact" role="status">
-          <div v-for="line in changes" :key="line">{{ line }}</div>
-        </div>
-        <EaDialogActions>
-          <span v-if="applying" role="status" class="remaining">{{ t('teamScan.preparing') }}</span>
-          <span v-else-if="pending" class="remaining">{{
-            t('teamScan.remaining', { n: pending })
-          }}</span>
-          <EaButton @click="close">{{ t('common.cancel') }}</EaButton>
+  <EaDialog
+    :model-value="true"
+    :title="t('teamScan.title')"
+    size="lg"
+    scroll-mode="body"
+    @close="close"
+  >
+    <div class="scan-body" @keydown.esc.capture="onSelectEscape">
+      <p v-if="!readings.length">{{ t('teamScan.instructions') }}</p>
+      <p class="privacy">{{ t('teamScan.privacy') }}</p>
+      <input
+        ref="fileInput"
+        hidden
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        @change="read"
+      />
+      <EaButton :disabled="applying" @click="fileInput?.click()">{{ t('teamScan.file') }}</EaButton>
+      <span v-if="busy" role="status">{{ t('teamScan.scanning') }}</span>
+      <p v-if="error && !readings.length" role="alert">{{ error }}</p>
+      <template v-if="readings.length">
+        <p v-if="unavailable" class="warning" role="status">
+          {{ t('teamScan.missingTemplates') }}
+        </p>
+        <p class="defaults">{{ t('teamScan.defaults') }}</p>
+        <nav :aria-label="t('timeline.operatorTab')">
           <EaButton
-            variant="primary"
-            :disabled="busy || applying || members.length !== 4 || !!pending || scenarioReadOnly"
-            @click="applyTeam"
-            >{{ t('teamScan.apply') }}</EaButton
+            v-for="(member, i) in members"
+            :key="i"
+            :pressed="i === active"
+            :variant="i === active ? 'primary' : 'secondary'"
+            @click="active = i"
           >
-        </EaDialogActions>
+            {{ i + 1 }} · {{ name(member.operator) }}
+            <span v-if="!builds[i]">{{ t('teamScan.pending') }}</span></EaButton
+          >
+        </nav>
+        <MemberReview
+          :key="active"
+          :inert="applying"
+          :member="members[active]!"
+          :track="scenario.tracks[active] ?? null"
+          :reading="readings[active]!"
+          :data="catalog"
+        />
       </template>
-    </EaDialog>
-  </InputRegionBoundary>
+    </div>
+    <template #footer>
+      <div v-if="error && readings.length" role="alert">{{ error }}</div>
+      <div v-if="changes.length" class="impact" role="status">
+        <div v-for="line in changes" :key="line">{{ line }}</div>
+      </div>
+      <EaDialogActions>
+        <span v-if="applying" role="status" class="remaining">{{ t('teamScan.preparing') }}</span>
+        <span v-else-if="pending" class="remaining">{{
+          t('teamScan.remaining', { n: pending })
+        }}</span>
+        <EaButton @click="close">{{ t('common.cancel') }}</EaButton>
+        <EaButton
+          variant="primary"
+          :disabled="busy || applying || members.length !== 4 || !!pending || scenarioReadOnly"
+          @click="applyTeam"
+          >{{ t('teamScan.apply') }}</EaButton
+        >
+      </EaDialogActions>
+    </template>
+  </EaDialog>
 </template>
 <style scoped>
 .scan-body p {

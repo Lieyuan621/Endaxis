@@ -62,7 +62,7 @@ async function unpack({ artwork, keys }: ScanRequest) {
   return images;
 }
 
-/** Only compact identity fields and pixel buffers cross the worker boundary. */
+/** 识别只需要截图、卡片位置和精简的资源信息，完整战斗定义留在主线程。 */
 export async function readCards(request: ScanRequest, signal?: AbortSignal): Promise<CardResult[]> {
   const { image, refs, templates, cards } = request;
   const images = await unpack(request);
@@ -75,7 +75,7 @@ export async function readCards(request: ScanRequest, signal?: AbortSignal): Pro
   }
   const rows: CardResult[] = [];
   for (const card of cards) {
-    // If workers are unavailable, yield between cards so cancel and repaint still work.
+    // 在主线程识别时，每张卡之间让出执行权，允许页面重绘和响应取消操作。
     if (signal) {
       await new Promise(resolve => setTimeout(resolve, 0));
       signal.throwIfAborted();

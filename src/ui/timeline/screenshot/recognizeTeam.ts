@@ -61,8 +61,7 @@ async function loadImage(url: string, signal: AbortSignal) {
 let cachedArtwork: { url: string; blob: Blob } | undefined;
 let digits: DigitTemplate[] | undefined;
 
-// Only public reference pixels are cached. No input file, crops, team or file
-// metadata enter this cache. Browser storage can be unavailable in private mode.
+// 仅缓存公开图集的像素。玩家截图、裁剪结果、队伍及文件信息都不写入缓存。
 async function loadArtwork(url: string, count: number, signal: AbortSignal) {
   if (cachedArtwork?.url === url) return cachedArtwork.blob;
   let cache: Cache | undefined;
@@ -75,7 +74,7 @@ async function loadArtwork(url: string, count: number, signal: AbortSignal) {
         return stored;
       }
     } catch {
-      /* Storage is optional. */
+      /* 隐私模式可能禁用缓存，继续从静态资源加载图集。 */
     }
   }
   try {
@@ -88,7 +87,7 @@ async function loadArtwork(url: string, count: number, signal: AbortSignal) {
     cachedArtwork = { url, blob };
     if (cache)
       void storeArtwork(cache, url, blob).catch(() => {
-        /* Memory cache is sufficient. */
+        /* 写入失败时，当前页面仍可复用内存中的图集。 */
       });
     return blob;
   } catch {
@@ -132,7 +131,7 @@ async function scan(request: ScanRequest, ctx: CanvasRenderingContext2D, signal:
     return await runWorker(request, signal);
   } catch {
     signal.throwIfAborted();
-    // A blocked worker must not require a server upload or a different algorithm.
+    // 浏览器禁用 Worker 时在主线程执行同一算法。已转移的像素缓冲区需要从画布重新读取。
     const { readCards } = await import('./readCards');
     if (!request.image.data.byteLength)
       request.image = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);

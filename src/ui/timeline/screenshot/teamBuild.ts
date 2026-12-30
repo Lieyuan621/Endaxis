@@ -88,7 +88,7 @@ export function traitRange(w: ReviewWeapon, i: number, m: MemberChoice) {
   );
 }
 
-/** Validate the preview without loading combat programs for every possible choice. */
+/** 用精简目录校验预览，避免为所有候选加载战斗程序。 */
 export function reviewMember(
   m: MemberChoice,
   data: Pick<ReviewCatalog, 'getOperator' | 'getWeapon' | 'getGear'>,
@@ -152,7 +152,7 @@ export function reviewMember(
   return { operator, weapon, gears };
 }
 
-/** Apply the same validation to the full definitions before inheriting hidden progression. */
+/** 导入前按完整定义再次校验，再决定是否沿用截图中不可见的养成设置。 */
 export function resolveMember(
   m: MemberChoice,
   track: TrackDocument | null,

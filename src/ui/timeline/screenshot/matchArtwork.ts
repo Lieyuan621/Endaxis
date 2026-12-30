@@ -86,8 +86,7 @@ function hasPortraitDetail(points: Sample[]) {
   return edges >= points.length / 8;
 }
 
-// Coordinates depend on the search grid, never on the screenshot or the icon.
-// Calculate them once per transform, preserving the original rounding at edges.
+// 每组缩放、位移和朝向共用一组采样坐标，预先计算可保证所有候选的边缘取整一致。
 interface Transform {
   x: number;
   y: number;
@@ -96,7 +95,7 @@ interface Transform {
   offsets: Int16Array;
   finer?: Transform[];
 }
-// One grid per card region. Cache only integer offsets, never sampled colors.
+// 每个卡片区域只缓存像素偏移量，换图时重新读取颜色。
 const searchGrids = new Map<string, Transform[]>();
 function makeTransform(
   points: Sample[],
@@ -149,7 +148,7 @@ function score(points: Sample[], icon: Pixels, offsets: Int16Array, kind: ArtKin
       error += (importance * distance) / 3;
       weight += importance;
     }
-    // Every remaining term costs at least zero and weighs at most one.
+    // 剩余采样点的误差非负、权重至多为一。即使全部吻合也无法胜出时提前结束。
     if ((i & 15) === 15 && error > best * (weight + points.length - i)) return Infinity;
   }
   return error / weight;
