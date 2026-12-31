@@ -19,6 +19,7 @@ import {
 interface ProjectFileActions {
   open(): void;
   receive(): void;
+  teamScreenshot(): void;
   export(): void;
   reset(): void;
 }

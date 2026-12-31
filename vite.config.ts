@@ -4,12 +4,14 @@ import { fileURLToPath, URL } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import vueDevTools from 'vite-plugin-vue-devtools';
+import { teamScreenshotCatalog } from './tools/team-screenshot/catalogPlugin';
 
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
     // public 绝对 URL 保持浏览器路径，不能在 Windows SSR 测试中转为无盘符的文件导入。
     vue({ template: { transformAssetUrls: { includeAbsolute: false } } }),
+    teamScreenshotCatalog(),
     vueDevTools(),
   ],
   base: '/',

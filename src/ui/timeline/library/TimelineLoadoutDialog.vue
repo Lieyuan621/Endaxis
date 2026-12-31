@@ -19,6 +19,7 @@ import type { PublishedBuffSource } from '../results/publishedBuffSource';
 import type { LoadoutText } from './loadoutText';
 import type { useTimelineLoadoutEditor } from './useTimelineLoadoutEditor';
 
+const emit = defineEmits<{ importTeam: [] }>();
 const props = defineProps<{
   editor: ReturnType<typeof useTimelineLoadoutEditor>;
   names: LoadoutText;
@@ -57,6 +58,7 @@ const operatorName = computed(() =>
     :operators="selectableOperators"
     :selected-slug="model.operator?.operatorSlug ?? null"
     :selected-slugs="team"
+    @import-team="emit('importTeam')"
     @close="dialog = null"
     @select="editor.selectOperator"
     @clear="editor.selectOperator(null)"
