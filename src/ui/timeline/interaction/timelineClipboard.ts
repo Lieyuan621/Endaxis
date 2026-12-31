@@ -11,6 +11,7 @@ import type {
 } from '../../../core/project/schema';
 import {
   appendScenarioMarkers,
+  hasOperatorOwner,
   markerSupportsPreparation,
 } from '../../../core/project/scenarioMarkers';
 import type { TimelineDocumentIdAllocator } from '../../../application/editor/projectDocumentIdAllocator';
@@ -159,6 +160,14 @@ export function pasteTimelineActions(
   if (clipboard.casts.length === 0 && !clipboard.points?.length)
     return { scenario, skillCastIds: [], itemRefs: [] };
   const destinations = clipboardTrackDestinations(scenario, clipboard.source);
+  // 旧存档里的空槽位标记没有轨道 ID，只能粘回同一方案中仍为空的原槽位。
+  if (scenario.id === clipboard.source.scenarioId) {
+    for (const { marker } of clipboard.points ?? []) {
+      if (!hasOperatorOwner(marker) || marker.owner.scope !== 'emptySlot') continue;
+      const { trackIndex } = marker.owner;
+      if (scenario.tracks[trackIndex] === null) destinations.set(trackIndex, trackIndex);
+    }
+  }
   if (
     clipboard.casts.some(entry => !destinations.has(entry.trackIndex)) ||
     clipboard.points?.some(
