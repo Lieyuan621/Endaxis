@@ -97,9 +97,10 @@ export function layoutEnemyOverview(
   statuses: TimelineStatuses,
   skillDamages: readonly CombatReceiptEntry[],
   attachments: ReadonlySet<string>,
+  enemyEntities: readonly OperatorPassiveUiTimelineSegment[] = statuses.enemyEntities,
 ) {
   const entityIds = new Set(
-    statuses.enemyEntities.flatMap(segment =>
+    enemyEntities.flatMap(segment =>
       segment.kind === 'abilityEntityCount'
         ? segment.entities.map(entity => entity.instanceId)
         : [],

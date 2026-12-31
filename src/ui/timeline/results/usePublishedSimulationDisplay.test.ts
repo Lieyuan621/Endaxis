@@ -4,7 +4,12 @@ import { computed, effectScope, shallowRef } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { createEmptyScenario } from '../../../core/project/createProject';
 import { CombatReceiptCollector } from '../../../core/combat/receipt/combatReceipt';
-import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
+import type {
+  PublishedScenarioSimulation,
+  UseScenarioSimulationResult,
+} from '../useScenarioSimulation';
+import { TimelinePreview } from '../../../application/simulation/timelinePreview';
+import { levelEnemies } from '../../../core/project/level';
 import { projectTimelineEditor } from '../timelineEditorViewModel';
 import { createTestTrack } from '../../../core/project/fixtures/track';
 import { usePublishedSimulationDisplay } from './usePublishedSimulationDisplay';
@@ -129,6 +134,90 @@ it('captures on publication, shares history and clears all display sources synch
     expect(empty.resolve({ sourceActionId: 'equipment:gearTrait:gear:trait' })).toBeUndefined();
     expect(empty.buffIcon({ kind: 'gearSet', slug: 'set' })).toBeUndefined();
     expect(display.publishedReceiptEntries.value).toEqual([]);
+  } finally {
+    scope.stop();
+  }
+});
+
+it('拖动预览同步更新附着转化与反应标记，不替换命中、诊断和日志的正式回执', () => {
+  const scenario = createEmptyScenario('preview', 'preview');
+  const targetId = levelEnemies(scenario.level)[0]!.id;
+  const published = shallowRef<PublishedScenarioSimulation | null>(null);
+  const dragPreview = shallowRef<UseScenarioSimulationResult['dragPreview']['value']>(null);
+  const scope = effectScope();
+  const display = scope.run(() =>
+    usePublishedSimulationDisplay(
+      published,
+      { getOperator: () => null },
+      shallowRef(
+        capturePublishedEquipment({
+          getWeapons: () => [],
+          getGears: () => [],
+          getGearSets: () => [],
+        }),
+      ),
+      { skill: () => '', operator: () => '' },
+      { scenario: shallowRef(scenario), tracks: shallowRef([]), dragPreview },
+    ),
+  )!;
+  try {
+    published.value = {
+      scenario,
+      run: {
+        frame: 30,
+        receiptHistory: new CombatReceiptCollector().history.snapshot(),
+      } as PublishedScenarioSimulation['run'],
+    };
+    const original = display.timelineStatus.value;
+    const hits = display.hitReceipts.value;
+    const log = display.battleLogSnapshot.value;
+    const history = new TimelinePreview(
+      {
+        length: 2,
+        prefix: 0,
+        frame: 30,
+        rows: [
+          {
+            sequence: 0,
+            targetId,
+            frame: 7,
+            time: 7 / 30,
+            event: 'ElementalAttachmentConverted',
+            data: {
+              consumedBuffId: 'first',
+              consumedInstanceId: 1,
+              outputBuffId: 'second',
+              outputInstanceId: 2,
+            },
+          },
+          {
+            sequence: 1,
+            targetId,
+            frame: 9,
+            time: 9 / 30,
+            event: 'ElementalInflictionApplied',
+            data: { requestedElement: 'electric', outcomeKind: 'compoundStatus' },
+          },
+        ],
+      },
+      {
+        release: vi.fn(),
+        totals: vi.fn(),
+        damage: vi.fn(),
+        originGraph: vi.fn(),
+        history: vi.fn(),
+      },
+    );
+    dragPreview.value = { ...history, ...history.prepareDisplay() };
+    expect(display.timelineStatus.value.effects.enemies.get(targetId)).toMatchObject({
+      attachmentConversions: [{ frame: 7, outputInstanceId: 2 }],
+      markers: [{ kind: 'attachmentTrigger', frame: 9, element: 'electric' }],
+    });
+    expect(display.hitReceipts.value).toBe(hits);
+    expect(display.battleLogSnapshot.value).toBe(log);
+    expect(display.publishedOrigins.value).toBe(original.origins);
+    dragPreview.value = null;
+    expect(display.timelineStatus.value).toBe(original);
   } finally {
     scope.stop();
   }

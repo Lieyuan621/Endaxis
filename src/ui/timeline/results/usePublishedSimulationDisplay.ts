@@ -19,7 +19,10 @@ import { projectComboWindowTimelineViz } from '../../../core/projection/comboWin
 import { projectPhysicalStatusDisplay } from './physicalStatusDisplay';
 import { projectTimelineHitReceipts } from './timelineHitEffects';
 import type { SkillDurationSegment } from './timelineBlockDisplay';
-import type { PublishedScenarioSimulation } from '../useScenarioSimulation';
+import type {
+  PublishedScenarioSimulation,
+  UseScenarioSimulationResult,
+} from '../useScenarioSimulation';
 import {
   projectTimelineEditor,
   type TimelineTrackViewModel,
@@ -52,6 +55,7 @@ export function usePublishedSimulationDisplay(
   editor: {
     scenario: Readonly<Ref<PublishedScenarioSimulation['scenario']>>;
     tracks: Readonly<Ref<readonly TimelineTrackViewModel[]>>;
+    dragPreview?: UseScenarioSimulationResult['dragPreview'];
   },
 ) {
   function capture(value: PublishedScenarioSimulation | null) {
@@ -130,24 +134,37 @@ export function usePublishedSimulationDisplay(
   ) {
     return computed(() => select(receiptGroups.value[group], published.value?.run.frame ?? 0));
   }
-  const physicalStatusSegments = project('effects', (entries, end) =>
-    projectPhysicalStatusDisplay(
+  function projectStatus(
+    entries: readonly CombatReceiptEntry[],
+    end: number,
+    origins: CombatObjectOrigins,
+    buffs?: ReturnType<TimelinePreview['prepareDisplay']>['buffs'],
+  ) {
+    const physical = projectPhysicalStatusDisplay(
       entries,
       end,
       id => publishedEnemies.value.get(id)?.enemy.editable.superArmor,
-      publishedOrigins.value,
-    ),
-  );
-  const timelineEffects = project('effects', (entries, end) =>
-    projectTimelineEffects(entries, end, {
+      origins,
+    );
+    const effects = projectTimelineEffects(entries, end, {
       entityBuffs: operatorStatuses.value.damageBuffs,
-      buffPresentation: preview.value?.buffs,
-      physicalStatuses: physicalStatusSegments.value,
+      buffPresentation: buffs,
+      physicalStatuses: physical,
       targetIds: [...publishedEnemies.value.keys()],
-      origins: publishedOrigins.value,
+      origins,
       hasSkillCast: display.value.sources.hasSkillCast,
-    }),
+    });
+    return { physical, effects, origins };
+  }
+  const publishedStatus = project('effects', (entries, end) =>
+    projectStatus(entries, end, publishedOrigins.value, preview.value?.buffs),
   );
+  // 实例号和回执序号会随位置重排，附着、转化、物理异常和敌人伤害标记必须同源。
+  const timelineStatus = computed(() => {
+    const history = editor.dragPreview?.value;
+    if (!history) return publishedStatus.value;
+    return projectStatus(history.groups.effects, history.frame, history.origins, history.buffs);
+  });
   return {
     battleLogSnapshot: computed(() => display.value.log),
     publishedSources: computed(() => display.value.sources),
@@ -157,15 +174,28 @@ export function usePublishedSimulationDisplay(
     publishedOrigins,
     publishedEnemies,
     enemyTimelines,
-    timelineEffects,
+    timelineStatus,
+    publishedStatus,
+    // 总览隐藏实体行，需按同批次的实例编号把命中放回对应敌人。单敌人不触发这次投影。
+    dragEnemyEntities: computed(() => {
+      const history = editor.dragPreview?.value;
+      if (!history) return;
+      return projectOperatorPassiveUiTimelineViz(
+        history.groups.operatorStates,
+        history.frame,
+        operatorStatuses.value.passives.filter(
+          ({ definition }) =>
+            definition.kind === 'abilityEntityCount' && definition.placement === 'enemy',
+        ),
+      );
+    }),
     hitReceipts: computed(() =>
       projectTimelineHitReceipts(
         receiptGroups.value.inflictions,
         publishedOrigins.value,
-        timelineEffects.value.skillDamages,
+        publishedStatus.value.effects.skillDamages,
       ),
     ),
-    physicalStatusSegments,
     operatorPassiveUiTimelineSegments: project('operatorStates', (entries, end) =>
       projectOperatorPassiveUiTimelineViz(entries, end, operatorStatuses.value.passives),
     ),

@@ -5,8 +5,6 @@ export const SIMULATION_PERFORMANCE_HISTORY_LIMIT = 60;
 export interface SimulationPerformanceSummary {
   readonly latestMs: number | null;
   readonly p95Ms: number | null;
-  readonly maximumMs: number | null;
-  readonly overBudgetCount: number;
 }
 
 export function appendSimulationPerformanceSample(
@@ -20,14 +18,11 @@ export function appendSimulationPerformanceSample(
 
 export function summarizeSimulationPerformance(
   samples: readonly ScenarioSimulationPerformanceSample[],
-  budgetMs: number,
 ): SimulationPerformanceSummary {
   if (samples.length === 0) {
     return Object.freeze({
       latestMs: null,
       p95Ms: null,
-      maximumMs: null,
-      overBudgetCount: 0,
     });
   }
   const durations = samples.map(sample => sample.totalMs).sort((a, b) => a - b);
@@ -35,7 +30,5 @@ export function summarizeSimulationPerformance(
   return Object.freeze({
     latestMs: samples[samples.length - 1]!.totalMs,
     p95Ms: durations[p95Index]!,
-    maximumMs: durations[durations.length - 1]!,
-    overBudgetCount: samples.filter(sample => sample.totalMs > budgetMs).length,
   });
 }

@@ -61,14 +61,9 @@ export class EditorSimulation {
     index: GameDataRepository,
     module: WebAssembly.Module,
     now: () => number = () => globalThis.performance.now(),
-    shared?: WebAssembly.Instance,
   ) {
     this.#performanceNow = now;
-    this.#battle = new BattlePreview(index, module, now, shared);
-  }
-
-  get previewIndices(): Pick<BattlePreview, 'adoptChanges' | 'takeChanges' | 'canResume'> {
-    return this.#battle;
+    this.#battle = new BattlePreview(index, module, now);
   }
 
   resolveInputForms(scenario: ScenarioDocument, allowed: ReadonlyMap<string, readonly string[]>) {
@@ -236,15 +231,6 @@ export class EditorSimulation {
     signal?: AbortSignal,
     options?: BattlePreviewOptions,
   ): Promise<ScenarioSimulationRun> {
-    return this.simulateNow(scenario, endFrame, signal, options);
-  }
-
-  simulateNow(
-    scenario: ScenarioDocument,
-    endFrame: number,
-    signal?: AbortSignal,
-    options?: BattlePreviewOptions,
-  ): ScenarioSimulationRun {
     const startedAt = this.#performanceNow();
     let simulationStartedAt: number | null = null;
     let simulationEndedAt: number | null = null;

@@ -42,7 +42,7 @@ function display(
         { scenario: shallowRef(scenario), tracks: shallowRef(tracks) },
       ),
     )!;
-    const effects = view.timelineEffects.value;
+    const { effects, physical } = view.publishedStatus.value;
     return {
       hits: projectTimelineHitOccurrences(view.hitReceipts.value),
       standalone: effects.standaloneDamages.map(e => e.sequence),
@@ -52,7 +52,7 @@ function display(
         damageHits?.map(e => e.sequence),
       ]),
       buffs: effects.buffs,
-      physical: view.physicalStatusSegments.value,
+      physical,
       passives: view.operatorPassiveUiTimelineSegments.value,
       windows: view.comboWindowSegments.value,
       cooldowns: view.controlledComboCooldownBands.value,

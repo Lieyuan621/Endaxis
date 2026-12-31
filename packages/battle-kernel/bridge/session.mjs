@@ -87,17 +87,9 @@ export class BattleSession {
   #fault = false;
   #plan;
   constructor(module, plan) {
-    const shared = module instanceof WebAssembly.Instance;
-    if (!shared && WebAssembly.Module.imports(module).length)
-      throw Error('Unexpected host dependency');
-    const kernel = (shared ? module : new WebAssembly.Instance(module)).exports;
+    if (WebAssembly.Module.imports(module).length) throw Error('Unexpected host dependency');
+    const kernel = new WebAssembly.Instance(module).exports;
     if (!matchesKernel(kernel)) throw Error('Kernel ABI mismatch');
-    if (
-      shared &&
-      (typeof SharedArrayBuffer === 'undefined' ||
-        !(kernel.memory.buffer instanceof SharedArrayBuffer))
-    )
-      throw Error('Shared battle instance requires shared memory');
     this.#wasm = kernel;
     if (plan) this.load(plan);
   }
@@ -258,43 +250,17 @@ export class BattleSession {
     this.#cuts.set(token, this.#result(this.#wasm.save()));
     return token;
   }
-  checkpointHandle(token) {
+  #checkpointHandle(token) {
     if (!this.#cuts.has(token)) throw Error('Unrelated or released checkpoint');
     return this.#cuts.get(token);
   }
-  // 同一块内存中的句柄只增不复用。接管只更新本地引用，首次恢复或重置后才能推进。
-  adoptCheckpoints({ initial, end, meta }, checkpoints) {
-    const prior = new Map();
-    for (const [token, handle] of this.#cuts) prior.set(handle, token);
-    const next = new Map();
-    for (const { handle, frame } of checkpoints) {
-      if (
-        !Number.isInteger(handle) ||
-        handle < 1 ||
-        handle > 0x7fff_ffff ||
-        !Number.isInteger(frame) ||
-        frame < initial ||
-        frame > end
-      )
-        throw Error('Invalid shared checkpoint');
-      const token = prior.get(handle) ?? Object.freeze({ frame });
-      if (token.frame !== frame || next.has(token)) throw Error('Invalid shared checkpoint');
-      prior.set(handle, token);
-      next.set(token, handle);
-    }
-    this.#cuts = next;
-    this.#plan = { initial, end, meta };
-    this.#frame = initial;
-    this.#fault = true;
-    return [...next.keys()];
-  }
   restore(token) {
-    this.#result(this.#wasm.restore(this.checkpointHandle(token)));
+    this.#result(this.#wasm.restore(this.#checkpointHandle(token)));
     this.#frame = token.frame;
     this.#fault = false;
   }
   release(token) {
-    this.#result(this.#wasm.release(this.checkpointHandle(token)));
+    this.#result(this.#wasm.release(this.#checkpointHandle(token)));
     this.#cuts.delete(token);
   }
 }

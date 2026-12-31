@@ -12,7 +12,7 @@
 
 由 Rust 执行战斗，包括整轴预览、拖动重算、技能试排、按键回放、开场属性、旧存档技能形态判定和动作图追踪。网页负责编译方案、提交输入和显示结果。修改战斗规则时，参见[内核状态与执行](../../docs/architecture/combat.md#内核状态与执行)和[战斗切面](../../docs/architecture/checkpoints.md)。
 
-[拖动预览](../../docs/architecture/editor.md#结果发布与拖动)根据最近一次有效的模拟耗时选择执行位置。支持跨源隔离时，主线程和 Worker 的 Wasm 实例通过[同一块内存](../../docs/architecture/checkpoints.md#跨线程交接)轮流操作一场战斗。独立调用内核时，每场战斗仍有自己的内存。
+[拖动预览](../../docs/architecture/editor.md#结果发布与拖动)根据最近一次有效的模拟耗时选择执行位置。主线程可以复用 Worker 交付的编译结果。每个战斗会话都有自己的 Wasm 内存和[切面](../../docs/architecture/checkpoints.md)。
 
 ## 构建独立会话
 

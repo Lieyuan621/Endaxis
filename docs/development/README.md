@@ -107,16 +107,7 @@ npm run preview
 
 正式构建只能使用受版本管理的源码和声明的生成输入，不依赖本机临时样本。发布验收应在干净环境检查产物、页面路由和资源加载。
 
-### 共享战斗内存
-
-编辑器和模拟 Worker 可以共享 Wasm 内存。`npm run dev` 和 `npm run preview` 已配置跨源隔离，请通过 localhost 或 127.0.0.1 访问。生产部署使用 HTTPS，在编辑器所在路径为页面和 Worker 脚本返回以下响应头，包含回退到 `index.html` 的请求。
-
-```http
-Cross-Origin-Opener-Policy: same-origin
-Cross-Origin-Embedder-Policy: require-corp
-```
-
-优先同源托管资源。使用其他域名时，需按请求方式配置 CORS 或允许跨源加载的 CORP。直接打开编辑器，在浏览器控制台执行 `crossOriginIsolated`，返回 `true` 表示页面已隔离。若站点或嵌入页面的宿主不支持[跨源隔离](https://developer.mozilla.org/zh-CN/docs/Web/API/Window/crossOriginIsolated)，编辑器仍可使用独立内存模拟。
+静态服务需以 `application/wasm` 返回战斗内核，并允许页面加载同源 Worker。
 
 ## 游戏数据与原生证据
 

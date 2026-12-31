@@ -41,7 +41,6 @@ function harness() {
       },
     },
     prepare,
-    () => drag,
   );
   async function measure(
     ms: number,
@@ -88,7 +87,8 @@ function harness() {
     setDuration(ms: number) {
       duration = ms;
     },
-    run: (source = scenario) => service.simulate(source, 30),
+    run: (source = scenario) =>
+      drag ? service.simulateDrag(source, 30, drag) : service.simulate(source, 30),
   };
 }
 

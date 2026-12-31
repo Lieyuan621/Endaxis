@@ -15,8 +15,8 @@ import {
 const { userAgent, viewport } = devices['iPad Pro 11 landscape'];
 test.use({ userAgent, viewport, hasTouch: true, isMobile: true });
 
-async function openLibrary(page: Page, project = perlicaProject()) {
-  await openProject(page, project);
+async function openLibrary(page: Page) {
+  await openProject(page, perlicaProject());
   await page.locator('.mobile-avatar-btn').first().tap();
   await page.getByRole('dialog').getByRole('button', { name: '关闭' }).tap();
   await page.locator('.mobile-editbar__library').tap();
@@ -24,11 +24,15 @@ async function openLibrary(page: Page, project = perlicaProject()) {
 
 async function openArcaneLibrary(page: Page) {
   const project = perlicaProject();
-  project.scenarios[0] = setTrackOperator(project.scenarios[0]!, 0, {
-    id: 'track-1',
+  // 使用初始选中的第二条轨道，选段流程无需先打开再关闭配装抽屉。
+  const trackIndex = 1;
+  project.scenarios[0] = setTrackOperator(project.scenarios[0]!, trackIndex, {
+    id: 'track-2',
     operator: createDefaultOperatorInstance(arcane),
   });
-  await openLibrary(page, project);
+  await openProject(page, project);
+  await page.locator('.mobile-editbar__library').tap();
+  return page.locator('.mobile-track-col').nth(trackIndex);
 }
 
 test.describe('横屏触摸，从技能库拖出普攻', () => {
@@ -79,7 +83,7 @@ test('横屏触摸，轻点选择普攻分段后仍可点轨道放置该段', as
 test('窄屏推荐诀的二段时保留整组名称和时长，手动选段后再开技能库显示当前选择', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.addInitScript(() => localStorage.setItem('endaxis:appearance:v1', 'light'));
-  await openArcaneLibrary(page);
+  const lane = await openArcaneLibrary(page);
   const card = page.locator('.skill-library-item').filter({ hasText: '破晦阵' });
   const main = card.locator('.skill-library-main');
   const meta = main.locator('.skill-library-meta');
@@ -87,7 +91,6 @@ test('窄屏推荐诀的二段时保留整组名称和时长，手动选段后�
   const first = card.locator('.skill-segment-button').first();
   const recommended = card.locator('.skill-segment-button.is-recommended');
   const open = page.locator('.mobile-editbar__library');
-  const lane = page.locator('.mobile-track-col').first();
   await expect(recommended).toHaveCount(0);
   expect(await activeSkillEdge(card)).toBe(0);
   await first.tap();
@@ -118,7 +121,7 @@ test('窄屏推荐诀的二段时保留整组名称和时长，手动选段后�
 test('窄屏点放诀的二段终结技，轨道保留段号，详情显示对应名称和图标', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.clock.install();
-  await openArcaneLibrary(page);
+  const lane = await openArcaneLibrary(page);
 
   const icon = /\/operators\/arcane\/ultimate(?: |%20)03\.webp$/;
   const second = page.locator('.skill-segment-button').filter({ hasText: '破晦诀明' });
@@ -127,7 +130,6 @@ test('窄屏点放诀的二段终结技，轨道保留段号，详情显示对�
   await second.tap();
   const title = '终结技 2 · 破晦诀明';
   await expect(page.locator('.mobile-placement-banner strong')).toHaveText(title);
-  const lane = page.locator('.mobile-track-col').first();
   await lane.tap({ position: { x: 30, y: 100 } });
   const block = lane.locator('.mobile-action-block');
   await expect(block).toHaveCount(1);

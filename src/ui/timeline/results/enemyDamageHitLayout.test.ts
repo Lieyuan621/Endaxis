@@ -296,4 +296,17 @@ it('总览中能力实体同帧命中多个敌人时，按各自目标保留唯�
   expect(overview.get('enemy')?.damageHits).toMatchObject([{ row: -1, group: [first] }]);
   expect(overview.get('enemy:other')?.damageHits).toMatchObject([{ row: -1, group: [second] }]);
   expect(overview.get('enemy:empty')?.damageHits).toEqual([]);
+  // 移动后原来的 10 号实体变为 11 号，不能把新的 10 号命中挂到总览上。
+  const preview = layoutEnemyOverview(
+    new Map([['enemy:other', { markers: [] }]]),
+    statuses,
+    [second, unrelated],
+    new Set(),
+    statuses.enemyEntities.map(segment =>
+      segment.kind === 'abilityEntityCount'
+        ? { ...segment, entities: [{ ...entity, instanceId: 11 }] }
+        : segment,
+    ),
+  );
+  expect(preview.get('enemy:other')?.damageHits).toMatchObject([{ group: [unrelated] }]);
 });

@@ -10,7 +10,7 @@
 
 ## 执行入口与分工
 
-[EditorSimulation](../../src/application/simulation/editorSimulation.ts) 组织整轴预览、技能试排、录制推演和诊断。网页和 Node 工具加载同一份 [Wasm](../../packages/battle-kernel/README.md)。网页开启跨源隔离时，主线程和模拟 Worker 的预览实例可以[轮流接管同一场战斗](checkpoints.md#跨线程交接)。试排、录制推演和诊断使用独立会话。
+[EditorSimulation](../../src/application/simulation/editorSimulation.ts) 组织整轴预览、技能试排、录制推演和诊断。网页和 Node 工具加载同一份 [Wasm](../../packages/battle-kernel/README.md)。网页的主线程和 Worker 分别维护[拖动预览](editor.md#结果发布与拖动)会话。试排和录制推演可复用已加载的战斗程序，动作跟踪诊断使用独立会话。
 
 1. [场景编译器](../../src/core/compiler/compileScenarioRuntimeAssembly.ts)解析队伍和敌人、装备、技能与场景机制。[桥接层](../../packages/battle-kernel/bridge/plan.mjs)为本场使用的定义分配索引，编码只读战斗程序与输入排程。
 2. [Rust 会话](../../packages/battle-kernel/rust/battle.rs)校验程序，维护战斗状态，按[帧顺序](../../packages/battle-kernel/rust/engine.rs)执行输入和动作。技能、Buff、能力实体及投射物在同一场战斗中读取身份、资源与随机流。程序可以在原生进程内独立执行。

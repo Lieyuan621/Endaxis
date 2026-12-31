@@ -76,8 +76,8 @@ impl Session {
     }
 }
 
-// 会话属于这块线性内存，交接后继续使用其中的程序、堆和切面。
-// 宿主必须跨实例串行调用，连同输入、输出缓冲的访问一起交接。
+// 每个 Wasm 实例独占一个会话和对应的程序、堆与切面。
+// 宿主应先读完本次输出，再发起可能改写缓冲区的调用。
 // 此处仅检查重入，单线程 wasm32 的 Mutex 不提供跨线程互斥。
 fn with_session<T>(call: impl FnOnce(&mut Session) -> T) -> T {
     static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(Default::default);

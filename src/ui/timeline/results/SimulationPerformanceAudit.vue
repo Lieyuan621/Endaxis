@@ -16,7 +16,7 @@ const CHART_WIDTH = 360;
 const CHART_HEIGHT = 72;
 const MAX_VISIBLE_SAMPLES = 30;
 const recentSamples = computed(() => props.samples.slice(-MAX_VISIBLE_SAMPLES));
-const summary = computed(() => summarizeSimulationPerformance(props.samples, BUDGET_MS));
+const summary = computed(() => summarizeSimulationPerformance(props.samples));
 const chartMaximum = computed(() =>
   Math.max(BUDGET_MS, ...recentSamples.value.map(sample => sample.totalMs), 1),
 );

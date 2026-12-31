@@ -98,7 +98,7 @@ function unpackPoints(
   return Object.freeze(result);
 }
 
-/** 只打包实际变化的预览后缀。共享会话的执行权和切面索引由调度层单独交接。 */
+/** 只打包实际变化的预览后缀。 */
 export function packTimelinePreview(
   result: ScenarioSimulationRun,
   prefix: number,

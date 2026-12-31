@@ -41,11 +41,6 @@ export default defineConfig({
     },
   },
   server: {
-    // preview 继承这些响应头。页面与模拟 Worker 都需要跨源隔离才能共享 Wasm 内存。
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    },
     // Rebuilds create thousands of short-lived source, audit, and WebP files. They are loaded
     // explicitly by the compiler when needed; watching them only causes Windows directory locks
     // and unnecessary dev-server reload work.

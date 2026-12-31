@@ -1495,8 +1495,8 @@ const mobileStatuses = computed(() =>
     casts: skillWindows.value,
     enemyId: monitoredEnemyId.value,
     origins: publishedOrigins.value,
-    buffs: timelineEffects.value.buffs,
-    physical: physicalStatusSegments.value,
+    buffs: publishedStatus.value.effects.buffs,
+    physical: publishedStatus.value.physical,
     attachments: attachmentBuffIds,
     iconOf: segment => buffIcon(segment) ?? resolveImage(segment.icon),
   }),
@@ -1716,24 +1716,13 @@ const simulationService = new WorkerScenarioSimulationService(
   ),
   selection => selection.capture(editorGameDataRepository),
   buildPreview,
-  globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined'
-    ? async () => {
-        const { createSharedTimeline } =
-          await import('../../application/simulation/editorSimulationService');
-        return createSharedTimeline(editorGameDataRepository);
-      }
-    : undefined,
 );
 const currentItemDrag = () => activeTimelineItemMove(interactionSession);
-const timelinePreview = new InteractiveTimelinePreview(
-  simulationService,
-  async () => {
-    const { createEditorSimulationService } =
-      await import('../../application/simulation/editorSimulationService');
-    return createEditorSimulationService(editorGameDataRepository);
-  },
-  currentItemDrag,
-);
+const timelinePreview = new InteractiveTimelinePreview(simulationService, async () => {
+  const { createEditorSimulationService } =
+    await import('../../application/simulation/editorSimulationService');
+  return createEditorSimulationService(editorGameDataRepository);
+});
 function clearSimulationCaches() {
   simulationService.clearCache();
   timelinePreview.clearCache();
@@ -1749,6 +1738,7 @@ const skillPlacementTransaction = new SkillPlacementTransaction(
 onScopeDispose(() => skillPlacementTransaction.cancel());
 const {
   published: publishedSimulation,
+  dragPreview,
   run: simulationRun,
   error: simulationError,
   performanceSamples: simulationPerformanceSamples,
@@ -1798,9 +1788,10 @@ const {
   publishedOrigins,
   publishedEnemies,
   enemyTimelines,
-  timelineEffects,
+  timelineStatus,
+  publishedStatus,
+  dragEnemyEntities,
   hitReceipts,
-  physicalStatusSegments,
   operatorPassiveUiTimelineSegments,
   comboWindowSegments,
   controlledComboCooldownBands,
@@ -1822,7 +1813,7 @@ const {
         : getOperatorGameName(name.assetSlug, locale.value)),
     color: (cast, track) => skillAccentColor(cast.operationType, track.operatorElement),
   },
-  { scenario: committedScenario, tracks: trackModels },
+  { scenario: committedScenario, tracks: trackModels, dragPreview },
 );
 const publishedDetails = computed(() => {
   const history = publishedSimulation.value?.run.receiptHistory;
@@ -2766,13 +2757,17 @@ const enemyBuffSample = computed<EnemyBuffSample>(() => {
     const run = simulationRun.value;
     return { kind: run && frame <= run.frame ? 'seek' : 'outside', frame };
   }
-  const hit = monitoredCurves.value?.lastDamageFrame;
+  const hit = dragPreview.value
+    ? dragPreview.value.groups.vitals.findLast(
+        entry => entry.event === 'DamageApplied' && entry.targetId === monitoredEnemyId.value,
+      )?.frame
+    : monitoredCurves.value?.lastDamageFrame;
   return hit == null ? null : { kind: 'lastHit', frame: hit };
 });
 const monitoredHealthCurve = computed(() => monitoredCurves.value?.health ?? null);
 const monitoredPoiseCurve = computed(() => monitoredCurves.value?.poise ?? null);
 const enemyEffectViz = computed(
-  () => timelineEffects.value.enemies.get(monitoredEnemyId.value) ?? { markers: [] },
+  () => timelineStatus.value.effects.enemies.get(monitoredEnemyId.value) ?? { markers: [] },
 );
 
 const collapsedMonitorSectionCount = ref(0);
@@ -2792,8 +2787,8 @@ function durationBarsForCast(cast: TimelineSkillCastViewModel) {
 
 const timelineStatuses = computed(() =>
   layoutTimelineStatuses(
-    timelineEffects.value.buffs,
-    physicalStatusSegments.value,
+    timelineStatus.value.effects.buffs,
+    timelineStatus.value.physical,
     operatorPassiveUiTimelineSegments.value,
   ),
 );
@@ -2807,10 +2802,11 @@ const enemyEffectRows = computed(() =>
 );
 const enemyOverviewStatuses = computed(() =>
   layoutEnemyOverview(
-    timelineEffects.value.enemies,
+    timelineStatus.value.effects.enemies,
     timelineStatuses.value,
-    timelineEffects.value.skillDamages,
+    timelineStatus.value.effects.skillDamages,
     attachmentBuffIds,
+    dragEnemyEntities.value,
   ),
 );
 
@@ -2970,17 +2966,21 @@ const hitTargetFilter = computed(() =>
 const publishedHitOccurrences = computed(() =>
   projectTimelineHitOccurrences(hitReceipts.value, hitTargetFilter.value),
 );
-const hitLayout = computed(() =>
-  layoutTimelineHits(
+const hitLayout = computed(() => {
+  // 只有能力实体的命中需要跟随状态行换道。普通 Buff 的移动不重算所有技能块。
+  const hasEntities = operatorPassiveUiTimelineSegments.value.some(
+    segment => segment.kind === 'abilityEntityCount',
+  );
+  return layoutTimelineHits(
     publishedHitOccurrences.value,
     simulationRun.value === null ? null : compatibleSkillCastReceiptIds.value,
-    timelineStatuses.value.operatorPassives,
-    enemyEffectRows.value.entityLanes,
+    hasEntities ? timelineStatuses.value.operatorPassives : new Map(),
+    hasEntities ? enemyEffectRows.value.entityLanes : new Map(),
     hitMarkerTitle,
-  ),
-);
+  );
+});
 const mobileStandaloneDamage = computed(() =>
-  projectHitDamageReceipts(timelineEffects.value.standaloneDamages, publishedOrigins.value),
+  projectHitDamageReceipts(publishedStatus.value.effects.standaloneDamages, publishedOrigins.value),
 );
 const mobileSelectedDamage = computed<MobileCastDamage>(() => {
   const cast = selectedCastModel.value?.model;
@@ -3146,8 +3146,8 @@ function hitBuffStackLabel(kind: 'id' | 'tag', key: string) {
         )?.id;
   return id === undefined ? undefined : buffNames.value(id);
 }
-function damageSourceDescription(entry: CombatReceiptEntry) {
-  const name = publishedObjectNames.value.sourceName({ kind: 'receipt', sequence: entry.sequence });
+function damageSourceDescription(entry: CombatReceiptEntry, names = publishedObjectNames.value) {
+  const name = names.sourceName({ kind: 'receipt', sequence: entry.sequence });
   if (typeof entry.data?.spellBurstType === 'string')
     return t(`timeline.skillEditing.spellBurstTypes.${entry.data.spellBurstType}`);
   if (entry.data?.reactionDamageKind !== undefined) return name;
@@ -3160,7 +3160,7 @@ function enemyDamageHitTitle(group: readonly CombatReceiptEntry[], showSource = 
   return group
     .map(entry => {
       const target = entry.targetId && publishedEntityDisplayName(entry.targetId);
-      const label = [target, showSource && damageSourceDescription(entry)]
+      const label = [target, showSource && damageSourceDescription(entry, statusObjectNames.value)]
         .filter(Boolean)
         .join(' · ');
       const damage = roundHitDamage(Number(entry.data?.expectedDamage ?? entry.data?.value ?? 0));
@@ -3169,10 +3169,18 @@ function enemyDamageHitTitle(group: readonly CombatReceiptEntry[], showSource = 
     .join('\n');
 }
 
+const statusObjectIcon = computed(() =>
+  dragPreview.value
+    ? createCombatObjectIconResolver(
+        dragPreview.value.groups.operatorStates,
+        publishedSources.value,
+      )
+    : publishedObjectIcon.value,
+);
 function standaloneDamageIcon(entry: CombatReceiptEntry) {
   const { sourceId, sequence, data } = entry;
-  const origins = publishedOrigins.value;
-  const icon = publishedObjectIcon.value;
+  const origins = timelineStatus.value.origins;
+  const icon = statusObjectIcon.value;
   if (sourceId && typeof data?.castId === 'string') {
     const action = origins.get({ kind: 'action', ownerId: sourceId, actionId: data.castId });
     const source = icon(action, sequence);
@@ -3301,7 +3309,7 @@ function publishedOperatorInstanceName(operatorId: string): string {
 }
 
 const publishedObjectIcon = computed(() =>
-  createCombatObjectIconResolver(publishedReceiptEntries.value, publishedSources.value),
+  createCombatObjectIconResolver(receiptGroups.value.operatorStates, publishedSources.value),
 );
 
 function operatorName(slug: string | null): string {
@@ -3369,6 +3377,11 @@ const publishedObjects = computed(() => ({
 const publishedObjectNames = computed(() =>
   createCombatObjectNameResolver(publishedOrigins.value, objectOwnName),
 );
+const statusObjectNames = computed(() =>
+  dragPreview.value
+    ? createCombatObjectNameResolver(timelineStatus.value.origins, objectOwnName)
+    : publishedObjectNames.value,
+);
 
 const publishedEntityNames = computed(() => {
   const names = publishedObjectNames.value;
@@ -3386,7 +3399,7 @@ function buffDisplayName(segment: BuffPresentationSource): string | undefined {
   const own = segment.buffId === undefined ? undefined : buffNames.value(segment.buffId);
   if (own !== undefined) return own;
   if (segment.targetId !== undefined && segment.instanceId !== undefined) {
-    const name = publishedObjectNames.value.display({
+    const name = statusObjectNames.value.display({
       kind: 'buff',
       ownerId: segment.targetId,
       instanceId: segment.instanceId,
@@ -3402,7 +3415,7 @@ function buffIcon(segment: BuffPresentationSource): string | undefined {
 }
 function buffSourceName(segment: BuffPresentationSource): string | undefined {
   if (segment.targetId !== undefined && segment.instanceId !== undefined) {
-    const name = publishedObjectNames.value.sourceName({
+    const name = statusObjectNames.value.sourceName({
       kind: 'buff',
       ownerId: segment.targetId,
       instanceId: segment.instanceId,
@@ -3493,7 +3506,12 @@ function publishedActionPresentation(
 }
 
 function openBuffDetail(target: BuffDetailTarget): void {
+  if (dragPreview.value) return;
   buffDetailTarget.value = target;
+}
+
+function openEnemyDamageDetail(sequence: number) {
+  if (!dragPreview.value) hitDetailTarget.value = sequence;
 }
 
 function openOperatorPassiveUiDetail(
@@ -6201,7 +6219,7 @@ function setMobileGuideFrame(frame: number | null): void {
                       :icon-size="iconSize"
                       :top="statusTop + 2"
                       :frame-px="timelineFramePx"
-                      @open-damage-detail="hitDetailTarget = $event"
+                      @open-damage-detail="openEnemyDamageDetail"
                     />
                     <TimelineDamageHit
                       v-for="hit in visibleOverviewDamage(id)"
@@ -6214,7 +6232,7 @@ function setMobileGuideFrame(frame: number | null): void {
                           : statusTop + 2 + hit.row * (iconSize + 4) + iconSize - 3
                       "
                       :title="enemyDamageHitTitle(hit.group)"
-                      @activate="hitDetailTarget = hit.group[0]!.sequence"
+                      @activate="openEnemyDamageDetail(hit.group[0]!.sequence)"
                     />
                   </template>
                   <template #states="{ id, iconSize }">
@@ -6237,7 +6255,7 @@ function setMobileGuideFrame(frame: number | null): void {
                   :compact="compact"
                   :show-overview-return="multiEnemyEnabled"
                   @return-overview="enemyDetailOpen = false"
-                  @open-damage-detail="hitDetailTarget = $event"
+                  @open-damage-detail="openEnemyDamageDetail"
                   :duration-frames="scenario.battle.durationFrames"
                   v-if="monitoredCurves"
                   :viz="enemyEffectViz"

@@ -17,7 +17,7 @@ type LocalSimulation = Pick<EditorSimulation, 'simulate' | 'subscribePerformance
 type WorkerPreview = Pick<
   WorkerScenarioSimulationService,
   'previewTimeline' | 'subscribePerformance'
-> & { readonly sharesTimeline?: boolean };
+>;
 
 /** 主线程在本次指针事件的绘制前交付预览。后台预览通过 Worker 分批传输。 */
 export class InteractiveTimelinePreview {
@@ -38,10 +38,9 @@ export class InteractiveTimelinePreview {
   constructor(
     private readonly worker: WorkerPreview,
     private readonly createLocal: () => Promise<LocalSimulation>,
-    private readonly currentDrag: () => object | null,
   ) {
     this.unsubscribeWorker = worker.subscribePerformance((sample, scenario, program) => {
-      if (scenario && !this.worker.sharesTimeline) {
+      if (scenario) {
         if (sample.compiledProgram) this.prepared = program;
         // 主线程收到程序时只省去编译。复用程序从头跑完后也能重新评估，切面只代表后半段。
         const measured = sample.resumedFromFrame === null || this.canRunLocally(scenario);
@@ -90,12 +89,16 @@ export class InteractiveTimelinePreview {
   }
 
   simulate(scenario: ScenarioDocument, endFrame: number): Promise<TimelineSimulationRun> {
-    const drag = this.currentDrag();
-    if (this.worker.sharesTimeline) {
-      return this.worker.previewTimeline(scenario, endFrame, { interactive: !!drag });
-    }
+    return this.worker.previewTimeline(scenario, endFrame);
+  }
+
+  simulateDrag(
+    scenario: ScenarioDocument,
+    endFrame: number,
+    drag: object,
+  ): Promise<TimelineSimulationRun> {
     let fromStart = false;
-    if (drag && !this.backgroundDrags.has(drag)) {
+    if (!this.backgroundDrags.has(drag)) {
       if (this.local && this.canRunLocally(scenario)) {
         const { inputRecording: _recording, ...inputs } = scenario;
         const { service, preview } = this.local;

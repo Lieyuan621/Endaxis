@@ -38,7 +38,7 @@ interface SavedBattle {
 
 type BattleInputs = ReturnType<typeof describeBattle>;
 
-/** 未开启共享内存时，主线程只复用编译结果。 */
+/** 主线程可复用 Worker 编译的程序，战斗状态和切面由各自的会话维护。 */
 export interface PreviewProgram {
   readonly plan: ReturnType<typeof prepareEditableBattle>['plan'];
   readonly timeline: ReturnType<TimelineCompiler['snapshot']>;
@@ -51,22 +51,6 @@ export interface BattlePreviewOptions {
   readonly fromStart?: boolean;
   readonly prepared?: PreviewProgram;
   readonly onCompiled?: (program: PreviewProgram) => void;
-}
-
-/** 共享内存保存程序和 World。消息只同步 JS 解释回执和修改排程所需的索引。 */
-export interface PreviewChanges {
-  readonly program?: {
-    readonly plan: IndependentBattle['plan'];
-    readonly timeline: PreviewProgram['timeline'];
-    readonly inputs: BattleInputs;
-  };
-  readonly strings: readonly string[];
-  readonly origins: readonly unknown[];
-  readonly cuts: readonly {
-    readonly cut: ReturnType<IndependentBattle['exportCheckpoint']>;
-    readonly receiptCount: number;
-    readonly inputs: BattleInputs;
-  }[];
 }
 
 /** 构筑和程序目录决定可以执行哪些技能。帧位、声明顺序、种子与接续关系属于当次排程。 */
@@ -162,18 +146,11 @@ export class BattlePreview {
   #battle?: IndependentBattle;
   #loaded?: { inputs: BattleInputs; compiler: TimelineCompiler };
   #previous?: BattleInputs;
-  #sent?: {
-    compiler: TimelineCompiler;
-    strings: number;
-    origins: number;
-    tokens: SavedBattle['token'][];
-  };
 
   constructor(
     private readonly repository: GameDataRepository,
     private readonly module: WebAssembly.Module,
     private readonly now: () => number,
-    private readonly shared?: WebAssembly.Instance,
   ) {
     this.#checkpoints = new PreviewCheckpoints(
       now,
@@ -183,85 +160,7 @@ export class BattlePreview {
         this.#previous = undefined;
       },
       saved => this.#battle!.release(saved.token),
-      !!shared,
     );
-  }
-
-  #rememberIndices() {
-    const { compiler } = this.#loaded!;
-    this.#sent = {
-      compiler,
-      strings: compiler.meta.strings.length,
-      origins: compiler.meta.origins.length,
-      tokens: this.#checkpoints.entries.map(entry => entry.checkpoint.token),
-    };
-  }
-
-  takeChanges(): PreviewChanges | undefined {
-    if (!this.shared || !this.#loaded || !this.#battle) return;
-    const { compiler, inputs } = this.#loaded;
-    const saved = this.#checkpoints.entries;
-    const before = this.#sent?.compiler === compiler ? this.#sent : undefined;
-    const { strings, origins } = compiler.meta;
-    if (
-      before &&
-      before.strings === strings.length &&
-      before.origins === origins.length &&
-      before.tokens.length === saved.length &&
-      saved.every((point, i) => before.tokens[i] === point.checkpoint.token)
-    )
-      return;
-    this.#rememberIndices();
-    return {
-      program: before
-        ? undefined
-        : { plan: this.#battle.plan, timeline: compiler.snapshot(), inputs },
-      strings: before ? strings.slice(before.strings) : [],
-      origins: before ? origins.slice(before.origins) : [],
-      cuts: saved.map(({ checkpoint, receiptCount }) => ({
-        cut: this.#battle!.exportCheckpoint(checkpoint.token),
-        inputs: checkpoint.inputs,
-        receiptCount,
-      })),
-    };
-  }
-
-  adoptChanges({ program, strings, origins, cuts }: PreviewChanges) {
-    if (!this.shared) throw new Error('Shared battle required');
-    const battle = (this.#battle ??= new IndependentBattle(this.shared, undefined, {
-      deferDetails: true,
-    }));
-    if (program) {
-      this.#loaded = {
-        inputs: program.inputs,
-        compiler: TimelineCompiler.restore(program.plan.meta, program.timeline),
-      };
-    }
-    if (!this.#loaded) throw new Error('Missing shared battle program');
-    this.#loaded.compiler.appendSymbols(strings, origins);
-    const tokens = battle.adoptCheckpoints(
-      program?.plan ?? battle.plan,
-      cuts.map(item => item.cut),
-    );
-    this.#checkpoints.adopt(
-      cuts.map(({ cut, receiptCount, inputs }, i) => ({
-        frame: cut.frame,
-        receiptCount,
-        checkpoint: { token: tokens[i]!, inputs },
-      })),
-    );
-    // 最后一个切面的输入与所有保留的前缀一致，切面之后的输入总会由本次排程覆盖。
-    this.#previous = cuts.at(-1)?.inputs ?? this.#loaded.inputs;
-    this.#rememberIndices();
-  }
-
-  canResume(scenario: ScenarioDocument, endFrame: number, measuredFrom: number | null) {
-    const inputs = describeBattle(scenario);
-    if (inputs.setup !== this.#loaded?.inputs.setup) return false;
-    if (measuredFrom === null) return true;
-    const changed = firstChangedFrame(this.#previous, inputs);
-    const cut = this.#checkpoints.resumePoint(changed, endFrame);
-    return !!cut && cut.frame >= measuredFrom;
   }
 
   readOpeningAttributes(scenario: ScenarioDocument) {
@@ -361,13 +260,9 @@ export class BattlePreview {
       endFrame,
       changed,
       saved => {
-        const battle = (this.#battle ??= new IndependentBattle(
-          this.shared ?? this.module,
-          undefined,
-          {
-            deferDetails: true,
-          },
-        ));
+        const battle = (this.#battle ??= new IndependentBattle(this.module, undefined, {
+          deferDetails: true,
+        }));
         const importing =
           prepared &&
           this.#loaded?.inputs.setup !== inputs.setup &&

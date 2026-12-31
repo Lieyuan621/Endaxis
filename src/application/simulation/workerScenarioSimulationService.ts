@@ -20,8 +20,7 @@ import type {
 } from './scenarioSimulationWorkerProtocol';
 import type { RecordedPlayerActions } from './recordedPlayerActions';
 import { fromSimulationWorkerResult } from './scenarioSimulationWorkerProtocol';
-import { movedSkillAnchors, PREVIEW_IDLE_MS } from './scenarioSimulationInputs';
-import type { SharedTimeline } from './sharedTimeline';
+import { movedSkillAnchors } from './scenarioSimulationInputs';
 import {
   ScenarioGameDataSelection,
   type ScenarioSimulationGameData,
@@ -44,7 +43,6 @@ type WorkerPerformanceSubscriber = (
 
 type Pending = {
   request: SimulationWorkerRequest;
-  interactive: boolean;
   receiptBase?: CombatReceiptView;
   timelineBase?: TimelineSimulationRun;
   timelineRows?: CombatReceiptEntry[];
@@ -109,8 +107,6 @@ export class WorkerScenarioSimulationService {
   };
   private readonly queries = new TimelineQueries(command => this.worker.postMessage(command));
   private disposed = false;
-  private shared?: SharedTimeline;
-  private expiry?: ReturnType<typeof setTimeout>;
   private subscribers = new Set<WorkerPerformanceSubscriber>();
   constructor(
     private readonly worker: Pick<
@@ -125,7 +121,6 @@ export class WorkerScenarioSimulationService {
       publish(scenario: ScenarioDocument, attributes: ScenarioBuildAttributes): void;
       clear(): void;
     },
-    private createShared?: () => Promise<SharedTimeline>,
   ) {
     worker.onmessage = (event: MessageEvent<EditorWorkerMessage>) => {
       const response = event.data;
@@ -139,7 +134,6 @@ export class WorkerScenarioSimulationService {
         return;
       }
       if (!Number.isSafeInteger(response?.id)) {
-        this.dropShared();
         this.sentGameDataKey = undefined;
         current.reject(new Error('Invalid simulation worker response'));
         this.finish(current);
@@ -178,7 +172,6 @@ export class WorkerScenarioSimulationService {
           );
           current.receiptBase = undefined;
         } catch (error) {
-          this.dropShared();
           current.reject(error instanceof Error ? error : new Error(String(error)));
           this.finish(current);
         }
@@ -186,19 +179,7 @@ export class WorkerScenarioSimulationService {
       }
       let retained = false;
       try {
-        if (!response.ok) {
-          this.sentGameDataKey = undefined;
-          this.dropShared();
-        } else if (this.shared && 'preview' in response) {
-          if (response.shared) {
-            // 被更晚输入取代的计算依然可能改变了共享会话，先同步再决定是否发布。
-            this.shared.receive(response.shared.changes, response.samples.at(-1));
-            this.refreshExpiry();
-          } else {
-            this.createShared = undefined;
-            this.dropShared();
-          }
-        }
+        if (!response.ok) this.sentGameDataKey = undefined;
         // 订阅者可以同步切换方案，旧请求随即失效。
         for (const sample of response.samples) {
           for (const listener of this.subscribers) {
@@ -240,7 +221,6 @@ export class WorkerScenarioSimulationService {
           current.resolve(result);
         }
       } catch (error) {
-        this.dropShared();
         current.reject(error instanceof Error ? error : new Error(String(error)));
       } finally {
         if (!retained && 'preview' in response) this.queries.release(response.id);
@@ -255,19 +235,6 @@ export class WorkerScenarioSimulationService {
     this.subscribers.add(listener);
     return () => this.subscribers.delete(listener);
   }
-  get sharesTimeline() {
-    return !!this.shared;
-  }
-  private dropShared() {
-    clearTimeout(this.expiry);
-    if (this.shared && !this.disposed) this.worker.postMessage({ releaseSharedPreview: true });
-    this.shared = undefined;
-  }
-  private refreshExpiry() {
-    clearTimeout(this.expiry);
-    this.expiry = setTimeout(() => this.dropShared(), PREVIEW_IDLE_MS);
-    this.expiry.unref?.();
-  }
   simulate(
     scenario: ScenarioDocument,
     endFrame: number,
@@ -280,19 +247,13 @@ export class WorkerScenarioSimulationService {
   previewTimeline(
     scenario: ScenarioDocument,
     endFrame: number,
-    options: { signal?: AbortSignal; fromStart?: boolean; interactive?: boolean } = {},
+    options: { signal?: AbortSignal; fromStart?: boolean } = {},
   ): Promise<TimelineSimulationRun> {
     const { inputRecording: _recording, ...inputs } = scenario;
-    return this.enqueue(
-      inputs,
-      endFrame,
-      options.signal,
-      {
-        timeline: true,
-        ...(options.fromStart ? { fromStart: true } : {}),
-      },
-      options.interactive,
-    ) as Promise<TimelineSimulationRun>;
+    return this.enqueue(inputs, endFrame, options.signal, {
+      timeline: true,
+      ...(options.fromStart ? { fromStart: true } : {}),
+    }) as Promise<TimelineSimulationRun>;
   }
   async planSkillChain(
     scenario: ScenarioDocument,
@@ -323,7 +284,6 @@ export class WorkerScenarioSimulationService {
     }) as Promise<RecordedPlayerActions>;
   }
   clearCache() {
-    this.dropShared();
     this.revision++;
     this.preview = undefined;
     this.buildPreview?.clear();
@@ -339,7 +299,6 @@ export class WorkerScenarioSimulationService {
   private fail(error: Error) {
     if (this.disposed) return;
     this.disposed = true;
-    this.dropShared();
     this.preview = undefined;
     this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null;
     this.queries.close(error);
@@ -359,7 +318,6 @@ export class WorkerScenarioSimulationService {
       | { plan: NonNullable<SimulationWorkerRequest['plan']> }
       | { replay: RecordingReplayRequest }
       | { timeline: true; fromStart?: true },
-    interactive = false,
   ) {
     if (this.disposed || signal?.aborted) return Promise.reject(abort());
     return new Promise<TimelineSimulationRun | SimulationPlan | RecordedPlayerActions>(
@@ -368,7 +326,6 @@ export class WorkerScenarioSimulationService {
         this.pending?.reject(abort());
         const task: Pending = {
           signal,
-          interactive,
           request: {
             id: ++this.sequence,
             revision: this.revision,
@@ -401,43 +358,12 @@ export class WorkerScenarioSimulationService {
     const task = this.pending;
     this.pending = undefined;
     this.active = task;
-    void this.dispatch(task);
-  }
-  private async dispatch(task: Pending) {
     try {
-      // 后台返回时，队列中可能已有更新的落点。到实际执行时才按最新耗时选线程。
-      if (task.interactive && this.shared) {
-        const local = this.shared.tryLocal(task.request.scenario, task.request.endFrame);
-        if (local) {
-          this.refreshExpiry();
-          for (const listener of this.subscribers) listener(local.sample, task.request.scenario);
-          if (task.request.revision !== this.revision || task.signal?.aborted || this.disposed) {
-            local.result.receiptHistory.details.release();
-            task.reject(abort());
-          } else task.resolve(local.result);
-          this.finish(task);
-          return;
-        }
-      }
       // 定义集合未变化时由 Worker 复用。
       const selection = new ScenarioGameDataSelection(task.request.scenario);
       const gameDataKey = `${this.revision}\u001e${selection.key}`;
       const gameData =
         this.sentGameDataKey === gameDataKey ? undefined : this.captureGameData(selection);
-      if (gameData) this.dropShared();
-      if (task.request.timeline && this.createShared && !this.shared) {
-        try {
-          const shared = await this.createShared();
-          if (this.disposed) return;
-          if (task.request.revision !== this.revision || task.signal?.aborted) throw abort();
-          this.shared = shared;
-        } catch (error) {
-          if (this.disposed) return;
-          if (task.request.revision !== this.revision || task.signal?.aborted) throw abort();
-          this.createShared = undefined;
-          console.warn('Cannot initialize shared battle memory', error);
-        }
-      }
       const previewBuild =
         !task.request.plan &&
         !task.request.replay &&
@@ -473,33 +399,15 @@ export class WorkerScenarioSimulationService {
               ...(previewBuild ? { previewBuild } : {}),
               ...(gameData === undefined ? {} : { gameData }),
             };
-      // 在投递时才交出执行权。排队、取消和替换待算请求不触碰共享状态。
-      if (task.request.timeline && this.shared) clearTimeout(this.expiry);
-      const shared = task.request.timeline ? this.shared?.send() : undefined;
-      const post = (message: SimulationWorkerInput) =>
-        this.worker.postMessage(shared ? { ...message, shared } : message);
       try {
-        post(request);
+        this.worker.postMessage(request);
       } catch (error) {
         // postMessage 已做结构化克隆，只有含代理的数据才需要额外遍历。
         if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error;
-        const data = transferableData(request);
-        try {
-          post(data);
-        } catch (cloneError) {
-          if (
-            !shared ||
-            !(cloneError instanceof DOMException && cloneError.name === 'DataCloneError')
-          )
-            throw cloneError;
-          this.createShared = undefined;
-          this.dropShared();
-          this.worker.postMessage(data);
-        }
+        this.worker.postMessage(transferableData(request));
       }
       this.sentGameDataKey = gameDataKey;
     } catch (error) {
-      this.dropShared();
       task.reject(error instanceof Error ? error : new Error(String(error)));
       this.finish(task);
     }

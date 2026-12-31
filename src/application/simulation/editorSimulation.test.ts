@@ -67,6 +67,7 @@ import { commonBuffDefinitions } from '../../data/buffs/commonDefinitions';
 import { placeSkillGroup } from '../editor/skillGroupPlacement';
 
 import { type ScenarioSimulationPerformanceSample } from './editorSimulation';
+import type { PreviewProgram } from './battlePreview';
 
 function createPerlicaScenario(): ScenarioDocument {
   const scenario = createEmptyScenario('scenario:service', '服务样本');
@@ -225,17 +226,19 @@ describe('EditorSimulation', () => {
     service.clearCache();
   });
 
-  it('主线程编辑服务连续移动技能时复用未改变的前缀', async () => {
+  it('主线程复用后台编译结果，连续移动技能时两个会话各自从原切面恢复', async () => {
     let now = 0;
     const repository = createGameDataRepository({
       revision: 'editor-resume',
       operators: [perlica],
       commonDefinitionSources: [{ id: 'shared', buffDefinitions: commonBuffDefinitions }],
     });
-    const service = createNodeSimulation(repository, () => (now += 30));
+    const worker = createNodeSimulation(repository, () => (now += 30));
+    const local = createNodeSimulation(repository, () => (now += 30));
     const full = createNodeSimulation(repository);
     const samples: ScenarioSimulationPerformanceSample[] = [];
-    service.subscribePerformance(sample => samples.push(sample));
+    worker.subscribePerformance(sample => samples.push(sample));
+    local.subscribePerformance(sample => samples.push(sample));
     try {
       const scenario = placeSkillGroup({
         scenario: createPerlicaScenario(),
@@ -245,21 +248,35 @@ describe('EditorSimulation', () => {
         startFrame: 210,
         ids: { allocate: kind => `${kind}:editor-resume` },
       }).scenario;
-      await service.simulate(scenario, 300);
-      expect(samples.at(-1)?.resumedFromFrame).toBeNull();
-      for (const frame of [220, 230, 215]) {
+      let prepared: PreviewProgram | undefined;
+      await worker.simulate(scenario, 320, undefined, {
+        onCompiled: program => {
+          prepared = structuredClone(program, { transfer: [program.plan.data.buffer] });
+        },
+      });
+      await local.simulate(scenario, 300, undefined, { prepared });
+      expect(samples.at(-1)).toMatchObject({ compiledProgram: false, resumedFromFrame: null });
+      // 不同的终止线让两边分别在第 160、150 帧保留切面。
+      for (const [service, frame] of [
+        [local, 220],
+        [local, 230],
+        [worker, 215],
+        [local, 225],
+      ] as const) {
         const moved = structuredClone(scenario);
         moved.tracks[0]!.skillCasts[0]!.placement = { startFrame: frame };
-        const actual = await service.simulate(moved, 300);
-        const expected = await full.simulate(moved, 300);
-        expect(samples.at(-1)?.resumedFromFrame).toBe(150);
+        const end = service === worker ? 320 : 300;
+        const actual = await service.simulate(moved, end);
+        const expected = await full.simulate(moved, end, undefined, { fromStart: true });
+        expect(samples.at(-1)?.resumedFromFrame).toBe(end / 2);
         const { receiptHistory: actualHistory, ...actualData } = actual;
         const { receiptHistory: expectedHistory, ...expectedData } = expected;
         expect(actualData).toEqual(expectedData);
         expect(actualHistory.toArray()).toEqual(expectedHistory.toArray());
       }
     } finally {
-      service.clearCache();
+      worker.clearCache();
+      local.clearCache();
       full.clearCache();
     }
   });

@@ -158,11 +158,9 @@ export function receiptStream(plan, prefix, deferDetails = false) {
     producer,
     sourceSkill,
   });
-  function append(trace, diagnostic, archived = false) {
+  function append(trace, diagnostic) {
     const archive =
-      deferDetails && !diagnostic
-        ? archiveBatch(archived ? trace : trace.slice(), plan.meta)
-        : undefined;
+      deferDetails && !diagnostic ? archiveBatch(trace.slice(), plan.meta) : undefined;
     const pendingHits = [];
     let changes = [],
       damageEffects = [];
@@ -1060,8 +1058,6 @@ export function receiptStream(plan, prefix, deferDetails = false) {
   }
   return {
     append,
-    // 共享切面已经将这批数据从 Wasm 输出区取出，延迟读取日志和伤害时无需再次复制。
-    appendArchived: trace => append(trace, undefined, true),
     get length() {
       return collector.history.length;
     },

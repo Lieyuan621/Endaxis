@@ -5,7 +5,7 @@ import {
 } from '../../application/simulation/timelinePreview';
 import { trackSkillCastChains } from '../../core/project/skillCastPlacement';
 import { createTestTrack } from '../../core/project/fixtures/track';
-import { effectScope, nextTick, shallowRef } from 'vue';
+import { effectScope, nextTick, shallowRef, watch } from 'vue';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ScenarioDocument } from '../../core/project/schema';
 import { createScenarioEditorSession } from '../../test/scenarioEditorSession';
@@ -28,6 +28,7 @@ import {
 import {
   PREVIEW_HISTORY_LIMIT,
   PREVIEW_IDLE_MS,
+  RECEIPT_BATCH_SIZE,
 } from '../../application/simulation/scenarioSimulationInputs';
 import {
   useScenarioSimulation,
@@ -86,13 +87,19 @@ function withDuration(scenario: ScenarioDocument, durationFrames: number): Scena
 
 async function dragHarness() {
   const scenario = shallowRef(createPerlicaScenario());
-  const run = service.simulateNow(scenario.value, 300);
+  const run = await service.simulate(scenario.value, 300);
   const frames: number[] = [];
+  const simulate = async (current: ScenarioDocument) => {
+    frames.push(current.battle.durationFrames);
+    return run;
+  };
+  const simulateDrag = vi.fn(simulate);
   const scope = effectScope();
   let drag: object | null = null;
   vi.useFakeTimers();
   onTestFinished(() => {
     scope.stop();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
   const result = scope.run(() =>
@@ -101,10 +108,8 @@ async function dragHarness() {
       currentDrag: () => drag,
       service: {
         subscribePerformance: () => () => {},
-        simulate: async current => {
-          frames.push(current.battle.durationFrames);
-          return run;
-        },
+        simulate,
+        simulateDrag,
       },
     }),
   )!;
@@ -113,6 +118,7 @@ async function dragHarness() {
   return {
     result,
     frames,
+    simulateDrag,
     move(frame: number) {
       scenario.value = withDuration(scenario.value, frame);
     },
@@ -126,8 +132,154 @@ async function dragHarness() {
   };
 }
 
+function mockDisplayFrames() {
+  const request = vi.fn((_callback: FrameRequestCallback) => 1);
+  vi.stubGlobal('requestAnimationFrame', request);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  return () => request.mock.calls.at(-1)![0](performance.now());
+}
+
+async function longDragHarness() {
+  const initial = createPerlicaScenario();
+  const scenario = shallowRef(initial);
+  const scope = effectScope();
+  let drag: object | null = null;
+  const releases: ReturnType<typeof vi.fn>[] = [];
+  const rows = Array.from({ length: RECEIPT_BATCH_SIZE }, (_, sequence) => ({
+    sequence,
+    frame: 1,
+    time: 1 / 30,
+    event: 'SkillInputProcessed',
+  }));
+  const simulate = vi.fn(async (_: ScenarioDocument, frame: number) => {
+    const release = vi.fn();
+    releases.push(release);
+    const receiptHistory = new TimelinePreview(
+      { length: rows.length, prefix: 0, rows, frame },
+      { release, totals: vi.fn(), damage: vi.fn(), originGraph: vi.fn(), history: vi.fn() },
+    );
+    return { frame, receiptHistory } as TimelineSimulationRun;
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    scope.stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  const result = scope.run(() =>
+    useScenarioSimulation({
+      scenario,
+      currentDrag: () => drag,
+      service: { simulate, simulateDrag: simulate, subscribePerformance: () => () => {} },
+    }),
+  )!;
+  await vi.advanceTimersByTimeAsync(0);
+  drag = {};
+  return {
+    result,
+    releases,
+    simulate,
+    move(frame: number) {
+      scenario.value = withDuration(initial, frame);
+    },
+    release() {
+      drag = null;
+      return result.ensureCurrentSimulation();
+    },
+  };
+}
+
 describe('useScenarioSimulation', () => {
-  it('快拖动立即模拟，落点过期才合并，短暂停顿发布最新结果后恢复即时预览', async () => {
+  it('连续移动时用刚完成的回执预览状态，正式结果和详情保持原样', async () => {
+    const { result, move, releases, simulate, release } = await longDragHarness();
+    const initial = result.published.value;
+    move(301);
+    vi.advanceTimersByTime(25);
+    move(302);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.dragPreview.value?.frame).toBe(301);
+    expect(result.published.value).toBe(initial);
+    expect(result.stale.value).toBe(true);
+    expect(releases[1]).toHaveBeenCalledOnce();
+    for (const frame of [303, 304, 305]) {
+      await vi.advanceTimersByTimeAsync(20);
+      move(frame);
+    }
+    expect(simulate).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(result.dragPreview.value?.frame).toBe(305);
+    expect(releases[2]).not.toHaveBeenCalled();
+    expect(await release()).toBe(true);
+    expect(result.dragPreview.value).toBeNull();
+    expect(result.run.value?.frame).toBe(305);
+    expect(simulate).toHaveBeenCalledTimes(3);
+    expect(releases[2]).not.toHaveBeenCalled();
+  });
+
+  it('落点停稳后直接发布，取消和重置释放临时结果并取消延迟发布', async () => {
+    const { result, move, releases, simulate } = await longDragHarness();
+    move(301);
+    vi.advanceTimersByTime(20);
+    await vi.advanceTimersByTimeAsync(19);
+    expect(result.dragPreview.value?.frame).toBe(301);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(result.dragPreview.value).toBeNull();
+    expect(result.run.value?.frame).toBe(301);
+    expect(simulate).toHaveBeenCalledTimes(2);
+    move(304);
+    await vi.advanceTimersByTimeAsync(30);
+    move(302);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(result.dragPreview.value?.frame).toBe(302);
+    move(301);
+    expect(result.dragPreview.value).toBeNull();
+    expect(releases[2]).toHaveBeenCalledOnce();
+    move(303);
+    vi.advanceTimersByTime(20);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.dragPreview.value?.frame).toBe(303);
+    result.resetPublication();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(result.published.value).toBeNull();
+    expect(result.dragPreview.value).toBeNull();
+    for (const release of releases) expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('过慢且过期的回执不参与预览，松手后只发布最新落点', async () => {
+    const { result, move, release, releases } = await longDragHarness();
+    move(301);
+    vi.advanceTimersByTime(80);
+    move(302);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.dragPreview.value).toBeNull();
+    expect(releases[1]).toHaveBeenCalledOnce();
+    expect(await release()).toBe(true);
+    expect(result.run.value?.frame).toBe(302);
+  });
+
+  it('先绘制指针帧，再显示状态，松手后排队的预览不能覆盖正式结果', async () => {
+    const { result, move, release } = await longDragHarness();
+    const paint = mockDisplayFrames();
+    move(301);
+    vi.advanceTimersByTime(20);
+    await vi.advanceTimersByTimeAsync(0);
+    paint();
+    expect(result.dragPreview.value).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.dragPreview.value?.frame).toBe(301);
+    for (const frame of [302, 303, 304]) {
+      await vi.advanceTimersByTimeAsync(20);
+      move(frame);
+    }
+    await vi.advanceTimersByTimeAsync(15);
+    paint();
+    expect(await release()).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(result.dragPreview.value).toBeNull();
+    expect(result.run.value?.frame).toBe(304);
+  });
+
+  it('拖动先立即模拟，落点过期后合并，短暂停顿时补算最新结果', async () => {
     const { result, frames, move } = await dragHarness();
     move(301);
     await Promise.resolve();
@@ -155,25 +307,115 @@ describe('useScenarioSimulation', () => {
     expect(frames).toEqual([300, 301, 302]);
   });
 
-  it('持续移动会重新试算，松手时跳过剩余等待且不会重复启动', async () => {
+  it('持续移动时首次过期后 50 ms 试算最新落点，松手跳过剩余等待', async () => {
     const { result, frames, move, release } = await dragHarness();
     move(301);
     move(302);
-    // 每 16 ms 一次移动，直到上个结果过期后的第 160 ms。
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 3; i++) {
       await vi.advanceTimersByTimeAsync(16);
       move(303 + i);
     }
-    expect(frames).toEqual([300, 301, 311, 312]);
-    move(313);
+    expect(frames).toEqual([300, 301]);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(frames).toEqual([300, 301, 305]);
+    move(306);
+    move(307);
     await Promise.resolve();
-    expect(frames.at(-1)).toBe(312);
+    expect(frames.at(-1)).toBe(306);
     const done = release();
-    expect(frames.at(-1)).toBe(313);
+    expect(frames.at(-1)).toBe(307);
     expect(await done).toBe(true);
     await vi.advanceTimersByTimeAsync(200);
-    expect(result.published.value?.scenario.battle.durationFrames).toBe(313);
-    expect(frames).toEqual([300, 301, 311, 312, 313]);
+    expect(result.published.value?.scenario.battle.durationFrames).toBe(307);
+    expect(frames).toEqual([300, 301, 305, 306, 307]);
+  });
+
+  it('反复丢弃时逐步延长等待，追上后下一次过期重新短等', async () => {
+    const { frames, move } = await dragHarness();
+    let frame = 301;
+    async function expectRetries(delays: number[]) {
+      move(frame++);
+      for (const delay of delays) {
+        // 上一轮定时器刚刚启动模拟，在它返回前就移动到新落点。
+        move(frame++);
+        await Promise.resolve();
+        const count = frames.length;
+        for (let t = 10; t < delay; t += 10) {
+          vi.advanceTimersByTime(10);
+          move(frame++);
+        }
+        expect(frames).toHaveLength(count);
+        vi.advanceTimersByTime(10);
+        expect(frames).toHaveLength(count + 1);
+        expect(frames.at(-1)).toBe(frame - 1);
+      }
+    }
+    await expectRetries([50, 100, 160, 160]);
+    await expectRetries([50]);
+  });
+
+  it('连续长帧只合并预览，松手发布最后落点并停止采样', async () => {
+    const { frames, move, release, result, simulateDrag } = await dragHarness();
+    const paint = mockDisplayFrames();
+    move(301);
+    paint();
+    await vi.advanceTimersByTimeAsync(30);
+    paint();
+    move(302);
+    expect(frames).toEqual([300, 301]);
+    await vi.advanceTimersByTimeAsync(3);
+    expect(frames.at(-1)).toBe(302);
+    await vi.advanceTimersByTimeAsync(27);
+    paint();
+    move(303);
+    await vi.advanceTimersByTimeAsync(16);
+    move(304);
+    expect(frames.at(-1)).toBe(302);
+    await vi.advanceTimersByTimeAsync(7);
+    expect(frames.at(-1)).toBe(304);
+    move(305);
+    expect(result.stale.value).toBe(true);
+    expect(await release()).toBe(true);
+    expect(cancelAnimationFrame).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(frames).toEqual([300, 301, 302, 304, 305]);
+    expect(result.stale.value).toBe(false);
+    expect(simulateDrag).toHaveBeenCalledTimes(4);
+    move(306);
+    expect(frames.at(-1)).toBe(306);
+    expect(simulateDrag).toHaveBeenCalledTimes(4);
+  });
+
+  it('高刷新率下漏帧也会合并，连续平稳后在同一手势内恢复即时预览', async () => {
+    const { frames, move } = await dragHarness();
+    const paint = mockDisplayFrames();
+    move(301);
+    paint();
+    await vi.advanceTimersByTimeAsync(8);
+    paint();
+    await vi.advanceTimersByTimeAsync(16);
+    paint();
+    move(302);
+    expect(frames.at(-1)).toBe(301);
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(8);
+      paint();
+      move(303 + i);
+    }
+    expect(frames.at(-1)).toBe(308);
+    await vi.advanceTimersByTimeAsync(8);
+    move(309);
+    expect(frames.at(-1)).toBe(309);
+  });
+
+  it('旧手势的在途结果不延迟下一次拖动的首次预览', async () => {
+    const { result, frames, move, nextDrag } = await dragHarness();
+    move(301);
+    nextDrag();
+    move(302);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(frames).toEqual([300, 301, 302]);
+    expect(result.published.value?.scenario.battle.durationFrames).toBe(302);
   });
 
   it('退回已发布落点、下一次手势和项目重置均不沿用上次拖动的等待', async () => {
@@ -651,6 +893,28 @@ describe('useScenarioSimulation', () => {
     expect(result.published.value).toBeNull();
     scope.stop();
   });
+  it('切走再返回原方案时，不显示上一次请求迟到的错误', async () => {
+    const initial = createPerlicaScenario();
+    const simulate = vi
+      .fn(service.simulate.bind(service))
+      .mockRejectedValueOnce(new Error('旧请求'));
+    const harness = createHarness(initial, { simulate, subscribePerformance: () => () => {} });
+    const { scenario, result } = harness;
+    const onError = vi.fn();
+    const stop = watch(result.error, onError, { flush: 'sync' });
+    try {
+      scenario.value = { ...initial, id: 'other' };
+      scenario.value = initial;
+      expect(await result.ensureCurrentSimulation()).toBe(true);
+      expect(simulate).toHaveBeenCalledTimes(2);
+      expect(onError).not.toHaveBeenCalled();
+      expect(result.published.value?.scenario).toBe(initial);
+    } finally {
+      stop();
+      harness.stop();
+    }
+  });
+
   it('does not retain another scenario result while waiting or after failure', async () => {
     const scenario = shallowRef(createPerlicaScenario());
     let fail = false;
