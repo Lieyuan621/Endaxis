@@ -13,7 +13,7 @@ import type {
   TimelineDocumentIdKind,
 } from '../../../application/editor/projectDocumentIdAllocator';
 import { copyTimelineActions, copyTimelineItems, pasteTimelineActions } from './timelineClipboard';
-import { collectTimelineItems, timelineItemKey } from './timelineItems';
+import { collectTimelineItems, removeTimelineItems, timelineItemKey } from './timelineItems';
 
 function ids(): TimelineDocumentIdAllocator {
   const counters = new Map<TimelineDocumentIdKind, number>();
@@ -91,6 +91,51 @@ function scenario(): ScenarioDocument {
 }
 
 describe('timelineClipboard', () => {
+  it('剪切空槽位的切人标记和技能后，能一起粘回同一方案并保留帧差', () => {
+    const source = scenario();
+    source.markers.push({
+      kind: 'controlSwitch',
+      id: 'switch',
+      frame: 25,
+      owner: operatorOwner(source, 1),
+    });
+    const items = [...collectTimelineItems(source).values()].filter(item =>
+      ['switch', 'cast:1'].includes(item.ref.id),
+    );
+    const clipboard = copyTimelineItems(source, items, new Map())!;
+    const cut = removeTimelineItems(source, items);
+    const pasted = pasteTimelineActions(cut, clipboard, 100, ids());
+    expect(pasted.rejection).toBeUndefined();
+    expect(pasted.scenario.markers).toContainEqual({
+      kind: 'controlSwitch',
+      id: 'controlSwitch:new:1',
+      frame: 100,
+      owner: { scope: 'emptySlot', trackIndex: 1 },
+    });
+    expect(pasted.scenario.tracks[0]!.skillCasts.at(-1)!.placement).toEqual({ startFrame: 105 });
+  });
+
+  it('空槽位被占用或切换方案时，拒绝粘贴空槽位的标记', () => {
+    const source = scenario();
+    source.markers.push({
+      kind: 'controlSwitch',
+      id: 'switch',
+      frame: 25,
+      owner: operatorOwner(source, 1),
+    });
+    const item = collectTimelineItems(source).get(
+      timelineItemKey({ kind: 'controlSwitch', id: 'switch' }),
+    )!;
+    const clipboard = copyTimelineItems(source, [item], new Map())!;
+    const occupied = scenario();
+    occupied.tracks[1] = { ...occupied.tracks[0]!, id: 'track:1', skillCasts: [] };
+    for (const target of [occupied, createEmptyScenario('other', '其他方案')]) {
+      const pasted = pasteTimelineActions(target, clipboard, 100, ids());
+      expect(pasted.rejection).toBe('unmatchedTracks');
+      expect(pasted.scenario).toBe(target);
+    }
+  });
+
   it('复制极限闪避时保留方向、目标和成功延迟，粘贴只重建标签 ID 与起点', () => {
     const original = scenario();
     original.markers = [
