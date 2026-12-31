@@ -79,6 +79,33 @@ describe('time-dilation drag preview', () => {
   });
   const facts = prepareTimeDilationDragPreview(entries, bands, 100);
 
+  it('终结技恰好贴边被替换，向前拖开后不把动作时长占位值当作实际寿命', () => {
+    const touching = [
+      { ...bands[0]!, startFrame: 244, endFrame: 300 },
+      { ...bands[1]!, startFrame: 300, endFrame: 350 },
+    ];
+    const start = (id: number, frame: number, sourceCastId: string) =>
+      entry(id, frame, 'TimeDilationStarted', {
+        instanceId: id,
+        kind: 'global',
+        slot: 'ultimate',
+        sourceCastId,
+        priority: 100,
+        durationSeconds: Number.MAX_VALUE,
+      });
+    const receipts = [
+      start(1, 244, 'a'),
+      entry(2, 300, 'TimeDilationEnded', { instanceId: 1, reason: 'replaced' }),
+      start(2, 300, 'b'),
+    ];
+    const preview = projectTimeDilationDragPreview(
+      touching,
+      prepareTimeDilationDragPreview(receipts, touching, 900),
+      new Map([['a', -40]]),
+    );
+    expect(preview[0]).toMatchObject({ startFrame: 204, endFrame: 260 });
+  });
+
   it('restores an interrupted band immediately when its replacement moves later', () => {
     expect(projectTimeDilationDragPreview(bands, facts, new Map([['b', 25]]))).toEqual(
       [

@@ -17,6 +17,7 @@ interface MoveGesture {
   readonly pointerKey: string;
   readonly baseScenario: ScenarioDocument;
   readonly plan: TimelineMovePlan;
+  readonly resolveDelta?: (delta: number) => number | null;
   readonly grabOffset: number;
   readonly anchorFrame: number;
   readonly initialX: number;
@@ -43,7 +44,7 @@ interface Options {
   readonly commit: (name: string, command: (s: ScenarioDocument) => ScenarioDocument) => boolean;
   readonly simulate: () => Promise<boolean>;
   readonly blocked: () => void;
-  readonly resolveDelta?: (plan: TimelineMovePlan, delta: number) => number | null;
+  readonly prepareDelta?: (plan: TimelineMovePlan) => (delta: number) => number | null;
   readonly dropped?: (event: PointerEvent, items: readonly TimelineItem[]) => void;
 }
 
@@ -104,7 +105,7 @@ export function useTimelineItemMove(options: Options) {
       current.anchorFrame + current.plan.minimumDelta,
     );
     const requested = frame - current.anchorFrame;
-    const delta = options.resolveDelta ? options.resolveDelta(current.plan, requested) : requested;
+    const delta = current.resolveDelta ? current.resolveDelta(requested) : requested;
     if (delta === null || (current.dragStarted && delta === current.delta)) return;
     const result = moveTimelineItems(current.baseScenario, current.plan, delta);
     gesture.value = { ...current, delta: result.delta, dragStarted: true };
@@ -239,6 +240,8 @@ export function useTimelineItemMove(options: Options) {
       pointerKey: key,
       baseScenario: options.scenario.value,
       plan,
+      // 整次拖动使用按下时的演出区间，避免中途发布的模拟反过来改变吸附位置。
+      resolveDelta: options.prepareDelta?.(plan),
       anchorFrame: anchor.frame!,
       grabOffset: pointerFrame(event.clientX) - anchor.frame!,
       initialX: event.clientX,

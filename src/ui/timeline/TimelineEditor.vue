@@ -276,6 +276,9 @@ import { projectRossiComboSuccessCastIds } from '../operators/rossi/comboSuccess
 import { appendProjectScenarios } from '../../application/editor/projectTransfer';
 import {
   filterHideUiPlacementReceipts,
+  hideUiDurations,
+  initialHideUiFrames,
+  placementInput,
   projectHideUiPlacementIntervals,
   snapSkillPlacementDelta,
 } from './interaction/hideUiPlacement';
@@ -691,10 +694,13 @@ const passiveUiDetailTitle = ref('');
 const operatorDefinitionRevision = ref(0);
 // 悬停只影响连线和时间膨胀图层，轨道列表不订阅它。
 const skillHover = shallowReactive<{ castId: string | null }>({ castId: null });
+interface CopiedTimelineActions {
+  kind: 'actions';
+  data: TimelineActionClipboard;
+  readonly presentationFrames: readonly (number | undefined)[];
+}
 const editorClipboard = shallowRef<
-  | { kind: 'actions'; data: TimelineActionClipboard }
-  | { kind: 'enemy'; data: EnemyTrackClipboard }
-  | null
+  CopiedTimelineActions | { kind: 'enemy'; data: EnemyTrackClipboard } | null
 >(null);
 const cursorFrame = ref(30);
 const timelineSeekFrame = ref<number | null>(null);
@@ -2279,7 +2285,7 @@ const {
   commit: commitScenario,
   simulate: ensureCurrentSimulation,
   blocked: () => ElMessage.warning(t('timelineGrid.action.locked')),
-  resolveDelta: resolveHideUiMoveDelta,
+  prepareDelta: prepareHideUiMove,
   dropped: (event, items) => {
     itemClickSequence = null;
     if (items.length === 1 && items[0]!.ref.kind === 'skill')
@@ -2342,21 +2348,36 @@ const hideUiPlacementReceipts = computed(() =>
 function hideUiPlacementIntervals(excluded: ReadonlySet<string> = new Set()) {
   return projectHideUiPlacementIntervals(hideUiPlacementReceipts.value, excluded);
 }
-function resolveHideUiMoveDelta(plan: TimelineMovePlan, delta: number): number | null {
-  const skills = plan.items.filter(item => item.ref.kind === 'skill');
-  return snapSkillPlacementDelta(
-    skills.flatMap(item => (item.frame === undefined ? [] : [item.frame])),
-    Math.max(plan.minimumDelta, Math.min(plan.maximumDelta, delta)),
-    hideUiPlacementIntervals(new Set(skills.map(item => item.ref.id))),
-    plan.maximumDelta,
+const measuredHideUiFrames = computed(() => hideUiDurations(hideUiPlacementReceipts.value));
+function castHideUiFrames(id: string) {
+  const cast = castsById.value.get(id)?.model;
+  if (!cast || cast.disabled || cast.operationType !== 'ultimate') return;
+  return (
+    measuredHideUiFrames.value.get(id) ??
+    (cast.resolved && initialHideUiFrames(cast.resolved.definition))
   );
+}
+function prepareHideUiMove(plan: TimelineMovePlan, durationFor = castHideUiFrames) {
+  const skills = plan.items.filter(item => item.ref.kind === 'skill');
+  const intervals = hideUiPlacementIntervals(new Set(skills.map(item => item.ref.id)));
+  const inputs = skills.flatMap(({ frame, ref }) =>
+    frame === undefined ? [] : [placementInput(frame, durationFor(ref.id))],
+  );
+  return (delta: number) =>
+    snapSkillPlacementDelta(
+      inputs,
+      Math.max(plan.minimumDelta, Math.min(plan.maximumDelta, delta)),
+      intervals,
+      plan.maximumDelta,
+      plan.minimumDelta,
+    );
 }
 function moveEditableTimelineItems(
   document: ScenarioDocument,
   plan: TimelineMovePlan,
   delta: number,
 ): ScenarioDocument {
-  const snapped = resolveHideUiMoveDelta(plan, delta);
+  const snapped = prepareHideUiMove(plan)(delta);
   return snapped === null ? document : moveTimelineItems(document, plan, snapped).scenario;
 }
 const publishedTimeDilationPreviewFacts = computed(() =>
@@ -4453,23 +4474,26 @@ async function placeGroup(
   variantKey?: string,
   dropPoint?: { x: number; y: number },
 ): Promise<void> {
-  startFrame = Math.max(minimumEditableInputFrame.value, startFrame);
-  const snappedStart = snapSkillPlacementDelta(
-    [startFrame],
-    0,
-    hideUiPlacementIntervals(),
-    battleSettings.value.durationFrames - startFrame,
-  );
-  if (snappedStart === null) return;
-  startFrame += snappedStart;
   const operatorSlug = trackModels.value[trackIndex]?.operatorSlug ?? null;
   const operator =
     operatorSlug === null ? null : editorGameDataRepository.getOperator(operatorSlug);
   if (operator === null) return;
-  const shouldAutoGroup =
-    skillKey === undefined &&
-    operator.skillGroups.find(group => group.key === skillGroupKey)?.operationType ===
-      'basicAttack';
+  const group = operator.skillGroups.find(group => group.key === skillGroupKey);
+  const first =
+    group?.operationType === 'ultimate'
+      ? resolveSkillGroupPlacementSkills(group, operator, variantKey, skillKey)[0]
+      : undefined;
+  startFrame = Math.max(minimumEditableInputFrame.value, startFrame);
+  const snappedStart = snapSkillPlacementDelta(
+    [placementInput(startFrame, first && initialHideUiFrames(first))],
+    0,
+    hideUiPlacementIntervals(),
+    battleSettings.value.durationFrames - startFrame,
+    minimumEditableInputFrame.value - startFrame,
+  );
+  if (snappedStart === null) return;
+  startFrame += snappedStart;
+  const shouldAutoGroup = skillKey === undefined && group?.operationType === 'basicAttack';
   const result = placeLibrarySkillGroup({
     scenario: scenario.value,
     trackIndex,
@@ -5068,10 +5092,7 @@ async function compactSelectedSkills(): Promise<void> {
   commitScenario('compactSelectedSkills', () => compacted);
 }
 
-function pasteClipboardAtTimelinePosition(
-  clipboard: TimelineActionClipboard,
-  frame?: number,
-): void {
+function pasteClipboardAtTimelinePosition(clipboard: CopiedTimelineActions, frame?: number): void {
   const minimumFrame = minimumEditableInputFrame.value;
   const pasteFrame =
     frame ??
@@ -5085,7 +5106,7 @@ function pasteClipboardAtTimelinePosition(
       : pointerMarkerFrame(timelinePointerClientX.value, 0, minimumFrame));
   const result = pasteTimelineActions(
     scenarioSession.snapshot.scenario,
-    clipboard,
+    clipboard.data,
     pasteFrame,
     ids.batch(),
   );
@@ -5103,7 +5124,11 @@ function pasteClipboardAtTimelinePosition(
   const keys = result.itemRefs.map(timelineItemKey);
   const selectedIds = new Set(keys);
   const pastePlan = planTimelineItemMove(collectTimelineItems(result.scenario), selectedIds);
-  const pasteDelta = pastePlan === null ? 0 : resolveHideUiMoveDelta(pastePlan, 0);
+  const durations = new Map(
+    result.skillCastIds.map((id, i) => [id, clipboard.presentationFrames[i]]),
+  );
+  const pasteDelta =
+    pastePlan === null ? 0 : prepareHideUiMove(pastePlan, id => durations.get(id))(0);
   if (pasteDelta === null) return;
   const pastedScenario =
     pastePlan === null
@@ -5122,7 +5147,7 @@ function editSelection(command: SelectionCommand, source: 'menu' | 'shortcut' | 
   if (command === 'paste') {
     if (editorClipboard.value?.kind !== 'actions') return false;
     pasteClipboardAtTimelinePosition(
-      editorClipboard.value.data,
+      editorClipboard.value,
       source === 'menu' ? trackMenu.value?.frame : undefined,
     );
     return true;
@@ -5138,13 +5163,19 @@ function editSelection(command: SelectionCommand, source: 'menu' | 'shortcut' | 
       ? null
       : copyTimelineItems(scenario.value, items, displayedSkillCastStartFrames.value);
   if (command !== 'delete' && !clipboard) return false;
+  // 剪切后原技能和模拟回执都可能已不存在，按复制顺序保留演出时长。
+  const copied: CopiedTimelineActions | null = clipboard && {
+    kind: 'actions',
+    data: clipboard,
+    presentationFrames: clipboard.casts.map(({ cast }) => castHideUiFrames(cast.id)),
+  };
   if (command !== 'copy') {
     if (!commitScenario('removeTimelineItems', current => removeTimelineItems(current, items)))
       return false;
     clearTimelineSelection();
   }
   // 剪切先提交删除，失败时保留选区和上一次复制内容。
-  if (clipboard) editorClipboard.value = { kind: 'actions', data: clipboard };
+  if (copied) editorClipboard.value = copied;
   if (source === 'shortcut' && command !== 'cut')
     ElMessage.success({
       message: t(

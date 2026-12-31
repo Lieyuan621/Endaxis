@@ -2797,7 +2797,7 @@ export const typhoeusChr_0034_typhoea_floating_attack1: SkillDefinition = {
   blackboard: {
     arrow_num: 0,
     atk_scale_base: [0.29, 0.32, 0.35, 0.37, 0.4, 0.43, 0.46, 0.49, 0.52, 0.55, 0.6, 0.65],
-    atk_scale_enhence: 1.6,
+    atk_scale_enhence: 1,
     enchence_burst_damage_rate: [1.1, 1.1, 1.1, 1.15, 1.15, 1.15, 1.2, 1.2, 1.2, 1.25, 1.25, 1.3],
     enhence_arrow: 0,
     have_move_input: 0,
@@ -4275,7 +4275,7 @@ export const typhoeusChr_0034_typhoea_floating_attack2: SkillDefinition = {
   blackboard: {
     arrow_num: 0,
     atk_scale_base: [0.29, 0.32, 0.35, 0.37, 0.4, 0.43, 0.46, 0.49, 0.52, 0.55, 0.6, 0.65],
-    atk_scale_enhence: 1.6,
+    atk_scale_enhence: 1,
     enchence_burst_damage_rate: [1.1, 1.1, 1.1, 1.15, 1.15, 1.15, 1.2, 1.2, 1.2, 1.25, 1.25, 1.3],
     enhence_arrow: 0,
     have_move_input: 0,
@@ -5650,7 +5650,7 @@ export const typhoeusChr_0034_typhoea_floating_attack3: SkillDefinition = {
   blackboard: {
     arrow_num: 0,
     atk_scale_base: [0.29, 0.32, 0.35, 0.37, 0.4, 0.43, 0.46, 0.49, 0.52, 0.55, 0.6, 0.65],
-    atk_scale_enhence: 1.6,
+    atk_scale_enhence: 1,
     enchence_burst_damage_rate: [1.1, 1.1, 1.1, 1.15, 1.15, 1.15, 1.2, 1.2, 1.2, 1.25, 1.25, 1.3],
     enhence_arrow: 0,
     have_move_input: 0,
@@ -7100,7 +7100,7 @@ export const typhoeusChr_0034_typhoea_floating_attack4: SkillDefinition = {
   element: 'nature',
   blackboard: {
     atk_scale_base: [0.29, 0.32, 0.35, 0.37, 0.4, 0.43, 0.46, 0.49, 0.52, 0.55, 0.6, 0.65],
-    atk_scale_enhence: 1.6,
+    atk_scale_enhence: 1,
     enchence_burst_damage_rate: [1.1, 1.1, 1.1, 1.15, 1.15, 1.15, 1.2, 1.2, 1.2, 1.25, 1.25, 1.3],
     enhence_arrow: 0,
     have_move_input: 0,
@@ -8723,7 +8723,7 @@ export const typhoeusChr_0034_typhoea_floating_attack5: SkillDefinition = {
     atb: 23,
     atb_end: 0,
     atk_scale_base: [0.44, 0.49, 0.53, 0.58, 0.62, 0.66, 0.71, 0.75, 0.8, 0.85, 0.92, 1],
-    atk_scale_enhence: 1.6,
+    atk_scale_enhence: 1,
     enchence_burst_damage_rate: [1.1, 1.1, 1.1, 1.15, 1.15, 1.15, 1.2, 1.2, 1.2, 1.25, 1.25, 1.3],
     enhence_arrow: 0,
     poise: 20,

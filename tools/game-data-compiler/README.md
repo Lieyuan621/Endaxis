@@ -54,7 +54,7 @@ npm run rebuild:game-data:local -- --game-root "<游戏安装目录>" --ake-tool
 
 可追加 `--timelines "<项目文件或目录>"`，让两版打开并模拟相同的存档。这个参数可重复使用，目录下的所有 JSON 都按项目处理。即使不提供存档，也会为每名干员运行单目标和双目标技能组合。新增干员只在新版检查。
 
-已有候选或已更新工作树时，可单独复查，无需重新导出游戏资源。
+已有候选或已更新工作树时，可单独复查，无需重新导出游戏资源。请先按[开发指南](../../docs/development/README.md#环境与启动)准备 Rust 和 Wasm 编译目标。独立命令会先构建当前内核，再在临时目录中用基准提交自己的构建脚本编译旧版内核。对照结束后只保留报告。
 
 ```powershell
 npm run audit:game-data:update -- --base HEAD --timelines "<存档目录>"

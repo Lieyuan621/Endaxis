@@ -17,6 +17,7 @@ import {
 import { requireNonNegativeInteger, requireRecord } from '../../source/primitives.ts';
 import { resolveSkillElement, type SkillPatchSource } from '../../source/skillPatch.ts';
 import type { OperatorActiveSkillTypeSource } from './activeSkills.ts';
+import { normalizeTyphoeusArrowBlackboard } from './typhoeus.ts';
 
 /** 已编译的正式技能子集；来源身份、黑板与消耗帧必填，不接受尚未接入的事件字段。 */
 export type CompiledOperatorActiveSkillRuntimeDefinitionSource = Readonly<
@@ -85,6 +86,9 @@ export function compileOperatorActiveSkillRuntimeDefinitionSource(input: {
     cast.startCdFrame,
     `${input.sourcePath}.castData.startCdFrame`,
   );
+  const blackboard = Object.fromEntries(
+    Object.entries(runtime.blackboard).map(([key, values]) => [key, collapse(values)]),
+  );
   const definition: CompiledOperatorActiveSkillRuntimeDefinitionSource = {
     actionGraph: runtime.actionGraph,
     ...(runtime.skillTags === undefined ? {} : { skillTags: runtime.skillTags }),
@@ -97,9 +101,7 @@ export function compileOperatorActiveSkillRuntimeDefinitionSource(input: {
     ...(input.skillType === 'dodge'
       ? {}
       : { element: resolveSkillElement(root.iconBgType, input.patch, input.sourcePath) }),
-    blackboard: Object.fromEntries(
-      Object.entries(runtime.blackboard).map(([key, values]) => [key, collapse(values)]),
-    ),
+    blackboard: normalizeTyphoeusArrowBlackboard(input.key, blackboard),
     timelineBlockFrames: runtime.timelineBlockFrames,
     // SkillData.duration getter 使用 max(durationFrame, 1) / 30；正式契约保存运行时帧语义。
     naturalDurationFrames: Math.max(runtime.durationFrame, 1),

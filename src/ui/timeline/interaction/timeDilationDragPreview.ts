@@ -38,6 +38,13 @@ export function prepareTimeDilationDragPreview(
     else if (entry.event === 'TimeDilationEnded') ends.set(id, entry);
     else rejected.push(entry);
   }
+  // 计时曲线在 elapsed > duration 的第一帧结束。动作控制的终结技使用
+  // Number.MAX_VALUE 占位，贴边也可能收到 replaced，此时只能沿用已发布的宽度。
+  function timedEndFrame(startFrame: number, duration: number): number | undefined {
+    const frames = Math.ceil(duration * PROJECT_FPS);
+    if (duration < 0 || !Number.isSafeInteger(frames)) return undefined;
+    return Math.min(startFrame + frames + 1, simulationEndFrame);
+  }
   function readFact(
     start: CombatReceiptEntry | undefined,
     band: TimelineTimeDilationBand,
@@ -55,11 +62,9 @@ export function prepareTimeDilationDragPreview(
     ) {
       return null;
     }
-    // 被替换的回执只含实际截断帧；恢复其原本寿命，才能预览拖开后的区间。
-    // 运行时在 elapsed > duration 的下一帧结束，故正好是 ceil(duration * fps) + 1。
     const naturalEndFrame =
-      end?.data?.reason === 'replaced' && duration >= 0
-        ? Math.min(band.startFrame + Math.ceil(duration * PROJECT_FPS) + 1, simulationEndFrame)
+      end?.data?.reason === 'replaced'
+        ? (timedEndFrame(band.startFrame, duration) ?? band.endFrame)
         : band.endFrame;
     return { band, slot, priority, naturalEndFrame, sequence: start!.sequence };
   }
@@ -74,12 +79,14 @@ export function prepareTimeDilationDragPreview(
     const sourceCastId = entry.data.sourceCastId;
     if (typeof instanceId !== 'number' || typeof sourceCastId !== 'string') continue;
     const duration = entry.data.durationSeconds;
-    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) continue;
+    if (typeof duration !== 'number') continue;
+    const endFrame = timedEndFrame(entry.frame, duration);
+    if (endFrame === undefined) continue;
     const band: TimelineTimeDilationBand = {
       instanceId,
       kind: 'global',
       startFrame: entry.frame,
-      endFrame: Math.min(entry.frame + Math.ceil(duration * PROJECT_FPS) + 1, simulationEndFrame),
+      endFrame,
       sourceCastId,
     };
     const fact = readFact(entry, band);

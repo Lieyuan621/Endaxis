@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Catalog, UpdateRuntime } from './contract.ts';
@@ -15,6 +16,7 @@ import {
 import { graphVocabulary } from './compare.ts';
 
 const projectRoot = path.resolve(import.meta.dirname, '../../../..');
+const battleBuild = 'packages/battle-kernel/bridge/build.mjs';
 const snapshotPaths = [
   'src',
   'packages',
@@ -31,23 +33,35 @@ export function resolveCommit(ref: string) {
   }).trim();
 }
 
+export function buildBattle(root = projectRoot) {
+  execFileSync(process.execPath, [battleBuild], { cwd: root, stdio: 'inherit' });
+}
+
 /** 只取已选本地提交中的运行时、定义和配置，不切换分支，不把未提交文件混入基准。 */
 export async function extractBase(commit: string, dir: string) {
-  const archive = execFileSync(
-    'git',
-    ['archive', '--format=zip', '-0', commit, '--', ...snapshotPaths, 'public'],
-    {
-      cwd: projectRoot,
-      maxBuffer: 128 * 1024 * 1024,
-    },
-  );
-  for (const [file, bytes] of Object.entries(unzipSync(archive))) {
+  const paths = [...snapshotPaths, 'public', 'tsconfig.app.json'];
+  const archive = execFileSync('git', ['archive', '--format=zip', '-0', commit, '--', ...paths], {
+    cwd: projectRoot,
+    maxBuffer: 128 * 1024 * 1024,
+  });
+  const files = unzipSync(archive);
+  if (!files[battleBuild]) throw new Error(`基准提交 ${commit} 缺少战斗内核构建脚本，无法对照`);
+  for (const [file, bytes] of Object.entries(files)) {
     if (file.endsWith('/')) continue;
     const dest = path.resolve(dir, file);
     if (!dest.startsWith(dir + path.sep)) throw new Error(`无效的 Git 路径 ${file}`);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.writeFile(dest, bytes);
   }
+
+  // setup:rust 安装在工作树的 tmp 下，快照中的构建脚本也按仓库根目录查找它。
+  const rust = path.join(projectRoot, 'tmp/rust');
+  if (existsSync(rust)) {
+    await fs.mkdir(path.join(dir, 'tmp'), { recursive: true });
+    await fs.symlink(rust, path.join(dir, 'tmp/rust'), 'junction');
+  }
+  // Git 不含生成的 Wasm 和协议文件，必须使用基准提交自己的构建脚本。
+  buildBattle(dir);
 }
 
 export async function loadVersion(

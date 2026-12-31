@@ -1,6 +1,14 @@
 import { expect, it } from 'vitest';
 import type { CombatReceiptEntry } from '../../../core/combat/receipt/combatReceipt';
-import { projectHideUiPlacementIntervals, snapSkillPlacementDelta } from './hideUiPlacement';
+import { perlica } from '../../../data/operators/perlica.generated';
+import { resolveSkillGroupPlacementSkills } from '../../../application/editor/skillGroupPlacement';
+import {
+  hideUiDurations,
+  initialHideUiFrames,
+  placementInput,
+  projectHideUiPlacementIntervals,
+  snapSkillPlacementDelta,
+} from './hideUiPlacement';
 
 const event = (frame: number, active: boolean, sourceActionId = 'cast'): CombatReceiptEntry => ({
   sequence: frame,
@@ -42,6 +50,7 @@ it('ignores the moved source and follows direct boolean writes rather than refer
     { startFrame: 5, endFrame: 21 },
   ]);
   expect(projectHideUiPlacementIntervals(entries, new Set(['first', 'second']))).toEqual([]);
+  expect(hideUiDurations(entries).size).toBe(0);
 });
 
 it('does not invent a natural end for an interval still active at the simulation boundary', () => {
@@ -49,4 +58,39 @@ it('does not invent a natural end for an interval still active at the simulation
     { startFrame: 5, endFrame: Infinity },
   ]);
   expect(snapSkillPlacementDelta([10], 0, [{ startFrame: 5, endFrame: Infinity }])).toBeNull();
+});
+
+it('较早的终结技向右移动时保留整段演出，越过起点后吸附到另一侧', () => {
+  const entries = [
+    event(150, true, 'moving'),
+    event(205, false, 'moving'),
+    event(300, true, 'fixed'),
+    event(352, false, 'fixed'),
+  ];
+  const fixed = projectHideUiPlacementIntervals(entries, new Set(['moving']));
+  const input = placementInput(150, hideUiDurations(entries).get('moving'));
+  const snap = (frame: number) => 150 + snapSkillPlacementDelta([input], frame - 150, fixed)!;
+  expect([243, 244, 245, 299, 300, 352, 353, 354].map(snap)).toEqual([
+    243, 244, 244, 244, 353, 353, 353, 354,
+  ]);
+  expect(snapSkillPlacementDelta([input], 150, fixed, 180)).toBeNull();
+});
+
+it('整组移动时保留相对位置，左侧不足以容纳演出时跳过冲突区间', () => {
+  const input = placementInput(10, 56);
+  const fixed = [{ startFrame: 50, endFrame: 100 }];
+  expect(snapSkillPlacementDelta([input], 0, fixed, 200, -10)).toBe(90);
+  expect(snapSkillPlacementDelta([input], 0, fixed, 200, -20)).toBe(-16);
+  expect(snapSkillPlacementDelta([input, 80], 0, fixed, 200, -20)).toBe(90);
+  expect(snapSkillPlacementDelta([input], 0, fixed, 89, -10)).toBeNull();
+});
+
+it('首次放置按演出结束后的首个输入帧避让，不用技能块全长或冻屏长度', () => {
+  const group = perlica.skillGroups.find(g => g.key === 'ultimate')!;
+  const [skill] = resolveSkillGroupPlacementSkills(group, perlica);
+  const frames = initialHideUiFrames(skill!);
+  expect(frames).toBe(53);
+  expect(
+    snapSkillPlacementDelta([placementInput(270, frames)], 0, [{ startFrame: 300, endFrame: 356 }]),
+  ).toBe(-23);
 });

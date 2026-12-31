@@ -5,7 +5,13 @@ import { isMain } from './cli.ts';
 import { compareDefinitions } from './updateAudit/compare.ts';
 import { compareReplays, projectFiles } from './updateAudit/replays.ts';
 import { type UpdateReport, markdown, summarize } from './updateAudit/report.ts';
-import { extractBase, loadVersion, reportRoot, resolveCommit } from './updateAudit/versions.ts';
+import {
+  buildBattle,
+  extractBase,
+  loadVersion,
+  reportRoot,
+  resolveCommit,
+} from './updateAudit/versions.ts';
 
 import type { UpdateOptions } from './updateAudit/options.ts';
 
@@ -55,6 +61,7 @@ export async function auditGameDataUpdate(
 ) {
   const files = await projectFiles(options.timelines);
   const base = resolveCommit(options.base);
+  buildBattle();
   await fs.mkdir(parent, { recursive: true });
   const folder = await fs.mkdtemp(path.join(parent, 'run-'));
   const baseRoot = path.join(folder, 'baseline');

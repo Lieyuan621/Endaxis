@@ -14,7 +14,7 @@ function fixture(
   locked = false,
   blocked = false,
   preparation: 'collapsed' | 'expanded' | null = null,
-  resolveDelta?: (plan: TimelineMovePlan, delta: number) => number | null,
+  prepareDelta?: (plan: TimelineMovePlan) => (delta: number) => number | null,
   readOnly = false,
 ) {
   const events = new EventTarget();
@@ -85,7 +85,7 @@ function fixture(
       commit: commitScenario,
       simulate: simulateNow,
       blocked: vi.fn(),
-      resolveDelta,
+      prepareDelta,
     }),
   )!;
   const begin = () =>
@@ -202,20 +202,24 @@ describe('timeline item move lifecycle', () => {
   });
 
   it('snaps the preview and committed input before simulation, with one undo step', async () => {
-    const f = fixture(false, false, null, (plan, delta) =>
-      snapSkillPlacementDelta(
-        plan.anchors.map(item => item.frame!),
-        delta,
-        [{ startFrame: 50, endFrame: 61 }],
-        plan.maximumDelta,
-      ),
-    );
+    const prepare = vi.fn((plan: TimelineMovePlan) => {
+      const starts = plan.anchors.map(item => item.frame!);
+      return (delta: number) =>
+        snapSkillPlacementDelta(
+          starts,
+          delta,
+          [{ startFrame: 50, endFrame: 61 }],
+          plan.maximumDelta,
+        );
+    });
+    const f = fixture(false, false, null, prepare);
     try {
       f.move(55);
       expect(f.scenario.value.tracks[0]!.skillCasts[0]!.placement.startFrame).toBe(61);
       expect(f.simulateNow).not.toHaveBeenCalled();
       f.finish(55);
       await vi.waitFor(() => expect(f.movement.gesture.value).toBeNull());
+      expect(prepare).toHaveBeenCalledTimes(1);
       expect(f.session.snapshot.scenario.tracks[0]!.skillCasts[0]!.placement.startFrame).toBe(61);
       expect(f.commitScenario).toHaveBeenCalledTimes(1);
       expect(f.session.undo()).toBe(true);

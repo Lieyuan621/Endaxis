@@ -98,6 +98,13 @@ describe('Operator 主动技能正式运行定义', () => {
     },
   );
 
+  const twoLevelPatch = {
+    levels: [1, 2],
+    cooldownSeconds: [0, 0],
+    costTypes: [0, 0],
+    costValues: [0, 0],
+  } as const;
+
   it('动态声明进入实例初值，同名等级补丁覆盖初值而不改变来源', () => {
     const source = activeSkillFixture('dynamic');
     source.castData = { startCdFrame: 0 };
@@ -111,19 +118,38 @@ describe('Operator 主动技能正式运行定义', () => {
       value: source,
       sourcePath: 'dynamic',
       context,
-      patch: {
-        levels: [1, 2],
-        blackboard: { atb: [7.5, 8] },
-        cooldownSeconds: [0, 0],
-        costTypes: [0, 0],
-        costValues: [0, 0],
-      },
+      patch: { ...twoLevelPatch, blackboard: { atb: [7.5, 8] } },
     });
     expect(definition.blackboard).toEqual({ count: 0, atb: [7.5, 8] });
     expect(source.blackboard).toEqual([
       { key: 'count', valueDouble: 0, valueStr: '', isDynamic: true },
       { key: 'atb', valueDouble: 3, valueStr: '', isDynamic: true },
     ]);
+  });
+
+  it('猎物清点未解锁时，只有空中普攻的满级预填值需要还原', () => {
+    function compile(key: string, scales: number[]) {
+      return compileOperatorActiveSkillRuntimeDefinitionSource({
+        key,
+        skillType: 'basicAttack',
+        value: { ...activeSkillFixture(key), castData: { startCdFrame: 0 } },
+        sourcePath: key,
+        context,
+        patch: {
+          ...twoLevelPatch,
+          blackboard: { atk_scale_enhence: scales, atk_scale_base: [0.29, 0.32] },
+        },
+      }).blackboard;
+    }
+    const attack = 'chr_0034_typhoea_floating_attack';
+    for (const stage of [1, 2, 3, 4, 5]) {
+      expect(compile(attack + stage, [1.6, 1.6])).toMatchObject({
+        atk_scale_enhence: 1,
+        atk_scale_base: [0.29, 0.32],
+      });
+    }
+    expect(compile(attack + '1', [1.2, 1.6]).atk_scale_enhence).toEqual([1.2, 1.6]);
+    expect(compile(attack + '1_01_projhit', [1.6, 1.6]).atk_scale_enhence).toBe(1.6);
   });
 
   it('从 SkillPatch 恢复等级黑板、战技费用与帧精确冷却', () => {

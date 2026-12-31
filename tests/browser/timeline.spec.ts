@@ -21,6 +21,7 @@ import gloves from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_
 import accessory from '../../src/data/equipment/generated/suit_atb01/item_equip_t4_suit_atb01_edc_01.generated';
 import weapon from '../../src/data/equipment/generated-weapons/funnel/wpn_funnel_0001.generated';
 import { endministrator } from '../../src/data/operators/endministrator.generated';
+import { arclight } from '../../src/data/operators/arclight.generated';
 import { tangtang } from '../../src/data/operators/tangtang.generated';
 import { setTrackOperator } from '../../src/application/editor/trackCommands';
 
@@ -585,6 +586,58 @@ test('拖动终结技跨过其他干员的普攻命中时，冻屏遮罩持续�
   await page.mouse.up();
   await expect(ultimate).not.toHaveClass(/is-moving/);
   expect(await original.evaluate(node => node.isConnected)).toBe(true);
+});
+
+test('从左侧拖近另一条轨道的终结技，贴边、拖开和跨过后均保留完整冻屏', async ({ page }) => {
+  const project = perlicaProject('ultimate', 300);
+  const scenario = project.scenarios[0]!;
+  scenario.tracks[1] = createTestTrack('track-2', arclight.slug);
+  for (const track of scenario.tracks) {
+    if (track) track.initialState = { ultimateEnergy: 100, maxUltimateEnergyOverride: 100 };
+  }
+  project.scenarios[0] = placeSkillGroup({
+    scenario,
+    trackIndex: 1,
+    operator: arclight,
+    skillGroupKey: 'ultimate',
+    startFrame: 150,
+    ids: { allocate: () => crypto.randomUUID() },
+  }).scenario;
+  await openProject(page, project);
+  const casts = page.locator('.timeline-action-block[data-operation-type="ultimate"]');
+  const moving = casts.nth(1);
+  const band = page.locator('.time-dilation-band');
+  const fixed = await box(casts.first());
+  const start = await box(moving);
+  const px = (fixed.x - start.x) / 150;
+  const point = (frame: number) => page.mouse.move(start.x + 15 + (frame - 150) * px, start.y + 25);
+  await point(150);
+  await expect(band).toHaveText('1.87s');
+  async function expectAt(frame: number) {
+    await expect
+      .poll(async () => Math.round(((await box(moving)).x - start.x) / px) + 150)
+      .toBe(frame);
+    await expect(band).toHaveText('1.87s');
+    expect(Math.round((await box(band)).width / px)).toBe(56);
+  }
+  await page.mouse.down();
+  await point(270);
+  await expectAt(244);
+  await page.mouse.up();
+  await expect(moving).not.toHaveClass(/is-moving/);
+  await expectAt(244);
+  // 第二次从贴边位置按下，指针仍在技能内。
+  await point(244);
+  await page.mouse.down();
+  await point(210);
+  await expectAt(210);
+  await point(310);
+  await expectAt(353);
+  await page.mouse.up();
+  await expect(moving).not.toHaveClass(/is-moving/);
+  await expectAt(353);
+  await page.keyboard.press('Control+z');
+  await expectAt(244);
 });
 
 test('拖入连续组后确认插入，并能撤销加入操作', async ({ page }) => {

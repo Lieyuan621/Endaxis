@@ -32,12 +32,26 @@ function hitKey(castId: string, hitId: string, frame: number) {
   return JSON.stringify([castId, hitId, frame]);
 }
 
+type Display = ReturnType<typeof usePublishedSimulationDisplay>;
+type PublishedStatus = Display['publishedStatus']['value'];
+
+// 对照旧提交时，当前审计脚本会加载旧版工作台，效果和物理状态仍是两个独立的 ref。
+interface LegacyDisplayStatus {
+  timelineEffects: { value: PublishedStatus['effects'] };
+  physicalStatusSegments: { value: PublishedStatus['physical'] };
+}
+
+function readPublishedStatus(display: Display | LegacyDisplayStatus) {
+  if ('publishedStatus' in display) return display.publishedStatus.value;
+  return { effects: display.timelineEffects.value, physical: display.physicalStatusSegments.value };
+}
+
 /** 先使用工作台的实际布局，再反查每条伤害回执分配到了哪些入口。同帧合并的图标可以覆盖多条回执。 */
-function inspect(display: ReturnType<typeof usePublishedSimulationDisplay>, casts: Set<string>) {
-  const effects = display.timelineEffects.value;
+function inspect(display: Display, casts: Set<string>) {
+  const { effects, physical } = readPublishedStatus(display);
   const statuses = layoutTimelineStatuses(
     effects.buffs,
-    display.physicalStatusSegments.value,
+    physical,
     display.operatorPassiveUiTimelineSegments.value,
   );
   const receipts = display.hitReceipts.value;
@@ -51,7 +65,7 @@ function inspect(display: ReturnType<typeof usePublishedSimulationDisplay>, cast
   const overviewOwners = new Map<number, string[]>();
   const missingIcons = new Set<string>();
   const sources = display.publishedSources.value;
-  const icon = createCombatObjectIconResolver(display.publishedReceiptEntries.value, sources);
+  const icon = createCombatObjectIconResolver(display.receiptGroups.value.operatorStates, sources);
   const presentationFor = (surface: 'enemy' | 'track') =>
     useBuffPresentation(
       {
@@ -74,17 +88,13 @@ function inspect(display: ReturnType<typeof usePublishedSimulationDisplay>, cast
     const detail = layoutEnemyDetail(viz, id, statuses, attachmentBuffIds);
     const buffs = indexBuffSegments(viz.damageBuffs ?? []);
     function collectHits(target?: string) {
-      const inputs = [
+      const hits = layoutTimelineHits(
         projectTimelineHitOccurrences(receipts, target),
         casts,
         statuses.operatorPassives,
         detail.entityLanes,
-      ] as const;
-      // 旧提交在布局时才排除已挂在状态上的命中，需要额外传入选中敌人的投影。
-      const hits: ReturnType<typeof layoutTimelineHits> =
-        layoutTimelineHits.length === 6
-          ? Reflect.apply(layoutTimelineHits, undefined, [...inputs, viz, () => ''])
-          : layoutTimelineHits(...inputs, () => '');
+        () => '',
+      );
       const markers = new Map<string, string[]>();
       for (const castId of casts) {
         const cast = hits.forCast({ id: castId, hitMarkers: [] });
