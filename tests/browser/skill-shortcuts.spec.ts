@@ -1,6 +1,7 @@
 import { createDefaultOperatorInstance } from '../../src/application/editor/loadoutBuildFactory';
 import { setTrackOperator } from '../../src/application/editor/trackCommands';
 import { si } from '../../src/data/operators/si.generated';
+import { timelineZoomPercentToSliderPosition } from '../../src/ui/timeline/interaction/timelineViewport';
 import { activeSkillEdge, box, expect, openProject, perlicaProject, test } from './helpers';
 
 test.beforeEach(async ({ page }) => {
@@ -151,7 +152,20 @@ test('战技最后一段后可选整组并循环，整组按顺序放置三个�
   for (const [index, name] of ['河山共影', '起墨', '收笔'].entries()) {
     await expect(blocks.nth(index)).toHaveAccessibleName(`战技 ${index + 1} · ${name}`);
   }
-  await expect(blocks.last().locator('.action-label')).toHaveText('C3');
+  const labels = blocks.locator('.action-label');
+  const fullLabels = ['战技 1', '战技 2', '战技 3'];
+  await expect(labels).toHaveText(fullLabels);
+  const block = await box(blocks.last());
+  const label = await box(labels.last());
+  expect(Math.abs(label.y + label.height / 2 - (block.y + block.height / 2))).toBeLessThan(1);
+
+  const scale = page.getByRole('slider', { name: 'SCALE' });
+  const zoom = (percent: number) =>
+    scale.fill(String(Math.round(timelineZoomPercentToSliderPosition(percent))));
+  await zoom(59);
+  await expect(labels).toHaveText(['C1', 'C2', 'C3']);
+  await zoom(60);
+  await expect(labels).toHaveText(fullLabels);
 });
 
 test('收起技能库后仍能选轨和放置，换轨后重新选段，普攻仍然整组优先', async ({ page }) => {

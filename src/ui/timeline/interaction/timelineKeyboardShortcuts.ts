@@ -7,7 +7,7 @@ import {
   type SkillShortcutId,
 } from './timelineShortcutBindings';
 
-/** 普攻从整组开始倒序。其他多段技能从本轮推荐段开始正序轮换，最后选整组。 */
+/** 普攻将指定段提到整组前，其余段倒序。其他多段技能从推荐段开始正序轮换，最后选整组。 */
 export function nextShortcutSkillKey(
   entry: TimelineSkillLibraryEntryViewModel,
   current?: { readonly entryKey: string; readonly skillKey: string | undefined },
@@ -16,10 +16,13 @@ export function nextShortcutSkillKey(
   const { operationType, skills } = entry;
   if (skills.length < 2) return undefined;
   if (operationType === 'basicAttack') {
-    if (current?.entryKey !== entry.entryKey) return undefined;
-    if (current.skillKey === undefined) return skills.at(-1)?.skillKey;
-    const index = skills.findIndex(skill => skill.skillKey === current.skillKey);
-    return skills[index - 1]?.skillKey;
+    const reverse = skills.map(skill => skill.skillKey).reverse();
+    const order =
+      firstSkillKey && reverse.includes(firstSkillKey)
+        ? [firstSkillKey, undefined, ...reverse.filter(key => key !== firstSkillKey)]
+        : [undefined, ...reverse];
+    const index = current?.entryKey === entry.entryKey ? order.indexOf(current.skillKey) : -1;
+    return order[(index + 1) % order.length];
   }
   if (
     operationType !== 'battleSkill' &&

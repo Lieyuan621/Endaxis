@@ -2,7 +2,8 @@
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { useI18n } from 'vue-i18n';
 import TimelineSkillIcon from '../components/TimelineSkillIcon.vue';
-import type { LibrarySegment } from '../timelineSkillLabels';
+import type { LibrarySegment, LibraryVariant } from '../timelineSkillLabels';
+import SkillVariantRow from './SkillVariantRow.vue';
 
 const { scenarioReadOnly } = useTimelineEditorAccess();
 const { t } = useI18n();
@@ -15,11 +16,13 @@ defineProps<{
   edgeColor: string;
   groupSelected: boolean;
   recommendedSkillKey?: string;
+  variants?: readonly LibraryVariant[];
   segments: readonly LibrarySegment[];
 }>();
 
 defineEmits<{
   select: [skillKey?: string];
+  'select-variant': [entryKey: string];
   dragstart: [event: DragEvent, skillKey?: string];
   'touch-skill': [event: TouchEvent, skillKey?: string];
 }>();
@@ -66,6 +69,11 @@ function prepareDrag(event: PointerEvent) {
       <div v-else class="card-bg-deco-empty"></div>
     </div>
 
+    <SkillVariantRow
+      v-if="variants?.length"
+      :variants="variants"
+      @select="$emit('select-variant', $event)"
+    />
     <div v-if="segments.length > 1" class="attack-segment-row" @click.stop>
       <div
         v-for="segment in segments"
@@ -100,7 +108,6 @@ function prepareDrag(event: PointerEvent) {
   </div>
 </template>
 
-<style scoped src="./skillLibraryEdges.css"></style>
 <style scoped>
 .skill-item {
   display: flex;
@@ -179,6 +186,10 @@ function prepareDrag(event: PointerEvent) {
     border-color 0.15s ease,
     color 0.15s ease,
     box-shadow 0.15s ease;
+}
+.attack-segment-chip:last-child {
+  min-width: min-content;
+  word-break: keep-all;
 }
 .attack-segment-chip:not(:last-child)::after {
   content: '>';

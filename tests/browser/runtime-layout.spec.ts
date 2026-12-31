@@ -184,7 +184,8 @@ test.describe('landscape tablet with the persistent skill library', () => {
     userAgent: devices['iPad Pro 11 landscape'].userAgent,
     hasTouch: true,
     isMobile: true,
-    viewport: { width: 1440, height: 900 },
+    // 变种合并后六张卡在 900px 高度能完整放下，缩短视口以覆盖纵向滚动。
+    viewport: { width: 1440, height: 780 },
   });
 
   test('an immediate horizontal drag follows the finger and places a segment only on release', async ({
@@ -199,6 +200,7 @@ test.describe('landscape tablet with the persistent skill library', () => {
     await page.getByText('未设置干员', { exact: true }).nth(1).tap();
     await page.getByText('提弗洛斯', { exact: true }).tap();
     const blocks = page.locator('.timeline-action-block');
+    await expect(library.locator('.skill-card')).toHaveCount(6);
     const card = await box(library.locator('.skill-card').nth(2));
     const swipe = { x: card.x + card.width / 2, y: card.y + card.height / 2 };
     await touchDrag(page, swipe, { x: swipe.x, y: swipe.y - 80 }, 'swipe');

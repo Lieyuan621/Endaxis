@@ -4,8 +4,14 @@ import { projectSkillCastTiming } from '../../../core/projection/timelineDisplay
 import { groupTimelineReceipts } from '../../../core/projection/timelineReceipts';
 import { indexSkillSlotChanges, lastSkillActionFrame } from './skillSlotTimeline';
 
+function actionHistory(
+  events: Pick<CombatReceiptEntry, 'frame' | 'event' | 'sourceId' | 'data'>[],
+) {
+  return events.map((entry, sequence) => ({ ...entry, sequence, time: entry.frame / 30 }));
+}
+
 it('按全队最晚结束的技能推荐，忽略延迟伤害、被拒绝的输入和未归属施放的被动', () => {
-  const events: Pick<CombatReceiptEntry, 'frame' | 'event' | 'data'>[] = [
+  const actions = actionHistory([
     { frame: 0, event: 'SkillStarted', data: { castId: 'first' } },
     { frame: 20, event: 'SkillStarted', data: { castId: 'other' } },
     { frame: 25, event: 'SkillOperableBoundaryReached', data: { castId: 'other' } },
@@ -13,24 +19,20 @@ it('按全队最晚结束的技能推荐，忽略延迟伤害、被拒绝的输�
     { frame: 100, event: 'SkillInputProcessed', data: { castId: 'rejected', accepted: false } },
     { frame: 614, event: 'SkillStarted' },
     { frame: 800, event: 'DamageApplied', data: { castId: 'first' } },
-  ];
-  const actions = events.map((entry, sequence) => ({ ...entry, sequence, time: entry.frame / 30 }));
+  ]);
   expect(lastSkillActionFrame(projectSkillCastTiming(actions))).toBe(39);
   expect(lastSkillActionFrame(projectSkillCastTiming([]))).toBe(0);
 });
 
 it('提前中断取中断帧，尚无操作边界时保留实际起手帧', () => {
-  const timing = {
-    starts: new Map([['a', 10]]),
-    durations: new Map<string, number>(),
-    interruptions: new Map<string, number>(),
-    placements: new Map<string, number>(),
-  };
-  expect(lastSkillActionFrame(timing)).toBe(10);
-  timing.interruptions.set('a', 22);
-  expect(lastSkillActionFrame(timing)).toBe(22);
-  timing.durations.set('a', 40);
-  expect(lastSkillActionFrame(timing)).toBe(22);
+  const actions = actionHistory([
+    { frame: 10, event: 'SkillStarted', data: { castId: 'a' } },
+    { frame: 22, event: 'SkillInterrupted', data: { castId: 'a' } },
+    { frame: 49, event: 'SkillOperableBoundaryReached', data: { castId: 'a' } },
+  ]);
+  expect(lastSkillActionFrame(projectSkillCastTiming(actions.slice(0, 1)))).toBe(10);
+  expect(lastSkillActionFrame(projectSkillCastTiming(actions.slice(0, 2)))).toBe(22);
+  expect(lastSkillActionFrame(projectSkillCastTiming(actions))).toBe(22);
 });
 
 function change(
@@ -49,6 +51,21 @@ function change(
     data: { skillSlotKey, targetSkillKey },
   };
 }
+
+it('梨诺的「姿态中止」直接转为 Buff，当帧恢复战技，后续被拒绝的输入不推进取样', () => {
+  const actions = actionHistory([
+    { frame: 0, event: 'SkillStarted', data: { castId: 'battle' } },
+    change(1, 0, 'end'),
+    { frame: 50, event: 'SkillOperableBoundaryReached', data: { castId: 'battle' } },
+    change(3, 120, 'battle'),
+    { frame: 120, event: 'SkillSwitchedToBuff', data: { castId: 'end' } },
+    { frame: 120, event: 'SkillInputProcessed', data: { castId: 'end', accepted: true } },
+    { frame: 150, event: 'SkillInputProcessed', data: { castId: 'rejected', accepted: false } },
+  ]);
+  const frame = lastSkillActionFrame(projectSkillCastTiming(actions));
+  expect(frame).toBe(120);
+  expect(indexSkillSlotChanges(actions)('track:1', 'battleSkill', frame)).toBe('battle');
+});
 
 it('祀的战技同帧先还原再切到三段，回看前一帧仍显示二段', () => {
   const { actions } = groupTimelineReceipts([

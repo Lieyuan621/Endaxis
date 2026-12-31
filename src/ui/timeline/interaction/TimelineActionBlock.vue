@@ -90,11 +90,8 @@ const TYPE_SHORTHAND: Readonly<Partial<Record<OperationType, string>>> = {
 };
 
 const displayLabel = computed(() => {
-  const compact = props.pxPerFrame * PROJECT_FPS < 30;
-  // 直接用已有块宽估算，缩小时也保留段号。
-  if (props.segment && (compact || props.width < 8 + props.label.length * 11))
-    return props.segment.shortLabel;
-  if (!compact) return props.label;
+  if (props.pxPerFrame * PROJECT_FPS >= 30) return props.label;
+  if (props.segment?.shortLabel) return props.segment.shortLabel;
   return props.operationType === null ? '?' : (TYPE_SHORTHAND[props.operationType] ?? '?');
 });
 
@@ -208,9 +205,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
         aria-hidden="true"
       />
     </template>
-    <span class="action-label" :class="{ 'is-tiny-segment': segment && width < 24 }">{{
-      displayLabel
-    }}</span>
+    <span class="action-label">{{ displayLabel }}</span>
     <template v-if="showDecorations && operationType === 'ultimate' && !disabled">
       <span class="ultimate-side-bar ultimate-side-bar--left" aria-hidden="true"></span>
       <span
@@ -617,16 +612,7 @@ function durationBarStyle(bar: TimelineDurationBar) {
   position: relative;
   z-index: 2;
   flex: 0 0 auto;
-  overflow: visible;
-  text-overflow: clip;
-  white-space: nowrap;
-}
-
-/* 被打断后可能只剩一帧，段号下移以避开相邻的居中文字。 */
-.action-label.is-tiny-segment {
-  position: absolute;
-  bottom: 2px;
-  font-size: 11px;
+  /* 溢出短块的文字不应挡住相邻技能的点击和拖动。 */
   pointer-events: none;
 }
 

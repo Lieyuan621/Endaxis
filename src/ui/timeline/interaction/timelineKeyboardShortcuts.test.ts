@@ -59,11 +59,28 @@ describe('快捷放置技能段', () => {
     } as const;
     const { entryKey } = attack;
     expect(nextShortcutSkillKey(attack)).toBeUndefined();
-    expect(nextShortcutSkillKey(attack, undefined, 'second')).toBeUndefined();
+    expect(nextShortcutSkillKey(attack, undefined, 'missing')).toBeUndefined();
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: undefined })).toBe('heavy');
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'heavy' })).toBe('second');
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'second' })).toBe('first');
     expect(nextShortcutSkillKey(attack, { entryKey, skillKey: 'first' })).toBeUndefined();
+  });
+
+  it('普攻指定段优先，其次整组，再倒序轮换剩余各段，不重复推荐段', () => {
+    const attack = {
+      ...card,
+      operationType: 'basicAttack',
+      skills: [...card.skills, { skillKey: 'heavy', timelineBlockFrames: 30 }],
+    } as const;
+    for (const first of ['heavy', 'second']) {
+      const next = (skillKey?: string) =>
+        nextShortcutSkillKey(attack, { entryKey: attack.entryKey, skillKey }, first);
+      expect(nextShortcutSkillKey(attack, undefined, first)).toBe(first);
+      expect(next(first)).toBeUndefined();
+      expect(next()).toBe(first === 'heavy' ? 'second' : 'heavy');
+      expect(next(next())).toBe('first');
+      expect(next('first')).toBe(first);
+    }
   });
 
   it('单段技能不进入轮换', () => {

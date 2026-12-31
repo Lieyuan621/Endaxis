@@ -1,10 +1,8 @@
-.skill-main-edge,
-.skill-segment-edge {
+.skill-edge-group :is(.skill-main-edge, .skill-variant-button, .skill-segment-edge) {
   position: relative;
 }
 
-.skill-main-edge::before,
-.skill-segment-edge::before {
+.skill-edge-group :is(.skill-main-edge, .skill-variant-button, .skill-segment-edge)::before {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
@@ -13,19 +11,27 @@
   pointer-events: none;
 }
 
-/* 推荐和手动选段都转移亮带，只有手动选择会按下按钮。 */
+/* 形态独立高亮，只有推荐或手选具体段时才将主卡亮带移到该段。 */
 .skill-edge-group:has(.skill-segment-edge:is(.is-recommended, [aria-pressed='true']))
   .skill-main-edge::before,
-.skill-segment-edge:not(.is-recommended, [aria-pressed='true'])::before {
+.skill-edge-group
+  :is(.skill-variant-button, .skill-segment-edge):not(
+    .is-recommended,
+    [aria-pressed='true']
+  )::before {
   opacity: 0.25;
   box-shadow: none;
 }
 
-html:not([data-theme='light']) .skill-main-edge::before {
+html:not([data-theme='light']) .skill-edge-group .skill-main-edge::before {
   box-shadow: 2px 0 10px var(--skill-edge);
 }
 
 html:not([data-theme='light'])
-  .skill-segment-edge:is(.is-recommended, [aria-pressed='true'])::before {
+  .skill-edge-group
+  :is(.skill-variant-button, .skill-segment-edge):is(
+    .is-recommended,
+    [aria-pressed='true']
+  )::before {
   box-shadow: 2px 0 8px color-mix(in srgb, var(--skill-edge) 78%, transparent);
 }

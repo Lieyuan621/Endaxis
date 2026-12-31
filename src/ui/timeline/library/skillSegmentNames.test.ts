@@ -11,7 +11,7 @@ import { rossi } from '../../../data/operators/rossi.generated';
 import { si } from '../../../data/operators/si.generated';
 import en from '../../../i18n/locales/en/common.json';
 import zh from '../../../i18n/locales/zh-CN/common.json';
-import { skillSegmentName } from './skillSegmentNames';
+import { skillSegmentName, skillVariantName } from './skillSegmentNames';
 
 const zhText = createI18n({ legacy: false, locale: 'zh', messages: { zh } }).global;
 const enText = createI18n({ legacy: false, locale: 'en', messages: { en } }).global;
@@ -53,6 +53,17 @@ for (const [operator, type, namesZh, namesEn] of [
     expect(names(enText.t, 'en')).toEqual(namesEn);
   });
 }
+
+it('有独立名称的变种在放置与执行时共用中英文招式名', () => {
+  for (const key of ['chr_0033_camille_normal_skill_2', 'chr_0033_camille_combo_skill_2']) {
+    expect(skillVariantName(key, zhText.t)).toBe('追猎');
+    expect(skillVariantName(key, enText.t)).toBe('Hunter Pursuit');
+  }
+  expect(skillVariantName('chr_0035_liino_normal_skill_end', zhText.t)).toBe('姿态中止');
+  expect(skillVariantName('chr_0035_liino_normal_skill_end', enText.t)).toBe('End Stance');
+  expect(skillVariantName('chr_0033_camille_normal_skill', zhText.t)).toBeUndefined();
+  expect(skillVariantName('chr_0033_camille_normal_skill_2', key => key)).toBeUndefined();
+});
 
 it('未提供组名、未知技能或缺少译文时留给调用方按段号显示', () => {
   expect(skillSegmentName('chr_0036_jsspsi_normal_skill', zhText.t)).toBeUndefined();

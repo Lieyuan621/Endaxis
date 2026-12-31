@@ -14,6 +14,7 @@ export interface TimelineTrackEffectLayout {
 }
 
 export const TIMELINE_TRACK_BASE_HEIGHT = 160;
+export const TIMELINE_ACTION_HEIGHT = 50;
 export const TIMELINE_BUFF_LANE_PITCH = 22;
 export const TIMELINE_UPPER_BUFF_LANE_PITCH = 24;
 /** 旧版紧凑轨道允许压到 50px 技能区上下各留 8px。 */
@@ -32,7 +33,7 @@ function lowerBuffInset(lane: number) {
 
 /** 与旧版一致：下方状态从轨道外缘向上排列，不从技能底边向下挤占附属标记。 */
 export function timelineLowerBuffTop(actionTop: number, lane: number): number {
-  const trackHeight = actionTop * 2 + 50;
+  const trackHeight = actionTop * 2 + TIMELINE_ACTION_HEIGHT;
   return trackHeight - lowerBuffInset(lane) - BUFF_ICON_SIZE;
 }
 
@@ -122,7 +123,7 @@ export function projectTimelineTrackEffectLayout(
         : TIMELINE_TRACK_BASE_HEIGHT,
     ),
   );
-  const baselinePadding = (baselineHeight - 50) / 2;
+  const baselinePadding = (baselineHeight - TIMELINE_ACTION_HEIGHT) / 2;
   if (input.mode === 'compact') {
     return { height: baselineHeight, actionTop: baselinePadding };
   }
@@ -136,7 +137,7 @@ export function projectTimelineTrackEffectLayout(
       : 0;
   const padding = Math.max(baselinePadding, upperNeed, lowerNeed);
 
-  return { height: 50 + padding * 2, actionTop: padding };
+  return { height: TIMELINE_ACTION_HEIGHT + padding * 2, actionTop: padding };
 }
 
 /** 拖动相邻轨道分隔线时保持两行总高度不变；该状态只属于本地视图。 */

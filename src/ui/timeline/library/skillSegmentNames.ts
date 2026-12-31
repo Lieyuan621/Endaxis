@@ -16,14 +16,28 @@ const segmentNameKeys = new Map<string, string | null>([
   ['chr_0039_mimino_normal_skillcombo', 'effects.name.zonePurging'],
 ]);
 
+// 变种按具体招式取名，不能把所有替换战技都叫作「追猎」。放置和委托执行共用同一个名字。
+const variantNameKeys = new Map([
+  ['chr_0033_camille_normal_skill_2', 'skillSegmentNames.hunterPursuit'],
+  ['chr_0033_camille_combo_skill_2', 'skillSegmentNames.hunterPursuit'],
+  ['chr_0035_liino_normal_skill_end', 'skillNames.stanceTermination.name'],
+]);
+
+function translatedName(key: string | undefined, t: (key: string) => string) {
+  if (key === undefined) return undefined;
+  const name = t(key);
+  return name && name !== key ? name : undefined;
+}
+
+export function skillVariantName(skillKey: string, t: (key: string) => string) {
+  return translatedName(variantNameKeys.get(skillKey), t);
+}
+
 export function skillSegmentName(
   skillKey: string,
   t: (key: string) => string,
   getGroupName?: () => string,
 ): string | undefined {
   const key = segmentNameKeys.get(skillKey);
-  if (key === null) return getGroupName?.();
-  if (key === undefined) return undefined;
-  const name = t(key);
-  return name && name !== key ? name : undefined;
+  return key === null ? getGroupName?.() : translatedName(key, t);
 }

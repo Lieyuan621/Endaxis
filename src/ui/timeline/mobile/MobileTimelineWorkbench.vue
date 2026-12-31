@@ -8,6 +8,8 @@ import {
 import TimelineProjectFiles from '../components/TimelineProjectFiles.vue';
 import TimelineScenarioButtons from '../components/TimelineScenarioButtons.vue';
 import TimelineSkillIcon from '../components/TimelineSkillIcon.vue';
+import SkillVariantRow from '../library/SkillVariantRow.vue';
+import type { LibraryCardSelection, LibraryVariant } from '../timelineSkillLabels';
 import { useScenarioRename, type TimelineProjectMenu } from '../useTimelineProjectMenu';
 
 import type { LoadoutDialog, LoadoutDialogContent } from '../library/useTimelineLoadoutEditor';
@@ -65,6 +67,7 @@ import {
 } from './mobileCastPresentation';
 
 export interface MobileLibraryEntry {
+  cardKey: string;
   entryKey: string;
   groupLabel: string;
   name: string;
@@ -74,16 +77,17 @@ export interface MobileLibraryEntry {
   icon: string;
   durationFrames: number;
   recommendedSkillKey?: string;
+  variants?: readonly LibraryVariant[];
   skills: readonly { skillKey: string; label: string; segmentName?: string; icon?: string }[];
 }
 
-type LibrarySelection = { entryKey: string; skillKey?: string; label: string };
+type LibrarySelection = LibraryCardSelection & { label: string };
 
 const props = defineProps<{
   menu: TimelineProjectMenu;
   hasRecording?: boolean;
   tracks: readonly MobileTrack[];
-  resolveLibrary: (selection: LibrarySelection | null) => readonly MobileLibraryEntry[];
+  resolveLibrary: (selection: LibraryCardSelection | null) => readonly MobileLibraryEntry[];
   selectedTrack: TrackIndex;
   selectedCastId: string | null;
   selectedDamage: MobileCastDamage;
@@ -195,7 +199,8 @@ const { renaming, renameDraft, beginRename, finishRename, cancelRename } = useSc
   () => props.menu,
 );
 const placement = ref<LibrarySelection | null>(null);
-const library = computed(() => props.resolveLibrary(placement.value));
+const variantPreview = ref<LibraryCardSelection | null>(null);
+const library = computed(() => props.resolveLibrary(variantPreview.value ?? placement.value));
 const libraryDrag = ref<{ label: string; x: number; y: number; frame: number | null } | null>(null);
 const guideFrame = ref<number | null>(null);
 const timelineDrag = usePointerDrag('mobile-timeline', useInteractionSession());
@@ -235,6 +240,7 @@ watch(scenarioReadOnly, locked => {
   timelineDrag.cancel();
   libraryTouch.cancel();
   placement.value = null;
+  variantPreview.value = null;
 });
 watch(
   () => props.menu.activeId,
@@ -252,10 +258,13 @@ watch(
   () => {
     libraryTouch.cancel();
     placement.value = null;
+    variantPreview.value = null;
   },
 );
 watch(libraryOpen, open => {
-  if (!open && !libraryDrag.value) libraryTouch.cancel();
+  if (open) return;
+  variantPreview.value = null;
+  if (!libraryDrag.value) libraryTouch.cancel();
 });
 watch(view, next => {
   emit('analysisVisible', next === 'analysis');
@@ -398,6 +407,11 @@ const selectedCastDamage = computed(() =>
 const selectedEffectDamage = computed(() =>
   props.selectedDamage.effectHits.reduce((sum, hit) => sum + hit.damage, 0),
 );
+
+function previewVariant(entryKey: string): void {
+  placement.value = null;
+  variantPreview.value = { entryKey };
+}
 
 function beginPlacement(
   entry: MobileLibraryEntry,
@@ -1251,14 +1265,14 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
         <div v-if="library.length" class="skill-library-list">
           <article
             v-for="entry in library"
-            :key="entry.entryKey"
+            :key="entry.cardKey"
             class="skill-library-item skill-edge-group"
             :style="{ '--skill-edge': entry.edgeColor }"
           >
             <EaButton
               :disabled="scenarioReadOnly"
               class="skill-library-main skill-main-edge"
-              :pressed="entry.groupSelected"
+              :pressed="placement !== null && entry.groupSelected"
               @touchstart="
                 !scenarioReadOnly &&
                 libraryTouch.start($event, { entryKey: entry.entryKey, label: entry.groupLabel })
@@ -1273,6 +1287,11 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
                 ><strong>{{ entry.name }}</strong></span
               >
             </EaButton>
+            <SkillVariantRow
+              v-if="entry.variants?.length"
+              :variants="entry.variants"
+              @select="previewVariant"
+            />
             <div v-if="entry.skills.length > 1" class="skill-segment-list">
               <EaButton
                 :disabled="scenarioReadOnly"
@@ -1627,7 +1646,6 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   </div>
 </template>
 
-<style scoped src="../library/skillLibraryEdges.css"></style>
 <style scoped>
 .mobile-viewer-root {
   height: 100vh;
@@ -2400,10 +2418,19 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   color: var(--ea-fg-muted);
   font-size: 10px;
 }
+.skill-library-item .skill-variant-row,
 .skill-segment-list {
-  display: flex;
   gap: 6px;
   padding: 8px 10px 9px;
+}
+.skill-library-item .skill-variant-row {
+  --ea-control-height-sm: 34px;
+}
+.skill-variant-row + .skill-segment-list {
+  padding-top: 0;
+}
+.skill-segment-list {
+  display: flex;
   overflow-x: auto;
 }
 .skill-segment-button.ea-button {
@@ -2421,6 +2448,11 @@ function setScenario(value: EaSelectValue | EaSelectValue[]): void {
   min-width: 36px;
   height: 30px;
   flex: 0 0 auto;
+}
+.skill-variant-row + .skill-segment-list .skill-segment-button:not(.has-details) {
+  flex: 1 1 auto;
+  padding-inline: 6px 4px;
+  height: 34px;
 }
 .skill-segment-button.has-details {
   flex: 1 1 0;

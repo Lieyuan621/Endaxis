@@ -147,7 +147,9 @@ function setInitialValue(key: string, value: number | undefined) {
       <template v-if="!cast">{{ t('propertiesPanel.noSelection') }}</template>
       <template v-else>
         <TimelineSkillIcon v-if="segment?.icon" :src="segment.icon" :size="26" />
-        {{ segment?.segmentName ? `${segment.shortLabel} · ${segment.segmentName}` : label }}
+        {{
+          segment?.segmentName ? `${segment.shortLabel ?? label} · ${segment.segmentName}` : label
+        }}
       </template>
     </TimelinePanelHeader>
 

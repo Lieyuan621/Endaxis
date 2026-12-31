@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useTimelineEditorAccess } from '@/ui/timeline/timelineEditorAccess';
 import { useI18n } from 'vue-i18n';
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watchSyncEffect } from 'vue';
 import { useTimelineShortcutLabel } from '../interaction/timelineShortcutContext';
 import { EaButton, EaNumberInput } from '@/design-system';
 import { useInteractionSession } from '../../interaction/interactionSessionContext';
@@ -46,6 +46,7 @@ const prepDraft = ref(0);
 const prepInput = ref<{ focus: () => void; select: () => void } | null>(null);
 const gaugeDraft = ref(100);
 const gaugeInput = ref<{ select: () => void } | null>(null);
+const zoomSlider = ref<HTMLInputElement | null>(null);
 const interactionSession = useInteractionSession();
 usePopoverInteractionBoundary(
   interactionSession,
@@ -55,6 +56,11 @@ usePopoverInteractionBoundary(
   },
 );
 usePopoverInteractionBoundary(interactionSession, () => prepEditorOpen.value, closePrepEditor);
+
+// 键盘调节时保留焦点。开始拖动技能等手势会阻止浏览器默认转焦，此时主动交还快捷键。
+watchSyncEffect(() => {
+  if (interactionSession.current) zoomSlider.value?.blur();
+});
 
 function closePrepEditor(): void {
   prepEditorOpen.value = false;
@@ -225,6 +231,7 @@ function applyGaugeDraft(): void {
           </svg>
         </EaButton>
         <input
+          ref="zoomSlider"
           :value="timelineZoomPercentToSliderPosition(zoomPercent)"
           type="range"
           min="0"
@@ -232,6 +239,8 @@ function applyGaugeDraft(): void {
           step="1"
           aria-label="SCALE"
           :aria-valuetext="`${zoomPercent}%`"
+          @pointerup="zoomSlider?.blur()"
+          @pointercancel="zoomSlider?.blur()"
           @dblclick.prevent.stop="emit('setZoomPercent', 100)"
           @input="
             emit(

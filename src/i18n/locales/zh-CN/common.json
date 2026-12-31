@@ -2451,7 +2451,8 @@
     "hints": {
       "noRefineNonGold": "非金色装备无精锻",
       "clickOrDrag": "点击选中技能 / 拖出后放到时间轴",
-      "recommendedSegment": "推荐下一段"
+      "recommendedSegment": "推荐下一段",
+      "recommendedVariant": "当前推荐形态"
     },
     "tabs": {
       "operator": "属性",
@@ -3162,6 +3163,7 @@
     "cloudtrapper": "断云",
     "trailAndMangle": "追形",
     "worldSplitter": "开天",
+    "hunterPursuit": "追猎",
     "initialStroke": "起墨",
     "finalStroke": "收笔",
     "boltRush": "奔霆",
@@ -3169,11 +3171,14 @@
     "zoneMarking": "区域标记"
   },
   "skillNames": {
+    "normal": "普通",
     "enhanced": {
+      "variant": "强化",
       "name": "强化{baseName}",
       "shortName": "{baseName}*"
     },
     "floating": {
+      "variant": "浮空",
       "name": "浮空{baseName}",
       "shortName": "{baseName}*"
     },

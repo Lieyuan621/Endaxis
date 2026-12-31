@@ -1,9 +1,14 @@
 import type { TimelineSkillLibraryEntryViewModel } from './timelineEditorViewModel';
 
 export interface TimelineSkillSegmentDisplay {
-  readonly shortLabel: string;
+  readonly shortLabel?: string;
   readonly segmentName?: string;
   readonly icon?: string;
+}
+
+export interface LibraryCardSelection {
+  readonly entryKey: string;
+  readonly skillKey?: string;
 }
 
 export interface LibrarySegment {
@@ -11,6 +16,14 @@ export interface LibrarySegment {
   readonly label: string;
   readonly icon?: string;
   readonly segmentName?: string;
+  readonly selected: boolean;
+}
+
+export interface LibraryVariant {
+  readonly entryKey: string;
+  readonly label: string;
+  readonly icon?: string;
+  readonly recommended: boolean;
   readonly selected: boolean;
 }
 
@@ -22,7 +35,7 @@ export interface TimelineSkillSegmentLabels {
   readonly formatName: (nameKey: string | undefined, baseName: string, short: boolean) => string;
 }
 
-/** 变体卡片的小字沿用同类型原始技能名；强化普攻也可能独立成组。 */
+/** 变种优先匹配同组的基础入口，独立成组时按操作类型匹配。 */
 export function skillLibraryNameEntry(
   entry: TimelineSkillLibraryEntryViewModel,
   entries: readonly TimelineSkillLibraryEntryViewModel[],

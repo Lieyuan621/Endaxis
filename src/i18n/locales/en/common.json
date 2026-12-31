@@ -2451,7 +2451,8 @@
     "hints": {
       "noRefineNonGold": "No Artificing on non-gold gear",
       "clickOrDrag": "Click to select / Drag out then place on the timeline",
-      "recommendedSegment": "Recommended next stage"
+      "recommendedSegment": "Recommended next stage",
+      "recommendedVariant": "Recommended form"
     },
     "tabs": {
       "operator": "Attributes",
@@ -3162,6 +3163,7 @@
     "cloudtrapper": "Cloudtrapper",
     "trailAndMangle": "Trail and Mangle",
     "worldSplitter": "World Splitter",
+    "hunterPursuit": "Hunter Pursuit",
     "initialStroke": "Initial Stroke",
     "finalStroke": "Final Stroke",
     "boltRush": "Bolt Rush",
@@ -3169,11 +3171,14 @@
     "zoneMarking": "Zone Marking"
   },
   "skillNames": {
+    "normal": "Normal",
     "enhanced": {
+      "variant": "Enhanced",
       "name": "Enhanced {baseName}",
       "shortName": "{baseName}*"
     },
     "floating": {
+      "variant": "Airborne",
       "name": "Airborne {baseName}",
       "shortName": "{baseName}*"
     },

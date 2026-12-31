@@ -10,12 +10,15 @@ interface SlotChange {
 /** 取全队最后一次技能操作结束时的帧末状态，忽略后续持续伤害和空白尾轴。 */
 export function lastSkillActionFrame({
   starts,
+  placements,
   durations,
   interruptions,
 }: TimelineCastTiming): number {
   let last: number | undefined;
-  for (const [id, start] of starts) {
+  for (const [id, start] of placements) {
     const duration = durations.get(id);
+    // 即时转为 Buff 的输入没有起手回执，但有一帧时长。被拒绝的输入只有尝试帧。
+    if (duration === undefined && !starts.has(id)) continue;
     const interrupted = interruptions.get(id);
     // durations 包含起手帧，下一帧才可再次输入。
     const end = duration === undefined ? (interrupted ?? start) : start + duration - 1;
